@@ -377,8 +377,8 @@
 
 ;;; ------------------------------------------------------ CRUD ------------------------------------------------------
 
-(declare create-field-values! delete-field-values! ids-of-fields find-or-create-full-field-values! record-scans!
-         touch-field-values! update-field-values!)
+(declare advanced-ids-of-fields create-field-values! delete-field-values! ids-of-fields find-or-create-full-field-values!
+         record-scans! touch-field-values! update-field-values!)
 
 (defn limit-values
   "Dedup, sort, and apply the `*total-max-length*` character cap to a sequence of scalar `values`.
@@ -591,6 +591,15 @@
       (delete-field-values! (ids-of-fields [(u/the-id field)]))
       ::fv-deleted)))
 
+(defn rescan-field-values!
+  "Like [[create-or-update-full-field-values!]], for a rescan of `field` that a user asked for: whatever its outcome,
+  it also deletes the advanced FieldValues of `field`, which are created again on their next use."
+  [field]
+  (try
+    (create-or-update-full-field-values! field)
+    (finally
+      (delete-field-values! (advanced-ids-of-fields [(u/the-id field)])))))
+
 (def ^:private in-flight-fetches
   "`cache-key` -> `{:promise :future-ref :timer}` for the fetch currently running for that key.
   See [[detached-fetch!]]."
@@ -786,6 +795,16 @@
   "The ids of the advanced FieldValues of the Fields with `field-ids`, which their full FieldValues replace."
   [field-ids :- [:sequential ::lib.schema.id/field]]
   (warehouse-schema.db/field-values-ids-of-types field-ids advanced-field-values-types))
+
+(mu/defn advanced-ids-of-tables :- [:sequential ms/PositiveInt]
+  "The ids of the advanced FieldValues of the Fields of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (warehouse-schema.db/field-values-ids-of-types-of-tables table-ids advanced-field-values-types))
+
+(mu/defn advanced-ids-of-database :- [:sequential ms/PositiveInt]
+  "The ids of the advanced FieldValues of every Field of the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (warehouse-schema.db/field-values-ids-of-types-of-database database-id advanced-field-values-types))
 
 (mu/defn ids-by-field :- [:map-of ::lib.schema.id/field [:sequential ms/PositiveInt]]
   "The ids of the FieldValues of each of the Fields with `field-ids` that has any, by Field id."

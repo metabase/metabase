@@ -789,6 +789,19 @@
   [database-id :- ::lib.schema.id/database]
   (vec (apply t2/select-pks-vec :model/FieldValues (field-values-of-database-kvs database-id))))
 
+(mu/defn field-values-ids-of-types-of-tables :- [:sequential ms/PositiveInt]
+  "The ids of the FieldValues of `types` of the Fields of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]
+   types     :- [:set :keyword]]
+  (app-db/select-batched #(apply t2/select-pks-vec :model/FieldValues :type [:in types] (field-values-of-tables-kvs %))
+                         table-ids))
+
+(mu/defn field-values-ids-of-types-of-database :- [:sequential ms/PositiveInt]
+  "The ids of the FieldValues of `types` of every Field of the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database
+   types       :- [:set :keyword]]
+  (vec (apply t2/select-pks-vec :model/FieldValues :type [:in types] (field-values-of-database-kvs database-id))))
+
 (mu/defn field-values-ids-and-field-ids :- [:sequential [:map [:id ms/PositiveInt] [:field_id ::lib.schema.id/field]]]
   "The id and Field id of every FieldValues of the Fields with `field-ids`."
   [field-ids :- [:sequential {:min 1} ::lib.schema.id/field]]

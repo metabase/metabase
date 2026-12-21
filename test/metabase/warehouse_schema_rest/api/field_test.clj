@@ -991,6 +991,28 @@
                   (mt/user-http-request :crowberto :post 500
                                         (format "field/%d/rescan_values" (mt/id :venues :price))))))))))
 
+(deftest rescan-values-deletes-the-advanced-lists-test
+  (testing "POST /api/field/:id/rescan_values deletes the advanced FieldValues of the Field"
+    (mt/with-temp-vals-in-db :model/Field (mt/id :venues :price) {:has_field_values "list"}
+      (let [field-id  (mt/id :venues :price)
+            full-list #(t2/select-one [:model/FieldValues :id :values :updated_at] :field_id field-id :type :full)
+            rescan!   (fn [expected-status]
+                        (mt/with-temp [:model/FieldValues {fv-id :id} {:field_id field-id
+                                                                       :type     :advanced
+                                                                       :hash_key (mt/random-name)
+                                                                       :values   [1 2]}]
+                          (mt/user-http-request :crowberto :post expected-status
+                                                (format "field/%d/rescan_values" field-id))
+                          {:advanced-kept? (t2/exists? :model/FieldValues :id fv-id)
+                           :full           (full-list)}))]
+        (field-values/create-or-update-full-field-values! (t2/select-one :model/Field :id field-id))
+        (let [before (full-list)]
+          (testing "when the full list does not change"
+            (is (= {:advanced-kept? false, :full before} (rescan! 200))))
+          (testing "when the read of the full list fails"
+            (mt/with-dynamic-fn-redefs [field-values/distinct-values (constantly nil)]
+              (is (= {:advanced-kept? false, :full before} (rescan! 500))))))))))
+
 (deftest ^:mb/driver-tests json-unfolding-initially-true-test
   (mt/test-drivers (mt/normal-drivers-with-feature :nested-field-columns)
     (when-not (mysql/mariadb? (mt/db))

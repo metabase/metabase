@@ -318,9 +318,14 @@
 
 (mu/defn rescan-field-values-for-table!
   "Like [[update-field-values-for-table!]], for a rescan that a user asked for, with
-  `{:rescan? true}` as its scan options."
+  `{:rescan? true}` as its scan options. It also deletes the advanced FieldValues of every Field of `table`, whatever
+  the outcome of the scan of the Field. They are created again on their next use."
   [table :- ::warehouse-schema.schema/table]
-  (update-field-values-for-tables! (driver.u/lib-database (:db_id table)) [table] {:rescan? true}))
+  (try
+    (update-field-values-for-tables! (driver.u/lib-database (:db_id table)) [table] {:rescan? true})
+    ;; after the scan, which skips a Field when none of its FieldValues, advanced ones included, is in use
+    (finally
+      (field-values/delete-field-values! (field-values/advanced-ids-of-tables [(:id table)])))))
 
 (mu/defn- update-field-values-for-database!
   [database :- ::lib.schema.metadata/database
@@ -408,6 +413,12 @@
   (scan-field-values! database-id {:rescan? false}))
 
 (mu/defn rescan-field-values!
-  "Like [[update-field-values!]], for a rescan that a user asked for, with `{:rescan? true}` as its scan options."
+  "Like [[update-field-values!]], for a rescan that a user asked for, with `{:rescan? true}` as its scan options.
+  It also deletes the advanced FieldValues of every Field of the Database, whatever the outcome of the scan of the
+  Field. They are created again on their next use."
   [database-id :- ::lib.schema.id/database]
-  (scan-field-values! database-id {:rescan? true}))
+  (try
+    (scan-field-values! database-id {:rescan? true})
+    ;; after the scan, which skips a Field when none of its FieldValues, advanced ones included, is in use
+    (finally
+      (field-values/delete-field-values! (field-values/advanced-ids-of-database database-id)))))

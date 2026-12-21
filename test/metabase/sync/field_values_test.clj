@@ -717,6 +717,74 @@
         (sync.field-values/rescan-field-values-for-table! table)
         (is (= [1 2 3 4] (venues-price-field-values)))))))
 
+(defn- lists-after-scan!
+  "Give the Field with `field-id` advanced FieldValues last used at `last-used-at`, run `scan!`, and return whether they
+  still exist and the `:values` and `:updated_at` of the Field's full FieldValues."
+  [field-id last-used-at scan!]
+  (mt/with-temp [:model/FieldValues {fv-id :id} {:field_id     field-id
+                                                 :type         :advanced
+                                                 :hash_key     (mt/random-name)
+                                                 :values       [1 2]
+                                                 :last_used_at last-used-at}]
+    (scan!)
+    (assoc (t2/select-one [:model/FieldValues :values :updated_at] :field_id field-id :type :full)
+           :advanced? (t2/exists? :model/FieldValues :id fv-id))))
+
+(deftest ^:synchronized scan-keeps-the-advanced-lists-of-an-unchanged-list-test
+  (let [fv-id    (venues-price-list-id!)
+        table    (t2/select-one :model/Table :id (mt/id :venues))
+        price-id (mt/id :venues :price)
+        now      (t/offset-date-time)]
+    (doseq [[description scan!]
+            {"the scheduled scan of a database" #(sync.field-values/update-field-values! (mt/id))
+             "the scan of a table"              #(sync.field-values/update-field-values-for-table! table)}]
+      (testing (str description " keeps the advanced lists of a field whose full list did not change")
+        (mt/with-temp-vals-in-db :model/FieldValues fv-id {:values [1 2 3 4] :last_used_at now}
+          (let [updated-at (t2/select-one-fn :updated_at :model/FieldValues :id fv-id)]
+            (is (= {:advanced? true, :values [1 2 3 4], :updated_at updated-at}
+                   (lists-after-scan! price-id now scan!)))))))))
+
+(deftest ^:synchronized rescan-deletes-the-advanced-lists-test
+  (let [fv-id    (venues-price-list-id!)
+        table    (t2/select-one :model/Table :id (mt/id :venues))
+        price-id (mt/id :venues :price)
+        now      (t/offset-date-time)
+        year-ago (t/minus now (t/years 1))]
+    (doseq [[description rescan!]
+            {"the rescan of a database" #(sync.field-values/rescan-field-values! (mt/id))
+             "the rescan of a table"    #(sync.field-values/rescan-field-values-for-table! table)}]
+      (testing (str description " deletes the advanced lists of a field")
+        (testing "whose full list did not change"
+          (mt/with-temp-vals-in-db :model/FieldValues fv-id {:values [1 2 3 4] :last_used_at now}
+            (let [updated-at (t2/select-one-fn :updated_at :model/FieldValues :id fv-id)]
+              (is (= {:advanced? false, :values [1 2 3 4], :updated_at updated-at}
+                     (lists-after-scan! price-id now rescan!))))))
+        (testing "that it skips, because none of its lists is in use"
+          (mt/with-temp-vals-in-db :model/FieldValues fv-id {:values ["XX"] :last_used_at year-ago}
+            (is (=? {:advanced? false, :values ["XX"]}
+                    (lists-after-scan! price-id year-ago rescan!)))))
+        (testing "of which only an advanced list is in use, after it reads the full list"
+          (mt/with-temp-vals-in-db :model/FieldValues fv-id {:values ["XX"] :last_used_at year-ago}
+            (is (=? {:advanced? false, :values [1 2 3 4]}
+                    (lists-after-scan! price-id now rescan!)))))
+        (testing "that it fails to read"
+          (mt/with-temp-vals-in-db :model/FieldValues fv-id {:values ["XX"] :last_used_at now}
+            (mt/with-dynamic-fn-redefs [distinct-batch/run-distinct-batch (fn [& _] (throw (ex-info "boom" {})))]
+              (is (=? {:advanced? false, :values ["XX"]}
+                      (lists-after-scan! price-id now rescan!))))))))
+    (testing "a rescan that an exception ends deletes the advanced lists too"
+      (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at now}
+        (mt/with-dynamic-fn-redefs [distinct-batch/run-distinct-batch
+                                    (fn [& _] (throw (java.net.ConnectException. "unreachable")))]
+          (is (=? {:advanced? false}
+                  (lists-after-scan! price-id now
+                                     #(is (thrown? java.net.ConnectException
+                                                   (sync.field-values/rescan-field-values-for-table! table)))))))))
+    (testing "the rescan of a table keeps the advanced lists of the fields of other tables"
+      (is (=? {:advanced? true}
+              (lists-after-scan! (mt/id :categories :name) now
+                                 #(sync.field-values/rescan-field-values-for-table! table)))))))
+
 (deftest ^:synchronized scan-records-when-it-read-each-list-test
   (testing "each scan records when it read a list, also when the list did not change"
     (let [table    (t2/select-one :model/Table :id (mt/id :venues))
