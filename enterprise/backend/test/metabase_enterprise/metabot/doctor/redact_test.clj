@@ -40,10 +40,8 @@
     (is (= "" (redact nil ["secret-value"])))))
 
 (deftest ^:parallel redactor-email-test
-  (testing "a value that is an email address is not redacted"
-    (is (= "user admin@example.com refused, password [redacted]"
-           (redact "user admin@example.com refused, password hunter2-smtp"
-                   ["admin@example.com" "hunter2-smtp"])))))
+  (testing "a value that looks like an email address is redacted, as a random password can hold a `@` and a `.`"
+    (is (= "password [redacted] refused" (redact "password x7@k.q2 refused" ["x7@k.q2"])))))
 
 (deftest ^:parallel redactor-short-value-test
   (testing "a short value is replaced, also in the words that hold it"
@@ -201,6 +199,20 @@
                 (str "535 auth failed for mailer-user with hunter2-smtp at smtp.example.com; "
                      "db password pg-secret-password refused; token " slack-token "; "
                      "admin rasta@metabase.com"))))))))
+
+(deftest secret-values-email-test
+  (testing "an SMTP user name that is an email address is not a secret, so the email address shows"
+    (mt/with-temporary-setting-values [email-smtp-username          "mailer@example.com"
+                                       email-smtp-username-override "cloud-mailer@example.com"]
+      (let [values (set (redact/secret-values))]
+        (is (not (contains? values "mailer@example.com")))
+        (is (not (contains? values "cloud-mailer@example.com"))))))
+  (testing "a password that looks like an email address is a secret"
+    (mt/with-temporary-setting-values [email-smtp-password "pa55@word.io"]
+      (mt/with-temp [:model/Database _ {:engine :postgres :details {:password "db@pa55.word"}}]
+        (let [values (set (redact/secret-values))]
+          (is (contains? values "pa55@word.io"))
+          (is (contains? values "db@pa55.word")))))))
 
 (deftest secret-values-no-init-test
   (testing "a secret setting with no value is not made by its :init when the doctor reads the secrets"

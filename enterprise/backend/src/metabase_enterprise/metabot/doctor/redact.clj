@@ -14,9 +14,11 @@
 
   Some data is not redacted, on purpose:
 
-  - Email addresses, also a secret value that is one, such as an SMTP user name. Other Metabot tools already send
-    them to the provider: the system prompt has the email of the user, and query results and field values can hold
-    emails. Masking them only here protects nothing, and a masked user name hides a typo that causes a refused login.
+  - An SMTP user name that is an email address ([[user-name-settings]]). Other Metabot tools already send email
+    addresses to the provider: the system prompt has the email of the user, and query results and field values can
+    hold emails. Masking them only here protects nothing, and a masked user name hides a typo that causes a refused
+    login. A password, a key or a token is redacted also when it looks like an email address, as a random password
+    can hold a `@` and a `.`.
   - A webhook URL that is only a scheme, a host and a port. The `notification_channels` tool shows that part of each
     webhook URL, and it holds no token.
   - A secret that an admin puts in a field that is not for secrets, for example a password in the additional options
@@ -139,7 +141,7 @@
 (mu/defn redactor :- ifn?
   "A function that gives a text with each match of the `values` and each token of [[token-patterns]] replaced with
   `[redacted]`. It compiles the patterns once, so one tool call builds it once. It trims each value, matches each of
-  its [[value-forms]], and skips nil and blank values and email addresses. A match ignores case and can be a part of
+  its [[value-forms]], and skips nil and blank values. A match ignores case and can be a part of
   a word, so a short value also changes the words that hold it. Whitespace in a value matches any whitespace.
 
   A JSON output can be invalid JSON after the redaction, for example when a match is a part of a number or of an
@@ -151,7 +153,6 @@
   [values :- [:maybe [:sequential [:maybe :string]]]]
   (let [values   (into []
                        (comp (keep u/trimmed-string)
-                             (remove u/email?)
                              (mapcat value-forms)
                              (distinct))
                        values)
@@ -174,13 +175,19 @@
 
 ;;; ------------------------------------------------- The secrets ----------------------------------------------------
 
+(def ^:private user-name-settings
+  "The secret settings that hold a user name, not a password. A value of one of them that is an email address is not
+  a secret: other Metabot tools show email addresses."
+  #{:email-smtp-username :email-smtp-username-override})
+
 (defn- setting-secrets
   "The stored value of each setting whose value the `settings` tool does not show because it is a secret, also the
   SMTP password and the Slack app token. It reads the raw value, as a getter can mask it. It reads only a value that
   the instance stores or gets from an environment variable, so the `:init` of a setting with no value does not make
   and save a new secret. A `:default` is not read: it is in the source code, so it is no secret. A JSON setting is not
   read: its raw value is a whole JSON document, such as `[]`, which a text can hold where it does not quote the
-  setting, and an output does not quote the whole document."
+  setting, and an output does not quote the whole document. A value of [[user-name-settings]] that is an email
+  address is not read."
   []
   (for [setting (vals @setting/registered-settings)
         :when   (and (= :secret (disclosure/disclosure setting))
@@ -191,7 +198,8 @@
                          (catch Throwable e
                            (log/debugf e "The doctor could not read the setting %s" (:name setting))
                            nil))]
-        :when   (string? value)]
+        :when   (and (string? value)
+                     (not (and (contains? user-name-settings (:name setting)) (u/email? value))))]
     value))
 
 (mu/defn- parse-url :- [:maybe (ms/InstanceOfClass URL)]
