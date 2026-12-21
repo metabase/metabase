@@ -389,6 +389,19 @@
       (is (string? result))
       (is (str/starts-with? result "/question#")))))
 
+(deftest ^:parallel resolve-metabase-uri-chart-link-column-settings-test
+  (let [query    (lib.tu/venues-query)
+        settings {"[\"name\",\"count\"]" {:number_style "percent" :decimals 1}}
+        card     (fn [chart]
+                   (decode-question-url (links/resolve-metabase-uri "metabase://chart/c-1" {} {"c-1" chart})))]
+    (testing "a chart link carries the chart's column settings"
+      (is (=? {:display                "bar"
+               :visualization_settings {:column_settings {(keyword "[\"name\",\"count\"]")
+                                                          {:number_style "percent" :decimals 1}}}}
+              (card {:queries [query] :visualization_settings {:chart_type :bar :column_settings settings}}))))
+    (testing "a chart without them links with empty settings, as before"
+      (is (= {} (:visualization_settings (card {:queries [query] :visualization_settings {:chart_type :bar}})))))))
+
 (deftest ^:parallel resolve-metabase-uri-chart-fallback-to-query-test
   (testing "falls back to query when chart link uses query ID"
     ;; LLM sometimes uses metabase://chart/ when it should use metabase://query/
