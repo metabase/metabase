@@ -162,6 +162,8 @@
   - A table that the archive serves gets no columns from an `sql` input, nor from an input whose `table` leaves out
     the `schema` that the transform writing it sets. It gets the columns that all the tests of the request declare
     for it, so declare the same columns in every test that reads it.
+  - When this instance has a table that an archive transform writes, a subject reads that table with the columns it
+    has here. A test whose subject's MBQL query reads a column that only the archive's transform adds is an `error`.
   - Archive content of a Database other than the subject's is an `error`.
   - A card whose query is the MBQL 4 of an older export over another card, with the database
     `database/__virtual`, is an `error`: its Database is not resolved.
@@ -169,6 +171,8 @@
     inactive. One whose query uses none can, as its query then resolves on this instance alone.
   - Archive content that a subject uses but that does not import makes its test `refused`, with the import's
     message. Archive content that no subject uses is not read.
+  - A segment or measure on a table that neither this instance nor an archive transform has makes the test of a
+    subject that uses it an `error`: the subject's own import looks that table up, as for a table the subject names.
 
   The response has one result per test file, sorted by `file`, then one per entity id of `tests` that no test file
   has. See `::adhoc-run.status` for what each result's `status` means. A result that is not `passed` or `failed` has
