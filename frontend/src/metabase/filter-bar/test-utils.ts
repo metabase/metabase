@@ -158,32 +158,42 @@ type MockColumn = {
 
 const MOCK_COLUMNS: MockColumn[] = [
   {
-    column: { value: "id", label: "ID", icon: "int" },
+    column: { key: "id", value: "id", label: "ID", icon: "int" },
     operators: NUMBER_OPERATORS,
     treeIndex: 0,
   },
   {
-    column: { value: "subtotal", label: "Subtotal", icon: "int" },
+    column: {
+      key: "subtotal",
+      value: "subtotal",
+      label: "Subtotal",
+      icon: "int",
+    },
     operators: NUMBER_OPERATORS,
     treeIndex: 0,
   },
   {
-    column: { value: "status", label: "Status", icon: "string" },
+    column: { key: "status", value: "status", label: "Status", icon: "string" },
     operators: TEXT_OPERATORS,
     treeIndex: 0,
   },
   {
-    column: { value: "state", label: "State", icon: "string" },
+    column: { key: "state", value: "state", label: "State", icon: "string" },
     operators: TEXT_OPERATORS,
     treeIndex: 0,
   },
   {
-    column: { value: "created-at", label: "Created At", icon: "calendar" },
+    column: {
+      key: "created-at",
+      value: "created-at",
+      label: "Created At",
+      icon: "calendar",
+    },
     operators: DATE_OPERATORS,
     treeIndex: 0,
   },
   {
-    column: { value: "count", label: "Count", icon: "sum" },
+    column: { key: "count", value: "count", label: "Count", icon: "sum" },
     operators: NUMBER_OPERATORS,
     treeIndex: 1,
   },
@@ -366,7 +376,12 @@ export const getCaretDraft = (editor: Editor) => {
   return draft;
 };
 
-const EDIT_COLUMN: FilterColumn = { value: "c", label: "C", icon: "int" };
+const EDIT_COLUMN: FilterColumn = {
+  key: "c",
+  value: "c",
+  label: "C",
+  icon: "int",
+};
 const EDIT_OPERATOR: FilterOperator = {
   operator: "=",
   displayName: "is",

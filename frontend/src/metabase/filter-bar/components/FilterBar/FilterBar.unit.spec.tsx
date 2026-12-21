@@ -109,6 +109,7 @@ const MockFocusedValuePicker = ({
 };
 
 const EDITOR_COLUMN: FilterColumn = {
+  key: "time",
   value: "time",
   label: "Time",
   icon: "clock",
