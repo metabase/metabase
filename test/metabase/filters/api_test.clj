@@ -214,6 +214,22 @@
       (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai" body)
       (is (=? [{:key "c0", :operators ["<"]}] (filters.tu/prompt-columns sent))))))
 
+(deftest ask-ai-legacy-refs-test
+  (testing "the request may name its columns with legacy field refs, which is what the frontend's Lib gives"
+    (metabot.tu/with-fake-llm! [sent {:status  "ok"
+                                      :filters [{:column "c0" :operator "=" :values ["Widget"]}
+                                                {:column "c1" :operator "<" :values ["30"]}]}]
+      (let [body     (assoc (request-body "widgets under 30" :products ["Category" "Price"])
+                            :columns [{:column    ["field" (mt/id :products :category) {"base-type" "type/Text"}]
+                                       :operators bar-operators}
+                                      {:column    ["field" (mt/id :products :price) {"base-type" "type/Float"}]
+                                       :operators bar-operators}])
+            response (mt/user-http-request :rasta :post 200 "filter-bar/ask-ai" body)]
+        (is (=? [{:name "Category"} {:name "Price"}] (filters.tu/prompt-columns sent)))
+        (is (=? {:filters [["=" {} ["field" {} (mt/id :products :category)] "Widget"]
+                           ["<" {} ["field" {} (mt/id :products :price)] 30]]}
+                response))))))
+
 (deftest ask-ai-no-filterable-columns-test
   (metabot.tu/with-fake-llm! [sent {:filters []}]
     (is (=? {:error-code "no_filterable_columns"}
