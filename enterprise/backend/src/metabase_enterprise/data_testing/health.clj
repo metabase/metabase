@@ -67,15 +67,19 @@
 (defn- outcome!
   "What running the test with `definition` against `transform` gives: `{:status :passed}`, `{:status :failed
   :expectations names}` with the names of the expectations that did not pass, or `{:status :invalid :message m}` when
-  the run was refused or failed."
+  the run was refused or failed, or an expectation could not be evaluated. An expectation that errors tells nothing
+  about the mutant: a warehouse error, or a mutant that only renames an output column the expectation reads, would
+  otherwise count as caught."
   [transform definition privilege-verdicts]
   (try
     (let [{:keys [status expectations]} (data-testing.runner/run-adhoc-test! :transform transform definition
                                                                              privilege-verdicts)]
-      (if (= :passed status)
-        {:status :passed}
-        {:status       :failed
-         :expectations (into [] (comp (remove #(= :passed (:status %))) (map :name)) expectations)}))
+      (if-let [errored (first (filter #(= :error (:status %)) expectations))]
+        {:status :invalid :message (get-in errored [:error :message] "")}
+        (if (= :passed status)
+          {:status :passed}
+          {:status       :failed
+           :expectations (into [] (comp (remove #(= :passed (:status %))) (map :name)) expectations)})))
     (catch InterruptedException e
       (throw e))
     (catch Exception e
@@ -83,7 +87,8 @@
 
 (mu/defn verdict :- ::data-testing.schema/adhoc-run.mutant-verdict
   "The verdict of a mutant from the `outcomes` of its tests, each `[test outcome]`: killed when a test failed, with
-  the tests that failed under `:caught_by`; invalid when none failed and a run was refused or failed; else survived."
+  the tests that failed under `:caught_by`; invalid when none failed and a run was refused or failed, or had an
+  expectation that errored; else survived."
   [outcomes :- [:sequential [:tuple ::test :map]]]
   (let [failed (filter #(= :failed (:status (second %))) outcomes)]
     (cond

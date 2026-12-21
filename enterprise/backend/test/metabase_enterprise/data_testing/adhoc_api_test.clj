@@ -534,6 +534,42 @@
               (is (=? [{:status :measured :mutants 0}] health))
               (is (= 1 @runs)))))))))
 
+(deftest adhoc-run-health-errored-expectation-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+      (testing "a mutant whose run has an expectation that errors, as in a warehouse outage, is invalid, not killed"
+        (let [runs            (atom 0)
+              run-adhoc-test! (dynamic-redefs/original-fn #'data-testing.runner/run-adhoc-test!)]
+          (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
+                                      (fn [& args]
+                                        (let [result (apply run-adhoc-test! args)]
+                                          ;; The test's own run and the control pass; every mutant's run errors.
+                                          (if (<= (swap! runs inc) 2)
+                                            result
+                                            (assoc result
+                                                   :status       :failed
+                                                   :expectations (mapv #(assoc % :status :error
+                                                                               :error {:message "canceling statement due to statement timeout"})
+                                                                       (:expectations result))))))]
+            (is (=? [{:status :measured :killed 0 :survived 0 :catch_rate nil}]
+                    (:health (mt/with-test-user :crowberto (run-below-endpoint! (health-archive) {:health? true}))))))))
+      (testing "a mutant that only renames an unaliased output column is invalid, since no expectation can read it"
+        (let [{:keys [schema name]} (data-testing.test-util/table-ref :people)
+              [int-type]            (data-testing.test-util/cast-types)
+              archive               (-> (health-archive)
+                                        (assoc-in ["collections/transforms/a_named_people.yaml" :source :query :stages 0 :native]
+                                                  (str "SELECT MIN(id) FROM " (data-testing.test-util/qualified schema name)))
+                                        (assoc "collections/transforms/a_named_people/keeps_bob.yaml"
+                                               (test-entity "adhocHealthTest000001" "adhocHealthPeople0001"
+                                                            [(people-input [{"id" 2 "name" "Bob"} {"id" 3 "name" "Cy"}])]
+                                                            [{:type    "equals"
+                                                              :name    "the least id"
+                                                              :format  "rows"
+                                                              :columns [{:name "min" :cast_type int-type}]
+                                                              :rows    [{"min" 2}]}])))]
+          (is (=? [{:status :measured :killed 0 :invalid 1 :results [{:operator "aggregate-swap" :verdict :invalid}]}]
+                  (:health (mt/with-test-user :crowberto (run-below-endpoint! archive {:health? true}))))))))))
+
 (deftest adhoc-run-instance-subject-test
   (testing "a test whose transform is not in the archive runs against this instance's transform"
     (mt/test-driver :postgres
