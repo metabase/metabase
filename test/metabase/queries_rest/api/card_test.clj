@@ -6989,6 +6989,20 @@
        (Math/round (* 1e6 (double avg-events))))
      (Math/round (* 1e6 (double (or retention (/ retained size)))))]))
 
+(defn- pooled-cohort-cells
+  "`cells`, from [[expected-cohort-cells]] by the `:exactly` rule, as the average of the curves has them: a row per
+  offset, over every cohort, of the people, those who came back and the events per person who came back."
+  [cells]
+  (for [[offset cells] (sort-by key (group-by second cells))
+        :let [retained (reduce + (map #(nth % 3) cells))]]
+    [offset
+     (reduce + (map #(nth % 2) cells))
+     retained
+     (when (pos? retained)
+       ;; A cell's average times its people who came back is its events.
+       (/ (reduce + (map (fn [[_cohort _offset _size retained avg-events]] (* retained (or avg-events 0))) cells))
+          retained))]))
+
 (deftest product-analysis-cohorts-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
                                                    :expressions/datetime :now)
@@ -7051,6 +7065,33 @@
                       (expected-cohort-cells (orders-of gappy) {:start? any?, :return? any?, :return-rule :exactly
                                                                 :last-period range-end}))
                      (cells-of (assoc (orders-cohorts-analysis) :base_query gappy))))))
+          (testing "the average of the curves pools the people of the cohorts that can be observed at each offset"
+            (let [expected (pooled-cohort-cells
+                            (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly
+                                                           :last-period range-end}))
+                  average  (assoc (orders-cohorts-analysis) :cohorts.view "curves", :cohorts.lines "average")
+                  rows-of  (fn [analysis]
+                             (let [card-id (create-analysis-card! analysis)]
+                               (-> (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id))
+                                   :data :rows)))
+                  rounded  (fn [x] (some-> x double (* 1e6) Math/round))
+                  rows     (rows-of average)]
+              (is (= (for [[offset size retained avg-events] expected]
+                       [offset size retained (rounded avg-events) (rounded (/ retained size))])
+                     (for [[offset size retained avg-events retention] rows]
+                       [offset (long size) (long retained) (rounded avg-events) (rounded retention)])))
+              (testing "\"or later\" pools the people counted up to their last return"
+                (is (= (for [[offset size retained] (pooled-cohort-cells
+                                                     (expected-cohort-cells orders {:start?      any?
+                                                                                    :return?     any?
+                                                                                    :return-rule :or-later
+                                                                                    :last-period range-end}))]
+                         [offset size retained])
+                       (for [[offset size retained] (rows-of (assoc average :cohorts.return_rule "or-later"))]
+                         [offset (long size) (long retained)]))))
+              (testing "the table ignores the lines, which only the curves have"
+                (is (= (cells-of (orders-cohorts-analysis))
+                       (cells-of (assoc (orders-cohorts-analysis) :cohorts.lines "average")))))))
           (testing "the saved analysis keeps its Cohorts settings"
             (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis)
                                                         :cohorts.start  {:name "Big order", :conditions [(lib/> quantity 4)]}
@@ -7152,7 +7193,22 @@
             ;; `==`, because some databases, like ClickHouse, return the sum as a decimal.
             (is (== retained (count people)))
             (testing "each of them once"
-              (is (== retained (count (distinct (map #(nth % person-idx) people))))))))))))
+              (is (== retained (count (distinct (map #(nth % person-idx) people))))))))
+        (testing (str "the " return-rule " rule, " (if date-range "in" "without") " a date range: "
+                      "a drill from the average lists the people of every cohort who came back at the offset")
+          (let [average     (fn [drill]
+                              (assoc (state return-rule date-range drill)
+                                     :cohorts.view :curves, :cohorts.lines :average))
+                cells-query (lib.analysis/->mbql (average nil))
+                [offset _size retained] (m/find-first (fn [[offset]] (= 3 offset))
+                                                      (mt/rows (qp/process-query cells-query)))
+                people      (mt/rows (qp/process-query
+                                      (lib.analysis/->mbql
+                                       (average {:type       :actors
+                                                 :dimensions [{:column (column-key cells-query "offset")
+                                                               :value  offset}]}))))]
+            (is (pos? retained))
+            (is (== retained (count people)))))))))
 
 (deftest ^:parallel product-analysis-date-range-bounds-test
   (testing "the planner finds the bounds of the date ranges the API turns into conditions"

@@ -656,8 +656,11 @@
   by the return rule, the events per person who did a return event at that very offset, and `retained` as a share of
   `cohort_size`. `returns` is from [[cohort-returns]].
 
+  With `average?`, a row per offset instead, without the `cohort` column: the cohorts as one pool of people. Only
+  the people of the cohorts that can be observed at an offset are in its `cohort_size`.
+
   Each table here has a row per cohort, not per person."
-  [grid returns or-later? granularity]
+  [grid returns {:keys [or-later? average? granularity]}]
   (let [[offset cohort] (lib/returned-columns grid)
         [returns-cohort returns-offset returners events last-returners] (joined-columns returns "returns")
         ;; ClickHouse gives the columns of a row that a left join doesn't match their default value, not NULL, so
@@ -668,23 +671,36 @@
                                {:partition-by [(lib/ref cohort)]
                                 :order-by     [[(lib/ref offset) :desc]]})
                    (lib/coalesce returners 0))
-        cells (-> grid
-                  (join-query returns "returns" :left-join
-                              [(lib/= cohort returns-cohort) (lib/= offset returns-offset)]
-                              :none)
-                  (lib/expression "retained" retained)
-                  (lib/expression "avg_events" (lib// events returners))
-                  lib/append-stage)
-        [offset cohort cohort-size retained avg-events] (lib/returned-columns cells)]
-    ;; Each cohort and offset already is one row, so the aggregations only pass its values on. The breakouts give the
-    ;; result its order, and the cohort its unit, which tells the result's readers what a period is.
-    (-> cells
-        (lib/aggregate (named (lib/max cohort-size) "cohort_size"))
-        (lib/aggregate (named (lib/max retained) "retained"))
-        (lib/aggregate (named (lib/max avg-events) "avg_events"))
-        (lib/aggregate (named (lib// (lib/max retained) (lib/max cohort-size)) "retention"))
-        (lib/breakout (lib/with-temporal-bucket cohort granularity))
-        (lib/breakout offset))))
+        joined (-> grid
+                   (join-query returns "returns" :left-join
+                               [(lib/= cohort returns-cohort) (lib/= offset returns-offset)]
+                               :none)
+                   (lib/expression "retained" retained))]
+    (if average?
+      (let [cells (-> joined
+                      (lib/expression "events" (lib/coalesce events 0))
+                      (lib/expression "returners" (lib/coalesce returners 0))
+                      lib/append-stage)
+            [offset _cohort cohort-size retained events returners] (lib/returned-columns cells)]
+        (-> cells
+            (lib/aggregate (named (lib/sum cohort-size) "cohort_size"))
+            (lib/aggregate (named (lib/sum retained) "retained"))
+            (lib/aggregate (named (lib// (lib/sum events) (lib/sum returners)) "avg_events"))
+            (lib/aggregate (named (lib// (lib/sum retained) (lib/sum cohort-size)) "retention"))
+            (lib/breakout offset)))
+      (let [cells (-> joined
+                      (lib/expression "avg_events" (lib// events returners))
+                      lib/append-stage)
+            [offset cohort cohort-size retained avg-events] (lib/returned-columns cells)]
+        ;; Each cohort and offset already is one row, so the aggregations only pass its values on. The breakouts give
+        ;; the result its order, and the cohort its unit, which tells the result's readers what a period is.
+        (-> cells
+            (lib/aggregate (named (lib/max cohort-size) "cohort_size"))
+            (lib/aggregate (named (lib/max retained) "retained"))
+            (lib/aggregate (named (lib/max avg-events) "avg_events"))
+            (lib/aggregate (named (lib// (lib/max retained) (lib/max cohort-size)) "retention"))
+            (lib/breakout (lib/with-temporal-bucket cohort granularity))
+            (lib/breakout offset))))))
 
 (defn- cohort-drill->mbql
   "The query `drill` asks for, from `actors-query`, from [[cohort-actors]]: only the people who came back."
@@ -695,6 +711,12 @@
         (drill->mbql drill)
         ;; It is 1 in every row that is left.
         (lib/remove-field -1 returned))))
+
+(defn- cohorts-average?
+  "Whether a Cohorts `analysis` shows its cohorts as one pool of people. Only the curves have the average, so the table
+  keeps a row per cohort whatever `:cohorts.lines` is."
+  [{view :cohorts.view, lines :cohorts.lines}]
+  (and (= :curves view) (= :average lines)))
 
 (defmethod ->mbql :cohorts
   [{:keys [base-query granularity drill]
@@ -728,8 +750,9 @@
       (cohort-drill->mbql (cohort-actors offsets people offset-activity or-later?) drill)
       (cohort-cells (cohort-grid offsets (cohort-sizes people))
                     (cohort-returns offset-activity or-later?)
-                    or-later?
-                    granularity))))
+                    {:or-later?   or-later?
+                     :average?    (cohorts-average? analysis)
+                     :granularity granularity}))))
 
 (defn validate!
   "Returns `analysis`, or throws when it doesn't match the schema or its date range isn't a [[date-range?]]. Its base

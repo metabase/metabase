@@ -582,6 +582,44 @@
       (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"unsupported return rule"
                             (analysis/->mbql (assoc (make-cohorts-analysis) :cohorts.return-rule :never)))))))
 
+(deftest ^:parallel cohorts-average-test
+  (let [average (assoc (make-cohorts-analysis) :cohorts.view :curves, :cohorts.lines :average)
+        query   (analysis/->mbql average)]
+    (testing "the average of the curves pools the people of every cohort that can be observed at an offset"
+      (is (mr/validate ::lib.schema/query query))
+      (is (=? {:aggregation [[:sum {:name "cohort_size"} [:field {} "cohort_size"]]
+                             [:sum {:name "retained"} [:field {} "retained"]]
+                             [:/ {:name "avg_events"}
+                              [:sum {} [:field {} "events"]]
+                              [:sum {} [:field {} "returners"]]]
+                             [:/ {:name "retention"}
+                              [:sum {} [:field {} "retained"]]
+                              [:sum {} [:field {} "cohort_size"]]]]
+               :breakout    [[:field {} "offset"]]}
+              (last (:stages query))))
+      (is (= ["offset" "cohort_size" "retained" "avg_events" "retention"]
+             (map :name (lib/returned-columns query)))))
+    (testing "\"or later\" still counts a cohort's people up to their last return before they are pooled"
+      (is (=? [[:window {:lib/expression-name "retained"} some? {:partition-by [[:field {} "cohort"]]}]
+               [:coalesce {:lib/expression-name "events"} some? 0]
+               [:coalesce {:lib/expression-name "returners"} some? 0]]
+              (-> (analysis/->mbql (assoc average :cohorts.return-rule :or-later)) :stages (nth 2) :expressions))))
+    (testing "only the curves have an average: the table keeps a row per cohort"
+      (doseq [view [:table nil]]
+        (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
+               (map :name (lib/returned-columns (analysis/->mbql (assoc average :cohorts.view view))))))))
+    (testing "a drill from the average names only the offset, and lists the people of every cohort who came back at it"
+      (let [offset (m/find-first (comp #{"offset"} :name) (lib/returned-columns query))
+            drill  (analysis/->mbql (assoc average :drill {:type       :actors
+                                                           :dimensions [{:column (column/column-unique-key offset)
+                                                                         :value  2}]}))]
+        (is (mr/validate ::lib.schema/query drill))
+        (is (=? {:filters [[:= {} [:field {} "returned"] 1]
+                           [:= {} [:field {} "offset"] 2]]}
+                (last (:stages drill))))
+        (is (= ["USER_ID" "cohort" "offset" "events"]
+               (take 4 (map :name (lib/returned-columns drill)))))))))
+
 (deftest ^:parallel cohorts-drill-test
   (let [analysis    (make-cohorts-analysis)
         result-cols (m/index-by :name (lib/returned-columns (analysis/->mbql analysis)))

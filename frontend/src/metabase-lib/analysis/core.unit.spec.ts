@@ -329,8 +329,18 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
         "display.settings": { "cohort.density": "compact" },
       },
     });
+    // The average has no cohort to name.
+    const drill: AnalysisDrill = {
+      type: "actors",
+      dimensions: [
+        {
+          column: getColumnKey(LibAnalysis.buildQuery(analysis), "offset"),
+          value: 2,
+        },
+      ],
+    };
     const jsAnalysis = LibAnalysis.toJsAnalysis(
-      LibAnalysis.updateAnalysis(analysis, { drill: getCohortDrill(analysis) }),
+      LibAnalysis.updateAnalysis(analysis, { drill }),
     );
 
     expect(
@@ -1069,6 +1079,36 @@ describe("buildQuery for Cohorts", () => {
       "avg_events",
       "retention",
     ]);
+  });
+
+  it("gives the average of the curves a row per offset, without the cohort", () => {
+    const average = setup({
+      kind: "cohorts",
+      changes: { "cohorts.view": "curves", "cohorts.lines": "average" },
+    });
+
+    expect(getColumnNames(LibAnalysis.buildQuery(average))).toEqual([
+      "offset",
+      "cohort_size",
+      "retained",
+      "avg_events",
+      "retention",
+    ]);
+  });
+
+  it("builds the table's query whatever the lines are, which only the curves have", () => {
+    const setupTable = (changes: AnalysisChanges) =>
+      setup({
+        kind: "cohorts",
+        changes: { ...changes, "cohorts.view": "table" },
+      });
+
+    expect(
+      areBuiltQueriesEqual(
+        setupTable({ "cohorts.lines": "each" }),
+        setupTable({ "cohorts.lines": "average" }),
+      ),
+    ).toBe(true);
   });
 
   it("builds a query that lists a cell's people for a drill", () => {
