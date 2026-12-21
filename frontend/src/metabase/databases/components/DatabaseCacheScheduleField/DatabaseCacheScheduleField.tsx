@@ -2,7 +2,6 @@
 import { useField, useFormikContext } from "formik";
 import type { JSX, ReactNode } from "react";
 import { useCallback } from "react";
-import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { Schedule } from "metabase/common/components/Schedule";
@@ -14,6 +13,8 @@ import type {
   ScheduleSettings,
   ScheduleType,
 } from "metabase-types/api";
+
+import { SCAN_ONLY_USED_FIELD_VALUES_SETTING } from "../../utils/settings";
 
 import { ScheduleModePicker } from "./ScheduleModePicker";
 import type { ScheduleMode } from "./types";
@@ -46,40 +47,28 @@ export const DatabaseCacheScheduleField = ({
     [setValue],
   );
 
-  const handleFullSyncSelect = useCallback(() => {
-    setFieldValue("is_full_sync", true);
-    setFieldValue("is_on_demand", false);
-    const isChangingOption = !values.is_full_sync;
-    if (isChangingOption) {
-      // We only want to set the default schedule if user is changing a schedule option.
-      setValue(DEFAULT_SCHEDULE);
-    } else {
-      // "Regularly, on a schedule" ScheduleOption has a form inside.
-      // Interacting with form elements causes this handleFullSyncSelect handler to be called.
-      // We don't want to reset schedule state in this case.
-    }
-  }, [setFieldValue, setValue, values]);
-
-  const handleOnDemandSyncSelect = useCallback(() => {
-    setFieldValue("is_full_sync", false);
-    setFieldValue("is_on_demand", true);
-    setValue(null);
-  }, [setFieldValue, setValue]);
-
-  const handleNoneSyncSelect = useCallback(() => {
-    setFieldValue("is_full_sync", false);
-    setFieldValue("is_on_demand", false);
-    setValue(null);
-  }, [setFieldValue, setValue]);
+  // Only for an existing database: the create endpoint ignores `settings`.
+  const canScanOnlyUsed = values.id !== undefined;
 
   const scheduleMode = getScheduleMode(values);
+  const hasSchedule = scheduleMode === "full" || scheduleMode === "full-used";
 
-  const handleScheduleModeChange = (scheduleMode: ScheduleMode) => {
-    match(scheduleMode)
-      .with("full", handleFullSyncSelect)
-      .with("on-demand", handleOnDemandSyncSelect)
-      .with("none", handleNoneSyncSelect)
-      .exhaustive();
+  const handleScheduleModeChange = (nextMode: ScheduleMode) => {
+    const isNextScheduled = nextMode === "full" || nextMode === "full-used";
+    setFieldValue("is_full_sync", isNextScheduled);
+    setFieldValue("is_on_demand", nextMode === "on-demand");
+    if (canScanOnlyUsed) {
+      setFieldValue("settings", {
+        ...values.settings,
+        [SCAN_ONLY_USED_FIELD_VALUES_SETTING]: nextMode === "full-used",
+      });
+    }
+    if (!isNextScheduled) {
+      setValue(null);
+    } else if (!hasSchedule) {
+      // Keep the schedule the user has when both modes have one.
+      setValue(DEFAULT_SCHEDULE);
+    }
   };
 
   return (
@@ -87,15 +76,22 @@ export const DatabaseCacheScheduleField = ({
       <ScheduleModePicker
         value={scheduleMode}
         onChange={handleScheduleModeChange}
+        hasFullUsedMode={canScanOnlyUsed}
       />
 
-      {scheduleMode === "full" && (
+      {hasSchedule && (
         <Schedule
           mt="lg"
           value={value ?? DEFAULT_SCHEDULE}
           scheduleOptions={SCHEDULE_OPTIONS}
           onScheduleChange={handleScheduleChange}
         />
+      )}
+
+      {scheduleMode === "full-used" && (
+        <Box c="text-secondary" fz="sm" maw={rem(620)} mt="sm">
+          {t`Each scheduled scan skips the filter values that nobody used since the last scan. So a filter can show values that are up to 14 days old, plus the time between two scans. A failed scan does not refresh them.`}
+        </Box>
       )}
 
       {scheduleMode === "on-demand" && (
@@ -110,7 +106,9 @@ export const DatabaseCacheScheduleField = ({
 
 function getScheduleMode(values: DatabaseData): ScheduleMode {
   if (values.is_full_sync) {
-    return "full";
+    const isScanOnlyUsed =
+      values.settings?.[SCAN_ONLY_USED_FIELD_VALUES_SETTING] === true;
+    return isScanOnlyUsed ? "full-used" : "full";
   }
 
   if (values.is_on_demand) {

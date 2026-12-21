@@ -742,6 +742,21 @@
   (let [cast-form [:cast [:current-timestamp] (if (= db-type :mysql) :char :text)]]
     (:timestamp (t2/query-one {:select [[cast-form :timestamp]]}))))
 
+(defn current-timestamp-expression
+  "A HoneySQL expression of the app database's time now, to select with other columns. Pass the value that it reads
+  to [[->current-timestamp]]."
+  []
+  (case (mdb.connection/db-type)
+    :postgres [:statement_timestamp]
+    :h2       [:cast [:current-timestamp] :timestamp-with-time-zone]
+    [:current-timestamp]))
+
+(defn ->current-timestamp
+  "The value that [[current-timestamp-expression]] read, as the `OffsetDateTime` that [[current-timestamp]] returns."
+  [now]
+  (cond-> now
+    (instance? LocalDateTime now) (t/offset-date-time (t/zone-id))))
+
 (mu/defn current-timestamp :- (ms/InstanceOfClass OffsetDateTime)
   "The app database's time now, at its best precision, as an `OffsetDateTime`. A time read here and a `created_at`
   that the app database stamped are times of one clock, whatever the clock of this server reads.
@@ -760,13 +775,7 @@
   In the hour that a zone repeats in autumn, a local time is two instants. Both sides then take the earlier one,
   so the difference between two times is right unless the clock change is between them."
   []
-  (let [now (:now (t2/query-one {:select [[(case (mdb.connection/db-type)
-                                             :postgres [:statement_timestamp]
-                                             :h2       [:cast [:current-timestamp] :timestamp-with-time-zone]
-                                             [:current-timestamp])
-                                           :now]]}))]
-    (cond-> now
-      (instance? LocalDateTime now) (t/offset-date-time (t/zone-id)))))
+  (->current-timestamp (:now (t2/query-one {:select [[(current-timestamp-expression) :now]]}))))
 
 (def ^:private unmigrated-settings-where
   [:and [:= :value_with_aad nil] [:not= :value nil] [:not= :value ""]])

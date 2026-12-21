@@ -9,7 +9,7 @@
    [metabase.warehouse-schema.models.field-values :as field-values]
    [toucan2.core :as t2]))
 
-(declare get-or-create-field-values! get-or-create-field-values-with-hash-input!)
+(declare get-or-create-field-values! get-or-create-field-values-with-hash-input! record-advanced-uses!)
 
 (defn get-or-create-field-values-for-current-user!*
   "Fetch cached FieldValues for a `field`, creating them if needed if the Field should have FieldValues."
@@ -143,10 +143,12 @@
        (default-field-id->field-values-for-current-user
         (map u/the-id normal-fields)))
      ;; for sandboxed (or otherwise advanced) fields, fetch the sandboxed values individually.
-     (let [stored (stored-advanced-field-values advanced-fields hash-input)]
-       (into {} (for [{field-id :id, :as field} advanced-fields]
-                  [field-id (select-keys (get-or-create-field-values-with-hash-input! field nil (hash-input field) nil stored)
-                                         [:values :human_readable_values :field_id])]))))))
+     (let [stored (stored-advanced-field-values advanced-fields hash-input)
+           by-id  (into {} (for [{field-id :id, :as field} advanced-fields]
+                             [field-id (get-or-create-field-values-with-hash-input! field nil (hash-input field) nil
+                                                                                    stored)]))]
+       (record-advanced-uses! (vals by-id))
+       (update-vals by-id #(select-keys % [:values :human_readable_values :field_id]))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                             Advanced FieldValues                                               |
@@ -213,6 +215,12 @@
         (recur field constraints hash-input extra parameters.db/advanced-field-values))
       fv)))
 
+(defn- record-advanced-uses!
+  "Record a use of each advanced FieldValues among `field-values`, which a read returns to the current user. A use
+  keeps the full list of their Field in the routine scan."
+  [field-values]
+  (field-values/record-uses! (filterv #(= :advanced (some-> % :type keyword)) field-values)))
+
 (defn- get-or-create-field-values-with-hash-input!
   ([field constraints hash-input]
    (get-or-create-field-values-with-hash-input! field constraints hash-input nil))
@@ -230,9 +238,10 @@
   ([field] (get-or-create-field-values! field nil nil))
   ([field constraints] (get-or-create-field-values! field constraints nil))
   ([field constraints extra]
-   (get-or-create-field-values-with-hash-input! field constraints
-                                                (hash-input-for-field-values field constraints extra)
-                                                extra)))
+   (u/prog1 (get-or-create-field-values-with-hash-input! field constraints
+                                                         (hash-input-for-field-values field constraints extra)
+                                                         extra)
+     (record-advanced-uses! [<>]))))
 
 (defn get-or-create-field-values-by-field-id!
   "Calls [[get-or-create-field-values!]] for each of `fields`, resolving the current user's restrictions once per table.
@@ -248,11 +257,12 @@
                       (:id field)))
         last-used  (field-values/fields-last-used-at (vec (vals cached)))
         stored     (stored-advanced-field-values fields hash-input)]
-    (into {} (for [{:keys [id] :as field} fields
-                   :let [fv (get cached id)]]
-               [id (or (when (and fv (not (field-values/inactive? fv (get last-used id)))) fv)
-                       (get-or-create-field-values-with-hash-input! field nil (hash-input field) nil stored)
-                       {})]))))
+    (u/prog1 (into {} (for [{:keys [id] :as field} fields
+                            :let [fv (get cached id)]]
+                        [id (or (when (and fv (not (field-values/inactive? fv (get last-used id)))) fv)
+                                (get-or-create-field-values-with-hash-input! field nil (hash-input field) nil stored)
+                                {})]))
+      (record-advanced-uses! (vals <>)))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                               Public functions                                                 |

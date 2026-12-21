@@ -726,6 +726,33 @@
   [field-values-id :- ms/PositiveInt]
   (t2/update! :model/FieldValues :id field-values-id {:last_used_at [:current-timestamp]}))
 
+(mu/defn field-values-use-times :- [:sequential [:map
+                                                 [:id              ms/PositiveInt]
+                                                 [:last_used_at    [:maybe ms/TemporalInstant]]
+                                                 [:last_scanned_at [:maybe ms/TemporalInstant]]
+                                                 [:now             ms/TemporalInstant]]]
+  "For each of the FieldValues with `ids`: its `last_used_at`, the `last_scanned_at` of the full FieldValues of its
+  Field, and the app DB's current time as `:now`, so that a caller compares them on one clock."
+  [ids :- [:sequential ms/PositiveInt]]
+  (let [table (t2/table-name :model/FieldValues)]
+    (app-db/select-batched
+     #(mapv (fn [row] (update (into {} row) :now app-db/->current-timestamp))
+            (t2/query {:select    [:fv.id :fv.last_used_at :full.last_scanned_at
+                                   [(app-db/current-timestamp-expression) :now]]
+                       :from      [[table :fv]]
+                       :left-join [[table :full] [:and [:= :full.field_id :fv.field_id] [:= :full.type "full"]]]
+                       :where     [:in :fv.id %]}))
+     ids)))
+
+(mu/defn stamp-field-values-used! :- :int
+  "Stamp `last_used_at` on the FieldValues with `ids` at the app DB's current time, and return the number updated.
+  Writes the table, not the model, so it runs no hooks."
+  [ids :- [:sequential ms/PositiveInt]]
+  (app-db/sum-batched app-db/update-partition-size
+                      #(t2/update! (t2/table-name :model/FieldValues) {:id [:in %]}
+                                   {:last_used_at [:current-timestamp]})
+                      ids))
+
 (mu/defn app-db-now :- ms/TemporalInstant
   "The current time according to the application database, as [[app-db/current-timestamp]] gives it."
   []

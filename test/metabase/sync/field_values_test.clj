@@ -7,6 +7,7 @@
    [metabase.analyze.core :as analyze]
    [metabase.driver.util :as driver.u]
    [metabase.logger.core :as logger]
+   [metabase.parameters.chain-filter :as chain-filter]
    [metabase.query-processor :as qp]
    [metabase.sync.analyze :as sync.analyze]
    [metabase.sync.analyze.test-util :as analyze.tu]
@@ -931,3 +932,305 @@
                      :when (and (str/starts-with? (str msg) "Error fetching union distinct values")
                                 (str/includes? (str msg) (:name table)))]
                  (select-keys context ["db-id" "db-name"]))))))))
+
+(defn- price-list
+  "The full FieldValues of `venues.price`."
+  []
+  (t2/select-one :model/FieldValues :field_id (mt/id :venues :price) :type :full))
+
+(defn- linked-price-list
+  "The FieldValues of `venues.price` for the linked filter that [[open-linked-filter]] opens."
+  []
+  (t2/select-one :model/FieldValues :field_id (mt/id :venues :price) :type :advanced))
+
+(defn- do-with-only-used-lists!
+  "Call `thunk` in a copy of the test Database with the used-lists setting `only-used?` and a full list of
+  `venues.price`."
+  [only-used? thunk]
+  (mt/with-temp-copy-of-db
+    (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :venues :price)))
+    (t2/update! :model/Database :id (mt/id) {:settings {:scan-only-used-field-values only-used?}})
+    (thunk)))
+
+(defn- set-list!
+  "Write the `columns` of the FieldValues `fv` as they are, without the hooks of the model."
+  [fv columns]
+  (t2/update! (t2/table-name :model/FieldValues) {:id (:id fv)} columns))
+
+(defn- ago [amount]
+  (t/minus (t/offset-date-time) amount))
+
+(defn- mark-list!
+  "Give the full list of `venues.price` a value that the warehouse does not have, a use `used` ago and a scan `scanned`
+  ago, or no recorded scan when `scanned` is nil."
+  [used scanned]
+  (set-list! (price-list) {:values          "[\"XX\"]"
+                           :last_used_at    (ago used)
+                           :last_scanned_at (some-> scanned ago)}))
+
+(defn- list-read?
+  "Whether a scan read the list that [[mark-list!]] marked."
+  []
+  (= [1 2 3 4] (:values (price-list))))
+
+(defn- routine-scan! []
+  (sync.field-values/update-field-values! (mt/id) {:reason :routine}))
+
+(defn- open-linked-filter
+  "Open the filter of `venues.price` linked to the category BBQ, and return its values."
+  []
+  (:values (chain-filter/chain-filter (mt/id :venues :price)
+                                      [{:field-id (mt/id :categories :name) :op := :value "BBQ"}])))
+
+(deftest routine-scan-without-the-setting-reads-unused-list-test
+  (testing "without the used-lists setting, the routine scan reads a list not used since its last scan"
+    (do-with-only-used-lists!
+     false
+     (fn []
+       (mark-list! (t/hours 48) (t/hours 24))
+       (routine-scan!)
+       (is (list-read?))))))
+
+(deftest routine-scan-reads-only-used-lists-test
+  (testing "with the used-lists setting, the routine scan"
+    (do-with-only-used-lists!
+     true
+     (fn []
+       (testing "does not read a list not used since its last scan"
+         (mark-list! (t/hours 48) (t/hours 24))
+         (routine-scan!)
+         (is (not (list-read?))))
+       (testing "reads a list used since its last scan, and records the scan"
+         (mark-list! (t/hours 2) (t/hours 24))
+         (routine-scan!)
+         (is (list-read?))
+         (is (t/after? (:last_scanned_at (price-list)) (ago (t/hours 1)))))
+       (testing "does not read it again when nobody used it after that scan"
+         (set-list! (price-list) {:values "[\"XX\"]"})
+         (routine-scan!)
+         (is (not (list-read?))))
+       (testing "reads a list with no recorded scan"
+         (mark-list! (t/hours 48) nil)
+         (routine-scan!)
+         (is (list-read?)))
+       (testing "reads a list when another list of its Field was used since its last scan"
+         (mark-list! (t/hours 48) (t/hours 24))
+         (mt/with-temp [:model/FieldValues _ {:field_id     (mt/id :venues :price)
+                                              :type         :advanced
+                                              :hash_key     "used-list"
+                                              :values       ["1"]
+                                              :last_used_at (t/offset-date-time)}]
+           (routine-scan!)
+           (is (list-read?))))))))
+
+(deftest other-scans-ignore-the-used-lists-setting-test
+  (do-with-only-used-lists!
+   true
+   (fn []
+     (let [table  (t2/select-one :model/Table :id (mt/id :venues))
+           result (fn [_] {:start-time (t/instant) :end-time (t/instant) :steps []})]
+       (doseq [[scan scan!] {"a manual rescan of the Table"
+                             #(sync.field-values/rescan-field-values-for-table! table)
+
+                             "the sync of one Table, as after an upload or a transform run"
+                             #(sync.field-values/update-field-values-for-table! table)
+
+                             "the sync of the Database, as after the notify API"
+                             #(mt/with-dynamic-fn-redefs [sync-metadata/sync-db-metadata! result
+                                                          sync.analyze/analyze-db!        result]
+                                ;; a first sync has no FieldValues phase
+                                (t2/update! :model/Database :id (mt/id) {:initial_sync_status "complete"})
+                                (sync/sync-database! (mt/id)))}]
+         (testing (str scan " reads a list not used since its last scan")
+           (mark-list! (t/hours 48) (t/hours 24))
+           (scan!)
+           (is (list-read?))))))))
+
+(deftest use-during-a-scan-counts-as-a-use-after-the-scan-test
+  (testing "with the used-lists setting, a use while the scan runs makes the next routine scan read the list"
+    (do-with-only-used-lists!
+     true
+     (fn []
+       (mark-list! (t/hours 2) (t/hours 24))
+       (let [read-values! (mt/original-fn #'distinct-batch/run-distinct-batch)]
+         (mt/with-dynamic-fn-redefs [distinct-batch/run-distinct-batch
+                                     (fn [& args]
+                                       (u/prog1 (apply read-values! args)
+                                         ;; someone opens the filter after the read and before the scan saves
+                                         (field-values/touch-field-values! (price-list))))]
+           (routine-scan!)))
+       (is (list-read?))
+       (set-list! (price-list) {:values "[\"XX\"]"})
+       (routine-scan!)
+       (is (list-read?))))))
+
+(deftest used-lists-scan-statement-count-test
+  (mt/with-dynamic-fn-redefs [qp/process-query distinct-values-a-and-b]
+    (let [prepare! (fn [only-used?]
+                     (fn [database]
+                       (add-field-values! database)
+                       (update-field-values! database)
+                       (t2/update! :model/Database :id (:id database)
+                                   {:settings {:scan-only-used-field-values only-used?}})
+                       ;; the lists of C0 and C4 were used since that scan, the others a day before it
+                       (let [field-ids (fn [& conds]
+                                         (apply t2/select-pks-vec :model/Field
+                                                :table_id [:in (t2/select-pks-vec :model/Table :db_id (:id database))]
+                                                conds))]
+                         (t2/update! (t2/table-name :model/FieldValues) {:field_id [:in (field-ids)] :type "full"}
+                                     {:last_used_at (t/minus (t/offset-date-time) (t/days 1))})
+                         (t2/update! (t2/table-name :model/FieldValues)
+                                     {:field_id [:in (field-ids :name [:in ["C0" "C4"]])] :type "full"}
+                                     {:last_used_at (t/plus (t/offset-date-time) (t/hours 1))}))))
+          scan!    (fn [database]
+                     (#'sync.field-values/update-field-values-for-database! (driver.u/lib-database (:id database))
+                                                                            {:reason :routine}))]
+      (testing "the setting takes effect: the scan reads only the used lists"
+        (let [last-probed (atom nil)
+              probed      (fn [only-used?]
+                            (analyze.tu/statement-count 4 5 list-or-plain-field (prepare! only-used?)
+                                                        (fn [database]
+                                                          (reset! last-probed (:probed (scan! database))))))]
+          (probed false)
+          (let [all @last-probed]
+            (probed true)
+            (is (< @last-probed all)))))
+      (testing "with the used-lists setting, the scan issues as many statements for 16 Tables as for 4"
+        (let [[small large] (analyze.tu/statement-counts-by-tables list-or-plain-field (prepare! true) scan!)]
+          (is (= small large))))
+      (testing "the setting adds one statement to the scan of a group of Tables: the read of the latest uses"
+        (is (= (mapv inc (analyze.tu/statement-counts-by-tables list-or-plain-field (prepare! false) scan!))
+               (analyze.tu/statement-counts-by-tables list-or-plain-field (prepare! true) scan!)))))))
+
+(deftest routine-scan-replaces-values-written-through-the-api-test
+  (doseq [only-used? [false true]]
+    (testing (format "with the used-lists setting %s, the routine scan replaces values written over a scanned list"
+                     only-used?)
+      (do-with-only-used-lists!
+       only-used?
+       (fn []
+         (set-list! (price-list) {:last_used_at (ago (t/hours 48)) :last_scanned_at (ago (t/hours 24))})
+         (mt/user-http-request :crowberto :post 200 (format "field/%d/values" (mt/id :venues :price))
+                               {:values [["XX"]]})
+         (is (= ["XX"] (:values (price-list))))
+         (routine-scan!)
+         (is (list-read?)))))))
+
+(deftest linked-filter-use-within-the-hour-after-its-stamp-test
+  (doseq [stamped [80 40]]
+    (testing (format (str "a linked filter's list stamped %d minutes ago and opened after a scan 20 minutes ago makes "
+                          "the next routine scan read the full list")
+                     stamped)
+      (do-with-only-used-lists!
+       true
+       (fn []
+         (open-linked-filter)
+         (set-list! (linked-price-list) {:last_used_at (ago (t/minutes stamped))})
+         (mark-list! (t/hours 48) (t/minutes 20))
+         (is (= [[1] [2] [3]] (open-linked-filter)))
+         (routine-scan!)
+         (is (list-read?)))))))
+
+(deftest string-value-turns-on-the-used-lists-setting-test
+  (doseq [value [true "true"]]
+    (testing (format "the used-lists setting saved as %s makes the routine scan skip an unused list" (pr-str value))
+      (do-with-only-used-lists!
+       false
+       (fn []
+         (mt/user-http-request :crowberto :put 200 (str "database/" (mt/id))
+                               {:settings {:scan-only-used-field-values value}})
+         (mark-list! (t/hours 48) (t/hours 24))
+         (routine-scan!)
+         (is (not (list-read?))))))))
+
+(defn- pass-a-day!
+  "Move the times of the FieldValues of `venues.price` back by a day, then run the routine scan."
+  []
+  (doseq [fv (t2/select [(t2/table-name :model/FieldValues) :id :created_at :updated_at :last_used_at :last_scanned_at]
+                        :field_id (mt/id :venues :price))]
+    (set-list! fv (update-vals (dissoc (into {} fv) :id) #(some-> % (t/minus (t/days 1))))))
+  (routine-scan!))
+
+(deftest linked-filter-drops-deleted-value-after-inactivity-test
+  (doseq [only-used? [false true]]
+    (testing (format (str "with the used-lists setting %s, a linked filter opened after 20 days without a use does "
+                          "not offer a value deleted on the first day")
+                     only-used?)
+      (do-with-only-used-lists!
+       only-used?
+       (fn []
+         (open-linked-filter)
+         ;; both lists still have the value 5, which the warehouse no longer has
+         (set-list! (linked-price-list) {:values "[1,2,3,5]" :last_used_at (ago (t/hours 2))})
+         (set-list! (price-list) {:values          "[1,2,3,4,5]"
+                                  :last_used_at    (ago (t/hours 2))
+                                  :last_scanned_at (ago (t/hours 1))})
+         (is (= [[1] [2] [3] [5]] (open-linked-filter)))
+         (set-list! (linked-price-list) {:last_used_at (ago (t/hours 2))})
+         (dotimes [_ 20]
+           (pass-a-day!))
+         (is (= [[1] [2] [3]] (open-linked-filter))))))))
+
+(deftest linked-filter-use-keeps-the-full-list-in-the-scan-without-the-setting-test
+  (testing "without the used-lists setting"
+    (do-with-only-used-lists!
+     false
+     (fn []
+       (testing "a full list used 2 days ago is read"
+         (mark-list! (t/days 2) (t/days 1))
+         (routine-scan!)
+         (is (list-read?)))
+       (testing "a full list used 20 days ago is read when a linked filter's list made 15 days ago is opened today"
+         (open-linked-filter)
+         (set-list! (linked-price-list) {:created_at (ago (t/days 15)) :last_used_at (ago (t/days 15))})
+         (mark-list! (t/days 20) (t/days 7))
+         (is (= [[1] [2] [3]] (open-linked-filter)))
+         (routine-scan!)
+         (is (list-read?)))))))
+
+(deftest full-list-use-makes-the-routine-scan-read-it-test
+  (testing "with the used-lists setting, opening an unrestricted filter makes the next routine scan read its list"
+    (do-with-only-used-lists!
+     true
+     (fn []
+       (mark-list! (t/hours 48) (t/hours 24))
+       (testing "not opened: not read"
+         (routine-scan!)
+         (is (not (list-read?))))
+       (testing "opened: the stored list is returned, and then read"
+         (is (= [["XX"]]
+                (:values (mt/user-http-request :crowberto :get 200 (format "field/%d/values" (mt/id :venues :price))))))
+         (routine-scan!)
+         (is (list-read?)))))))
+
+(deftest linked-filter-use-makes-the-routine-scan-read-the-full-list-test
+  (testing (str "with the used-lists setting, opening a linked filter with a stored list makes the next routine scan "
+                "read the full list")
+    (do-with-only-used-lists!
+     true
+     (fn []
+       (open-linked-filter)
+       (set-list! (linked-price-list) {:last_used_at (ago (t/hours 48))})
+       (mark-list! (t/hours 48) (t/hours 24))
+       (testing "not opened: not read"
+         (routine-scan!)
+         (is (not (list-read?))))
+       (testing "opened: read"
+         (is (= [[1] [2] [3]] (open-linked-filter)))
+         (routine-scan!)
+         (is (list-read?)))))))
+
+(deftest routine-scan-skips-inactive-list-without-recorded-scan-test
+  (doseq [only-used? [false true]]
+    (testing (format "with the used-lists setting %s, of the lists without a recorded scan" only-used?)
+      (do-with-only-used-lists!
+       only-used?
+       (fn []
+         (testing "one not used for 30 days is not read"
+           (mark-list! (t/days 30) nil)
+           (routine-scan!)
+           (is (not (list-read?))))
+         (testing "one used 2 days ago is read"
+           (mark-list! (t/days 2) nil)
+           (routine-scan!)
+           (is (list-read?))))))))
