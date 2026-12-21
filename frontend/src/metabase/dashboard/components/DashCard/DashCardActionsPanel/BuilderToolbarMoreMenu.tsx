@@ -3,6 +3,7 @@ import { t } from "ttag";
 
 import { supportsInlineParameters } from "metabase/dashboard/utils";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
+import { useDispatch } from "metabase/redux";
 import { Icon, Menu, UnstyledButton } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import {
@@ -17,7 +18,13 @@ import {
   getDashboardParameterSections,
   getDefaultOptionForParameterSectionMap,
 } from "../../../utils/dashboard-options";
+import {
+  editCardQuery,
+  isInNotebookMode,
+  switchToNotebookMode,
+} from "../../CardQuerySidebar/actions";
 import type { CardDraft } from "../../CardQuerySidebar/card-draft";
+import { isNativeDatasetQuery } from "../../CardQuerySidebar/summarized-query";
 import { getSavedAggregationId } from "../../CardQuerySidebar/summary/utils";
 import { useCardDraft } from "../../CardQuerySidebar/use-card-draft";
 import { canEditQuestion } from "../DashCardMenu/utils";
@@ -73,6 +80,7 @@ export function BuilderToolbarMoreMenu({
   onAddClickBehavior,
   onAddParameter,
 }: Props) {
+  const dispatch = useDispatch();
   const draft = useCardDraft(dashcard);
   const goToLink = getGoToLink(draft);
 
@@ -85,7 +93,17 @@ export function BuilderToolbarMoreMenu({
     isQuestionDashCard(dashcard) &&
     question != null &&
     canEditQuestion(question);
-  const hasActions = canAddClickBehavior || canAddFilter;
+  // the same rules as "Edit in Notebook" in the card's panel
+  const canEditInNotebook =
+    isQuestionDashCard(dashcard) &&
+    !isInNotebookMode(dashcard) &&
+    !isNativeDatasetQuery(dashcard.card.dataset_query);
+  const hasActions = canEditInNotebook || canAddClickBehavior || canAddFilter;
+
+  const handleEditInNotebook = () => {
+    dispatch(switchToNotebookMode(dashcard.id));
+    dispatch(editCardQuery(dashcard.id));
+  };
 
   if (!hasActions && goToLink == null) {
     return null;
@@ -102,6 +120,12 @@ export function BuilderToolbarMoreMenu({
         </UnstyledButton>
       </Menu.Target>
       <Menu.Dropdown miw="13rem">
+        {canEditInNotebook && (
+          <Menu.Item
+            leftSection={<Icon name="notebook" />}
+            onClick={handleEditInNotebook}
+          >{t`Edit in Notebook`}</Menu.Item>
+        )}
         {canAddClickBehavior && (
           <Menu.Item
             leftSection={<Icon name="click" />}
