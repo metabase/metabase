@@ -33,7 +33,7 @@
 
 (set! *warn-on-reflection* true)
 
-;; `with-appdb-search-if-available-without-fallback` reads search tables before any `with-temp` has set up the app
+;; `with-appdb-search` reads search tables before any `with-temp` has set up the app
 ;; database.
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
@@ -108,7 +108,7 @@
 
 (deftest batch-of-updates-indexes-with-fixed-statements-test
   (testing "an update of 2 or 6 Cards in one batch reindexes them with the same number of statements"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (let [write (fn [ids]
                     (let [new-name (str (random-uuid))]
                       (queries.card/update-cards! (mapv (fn [id] {:id id :name new-name}) ids))))]
@@ -117,7 +117,7 @@
 
 (deftest card-children-deleted-with-the-card-enqueue-nothing-extra-test
   (testing "the revisions and moderation reviews a card delete removes don't enqueue re-derivations of their own"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card             {id :id} {}
                      :model/Revision         _        {:model       "Card"
                                                        :model_id    id
@@ -147,7 +147,7 @@
 
 (deftest only-deletes-are-captured-test
   (testing "only a delete is captured"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (is (nil? (#'search.events/capture-dependents [(assoc card-delete :operation :create)])))
       (is (nil? (#'search.events/capture-dependents [(assoc card-delete :operation :update)]))))))
 
@@ -187,7 +187,7 @@
 
 (deftest card-delete-capture-statement-count-test
   (testing "capture adds the same number of statements to a delete of 2 Cards and of 6, whatever else the delete runs"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (let [statements (fn [n]
                          (let [ids (t2/insert-returning-pks! :model/Card (repeatedly n #(mt/with-temp-defaults :model/Card)))]
                            (t2/with-call-count [call-count]
@@ -202,7 +202,7 @@
 
 (deftest delete-enqueues-one-bulk-update-test
   (testing "deleting a card enqueues exactly one re-derivation message, covering every model it feeds"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card {id :id} {}]
         (is (= [#{["action" [:= id :this.model_id]]
                   ["card" [:= id :this.id]]
@@ -213,7 +213,7 @@
 
 (deftest delete-of-a-joined-model-enqueues-the-fed-models-test
   (testing "deleting a row that only feeds other models' documents enqueues re-derivation for each of them"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card             {card-id :id} {}
                      :model/ModerationReview {mr-id :id}   {:moderated_item_type "card"
                                                             :moderated_item_id   card-id
@@ -228,7 +228,7 @@
 ;; false comparison, and ingestion would purge the card.
 (deftest review-status-update-respects-most-recent-test
   (testing "changing a superseded review's status queues nothing, while changing the current one's queues its card"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card             {card-id :id} {}
                      :model/ModerationReview {old-id :id}  {:moderated_item_type "card"
                                                             :moderated_item_id   card-id
@@ -247,7 +247,7 @@
 
 (deftest update-of-unindexed-column-reindexes-test
   (testing "an edit that changes no indexed column still refreshes the indexed last editor and update time"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Dashboard]
         (let [dash-id (:id (mt/user-http-request :rasta :post 200 "dashboard" {:name (mt/random-name)}))
               indexed #(t2/select-one [(search.index/active-table) :last_editor_id :model_updated_at]
@@ -259,7 +259,7 @@
 
 (deftest update-of-unread-joined-column-enqueues-only-readers-test
   (testing "an update reindexes the documents that read a column it set, not the ones it is joined into"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Collection {coll-id :id} {}
                      :model/Card       _            {:collection_id coll-id}
                      :model/Dashboard  _            {:collection_id coll-id}]
@@ -271,7 +271,7 @@
 
 (deftest self-assigned-updated-at-enqueues-nothing-test
   (testing "a write that keeps `updated_at` as it is reindexes nothing when no document reads the column it sets"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card {card-id :id} {}]
         ;; No search spec reads `result_metadata`: search reads it from the app DB at query time.
         (is (= [] (capture-enqueues! #(queries.card/update-cards! [{:id card-id :result_metadata [] :updated_at :updated_at}]))))
@@ -279,7 +279,7 @@
 
 (deftest revision-writes-enqueue-nothing-test
   (testing "a Revision written or deleted by Toucan publishes no event: the prune of old Revisions costs no read"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card {card-id :id} {}]
         (is (= [] (capture-enqueues! #(t2/insert! :model/Revision {:model    "Card"
                                                                    :model_id card-id
@@ -289,7 +289,7 @@
 
 (deftest revision-create-reindexes-its-dashboard-test
   (testing "a series edit writes no row of a dashboard's document, which the Revision that records it reindexes"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card {card-id :id}   {}
                      :model/Card {series-id :id} {}]
         (mt/with-model-cleanup [:model/Dashboard]
@@ -310,7 +310,7 @@
 
 (deftest revision-create-reindexes-its-entity-by-id-test
   (testing "the Revision of a dashboard reindexes it by its own id, whichever Revision the event is for"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Dashboard {dash-id :id} {:name "Revised Dashboard"}]
         (let [row  (fn [object] {:model "Dashboard" :model_id dash-id :user_id (mt/user->id :crowberto) :object object})
               older (row {:name "older"})]
@@ -325,7 +325,7 @@
 
 (deftest revision-create-reindexes-only-documents-that-read-it-test
   (testing "the Revision of a model reindexes the model's own documents, not its indexed values or actions"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card       {card-id :id} {:name "Indexed Model", :type :model}
                      :model/ModelIndex _             {:model_id   card-id
                                                       :pk_ref     (mt/$ids $venues.id)
@@ -349,7 +349,7 @@
 
 (deftest purge-one-on-delete-test
   (testing "deleting an indexed card purges its index row (appdb engine)"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Card]
         (let [[{id :id}] (queries.card/create-cards! [{:creator_id (mt/user->id :rasta)
                                                        :database_id (mt/id)
@@ -363,7 +363,7 @@
 
 (deftest api-delete-purges-card-from-index-test
   (testing "DELETE /api/card/:id removes the card from the appdb search index (#66775)"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Card]
         (let [[{id :id}] (queries.card/create-cards! [{:creator_id            (mt/user->id :rasta)
                                                        :database_id           (mt/id)
@@ -377,7 +377,7 @@
 
 (deftest api-delete-purges-dashboard-from-index-test
   (testing "DELETE /api/dashboard/:id removes the dashboard from the appdb search index (#66775)"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Dashboard]
         (let [id (:id (mt/user-http-request :rasta :post 200 "dashboard" {:name "Api Delete Purge Dashboard"}))]
           (is (= 1 (indexed-count "dashboard" id)))
@@ -386,7 +386,7 @@
 
 (deftest purge-bulk-on-delete-test
   (testing "bulk deletion purges every affected row (cards first, then their now-empty collection)"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Card :model/Collection]
         (let [[{coll-id :id}]     (collection/create-collections! [{:name "Temp Bulk Collection"}])
               [{c1 :id} {c2 :id}] (queries.card/create-cards! [{:creator_id (mt/user->id :rasta)
@@ -410,7 +410,7 @@
 
 (deftest superseded-review-delete-keeps-the-card-test
   (testing "deleting a review that is no longer the most recent leaves the card it reviewed in the index"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/ModerationReview :model/Card]
         (let [[{card-id :id}] (queries.card/create-cards! [(assoc {:creator_id             (mt/user->id :rasta)
                                                                    :database_id            (mt/id)
@@ -431,7 +431,7 @@
 
 (deftest purge-cascaded-action-on-model-delete-test
   (testing "deleting a model card purges the index entries for actions the database cascade removed with it"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Action :model/Card]
         (let [card-row         {:creator_id             (mt/user->id :rasta)
                                 :database_id            (mt/id)
@@ -452,7 +452,7 @@
 
 (deftest purge-cards-on-database-delete-test
   (testing "deleting a database purges the cards it deletes in bulk, and the actions that cascade with them"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Database {db-id :id} {}]
         (mt/with-model-cleanup [:model/Action :model/Card]
           (let [mp                (lib-be/application-database-metadata-provider db-id)
@@ -476,7 +476,7 @@
 
 (deftest database-delete-reconciles-despite-a-failed-purge-test
   (testing "when purging a deleted database's cards throws, its cascaded documents are still reconciled"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Database {db-id :id}     {}
                      :model/Card     {card-id :id}   {:name "Db Failed Purge Model", :type :model, :database_id db-id}
                      :model/Action   {action-id :id} {:name "Db Failed Purge Action", :model_id card-id, :type :query}]
@@ -486,7 +486,7 @@
 
 (deftest database-delete-tombstones-later-chunks-despite-an-earlier-failure-test
   (testing "one tombstone chunk throwing does not cost the chunks after it"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       ;; A value var, not a function: with-dynamic-fn-redefs has nothing to intercept.
       (with-redefs [queries.card/tombstone-chunk-size 1]
         (mt/with-temp [:model/Database {db-id :id} {}]
@@ -515,7 +515,7 @@
 
 (deftest database-delete-survives-a-failed-cascade-enumeration-test
   (testing "a search error while enumerating a deleted database's cascades is logged, and the delete still succeeds"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Database {db-id :id}   {}
                      :model/Card     {card-id :id} {:name "Db Enumeration Failure Card", :database_id db-id}]
         (mt/with-dynamic-fn-redefs [search/cascading-documents (fn [_instances] (throw (ex-info "spec bug" {})))]
@@ -526,7 +526,7 @@
 
 (deftest database-delete-keeps-a-card-that-moved-away-test
   (testing "a card that moves to another database during the delete survives it, and keeps its search documents"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Database {db-id :id} {} :model/Database {other-id :id} {}]
         (mt/with-model-cleanup [:model/Card]
           (let [[{card-id :id}] (queries.card/create-cards! [{:creator_id (mt/user->id :rasta)
@@ -559,7 +559,7 @@
 
 (deftest unrelated-cascade-documents-are-not-purged-test
   (testing "deleting one model card purges its action and leaves another card's action alone"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Action :model/Card]
         (let [card-row                       {:creator_id             (mt/user->id :rasta)
                                               :database_id            (mt/id)
@@ -580,7 +580,7 @@
 
 (deftest cascading-documents-only-covers-unpurgeable-selectors-test
   (testing "only search-models ingestion cannot purge on its own are enumerated"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card   {card-id :id} {:name "Selector Shape Card", :type :model}
                      :model/Action {_ :id}       {:name "Shape Probe Action", :model_id card-id, :type :query}]
         (let [cascading (cascading-documents-of card-id)]
@@ -591,7 +591,7 @@
 
 (deftest moved-document-is-not-purged-test
   (testing "a document that stops matching the selector without being deleted keeps its index entry"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Action :model/Card]
         (let [card-row                      {:creator_id             (mt/user->id :rasta)
                                              :database_id            (mt/id)
@@ -622,7 +622,7 @@
 
 (deftest reconcile-only-queues-its-check-test
   (testing "reconciling queues one check per search-model, and runs no query on the committing thread"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (let [checked (atom 0)]
         (mt/with-dynamic-fn-redefs [search.ingestion/existing-doc-ids (fn [_search-model _ids]
                                                                         (swap! checked inc)
@@ -635,7 +635,7 @@
 
 (deftest reconcile-chunks-statements-test
   (testing "a reconcile checks and re-derives its ids in bounded chunks, so it cannot build an unbounded query"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card   {card-id :id} {:name "Chunking Model", :type :model}
                      :model/Action {_a1 :id}     {:name "Chunk Action 1", :model_id card-id, :type :query}
                      :model/Action {_a2 :id}     {:name "Chunk Action 2", :model_id card-id, :type :query}
@@ -662,7 +662,7 @@
 
 (deftest reconcile-reindex-failure-keeps-tombstones-test
   (testing "a reconcile whose re-index throws still removes the documents that stopped resolving"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Action :model/Card]
         (let [card-row                         {:creator_id             (mt/user->id :rasta)
                                                 :database_id            (mt/id)
@@ -689,7 +689,7 @@
 
 (deftest reconcile-check-failure-keeps-earlier-tombstones-test
   (testing "a survivor check that throws for a later chunk keeps the tombstones of the chunks before it"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card   {card-id :id} {:name "Failing Check Model", :type :model}
                      :model/Action {gone-id :id} {:name "Deleted Action", :model_id card-id, :type :query}]
         (let [unchecked-id     Long/MAX_VALUE
@@ -710,7 +710,7 @@
 
 (deftest cascade-enumeration-ceiling-test
   (testing "a fan-out past the ceiling is skipped rather than materialized"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card   {card-id :id} {:name "Ceiling Model", :type :model}
                      :model/Action {_a :id}      {:name "Ceiling Action", :model_id card-id, :type :query}]
         (is (contains? (cascading-documents-of card-id) "action"))
@@ -747,7 +747,7 @@
 
 (deftest reconcile-leaves-unenumerable-survivors-alone-test
   (testing "when the surviving documents cannot be enumerated, reconcile purges none of them"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Action :model/Card]
         (let [card-row         {:creator_id             (mt/user->id :rasta)
                                 :database_id            (mt/id)
@@ -769,7 +769,7 @@
 
 (deftest model-index-delete-purges-indexed-entities-test
   (testing "deleting a model index purges the indexed-entity documents its cascade removed, by their compound ids"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card {card-id :id} {:name "Indexed Model", :type :model}]
         (let [mi-id   (t2/insert-returning-pk! :model/ModelIndex {:model_id   card-id
                                                                   :pk_ref     (mt/$ids $venues.id)
@@ -792,7 +792,7 @@
 
 (deftest rollback-discards-handoff-and-leaves-the-row-test
   (testing "a rolled-back delete discards its post-commit handoff, and the row survives"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card {id :id} {}]
         (is (empty? (capture-enqueues!
                      #(is (thrown? clojure.lang.ExceptionInfo
@@ -803,7 +803,7 @@
 
 (deftest failed-reindex-still-reconciles-cascades-test
   (testing "when the re-derivation of the deleted rows throws, the cascade reconcile still runs"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card {card-id :id} {:name "Failing Reindex Model", :type :model}]
         (let [mi-id   (t2/insert-returning-pk! :model/ModelIndex {:model_id   card-id
                                                                   :pk_ref     (mt/$ids $venues.id)
@@ -821,13 +821,13 @@
 
 (deftest cascade-enumeration-failure-keeps-the-delete-test
   (testing "a search error while enumerating cascaded documents is logged, and the delete still succeeds"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card {card-id :id} {:name "Enumeration Failure Model", :type :model}]
         (mt/with-dynamic-fn-redefs [search/cascading-documents (fn [_instances] (throw (ex-info "spec bug" {})))]
           (delete-cards-by-hand! [card-id]))
         (is (false? (t2/exists? :model/Card :id card-id))))))
   (testing "a database error inside the enumeration query leaves the delete able to run and commit"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card {card-id :id} {:name "Enumeration SQL Error Model", :type :model}]
         ;; The bad column fails inside the enumeration's own nested transaction. On PostgreSQL, the delete below can
         ;; only run if that savepoint rolled back cleanly.
@@ -849,7 +849,7 @@
 
 (deftest cascade-enumeration-interrupt-is-restored-test
   (testing "an interrupt while enumerating one search-model's cascades skips it and keeps the thread interrupted"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card   {card-id :id} {:name "Interrupted Enumeration Model", :type :model}
                      :model/Action _             {:name "Unenumerated Action", :model_id card-id, :type :query}]
         (is (= {:result nil, :interrupted? true}
@@ -859,7 +859,7 @@
 
 (deftest dependents-interrupt-is-restored-test
   (testing "an interrupt in the capture dependents hook skips the enumeration and keeps the thread interrupted"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (is (= {:result nil, :interrupted? true}
              (mt/with-dynamic-fn-redefs [search/cascading-documents (fn [_instances]
                                                                       (throw (InterruptedException. "interrupted")))]
@@ -867,7 +867,7 @@
 
 (deftest reconcile-interrupt-stops-and-is-restored-test
   (testing "an interrupt while reconciling stops the remaining search-models and reaches the caller"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (let [checked (atom [])
             outcome (mt/with-dynamic-fn-redefs [search.ingestion/existing-doc-ids
                                                 (fn [search-model _ids]
@@ -882,7 +882,7 @@
 
 (deftest capture-failure-keeps-delete-test
   (testing "a search error while enumerating the dependents of a delete is logged, and the delete still succeeds"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card {id :id} {:name "Capture Failure Card"}]
         (mt/with-dynamic-fn-redefs [search/cascading-documents (fn [_instances] (throw (ex-info "spec bug" {})))]
           (delete-cards-by-hand! [id]))
@@ -890,7 +890,7 @@
 
 (deftest one-search-model-failure-keeps-the-others-test
   (testing "an enumeration failure for one search-model leaves the others enumerated"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card   {card-id :id} {:name "Partial Enumeration Model", :type :model}
                      :model/Action {_ :id}       {:name "Still Enumerated Action", :model_id card-id, :type :query}]
         (let [doc-ids (mt/original-fn #'search.ingestion/doc-ids)]
@@ -900,7 +900,7 @@
                                                                    (doc-ids search-model where-clause)))]
             (is (contains? (cascading-documents-of card-id) "action")))))))
   (testing "a reconcile failure for one search-model leaves the others reconciled, and still reaches the caller"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card   {card-id :id}   {:name "Partial Reconcile Model", :type :model}
                      :model/Action {action-id :id} {:name "Purged Action", :model_id card-id, :type :query}]
         (let [cascading        (array-map "indexed-entity" #{"0:0"}
@@ -918,7 +918,7 @@
 
 (deftest batch-enqueues-one-ingestion-test
   (testing "the rows of one write hand one ingestion call to the index"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Card]
         (let [calls (capture-enqueues!
                      #(queries.card/create-cards! (vec (repeatedly 3 (fn [] (assoc (mt/with-temp-defaults :model/Card)
@@ -929,7 +929,7 @@
   (t2/select-one-fn :last_editor_id (search.index/active-table) :model search-model :model_id (str id)))
 
 (deftest revert-refreshes-indexed-last-editor-test
-  (search.tu/with-appdb-search-if-available-without-fallback
+  (search.tu/with-appdb-search
     (binding [search.ingestion/*force-sync* true]
       (mt/with-model-cleanup [:model/Card :model/Dashboard]
         (let [card-id (:id (mt/user-http-request :rasta :post 200 "card"

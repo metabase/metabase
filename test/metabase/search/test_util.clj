@@ -41,17 +41,12 @@
         (body-fn (select-keys {:A a, :B b, :C c, :D d, :E e, :F f, :G g, :H h} (keys docs)))))))
 
 (defmacro with-temp-index-table
-  "Create a temporary index table for the duration of the body.
-
-  The table belongs to the app DB, so app-DB support is the condition. [[metabase.search.core/supports-index?]] is
-  true for any active engine, so with semantic search enabled it would make MySQL and MariaDB try to build a table
-  their app DB cannot hold."
+  "Create a temporary index table for the duration of the body."
   [& body]
-  `(when (search.engine/supported-engine? :search.engine/appdb)
-     (search.index/with-temp-index-table
-       ;; We need ingestion to happen on the same thread so that it uses the right search index.
-       (with-sync-search-indexing
-         ~@body))))
+  `(search.index/with-temp-index-table
+     ;; We need ingestion to happen on the same thread so that it uses the right search index.
+     (with-sync-search-indexing
+       ~@body)))
 
 (defn index-labelled-documents!
   "Insert `docs` into the active app-db search index, in order. `docs` is a map or an ordered seq of
@@ -63,17 +58,6 @@
    (for [[label attrs] docs]
      (#'search.index/document->entry
       (#'search.ingestion/->document (merge {:model "card", :id (label->id label)} attrs))))))
-
-(defmacro with-temp-index-table-if-supported
-  "Like [[with-temp-index-table]], but always runs `body`, even when the app DB cannot support an index.
-
-  Use this for tests that cover both indexed and non-indexed behavior. Wrapping such a test in
-  [[with-temp-index-table]] would skip it entirely on MySQL and MariaDB."
-  [& body]
-  `(let [thunk# (fn [] ~@body)]
-     (if (search.engine/supported-engine? :search.engine/appdb)
-       (with-temp-index-table (thunk#))
-       (thunk#))))
 
 (defmacro with-appdb-search
   "Serve searches with the appdb engine, from a temporary index table, for the duration of the body."
@@ -88,13 +72,6 @@
      (with-temp-index-table
        (search/reindex! {:async? false :in-place? true})
        ~@body)))
-
-(defmacro with-appdb-search-if-available-without-fallback
-  "Create a temporary index table for the duration of the body.
-   Only runs if the app DB search engine is supported."
-  [& body]
-  `(when (search.engine/supported-engine? :search.engine/appdb)
-     (with-appdb-search ~@body)))
 
 (defmacro with-index-disabled
   "Skip any index maintenance during this test."
