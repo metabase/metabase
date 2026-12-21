@@ -177,11 +177,13 @@
                      (if (and (:agent-error? (ex-data e))
                               (not (can-show-repair-details? token-scopes)))
                        (common/throw-teaching-error
-                        (message/msg ["Could not resolve the inline query. Check its column names and types."]))
+                        (message/msg ["Could not resolve the inline query. Check its column names and types."])
+                        {::common/error-category :invalid-query})
                        (throw e))))]
     (when-not (= (:database query) (:database repaired))
       (common/throw-teaching-error
-       (message/msg ["The inline query's database must match the first stage's source."])))
+       (message/msg ["The inline query's database must match the first stage's source."])
+       {::common/error-category :invalid-query}))
     repaired))
 
 (defn- resolve-inline-query
@@ -198,11 +200,13 @@
                        (common/throw-teaching-error
                         (if-let [text (common/exception-message e)]
                           (message/msg ["Invalid inline query. %s"] text)
-                          (message/msg ["Invalid inline query."]))))))]
+                          (message/msg ["Invalid inline query."]))
+                        {::common/error-category :invalid-query}))))]
     (when-let [error (mr/explain :metabase.lib.schema/query resolved)]
       (common/throw-teaching-error
        (message/msg ["Invalid inline query. %s"]
-                    (common/ellipsize (common/mu-humanize-detail (mu.humanize/humanize error)) 500))))
+                    (common/ellipsize (common/mu-humanize-detail (mu.humanize/humanize error)) 500))
+       {::common/error-category :invalid-query}))
     resolved))
 
 (defn- native-query-on-database?

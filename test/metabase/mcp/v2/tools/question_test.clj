@@ -8,6 +8,8 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.permissions :as mcp.perms]
+   [metabase.mcp.usage :as mcp.usage]
+   [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.queries :as v2.queries]
    [metabase.mcp.v2.registry :as registry]
@@ -70,11 +72,12 @@
   (testing "GHY-4544: a normalizer exception with no message contributes no text, rather than `null`"
     (mt/with-current-user (mt/user->id :rasta)
       (mt/with-dynamic-fn-redefs [lib-be/normalize-query (fn [& _] (throw (ex-info nil {})))]
-        (is (= "Invalid inline query."
+        (is (= ["Invalid inline query." :invalid-query]
                (try
                  (#'v2.question/resolve-query-source {:query {:database (mt/id) :stages [{}]}} nil v2.tu/all-scopes)
                  nil
-                 (catch clojure.lang.ExceptionInfo e (ex-message e)))))))))
+                 (catch clojure.lang.ExceptionInfo e
+                   [(ex-message e) (::common/error-category (ex-data e))]))))))))
 
 (defn- tag-by-name
   "Template tags are stored on the MBQL 5 stage as a vector (not a map keyed by name — see
@@ -793,9 +796,13 @@
                 (testing label
                   (mt/with-dynamic-fn-redefs [mcp.perms/effective-policy
                                               (constantly [(assoc policy "execute_query" execute-policy)])]
-                    (let [result (call-tool scopes (str (random-uuid)) "question_write" args)
-                          text   (-> result :content first :text)]
+                    (let [records (atom [])
+                          result  (mt/with-dynamic-fn-redefs [mcp.usage/record-mcp-tool-call! #(swap! records conj %)]
+                                    (call-tool scopes (str (random-uuid)) "question_write" args))
+                          text    (-> result :content first :text)]
                       (is (:isError result))
+                      (testing "the category does not depend on whether the details are shown"
+                        (is (= ["invalid_query"] (map :error-category @records))))
                       (if details?
                         (let [validation (call-tool scopes (str (random-uuid)) "execute_query"
                                                     {:query query, :validate_only true})]
