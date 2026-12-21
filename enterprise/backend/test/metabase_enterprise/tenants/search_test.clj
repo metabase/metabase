@@ -6,7 +6,6 @@
    [metabase.permissions.core :as perms]
    [metabase.queries.models.card :as card]
    [metabase.search.appdb.core :as search.engines.appdb]
-   [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
@@ -20,7 +19,7 @@
 
 (use-fixtures :once (fixtures/initialize :db))
 (use-fixtures :each (fn [thunk] (binding [search.ingestion/*force-sync* true]
-                                  (search.tu/with-appdb-search-if-available-otherwise-legacy (thunk)))))
+                                  (search.tu/with-appdb-search (thunk)))))
 
 (deftest dedicated-tenant-collection-dataset-search-test
   (testing "Search returns datasets (models) from dedicated tenant collections"
@@ -58,14 +57,11 @@
             (let [search-term (mt/random-name)]
               (mt/with-temp [:model/Card {card-id :id} {:name search-term, :collection_id collection-id}]
                 (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
-                (doseq [engine (filter search.engine/supported-engine?
-                                       [:search.engine/in-place :search.engine/appdb])]
-                  (testing (name engine)
-                    (let [response (mt/user-http-request user :get 200 "search" :q search-term
-                                                         :search_engine (name engine) :archived true
-                                                         :calculate_available_models true)]
-                      (is (= #{card-id} (set (map :id (:data response)))))
-                      (is (= #{"card"} (set (:available_models response)))))))))))))))
+                (let [response (mt/user-http-request user :get 200 "search" :q search-term
+                                                     :search_engine "appdb" :archived true
+                                                     :calculate_available_models true)]
+                  (is (= #{card-id} (set (map :id (:data response)))))
+                  (is (= #{"card"} (set (:available_models response)))))))))))))
 
 (deftest archived-shared-tenant-collection-read-only-search-test
   (mt/with-premium-features #{:tenants}
@@ -81,13 +77,10 @@
               (is (false? (:can_write (mt/user-http-request tenant-user-id :get 200
                                                             (str "collection/" shared-id)))))
               (mt/user-http-request :crowberto :put 200 (str "card/" archived-id) {:archived true})
-              (doseq [engine (filter search.engine/supported-engine?
-                                     [:search.engine/in-place :search.engine/appdb])]
-                (testing (name engine)
-                  (let [params [:q search-term :search_engine (name engine) :archived true
-                                :calculate_available_models true]
-                        admin-response (apply mt/user-http-request :crowberto :get 200 "search" params)
-                        tenant-response (apply mt/user-http-request tenant-user-id :get 200 "search" params)]
-                    (is (= #{archived-id} (set (map :id (:data admin-response)))))
-                    (is (empty? (:data tenant-response)))
-                    (is (empty? (:available_models tenant-response)))))))))))))
+              (let [params [:q search-term :search_engine "appdb" :archived true
+                            :calculate_available_models true]
+                    admin-response (apply mt/user-http-request :crowberto :get 200 "search" params)
+                    tenant-response (apply mt/user-http-request tenant-user-id :get 200 "search" params)]
+                (is (= #{archived-id} (set (map :id (:data admin-response)))))
+                (is (empty? (:data tenant-response)))
+                (is (empty? (:available_models tenant-response)))))))))))

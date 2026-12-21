@@ -642,9 +642,9 @@
 
 (defn- analytics-cards-filter
   "WHERE condition dropping the audit app's questions, models and metrics, or nil when the context of `search-context`
-  returns them (see [[search.config/analytics-card-contexts]]) and the audit app is enabled. The appdb and in-place
-  engines check the `analytics` namespace of the card's collection; this index has no namespace column, so it checks the
-  type of the root collection, which the audit app gives every collection in that namespace."
+  returns them (see [[search.config/analytics-card-contexts]]) and the audit app is enabled. The appdb engine checks the
+  `analytics` namespace of the card's collection; this index has no namespace column, so it checks the type of the root
+  collection, which the audit app gives every collection in that namespace."
   [{:keys [context]}]
   (when-not (and (premium-features/enable-audit-app?)
                  (search.config/analytics-cards-allowed? context))

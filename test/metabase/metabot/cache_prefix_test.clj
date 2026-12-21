@@ -46,8 +46,12 @@
    [metabase.metabot.test-util :as mut]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.entity-details :as entity-details]
+   [metabase.search.core :as search]
    [metabase.search.test-util :as search.tu]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]))
+
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (set! *warn-on-reflection* true)
 
@@ -321,35 +325,36 @@
     (check-turn-edge turn-1 turn-2)))
 
 (deftest turn-with-a-tool-call-replays-as-sent-test
-  (mt/with-temp [:model/Card _ {:name "Orders by month"}]
-    (let [turns             [{:message   "Which questions show orders?"
-                              :context   {:current_time_with_timezone "2026-10-20T10:00:00+00:00"}
-                              :responses [(mut/mock-llm-response
-                                           [{:type :start :id "msg-1"}
-                                            {:type      :tool-input
-                                             :id        "call-search"
-                                             :function  "search"
-                                             :arguments {:keyword_queries ["orders by month"] :limit 5}}])
-                                          (answer "msg-2" "The question Orders by month shows them.")]}
-                             {:message  "And products?"
-                              :context  {:current_time_with_timezone "2026-10-20T10:05:00+00:00"}
-                              :response (answer "msg-3" "No question shows products.")}]
-          ;; the in-place engine searches without an index
-          requests          (search.tu/with-legacy-search (run-turns! turns))
-          [_ turn-1 turn-2] requests
-          tool-output       (fn [request]
-                              (some #(when (= :tool-output (:type %)) %) (:input request)))]
-      (testing "turn 1 makes two LLM calls, the search call and the answer; turn 2 makes one"
-        (is (= 3 (count requests))))
-      (testing "the search call finds the card, and turn 2 replays the call from the history"
-        (is (=? {:result {:output #"(?s).*<search-results>.*Orders by month.*</search-results>.*"}}
-                (tool-output turn-1)))
-        (is (not (get-in (tool-output turn-1) [:result :error])))
-        (is (=? {:result {:output #"(?s).*<search-results>.*Orders by month.*</search-results>.*"}}
-                (tool-output turn-2))))
-      ;; DeepSeek turns thinking off while the open turn holds a tool call with no signed thinking, and on again in
-      ;; the next turn. That is part of the thinking, which the history does not replay as sent.
-      (check-turn-edge turn-1 turn-2 {"deepseek" [:thinking]}))))
+  (search.tu/with-appdb-search
+    (mt/with-temp [:model/Card _ {:name "Orders by month"}]
+      (let [turns             [{:message   "Which questions show orders?"
+                                :context   {:current_time_with_timezone "2026-10-20T10:00:00+00:00"}
+                                :responses [(mut/mock-llm-response
+                                             [{:type :start :id "msg-1"}
+                                              {:type      :tool-input
+                                               :id        "call-search"
+                                               :function  "search"
+                                               :arguments {:keyword_queries ["orders by month"] :limit 5}}])
+                                            (answer "msg-2" "The question Orders by month shows them.")]}
+                               {:message  "And products?"
+                                :context  {:current_time_with_timezone "2026-10-20T10:05:00+00:00"}
+                                :response (answer "msg-3" "No question shows products.")}]
+            requests          (do (search/reindex! {:async? false :in-place? true})
+                                  (run-turns! turns))
+            [_ turn-1 turn-2] requests
+            tool-output       (fn [request]
+                                (some #(when (= :tool-output (:type %)) %) (:input request)))]
+        (testing "turn 1 makes two LLM calls, the search call and the answer; turn 2 makes one"
+          (is (= 3 (count requests))))
+        (testing "the search call finds the card, and turn 2 replays the call from the history"
+          (is (=? {:result {:output #"(?s).*<search-results>.*Orders by month.*</search-results>.*"}}
+                  (tool-output turn-1)))
+          (is (not (get-in (tool-output turn-1) [:result :error])))
+          (is (=? {:result {:output #"(?s).*<search-results>.*Orders by month.*</search-results>.*"}}
+                  (tool-output turn-2))))
+        ;; DeepSeek turns thinking off while the open turn holds a tool call with no signed thinking, and on again in
+        ;; the next turn. That is part of the thinking, which the history does not replay as sent.
+        (check-turn-edge turn-1 turn-2 {"deepseek" [:thinking]})))))
 
 (deftest later-turn-sends-its-time-and-the-viewing-context-test
   (mt/with-temp [:model/Card      {card-id :id}   {:name          "Question A"

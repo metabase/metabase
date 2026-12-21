@@ -79,7 +79,6 @@
     (search.tu/with-temp-index-table
       (search.tu/index-labelled-documents! docs label->id)
       ;; Semantic search falls back to the first other engine.
-      ;; A configured in-place engine would take app-db's place.
       ;; The threshold is the production default, which these catalogues are always below.
       (mt/with-temporary-setting-values [search.settings/search-engine         "semantic"
                                          semantic-search-min-results-threshold nil]

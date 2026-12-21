@@ -145,9 +145,8 @@
       ;; especially dropping) it inside would run DDL on the ambient connection, which on H2/MySQL
       ;; implicitly commits the transaction, so its rollback could not take the rows back and the
       ;; Transforms would leak to every later test that counts them. The index scope nested inside
-      ;; `with-appdb-search-and-legacy-search` reuses this one rather than creating its own. The
-      ;; `-if-supported` variant keeps the legacy-search leg running on app dbs that cannot hold an index.
-      (search.tu/with-temp-index-table-if-supported
+      ;; `with-appdb-search` reuses this one rather than creating its own.
+      (search.tu/with-temp-index-table
         (let [search-term (str "transform-search-" (u/generate-nano-id))
               query-name  (str search-term "_query")
               python-name (str search-term "_python")]
@@ -155,7 +154,7 @@
                                                                 :name query-name)
                          :model/Transform {python-id :id} (assoc (python-transform-map (str "target_" (u/generate-nano-id)))
                                                                  :name python-name)]
-            (search.tu/with-appdb-search-and-legacy-search
+            (search.tu/with-appdb-search
               (testing "no transforms feature"
                 (mt/with-premium-features #{}
                   (is (empty? (search-transform-ids search-term)))))
@@ -170,7 +169,7 @@
   (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
     (mt/dataset transforms-dataset/transforms-test
       ;; see search-filters-transform-source-types-test for why the index scope sits outside `with-temp`
-      (search.tu/with-temp-index-table-if-supported
+      (search.tu/with-temp-index-table
         (let [search-term (str "transform-search-" (u/generate-nano-id))
               query-name  (str search-term "_query")
               python-name (str search-term "_python")]
@@ -178,7 +177,7 @@
                                                                 :name query-name)
                          :model/Transform {python-id :id} (assoc (python-transform-map (str "target_" (u/generate-nano-id)))
                                                                  :name python-name)]
-            (search.tu/with-appdb-search-and-legacy-search
+            (search.tu/with-appdb-search
               (mt/with-premium-features #{:transforms-basic :transforms-python :hosting}
                 (is (= #{query-id python-id} (search-transform-ids search-term))))
               (mt/with-premium-features #{:transforms-basic :hosting}
@@ -191,12 +190,12 @@
     (mt/with-premium-features #{:hosting}
       (mt/dataset transforms-dataset/transforms-test
         ;; see search-filters-transform-source-types-test for why the index scope sits outside `with-temp`
-        (search.tu/with-temp-index-table-if-supported
+        (search.tu/with-temp-index-table
           (let [search-term (str "transform-search-" (u/generate-nano-id))
                 query-name  (str search-term "_query")]
             (mt/with-temp [:model/Transform {query-id :id} (assoc (query-transform-payload (str "target_" (u/generate-nano-id)))
                                                                   :name query-name)]
-              (search.tu/with-appdb-search-and-legacy-search
+              (search.tu/with-appdb-search
                 (let [ids (search-api-transform-ids :crowberto search-term)]
                   (is (empty? ids))
                   (is (not (contains? ids query-id))))))))))))

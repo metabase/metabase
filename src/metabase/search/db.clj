@@ -15,9 +15,6 @@
    [metabase.search.appdb.scoring :as search.scoring]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
-   ;; the in-place engine's queries, until the engine is removed (BOT-2874)
-   ^{:clj-kondo/ignore [:deprecated-namespace]}
-   [metabase.search.in-place.legacy :as legacy]
    [metabase.search.ingestion.query :as ingestion.query]
    [metabase.search.schema :as search.schema]
    [metabase.search.spec :as search.spec]
@@ -112,16 +109,6 @@
   "The number of indexable rows of `search-model`."
   [search-model :- :string]
   (:count (t2/query-one (assoc (ingestion.query/spec-index-query search-model) :select [[[:count :*] :count]]))))
-
-(mu/defn in-place-model-set-rows
-  "The `:model` rows of the in-place search engine's model-set query for `search-ctx`, or nil when no model applies."
-  [search-ctx :- search.config/SearchContext]
-  (some-> (legacy/model-set-query search-ctx) mdb/query))
-
-(mu/defn in-place-search-reducible
-  "A reducible of the in-place (index-free) search results for `search-ctx`."
-  [search-ctx :- search.config/SearchContext]
-  (mdb/streaming-reducible-query (legacy/full-search-query search-ctx)))
 
 (mu/defn scored-search-rows
   "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first, with `is_curated`: whether the

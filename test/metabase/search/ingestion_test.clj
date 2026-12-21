@@ -25,7 +25,7 @@
 
 (set! *warn-on-reflection* true)
 
-;; `with-appdb-search-if-available-without-fallback` reads search tables before any `with-temp` has set up the app
+;; `with-appdb-search` reads search tables before any `with-temp` has set up the app
 ;; database.
 (use-fixtures :once (fixtures/initialize :db))
 
@@ -275,7 +275,7 @@
 
 (deftest ^:synchronized tombstone-ordering-within-a-batch-test
   (testing "a tombstone applies where it sits in the batch, not before or after every re-index in it"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Card {id :id} {:name "Tombstoneorderingprobe"}]
         (let [indexed?  #(pos? (t2/count (search.index/active-table) :model "card" :model_id (str id)))
               reindex   ["card" [:= id :this.id]]
@@ -289,7 +289,7 @@
 
 (deftest ^:synchronized failing-run-keeps-later-tombstones-test
   (testing "a re-index run that throws does not cost the tombstone after it in the same batch"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Card]
         (let [[{id :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
                                                :database_id (mt/id)
@@ -305,7 +305,7 @@
               "the failure still reaches the caller")
           (is (false? (indexed?)))))))
   (testing "an AssertionError in a re-index run does not cost the tombstone after it either"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Card]
         (let [[{id :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
                                                :database_id (mt/id)
@@ -322,7 +322,7 @@
                 "the error still reaches the caller"))
           (is (false? (indexed?)))))))
   (testing "any other Error is fatal, and stops the batch before the tombstone"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Card]
         (let [[{id :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
                                                :database_id (mt/id)
@@ -341,7 +341,7 @@
 (deftest curation-signals-surfaced-in-results-test
   (testing "curated (all models) and table data_layer ride through legacy_input to appdb search results,
             so Metabot can render them (BOT-1570) — not just stored in the filtering column"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-temp [:model/Database {db-id :id} {}]
         (mt/with-model-cleanup [:model/Table]
           (let [[{table-id :id}] (table/create-tables! [(assoc (dissoc (mt/with-temp-defaults :model/Table)

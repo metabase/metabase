@@ -2156,7 +2156,7 @@
 
 (defn searchable-namespace-clause
   "HoneySQL clause matching rows whose `namespace-column` holds one of the [[searchable-namespaces]].
-  The appdb and in-place engines also hide `analytics` content at query time unless the audit app is enabled."
+  The appdb engine also hides `analytics` content at query time unless the audit app is enabled."
   [namespace-column]
   (into [:or]
         (for [collection-namespace searchable-namespaces]

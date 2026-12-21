@@ -167,7 +167,7 @@
   (mt/with-additional-premium-features #{:official-collections :content-verification}
     (remote-sync.tu/with-repository [url]
       (remote-sync.tu/with-remote-sync [url :read-write]
-        (search.tu/with-temp-index-table-if-supported
+        (search.tu/with-temp-index-table
           (mt/with-temp [:model/Collection official      {:name "Official" :location "/" :authority_level "official"}
                          :model/Collection synced        {:name "Synced" :location "/" :is_remote_synced true}
                          :model/Collection plain         {:name "Plain" :location "/"}
@@ -197,7 +197,7 @@
 (deftest search-curated-filter-follows-mark-official-test
   (do-with-mark-official-content
    (fn [_card-names]
-     (search.tu/with-appdb-search-and-legacy-search
+     (search.tu/with-appdb-search
        (let [search-curated #(mt/user-http-request :crowberto :get 200 "search"
                                                    :q "markofficial" :models "card" :curated true)
              curated-names  #(set (map :name (:data (search-curated))))]
@@ -212,7 +212,7 @@
 (deftest search-curated-flag-follows-mark-official-test
   (do-with-mark-official-content
    (fn [_]
-     (search.tu/with-appdb-search-if-available-without-fallback
+     (search.tu/with-appdb-search
        (are [mark-official? expected]
             (= expected
                (mt/with-temporary-setting-values [git-sync-mark-official mark-official?]

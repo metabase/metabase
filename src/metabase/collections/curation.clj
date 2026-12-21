@@ -50,8 +50,6 @@
 
   Several places re-encode or apply this rule and MUST be kept in sync when it changes:
     - [[curated-honeysql]] — SQL mirror used by Metabot schema browsing and the semantic backfill
-    - metabase.search.in-place.filter/build-optional-filter-query (the `[:curated …]` methods) — in-place
-      engine SQL filter
     - metabase.metabot.db/metabot-metrics-and-models-query — suggested-prompt source filter
     - metabase.queries.curation/card-curation-signals — source-of-truth reader of the Card (and Dashboard)
       signals, shared by metabase.metabot.curation/curated-ids and metabase.queries.recent-views

@@ -7,16 +7,13 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.search.core :as search]
-   [metabase.search.engine :as search.engine]
    [metabase.test :as mt]
    [metabase.util.random :refer [random-name]]))
 
 (defn- test-engines
-  "The engines to exercise: in-place always, appdb only where the app db supports it.
-  An explicit search_engine the instance cannot serve returns a 400 rather than falling back."
+  "The engines to exercise."
   []
-  (filter #(search.engine/supported-engine? (keyword "search.engine" %))
-          ["in-place" "appdb"]))
+  ["appdb"])
 
 (deftest published-table-collection-filter-test
   (mt/with-premium-features #{:library}

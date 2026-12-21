@@ -29,6 +29,7 @@
    [metabase.search.test-util :as search.tu]
    [metabase.segments.models.segment :as segment]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.test.util :as tu]
    [metabase.tracing.core :as tracing]
    [metabase.tracing.test-util :as tracing.tu]
@@ -38,6 +39,8 @@
    [toucan2.core :as t2])
   (:import
    (java.util.concurrent Semaphore TimeUnit)))
+
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (set! *warn-on-reflection* true)
 
@@ -118,7 +121,7 @@
                                 {:database_id database-id :keyword_queries ["orders"]}))))))))
 
 (deftest sql-search-non-admin-database-access-test
-  (search.tu/with-legacy-search
+  (search.tu/with-appdb-search
     (let [args {:database_id (mt/id) :keyword_queries ["orders"] :entity_types ["table"]}
           search-as-rasta (fn []
                             (mt/with-test-user :rasta
@@ -864,7 +867,7 @@
 (deftest search-tool-library-membership-test
   (mt/with-test-user :crowberto
     (mt/with-premium-features #{:library :official-collections}
-      (search.tu/with-appdb-search-if-available-without-fallback
+      (search.tu/with-appdb-search
         (mt/with-temp [:model/Collection {library-id :id}  {:type collection/library-metrics-collection-type}
                        :model/Collection {official-id :id} {:authority_level "official"}]
           (mt/with-model-cleanup [:model/Card]
@@ -891,7 +894,7 @@
 (deftest search-tool-document-library-membership-test
   (mt/with-test-user :crowberto
     (mt/with-premium-features #{:library}
-      (search.tu/with-appdb-search-if-available-without-fallback
+      (search.tu/with-appdb-search
         (mt/with-temp [:model/Collection {library-id :id} {:type collection/library-dashboards-collection-type}
                        :model/Collection {plain-id :id}   {}
                        :model/Document {library-doc-id :id} {:name          "MembershipScope Birch"
@@ -913,7 +916,7 @@
 (deftest search-tool-official-flag-follows-mark-official-test
   (mt/with-test-user :crowberto
     (mt/with-premium-features #{:official-collections :remote-sync :content-verification}
-      (search.tu/with-appdb-search-if-available-without-fallback
+      (search.tu/with-appdb-search
         (mt/with-temp [:model/Collection {official-id :id} {:authority_level "official"}
                        :model/Collection {synced-id :id}   {:is_remote_synced true}
                        :model/Collection {plain-id :id}    {}]
@@ -1708,27 +1711,21 @@
             transforms when the caller is a superuser, and never when they are not. If this goes red,
             the removed post-filter is load-bearing again.
             The visibility rule itself is covered by metabase.search.filter-test."
-    ;; Two environment inputs are pinned rather than inherited, because leaving either to the ambient
+    ;; The transform source types are pinned rather than inherited, because leaving them to the ambient
     ;; environment is what made this test pass on H2 while failing on the MySQL/MariaDB EE shards —
-    ;; there the positive control failed, so every assertion here was proving nothing.
-    ;;
-    ;; 1. The transform source types: the in-place engine drops transform for EVERYONE when
-    ;;    `enabled-transform-source-types` is empty ((empty? enabled-types) (disj "transform") in
-    ;;    search/in_place/filter.clj) — a gate the appdb path has no equivalent of. This is pinned by
-    ;;    redefining `transforms.gating/enabled-source-types`, the single seam search/impl.clj reads it
-    ;;    from, rather than by writing the `transforms-enabled` setting. Writing that setting would
-    ;;    outlive this test: `with-temporary-setting-values` restores by writing back whatever
-    ;;    `setting/get` returned at capture time, so a setting that was UNSET on entry comes back
-    ;;    explicitly set, permanently defeating the `if-some` fallback in its getter for every later
-    ;;    test in the JVM.
-    ;; 2. The engine: appdb and in-place gate transforms by different code, and MySQL/MariaDB fall
-    ;;    back to in-place because the app DB cannot hold the search index. Running both here means
-    ;;    the shard's engine choice can no longer decide whether this test means anything.
+    ;; there the positive control failed, so every assertion here was proving nothing. Search drops
+    ;; transform for EVERYONE when `enabled-transform-source-types` is empty (search/filter.clj). This is
+    ;; pinned by redefining `transforms.gating/enabled-source-types`, the single seam search/impl.clj reads
+    ;; it from, rather than by writing the `transforms-enabled` setting. Writing that setting would
+    ;; outlive this test: `with-temporary-setting-values` restores by writing back whatever
+    ;; `setting/get` returned at capture time, so a setting that was UNSET on entry comes back
+    ;; explicitly set, permanently defeating the `if-some` fallback in its getter for every later
+    ;; test in the JVM.
     (mt/with-premium-features #{:transforms-basic}
       (mt/with-dynamic-fn-redefs [transforms.gating/enabled-source-types (constantly #{"native" "mbql" "python"})]
-        (search.tu/with-appdb-search-and-legacy-search
+        (search.tu/with-appdb-search
           ;; `api/*is-superuser?*` is bound explicitly rather than inferred from the test user, which
-          ;; resolves it through a SELECT on the shared user row. Both engines read exactly this var
+          ;; resolves it through a SELECT on the shared user row. Search reads exactly this var
           ;; to gate transforms, and pinning it is what the assertion is about: that this pipeline
           ;; propagates the caller's superuser status, not where that status came from.
           (let [models-for (fn [superuser?]

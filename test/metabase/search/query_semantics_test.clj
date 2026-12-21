@@ -1,5 +1,5 @@
 (ns metabase.search.query-semantics-test
-  "Exact result sets for in-place and app-db search on the shared search scenarios.
+  "Exact result sets for app-db search on the shared search scenarios.
   Each scenario and adapted query runs against temporary cards or a temporary index table.
   Assertions compare membership, not ranking."
   (:require
@@ -15,20 +15,6 @@
   [query raw-ctx id->label]
   (into #{} (map (comp id->label :id))
         (search.tu/search-results query raw-ctx)))
-
-(defn- check-in-place-query!
-  "Search only this case's cards, even for queries containing LIKE wildcards."
-  [docs query expected]
-  ;; `:ids` excludes the filler cards, even when the query is a match-all LIKE pattern.
-  ;; These cards are queried directly, so they must not enqueue index updates.
-  (search.tu/do-with-labelled-cards
-   docs
-   (fn [label->id]
-     (is (= expected
-            (result-ids query {:search-engine "in-place"
-                               :models        #{"card"}
-                               :filters       {:id (set (vals label->id))}}
-                        (set/map-invert label->id)))))))
 
 (defn- index-documents!
   "Insert this case's documents into the temporary app-db search index."
@@ -50,20 +36,6 @@
                                   :models        #{"card"}}
                            id->label)))))))
 
-(def ^:private in-place-divergences
-  "In-place results that differ from the PostgreSQL reference, keyed by app database type and scenario ID."
-  ;; MySQL/MariaDB collations ignore accents, broadening the matches in these scenarios.
-  ;; Adapted-query comparisons have the same in-place results on every tested app database.
-  {:mysql {"accent-literal"          #{:A :B :C}
-           "unicode-composed-accent" #{:A
-                                       :B
-                                       :C
-                                       :D}}})
-
-(defn- expected-in-place-hits
-  [{:keys [id], :as case}]
-  (get-in in-place-divergences [(mdb/db-type) id] (fixtures/expected-hits case :in-place)))
-
 (defn- available-appdb-dialect
   []
   (when (search.engine/supported-engine? :search.engine/appdb)
@@ -77,7 +49,6 @@
   (let [dialect (available-appdb-dialect)]
     (doseq [{:keys [id focus config docs query], :as case} fixtures/cases]
       (testing (str id " / " focus)
-        (check-in-place-query! docs query (expected-in-place-hits case))
         (when dialect
           (check-appdb-query! config docs query (fixtures/expected-hits case dialect)))))))
 
@@ -86,8 +57,6 @@
     (doseq [{:keys [id config docs comparisons], :as case} fixtures/cases
             {:keys [focus], :as comparison} comparisons]
       (testing (str id " / " focus)
-        (let [{:keys [query hits]} (fixtures/comparison-spec case comparison :in-place)]
-          (check-in-place-query! docs query hits))
         (when dialect
           (let [{:keys [query hits]} (fixtures/comparison-spec case comparison dialect)]
             (check-appdb-query! config docs query hits)))

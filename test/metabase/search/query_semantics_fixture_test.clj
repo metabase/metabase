@@ -8,7 +8,7 @@
 
 (deftest ^:parallel corpus-engine-coverage-test
   (doseq [scenario fixtures/cases
-          path     [[:in-place] [:appdb-h2] [:appdb-mysql] [:appdb-postgres]
+          path     [[:appdb-h2] [:appdb-mysql] [:appdb-postgres]
                     [:semantic :keyword] [:semantic :vector]]]
     (is (some? (get-in scenario (into [:expect] path))) (str (:id scenario) " / " path))))
 

@@ -588,7 +588,7 @@
   (testing "GHY-4746: MCP v2 has no transforms, but a transform's output is an ordinary table, so search with
             type: [\"table\"] finds a table whose data_source is metabase-transform"
     (binding [search.ingestion/*force-sync* true]
-      (search.tu/with-appdb-search-if-available-otherwise-legacy
+      (search.tu/with-appdb-search
         (mt/with-model-cleanup [:model/Table]
           (let [[{table-id :id}] (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:db_id       (mt/id)
                                                                                                                                       :name        "McpTransformOutputTable"
@@ -604,7 +604,7 @@
 
 (deftest library-table-ranks-first-test
   (testing "search ranks a table in the Library above a final-layer table outside it"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (collections.tu/with-library [{data :data}]
         ;; The final layer puts the outside table first unless the Library boost applies.
         (mt/with-model-cleanup [:model/Table]
@@ -625,7 +625,7 @@
 (deftest metric-source-card-is-a-numeric-id-test
   (testing "a metric defined on a model names the model by its numeric id, which `fields` can pick"
     (binding [search.ingestion/*force-sync* true]
-      (search.tu/with-appdb-search-if-available-otherwise-legacy
+      (search.tu/with-appdb-search
         (mt/with-model-cleanup [:model/Card]
           (let [mp                (mt/metadata-provider)
                 [{model-id :id}]  (card/create-cards! [{:name                   "mcpcardmetric model"

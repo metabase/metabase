@@ -180,7 +180,6 @@
       (is (= (= :postgres (mdb/db-type)) (grant-set? ctx))))
     (testing "other paths keep their existing permission clauses"
       (is (false? (grant-set? (assoc ctx :search-string nil))))
-      (is (false? (grant-set? (assoc ctx :search-engine :search.engine/in-place))))
       (is (false? (grant-set? (assoc ctx :is-superuser? true)))))))
 
 (deftest search-stage-timings-test

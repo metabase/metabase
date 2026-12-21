@@ -10,13 +10,8 @@
    [metabase-enterprise.search.semantic.test-util :as semantic.tu]
    [metabase-enterprise.search.semantic.util :as semantic.util]
    [metabase.analytics-interface.core :as analytics]
-   [metabase.app-db.core :as mdb]
    [metabase.search.appdb.core :as appdb]
-   [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
-   ;; fallback results scored by the in-place engine, until it is removed (BOT-2874)
-   ^{:clj-kondo/ignore [:deprecated-namespace]}
-   [metabase.search.in-place.scoring :as in-place.scoring]
    [metabase.search.settings :as search.settings]
    [metabase.test :as mt])
   (:import
@@ -100,23 +95,18 @@
         (semantic.tu/cleanup-index-metadata! (semantic.env/get-pgvector-datasource!)
                                              semantic.tu/mock-index-metadata)
         (semantic.tu/with-test-db! {:mode :mock-indexed}
-          (is (search.engine/supported-engine? (if (= :mysql (mdb/db-type))
-                                                 ;; appdb is not supported on :mysql, should fallback to in-place
-                                                 :search.engine/in-place
-                                                 :search.engine/appdb))))))))
+          (is (search.engine/supported-engine? :search.engine/appdb)))))))
 
 (deftest api-engine-switching-test
   (mt/with-premium-features #{:semantic-search}
     (mt/with-temporary-setting-values [search.settings/search-engine "semantic"]
       (with-open [_ (semantic.tu/open-temp-index!)]
-        ;; Disable falling back to appdb / in-place search engine when not enough semantic results are returned
+        ;; Disable falling back to the appdb search engine when not enough semantic results are returned
         (mt/with-temporary-setting-values [semantic-search-min-results-threshold 0]
           (let [semantic-called? (atom false)
                 appdb-called? (atom false)
-                legacy-called? (atom false)
                 reset-called-atoms! #(do (reset! semantic-called? false)
-                                         (reset! appdb-called? false)
-                                         (reset! legacy-called? false))]
+                                         (reset! appdb-called? false))]
             (mt/with-dynamic-fn-redefs [;; supported? requires a configured embedder; pin the mock so semantic is selectable
                                         semantic.embedding/get-configured-model
                                         (constantly semantic.tu/mock-embedding-model)
@@ -128,38 +118,18 @@
                                         appdb/results
                                         (fn [_]
                                           (reset! appdb-called? true)
-                                          [{:id 2 :name "appdb-result" :model "card" :collection_id 1 :score 0.9}])
-                                        in-place.scoring/score-and-result
-                                        (fn [result _]
-                                          {:result (dissoc result :score)
-                                           :score  (:score result)})
-                                        search.db/in-place-search-reducible
-                                        (fn [_]
-                                          (reset! legacy-called? true)
-                                          (reify clojure.lang.IReduceInit
-                                            (reduce [_this rf init]
-                                              (reduce rf init [{:id 2 :name "legacy-result" :model "card" :collection_id 1 :score 0.7}]))))]
+                                          [{:id 2 :name "appdb-result" :model "card" :collection_id 1 :score 0.9}])]
               (testing "API defaults to semantic engine when configured"
                 (let [response (mt/user-http-request :crowberto :get 200 "search" :q "test")]
                   (is @semantic-called? "Semantic search should be called by default")
                   (is (not @appdb-called?) "AppDB search should not be called by default")
-                  (is (not @legacy-called?) "Legacy search should not be called by default")
                   (is (= "search.engine/semantic" (:engine response)))))
               (reset-called-atoms!)
               (testing "API can override engine with search_engine parameter"
-                (when (search.engine/supported-engine? :search.engine/appdb)
-                  (let [response (mt/user-http-request :crowberto :get 200 "search" :q "test" :search_engine "appdb")]
-                    (is (= "search.engine/appdb" (:engine response)))
-                    (is @appdb-called? "AppDB search should be called when specified")
-                    (is (not @semantic-called?) "Semantic search should not be called when overridden")
-                    (is (not @legacy-called?) "Legacy search should not be called when overridden")))
-                (reset-called-atoms!)
-                (when (search.engine/supported-engine? :search.engine/in-place)
-                  (let [response (mt/user-http-request :crowberto :get 200 "search" :q "test" :search_engine "in-place")]
-                    (is (= "search.engine/in-place" (:engine response)))
-                    (is @legacy-called? "Legacy search should be called when specified")
-                    (is (not @semantic-called?) "Semantic search should not be called when overridden")
-                    (is (not @appdb-called?) "AppDB search should not be called when overridden")))))))))))
+                (let [response (mt/user-http-request :crowberto :get 200 "search" :q "test" :search_engine "appdb")]
+                  (is (= "search.engine/appdb" (:engine response)))
+                  (is @appdb-called? "AppDB search should be called when specified")
+                  (is (not @semantic-called?) "Semantic search should not be called when overridden"))))))))))
 
 (def ^:private search-context
   {:search-string "test"
@@ -176,18 +146,12 @@
                                                  ;; Set raw-count to a non-zero value to ensure fallback logic is
                                                  ;; triggered
                                                  :raw-count 1}))
-                search.engine/score (fn [result _ctx]
-                                      {:result (dissoc result :score)
-                                       :score  (:score result)})
                 search.engine/results (fn [ctx]
                                         (let [fallback-results* #(if (fn? fallback-results)
                                                                    (fallback-results ctx)
                                                                    fallback-results)]
                                           (case (:search-engine ctx)
                                             :search.engine/semantic (semantic.core/results ctx)
-                                            :search.engine/in-place (reify clojure.lang.IReduceInit
-                                                                      (reduce [_this rf init]
-                                                                        (reduce rf init (fallback-results*))))
                                             (fallback-results*))))]
     (thunk)))
 
@@ -360,13 +324,13 @@
             metrics          (atom {})]
         (mt/with-dynamic-fn-redefs
           [semantic.pgvector-api/query          (fn [& _] (throw (ex-info "Semantic search unavailable" {})))
-           search.engine/fallback-engine        (constantly :search.engine/in-place)
-           search.db/in-place-search-reducible  (fn [ctx]
+           search.engine/fallback-engine        (constantly :search.engine/appdb)
+           appdb/results                        (fn [ctx]
                                                   (is (= :search.engine/semantic (:telemetry-engine ctx)))
                                                   fallback-results)
            analytics/inc!                       (fn [metric & _] (swap! metrics update metric (fnil inc 0)))]
           (let [results (search.engine/results (assoc search-context :on-engine #(swap! engines conj %)))]
-            (is (= [:search.engine/semantic :search.engine/in-place] @engines))
+            (is (= [:search.engine/semantic :search.engine/appdb] @engines))
             (is (= fallback-results results))
             (is (= 1 (:metabase-search/semantic-error-fallback @metrics))
                 "Should increment semantic-error-fallback metric on error")))))))
