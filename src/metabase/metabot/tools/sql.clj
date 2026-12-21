@@ -193,7 +193,8 @@
                           :hidden (instructions/query-hidden-instructions-for query-id
                                                                               (shared/tool-offered? "create_chart"))
                           :link   (instructions/query-created-instructions-for
-                                   query-id readable? (:chart-id chart) (shared/tool-offered? "edit_chart")))
+                                   query-id readable? (:chart-id chart) (shared/tool-offered? "edit_chart")
+                                   (some? (:column-settings chart))))
           instr         (instructions/with-sql-reference-warnings
                           (cond-> instr
                             (and chart (shared/tool-offered? "write_dashboard"))

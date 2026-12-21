@@ -24,14 +24,18 @@ Reference items using: [name](metabase://type/id)")
    in the link template.
    With `results-readable?`, the model is told it can read the results with `run_query`.
    With `chart-id`, the query already has that chart, so the model is told not to make another, and with
-   `edit-chart?` how to change its chart type."
-  [query-id results-readable? & [chart-id edit-chart?]]
+   `edit-chart?` how to change its chart type. With `formatted-chart?` the chart has column formats, which only a link
+   to the chart keeps, so the model is told to link the chart instead of the query."
+  [query-id results-readable? & [chart-id edit-chart? formatted-chart?]]
   (str "The assistant needs to:\n"
        (if results-readable?
          "- Run the query with `run_query` when the answer needs a value from its results\n"
          "- Remember you cannot view the results directly yourself\n")
-       "- Always provide a direct link using `[Link text](metabase://query/" query-id ")` "
-       "so the user can open it themselves\n"
+       "- Always provide a direct link using `[Link text]("
+       (if (and chart-id formatted-chart?)
+         (str "metabase://chart/" chart-id)
+         (str "metabase://query/" query-id))
+       ")` so the user can open it themselves\n"
        not-saved-instruction "\n"
        (if chart-id
          (str "- It is already drawn as a chart with `chart_id` `" chart-id "`, so don't call `create_chart` for it"
