@@ -280,7 +280,10 @@
 (def ^:private too-large-scan-period
   "How long the routine scan waits, less [[scan-time-margin]], to read again a list that was too large at its last scan.
   Until then the routine scan does not see a change of the data: a list that fell under the limit stays a search box,
-  and its stored values stay as they are."
+  and its stored values can be up to 7 days behind the data. `POST /api/field/:id/discard_values` removes them at once.
+
+  The read is at the first scheduled scan after the wait. When another scan read the list shortly before a scheduled
+  one, that is up to about 14 days after that read on a weekly schedule, and 37 days on a monthly one."
   (t/days 7))
 
 (def ^:private scan-time-margin

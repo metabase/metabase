@@ -95,6 +95,28 @@
       (testing "a sensitive Field keeps the values of its existing row"
         (is (= ["old"] (get (full-values db-id) "status")))))))
 
+(deftest new-values-clear-the-time-of-the-last-scan-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (merge-tables! db-id)
+    (let [field-id   (t2/select-one-pk :model/Field :table_id (:id (orders db-id)) :name "status")
+          scan-time  #(t2/select-one-fn :last_scanned_at :model/FieldValues :field_id field-id :type :full)
+          merge-list (fn [row-count values]
+                       (merge-stats! db-id {:estimated_row_count row-count
+                                            :field_values        [{:field           ["status"]
+                                                                   :values          values
+                                                                   :has_more_values true}]}))]
+      (t2/insert! :model/FieldValues {:field_id        field-id
+                                      :type            :full
+                                      :values          ["a"]
+                                      :has_more_values true
+                                      :last_scanned_at #t "2030-01-01T00:00:00Z"})
+      (testing "the values that the row already holds keep it"
+        (is (=? {:stats_tables_updated 1 :field_values_updated 0} (merge-list 1 ["a"])))
+        (is (some? (scan-time))))
+      (testing "other values, which no scan here read, clear it"
+        (is (=? {:field_values_updated 1} (merge-list 2 ["b"])))
+        (is (nil? (scan-time)))))))
+
 (deftest an-edit-before-the-merge-is-not-taken-for-the-merges-test
   (mt/with-temp [:model/Database {db-id :id} {}]
     (merge-tables! db-id)

@@ -100,7 +100,7 @@
       (when (seq creates)
         (field-values/create-field-values! creates))
       (when (seq updates)
-        (field-values/update-field-values! updates))
+        (field-values/update-unscanned-field-values! updates))
       (merge/store-hashes! :stats_hash (for [[entry {table-id :id}] applied] [table-id (:hash entry)]) before)
       {:stats_tables_updated  (count (filter (comp :hash first) applied))
        :stats_tables_cleared  (count (remove (comp :hash first) applied))

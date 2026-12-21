@@ -8,6 +8,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.logger.core :as logger]
    [metabase.query-processor :as qp]
+   [metabase.serialization.core :as serialization]
    [metabase.sync.analyze :as sync.analyze]
    [metabase.sync.analyze.test-util :as analyze.tu]
    [metabase.sync.core :as sync]
@@ -1099,3 +1100,48 @@
           (is (true? (read? now))))
         (testing "the JVM clock is 8 hours behind"
           (is (true? (read? (t/minus now (t/hours 8))))))))))
+
+(defn- import-people-state-list!
+  "Import the full FieldValues of `people.state` as they are exported, with `columns` in place of the exported ones."
+  [columns]
+  (let [fv       (t2/select-one :model/FieldValues :field_id (mt/id :people :state) :type :full)
+        [entity] (into [] (serialization/export :model/FieldValues [fv]))]
+    (serialization/load :model/FieldValues [(merge entity columns)])))
+
+(deftest ^:synchronized routine-scan-reads-imported-too-large-list-test
+  (testing "the routine scan reads a too-large list that an import stored, also when a scan read the list 2 days ago"
+    (mt/dataset test-data
+      (is (not= ["XX"] (:values (scan-people-state-list!
+                                 {:values ["AA"] :has_more_values false :last_scanned_at (ago (t/days 2))}
+                                 (fn []
+                                   (import-people-state-list! {:values ["XX"] :has_more_values true})
+                                   (is (=? {:values ["XX"] :has_more_values true}
+                                           (t2/select-one :model/FieldValues
+                                                          :field_id (mt/id :people :state) :type :full)))
+                                   (routine-scan-of-people!)))))))))
+
+(deftest ^:synchronized import-clears-the-scan-time-of-new-values-only-test
+  (mt/dataset test-data
+    (let [scan-time-after-import (fn [columns]
+                                   (:last_scanned_at (scan-people-state-list!
+                                                      {:last_scanned_at (ago (t/days 2))}
+                                                      #(import-people-state-list! columns))))]
+      (testing "an import that changes the values or `has_more_values` clears the time of the last scan"
+        (is (nil? (scan-time-after-import {:values ["YY"]})))
+        (is (nil? (scan-time-after-import {:has_more_values false}))))
+      (testing "an import that changes neither keeps it"
+        (is (some? (scan-time-after-import {})))
+        (is (some? (scan-time-after-import {:human_readable_values ["Display"]})))))))
+
+(deftest ^:synchronized export-has-no-scan-time-test
+  (testing "an export of a list does not have the time of its last scan"
+    (mt/dataset test-data
+      (let [exported (atom nil)]
+        (scan-people-state-list! {:last_scanned_at (ago (t/days 2))}
+                                 #(reset! exported (into [] (serialization/export
+                                                             :model/FieldValues
+                                                             [(t2/select-one :model/FieldValues
+                                                                             :field_id (mt/id :people :state)
+                                                                             :type :full)]))))
+        (is (=? [{:values ["XX"]}] @exported))
+        (is (not (contains? (first @exported) :last_scanned_at)))))))

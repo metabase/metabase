@@ -900,6 +900,15 @@
                        {:before-update prepare-field-values-updates!
                         :after-update  publish-field-values-updates!}))
 
+(mu/defn update-unscanned-field-values! :- :nil
+  "Like [[update-field-values!]], for values that no scan of this instance read, such as those of an import. An update
+  with `:values` or `:has_more_values` also clears `last_scanned_at`, so that the next routine scan reads the list."
+  [updates :- [:sequential ::warehouse-schema.schema/field-values.update]]
+  (update-field-values! (mapv #(cond-> %
+                                 (or (contains? % :values) (contains? % :has_more_values))
+                                 (assoc :last_scanned_at nil))
+                              updates)))
+
 (defn- insert-unless-concurrent!
   "Insert the FieldValues `row` and return the inserted instance, or nil when a concurrent insert stored it first."
   [row]
@@ -1000,6 +1009,6 @@
    :storage-paths       warehouse-schema.serialization/field-values-storage-paths
    :import-dependencies warehouse-schema.serialization/field-values-import-dependencies
    :insert!             create-field-values!
-   :update!             #(do (update-field-values! %) %)
+   :update!             #(do (update-unscanned-field-values! %) %)
    :delete!             delete-field-values!
    :rows-by-refs        serialization/field-values-rows-by-refs})
