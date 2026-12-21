@@ -6,7 +6,7 @@ import { useSdkComponentPerformance } from "embedding-sdk-bundle/analytics/sdk-f
 import {
   loadQuestionSdk,
   runQuestionOnNavigateSdk,
-  runQuestionQuerySdk,
+  runQuestionQueryForComponent,
   updateQuestionSdk,
 } from "embedding-sdk-bundle/lib/sdk-question";
 import { useSdkDispatch, useSdkSelector } from "embedding-sdk-bundle/store";
@@ -18,7 +18,6 @@ import type {
   SdkQuestionState,
   SqlParameterValues,
 } from "embedding-sdk-bundle/types/question";
-import { isAbortError } from "metabase/api/client";
 import { isStaticEmbeddingEntityLoadingError } from "metabase/utils/errors/is-static-embedding-entity-loading-error";
 import type { StaticEmbeddingEntityError } from "metabase/utils/errors/types";
 import type Question from "metabase-lib/v1/Question";
@@ -159,7 +158,7 @@ export function useLoadQuestion({
     componentPerformance?.recordMark("metadata_end");
 
     try {
-      const results = await runQuestionQuerySdk({
+      const results = await runQuestionQueryForComponent({
         question: questionState.question,
         isGuestEmbed,
         token: tokenRef.current,
@@ -173,30 +172,29 @@ export function useLoadQuestion({
           finishSdkComponentPerformanceAtQueryEnd(componentPerformance, result),
       });
 
-      mergeQuestionState(results);
+      const queryError = results.queryResults?.[0]?.error;
 
-      setIsLoadInFlight(false);
-      return { ...results, originalQuestion };
-    } catch (error) {
-      // Ignore cancelled requests (e.g. when the component unmounts, or when a
-      // controlled `sqlParameters` push cancels the in-flight query via the
-      // shared `controllerRef`). React simulates unmounting on strict mode,
-      // therefore the aborted query would be shown as an error without this.
-      if (isAbortError(error)) {
-        setIsLoadInFlight(false);
-        return {};
-      }
-
-      if (isStaticEmbeddingEntityLoadingError(error, { isGuestEmbed })) {
-        showGuestEmbedError(error);
+      if (isStaticEmbeddingEntityLoadingError(queryError, { isGuestEmbed })) {
+        showGuestEmbedError(queryError);
         clearQuestion();
         return {};
       }
 
-      // A failed query keeps the question and shows the error as its result, as
-      // the query builder does.
-      finishSdkComponentPerformanceAtQueryEnd(componentPerformance, { error });
-      mergeQuestionState({ queryResults: [{ error }] });
+      if (queryError) {
+        finishSdkComponentPerformanceAtQueryEnd(componentPerformance, {
+          error: queryError,
+        });
+      }
+
+      mergeQuestionState(results);
+
+      setIsLoadInFlight(false);
+      return { ...results, originalQuestion };
+    } catch {
+      // Ignore cancelled requests (e.g. when the component unmounts, or when a
+      // controlled `sqlParameters` push cancels the in-flight query via the
+      // shared `controllerRef`). React simulates unmounting on strict mode,
+      // therefore the aborted query would be shown as an error without this.
       setIsLoadInFlight(false);
       return {};
     }
@@ -238,7 +236,7 @@ export function useLoadQuestion({
       }
 
       try {
-        const state = await runQuestionQuerySdk({
+        const state = await runQuestionQueryForComponent({
           question,
           isGuestEmbed,
           token,
@@ -252,15 +250,9 @@ export function useLoadQuestion({
         mergeQuestionState(state);
 
         return state.question;
-      } catch (error) {
-        if (isAbortError(error)) {
-          return;
-        }
-
-        // A failed query keeps the question and shows the error as its result.
-        mergeQuestionState({ queryResults: [{ error }] });
-
-        return question;
+      } catch {
+        // The query was cancelled, so there is no finished run to report.
+        return;
       }
     },
     [
