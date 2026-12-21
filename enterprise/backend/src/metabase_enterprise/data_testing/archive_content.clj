@@ -290,3 +290,41 @@
         store    (serialization.mp/import-store tables (content-store content table-id))]
     {:provider (lib/composed-metadata-provider (content-provider content store) tables)
      :store    store}))
+
+;;; ------------------------------------------- subjects -------------------------------------------
+
+(def ^:private query-keys
+  "The column that holds the query of each model a test can run besides a transform."
+  {:model/Card :dataset_query, :model/Segment :definition, :model/Measure :definition})
+
+(mu/defn query-subject :- [:map [:subject :map] [:active-table? ifn?]]
+  "The archive's card, segment or measure `entity`, of `model`, as a test runs it, with the id `content` gives it; and
+  `:active-table?`, whether a table its query may read is active, as its `check-testable` takes it. Its query is
+  imported against the archive, then this instance, when it uses archive content (see [[uses-content?]]), else against
+  this instance alone, and carries the metadata provider of what it was imported against. `database` is this
+  instance's Database that the query names, or nil when there is none, which fails the import;
+  `provider-and-store` gives the provider and store of a Database, as [[provider-and-store]] does."
+  [model              :- [:enum :model/Card :model/Segment :model/Measure]
+   content            :- ::content
+   entity             :- :map
+   database           :- [:maybe [:map [:id pos-int?] [:name :string] [:engine :keyword]]]
+   provider-and-store :- ifn?]
+  (let [query-key (query-keys model)
+        checked   (checked model entity)
+        {:keys [provider store]}
+        (if (and database (uses-content? content (get entity query-key)))
+          (provider-and-store database)
+          {:provider (some-> database :id lib-be/application-database-metadata-provider)
+           :store    serialization/app-db-store})
+        query     (first (import-column store model query-key [checked]))
+        query     (cond->> query provider (lib/query provider))]
+    {:subject       (cond-> {:id        (get-in content [:entities [model (:entity_id entity)] :id])
+                             :name      (:name checked)
+                             :archived  (boolean (:archived checked))
+                             query-key  query}
+                      (= :model/Card model)    (assoc :database_id (:id database) :type (card-type checked))
+                      (not= :model/Card model) (assoc :table_id (lib/primary-source-table-id query)))
+     :active-table? (fn [table-id]
+                      (if-let [table (some-> provider (lib.metadata.protocols/table table-id))]
+                        (not (false? (:active table)))
+                        false))}))

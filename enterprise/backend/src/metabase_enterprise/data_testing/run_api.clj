@@ -144,26 +144,26 @@
       x))
 
 (api.macros/defendpoint :post "/adhoc" :- ::data-testing.schema/adhoc-run
-  "Run the transform tests of a serialization archive, all of them or those that `tests` names, and save nothing: no
-  test, no run, no event. Superusers only.
+  "Run the transform, card, segment and measure tests of a serialization archive, all of them or those that `tests`
+  names, and save nothing: no test, no run, no event. Superusers only. An action test is refused.
 
-  A test runs against the transform it names: the archive's, or else this instance's with that entity id. A fixture
-  that an input names is found the same way, and so are the cards (questions, models and metrics), segments, measures
-  and snippets that an archive transform's query uses, by entity id: the archive's first, then this instance's. A
-  table that an archive transform writes is read from the archive when this instance has no table, active or not,
-  with that schema and name; its columns are those the tests declare for it in `rows` and `fixture` inputs, of the
-  types their `cast_type` maps to. Databases, and the other Tables and Fields, resolve on this instance only, by name,
-  and are never created. A test whose transform names a reference that neither the archive nor this instance has is
-  `error`.
+  A test runs against the transform, card (question, model or metric), segment or measure it names: the archive's, or
+  else this instance's with that entity id; it is refused as a saved test of it would be, for example when it is
+  archived. A fixture that an input names is found the same way, and so are the cards, segments, measures and snippets
+  that a test's subject uses, by entity id: the archive's first, then this instance's. A table that an archive
+  transform writes is read from the archive when this instance has no table, active or not, with that schema and name;
+  its columns are those the tests declare for it in `rows` and `fixture` inputs, of the types their `cast_type` maps
+  to. Databases, and the other Tables and Fields, resolve on this instance only, by name, and are never created. A
+  test whose subject names a reference that neither the archive nor this instance has is `error`.
 
   Limits:
   - A table that the archive serves gets no columns from an `sql` input, nor from an input whose `table` leaves out
     the `schema` that the transform writing it sets.
-  - Archive content of a Database other than the transform's is an `error`.
-  - A transform that uses archive content cannot read a column of this instance that is sensitive, retired or
-    inactive. A transform that uses none can, as its query then resolves on this instance alone.
-  - Archive content that a transform uses but that does not import makes its test `refused`, with the import's
-    message. Archive content that no transform uses is not read.
+  - Archive content of a Database other than the subject's is an `error`.
+  - A subject whose query uses archive content cannot read a column of this instance that is sensitive, retired or
+    inactive. One whose query uses none can, as its query then resolves on this instance alone.
+  - Archive content that a subject uses but that does not import makes its test `refused`, with the import's
+    message. Archive content that no subject uses is not read.
 
   The response has one result per test file, sorted by `file`, then one per entity id of `tests` that no test file
   has. See `::adhoc-run.status` for what each result's `status` means. A result that is not `passed` or `failed` has
@@ -172,8 +172,8 @@
 
   Takes an archive that `POST /api/ee/serialization/lint` reports no errors for. Responds 400 when the archive holds no
   directory of serialization data, or more than one; and 422 when it cannot be unpacked, when a file cannot be read,
-  when two files hold one entity, or when a transform test, or a transform or fixture that one names, does not match
-  the schema of its model.
+  when two files hold one entity, or when a transform, card, segment or measure test, or a transform or fixture that
+  one names, does not match the schema of its model.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required).

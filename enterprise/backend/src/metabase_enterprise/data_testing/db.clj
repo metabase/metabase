@@ -808,6 +808,12 @@
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (app-db/select-batched #(t2/select [:model/Table :id :db_id :schema] :id [:in %]) table-ids))
 
+(mu/defn subjects-by-entity-ids :- [:sequential :map]
+  "The Cards, Segments or Measures, of `model`, with `entity-ids`, as a saved test of one reads it."
+  [model      :- [:enum :model/Card :model/Segment :model/Measure]
+   entity-ids :- [:sequential :string]]
+  (app-db/select-batched #(t2/select model :entity_id [:in %]) entity-ids))
+
 (mu/defn active-table-exists?
   "Whether a Table with `table-id` exists and is active. Sync marks a Table inactive when its table is dropped."
   [table-id :- ::lib.schema.id/table]
