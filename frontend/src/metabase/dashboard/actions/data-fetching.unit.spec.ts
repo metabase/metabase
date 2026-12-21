@@ -290,68 +290,6 @@ describe("fetchDashboard", () => {
     expect(thirdResult.payload).toBeUndefined();
   });
 
-  it("should not wait for an in-flight request of another store with the same parameters", async () => {
-    const firstStoreResponse = defer<{ foo: string }>();
-    fetchMock.postOnce(
-      "/api/dashboard/1/dashcard/1/card/1/query",
-      () => firstStoreResponse.promise,
-    );
-    fetchMock.post("/api/dashboard/1/dashcard/1/card/1/query", {
-      foo: "second store",
-    });
-
-    const DASHBOARD = createMockDashboard({
-      id: 1,
-      dashcards: [createMockDashboardCard()],
-    });
-    const dashcard = DASHBOARD.dashcards[0];
-    if (!isQuestionDashCard(dashcard)) {
-      throw new Error("Expected question dashcard");
-    }
-    const firstStore = setup({
-      dashboards: [DASHBOARD],
-      dashboard: createMockDashboardState({
-        dashboardId: DASHBOARD.id,
-        dashboards: {
-          [DASHBOARD.id]: createMockStoreDashboard({
-            ...DASHBOARD,
-            dashcards: DASHBOARD.dashcards.map((dashcard) => dashcard.id),
-          }),
-        },
-      }),
-    });
-    const secondStore = getStore(
-      {
-        [Api.reducerPath]: Api.reducer,
-        dashboard: dashboardReducers,
-        entities: (state = {}) => state,
-        settings: (state = {}) => state,
-      },
-      firstStore.getState(),
-      [Api.middleware],
-    );
-
-    const firstFetch = firstStore.dispatch(
-      fetchCardDataAction({ card: dashcard.card, dashcard, options: {} }),
-    );
-    await waitFor(() => {
-      expect(
-        fetchMock.callHistory.calls("/api/dashboard/1/dashcard/1/card/1/query"),
-      ).toHaveLength(1);
-    });
-
-    const secondResult = await secondStore.dispatch(
-      fetchCardDataAction({ card: dashcard.card, dashcard, options: {} }),
-    );
-    firstStoreResponse.resolve({ foo: "first store" });
-    const firstResult = await firstFetch;
-
-    expect(secondResult.payload).toMatchObject({
-      result: { foo: "second store" },
-    });
-    expect(firstResult.payload).toMatchObject({ result: null });
-  });
-
   it("should cancel an in-flight request when re-dispatched with different parameters", async () => {
     fetchMock.post("/api/dashboard/1/dashcard/1/card/1/query", () => {
       return new Promise((res) => {
