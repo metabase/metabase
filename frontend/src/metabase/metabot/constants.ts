@@ -91,12 +91,13 @@ export function getMetabotProfileLabel(id: MetabotProfileId): string {
 
 /**
  * The name of the assistant in a chat with this profile, or `undefined` when
- * the chat shows the `metabot-name` setting.
+ * the chat shows the `metabot-name` setting. A profile that this frontend does
+ * not know has no name.
  */
 export function getMetabotProfileName(
-  id: MetabotProfileId | undefined,
+  id: string | null | undefined,
 ): string | undefined {
-  if (id === undefined) {
+  if (!id || !isMetabotProfileId(id)) {
     return undefined;
   }
   const profile: MetabotProfile = METABOT_PROFILES[id];

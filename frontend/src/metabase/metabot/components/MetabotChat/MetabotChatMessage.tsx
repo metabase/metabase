@@ -302,8 +302,7 @@ interface AgentMessageProps extends Omit<FlexProps, "onCopy"> {
   debug: boolean;
   readonly: boolean;
   conversationId: string;
-  /** The profile of a conversation that is not in the Metabot state. */
-  profileId?: MetabotProfileId;
+  metabotName: string;
   onRetry?: () => void;
   onContinue?: () => void;
   onRefreshConversation?: () => void;
@@ -426,17 +425,12 @@ const MessageActions = ({
   );
 };
 
-const useMetabotName = (
-  conversationId: string,
-  profileId: MetabotProfileId | undefined,
-) => useSelector((state) => getMetabotName(state, conversationId, profileId));
-
 export const AgentMessage = ({
   message,
   debug,
   readonly,
   conversationId,
-  profileId,
+  metabotName,
   onRetry,
   onContinue,
   onRefreshConversation,
@@ -456,7 +450,6 @@ export const AgentMessage = ({
   chartsAsLinks,
   ...props
 }: AgentMessageProps) => {
-  const metabotName = useMetabotName(conversationId, profileId);
   const messageId = message.externalId ?? "";
   const isFailed =
     message.status.type === "errored" || message.status.type === "aborted";
@@ -802,7 +795,7 @@ export const Messages = ({
   agentId?: MetabotAgentId;
   conversationId: string;
   /** The profile of a conversation that is not in the Metabot state. */
-  profileId?: MetabotProfileId;
+  profileId?: MetabotProfileId | null;
   onInternalLinkClick?: (navigateToPath: string) => void;
   getExtraActions?: (messageId: string) => ReactNode;
   renderAfterMessage?: (message: MetabotMessage) => ReactNode;
@@ -815,7 +808,9 @@ export const Messages = ({
 }) => {
   const dispatch = useDispatch();
   const [sendToast] = useToast();
-  const metabotName = useMetabotName(conversationId, profileId);
+  const metabotName = useSelector((state) =>
+    getMetabotName(state, conversationId, profileId),
+  );
   const [forkingMessageId, setForkingMessageId] = useState<string | null>(null);
 
   const handleFork = useCallback(
@@ -884,7 +879,7 @@ export const Messages = ({
                 debug={debug}
                 readonly={readonly}
                 conversationId={conversationId}
-                profileId={profileId}
+                metabotName={metabotName}
                 isStreaming={isDoingScience && isLastMessage}
                 onRetry={
                   isLastMessage &&

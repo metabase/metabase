@@ -10,11 +10,13 @@ import {
 import { mockSettings } from "__support__/settings";
 import { screen, within } from "__support__/ui";
 import { METABOT_ERR_MSG } from "metabase/metabot/constants";
+import { getIncompleteTurnMessage } from "metabase/metabot/state";
 import {
   DraftProbe,
   enterChatMessage,
   feedbackModal,
   forkButton,
+  incompleteResponse,
   input,
   lastChatMessage,
   lastReqBody,
@@ -246,22 +248,14 @@ describe("TroubleshootingChat", () => {
 
   describe("names the assistant `AI assistant`, not the Metabot name", () => {
     it("in the alert of a turn that stopped at the step limit", async () => {
-      mockAgentEndpoint({
-        events: [
-          { type: "start", messageId: "msg_incomplete" },
-          { type: "text-start", id: "t1" },
-          { type: "text-delta", id: "t1", delta: "Sync fails because" },
-          { type: "text-end", id: "t1" },
-          { type: "finish", finishReason: "tool-calls" },
-        ],
-      });
+      mockAgentEndpoint({ events: incompleteResponse("tool-calls") });
       setup();
 
       await enterChatMessage("Why does sync fail?");
 
       expect(
         await screen.findByText(
-          "AI assistant paused after reaching its step limit for this response",
+          getIncompleteTurnMessage("step-limit", "AI assistant"),
         ),
       ).toBeInTheDocument();
     });
@@ -274,7 +268,7 @@ describe("TroubleshootingChat", () => {
 
       expect(
         await screen.findByText(
-          "AI assistant could not authenticate your request. Please contact your administrator.",
+          METABOT_ERR_MSG.unauthenticated("AI assistant"),
         ),
       ).toBeInTheDocument();
     });

@@ -302,7 +302,7 @@ export const getLongChatNotice = createSelector(
 export const getMetabotName = (
   state: State,
   conversationId: string,
-  profileId?: MetabotProfileId,
+  profileId?: MetabotProfileId | null,
 ): string =>
   getMetabotProfileName(
     profileId ??

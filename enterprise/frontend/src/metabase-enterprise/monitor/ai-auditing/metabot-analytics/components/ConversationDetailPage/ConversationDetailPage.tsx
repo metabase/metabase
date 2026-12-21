@@ -15,12 +15,8 @@ import {
   Messages,
 } from "metabase/metabot/components/MetabotChat/MetabotChatMessage";
 import { getIssueTypeLabel } from "metabase/metabot/components/MetabotChat/feedback-issue-types";
-import {
-  type MetabotProfileId,
-  isMetabotProfileId,
-} from "metabase/metabot/constants";
 import { useBranchableMessages } from "metabase/metabot/hooks";
-import { isTextPart } from "metabase/metabot/state";
+import { getMetabotName, isTextPart } from "metabase/metabot/state";
 import type {
   MetabotDebugToolCallMessage,
   MetabotMessage,
@@ -183,14 +179,6 @@ export function ConversationDetailPage() {
     return null;
   }
 
-  // The conversation is not in the Metabot state, so the messages get its
-  // profile from here. The check drops a profile that this frontend does not
-  // know, as `renderMetabotProfileLabel` does.
-  const profileId =
-    conversation.profile_id && isMetabotProfileId(conversation.profile_id)
-      ? conversation.profile_id
-      : undefined;
-
   const {
     uncached_tokens,
     cache_read_tokens,
@@ -270,7 +258,7 @@ export function ConversationDetailPage() {
                       feedback={item}
                       messages={conversationMessages}
                       conversationId={convoId}
-                      profileId={profileId}
+                      profileId={conversation.profile_id}
                     />
                   ))}
                 </Stack>
@@ -301,7 +289,7 @@ export function ConversationDetailPage() {
                   debug
                   readonly
                   conversationId={convoId}
-                  profileId={profileId}
+                  profileId={conversation.profile_id}
                   onToolCallSelect={handleToolCallSelect}
                   renderPartAside={(message, part) => {
                     const rowKey = getTimelineRowKey(message.id, part?.id);
@@ -439,8 +427,11 @@ function FeedbackCard({
   feedback: ConversationFeedback;
   messages: MetabotMessage[];
   conversationId: string;
-  profileId: MetabotProfileId | undefined;
+  profileId: ConversationDetail["profile_id"];
 }) {
+  const metabotName = useSelector((state) =>
+    getMetabotName(state, conversationId, profileId),
+  );
   const agentResponse = useMemo(() => {
     const message = feedback.external_id
       ? messages.find(({ externalId }) => externalId === feedback.external_id)
@@ -483,7 +474,7 @@ function FeedbackCard({
             readonly
             hideActions
             conversationId={conversationId}
-            profileId={profileId}
+            metabotName={metabotName}
             submittedFeedback={undefined}
             bg="background_page-secondary"
             p="lg"
