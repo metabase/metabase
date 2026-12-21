@@ -682,7 +682,7 @@ A bare keyword compiles its own copy of the schema it names, and `:map` and `:mu
 the copies multiply. A ref compiles on first use, and nested refs to the same schema reuse it.
 
 - Inside `:cat` or `:*`, write `[:schema [:ref ::x]]`. Malli rejects a bare `:ref` there.
-- Small leaf schemas, and an annotation that is only `:- ::x` (already a ref), can stay bare.
+- Small leaf schemas, and a return or fixed-argument annotation that is only `:- ::x` (already a ref), can stay bare.
 
 ### Decoders — `mr/cached` + `mr/explain`, not a `def`'d `mc/coercer`
 
