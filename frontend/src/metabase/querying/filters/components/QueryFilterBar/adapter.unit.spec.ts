@@ -1,5 +1,15 @@
+import { createMockMetadata } from "__support__/metadata";
 import * as Lib from "metabase-lib";
-import { columnFinder } from "metabase-lib/test-helpers";
+import {
+  SAMPLE_PROVIDER,
+  columnFinder,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
+import { createMockCard } from "metabase-types/api/mocks";
+import {
+  ORDERS_ID,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
 
 import {
   createQuery,
@@ -27,6 +37,21 @@ const createQueryWithOrFilter = () => {
       Lib.numberFilterClause({ operator: "=", column, values: [2] }),
     ]),
   );
+};
+
+const getColumnKeys = (query: Lib.Query, stageIndexes: number[]) =>
+  createQueryAdapter(query, stageIndexes)
+    .tree(0)
+    .columnGroups()
+    .flatMap((group) => group.sections)
+    .flatMap((section) => section.items)
+    .flatMap((item) => (item.type === "column" ? [item.column.key] : []));
+
+/** The column key of the pill of the first filter of the first tree */
+const getPillColumnKey = (query: Lib.Query, stageIndexes: number[]) => {
+  const [filter] = Lib.filters(query, stageIndexes[0]);
+  const pill = createQueryAdapter(query, stageIndexes).tree(0).toPill(filter);
+  return pill.type === "parts" ? pill.parts.column.key : null;
 };
 
 describe("QueryFilterBar adapter", () => {
@@ -177,24 +202,53 @@ describe("QueryFilterBar adapter", () => {
       "gives each column of stage %i its own key, the one its pill has",
       (stageIndex) => {
         const query = createTwoStageQuery();
-        const tree = createQueryAdapter(query, [stageIndex]).tree(0);
-
-        const keys = tree
-          .columnGroups()
-          .flatMap((group) => group.sections)
-          .flatMap((section) => section.items)
-          .flatMap((item) =>
-            item.type === "column" && item.targetTree === 0
-              ? [item.column.key]
-              : [],
-          );
-        const [filter] = Lib.filters(query, stageIndex);
-        const pill = tree.toPill(filter);
-        const pillKey = pill.type === "parts" ? pill.parts.column.key : null;
+        const keys = getColumnKeys(query, [stageIndex]);
 
         expect(new Set(keys).size).toBe(keys.length);
-        expect(keys).toContain(pillKey);
+        expect(keys).toContain(getPillColumnKey(query, [stageIndex]));
       },
     );
+  });
+
+  it("keeps the keys of same-named columns of a model and its summary apart", () => {
+    const model = createMockCard({
+      type: "model",
+      dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+        stages: [{ source: { type: "table", id: ORDERS_ID } }],
+      }),
+    });
+    const provider = createMetadataProvider({
+      metadata: createMockMetadata({
+        databases: [createSampleDatabase()],
+        questions: [model],
+      }),
+    });
+    const query = Lib.appendStage(
+      Lib.createTestQuery(provider, {
+        stages: [
+          {
+            source: { type: "card", id: model.id },
+            aggregations: [{ type: "operator", operator: "count", args: [] }],
+            breakouts: [{ type: "column", name: "TOTAL" }],
+            filters: [
+              {
+                type: "operator",
+                operator: ">",
+                args: [
+                  { type: "column", name: "TOTAL" },
+                  { type: "literal", value: 5 },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const pillKey = getPillColumnKey(query, [0, 1]);
+
+    expect(
+      getColumnKeys(query, [0, 1]).filter((key) => key === pillKey),
+    ).toHaveLength(1);
   });
 });

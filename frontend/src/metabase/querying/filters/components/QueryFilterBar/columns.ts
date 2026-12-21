@@ -19,8 +19,9 @@ export const toFilterColumn = (
   column: Lib.ColumnMetadata,
   label: string,
 ): FilterColumn => ({
-  // `Lib.columnUniqueKey` repeats for implicitly joined and later-stage columns
-  key: JSON.stringify(Lib.legacyRef(query, stageIndex, column)),
+  // `Lib.columnUniqueKey` repeats for implicitly joined and later-stage columns.
+  // Refs by name repeat across stages, hence the stage index.
+  key: `${stageIndex}:${JSON.stringify(Lib.legacyRef(query, stageIndex, column))}`,
   value: column,
   label,
   icon: getColumnIcon(column),
