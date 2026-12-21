@@ -110,7 +110,7 @@ Re-aggregate — average daily total by month:
 
 ## Rates and ratios (numerator ÷ denominator)
 
-A rate like **open rate**, **bounce rate**, **conversion rate**, **growth rate**, or **% of total** divides one aggregation by another. Keep the result unscaled (0.427, not 42.7) and never multiply it by 100: a saved question that stores 42.7 gives wrong answers when it is reused in another calculation. A share lies between 0 and 1; a growth or change rate can be negative or above 1.
+A rate like **open rate**, **bounce rate**, **conversion rate**, **growth rate**, or **% of total** divides one aggregation by another. Keep the result unscaled (0.427, not 42.7) and don't multiply it by 100 unless the user asks for that scale: a saved question that stores 42.7 gives wrong answers when it is reused in another calculation. A share lies between 0 and 1; a growth or change rate can be negative or above 1.
 
 When the rate is the fraction of rows that match a condition ("what percentage of orders are under $50?"), use `share` instead of dividing. It is one aggregation, and its result is typed as a percentage, so Metabase shows 0.427 as 42.7%:
 

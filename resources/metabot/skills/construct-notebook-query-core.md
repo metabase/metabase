@@ -142,6 +142,6 @@ Anti-hallucination:
 - **Never write `[aggregate, ...]`, `[filter, ...]`, `[order-by, ...]`, `[breakout, ...]`, `[limit, ...]` as clause heads** — those are stage *container keys*, not clauses. Place inner clauses directly inside the stage's `aggregation:` / `filters:` / etc. arrays.
 - Common typos (`count-if`, `variance`, `stddev-pop`, `count-distinct`, `dayofweek`, `hour-of-day`, `month-of-year`, `quarter-of-year`, `temporal-diff`, `relative-date`) are auto-corrected, but write the canonical name (`count-where`, `var`, `stddev`, `distinct`, `get-day-of-week`, `get-hour`, `get-month`, `get-quarter`, `datetime-diff`, `relative-datetime`) so the tool output matches what later inspection will show.
 
-Percentages and rates (never multiplied by 100):
+Percentages and rates (never multiplied by 100 unless the user asks for that scale):
 - **For "what percentage / share / fraction of rows …", aggregate with `["share", {}, <bool-pred>]`**, not `count-where` divided by `count`. Its result is typed as a percentage, so 0.427 displays as 42.7%.
 - **For other ratios, divide the aggregations.** See "Rates and ratios" in the **construct-notebook-query-advanced** skill.
