@@ -166,13 +166,13 @@
   Returns nil if not present or not a reasonable value. Handle repeated headers defensively so a
   malformed header never turns a retryable error into an uncaught cast/parse error."
   [^Exception e]
-  (when-let [headers (:headers (ex-data e))]
-    (when-let [raw (or (get headers "retry-after")
-                       (get headers "Retry-After"))]
-      (let [retry-after (if (sequential? raw) (first raw) raw)]
-        (when-let [seconds (when (string? retry-after) (parse-long retry-after))]
-          (when (<= 0 seconds 60)
-            (* seconds 1000)))))))
+  (let [headers     (:headers (ex-data e))
+        raw         (or (get headers "retry-after")
+                        (get headers "Retry-After"))
+        retry-after (if (sequential? raw) (first raw) raw)
+        seconds     (when (string? retry-after) (parse-long retry-after))]
+    (when (and seconds (<= 0 seconds 60))
+      (* seconds 1000))))
 
 (defn- retry-delay-ms
   "Calculate retry delay in milliseconds using exponential backoff with jitter.

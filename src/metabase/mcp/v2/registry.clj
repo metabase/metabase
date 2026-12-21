@@ -260,10 +260,9 @@
 (defn renamed-tool-names
   "Every former name a registered tool declares in `:renamed-from`, as `{former-name current-name}`."
   []
-  (into {}
-        (for [{tool-name :name :keys [renamed-from]} (vals @tools*)
+  (u/for-map [{tool-name :name :keys [renamed-from]} (vals @tools*)
               former renamed-from]
-          [former tool-name])))
+    [former tool-name]))
 
 ;;; ------------------------------------------------ Manifest ------------------------------------------------------
 
