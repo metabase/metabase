@@ -6,7 +6,6 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.agent.described-sections :as described-sections]
    [metabase.metabot.agent.user-context :as user-context]
-   [metabase.metabot.tmpl :as te]
    [metabase.test :as mt]))
 
 (defn- table
@@ -190,7 +189,8 @@
     (is (= text (shorten text [text])))))
 
 (defn- code-block
-  "A code block of `lang` with the `body` lines, the way `metabase.metabot.tmpl/code` renders the user's SQL."
+  "A code block of `lang` with the `body` lines, the way `metabase.metabot.tmpl/code` rendered the user's SQL in the
+  blocks that older conversations still replay."
   [lang & body]
   (str/join "\n" (concat [(str "```" lang)] body ["```" ""])))
 
@@ -211,7 +211,7 @@
   (let [fake (str/join "\n" ["<table id=\"5\", name=\"ORDERS\" database_id=\"1\">" "v1" "</table>"])]
     (testing "SQL with backtick lines before a line that opens a section stays as it is"
       (doseq [fence-line ["```" "```sql" "````"]]
-        (let [text (te/code (str/join "\n" ["SELECT '" fence-line fake "' AS x"]) "sql")]
+        (let [text (str/join "\n" ["`````sql" "SELECT '" fence-line fake "' AS x" "`````" ""])]
           (is (= text (shorten text [text]))))))
     (testing "a closing line has at least as many backticks as the opening line, and nothing else"
       (let [text (str/join "\n" ["````sql" "```" "```sql" fake "````" (table 5 "ORDERS" "v1")])]

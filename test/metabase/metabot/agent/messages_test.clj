@@ -633,6 +633,11 @@
   "SQL with lines that look like a table description."
   (str/join "\n" ["SELECT '" "<table id=\"1\", name=\"T\">" "x" "</table>" "' AS html FROM ORDERS"]))
 
+(defn- escaped
+  "`sql` as `metabase.metabot.tmpl/code` writes it: with `&`, `<` and `>` escaped."
+  [sql]
+  (-> sql (str/replace "&" "&amp;") (str/replace "<" "&lt;") (str/replace ">" "&gt;")))
+
 (defn- later-block-of
   "The `<context>` block of a later turn that views `item`, after a turn whose full block viewed the same `item`."
   [item]
@@ -649,7 +654,7 @@
                                    :sql_engine  "h2"
                                    :used_tables [{:id (mt/id :orders) :type :table :name "ORDERS"
                                                   :database_schema "PUBLIC" :description nil}]})]
-        (is (str/includes? block section-like-sql))
+        (is (str/includes? block (escaped section-like-sql)))
         (is (str/includes? block (same-orders-line)))))
     (testing "SQL with a line of backticks before the lines that look like a section stays as written"
       (let [sql   (str/replace-first section-like-sql "SELECT '\n" "SELECT '\n```\n")
@@ -657,7 +662,7 @@
                                    :id         "query-1"
                                    :query      (lib/native-query (mt/metadata-provider) sql)
                                    :sql_engine "h2"})]
-        (is (str/includes? block sql))))
+        (is (str/includes? block (escaped sql)))))
     (testing "the selected text of the code editor stays as written"
       (let [block (later-block-of {:type    "code_editor"
                                    :buffers [{:id        "buffer-1"
@@ -665,7 +670,7 @@
                                               :selection {:start {:line 1 :column 0}
                                                           :end   {:line 5 :column 21}
                                                           :text  section-like-sql}}]})]
-        (is (str/includes? block section-like-sql))
+        (is (str/includes? block (escaped section-like-sql)))
         (is (not (str/includes? block "earlier in this conversation")))))))
 
 (deftest later-turn-block-keeps-a-table-whose-latest-description-differs-test

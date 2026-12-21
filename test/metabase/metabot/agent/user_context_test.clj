@@ -129,7 +129,7 @@
         (is (some? result))
         (is (re-find #"Selected lines:" result))
         (testing "the selected text is in a code block of the buffer's language"
-          (is (str/includes? result "Selected text:\n```sql\nSELECT * FROM foo\n```\n")))))
+          (is (re-find #"Selected text:\n<(code-[0-9a-f-]+) language=\"sql\">\nSELECT \* FROM foo\n</\1>" result)))))
     (testing "formats code editor with no buffers"
       (let [context {:user_is_viewing [{:type "code_editor"
                                         :buffers []}]}

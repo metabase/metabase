@@ -86,8 +86,8 @@
 
   A code block holds the user's own text, such as SQL or the selected text of the code editor, so nothing in it is a
   section. A code block starts on a line that starts with three or more backticks. It ends on a line of at least as
-  many backticks and nothing else, or at the end of the text (the CommonMark rule, which `metabase.metabot.tmpl/code`
-  follows)."
+  many backticks and nothing else, or at the end of the text (the CommonMark rule). Blocks stored before
+  `metabase.metabot.tmpl/code` wrote an escaped element still hold the user's SQL in such a code block."
   [text]
   (let [lines (str/split text #"\n" -1)
         join  #(str/join "\n" (subvec lines %1 %2))]
