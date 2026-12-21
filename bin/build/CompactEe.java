@@ -1,5 +1,9 @@
 import com.github.luben.zstd.ZstdInputStream;
 import com.github.luben.zstd.ZstdOutputStream;
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
+import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
+import org.apache.commons.io.IOUtils;
+import org.apache.commons.io.output.CloseShieldOutputStream;
 
 import java.io.BufferedOutputStream;
 import java.io.File;
@@ -12,7 +16,6 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
-import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -71,11 +74,10 @@ public final class CompactEe {
         return manifest;
     }
 
-    private static void copyEntry(ZipFile source, ZipEntry entry, ZipOutputStream destination, boolean stored)
-            throws IOException {
+    private static void copyStoredEntry(ZipFile source, ZipEntry entry, ZipOutputStream destination) throws IOException {
         var copy = new ZipEntry(entry);
-        copy.setMethod(stored ? ZipEntry.STORED : ZipEntry.DEFLATED);
-        copy.setCompressedSize(stored ? entry.getSize() : -1);
+        copy.setMethod(ZipEntry.STORED);
+        copy.setCompressedSize(entry.getSize());
         destination.putNextEntry(copy);
         try (var bytes = source.getInputStream(entry)) {
             bytes.transferTo(destination);
@@ -83,39 +85,69 @@ public final class CompactEe {
         destination.closeEntry();
     }
 
+    private static org.apache.commons.compress.archivers.zip.ZipFile openRawZip(Path path) throws IOException {
+        return org.apache.commons.compress.archivers.zip.ZipFile.builder().setPath(path).get();
+    }
+
+    private static void logPhase(String phase, long start, long end) {
+        System.out.printf(Locale.ROOT, "Compact EE %s: %.3f s%n", phase, (end - start) / 1e9);
+    }
+
     private static void pack(Path input, Path output, Path classes, boolean lazy) throws IOException {
         var temp = Files.createTempFile(output.toAbsolutePath().getParent(), ".compact-ee-", ".jar");
         try {
-            try (var source = new JarFile(input.toFile());
-                 var outer = new JarOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)),
-                         launcherManifest(source.getManifest(), lazy))) {
-                outer.putNextEntry(new ZipEntry(LAUNCHER));
-                Files.copy(classes.resolve(LAUNCHER), outer);
-                for (var entries = source.entries(); entries.hasMoreElements();) {
-                    var entry = entries.nextElement();
-                    var name = entry.getName();
-                    var version = VERSIONED.matcher(name);
-                    var baseName = version.matches() ? version.group(1) : name;
-                    if (baseName.equals(LAUNCHER) || baseName.equals(PAYLOAD)) {
-                        throw new IOException("Input entry conflicts with compact launcher: " + name);
-                    }
-                    if (lazy ? !hot(name) : zstdBootstrap(name)) {
-                        copyEntry(source, entry, outer, false);
-                    }
-                }
-                // ZIP level 0 frames the Zstd stream without a second compression pass or a spool file.
-                outer.setLevel(0);
-                outer.putNextEntry(new ZipEntry(PAYLOAD));
-                try (var zstd = new ZstdOutputStream(outer, 10).setLong(27).setWorkers(4);
-                     var inner = new ZipOutputStream(zstd)) {
-                    inner.setComment(source.getComment());
-                    for (var entries = source.entries(); entries.hasMoreElements();) {
-                        var entry = entries.nextElement();
-                        if (!lazy || hot(entry.getName())) {
-                            copyEntry(source, entry, inner, true);
+            try (var source = new JarFile(input.toFile())) {
+                long coldStart;
+                long hotStart;
+                long finishStart;
+                try (var outer = new ZipArchiveOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)))) {
+                    outer.putArchiveEntry(new ZipArchiveEntry(JarFile.MANIFEST_NAME));
+                    launcherManifest(source.getManifest(), lazy).write(outer);
+                    outer.closeArchiveEntry();
+                    outer.putArchiveEntry(new ZipArchiveEntry(LAUNCHER));
+                    Files.copy(classes.resolve(LAUNCHER), outer);
+                    outer.closeArchiveEntry();
+
+                    coldStart = System.nanoTime();
+                    try (var raw = openRawZip(input)) {
+                        for (var entries = raw.getEntries(); entries.hasMoreElements();) {
+                            var entry = entries.nextElement();
+                            var name = entry.getName();
+                            var version = VERSIONED.matcher(name);
+                            var baseName = version.matches() ? version.group(1) : name;
+                            if (baseName.equals(LAUNCHER) || baseName.equals(PAYLOAD)) {
+                                throw new IOException("Input entry conflicts with compact launcher: " + name);
+                            }
+                            if (lazy ? !hot(name) : zstdBootstrap(name)) {
+                                try (var bytes = raw.getRawInputStream(entry)) {
+                                    outer.addRawArchiveEntry(entry, bytes);
+                                }
+                            }
                         }
                     }
+                    hotStart = System.nanoTime();
+                    // ZIP level 0 frames the Zstd stream without a second compression pass or a spool file.
+                    outer.setLevel(0);
+                    outer.putArchiveEntry(new ZipArchiveEntry(PAYLOAD));
+                    try (var zstd = new ZstdOutputStream(CloseShieldOutputStream.wrap(outer), 10)
+                                 .setLong(27).setWorkers(4);
+                         var inner = new ZipOutputStream(zstd)) {
+                        inner.setComment(source.getComment());
+                        for (var entries = source.entries(); entries.hasMoreElements();) {
+                            var entry = entries.nextElement();
+                            if (!lazy || hot(entry.getName())) {
+                                copyStoredEntry(source, entry, inner);
+                            }
+                        }
+                    }
+                    finishStart = System.nanoTime();
+                    outer.closeArchiveEntry();
+                    outer.finish();
                 }
+                long finishEnd = System.nanoTime();
+                logPhase("cold resource raw-copy", coldStart, hotStart);
+                logPhase("hot Zstd through frame close", hotStart, finishStart);
+                logPhase("outer ZIP finalization", finishStart, finishEnd);
             }
             Files.move(temp, output);
         } finally {
@@ -128,7 +160,8 @@ public final class CompactEe {
         try {
             Launcher.unpack(compact, temp);
             try (var source = new JarFile(input.toFile()); var outer = new JarFile(compact.toFile());
-                 var inner = new ZipFile(temp.toFile())) {
+                 var inner = new ZipFile(temp.toFile());
+                 var rawSource = openRawZip(input); var rawOuter = openRawZip(compact)) {
                 boolean lazy = Launcher.isLazy(outer);
                 if (!launcherManifest(source.getManifest(), lazy).equals(outer.getManifest())
                         || outer.getEntry(LAUNCHER) == null
@@ -156,16 +189,25 @@ public final class CompactEe {
                             && (inner.getEntry(name) == null || outer.getEntry(name) != null)) {
                         throw new IOException("Instance Analytics must be in the extracted JAR: " + name);
                     }
-                    if (lazy && !hot(name)) {
-                        compareEntry(source, entry, outer, outer.getEntry(name), expected, actual);
-                        outerCount++;
-                    } else {
+                    if (!lazy || hot(name)) {
                         compareEntry(source, entry, inner, innerEntries.hasMoreElements() ? innerEntries.nextElement() : null,
                                 expected, actual);
-                        if (!lazy && zstdBootstrap(name)) {
-                            compareEntry(source, entry, outer, outer.getEntry(name), expected, actual);
-                            outerCount++;
+                    }
+                    if (lazy ? !hot(name) : zstdBootstrap(name)) {
+                        compareEntry(source, entry, outer, outer.getEntry(name), expected, actual);
+                        var original = rawSource.getEntry(name);
+                        var copy = rawOuter.getEntry(name);
+                        if (original.getMethod() != copy.getMethod()
+                                || original.getCompressedSize() != copy.getCompressedSize()) {
+                            throw new IOException("Entry compression differs: " + name);
                         }
+                        try (var left = rawSource.getRawInputStream(original);
+                             var right = rawOuter.getRawInputStream(copy)) {
+                            if (!IOUtils.contentEquals(left, right)) {
+                                throw new IOException("Compressed entry payload differs: " + name);
+                            }
+                        }
+                        outerCount++;
                     }
                 }
                 if (innerEntries.hasMoreElements() || outer.size() != outerCount) {
