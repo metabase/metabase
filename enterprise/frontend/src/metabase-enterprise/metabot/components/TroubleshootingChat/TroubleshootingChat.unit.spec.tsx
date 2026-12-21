@@ -93,9 +93,14 @@ describe("TroubleshootingChat", () => {
 
     expect(
       await screen.findByText(
-        `${METABOT_NAME} isn't perfect. Double-check results.`,
+        "The AI assistant isn't perfect. Double-check results.",
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        `${METABOT_NAME} isn't perfect. Double-check results.`,
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("sends each message to the doctor profile and shows the reply", async () => {

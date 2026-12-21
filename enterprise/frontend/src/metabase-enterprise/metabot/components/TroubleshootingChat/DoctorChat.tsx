@@ -114,7 +114,7 @@ export function DoctorChat() {
         </MetabotChatComposer>
         {isConfigured && (
           <Text fz="sm" c="text-secondary" ta="center">
-            {t`${metabotName} isn't perfect. Double-check results.`}
+            {t`The AI assistant isn't perfect. Double-check results.`}
           </Text>
         )}
       </Stack>
