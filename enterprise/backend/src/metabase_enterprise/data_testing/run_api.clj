@@ -128,8 +128,8 @@
 
   Each flag says whether what a run reads now, of the subject or of the test and its fixtures, differs from what `run`
   read. Both flags are nil when `run` recorded no hashes. `:test_changed` is also nil for a caller who may not read
-  the fixtures the test names. A revision id is nil for a caller who may not read that Revision, and its flag is nil
-  with it."
+  the fixtures the test names. An admin gets the stored revision ids, of pruned Revisions too. For another caller, a
+  revision id is nil when the Revision is gone or the caller may not read it, and a flag is nil without its id."
   [{test-type :test_type :as run} :- [:map
                                       [:subject_revision_id     [:maybe ms/PositiveInt]]
                                       [:test_revision_id        [:maybe ms/PositiveInt]]
@@ -146,7 +146,7 @@
                                 (not= then (get now k))))
         readable-id         (fn [k]
                               (when-let [id (get run k)]
-                                (when (revisions/revision-readable? id)
+                                (when (or api/*is-superuser?* (revisions/revision-readable? id))
                                   id)))
         subject-revision-id (readable-id :subject_revision_id)
         test-revision-id    (readable-id :test_revision_id)]
@@ -154,10 +154,10 @@
         (dissoc :subject_definition_hash :test_definition_hash)
         (assoc :subject_revision_id subject-revision-id
                :test_revision_id    test-revision-id
-               :subject_changed     (when (= subject-revision-id (:subject_revision_id run))
+               :subject_changed     (when (or api/*is-superuser?* subject-revision-id)
                                       (changed? :subject_definition_hash))
                :test_changed        (when (and (data-testing.fixture/readable-inputs? (:inputs saved-test))
-                                               (= test-revision-id (:test_revision_id run)))
+                                               (or api/*is-superuser?* test-revision-id))
                                       (changed? :test_definition_hash))))))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/data-test-run.detail

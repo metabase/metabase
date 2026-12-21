@@ -154,7 +154,7 @@
   subject."
   [subject-type saved-test]
   (assoc (test-definition saved-test)
-         :subject_id (get saved-test (:subject-key (data-testing.test-type/spec subject-type)))))
+         :subject-id (get saved-test (:subject-key (data-testing.test-type/spec subject-type)))))
 
 (mu/defn definition-hashes :- [:map {:closed true}
                                [:subject_definition_hash ::data-testing.schema/definition-hash]

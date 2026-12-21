@@ -1039,3 +1039,55 @@
         (let [{:keys [revision-id detail]} (detail-of sorted-count)]
           (is (some? revision-id))
           (is (=? {:subject_revision_id revision-id :subject_changed false} detail)))))))
+
+(deftest run-still-says-that-its-subject-changed-once-the-revision-it-tested-is-pruned-test
+  (data-testing.test-util/with-test-features #{:transforms-testing}
+    (mt/with-temp [:model/Card     {card-id :id :as card} {:dataset_query (mt/native-query {:query "SELECT 0"})}
+                   :model/CardTest card-test
+                   {:card_id card-id :created_at created-before-its-runs :inputs []
+                    :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]}]
+      (let [push!   (fn [] (revisions.tu/push-revision! {:object  (t2/select-one :model/Card :id card-id)
+                                                         :entity  :model/Card
+                                                         :id      card-id
+                                                         :user-id (mt/user->id :crowberto)}))
+            _       (push!)
+            tested  (latest-revision-id :model/Card card-id)
+            run-id  (record-run! :card card card-test)
+            get-run (fn [] (mt/user-http-request :crowberto :get 200 (str "ee/data-test-run/" run-id)))]
+        (doseq [n (range 1 (inc revision/max-revisions))]
+          (t2/update! :model/Card :id card-id {:dataset_query (mt/native-query {:query (str "SELECT " n)})})
+          (push!))
+        (testing "while the Revision exists, an admin is told that the subject changed"
+          (is (t2/exists? :model/Revision :id tested))
+          (is (=? {:subject_revision_id tested :subject_changed true} (get-run))))
+        (testing "once the Revision is pruned, as the server prunes it after a write"
+          (revision/settle-revisions! [["Card" card-id]])
+          (is (not (t2/exists? :model/Revision :id tested)))
+          (testing "an admin is still told that the subject changed"
+            (is (true? (:subject_changed (get-run))))))))))
+
+(deftest run-does-not-compare-a-subject-the-user-may-not-read-when-it-recorded-no-revision-test
+  (data-testing.test-util/with-test-features #{:transforms-testing}
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection {open-id :id}   {}
+                     :model/Collection {closed-id :id} {}
+                     :model/Card       {a-id :id :as a} {:collection_id closed-id :dataset_query (mt/native-query {:query "SELECT 'a'"})}
+                     :model/Card       {b-id :id}       {:collection_id open-id :dataset_query (mt/native-query {:query "SELECT 'b'"})}
+                     :model/CardTest   {test-id :id :as card-test}
+                     {:card_id a-id :created_at created-before-its-runs :inputs []
+                      :expectations [{:type :empty :name "none" :sql "SELECT 1 WHERE 1 = 0"}]}]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) open-id)
+        (let [run-id  (record-run! :card a card-test)
+              changed (fn [user] (:subject_changed (mt/user-http-request user :get 200 (str "ee/data-test-run/" run-id))))
+              _       (t2/update! :model/CardTest :id test-id {:card_id b-id})
+              answers (fn [sql]
+                        (t2/update! :model/Card :id b-id {:dataset_query (mt/native-query {:query sql})})
+                        {:admin (changed :crowberto) :rasta (changed :rasta)})
+              guessed (answers "SELECT 'a'")
+              other   (answers "SELECT 'b'")]
+          (testing "the user may not read the card that the run tested"
+            (is (= 403 (:status (mt/user-http-request-full-response :rasta :get (str "card/" a-id))))))
+          (testing "an admin is told whether the subject now is what the run tested"
+            (is (= [false true] (map :admin [guessed other]))))
+          (testing "the user's answer does not tell whether the readable card has the text of the closed one"
+            (is (= (:rasta guessed) (:rasta other)))))))))

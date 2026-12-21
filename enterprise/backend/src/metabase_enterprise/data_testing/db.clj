@@ -558,7 +558,7 @@
                                       [:subject_definition_hash [:maybe ::data-testing.schema/definition-hash]]
                                       [:test_definition_hash    [:maybe ::data-testing.schema/definition-hash]]]]]
   "The run, with what it tested, if it belongs to this test and started no earlier than the test was created. Include
-  its result when requested. What it tested is nil for a run from before runs stored it."
+  its result when requested. What it tested is nil for a run from before runs stored it, or whose storing failed."
   [test-type       :- ::data-testing.schema/test-type
    test-id         :- ms/PositiveInt
    run-id          :- ms/PositiveInt

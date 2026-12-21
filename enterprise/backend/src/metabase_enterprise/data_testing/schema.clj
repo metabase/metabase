@@ -857,11 +857,14 @@
   `:result` is nil when access is denied or no stored result is available.
 
   `:subject_revision_id` and `:test_revision_id` name the Revisions of the subject and the test that the run tested.
-  Each is nil when no Revision held what the run read, or when the caller may not read that Revision. A Revision can be
-  pruned later. `:subject_changed` and `:test_changed` say whether what a run reads of the subject, or of the test and
-  its fixtures, differs now from what this run read. Both are nil for a run from before runs stored what they tested.
-  Each flag is also nil when its revision id is withheld, and `:test_changed` for a caller who may not read the
-  fixtures that the test names."
+  Each is nil when no Revision held what the run read, or when storing what the run tested failed. An admin gets the
+  stored ids, of pruned Revisions too. For any other caller, an id is also nil when its Revision was pruned or the
+  caller may not read it.
+
+  `:subject_changed` and `:test_changed` say whether what a run reads of the subject, or of the test and its fixtures,
+  differs now from what this run read. Both are nil for a run that stored no hashes: one from before runs stored what
+  they tested, or one whose storing failed. For a caller who is not an admin, a flag is nil when its id is, and
+  `:test_changed` is nil when the caller may not read the fixtures that the test names."
   [:merge
    ::data-test-run.response
    [:map {:closed true}

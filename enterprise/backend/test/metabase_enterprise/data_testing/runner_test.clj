@@ -1147,3 +1147,13 @@
         (testing "premise: two reads differ in their uuids"
           (is (not= one two)))
         (is (= (revisions/comparable-definition one) (revisions/comparable-definition two)))))))
+
+(deftest queries-sorted-by-different-aggregations-do-not-compare-as-equal-test
+  (let [mp        (mt/metadata-provider)
+        query     (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/aggregate (lib/count))
+                      (lib/aggregate (lib/sum (lib.metadata/field mp (mt/id :venues :price)))))
+        sorted-by (fn [index] (lib/order-by query (lib/aggregation-ref query index)))]
+    (testing "control: one query, sorted twice by the same aggregation, compares as equal"
+      (is (= (revisions/comparable-definition (sorted-by 0)) (revisions/comparable-definition (sorted-by 0)))))
+    (is (not= (revisions/comparable-definition (sorted-by 0)) (revisions/comparable-definition (sorted-by 1))))))
