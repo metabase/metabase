@@ -191,6 +191,8 @@
    :fingerprint_origin transform-fingerprint-origin
    :settings           mi/transform-json
    :nfc_path           mi/transform-json
+   ;; MySQL returns what the worktree views compute as numbers
+   :active             mi/transform-boolean
    :json_unfolding     mi/transform-boolean})
 
 (t2/deftransforms :model/Field field-transforms)
@@ -206,7 +208,7 @@
 (t2/define-after-select :model/Field
   [field]
   (dissoc field :is_defective_duplicate :unique_field_helper :worktree_id
-          :field_fk_target_field_id :settings_fk_target_field_id
+          :field_fk_target_field_id :settings_fk_target_field_id :source_field_id
           ;; read through `fingerprint-origins`, which drops what this version does not know
           :fingerprint_origin))
 

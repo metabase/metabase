@@ -122,6 +122,8 @@
 
 (t2/deftransforms :model/Table
   {:entity_type             mi/transform-keyword
+   ;; MySQL returns what the worktree views compute as numbers
+   :active                  mi/transform-boolean
    :show_in_getting_started mi/transform-boolean
    :data_layer              (mi/transform-validator-with-fixes
                              mi/transform-keyword
