@@ -7,13 +7,21 @@
   `frontend/src/metabase-lib/v1/queries/utils/column-key.ts` writes it. The chart, its link and the question saved
   from it all carry those settings, and the frontend draws the chart with them.
 
-  A chart keeps the settings in its `:visualization_settings` in agent memory, beside its `:chart_type`."
+  A chart keeps the settings in its `:visualization_settings` in agent memory, beside its `:chart_type`.
+
+  Working out a query's columns never runs it, and needs permission to run it. A column that permissions or a
+  sandbox hide is neither matched nor named in an error. When the columns can't be worked out that way, as for a SQL
+  query on a database whose driver would have to run it, each format is keyed by the name the model gave."
   (:require
    [clojure.string :as str]
+   [metabase.driver :as driver]
+   [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.metabot.tools.core :as tools]
+   [metabase.metabot.tools.entity-details :as entity-details]
+   [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor.core :as qp]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -51,21 +59,26 @@
 
 (tools/defrecoverable column-needed!
   "A column format leaves out its column, and the results don't have exactly one numeric column for it to mean, other
-  than breakouts and keys."
+  than breakouts and keys, or their columns can't be worked out. `available` is nil in that last case."
   {:payload [:map {:closed true}
-             [:available [:sequential :string]]]}
+             [:available [:maybe [:sequential :string]]]]}
   [{:keys [available]}]
   {:message  (str "A column format leaves out `column`, which only works when the results have one numeric column. "
-                  "Their columns are: " (column-list-text available) ".")
+                  (if available
+                    (str "Their columns are: " (column-list-text available) ".")
+                    "Their columns can't be worked out here."))
    :recovery [{:uses #{}
                :text "Name the column of each format."}]})
 
 (tools/defrecoverable duplicate-column!
   "Two column formats name the same column."
   {:payload [:map {:closed true}
-             [:column :string]]}
-  [{:keys [column]}]
-  {:message  (str "More than one column format names the column " (quoting/quoted column) ".")
+             [:column    :string]
+             [:available [:maybe [:sequential :string]]]]}
+  [{:keys [column available]}]
+  {:message  (str "More than one column format names the column " (quoting/quoted column) "."
+                  (when available
+                    (str " The columns are: " (column-list-text available) ".")))
    :recovery [{:uses #{}
                :text "Give each column one format, with every setting it needs."}]})
 
@@ -82,52 +95,85 @@
 
 (tools/defrecoverable empty-column-format!
   "A column format sets neither a format nor a number of decimal places."
-  {:payload [:map {:closed true}]}
-  [_]
-  {:message  "A column format sets neither `format` nor `decimals`, so it changes nothing."
+  {:payload [:map {:closed true}
+             [:available [:maybe [:sequential :string]]]]}
+  [{:keys [available]}]
+  {:message  (str "A column format sets neither `format` nor `decimals`, so it changes nothing."
+                  (when available
+                    (str " The columns are: " (column-list-text available) ".")))
    :recovery [{:uses #{}
                :text "Set `format`, `decimals` or both, or leave the column out."}]})
 
-(tools/defrecoverable unknown-result-columns!
-  "The columns that a chart's query returns can't be worked out, so a column format can't be matched to one."
+(tools/defrecoverable query-not-permitted!
+  "The current user may not run a chart's query, so its columns are not looked up for a column format."
   {:payload [:map {:closed true}]}
   [_]
-  {:message  "The columns of this chart's query can't be worked out, so its columns can't be given a format."
+  {:message  "This chart's query can't be run here, so its columns can't be given a format."
    :recovery [{:uses #{}
-               :text "Leave the column formats out, or build the query again and format its columns then."}]})
+               :text "Leave the column formats out."}]})
 
 ;;; ----------------------------------------------- Columns ------------------------------------------------------
 
-(defn- query-processor-columns
-  "The columns of `query` that the query processor works out. For a native query, a JDBC driver asks the database for
-  the statement's columns without running it, and other drivers run the query for one row. That goes through the
-  query processor as the current user, with the permission checks of any of their queries."
+(defn- may-run?
+  "Whether the current user may run `query`."
   [query]
   (try
-    (not-empty (qp/result-metadata query))
+    (query-perms/check-run-permissions-for-queries [query])
+    true
+    (catch clojure.lang.ExceptionInfo e
+      (log/debug e "The current user may not run a chart's query")
+      false)))
+
+(defn- metadata-without-running?
+  "Whether the driver of `query`'s database works out a query's columns without running it. A JDBC driver prepares
+  the statement and reads its metadata, and the default implementation of [[driver/query-result-metadata]] runs the
+  query for one row, which can be costly and isn't allowed when Metabot may not run SQL."
+  [query]
+  (try
+    (isa? driver/hierarchy (driver.u/database->driver (:database query)) :sql-jdbc)
     (catch Exception e
-      (log/debug e "The query processor could not work out the columns of a chart's query")
-      nil)))
+      (log/debug e "Could not find the driver of a chart's query")
+      false)))
+
+(defn- query-processor-columns
+  "The columns of `query` that the query processor works out, or nil when its driver would have to run the query."
+  [query]
+  (when (metadata-without-running? query)
+    (try
+      (not-empty (qp/result-metadata query))
+      (catch Exception e
+        (log/debug e "The query processor could not work out the columns of a chart's query")
+        nil))))
 
 (defn- lib-columns
-  "The columns that the last stage of `query` returns, as lib works them out without the database."
+  "The columns that the last stage of `query` returns, as lib works them out without the database, less the ones that
+  permissions or a sandbox hide from the current user."
   [query]
   (try
-    (not-empty (lib/returned-columns query))
+    (some-> (not-empty (lib/returned-columns query))
+            entity-details/permission-filter-columns
+            not-empty)
     (catch Exception e
       (log/debug e "Lib could not work out the columns of a chart's query")
       nil)))
 
-(defn result-columns
-  "The columns that `query` returns, as lib column metadata under the names that its results give them, or nil when
-  they can't be worked out. An MBQL query's columns come from lib, as for [[metabase.metabot.tools.charts.fit]], and a
-  native query's from the query processor."
+(defn- normalize-query
   [query]
-  (when-let [query (try
-                     (not-empty (lib-be/normalize-query query))
-                     (catch Exception e
-                       (log/debug e "Could not normalize a chart's query to work out its columns")
-                       nil))]
+  (try
+    (not-empty (lib-be/normalize-query query))
+    (catch Exception e
+      (log/debug e "Could not normalize a chart's query to work out its columns")
+      nil)))
+
+(defn- result-columns
+  "The columns that the normalized `query` returns, as lib column metadata under the names that its results give them,
+  or nil when they can't be worked out without running it. An MBQL query's columns come from lib, as for
+  [[metabase.metabot.tools.charts.fit]], and a native query's from the query processor.
+  Throws [[query-not-permitted!]] when the current user may not run `query`."
+  [query]
+  (when query
+    (when-not (may-run? query)
+      (query-not-permitted! {}))
     (some-> (if (lib/native-only-query? query)
               (query-processor-columns query)
               (or (lib-columns query) (query-processor-columns query)))
@@ -138,11 +184,19 @@
   (and (lib.types.isa/numeric? col)
        (not (lib.types.isa/temporal? col))))
 
+(defn- breakout-sourced?
+  "Whether `col` comes from a breakout of `query`, in its last stage or an earlier one."
+  [query col]
+  (or (:lib/breakout? col)
+      (try
+        (boolean (lib/breakout-sourced? query col))
+        (catch Exception _ false))))
+
 (defn- measure-column?
   "Whether `col` is a numeric column that a format can mean when it names none: not a breakout or a key."
-  [col]
+  [query col]
   (and (numeric-column? col)
-       (not (:lib/breakout? col))
+       (not (breakout-sourced? query col))
        (not (isa? (:semantic-type col) :type/PK))
        (not (isa? (:semantic-type col) :type/FK))))
 
@@ -159,18 +213,31 @@
 
 (defn- resolve-column
   "The column of `cols` that the column format `override` names, or the one numeric column that isn't a breakout or a
-  key when it names none.
+  key when it names none. With no `cols`, the columns of `query` couldn't be worked out, and a named column is taken
+  as given.
   Throws a recoverable error when there is no such column, or more than one."
-  [cols {column-name :column}]
-  (let [names (mapv :name cols)]
-    (if (some? column-name)
+  [query cols {column-name :column}]
+  (let [names (some->> cols (mapv :name))]
+    (cond
+      (and (nil? cols) (some? column-name))
+      {:name column-name}
+
+      (nil? cols)
+      (column-needed! {:available nil})
+
+      (some? column-name)
       (let [[col :as matches] (matching-columns cols column-name)]
         (case (count matches)
           0 (unknown-column! {:column column-name :reason :unknown :available names})
           1 col
           (unknown-column! {:column column-name :reason :ambiguous :available names})))
-      (let [[col :as measures] (filterv measure-column? cols)]
-        (if (= 1 (count measures))
+
+      :else
+      (let [[col :as measures] (filterv #(measure-column? query %) cols)]
+        ;; A database can give two columns one label, and the results then rename the second, so a settings key made
+        ;; from that label would format the wrong column.
+        (if (and (= 1 (count measures))
+                 (= 1 (count (filter #(= (:name col) (:name %)) cols))))
           col
           (column-needed! {:available names}))))))
 
@@ -197,17 +264,20 @@
   settings of each column, by the key the frontend gives it. Nil when `overrides` is empty.
 
   Throws a recoverable error for a format that names no column of the results, or more than one, or a column that
-  doesn't hold numbers, for two formats of one column, and for a format that sets nothing."
+  doesn't hold numbers, for two formats of one column, for a format that sets nothing, and for a query that the
+  current user may not run."
   [query overrides]
   (when (seq overrides)
     (let [overrides (mapv normalize-override overrides)
+          query     (normalize-query query)
+          cols      (result-columns query)
+          names     (some->> cols (mapv :name))
           _         (when (some #(and (nil? (:format %)) (nil? (:decimals %))) overrides)
-                      (empty-column-format! {}))
-          cols      (or (result-columns query) (unknown-result-columns! {}))
-          resolved  (mapv #(resolve-column cols %) overrides)]
+                      (empty-column-format! {:available names}))
+          resolved  (mapv #(resolve-column query cols %) overrides)]
       (when-let [col (some (fn [[col n]] (when (> n 1) col)) (frequencies resolved))]
-        (duplicate-column! {:column (:name col)}))
-      (when-let [col (some #(when-not (numeric-column? %) %) resolved)]
+        (duplicate-column! {:column (:name col) :available names}))
+      (when-let [col (some #(when-not (or (nil? cols) (numeric-column? %)) %) resolved)]
         (non-numeric-column! {:column  (:name col)
                               :numeric (mapv :name (filter numeric-column? cols))}))
       (not-empty
