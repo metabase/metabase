@@ -1182,6 +1182,11 @@
                                             (set (keys before)))})))
     (boolean (some (fn [k] (api/column-will-change? (get before k) (get after k))) (keys after)))))
 
+(defn stored-query?
+  "Whether `query`, a query from a request, is the stored query of `card`."
+  [card query]
+  (not (changed? card {:dataset_query query})))
+
 (def ^:private sandbox-guarded-columns
   "The columns of a Card only an admin may change while a sandbox depends on the Card."
   [:dataset_query :archived :result_metadata])
