@@ -289,6 +289,25 @@ describe("Notebook > rename a summary", () => {
   });
 });
 
+describe("Notebook > add button of the summarize step", () => {
+  it("should hide the add button while a new summary is a draft, keep the grouping button, and show the add button again after Cancel", async () => {
+    setup();
+    const aggregations = within(screen.getByTestId("aggregate-step"));
+    const breakouts = within(screen.getByTestId("breakout-step"));
+
+    await userEvent.click(aggregations.getByLabelText("add icon"));
+    await userEvent.click(await screen.findByText("Custom Expression"));
+    expect(aggregations.getByText("New summary")).toBeInTheDocument();
+    expect(aggregations.queryByLabelText("add icon")).not.toBeInTheDocument();
+    expect(breakouts.getByLabelText("add icon")).toBeInTheDocument();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Cancel" }),
+    );
+    expect(aggregations.getByLabelText("add icon")).toBeInTheDocument();
+  });
+});
+
 describe("Notebook > new custom summary after the last grouping is removed", () => {
   it("should remove the grouping at once and keep the step and the draft", async () => {
     const { changeHostQuery, getUpdatedQuery } = setup();

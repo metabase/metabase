@@ -99,6 +99,7 @@ export function FilterStep({
         readOnly={readOnly}
         color={color}
         isLastOpened={isLastOpened}
+        hasAddButton={!readOnly && !stepEditor.isDraftOpen}
         renderName={renderFilterName}
         renderPopover={({ item: filter, index, onClose }) => (
           <FilterPopover

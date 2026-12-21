@@ -1,4 +1,5 @@
 import type { JSX, ReactNode } from "react";
+import { useMountedState } from "react-use";
 
 import { Icon } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
@@ -78,6 +79,8 @@ export const ClauseStep = <T,>({
   onReorder,
   ...props
 }: ClauseStepProps<T>): JSX.Element => {
+  const isMounted = useMountedState();
+
   const renderItem = ({
     item,
     index,
@@ -160,7 +163,8 @@ export const ClauseStep = <T,>({
       {extraItems}
       {hasAddButton && (
         <ClausePopover
-          isInitiallyOpen={isLastOpened}
+          // opens with the step, not each time the add button comes back
+          isInitiallyOpen={isLastOpened && !isMounted()}
           renderItem={(onOpen) => renderNewItem({ onOpen })}
           renderPopover={(onClose) => renderPopover({ onClose })}
         />
