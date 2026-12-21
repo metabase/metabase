@@ -181,7 +181,7 @@
   (validated-engine (settings/configured-search-engine)))
 
 (mr/def ::engine
-  "A canonical engine keyword, as [[canonical-engine]] returns it."
+  "A search.engine keyword, as [[canonical-engine]] returns it. Registration is checked separately."
   [:qualified-keyword {:namespace :search.engine}])
 
 (mu/defn- supported-engines* :- [:sequential ::engine]
