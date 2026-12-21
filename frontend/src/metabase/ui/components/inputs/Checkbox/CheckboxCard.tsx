@@ -8,12 +8,15 @@ import {
 } from "@mantine/core";
 import { type ReactNode, forwardRef } from "react";
 
+import type { ColorName } from "metabase/ui/colors/types";
+import { color } from "metabase/ui/utils/colors";
+
 export type CheckboxCardProps = Omit<MantineCheckboxCardProps, "children"> & {
   label?: ReactNode;
   description?: ReactNode;
   withIndicator?: boolean;
-  /** A CSS color for the checked indicator, like the color of a chart series. */
-  indicatorColor?: string;
+  /** The color of the checked indicator. */
+  indicatorColor?: ColorName;
 };
 
 export const CheckboxCard = forwardRef<HTMLButtonElement, CheckboxCardProps>(
@@ -36,7 +39,7 @@ export const CheckboxCard = forwardRef<HTMLButtonElement, CheckboxCardProps>(
             mod={{ "with-color": indicatorColor !== undefined }}
             style={
               indicatorColor !== undefined
-                ? { "--checkbox-color": indicatorColor }
+                ? { "--checkbox-color": color(indicatorColor) }
                 : undefined
             }
           />
