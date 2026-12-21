@@ -349,9 +349,9 @@
                                                      (t2/delete! :model/PulseCard :id [:in (vec chunk)])) ids))
 
 (mu/defn pulse-channels-for-pulses
-  "The PulseChannels of the Pulses with `pulse-ids`."
+  "The PulseChannels of the Pulses with `pulse-ids`, each Pulse's in id order."
   [pulse-ids :- [:sequential ::lib.schema.id/pulse]]
-  (app-db/select-batched #(t2/select :model/PulseChannel :pulse_id [:in %]) pulse-ids))
+  (app-db/select-batched #(t2/select :model/PulseChannel :pulse_id [:in %] {:order-by [[:id :asc]]}) pulse-ids))
 
 (mu/defn email-pulse-channel
   "The email PulseChannel of the Pulse with `pulse-id`, or nil."

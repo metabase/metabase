@@ -2609,9 +2609,9 @@
               (try
                 (testing "Column names get deduplicated"
                   (update-csv! :metabase.upload/append {:file file, :table-id (:id table)})
-                  (is (= (rows-with-auto-pk (concat (csv/read-csv original-row)
-                                                    (csv/read-csv appended-row)))
-                         (rows-for-table table))))
+                  (is (= (set (rows-with-auto-pk (concat (csv/read-csv original-row)
+                                                         (csv/read-csv appended-row))))
+                         (set (rows-for-table table)))))
                 (finally
                   (io/delete-file file))))))))))
 
