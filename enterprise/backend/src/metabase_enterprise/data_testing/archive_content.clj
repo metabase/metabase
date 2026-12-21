@@ -150,9 +150,10 @@
   (card-types (some-> (:type entity) name)))
 
 (defn- source-table-ref
-  "The `[db schema table]` ref of the table that the first stage of the exported `query` reads, or nil."
+  "The `[db schema table]` ref of the table that the exported `query` reads, MBQL 5 or the MBQL 4 of an older export,
+  or nil."
   [query]
-  (let [table (get-in query [:stages 0 :source-table])]
+  (let [table (or (get-in query [:stages 0 :source-table]) (get-in query [:query :source-table]))]
     (when (vector? table) table)))
 
 (defn- archived-content
@@ -229,7 +230,8 @@
       {:lib/type      :metadata/native-query-snippet
        :id            id
        :name          (:name entity)
-       :content       (:content entity)
+       ;; Imported, so that a card tag in its text is renamed as its template tags are.
+       :content       (column :content)
        :template-tags (column :template_tags)})))
 
 (def ^:private metadata-type-models

@@ -160,8 +160,11 @@
 
   Limits:
   - A table that the archive serves gets no columns from an `sql` input, nor from an input whose `table` leaves out
-    the `schema` that the transform writing it sets.
+    the `schema` that the transform writing it sets. It gets the columns that all the tests of the request declare
+    for it, so declare the same columns in every test that reads it.
   - Archive content of a Database other than the subject's is an `error`.
+  - A card whose query is the MBQL 4 of an older export over another card, with the database
+    `database/__virtual`, is an `error`: its Database is not resolved.
   - A subject whose query uses archive content cannot read a column of this instance that is sensitive, retired or
     inactive. One whose query uses none can, as its query then resolves on this instance alone.
   - Archive content that a subject uses but that does not import makes its test `refused`, with the import's

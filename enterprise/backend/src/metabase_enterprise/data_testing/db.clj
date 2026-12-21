@@ -790,6 +790,20 @@
   [entity-ids :- [:sequential :string]]
   (app-db/select-batched #(t2/select :model/Transform :entity_id [:in %]) entity-ids))
 
+(mu/defn existing-tables :- [:set [:tuple ::lib.schema.id/database [:maybe :string] :string]]
+  "Of `refs`, each `[db-id schema name]`, those that name a Table on this instance, active or not."
+  [refs :- [:sequential [:tuple ::lib.schema.id/database [:maybe :string] :string]]]
+  (into #{}
+        (map (juxt :db_id :schema :name))
+        (app-db/select-batched
+         (fn [batch]
+           (t2/select [:model/Table :db_id :schema :name]
+                      {:where (into [:or]
+                                    (map (fn [[db-id schema table-name]]
+                                           [:and [:= :db_id db-id] [:= :schema schema] [:= :name table-name]]))
+                                    batch)}))
+         refs)))
+
 (mu/defn databases-named :- [:sequential [:map [:id ::lib.schema.id/database] [:name :string] [:engine :keyword]]]
   "The id, name and engine of each Database whose name is one of `db-names`."
   [db-names :- [:sequential :string]]

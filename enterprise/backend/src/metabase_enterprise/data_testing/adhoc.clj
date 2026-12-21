@@ -6,6 +6,7 @@
   Nothing is saved."
   (:require
    [java-time.api :as t]
+   [malli.error :as me]
    [metabase-enterprise.data-testing.archive-content :as data-testing.archive-content]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
@@ -289,14 +290,15 @@
 
 (mu/defn- outcome :- :map
   "The keys of a result that name the archive test `entity` of `test-type` and its subject, with entity id
-  `subject-eid`, from `from`."
+  `subject-eid`, from `from`. The entity id and name are read as strings: a test of a type that ad hoc runs refuse
+  is not checked against its schema, and may lack either."
   [entity      :- ::entity
    test-type   :- ::data-testing.schema/test-type
    subject-eid :- :string
    from        :- [:maybe [:enum :archive :instance]]]
   {:test_type test-type
-   :entity_id (:entity_id entity)
-   :name      (:name entity)
+   :entity_id (str (:entity_id entity))
+   :name      (str (:name entity))
    :file      (::file entity)
    :subject   {:entity_id subject-eid :from from}})
 
@@ -338,17 +340,28 @@
                     :message    (tru "Ad hoc runs run transform, card, segment and measure tests, not {0} tests."
                                      (name test-type))})))
 
+(mu/defn- fixture-rows :- ::data-testing.schema/fixture-rows
+  "The columns and rows of the archive fixture `entity`. Throws a read error naming its file when a row does not carry
+  exactly the declared columns, as an import's write refuses it: the fixture's external schema, which [[entities]]
+  checks, does not check that."
+  [{:keys [columns rows] ::keys [file]} :- ::entity]
+  (let [fixture {:columns columns :rows rows}]
+    (if-let [explanation (mr/explain ::data-testing.schema/fixture-rows fixture)]
+      (throw (serialization/read-error (tru "The fixture in {0} does not match its declared columns: {1}"
+                                            file (pr-str (me/humanize explanation)))
+                                       file))
+      fixture)))
+
 (mu/defn- fixtures-by-entity-id :- [:map-of :string :map]
-  "The fixtures that the inputs of `tests` name, by entity id: those in `ingestion`, and the others from this instance."
+  "The fixtures that the inputs of `tests` name, by entity id: those in `ingestion`, each checked by [[fixture-rows]],
+  and the others from this instance."
   [ingestion :- ::ingestion
    tests     :- [:sequential :map]]
   (let [inputs   (mapv :inputs tests)
         named    (into #{} (mapcat data-testing.fixture/fixture-ids) inputs)
         archived (entities ingestion (of-model :model/TestFixture named))]
     (merge (data-testing.fixture/fixtures-by-entity-id inputs)
-           (into {}
-                 (map (fn [{entity-id :entity_id :keys [columns rows]}] [entity-id {:columns columns :rows rows}]))
-                 archived))))
+           (into {} (map (fn [entity] [(:entity_id entity) (fixture-rows entity)])) archived))))
 
 (mu/defn- declared-columns :- [:map-of [:tuple [:maybe :string] :string] [:sequential :map]]
   "The columns that the inputs of `tests` declare for each `[schema name]` table, the columns of a fixture input from
@@ -385,7 +398,14 @@
                                           (data-testing.archive-content/content-model? model)))
                                     all-keys)))
         entities (into {} (filter (fn [[[model]]] (data-testing.archive-content/content-model? model))) raw)
-        targets  (into [] (keep (fn [[[model] entity]] (when (= :model/Transform model) (:target entity)))) raw)
+        ;; A target's database defaults to its query's, as an import derives it.
+        targets  (into []
+                       (keep (fn [[[model] entity]]
+                               (when (and (= :model/Transform model) (map? (:target entity)))
+                                 (assoc (:target entity)
+                                        :database (or (get-in entity [:source :query :database])
+                                                      (get-in entity [:target :database]))))))
+                       raw)
         names    (let [names (into [] (comp (mapcat database-names) (distinct)) (vals archived))]
                    (into names
                          (comp (keep (fn [[_ entity]] (or (get-in entity [:dataset_query :database])
@@ -397,7 +417,12 @@
         db-rows  (if (seq names) (data-testing.db/databases-named names) [])
         db-ids   (into {}
                        (keep (fn [[db-name rows]] (when (= 1 (count rows)) [db-name (:id (first rows))])))
-                       (group-by :name db-rows))]
+                       (group-by :name db-rows))
+        ;; A target this instance has, active or not, is this instance's table, as the store finds it first.
+        target-ref (fn [{:keys [database schema] table-name :name}]
+                     (when-let [db-id (db-ids database)] [db-id schema table-name]))
+        present  (data-testing.db/existing-tables (into [] (keep target-ref) targets))
+        targets  (into [] (remove (comp present target-ref)) targets)]
     {:content (data-testing.archive-content/content entities targets columns-by-table db-ids)
      :db-rows db-rows}))
 
