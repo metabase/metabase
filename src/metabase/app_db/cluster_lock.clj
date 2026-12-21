@@ -3,8 +3,10 @@
 
   These locks are for quick critical sections: aim to hold one for under a second, and never for over 10 seconds.
   By default a waiter gives up after about 9 seconds, so a longer hold fails the callers waiting on it.
-  Each lock is held by a transaction that stays open until its body ends, and on PostgreSQL an open transaction keeps
-  vacuum from removing dead rows in every table of the app DB.
+  Each lock is a row lock, held until its transaction ends. Inside a caller's transaction, that is when the outermost
+  one ends, not when the body does. On PostgreSQL an open transaction also keeps vacuum from removing rows, in any
+  table of the app DB, that died after it began.
+  On H2 the lock is in-process: it opens no transaction, and a waiter waits without a limit.
   Coordinate a long job with a lease instead: a row with an expiry, which the job renews in short transactions.
 
   Supports two modes:
@@ -560,7 +562,7 @@
   throws (pool check-in rollback) — but `body`'s already-committed work is NOT rolled back by a throw,
   so `body` must be idempotent/self-healing (the audit boot pipeline).
 
-  This does not make a long hold cheap: the lock's own transaction still stays open, on a connection of its
+  This does not make a long hold cheap: except on H2, the lock's own transaction still stays open, on a connection of its
   own, until `body` ends. Don't add callers that run for long; see the namespace docstring. A hold of 10
   seconds or more is logged as a warning.
 
@@ -569,8 +571,8 @@
   reverse — requesting a detached hold on a lock this scope holds transactionally — is not detected
   and times out; don't.) Taking *different* locks inside `body` works normally. Hold duration is
   bounded by the connection pool's limits: c3p0's `unreturnedConnectionTimeout`, an hour by default,
-  destroys the connection and silently releases the lock while `body` goes on, and with the appdb
-  checkout timeout set to 0 (wait forever) a body blocked on pool checkout holds the lock indefinitely.
+  destroys the connection and silently releases the lock while `body` goes on, so a body
+  blocked on pool checkout, which can wait forever when the appdb checkout timeout is 0, may outlive its lock.
 
   `opts` is `{:lock, :timeout-seconds, :retry-config}` as in [[with-cluster-lock]]; retries apply to
   lock acquisition only, never to `body`."
