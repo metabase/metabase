@@ -132,6 +132,23 @@
               (is (= [5 15] [small-rows large-rows]))
               (is (= small-calls large-calls)))))))))
 
+(deftest card-permission-hydration-test
+  (mt/with-test-user :crowberto
+    (let [card (fn [id model]
+                 (t2/instance :model/Card {:id            id
+                                           :model         model
+                                           :collection_id nil
+                                           :document_id   nil}))
+          rows [(card 1 "card") (card 2 "dataset") (card 3 "metric")]]
+      (testing "Only active metrics need a read check"
+        (is (= {[:model/Card 3] {:can_read true}}
+               (#'search.impl/model-check-answers :read rows))))
+      (testing "Archived Cards need only a write check"
+        (is (= {[:model/Card 1] {:can_write true}
+                [:model/Card 2] {:can_write true}
+                [:model/Card 3] {:can_write true}}
+               (#'search.impl/model-check-answers :archived rows)))))))
+
 (deftest created-at-correctness-test
   (let [search-term   "created-at-filtering"
         new           #t "2023-05-04T10:00Z[UTC]"

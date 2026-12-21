@@ -45,7 +45,9 @@
                              :updated_at
                              :with_native_query_vector}
                            (remove #{:id :created_at :updated_at} search.spec/attr-columns))]
-          [column {:optional true} ::funnysql.schema/expr])))
+          ;; with `:ref`, expressions nested in a column reuse the column's compiled expression schema; with a bare
+          ;; keyword, each nested position compiles its own
+          [column {:optional true} [:ref ::funnysql.schema/expr]])))
 
 (def ^:private boolean-columns
   "The ingestion query columns of the attributes typed `:boolean`."

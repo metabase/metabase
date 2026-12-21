@@ -797,6 +797,32 @@
     (testing "Tables have no bookmark score or bookmark lookup"
       (is (= [:inline 0] (bookmark-score #{"table"}))))))
 
+(deftest ^:parallel score-contribution-test
+  (is (= [{:name         :text
+           :score        2
+           :weight       5
+           :contribution 10}]
+         (scoring/all-scores {:text 5} [:text] {:text 2}))))
+
+(deftest score-breakdown-on-demand-test
+  (with-index-contents (for [id (range 1 4)]
+                         {:model         "card"
+                          :id            id
+                          :name          (str "pageonly " id)
+                          :collection_id nil})
+    (let [calls      (atom 0)
+          all-scores (mt/original-fn #'search.scoring/all-scores)]
+      (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])
+                                  search.scoring/all-scores    (fn [& args]
+                                                                 (swap! calls inc)
+                                                                 (apply all-scores args))]
+        (let [response (mt/user-http-request :crowberto :get 200 "search"
+                                             :search_engine "appdb" :models "card" :q "pageonly" :offset 1 :limit 1)]
+          (is (= 3 (:total response)))
+          (is (= 1 (count (:data response))))
+          (is (seq (:scores (first (:data response)))))
+          (is (= 1 @calls)))))))
+
 (deftest count-only-skips-ranking-lookups-test
   (with-index-contents [{:model "card", :id 1, :name "countonlybenchmark one", :collection_id nil}
                         {:model "card", :id 2, :name "countonlybenchmark two", :collection_id nil}]
