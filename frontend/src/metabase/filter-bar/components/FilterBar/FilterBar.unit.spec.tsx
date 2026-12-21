@@ -57,6 +57,14 @@ const renderMockExternalEditor = ({
   <>
     <span>{`Editor for ${editor}`}</span>
     {column && <span>{`New filter on ${column.label}`}</span>}
+    <input
+      aria-label="Expression"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+        }
+      }}
+    />
     <button
       type="button"
       onClick={() => onChange({ type: "segment", name: "Big orders" })}
@@ -216,6 +224,28 @@ const click = (element: Element) => userEvent.click(element);
 
 const blur = () => click(document.body);
 
+const toggleLastConnector = async () => {
+  act(() => {
+    const editor = checkNotNull(getTiptapEditor());
+    editor.view.focus();
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "connector") {
+        editor.commands.setNodeSelection(pos);
+      }
+    });
+  });
+  await userEvent.keyboard("{Enter}");
+};
+
+const setupAndInsideOr = async (last = leaf(mockSegment("C"))) => {
+  const result = await setup({
+    value: [or(leaf(mockSegment("A")), leaf(mockSegment("B")), last)],
+  });
+  await toggleLastConnector();
+  await result.focus();
+  return result;
+};
+
 describe("FilterBar", () => {
   describe("pills", () => {
     it("shows a comparison operator by its key", async () => {
@@ -366,6 +396,17 @@ describe("FilterBar", () => {
       expect(getPillTexts()).toEqual(["Active users"]);
       expect(onChange).not.toHaveBeenCalled();
     });
+
+    it("replaces the bar when the host sends the same filters", async () => {
+      const value = [leaf(mockFilter("id", "=", "1"))];
+      const { sendValue } = await setup({ value });
+      await focusBar();
+      await typeText("sub");
+
+      await sendValue(value);
+
+      expect(getEditor()).not.toHaveTextContent("sub");
+    });
   });
 
   describe("editing", () => {
@@ -389,6 +430,25 @@ describe("FilterBar", () => {
       expect(onChange).toHaveBeenLastCalledWith([
         and(leaf(mockSegment("A")), leaf(mockSegment("B"))),
       ]);
+    });
+
+    it("puts an and inside an or in parentheses on blur", async () => {
+      await setup({
+        value: [
+          or(
+            leaf(mockSegment("A")),
+            leaf(mockSegment("B")),
+            leaf(mockSegment("C")),
+          ),
+        ],
+      });
+      await toggleLastConnector();
+      expect(within(getEditor()).queryByText("(")).not.toBeInTheDocument();
+
+      await blur();
+
+      expect(within(getEditor()).getByText("(")).toBeInTheDocument();
+      expect(within(getEditor()).getByText(")")).toBeInTheDocument();
     });
 
     it("calls onChange once with the rest when a pill is removed", async () => {
@@ -663,6 +723,87 @@ describe("FilterBar", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
+    it("keeps the filters before it when the bar adds parentheses", async () => {
+      const { onChange } = await setup({
+        value: [
+          or(
+            leaf(mockSegment("A")),
+            leaf(mockSegment("B")),
+            leaf(mockSegment("C")),
+          ),
+        ],
+      });
+      await toggleLastConnector();
+      act(() => {
+        checkNotNull(getTiptapEditor()).commands.focus("end");
+      });
+
+      await click(screen.getByText("Custom expression"));
+      await click(screen.getByRole("button", { name: "Apply" }));
+
+      expect(getPillTexts()).toEqual(["A", "B", "C", "Big orders"]);
+      expect(onChange).toHaveBeenLastCalledWith([
+        or(
+          leaf(mockSegment("A")),
+          and(
+            leaf(mockSegment("B")),
+            leaf(mockSegment("C")),
+            leaf(mockSegment("Big orders")),
+          ),
+        ),
+      ]);
+    });
+
+    it("replaces the edited filter when the bar adds parentheses", async () => {
+      const { onChange } = await setup({
+        value: [
+          or(
+            leaf(mockSegment("A")),
+            leaf(mockSegment("B")),
+            leaf(mockExpression("[Total] > 10")),
+          ),
+        ],
+      });
+      await toggleLastConnector();
+
+      await editPill(2);
+      await click(screen.getByRole("button", { name: "Apply" }));
+
+      expect(getPillTexts()).toEqual(["A", "B", "Big orders"]);
+      expect(onChange).toHaveBeenLastCalledWith([
+        or(
+          leaf(mockSegment("A")),
+          and(leaf(mockSegment("B")), leaf(mockSegment("Big orders"))),
+        ),
+      ]);
+    });
+
+    it("adds parentheses when it closes on a click outside the bar", async () => {
+      await setup({
+        value: [
+          or(
+            leaf(mockSegment("A")),
+            leaf(mockSegment("B")),
+            leaf(mockSegment("C")),
+          ),
+        ],
+      });
+      await toggleLastConnector();
+      act(() => {
+        checkNotNull(getTiptapEditor()).commands.focus("end");
+      });
+      await click(screen.getByText("Custom expression"));
+      await click(screen.getByRole("textbox", { name: "Expression" }));
+      expect(within(getEditor()).queryByText("(")).not.toBeInTheDocument();
+
+      await blur();
+
+      expect(
+        screen.queryByText("Editor for custom-expression"),
+      ).not.toBeInTheDocument();
+      expect(within(getEditor()).getByText("(")).toBeInTheDocument();
+    });
+
     it("opens the column's external editor instead of a draft", async () => {
       const { onChange } = await setup();
       await focusBar();
@@ -690,6 +831,33 @@ describe("FilterBar", () => {
       ).not.toBeInTheDocument();
       expect(getPillTexts()).toEqual([]);
       expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("closes on Escape", async () => {
+      await setup();
+      await openExternalEditor();
+
+      act(() => {
+        screen.getByRole("button", { name: "Apply" }).focus();
+      });
+      await userEvent.keyboard("{Escape}");
+
+      expect(
+        screen.queryByText("Editor for custom-expression"),
+      ).not.toBeInTheDocument();
+      await waitFor(() => expect(getEditor()).toHaveFocus());
+    });
+
+    it("stays open on Escape that the editor handles itself", async () => {
+      await setup();
+      await openExternalEditor();
+
+      await click(screen.getByRole("textbox", { name: "Expression" }));
+      await userEvent.keyboard("{Escape}");
+
+      expect(
+        screen.getByText("Editor for custom-expression"),
+      ).toBeInTheDocument();
     });
   });
 
@@ -884,6 +1052,41 @@ describe("FilterBar", () => {
 
       expect(screen.getByRole("listbox")).toBeInTheDocument();
       expect(screen.getByText("Subtotal")).toBeInTheDocument();
+    });
+
+    it("places a picked filter after the bar added parentheses", async () => {
+      const { onChange, focus } = await setupAndInsideOr();
+      await blur();
+      expect(within(getEditor()).getByText("(")).toBeInTheDocument();
+      await focus();
+
+      await click(screen.getByText("Active users"));
+
+      expect(getPillTexts()).toEqual(["A", "B", "C", "Active users"]);
+      expect(onChange).toHaveBeenLastCalledWith([
+        or(
+          leaf(mockSegment("A")),
+          and(
+            leaf(mockSegment("B")),
+            leaf(mockSegment("C")),
+            leaf(mockSegment("Active users")),
+          ),
+        ),
+      ]);
+    });
+
+    it("drops typed text and adds parentheses when the bar loses the focus", async () => {
+      const { onChange } = await setupAndInsideOr();
+      await typeText("act");
+      expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+      await blur();
+
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+      expect(getEditor()).not.toHaveTextContent("act");
+      expect(within(getEditor()).getByText("(")).toBeInTheDocument();
+      expect(getPillTexts()).toEqual(["A", "B", "C"]);
+      expect(onChange).toHaveBeenCalledTimes(1);
     });
 
     it("commits an operator without values right away", async () => {
@@ -1185,6 +1388,54 @@ describe("FilterBar", () => {
       ]);
     });
 
+    it("commits a new filter when the bar adds parentheses on blur", async () => {
+      const { onChange, renderValuePicker } = await setupAndInsideOr();
+      await typeText(PICKER_COLUMN);
+      await userEvent.keyboard("{Enter}");
+      await click(screen.getByText("is"));
+      await act(async () =>
+        renderValuePicker.mock.lastCall?.[0].onChange({
+          values: ["paid"],
+          shouldCommit: false,
+        }),
+      );
+
+      await blur();
+
+      expect(screen.queryByTestId("value-picker")).not.toBeInTheDocument();
+      expect(within(getEditor()).getByText("(")).toBeInTheDocument();
+      expect(getPillTexts()).toHaveLength(4);
+      expect(onChange).toHaveBeenLastCalledWith([
+        or(
+          leaf(mockSegment("A")),
+          and(
+            leaf(mockSegment("B")),
+            leaf(mockSegment("C")),
+            leaf(mockFilter(PICKER_COLUMN, "=", "paid")),
+          ),
+        ),
+      ]);
+    });
+
+    it("commits an edited pill when the bar adds parentheses on blur", async () => {
+      const { onChange } = await setupAndInsideOr(
+        leaf(mockFilter("subtotal", ">", "10")),
+      );
+      await editPill(2);
+      await typeText("0");
+
+      await blur();
+
+      expect(within(getEditor()).getByText("(")).toBeInTheDocument();
+      expect(getPillTexts()).toHaveLength(3);
+      expect(onChange).toHaveBeenLastCalledWith([
+        or(
+          leaf(mockSegment("A")),
+          and(leaf(mockSegment("B")), leaf(mockFilter("subtotal", ">", "100"))),
+        ),
+      ]);
+    });
+
     it("hides the picker when the bar loses focus", async () => {
       await setup();
       await goToValues(PICKER_COLUMN, "is");
@@ -1335,6 +1586,52 @@ describe("FilterBar", () => {
       expect(getEditor()).not.toHaveTextContent("Created At");
       expect(isBarFocused()).toBe(false);
       expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("places the picked value before the bar adds parentheses", async () => {
+      const { onChange } = await setupAndInsideOr();
+      await typeText("created");
+      await userEvent.keyboard("{Enter}");
+      await click(screen.getByText("Relative date range…"));
+      await waitFor(() => expect(getRangeInput()).toHaveFocus());
+      expect(within(getEditor()).queryByText("(")).not.toBeInTheDocument();
+
+      await userEvent.type(getRangeInput(), "previous 3 days");
+      await click(screen.getByRole("button", { name: "Pick" }));
+
+      expect(getPillTexts()).toEqual([
+        "A",
+        "B",
+        "C",
+        "Created Atinprevious 3 days",
+      ]);
+      expect(onChange).toHaveBeenLastCalledWith([
+        or(
+          leaf(mockSegment("A")),
+          and(leaf(mockSegment("B")), leaf(mockSegment("C")), ...PICKED_VALUE),
+        ),
+      ]);
+      await waitFor(() => expect(isBarFocused()).toBe(true));
+
+      await blur();
+
+      expect(within(getEditor()).getByText("(")).toBeInTheDocument();
+      expect(getPillTexts()).toHaveLength(4);
+    });
+
+    it("adds parentheses when it closes on a click outside the bar", async () => {
+      const { onChange } = await setupAndInsideOr();
+      await typeText("created");
+      await userEvent.keyboard("{Enter}");
+      await click(screen.getByText("Relative date range…"));
+      await waitFor(() => expect(getRangeInput()).toHaveFocus());
+
+      await blur();
+
+      expect(queryRangeInput()).not.toBeInTheDocument();
+      expect(within(getEditor()).getByText("(")).toBeInTheDocument();
+      expect(getPillTexts()).toEqual(["A", "B", "C"]);
+      expect(onChange).toHaveBeenCalledTimes(1);
     });
 
     it("leaves a click in the draft to the bar", async () => {

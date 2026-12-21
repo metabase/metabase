@@ -20,6 +20,7 @@ import {
   isSameTokensByTree,
   join,
   normalizeTokens,
+  tokensToTrees,
 } from "../model";
 
 import {
@@ -172,6 +173,11 @@ export const placePill = <F>(
 
 export const readTokens = <F>(editor: Editor) =>
   applyImplicitAnds(documentToTokens<F>(editor.state.doc));
+
+export const readTrees = <F>(editor: Editor) => {
+  const result = tokensToTrees(readTokens<F>(editor));
+  return result.type === "ok" ? result.trees : undefined;
+};
 
 export const replaceDocument = <F>(
   editor: Editor,

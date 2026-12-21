@@ -40,7 +40,7 @@ const toColumnGroup = <F>(
   query: string,
   current?: FilterColumn,
 ): SuggestionGroup<DraftPick<F>> | null => {
-  const key = `group:${group.header?.label ?? groupIndex}`;
+  const key = `group:${groupIndex}`;
   const rows = group.sections.flatMap(
     (section, sectionIndex): SuggestionRow<DraftPick<F>>[] => {
       const sectionKey = `${key}:${sectionIndex}`;

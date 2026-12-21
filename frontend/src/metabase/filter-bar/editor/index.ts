@@ -5,6 +5,7 @@ export {
   normalizeDocument,
   placePillAt,
   readTokens,
+  readTrees,
   tokensToContent,
   replaceDocument,
 } from "./document";

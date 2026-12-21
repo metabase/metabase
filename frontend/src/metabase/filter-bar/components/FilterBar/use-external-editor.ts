@@ -37,6 +37,7 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
     };
 
   return {
+    isOpen: request !== null,
     open: setRequest,
     close,
     render,

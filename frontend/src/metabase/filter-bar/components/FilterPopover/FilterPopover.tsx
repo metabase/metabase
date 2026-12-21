@@ -2,6 +2,7 @@ import { useClickOutside } from "@mantine/hooks";
 import type { Editor } from "@tiptap/core";
 import {
   Fragment,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
   type Ref,
@@ -10,7 +11,15 @@ import {
 import { P, match } from "ts-pattern";
 import { t } from "ttag";
 
-import { Box, Flex, Icon, Kbd, Popover, Text } from "metabase/ui";
+import {
+  Box,
+  Flex,
+  Icon,
+  Kbd,
+  Popover,
+  Text,
+  useStablePopoverPosition,
+} from "metabase/ui";
 
 import {
   type DraftPick,
@@ -112,6 +121,7 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
   const view = getPopoverView(props);
   const isFocusedPicker = view?.type === "valuePicker" && view.ownsFocus;
   const [dropdown, setDropdown] = useState<HTMLDivElement | null>(null);
+  const stablePosition = useStablePopoverPosition("bottom-start");
 
   // we can't use Popover's onClickOutside here, because we have to tell apart
   // clicks on the bar from other outside clicks
@@ -126,6 +136,12 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
     [dropdown],
   );
 
+  const handleDropdownKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && !event.defaultPrevented) {
+      onDismiss({ refocus: true });
+    }
+  };
+
   const handlePickerMouseDown = (event: MouseEvent) => {
     if (!isFocusedPicker) {
       event.preventDefault();
@@ -135,13 +151,14 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
   return (
     <Popover
       opened={view !== null}
-      position="bottom-start"
+      position={stablePosition.position}
+      middlewares={stablePosition.middlewares}
+      onClose={stablePosition.onClose}
       offset={{ mainAxis: 8, crossAxis: -8 }}
       trapFocus={isFocusedPicker}
       returnFocus={false}
       closeOnClickOutside={false}
-      // only Escape, as clicks outside are handled above
-      onDismiss={() => onDismiss({ refocus: true })}
+      closeOnEscape={false}
     >
       <Popover.Target>
         <AnchorTarget
@@ -158,7 +175,12 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
           }
         />
       </Popover.Target>
-      <Popover.Dropdown ref={setDropdown} className={S.dropdown} p={0}>
+      <Popover.Dropdown
+        ref={setDropdown}
+        className={S.dropdown}
+        p={0}
+        onKeyDown={handleDropdownKeyDown}
+      >
         <PopoverContext>
           {match(view)
             .with({ type: "externalEditor" }, ({ content }) => content)

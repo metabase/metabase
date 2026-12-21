@@ -134,4 +134,14 @@ describe("getColumnSuggestions", () => {
 
     expect(active).toEqual(["Email"]);
   });
+
+  it("gives groups with the same header different keys", () => {
+    const { groups } = getColumnSuggestions([PEOPLE, PEOPLE], "");
+    const keys = groups.flatMap((group) => [
+      group.key,
+      ...group.rows.map((row) => row.key),
+    ]);
+
+    expect(new Set(keys).size).toBe(keys.length);
+  });
 });
