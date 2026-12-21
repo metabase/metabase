@@ -12,8 +12,9 @@
 
   * Life cycle
   - Full FieldValues are created by the fingerprint or scanning process.
-    Once it's created the values will be updated by the scanning process that runs daily, except that it keeps a
-    list that is still too large for up to [[kept-too-large-max-age]] (see [[field-values-change]]).
+    Once it's created the values will be updated by the scanning process that runs daily by default. That process
+    reads a list that was too large at its last scan about once a week, and while the list stays too large, stores its
+    values only at the first read after [[kept-too-large-max-age]] (see [[field-values-change]]).
     Only active FieldValues that have a last_used_at within [[active-field-values-cutoff]] will be updated on sync.
     FieldValues get a new last_used_at when going through [[get-or-create-full-field-values!]].
   - Advanced FieldValues are created on demand: for example the Sandbox FieldValues are created when a user with

@@ -20,6 +20,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
@@ -73,11 +74,11 @@
 
 (def ^:private empty-counts
   "Initial counter map for a sync run.
-  - `:probed`  fields we attempted to fetch distinct values for (active list-eligible fields)
+  - `:probed`  fields we attempted to fetch distinct values for. A field that the scan leaves out is not counted
   - `:queries` warehouse queries actually issued (1 per UNION batch on SQL, 1 per field on non-SQL)
   - `:created`/`:updated`/`:deleted`/`:errors` per-field outcomes (`::fv-skipped` is not counted)
-  - `:too-large` fields with more values than their list holds, whatever the outcome. Which values the warehouse
-    returns for such a field is arbitrary, so an `:updated` outcome for one can be a rewrite with no change in the data"
+  - `:too-large` probed fields with more values than their list holds, whatever the outcome. A SQL batch query reads
+    such a field in no fixed order, so an `:updated` outcome for one can be a rewrite with no change in the data"
   {:errors 0, :created 0, :updated 0, :deleted 0, :probed 0, :queries 0, :too-large 0})
 
 (defn- fetch-distinct-for-table
@@ -205,18 +206,18 @@
 
 (defn- sync-fields-of-tables!
   "Fetch distinct values for the Fields of each of `tables`, by `table-id->fields`, each Table's Database by
-  `table-database`, write their FieldValues at once, and record on each list it read the application-database time
-  at which this call started. Returns the counts of outcomes. `opts` as for [[table-field-values-changes]]."
-  [tables table-database table-id->fields fvs-map opts]
-  (let [scanned-at (field-values/scan-time)
-        fetched    (lib-be/with-metadata-provider-cache
-                     (mapv (fn [table]
-                             (let [database (table-database table)]
-                               (driver.u/with-database-log-context database
-                                 (database-routing/with-anonymous-router-access
-                                   (table-field-values-changes database table (table-id->fields (:id table))
-                                                               fvs-map opts)))))
-                           tables))]
+  `table-database`, write their FieldValues at once, and record `scanned-at`, a [[field-values/scan-time]] taken
+  before this call, on each list it read. Returns the counts of outcomes. `opts` as for
+  [[table-field-values-changes]]."
+  [tables table-database table-id->fields fvs-map scanned-at opts]
+  (let [fetched (lib-be/with-metadata-provider-cache
+                  (mapv (fn [table]
+                          (let [database (table-database table)]
+                            (driver.u/with-database-log-context database
+                              (database-routing/with-anonymous-router-access
+                                (table-field-values-changes database table (table-id->fields (:id table))
+                                                            fvs-map opts)))))
+                        tables))]
     (assoc (save-changes! (into [] (mapcat :changes) fetched) scanned-at)
            :queries (transduce (map :queries) + 0 fetched))))
 
@@ -238,7 +239,8 @@
                             (partition-all table-chunks/tables-per-chunk (keys by-table)))
              id->db   (database-routing/with-anonymous-router-access
                         (into {} (map (juxt identity driver.u/lib-database)) (distinct (map :db_id tables))))]
-         (sync-fields-of-tables! tables (comp id->db :db_id) by-table fvs-map opts))))))
+         (sync-fields-of-tables! tables (comp id->db :db_id) by-table fvs-map (field-values/scan-time)
+                                 opts))))))
 
 (defn- clear-field-values!
   "Delete the FieldValues of `fields`, which should no longer have any, returning the counts of the Fields that had
@@ -259,7 +261,7 @@
 
 (defn- syncable?
   "Whether the FieldValues `fv` of `field` are there and in use, by `field-id->last-used-at` from
-  [[field-values/fields-last-used-at]], so sync should update them."
+  [[field-values/fields-last-used-at]]. Sync updates no others."
   [field-id->last-used-at field fv]
   (cond
     (not fv)
@@ -276,23 +278,43 @@
     true))
 
 (def ^:private too-large-scan-period
-  "How long the routine scan waits to read again a list that was too large at its last scan. Which values the
-  warehouse returns for such a list is arbitrary, and the scan does not store them again while it stays too large, so a
-  daily scan only finds out sooner that a list fell under the limit."
+  "How long the routine scan waits, less [[scan-time-margin]], to read again a list that was too large at its last scan.
+  Until then the routine scan does not see a change of the data: a list that fell under the limit stays a search box,
+  and its stored values stay as they are."
   (t/days 7))
 
 (def ^:private scan-time-margin
-  "A scan stamps its lists while it runs, so the scan one period later finds them a little less than one period old.
-  The period is counted with this margin, so that scan reads them, not the one after it."
+  "How much sooner than [[too-large-scan-period]] the routine scan reads again a list that was too large. A scan can
+  reach a list sooner after its start than the scan a week before did. Without the margin, it would leave that list
+  out."
   (t/hours 6))
 
-(defn- too-large-scanned-recently?
+(mu/defn- too-large-scanned-recently? :- :boolean
   "Whether `fv` was too large at its last scan, and that scan was within [[too-large-scan-period]], less
-  [[scan-time-margin]]."
-  [fv]
-  (and (:has_more_values fv)
-       (some-> (:last_scanned_at fv)
-               (t/after? (t/plus (t/minus (t/offset-date-time) too-large-scan-period) scan-time-margin)))))
+  [[scan-time-margin]], before `scanned-at`, a [[field-values/scan-time]]."
+  [fv         :- [:map
+                  [:has_more_values {:optional true} [:maybe :boolean]]
+                  [:last_scanned_at {:optional true} [:maybe ms/TemporalInstant]]]
+   scanned-at :- ms/TemporalInstant]
+  (boolean (and (:has_more_values fv)
+                (some-> (:last_scanned_at fv)
+                        (t/after? (t/plus (t/minus scanned-at too-large-scan-period) scan-time-margin))))))
+
+(defn- due?
+  "Whether a scan with the ::scan-options `opts` that starts at `scanned-at` reads the FieldValues `fv` of `field`.
+  `field-id->last-used-at` as for [[syncable?]]."
+  [field-id->last-used-at field fv scanned-at opts]
+  (cond
+    (not (syncable? field-id->last-used-at field fv))
+    false
+
+    (and (sync-util/routine? opts) (too-large-scanned-recently? fv scanned-at))
+    (do (log/debugf "The values of %s were too large at the scan of %s. Skipping..."
+                    (sync-util/name-for-logging field) (:last_scanned_at fv))
+        false)
+
+    :else
+    true))
 
 (mr/def ::scan-options
   "The options of a value-list scan: why it runs."
@@ -314,9 +336,9 @@
           tables)))
 
 (mu/defn- update-field-values-for-tables!
-  "Update the FieldValues of the Fields of `tables` that need it, as a scan with the ::scan-options `opts`. A
-  routine scan reads a list that was too large at its last scan only once in [[too-large-scan-period]]. It puts
-  `database` in the log context, so each caller logs with the database."
+  "Update the FieldValues of the Fields of `tables` that need it, as a scan with the ::scan-options `opts`, with
+  `database` in the log context. A routine scan leaves out a list that was too large at a scan within
+  [[too-large-scan-period]], less [[scan-time-margin]]."
   [database :- ::lib.schema.metadata/database
    tables   :- [:sequential ::warehouse-schema.schema/table]
    opts     :- ::scan-options]
@@ -328,13 +350,12 @@
           clear-counts      (clear-field-values! to-clear)
           fvs-map           (field-values/batched-get-latest-full-field-values (map u/the-id to-sync))
           last-used-at      (field-values/fields-last-used-at (vec (vals fvs-map)))
-          due?              (fn [field]
-                              (let [fv (get fvs-map (u/the-id field))]
-                                (and (syncable? last-used-at field fv)
-                                     (not (and (sync-util/routine? opts) (too-large-scanned-recently? fv))))))
-          table-id->to-sync (group-by :table_id (filter due? to-sync))]
+          scanned-at        (field-values/scan-time)
+          table-id->to-sync (group-by :table_id
+                                      (filter #(due? last-used-at % (get fvs-map (u/the-id %)) scanned-at opts)
+                                              to-sync))]
       (merge-with + clear-counts
-                  (sync-fields-of-tables! tables (constantly database) table-id->to-sync fvs-map opts)))))
+                  (sync-fields-of-tables! tables (constantly database) table-id->to-sync fvs-map scanned-at opts)))))
 
 (mu/defn update-field-values-for-table!
   "Update the FieldValues of the Fields of `table` that need it, as a scan with the ::scan-options `opts`. Without
