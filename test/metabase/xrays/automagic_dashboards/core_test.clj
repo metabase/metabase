@@ -915,6 +915,9 @@
                        :model/Card card {:table_id        (mt/id :orders)
                                          :collection_id   collection-id
                                          :dataset_query   source-query
+                                         :result_metadata_overrides
+                                         {"People - User__STATE" {:display_name "State Where Placed"}
+                                          "Products__PRICE"      {:display_name "Ordered Item Price"}}
                                          :result_metadata (->> (mt/with-test-user :rasta (result-metadata-for-query source-query))
                                                                (map (fn [m] (update m :display_name {"Created At"            "Created At"
                                                                                                      "People - User → State" "State Where Placed"

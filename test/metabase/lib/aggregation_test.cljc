@@ -689,8 +689,7 @@
                                   :base-type      :type/Integer
                                   :effective-type :type/Integer
                                   :display-name   "Price"
-                                  ;; Custom settings like "multiply by a number" (scale: 0.01)
-                                  :settings       {:scale 0.01}}]
+                                  :lib/desired-column-alias "PRICE"}]
           mp (lib.tu/mock-metadata-provider
               meta/metadata-provider
               {:cards [{:id              1
@@ -701,7 +700,9 @@
                                           :database (meta/id)
                                           :stages   [{:lib/type     :mbql.stage/mbql
                                                       :source-table (meta/id :venues)}]}
-                        :result-metadata model-result-metadata}]})
+                        :result-metadata model-result-metadata
+                        ;; Custom settings like "multiply by a number" (scale: 0.01)
+                        :result-metadata-overrides {"PRICE" {:settings {:scale 0.01}}}}]})
           ;; Query the model and do a Sum on the Price column
           model-query (lib/query mp (lib.metadata/card mp 1))
           price-col   (first (filter #(= (:name %) "PRICE")

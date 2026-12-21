@@ -26,7 +26,6 @@
    [metabase.lib.util :as lib.util]
    [metabase.lib.walk :as lib.walk]
    [metabase.util :as u]
-   [metabase.util.humanization :as u.humanization]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
@@ -247,8 +246,9 @@
                               :name            "MODEL"
                               :database-id     (meta/id)
                               :dataset-query   query
-                              :result-metadata (for [col (lib.metadata.result-metadata/returned-columns (lib/query mp query))]
-                                                 (assoc col :display-name (u.humanization/name->human-readable-name :simple (:name col))))})]}))
+                              :result-metadata (lib.metadata.result-metadata/returned-columns (lib/query mp query))
+                              :result-metadata-overrides {"EXAMPLE_TIMESTAMP" {:display-name "Example Timestamp"}
+                                                          "EXAMPLE_WEEK"      {:display-name "Example Week"}}})]}))
           query       {:lib/type     :mbql/query
                        :lib/metadata mp
                        :database     (meta/id)
@@ -827,8 +827,9 @@
                        meta/metadata-provider
                        1
                        model-query
-                       {:type            :model
-                        :result-metadata (lib.metadata.result-metadata/returned-columns model-query)})
+                       {:type                      :model
+                        :result-metadata           (lib.metadata.result-metadata/returned-columns model-query)
+                        :result-metadata-overrides {}})
           query       (-> (mock-preprocess-resolve-cards (lib/query mp (lib.metadata/card mp 1)))
                           (update-in [:stages 0] dissoc :lib/stage-metadata))
           ctax        (m/find-first #(= (:name %) "CTax") (lib/visible-columns query))]

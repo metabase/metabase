@@ -896,23 +896,15 @@
                 "sandbox on the underlying table (#79060)")
     (met/with-gtaps! {:gtaps      {:people {:remappings {"state" [:dimension (mt/$ids people $state)]}}}
                       :attributes {"state" "CA"}}
-      (let [mp            (mt/metadata-provider)
-            people-query  (lib/query mp (lib.metadata/table mp (mt/id :people)))
-            base-metadata (mt/with-test-user :crowberto
-                            (-> (qp/process-query people-query)
-                                (get-in [:data :results_metadata :columns])))
-            overrides     (mapv (fn [{col-name :name :as col}]
-                                  (case col-name
-                                    "ADDRESS"  (assoc col :display_name "Addr")
-                                    "PASSWORD" (assoc col :display_name "Pwd")
-                                    "NAME"     (assoc col :semantic_type :type/Title)
-                                    col))
-                                base-metadata)]
+      (let [mp           (mt/metadata-provider)
+            people-query (lib/query mp (lib.metadata/table mp (mt/id :people)))]
         ;; the sandboxing path needs a real Card in the app DB; a mock MP wouldn't trigger the sandboxing middleware
         #_{:clj-kondo/ignore [:discouraged-var]}
-        (mt/with-temp [:model/Card model {:type            :model
-                                          :dataset_query   people-query
-                                          :result_metadata overrides}]
+        (mt/with-temp [:model/Card model {:type                      :model
+                                          :dataset_query             people-query
+                                          :result_metadata_overrides {"ADDRESS"  {:display_name "Addr"}
+                                                                      "PASSWORD" {:display_name "Pwd"}
+                                                                      "NAME"     {:semantic_type :type/Title}}}]
           (let [mp    (mt/metadata-provider)
                 query (lib/query mp (lib.metadata/card mp (:id model)))]
             (letfn [(cols-by-name [user]

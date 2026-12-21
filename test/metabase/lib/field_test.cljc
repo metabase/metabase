@@ -239,6 +239,7 @@
                                              :query    {:source-table (meta/id :venues)}}
                            ;; result-metadata mimics what the QP stores: display-name is already
                            ;; the nested form, and :name is the dotted form
+                           :result-metadata-overrides {}
                            :result-metadata [{:lib/type     :metadata/column
                                               :id           (grandparent-parent-child-id :grandparent)
                                               :table-id     (meta/id :venues)
@@ -337,6 +338,7 @@
                            :dataset-query   {:database (meta/id)
                                              :type     :query
                                              :query    {:source-table (meta/id :venues)}}
+                           :result-metadata-overrides {}
                            :result-metadata [{:lib/type     :metadata/column
                                               :id           (grandparent-parent-child-id :grandparent)
                                               :table-id     (meta/id :venues)
@@ -2657,7 +2659,8 @@
                                                        :dataset-query   {:database (meta/id)
                                                                          :type     :native
                                                                          :native   {:query "SELECT ID FROM PRODUCTS"}}
-                                                       :result-metadata [id-col]})
+                                                       :result-metadata [id-col]
+                                                       :result-metadata-overrides {}})
           native-model       (lib.metadata/card mp 1)
           model-id           (-> (lib/query mp native-model) lib/returned-columns first)
           products-table     (lib.metadata/table mp (meta/id :products))

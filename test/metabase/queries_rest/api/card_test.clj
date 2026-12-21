@@ -1482,11 +1482,12 @@
                                     :year)))]
       (t2/with-transaction [_conn nil {:rollback-only true}]
         (let [card    (mt/user-http-request :crowberto :post 200 "card"
-                                            {:name                   "model-metadata-test"
-                                             :type                   "model"
-                                             :display                "table"
-                                             :dataset_query          query
-                                             :visualization_settings {}})
+                                            {:name                      "model-metadata-test"
+                                             :type                      "model"
+                                             :display                   "table"
+                                             :dataset_query             query
+                                             :visualization_settings    {}
+                                             :result_metadata_overrides {}})
               card-id (:id card)]
           ;; Verify initial metadata has default display names
           (is (= ["Product ID" "Created At: Year" "Count" "Sum of Quantity"]
@@ -1503,7 +1504,8 @@
                                       (:result_metadata card))
                 expected-names  ["Termekazonosito" "Keszites eve" "Darabszam" "Osszes mennyiseg"]
                 updated-card    (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
-                                                      {:result_metadata new-metadata})]
+                                                      {:result_metadata           new-metadata
+                                                       :result_metadata_overrides (update-vals renames #(hash-map :display_name %))})]
             ;; Verify the PUT response has the custom display names.
             ;; ": Year" should NOT be re-appended to a user-customized temporal column name.
             (is (= expected-names
@@ -1546,11 +1548,12 @@
                                            (lib/with-join-alias "Reviews")
                                            (lib/with-join-fields [reviews-id reviews-product-id reviews-created-at])))))
             with-products (mt/user-http-request :crowberto :post 200 "card"
-                                                {:name                   "model 60930"
-                                                 :type                   :model
-                                                 :display                :table
-                                                 :dataset_query          (join-query [products-id products-created])
-                                                 :visualization_settings {}})
+                                                {:name                      "model 60930"
+                                                 :type                      :model
+                                                 :display                   :table
+                                                 :dataset_query             (join-query [products-id products-created])
+                                                 :visualization_settings    {}
+                                                 :result_metadata_overrides {}})
             card-id (:id with-products)
             without-products (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
                                                    {:dataset_query   (join-query :none)})]
@@ -2930,28 +2933,21 @@
                                                                                 :type     :query
                                                                                 :query    query}
                                                        :visualization_settings viz-settings}
-                       :model/Card {model-card-id  :id
-                                    model-metadata :result_metadata} (mt/card-with-metadata
-                                                                      {:type          :model
-                                                                       :dataset_query {:database (mt/id)
-                                                                                       :type     :query
-                                                                                       :query    {:source-table
-                                                                                                  (format "card__%s" base-card-id)}}})
+                       :model/Card {model-card-id  :id} (mt/card-with-metadata
+                                                         {:type          :model
+                                                          :dataset_query {:database (mt/id)
+                                                                          :type     :query
+                                                                          :query    {:source-table
+                                                                                     (format "card__%s" base-card-id)}}})
                        :model/Card {meta-model-card-id :id} {:type            :model
                                                              :dataset_query   {:database (mt/id)
                                                                                :type     :query
                                                                                :query    {:source-table
                                                                                           (format "card__%s" model-card-id)}}
-                                                             :result_metadata (mapv
-                                                                               (fn [{column-name :name :as col}]
-                                                                                 (cond-> col
-                                                                                   (= "DISCOUNT" column-name)
-                                                                                   (assoc :display_name "Amount of Discount")
-                                                                                   (= "TOTAL" column-name)
-                                                                                   (assoc :display_name "Grand Total")
-                                                                                   (= "QUANTITY" column-name)
-                                                                                   (assoc :display_name "N")))
-                                                                               model-metadata)}
+                                                             :result_metadata_overrides
+                                                             {"DISCOUNT" {:display_name "Amount of Discount"}
+                                                              "TOTAL"    {:display_name "Grand Total"}
+                                                              "QUANTITY" {:display_name "N"}}}
                        :model/Card {question-card-id :id} {:dataset_query          {:database (mt/id)
                                                                                     :type     :query
                                                                                     :query    {:source-table
@@ -4413,7 +4409,11 @@
             (let [metadata (t2/select-one-fn :result_metadata :model/Card :id card-id)
                   ;; simulate updating metadat with user changed stuff
                   user-edited (add-preserved metadata)]
-              (t2/update! :model/Card :id card-id {:result_metadata user-edited})
+              (t2/update! :model/Card :id card-id {:result_metadata           user-edited
+                                                   :result_metadata_overrides (into {}
+                                                                                    (map (juxt :lib/desired-column-alias
+                                                                                               #(dissoc (only-user-edits %) :name)))
+                                                                                    user-edited)})
               (testing "Saved metadata preserves user edits"
                 (is (= (map only-user-edits user-edited)
                        (map only-user-edits (t2/select-one-fn :result_metadata :model/Card :id card-id)))))
@@ -4447,20 +4447,24 @@
                                            :crowberto :post 200
                                            "card"
                                            (assoc (card-with-name-and-query "card-name" query)
-                                                  :type :model))]
+                                                  :type :model
+                                                  :result_metadata_overrides {}))
+                  overrides (fn [k v] (into {} (map (juxt :lib/desired-column-alias (constantly {k v}))) metadata))]
               (assert (some? metadata))
               (is (= ["ID" "NAME"] (map norm metadata)))
               (is (=? {:result_metadata [{:display_name "EDITED DISPLAY"}
                                          {:display_name "EDITED DISPLAY"}]}
                       (update-card!
                        (assoc card
-                              :result_metadata (map #(assoc % :display_name "EDITED DISPLAY") metadata)))))
+                              :result_metadata (map #(assoc % :display_name "EDITED DISPLAY") metadata)
+                              :result_metadata_overrides (overrides :display_name "EDITED DISPLAY")))))
               ;; simulate a user changing the query without rerunning the query
               (is (= ["EDITED DISPLAY" "EDITED DISPLAY" "PRICE"]
                      (->> (update-card! (assoc card
                                                :dataset_query modified-query
                                                :result_metadata (map #(assoc % :display_name "EDITED DISPLAY")
-                                                                     metadata)))
+                                                                     metadata)
+                                               :result_metadata_overrides (overrides :display_name "EDITED DISPLAY")))
                           :result_metadata
                           (map (comp u/upper-case-en :display_name)))))
               (is (= ["EDITED DISPLAY" "EDITED DISPLAY" "PRICE"]
@@ -4471,15 +4475,15 @@
                        (->> (update-card! {:id (u/the-id card) :dataset_query query}) :result_metadata (map :display_name)))))
               (testing "Descriptions can be cleared (#20517)"
                 (is (= ["foo" "foo"]
-                       (->> (update-card! (update card
-                                                  :result_metadata (fn [m]
-                                                                     (map #(assoc % :description "foo") m))))
+                       (->> (update-card! (assoc card
+                                                 :result_metadata (map #(assoc % :description "foo") metadata)
+                                                 :result_metadata_overrides (overrides :description "foo")))
                             :result_metadata
                             (map :description))))
                 (is (= ["" ""]
-                       (->> (update-card! (update card
-                                                  :result_metadata (fn [m]
-                                                                     (map #(assoc % :description "") m))))
+                       (->> (update-card! (assoc card
+                                                 :result_metadata (map #(assoc % :description "") metadata)
+                                                 :result_metadata_overrides (overrides :description "")))
                             :result_metadata
                             (map :description))))))))))))
 
@@ -4494,7 +4498,9 @@
                                  (assoc-in [1 :visibility_type]
                                            :details-only))
             response         (mt/user-http-request :crowberto :put 200 (format "card/%d" (u/the-id model))
-                                                   (assoc model :result_metadata updated-metadata))]
+                                                   (assoc model
+                                                          :result_metadata updated-metadata
+                                                          :result_metadata_overrides {"NAME" {:visibility_type :details-only}}))]
         ;; check they come back from saving the question
         (is (= "details-only" (-> response :result_metadata last :visibility_type))
             "saving metadata lacks visibility type")
@@ -6251,7 +6257,8 @@
                   (card-put-request [result_metadata]
                     (mt/user-http-request :rasta :put 200
                                           (str "card/" (:id model))
-                                          {:result_metadata result_metadata}))]
+                                          {:result_metadata           result_metadata
+                                           :result_metadata_overrides {"ID" {:display_name "This is ID"}}}))]
             (let [post-response (do (card-query-post-request)
                                     (card-query-post-request))
                   raw-results-metadata (get-in post-response [:data :results_metadata :columns])]
@@ -6431,7 +6438,8 @@
       (let [metadata (t2/select-one-fn :result_metadata :model/Card :id (u/the-id card))
             edited   (mapv #(if (= (:name %) "SUBTOTAL") (assoc % :settings {:show_mini_bar true}) %) metadata)
             updated  (mt/user-http-request :crowberto :put 200 (str "card/" (u/the-id card))
-                                           {:result_metadata edited})]
+                                           {:result_metadata           edited
+                                            :result_metadata_overrides {"SUBTOTAL" {:settings {:show_mini_bar true}}}})]
         (is (=? {:show_mini_bar true}
                 (->> updated :result_metadata (m/find-first #(= (:name %) "SUBTOTAL")) :settings)))))))
 
@@ -6445,7 +6453,9 @@
             new-metadata (mapv #(assoc % :semantic_type :type/FK :fk_target_field_id target-id)
                                (:result_metadata card))
             updated      (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
-                                               {:result_metadata new-metadata})]
+                                               {:result_metadata           new-metadata
+                                                :result_metadata_overrides {"USER_ID" {:semantic_type      :type/FK
+                                                                                       :fk_target_field_id target-id}}})]
         (is (every? #(= "type/FK" (:semantic_type %)) (:result_metadata updated)))))))
 
 (deftest ^:parallel expression-column-display-name-override-survives-query-change-test
@@ -6459,7 +6469,9 @@
       (mt/with-temp [:model/Card card (assoc (mt/card-with-metadata {:dataset_query query}) :type :model)]
         (let [edited   (mapv #(assoc % :display_name "ID2 custom")
                              (t2/select-one-fn :result_metadata :model/Card :id (:id card)))
-              updated  (mt/user-http-request :crowberto :put 200 (str "card/" (:id card)) {:result_metadata edited})
+              updated  (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
+                                             {:result_metadata           edited
+                                              :result_metadata_overrides {"ID2" {:display_name "ID2 custom"}}})
               updated2 (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
                                              {:dataset_query (lib/limit query 5)})]
           (is (= ["ID2 custom"] (map :display_name (:result_metadata updated))))
@@ -6483,10 +6495,13 @@
                                                  (lib/with-join-fields [products-id products-created]))))
             card               (mt/user-http-request :rasta :post 200 "card"
                                                      (assoc (card-with-name-and-query "model 57359" query)
-                                                            :type :model :display :table))
+                                                            :type :model :display :table
+                                                            :result_metadata_overrides {}))
             renamed            (mapv #(cond-> % (= (:name %) "ID_2") (assoc :display_name "Product ID2"))
                                      (:result_metadata card))
-            updated            (mt/user-http-request :rasta :put 200 (str "card/" (:id card)) {:result_metadata renamed})]
+            updated            (mt/user-http-request :rasta :put 200 (str "card/" (:id card))
+                                                     {:result_metadata           renamed
+                                                      :result_metadata_overrides {"Products__ID" {:display_name "Product ID2"}}})]
         (is (some #(= "Product ID2" (:display_name %)) (:result_metadata updated)))
         (is (=? {:data {:rows some?}}
                 (mt/user-http-request :rasta :post 202 (format "card/%d/query" (:id card)))))))))
@@ -6656,7 +6671,8 @@
         (mt/user-http-request :rasta :post 202 (format "card/%d/query" card-id))
         (let [metadata (t2/select-one-fn :result_metadata :model/Card :id card-id)
               stale    (update (vec metadata) 0 assoc :display_name "My own name" :base_type :type/Text)]
-          (t2/update! :model/Card :id card-id {:result_metadata stale})
+          (t2/update! :model/Card :id card-id {:result_metadata           stale
+                                               :result_metadata_overrides {"ID" {:display_name "My own name"}}})
           (let [before (card-records card-id)]
             (mt/user-http-request :rasta :post 202 (format "card/%d/query" card-id))
             (let [refreshed (first (t2/select-one-fn :result_metadata :model/Card :id card-id))]
@@ -6682,7 +6698,8 @@
           (let [[revisions audits] (card-records card-id)
                 metadata           (t2/select-one-fn :result_metadata :model/Card :id card-id)]
             (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
-                                  {:result_metadata (update (vec metadata) 0 merge changes)})
+                                  {:result_metadata           (update (vec metadata) 0 merge changes)
+                                   :result_metadata_overrides {"ID" changes}})
             (is (= [(inc revisions) (inc audits)] (card-records card-id)))
             (is (= (mt/user->id :crowberto)
                    (t2/select-one-fn :user_id :model/Revision :model "Card" :model_id card-id {:order-by [[:id :desc]]})))

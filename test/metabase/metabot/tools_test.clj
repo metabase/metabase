@@ -695,7 +695,8 @@
                 (is (= :completed (:status result)))
                 (mt/with-temp [:model/Card {eid :entity_id}
                                {:name (str label " " source-kind) :type (if (#{:model :native-model} source-kind) :model :question)
-                                :dataset_query card-query :result_metadata (get-in result [:data :cols])}]
+                                :dataset_query card-query :result_metadata (get-in result [:data :cols])
+                                :result_metadata_overrides {}}]
                   (check! {:source-card eid}))))))))))
 
 (deftest construct-notebook-query-model-source-field-hint-test
@@ -711,7 +712,8 @@
           result          (qp/process-query query)]
       (is (= :completed (:status result)))
       (mt/with-temp [:model/Card {eid :entity_id card-id :id}
-                     {:name "Stored venue key" :type :model :dataset_query query :result_metadata (get-in result [:data :cols])}]
+                     {:name "Stored venue key" :type :model :dataset_query query :result_metadata (get-in result [:data :cols])
+                      :result_metadata_overrides {}}]
         (let [metadata-before (t2/select-one-fn :result_metadata :model/Card :id card-id)
               build!          #(construct/execute-representations-query
                                 {:lib/type "mbql/query"

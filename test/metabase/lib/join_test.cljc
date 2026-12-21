@@ -2085,14 +2085,14 @@
   (testing "#25113 a model's overridden column metadata wins over raw field metadata when the model is a join source"
     (let [people-query (lib/query meta/metadata-provider (meta/table-metadata :people))
           people-cols (lib/returned-columns people-query)
-          result-meta (mapv (fn [col]
-                              (cond-> (select-keys col [:id :name :base-type :effective-type :display-name])
-                                (= (:id col) (meta/id :people :id))
-                                (assoc :display-name "ID renamed")))
+          result-meta (mapv #(select-keys % [:id :name :base-type :effective-type :display-name :lib/desired-column-alias])
                             people-cols)
           mp          (lib.tu/metadata-provider-with-card-from-query
                        meta/metadata-provider 1 people-query
-                       {:type :model :name "People Model" :result-metadata result-meta})
+                       {:type                      :model
+                        :name                      "People Model"
+                        :result-metadata           result-meta
+                        :result-metadata-overrides {"ID" {:display-name "ID renamed"}}})
           model       (lib.metadata/card mp 1)
           model-id    (m/find-first #(= "ID renamed" (:display-name %))
                                     (lib/returned-columns (lib/query mp model)))

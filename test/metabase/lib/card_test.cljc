@@ -485,8 +485,7 @@
       (is (nil? (lib.card/card-returned-columns mp (lib.metadata/card mp 1))))))
   (testing "question sourcing a model gets model metadata merged in"
     (let [venues-query (lib/query meta/metadata-provider (meta/table-metadata :venues))
-          model-result-metadata (mapv #(assoc % :display-name "Custom" :description "model desc")
-                                      (lib/returned-columns venues-query))
+          model-result-metadata (lib/returned-columns venues-query)
           mp (lib.tu/mock-metadata-provider
               meta/metadata-provider
               {:cards [{:id 1
@@ -494,7 +493,12 @@
                         :type :model
                         :database-id (meta/id)
                         :dataset-query venues-query
-                        :result-metadata model-result-metadata}]})
+                        :result-metadata model-result-metadata
+                        :result-metadata-overrides (into {}
+                                                         (map (juxt :lib/desired-column-alias
+                                                                    (constantly {:display-name "Custom"
+                                                                                 :description  "model desc"})))
+                                                         model-result-metadata)}]})
           card-2-query (lib/query mp (lib.metadata/card mp 1))
           mp2 (lib.tu/mock-metadata-provider
                mp

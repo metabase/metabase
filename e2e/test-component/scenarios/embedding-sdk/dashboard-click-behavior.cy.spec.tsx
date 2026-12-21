@@ -15,6 +15,7 @@ import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing/component-embedding-sdk-helpers";
 import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
+import type { DatasetColumn } from "metabase-types/api";
 
 const { ORDERS, ORDERS_ID } = SAMPLE_DATABASE;
 
@@ -273,24 +274,12 @@ describe("scenarios > embedding-sdk > dashboard-click-behavior", () => {
           });
         })
         .then(() => {
-          // re-fetch it as model
-          return cy.request("GET", `/api/card/${questionId}`);
-        })
-        .then((modelResponse) => {
           // Update model column semantic type for url_column to type/URL
-
-          const modelData = modelResponse.body;
-          const updatedMetadata = modelData.result_metadata.map((col: any) => {
-            if (col.name === "url_column") {
-              return { ...col, semantic_type: "type/URL" };
-            }
-            return col;
-          });
-
-          return cy.request("PUT", `/api/card/${questionId}`, {
-            ...modelData,
-            result_metadata: updatedMetadata,
-          });
+          return H.setModelMetadata(questionId, (column: DatasetColumn) =>
+            column.name === "url_column"
+              ? { ...column, semantic_type: "type/URL" }
+              : column,
+          );
         })
         .then(() => {
           // Create dashboard with the model
