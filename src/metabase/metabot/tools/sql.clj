@@ -176,7 +176,7 @@
                           (create-chart-tools/create-chart
                            {:query-id      query-id
                             :chart-type    (shared/visualization-chart-type visualization)
-                            :columns       (shared/visualization-columns visualization)
+                            :columns       (:columns visualization)
                             :queries-state {query-id (:query action-result)}}))
           structured    (cond-> (assoc action-result :result-type :query)
                           ;; Without a `visualization` the frontend picks the chart type, so the chart records none,
@@ -244,10 +244,12 @@
         ;; Readability reads the app DB, so it is checked only when hiding was asked.
         readable?     (and hide-asked? (tools.run-query/sql-results-readable?))
         delivery      (query-delivery buffer-id (and readable? (not client-query?)))
-        ;; Read before the edit is stored below, which takes these charts' formats.
-        unformatted   (some-> (:memory-atom ctx)
-                              deref
-                              (memory/charts-losing-column-settings query-id (:query action-result)))
+        ;; The calls after this one in the same model response read this query before the agent loop stores the
+        ;; results. Storing it takes the column formats of the charts whose query it changes.
+        [before after] (some-> (:memory-atom ctx) (swap-vals! memory/set-query query-id (:query action-result)))
+        formats       #(get-in (memory/get-state %1) [:charts %2 :visualization_settings :column_settings])
+        unformatted   (filterv #(and (formats before %) (not (formats after %)))
+                               (keys (:charts (memory/get-state before))))
         instr         (instructions/with-sql-reference-warnings
                         (cond-> (instruction-fn query-id delivery (shared/tool-offered? "create_chart"))
                           (and hide-asked? client-query?) (str "\n\n" instructions/client-query-shown-instruction)
@@ -256,8 +258,6 @@
                                                                        unformatted
                                                                        (shared/tool-offered? "edit_chart"))))
                         validation-result)]
-    ;; The calls after this one in the same model response read this query before the agent loop stores the results
-    (some-> (:memory-atom ctx) (swap! memory/set-query query-id (:query action-result)))
     (non-terminal-on-new-warnings
      (m/assoc-some {:output            (format-query-output structured instr)
                     :structured-output structured}

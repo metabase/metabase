@@ -139,13 +139,11 @@
                             :visualization_settings {:chart_type :bar :column_settings settings}})
         mem      (memory/initialize [] {:queries {"q1" {:sql "old"}} :charts {"c1" (chart "old")}})]
     (testing "a chart whose query changes loses its column settings, and keeps its chart type"
-      (is (= ["c1"] (memory/charts-losing-column-settings mem "q1" {:sql "new"})))
       (is (= {:chart_type :bar}
              (-> (memory/set-query mem "q1" {:sql "new"})
                  memory/get-state
                  (get-in [:charts "c1" :visualization_settings])))))
     (testing "a query stored again unchanged keeps them"
-      (is (= [] (memory/charts-losing-column-settings mem "q1" {:sql "old"})))
       (is (= (chart "old") (get-in (memory/get-state (memory/set-query mem "q1" {:sql "old"})) [:charts "c1"]))))))
 
 (deftest ^:parallel client-ids-survive-the-app-db-round-trip-test
