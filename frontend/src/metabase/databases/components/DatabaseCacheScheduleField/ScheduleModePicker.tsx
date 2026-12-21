@@ -48,7 +48,7 @@ function getData(hasFullUsedMode: boolean): SelectOption<ScheduleMode>[] {
       value: "full",
     },
     {
-      label: t`Regularly, on a schedule, only for filters people used`,
+      label: t`Regularly, on a schedule, only for filters used since the last scan`,
       value: "full-used",
     },
     {

@@ -7,11 +7,12 @@ import type { ScheduleSettings } from "metabase-types/api";
 import { type SetupOpts, setup } from "./setup";
 
 const FULL_MODE = "Regularly, on a schedule";
-const FULL_USED_MODE = "Regularly, on a schedule, only for filters people used";
+const FULL_USED_MODE =
+  "Regularly, on a schedule, only for filters used since the last scan";
 const ON_DEMAND_MODE = "Only when adding a new filter widget";
 const NONE_MODE = "Never, I'll do this manually if I need to";
 const FULL_USED_HELP_TEXT =
-  /only if someone opened its filter values since the last scan/;
+  /skips the filter values that nobody used since the last scan/;
 
 const WEEKLY_SCHEDULE: ScheduleSettings = {
   schedule_type: "weekly",
@@ -71,6 +72,14 @@ const save = async (name = "Save") => {
 };
 
 const saveChanges = () => save("Save changes");
+
+const expectSubmitted = (
+  onSubmit: jest.Mock,
+  values: Record<string, unknown>,
+) =>
+  waitFor(() =>
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining(values)),
+  );
 
 describe("DatabaseForm scheduling", () => {
   it("submits auto_run_queries=false when 'Rerun queries' is turned off (metabase#13187)", async () => {
@@ -171,7 +180,7 @@ describe("DatabaseForm scheduling", () => {
     ).toBeInTheDocument();
   });
 
-  describe("scanning only the filter values people used", () => {
+  describe("scanning only the filter values used since the last scan", () => {
     it("shows the mode and the schedule for an existing database that has the setting", async () => {
       await setupExistingDatabase({
         initialValues: { settings: { "scan-only-used-field-values": true } },
@@ -208,17 +217,13 @@ describe("DatabaseForm scheduling", () => {
       expect(screen.getByText(FULL_USED_HELP_TEXT)).toBeInTheDocument();
 
       await saveChanges();
-      await waitFor(() => {
-        expect(onSubmit).toHaveBeenCalledWith(
-          expect.objectContaining({
-            is_full_sync: true,
-            is_on_demand: false,
-            settings: { "scan-only-used-field-values": true },
-            schedules: expect.objectContaining({
-              cache_field_values: WEEKLY_SCHEDULE,
-            }),
-          }),
-        );
+      await expectSubmitted(onSubmit, {
+        is_full_sync: true,
+        is_on_demand: false,
+        settings: { "scan-only-used-field-values": true },
+        schedules: expect.objectContaining({
+          cache_field_values: WEEKLY_SCHEDULE,
+        }),
       });
     });
 
@@ -234,19 +239,15 @@ describe("DatabaseForm scheduling", () => {
       await chooseScheduleMode(NONE_MODE, FULL_USED_MODE);
 
       await saveChanges();
-      await waitFor(() => {
-        expect(onSubmit).toHaveBeenCalledWith(
-          expect.objectContaining({
-            is_full_sync: true,
-            is_on_demand: false,
-            settings: { "scan-only-used-field-values": true },
-            schedules: expect.objectContaining({
-              cache_field_values: expect.objectContaining({
-                schedule_type: "daily",
-              }),
-            }),
+      await expectSubmitted(onSubmit, {
+        is_full_sync: true,
+        is_on_demand: false,
+        settings: { "scan-only-used-field-values": true },
+        schedules: expect.objectContaining({
+          cache_field_values: expect.objectContaining({
+            schedule_type: "daily",
           }),
-        );
+        }),
       });
     });
 
@@ -261,17 +262,13 @@ describe("DatabaseForm scheduling", () => {
       expect(screen.queryByText(FULL_USED_HELP_TEXT)).not.toBeInTheDocument();
 
       await saveChanges();
-      await waitFor(() => {
-        expect(onSubmit).toHaveBeenCalledWith(
-          expect.objectContaining({
-            is_full_sync: true,
-            is_on_demand: false,
-            settings: { "scan-only-used-field-values": false },
-            schedules: expect.objectContaining({
-              cache_field_values: WEEKLY_SCHEDULE,
-            }),
-          }),
-        );
+      await expectSubmitted(onSubmit, {
+        is_full_sync: true,
+        is_on_demand: false,
+        settings: { "scan-only-used-field-values": false },
+        schedules: expect.objectContaining({
+          cache_field_values: WEEKLY_SCHEDULE,
+        }),
       });
     });
 
@@ -289,14 +286,10 @@ describe("DatabaseForm scheduling", () => {
         await chooseScheduleMode(FULL_USED_MODE, mode);
 
         await saveChanges();
-        await waitFor(() => {
-          expect(onSubmit).toHaveBeenCalledWith(
-            expect.objectContaining({
-              is_full_sync: false,
-              is_on_demand,
-              settings: { "scan-only-used-field-values": false },
-            }),
-          );
+        await expectSubmitted(onSubmit, {
+          is_full_sync: false,
+          is_on_demand,
+          settings: { "scan-only-used-field-values": false },
         });
       },
     );
@@ -315,14 +308,10 @@ describe("DatabaseForm scheduling", () => {
       ).not.toBeInTheDocument();
 
       await saveChanges();
-      await waitFor(() => {
-        expect(onSubmit).toHaveBeenCalledWith(
-          expect.objectContaining({
-            is_full_sync: true,
-            is_on_demand: false,
-            settings: { "scan-only-used-field-values": false },
-          }),
-        );
+      await expectSubmitted(onSubmit, {
+        is_full_sync: true,
+        is_on_demand: false,
+        settings: { "scan-only-used-field-values": false },
       });
     });
 
@@ -335,12 +324,8 @@ describe("DatabaseForm scheduling", () => {
       await chooseScheduleMode(FULL_MODE, FULL_USED_MODE);
 
       await saveChanges();
-      await waitFor(() => {
-        expect(onSubmit).toHaveBeenCalledWith(
-          expect.objectContaining({
-            settings: { "scan-only-used-field-values": true },
-          }),
-        );
+      await expectSubmitted(onSubmit, {
+        settings: { "scan-only-used-field-values": true },
       });
     });
 
@@ -380,12 +365,8 @@ describe("DatabaseForm scheduling", () => {
       );
 
       await saveChanges();
-      await waitFor(() => {
-        expect(onSubmit).toHaveBeenCalledWith(
-          expect.objectContaining({
-            settings: { "scan-only-used-field-values": true },
-          }),
-        );
+      await expectSubmitted(onSubmit, {
+        settings: { "scan-only-used-field-values": true },
       });
     });
 

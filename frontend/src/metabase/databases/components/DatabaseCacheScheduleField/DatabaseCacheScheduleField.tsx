@@ -2,7 +2,6 @@
 import { useField, useFormikContext } from "formik";
 import type { JSX, ReactNode } from "react";
 import { useCallback } from "react";
-import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { Schedule } from "metabase/common/components/Schedule";
@@ -48,59 +47,28 @@ export const DatabaseCacheScheduleField = ({
     [setValue],
   );
 
-  // Only an existing database can store the setting: the create endpoint does not accept `settings`.
+  // Only for an existing database: the create endpoint ignores `settings`.
   const canScanOnlyUsed = values.id !== undefined;
-
-  const setScanOnlyUsed = useCallback(
-    (isScanOnlyUsed: boolean) => {
-      if (canScanOnlyUsed) {
-        setFieldValue("settings", {
-          ...values.settings,
-          [SCAN_ONLY_USED_FIELD_VALUES_SETTING]: isScanOnlyUsed,
-        });
-      }
-    },
-    [canScanOnlyUsed, setFieldValue, values.settings],
-  );
-
-  const handleScheduledSelect = useCallback(
-    (isScanOnlyUsed: boolean) => {
-      setFieldValue("is_full_sync", true);
-      setFieldValue("is_on_demand", false);
-      setScanOnlyUsed(isScanOnlyUsed);
-      // Keep the schedule the user has when both modes have one.
-      const isChangingFromModeWithoutSchedule = !values.is_full_sync;
-      if (isChangingFromModeWithoutSchedule) {
-        setValue(DEFAULT_SCHEDULE);
-      }
-    },
-    [setFieldValue, setScanOnlyUsed, setValue, values.is_full_sync],
-  );
-
-  const handleOnDemandSyncSelect = useCallback(() => {
-    setFieldValue("is_full_sync", false);
-    setFieldValue("is_on_demand", true);
-    setScanOnlyUsed(false);
-    setValue(null);
-  }, [setFieldValue, setScanOnlyUsed, setValue]);
-
-  const handleNoneSyncSelect = useCallback(() => {
-    setFieldValue("is_full_sync", false);
-    setFieldValue("is_on_demand", false);
-    setScanOnlyUsed(false);
-    setValue(null);
-  }, [setFieldValue, setScanOnlyUsed, setValue]);
 
   const scheduleMode = getScheduleMode(values);
   const hasSchedule = scheduleMode === "full" || scheduleMode === "full-used";
 
-  const handleScheduleModeChange = (scheduleMode: ScheduleMode) => {
-    match(scheduleMode)
-      .with("full", () => handleScheduledSelect(false))
-      .with("full-used", () => handleScheduledSelect(true))
-      .with("on-demand", handleOnDemandSyncSelect)
-      .with("none", handleNoneSyncSelect)
-      .exhaustive();
+  const handleScheduleModeChange = (nextMode: ScheduleMode) => {
+    const isNextScheduled = nextMode === "full" || nextMode === "full-used";
+    setFieldValue("is_full_sync", isNextScheduled);
+    setFieldValue("is_on_demand", nextMode === "on-demand");
+    if (canScanOnlyUsed) {
+      setFieldValue("settings", {
+        ...values.settings,
+        [SCAN_ONLY_USED_FIELD_VALUES_SETTING]: nextMode === "full-used",
+      });
+    }
+    if (!isNextScheduled) {
+      setValue(null);
+    } else if (!hasSchedule) {
+      // Keep the schedule the user has when both modes have one.
+      setValue(DEFAULT_SCHEDULE);
+    }
   };
 
   return (
@@ -122,8 +90,7 @@ export const DatabaseCacheScheduleField = ({
 
       {scheduleMode === "full-used" && (
         <Box c="text-secondary" fz="sm" maw={rem(620)} mt="sm">
-          {/* eslint-disable-next-line metabase/no-literal-metabase-strings -- Metabase settings */}
-          {t`Metabase scans a field on this schedule only if someone opened its filter values since the last scan. A list that nobody opened for some days can be up to 14 days old the first time someone opens it again.`}
+          {t`Each scheduled scan skips the filter values that nobody used since the last scan. So a filter can show values that are up to 14 days old, plus the time between two scans. A failed scan does not refresh them.`}
         </Box>
       )}
 

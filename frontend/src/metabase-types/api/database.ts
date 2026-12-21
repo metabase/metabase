@@ -12,7 +12,7 @@ export type DatabaseSettings = {
   [key: string]: any;
   "database-enable-actions"?: boolean;
   "database-enable-workspaces"?: boolean;
-  /** With `is_full_sync`, the scheduled scan reads only the value lists people used since their last scan */
+  /** With `is_full_sync`, the scheduled scan skips each value list that was not used since its last scan */
   "scan-only-used-field-values"?: boolean;
 };
 

@@ -50,11 +50,9 @@ export const getValidationSchema = (
     is_on_demand: Yup.boolean().default(false),
     "connection-string": Yup.string().default(""),
     provider_name: Yup.string().nullable().default(null),
-    // The form edits only this setting. The cast strips the other keys, so a save cannot send stale values for them.
+    // The form edits only this setting. `castEngineValues` strips the keys that are not listed here.
     settings: Yup.object({
-      [SCAN_ONLY_USED_FIELD_VALUES_SETTING]: Yup.mixed<boolean>().transform(
-        (value: unknown) => (typeof value === "boolean" ? value : undefined),
-      ),
+      [SCAN_ONLY_USED_FIELD_VALUES_SETTING]: Yup.mixed<boolean>(),
     })
       .nullable()
       .default(undefined),
@@ -119,7 +117,9 @@ export const getSubmitValues = (
   const submitValues = Object.entries(values).filter(
     ([key]) => key !== "connection-string" && key !== "settings",
   );
-  const settings = getSubmitSettings(values.settings);
+  // Only for an existing database: the create endpoint ignores `settings`.
+  const settings =
+    values.id !== undefined ? getSubmitSettings(values.settings) : undefined;
 
   return {
     // Unjustified type cast. FIXME

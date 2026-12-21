@@ -136,7 +136,7 @@ describe("DatabaseEditConnectionForm", () => {
     );
     await userEvent.click(
       within(await screen.findByRole("listbox")).getByText(
-        "Regularly, on a schedule, only for filters people used",
+        "Regularly, on a schedule, only for filters used since the last scan",
       ),
     );
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
