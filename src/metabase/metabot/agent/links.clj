@@ -87,12 +87,16 @@
              codecs/bytes->b64-str))))
 
 (defn query-and-viz-link
-  "Generate a question link for query and chart type. Chart type"
-  [query chart-type]
-  (pseudo-card->link
-   {:dataset_query query
-    :displayIsLocked true
-    :display (keyword chart-type)}))
+  "Generate a question link for query and chart type, with the `column-settings` of the chart's columns when it has
+  any."
+  ([query chart-type]
+   (query-and-viz-link query chart-type nil))
+  ([query chart-type column-settings]
+   (pseudo-card->link
+    (cond-> {:dataset_query query
+             :displayIsLocked true
+             :display (keyword chart-type)}
+      (seq column-settings) (assoc :visualization_settings {:column_settings column-settings})))))
 
 (defn- resolve-query-link
   "Resolve a metabase://query/{id} link to a /question# URL."
@@ -112,10 +116,10 @@
   [chart-id charts-state queries-state]
   (if-let [chart (get charts-state chart-id)]
     (let [{[query] :queries
-           {:keys [chart_type]} :visualization_settings} chart]
+           {:keys [chart_type column_settings]} :visualization_settings} chart]
       (if (nil? query)
         (log/warn "Query not found for chart" {:chart-id chart-id})
-        (query-and-viz-link query chart_type)))
+        (query-and-viz-link query chart_type column_settings)))
     ;; Chart not found - fall back to checking if it's actually a query ID
     ;; (LLM sometimes uses metabase://chart/ when it should use metabase://query/)
     (if-let [query (get queries-state chart-id)]

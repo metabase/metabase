@@ -1544,3 +1544,21 @@
           (is (nil? (:error result)))
           (is (not (str/includes? (:output result) warning-intro)))
           (is (not (contains? result :non-terminal?))))))))
+
+(deftest create-sql-query-column-formats-test
+  (testing "create_sql_query gives its chart the column settings of its formats, under the alias the results give"
+    (mt/test-drivers #{:h2}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (binding [shared/*memory-atom* (atom {:state {}})]
+          (let [result   (invoke-sql-tool :internal @shared/*memory-atom* "create_sql_query"
+                                          {:database_id   (mt/id)
+                                           :sql_query     (str "SELECT CATEGORY_ID, COUNT(*) AS n, "
+                                                               "AVG(PRICE) / 4.0 AS conversion_rate "
+                                                               "FROM VENUES GROUP BY CATEGORY_ID")
+                                           :visualization {:chart_type "bar"
+                                                           :columns    [{:column "conversion_rate" :format "percent"
+                                                                         :decimals 1}]}})
+                settings {"[\"name\",\"CONVERSION_RATE\"]" {:number_style "percent" :decimals 1}}]
+            (is (=? {:structured-output {:chart-type :bar :column-settings settings}
+                     :data-parts        [{:data {:display "bar" :visualization_settings {:column_settings settings}}}]}
+                    result))))))))

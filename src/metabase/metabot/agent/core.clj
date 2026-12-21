@@ -449,7 +449,7 @@
          (map #(get-structured-output (:result %)))
          (filter #(and (:chart-id %) (:query-id %))))
    (completing
-    (fn [mem {:keys [chart-id query-id chart-type query]}]
+    (fn [mem {:keys [chart-id query-id chart-type column-settings query title description]}]
       ;; Merge onto whatever's already at this chart-id rather than replacing it
       ;; outright. A chart seeded from viewing context (or written earlier this
       ;; same turn by the tool itself, see edit-chart-tool) can carry
@@ -457,13 +457,18 @@
       ;; structured-output doesn't know about; a full replace would drop them.
       ;; The query comes from memory when it holds one under that id: queries are stored before charts, so a SQL
       ;; edit later in the same response is already there, and the chart must show the edited query.
+      ;; The title and description are kept so that an edit of the chart that gives none keeps them.
       (memory/set-chart mem
                         chart-id
-                        (merge (get-in mem [:state :charts chart-id])
-                               {:chart_id chart-id
-                                :query_id query-id
-                                :queries [(get-in mem [:state :queries query-id] query)]
-                                :visualization_settings {:chart_type chart-type}}))))
+                        (cond-> (merge (get-in mem [:state :charts chart-id])
+                                       {:chart_id chart-id
+                                        :query_id query-id
+                                        :queries [(get-in mem [:state :queries query-id] query)]
+                                        :visualization_settings (cond-> {:chart_type chart-type}
+                                                                  (seq column-settings)
+                                                                  (assoc :column_settings column-settings))})
+                          title       (assoc :title title)
+                          description (assoc :description description)))))
    memory
    parts))
 

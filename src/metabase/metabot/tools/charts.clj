@@ -7,18 +7,22 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.tools.charts.create :as create-chart-tools]
    [metabase.metabot.tools.charts.edit :as edit-chart-tools]
+   [metabase.metabot.tools.charts.settings :as chart-settings]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.instructions :as instructions]
-   [metabase.metabot.tools.shared.llm-shape :as llm-shape]))
+   [metabase.metabot.tools.shared.llm-shape :as llm-shape]
+   [metabase.util.i18n :refer [tru]]))
 
 (set! *warn-on-reflection* true)
 
 (defn- format-chart-output
-  [structured]
+  [{:keys [column-settings] :as structured}]
   ;; The chart ID is in the result, and the system prompt says how to link a chart.
-  (str "<result>\n" (llm-shape/chart->xml structured) "\n</result>\n"
-       "<instructions>\n" instructions/not-saved-instruction "\n</instructions>"))
+  (let [chart-xml (llm-shape/chart->xml (assoc structured
+                                               :column-formats (chart-settings/column-formats column-settings)))]
+    (str "<result>\n" chart-xml "\n</result>\n"
+         "<instructions>\n" instructions/not-saved-instruction "\n</instructions>")))
 
 (def ^:private chart-type-enum
   (into [:enum] shared/chart-types))
@@ -28,7 +32,8 @@
    [:data_source [:map {:closed true}
                   [:query_id :string]]]
    [:viz_settings [:map {:closed true}
-                   [:chart_type chart-type-enum]]]
+                   [:chart_type chart-type-enum]
+                   [:columns {:optional true} shared/columns-arg-schema]]]
    [:title :string]
    [:description :string]])
 
@@ -47,17 +52,22 @@
     (let [result     (create-chart-tools/create-chart
                       {:query-id      (get data_source :query_id)
                        :chart-type    (keyword (get viz_settings :chart_type))
+                       :columns       (shared/visualization-columns viz_settings)
                        :queries-state (shared/current-queries-state)})
-          structured (assoc (dissoc result :results-url) :result-type :chart)]
+          structured (assoc (dissoc result :results-url)
+                            :result-type :chart
+                            :title       title
+                            :description description)]
       {:output            (format-chart-output structured)
        :structured-output structured
        :data-parts        [(streaming/viz-part
-                            {:entity-id   (:chart-id result)
-                             :query-id    (:query-id result)
-                             :query       (links/->frontend-query (:query result))
-                             :display     (:chart-type result)
-                             :title       title
-                             :description description})]})))
+                            {:entity-id       (:chart-id result)
+                             :query-id        (:query-id result)
+                             :query           (links/->frontend-query (:query result))
+                             :display         (:chart-type result)
+                             :column-settings (:column-settings result)
+                             :title           title
+                             :description     description})]})))
 
 (def create-chart-tool
   "`create_chart`: chart a query that this conversation holds."
@@ -67,47 +77,63 @@
   [:map {:closed true}
    [:chart_id :string]
    [:new_viz_settings [:map {:closed true}
-                       [:chart_type chart-type-enum]]]
-   [:title :string]
-   [:description :string]])
+                       [:chart_type {:optional true
+                                     :description "The new chart type. Left out, the chart keeps its type."}
+                        chart-type-enum]
+                       [:columns {:optional true} shared/columns-arg-schema]]]
+   [:title {:optional true
+            :description "Left out, the chart keeps its title."}
+    :string]
+   [:description {:optional true
+                  :description "Left out, the chart keeps its description."}
+    :string]])
 
 (defrecord EditChartTool []
   tools/Tool
   (declaration [_]
     {:name        "edit_chart"
-     :description (str "Change the visualization type of an existing chart.\n\n"
-                       "`title` is shown above the chart. `description` says what the chart shows; if the chart is "
-                       "saved, the saved question keeps it.")
+     :description (str "Change the chart type of an existing chart, or the number formats of its columns, as a new "
+                       "chart. The query isn't built or run again, so to change only how values are shown, such as "
+                       "a rate as a percentage or with fewer decimal places, use this tool, not a new query.\n\n"
+                       "Each column format changes only the settings it gives, and the chart keeps the formats of "
+                       "the other columns. `title` is shown above the chart. `description` says what the chart "
+                       "shows; if the chart is saved, the saved question keeps it.")
      :scope       scope/agent-viz-edit
      :args        edit-chart-schema})
 
   (handle [_ {:keys [chart_id new_viz_settings title description]} _ctx]
-    (let [new-viz (keyword (get new_viz_settings :chart_type))
-          chart (get (shared/current-charts-state) chart_id)
+    (let [chart (get (shared/current-charts-state) chart_id)
           query (or (get (shared/current-queries-state) (:query_id chart))
                     (first (:queries chart)))
 
           {:keys [new-chart-data result]}
           (edit-chart-tools/edit-chart
-           {:chart-id chart_id
-            :new-chart-type new-viz
-            :charts-state (shared/current-charts-state)
-            :query query})
+           {:chart-id       chart_id
+            :new-chart-type (some-> new_viz_settings shared/visualization-chart-type-or-nil)
+            :columns        (shared/visualization-columns new_viz_settings)
+            :charts-state   (shared/current-charts-state)
+            :query          query})
 
-          structured (assoc result :result-type :chart)]
+          title       (or title (:title chart) (get-in chart [:chart_config :title]) (tru "Chart"))
+          description (or description (:description chart))
+          structured  (cond-> (assoc result :result-type :chart :title title)
+                        description (assoc :description description))
+          new-chart   (cond-> (assoc new-chart-data :title title)
+                        description (assoc :description description))]
       ;; Add the new chart to memory so it can be referenced in the conversation going forward.
-      (when (and (:chart_id new-chart-data) shared/*memory-atom*)
-        (swap! shared/*memory-atom* memory/set-chart (:chart_id new-chart-data) new-chart-data))
+      (when (and (:chart_id new-chart) shared/*memory-atom*)
+        (swap! shared/*memory-atom* memory/set-chart (:chart_id new-chart) new-chart))
       {:output            (format-chart-output structured)
        :structured-output structured
        :data-parts [(streaming/viz-part
-                     {:entity-id   (or (:chart_id new-chart-data) chart_id)
-                      :query-id    (or (:query_id new-chart-data) (str (random-uuid)))
-                      :query       (links/->frontend-query query)
-                      :display     new-viz
-                      :title       title
-                      :description description})]})))
+                     {:entity-id       (or (:chart_id new-chart) chart_id)
+                      :query-id        (or (:query_id new-chart) (str (random-uuid)))
+                      :query           (links/->frontend-query query)
+                      :display         (:chart-type result)
+                      :column-settings (:column-settings result)
+                      :title           title
+                      :description     description})]})))
 
 (def edit-chart-tool
-  "`edit_chart`: give a chart from this conversation a new chart type, as a new chart."
+  "`edit_chart`: give a chart from this conversation a new chart type or new column formats, as a new chart."
   (->EditChartTool))

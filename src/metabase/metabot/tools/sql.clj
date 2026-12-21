@@ -107,14 +107,15 @@
     (and (seq warnings) (not repeated-warnings?)) (assoc :non-terminal? true)))
 
 (defn- query-viz-part
-  "The chart part that shows `action-result` in the conversation, under its chart's id when it has one. Without a
-  `display` the frontend picks one from the results."
-  [{:keys [query-id query chart-id]} title display]
-  (streaming/viz-part {:entity-id (or chart-id (str (random-uuid)))
-                       :query-id query-id
-                       :query (links/->frontend-query query)
-                       :display display
-                       :title title}))
+  "The chart part that shows `action-result` in the conversation, under its chart's id when it has one, with its
+  chart's column settings. Without a `display` the frontend picks one from the results."
+  [{:keys [query-id query chart-id column-settings]} title display]
+  (streaming/viz-part {:entity-id       (or chart-id (str (random-uuid)))
+                       :query-id        query-id
+                       :query           (links/->frontend-query query)
+                       :display         display
+                       :column-settings column-settings
+                       :title           title}))
 
 (defn- query-delivery
   "Returns how a query reaches the user.
@@ -175,9 +176,13 @@
                           (create-chart-tools/create-chart
                            {:query-id      query-id
                             :chart-type    (shared/visualization-chart-type visualization)
+                            :columns       (shared/visualization-columns visualization)
                             :queries-state {query-id (:query action-result)}}))
           structured    (cond-> (assoc action-result :result-type :query)
-                          chart (assoc :chart-id (:chart-id chart) :chart-type (:chart-type chart)))
+                          chart (m/assoc-some :chart-id        (:chart-id chart)
+                                              :chart-type      (:chart-type chart)
+                                              :column-settings (:column-settings chart)
+                                              :title           title))
           readable?     (and (not code-edit?) (tools.run-query/sql-results-readable?))
           ;; Where the model cannot read the results, the chart is the one way the user sees anything.
           delivery      (query-delivery buffer-id (and (false? show_chart) readable?))

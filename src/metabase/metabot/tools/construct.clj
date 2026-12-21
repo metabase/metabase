@@ -5,6 +5,7 @@
    [clojure.walk :as walk]
    [malli.core :as mc]
    [malli.error :as me]
+   [medley.core :as m]
    [metabase.agent-lib.representations :as repr]
    [metabase.agent-lib.representations.repair :as repr.repair]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
@@ -26,6 +27,7 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.tmpl :as te]
    [metabase.metabot.tools.charts.create :as create-chart-tools]
+   [metabase.metabot.tools.charts.settings :as chart-settings]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.metabot.tools.run-query :as tools.run-query]
@@ -1515,11 +1517,13 @@
 
 (defn- structured->chart-xml
   "Render the full chart XML for the construct_notebook_query tool result."
-  [structured chart-id chart-type]
+  [structured chart-id chart-type column-settings]
   (llm-shape/visualization->xml
    {:chart-id               chart-id
     :queries                [(structured->query-data structured)]
-    :visualization_settings {:chart_type (if chart-type (name chart-type) "table")}}))
+    :visualization_settings (cond-> {:chart_type (if chart-type (name chart-type) "table")}
+                              (seq column-settings)
+                              (assoc :columns (chart-settings/column-formats column-settings)))}))
 
 (def ^:private notebook-warnings-lead
   (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. Keep this "
@@ -1589,34 +1593,39 @@
           chart       (create-chart-tools/create-chart
                        {:query-id      (:query-id structured)
                         :chart-type    chart-type
-                        :queries-state {(:query-id structured) (:query structured)}})]
+                        :columns       (shared/visualization-columns visualization)
+                        :queries-state {(:query-id structured) (:query structured)}})
+          column-settings (:column-settings chart)
+          ;; The chart's settings, title and description go to memory with it, for an edit of the chart to keep.
+          chart-keys  (m/assoc-some {:chart-id    (:chart-id chart)
+                                     :chart-type  (:chart-type chart)
+                                     :title       title
+                                     :description description}
+                                    :column-settings column-settings)]
       (if-not show-chart?
         {:output            (notebook-query-output
                              (llm-shape/query->xml (structured->query-data structured))
                              (hidden-chart-instructions (:chart-id chart) (:query-id structured))
                              (:notebook-warnings structured))
-         :structured-output (assoc structured
-                                   :result-type :query
-                                   :chart-id    (:chart-id chart)
-                                   :chart-type  (:chart-type chart))}
+         :structured-output (merge structured {:result-type :query} chart-keys)}
         (let [instruction-text (chart-instructions (:query-id structured))]
           {:output            (notebook-query-output
-                               (structured->chart-xml structured (:chart-id chart) chart-type)
+                               (structured->chart-xml structured (:chart-id chart) chart-type column-settings)
                                instruction-text
                                (:notebook-warnings structured))
-           :structured-output (assoc structured
-                                     :result-type   :query
-                                     :chart-id      (:chart-id chart)
-                                     :chart-type    (:chart-type chart)
-                                     :chart-link    (:chart-link chart)
-                                     :chart-content (:chart-content chart))
+           :structured-output (merge structured
+                                     {:result-type   :query
+                                      :chart-link    (:chart-link chart)
+                                      :chart-content (:chart-content chart)}
+                                     chart-keys)
            :data-parts        [(streaming/viz-part
-                                {:entity-id   (:chart-id chart)
-                                 :query-id    (:query-id structured)
-                                 :query       (links/->frontend-query (:query structured))
-                                 :display     chart-type
-                                 :title       title
-                                 :description description})]})))))
+                                {:entity-id       (:chart-id chart)
+                                 :query-id        (:query-id structured)
+                                 :query           (links/->frontend-query (:query structured))
+                                 :display         chart-type
+                                 :column-settings column-settings
+                                 :title           title
+                                 :description     description})]})))))
 
 (def construct-notebook-query-tool
   "`construct_notebook_query`: run an agent-authored MBQL 5 query through the representations
