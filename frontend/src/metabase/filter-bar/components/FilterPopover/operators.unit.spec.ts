@@ -45,6 +45,14 @@ describe("getOperatorSuggestions", () => {
       .map((row) => (row.type === "item" ? row.hint : undefined));
     expect(hints).toEqual(["=", "!=", ">", ">=", undefined]);
   });
+
+  it("marks the operator of the edited pill as active", () => {
+    const active = getOperatorSuggestions(groups, "", IS_NOT)
+      .groups.flatMap(({ rows }) => rows)
+      .filter((row) => row.type === "item" && row.isActive)
+      .map((row) => row.label);
+    expect(active).toEqual(["is not"]);
+  });
 });
 
 describe("findOperators", () => {

@@ -7,6 +7,8 @@ import type { FilterTree, FilterTrees } from "./model/tree";
 export type { FilterTree, FilterTrees };
 
 export type FilterColumn = {
+  /** The same for every read of the same column */
+  key: string;
   value: unknown;
   label: string;
   icon: IconName;

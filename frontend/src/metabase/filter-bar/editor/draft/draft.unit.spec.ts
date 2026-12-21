@@ -31,7 +31,7 @@ import type { ColumnPart, OperatorPart } from "./types";
 const A = pill("A");
 const B = pill("B");
 
-const COLUMN: FilterColumn = { value: "c", label: "C", icon: "int" };
+const COLUMN: FilterColumn = { key: "c", value: "c", label: "C", icon: "int" };
 const LIST: FilterOperator = {
   operator: "=",
   displayName: "is",

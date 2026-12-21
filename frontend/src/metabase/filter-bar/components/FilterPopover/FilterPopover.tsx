@@ -63,18 +63,20 @@ const getPopoverView = <F,>({
   const { doc } = editor.state;
   const draft = findDraftStartingAt(doc, range.from);
   const list = match(draft ? readDraft(draft) : null)
-    .with(P.union(null, { step: "column" }), () =>
+    .with(P.union(null, { step: "column" }), (state) =>
       getColumnSuggestions(
         adapter.tree(getTreeIndexAt(doc, range.from)).columnGroups(),
         query,
+        state?.column?.column,
       ),
     )
     .with(
       { step: "operator", column: P.nonNullable },
-      ({ column: { column, targetTree } }) =>
+      ({ column: { column, targetTree }, operator }) =>
         getOperatorSuggestions<F>(
           adapter.tree(targetTree).operators(column),
           query,
+          operator?.operator,
         ),
     )
     .otherwise(() => null);

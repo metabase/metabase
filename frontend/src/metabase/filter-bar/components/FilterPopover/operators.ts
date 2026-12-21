@@ -27,6 +27,7 @@ export const findOperators = (
 const toOperatorGroup = <F>(
   group: readonly FilterOperator[],
   query: string,
+  current?: FilterOperator,
 ): SuggestionGroup<DraftPick<F>> | null => {
   const operators = findOperators(group, query);
   return operators.length > 0
@@ -37,6 +38,7 @@ const toOperatorGroup = <F>(
           key: `operator:${operator.operator}`,
           label: getMenuLabel(operator),
           hint: hasSymbolKey(operator) ? operator.operator : undefined,
+          isActive: operator.operator === current?.operator,
           value: { type: "operator", operator },
         })),
       }
@@ -61,12 +63,13 @@ const findExactOperator = (
 export const getOperatorSuggestions = <F>(
   groups: readonly FilterOperatorGroup[],
   query: string,
+  current?: FilterOperator,
 ) => {
   const exact = findExactOperator(groups.flat(), query);
   return {
     step: "operator" as const,
     groups: groups
-      .map((group) => toOperatorGroup<F>(group, query))
+      .map((group) => toOperatorGroup<F>(group, query, current))
       .filter((group) => group !== null),
     exact: exact ? { type: "operator" as const, operator: exact } : null,
   };

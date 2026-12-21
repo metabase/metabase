@@ -3,7 +3,7 @@ import { t } from "ttag";
 import { getColumnGroupIcon } from "metabase/common/utils/column-groups";
 import { getColumnIcon } from "metabase/common/utils/columns";
 import type { ColumnGroup, FilterColumn } from "metabase/filter-bar";
-import type * as Lib from "metabase-lib";
+import * as Lib from "metabase-lib";
 
 import { getFilterColumnGroups } from "../FilterPicker/FilterColumnPicker";
 
@@ -17,6 +17,7 @@ export const toFilterColumn = (
   column: Lib.ColumnMetadata,
   label: string,
 ): FilterColumn => ({
+  key: Lib.columnUniqueKey(column),
   value: column,
   label,
   icon: getColumnIcon(column),

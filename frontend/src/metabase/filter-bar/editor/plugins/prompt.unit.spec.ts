@@ -74,7 +74,7 @@ describe("prompt", () => {
       { from: 0, to: 0 },
       {
         type: "column",
-        column: { value: "count", label: "Count", icon: "sum" },
+        column: { key: "count", value: "count", label: "Count", icon: "sum" },
         targetTree: 0,
       },
     );

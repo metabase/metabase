@@ -10,7 +10,7 @@ const ICON: IconName = "string";
 
 const item = (label: string): ColumnItem<string> => ({
   type: "column",
-  column: { value: null, label, icon: ICON },
+  column: { key: label, value: label, label, icon: ICON },
 });
 
 const ORDERS: ColumnGroup<string> = {
@@ -118,5 +118,20 @@ describe("getColumnSuggestions", () => {
   it("finds an exact column match in a later group", () => {
     const { exact: found } = getColumnSuggestions([ORDERS, PEOPLE], "email");
     expect(found).toEqual(item("Email"));
+  });
+
+  it("marks the column of the edited pill as active", () => {
+    const { groups } = getColumnSuggestions([ORDERS, PEOPLE], "", {
+      key: "Email",
+      value: "Email",
+      label: "Email",
+      icon: ICON,
+    });
+    const active = groups
+      .flatMap((group) => group.rows)
+      .filter((row) => row.type === "item" && row.isActive)
+      .map((row) => row.label);
+
+    expect(active).toEqual(["Email"]);
   });
 });
