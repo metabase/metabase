@@ -162,8 +162,10 @@
           (is (line-with out (str "Note: The connected columns are foreign keys to the column with field id "
                                   (mt/id :categories :id) ", or that column")))
           (is (not (line-with out "The connected cards use different columns"))))))
-    (testing "a filter whose values come from a question notes the permission of its collection"
-      (is (line-with (run-tool {:dashboard_id dashboard-id :filter "Name"}) "cannot view the collection of the source question")))))
+    (testing "a filter whose values come from a question notes the permission of its collection, for signed-in people"
+      (is (line-with (run-tool {:dashboard_id dashboard-id :filter "Name"})
+                     (str "Note: A signed-in person who cannot view the collection of the source question does not get "
+                          "its list. Public links and guest or static embeds get it anyway."))))))
 
 (deftest dashboard-different-columns-test
   (mt/with-temp [:model/Card {venues-id :id} {:name "Venues" :dataset_query (table-query :venues)}

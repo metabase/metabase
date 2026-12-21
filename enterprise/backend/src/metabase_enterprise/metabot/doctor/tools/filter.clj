@@ -391,7 +391,8 @@
        [(str "Note: With values from the connected columns, a filter shows a dropdown list only when every connected "
              "column has the Filtering \"A list of all values\".")])
      (when (and card-source? (not no-list))
-       ["Note: A person who cannot view the collection of the source question does not get its list."]))))
+       [(str "Note: A signed-in person who cannot view the collection of the source question does not get its list. "
+             "Public links and guest or static embeds get it anyway.")]))))
 
 (defn- dashboard-status [dashboard-id selector]
   (let [dashboard  (tools/with-entity {:kind :dashboard :id dashboard-id}
