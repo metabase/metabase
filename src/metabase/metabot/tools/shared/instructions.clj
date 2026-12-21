@@ -1,69 +1,17 @@
 (ns metabase.metabot.tools.shared.instructions
-  "Instruction constants for LLM tool results.
-   These guide the LLM on how to interpret and use tool outputs.
-   Matches Python AI Service InstructionResultSchema patterns exactly.")
+  "Instruction texts for LLM tool results, and the rules that more than one tool description states.")
 
-(def search-result-instructions
-  "Instructions for LLM when processing search results."
-  "Search results ranked by relevance (highest first).
-
-When using results:
-- Prioritize verified dashboards, questions, and metrics over raw data exploration when they match the user's request; treat models as a fallback
-- Check available fields or metadata of promising results before recommending them to ensure they contain needed data
-- **Be proactive with clear matches**: When the top result(s) have names or descriptions that clearly match the user's request, use them to achieve the users goal first, then list alternatives at the end. Don't ask for confirmation when there's an obvious best choice.
-- **Collection metadata**: Results may include collection information (name, description, authority level) that can help you determine whether the result is relevant to the user's query. Use this context to assess relevance.
-- **Save destinations**: Dashboard and document results include `can_write`. Only offer or use destinations where `can_write=true`; `can_write=false` means the user can view but cannot save there.
-- **Present options for ambiguous results**: When search returns multiple plausible options without a clear best match, present them and ask the user to choose
-- **Drill in via the `uri` attribute**: To inspect a result's details, pass its `uri` attribute to `read_resource` (append `/fields` for a table/model/question's columns). URIs always use the numeric `id` — never put a `portable_entity_id` in a URI; that value belongs only in `construct_notebook_query` query text (`source-card:` and metric/measure/segment references)
-- Reference results using the metabase protocol link format: [display name](metabase://type/id)
-
-Examples: [Customer Metrics](metabase://metric/42), [Sales Dashboard](metabase://dashboard/158)")
-
-(def entity-metadata-instructions
-  "Instructions for LLM when processing entity metadata (tables, models, metrics)."
-  "The data above contains the metadata for the requested tables, models, and metrics.
-The assistant needs to:
-- Use this metadata to understand the structure of the data
-- Handle ambiguous field names by asking clarifying questions if necessary.
-- Always check the actual field values before applying filters to avoid empty results.")
-
-(def field-metadata-instructions
-  "Instructions for LLM when processing field metadata with sample values."
-  "The field values above are sample data (like df.sample(n).describe() in pandas) - a
-statistical snapshot of a subset of rows, not the complete dataset.
-
-The assistant needs to:
-- Use these samples to understand FORMAT patterns: how values are structured (codes vs names,
-  capitalization, date formats, numeric encodings)
-- Understand that samples show rough ranges but not all possible values - the full dataset may
-  contain data outside these ranges
-- ALWAYS build queries even when the user's requested value is not in samples or outside sample
-  ranges
-- For categorical fields: Apply the observed format pattern (e.g., if samples show \"US\", \"DE\",
-  \"FR\", use ISO code \"AT\" for Austria)
-- For date/time fields: Apply the user's requested date even if it falls outside the sample date
-  range
-- For numeric fields: Apply the user's requested number even if it falls outside the sample
-  numeric range
-- For text fields: Search for the user's keywords/phrases even if not seen in sample text
-- Disclose in your FINAL message to the user when you used values outside sample ranges or not in
-  samples, noting that the full dataset may contain data the samples did not show
-- Use statistics ONLY for query planning (e.g., percent_null indicates whether to handle NULLs,
-  distinct_count suggests field cardinality), NEVER to answer the user's question directly")
+(def field-values-sample-rule
+  "The rule on how to use field values and statistics."
+  (str "Field values and statistics come from a sample. Use them to plan a query (value format, empty values), "
+       "never to answer the question. Use the user's value even when the sample does not have it, in the format "
+       "that the sample shows, and say so in your answer."))
 
 (def not-saved-instruction
   "Tells the model that what it just built has no card, so that it does not claim a save."
   (str "- It is not saved. Do not bring this up unless the user asks about saving, "
        "or what they asked for needs it saved. "
        "Say that it is saved only after a tool result says so."))
-
-(defn chart-created-instructions
-  "Generate instructions for chart creation result."
-  [chart-id]
-  (str "Chart created successfully.\n"
-       "Present link to user using: [Chart](metabase://chart/" chart-id ")\n"
-       "Replace 'Chart' with a meaningful description of what the chart shows.\n"
-       not-saved-instruction))
 
 (def answer-sources-instructions
   "Instructions for LLM when processing available answer sources (metrics and models)."
@@ -73,7 +21,7 @@ Reference items using: [name](metabase://type/id)")
 
 (defn query-created-instructions-for
   "Generate instructions for a newly created SQL query, embedding the query ID
-   in the link template. Matches Python CreateSQLQueryToolV2._create_result.
+   in the link template.
    With `results-readable?`, the model is told it can read the results with `run_query`.
    With `chart-id`, the query already has that chart, so the model is told not to make another, and with
    `edit-chart?` how to change its chart type."
@@ -87,10 +35,8 @@ Reference items using: [name](metabase://type/id)")
        not-saved-instruction "\n"
        (if chart-id
          (str "- It is already drawn as a chart with `chart_id` `" chart-id "`, so don't call `create_chart` for it"
-              (when edit-chart? ". To show another chart type, call `edit_chart` with that `chart_id`")
-              "\n")
-         "- Consider whether to create a chart or graph when that better matches the user's intent\n")
-       "- Present the results in a way that matches the user's intent and follow up if they need clarification"))
+              (when edit-chart? ". To show another chart type, call `edit_chart` with that `chart_id`"))
+         "- Consider whether to create a chart or graph when that better matches the user's intent")))
 
 (def query-loaded-in-editor-instructions
   "Instructions for a SQL query proposed in the user's open SQL editor buffer. The editor shows it as
@@ -143,7 +89,6 @@ Reference items using: [name](metabase://type/id)")
    The `delivery` argument is how the result reached the user, as [[delivery-instruction]] takes it."
   [query-id delivery]
   (str "The updated query is shown in the result data above.\n\n"
-       "After you have edited the query, do a thorough analysis of the query to find any potential errors.\n\n"
        "**If the returned SQL query is NOT correct:**\n\n"
        "- Make further refinements using this tool again\n\n"
        "**If the returned SQL query is correct:**\n\n"
@@ -154,7 +99,6 @@ Reference items using: [name](metabase://type/id)")
    The `delivery` argument is how the result reached the user, as [[delivery-instruction]] takes it."
   [query-id delivery]
   (str "The updated query is shown in the result data above.\n\n"
-       "After you have replaced the query, do a thorough analysis of the query to find any potential errors.\n\n"
        "**If the returned SQL query is NOT correct:**\n\n"
        "- Make further refinements using this tool or edit_sql_query again\n\n"
        "**If the returned SQL query is correct:**\n\n"
