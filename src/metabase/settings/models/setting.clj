@@ -1110,10 +1110,12 @@
                  (partial set-value-of-type! setting-type setting)
                  setter)]
     (if (should-audit? setting)
-      (let [audit-value-fn #(condp = audit
-                              :no-value nil
-                              :raw-value (get-raw-value setting)
-                              :getter (getter))
+      ;; read with initialization disabled: initializing calls this function, so a read that initializes recurses
+      (let [audit-value-fn #(binding [*disable-init* true]
+                              (condp = audit
+                                :no-value nil
+                                :raw-value (get-raw-value setting)
+                                :getter (getter)))
             previous-value (audit-value-fn)]
         (u/prog1 (setter new-value)
           (audit-setting-change! setting previous-value (audit-value-fn))))

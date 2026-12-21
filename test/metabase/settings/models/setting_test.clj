@@ -110,6 +110,20 @@
                 (swap! test-setting-init-false-calls inc)
                 false))
 
+(defsetting test-setting-init-audit-getter
+  "Test setting - this only shows up in dev (init audit getter)"
+  :visibility :internal
+  :encryption :no
+  :audit      :getter
+  :init       (constantly "initial"))
+
+(defsetting test-setting-init-audit-raw-value
+  "Test setting - this only shows up in dev (init audit raw value)"
+  :visibility :internal
+  :encryption :no
+  :audit      :raw-value
+  :init       (constantly "initial"))
+
 (def ^:private ^:dynamic *enabled?* false)
 
 (defsetting test-enabled-setting-no-default
@@ -290,6 +304,19 @@
       (is (= 1 @test-setting-init-false-calls))
       (finally
         (setting/set! :test-setting-init-false nil)))))
+
+(deftest init-with-audited-value-test
+  (doseq [setting-k [:test-setting-init-audit-getter :test-setting-init-audit-raw-value]]
+    (testing (str setting-k " initializes once, without its audit reads initializing it again")
+      (setting/set! setting-k nil)
+      (try
+        (is (= "initial" (setting/get setting-k)))
+        (is (= "initial" (#'setting/read-setting setting-k)))
+        (testing "clearing it leaves it cleared until the next read"
+          (setting/set! setting-k nil)
+          (is (nil? (#'setting/read-setting setting-k))))
+        (finally
+          (setting/set! setting-k nil))))))
 
 (def ^:private base-options
   {:setter   :none
