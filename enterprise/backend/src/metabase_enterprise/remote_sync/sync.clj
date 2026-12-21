@@ -214,7 +214,9 @@
            (not= opts new-opts)
            (some #(not (or (contains? ours %) (contains? theirs %))) (content/synced-keys new-opts)))
       {:status  :error
-       :message (tru "The repository has content that doesn''t sync here yet, and pulling it would delete content that is only on this instance. Switch to read-write, turn on syncing that content, and push it first.")}
+       :message (if (= :read-only (remote-sync.settings/git-sync-type))
+                  (tru "The repository has content that doesn''t sync here yet, and pulling it would delete content that is only on this instance. Switch to read-write, turn on syncing that content, and push it first.")
+                  (tru "The repository has content that doesn''t sync here yet, and pulling it would delete content that is only on this instance. Turn on syncing that content in the Git integration settings, with the main branch unprotected, and push it first."))}
 
       (seq missing)
       {:status  :error

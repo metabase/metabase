@@ -191,6 +191,20 @@
         (is (true? (setting/get :git-sync-custom-viz)))
         (is (true? (t2/exists? :model/CustomVizPlugin :identifier "thumbs")))))))
 
+(deftest forced-pull-refusal-says-how-to-keep-plugins-test
+  (doseq [[sync-type protected? remedy] [[:read-only  false #"Switch to read-write, turn on syncing that content"]
+                                         [:read-write true  #"with the main branch unprotected"]
+                                         [:read-write false #"with the main branch unprotected"]]]
+    (testing (str sync-type (when protected? ", main branch protected"))
+      (with-plugin-sync [url sync-type]
+        (mt/with-temporary-setting-values [git-sync-custom-viz       false
+                                           git-sync-branch-read-only protected?]
+          (upload! 200 (plugin-files "ops" "ops();"))
+          (remote-sync.tu/commit! url "main" (plugin-tree "thumbs" "v1();"))
+          (let [{:keys [status message]} (remote-sync.tu/pull! url nil {:force? true})]
+            (is (= :error status))
+            (is (re-find remedy (str message)))))))))
+
 (deftest read-only-instance-without-plugin-sync-accepts-plugin-changes-test
   (testing "plugins that don't sync are this instance's, so a read-only instance changes them like any other"
     (with-plugin-sync [_url :read-only]
