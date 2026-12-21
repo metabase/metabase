@@ -87,9 +87,10 @@
                        (:sslrootcert (#'sql-jdbc.conn/connection-details->spec :postgres
                                                                                (:details db))))
             "Secrets not loaded for db connections")
-        (is (= (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database db))
-               (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database db)))
-            "Same db produced different hashes due to secrets")))))
+        (let [database  (driver.u/ensure-lib-database db)
+              spec-hash #(#'sql-jdbc.conn/jdbc-spec-hash database (driver.conn/effective-details database))]
+          (is (= (spec-hash) (spec-hash))
+              "Same db produced different hashes due to secrets"))))))
 
 (deftest is-audit-dev-routing-requires-dev-mode-test
   (testing "a user-supplied :is-audit-dev detail only routes to the app DB under analytics-dev-mode"
@@ -255,7 +256,8 @@
         (mt/with-dynamic-fn-redefs [ssh/include-ssh-tunnel! (fn [details]
                                                               (u/prog1 (original details)
                                                                 (swap! clients conj (:tunnel-client <>))))]
-          (let [pool-spec (#'sql-jdbc.conn/create-pool! (driver.u/ensure-lib-database database))]
+          (let [database  (driver.u/ensure-lib-database database)
+                pool-spec (#'sql-jdbc.conn/create-pool! database (driver.conn/effective-details database))]
             (try
               (is (=? [#(SshClient/.isStarted %)] @clients))
               (#'sql-jdbc.conn/destroy-pool! (:id database) pool-spec)

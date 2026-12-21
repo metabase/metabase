@@ -664,16 +664,16 @@ paths:
 
         The parent refuses (422) a database whose `additional-options` set a login or carry a credential (#86584).
         The options are split on `&` and `;`; a name matches when it is `user`, `username`,
-        `uid`, `sslkey`, `accesskeyid` or `aadsecureprincipalid`, or contains `password`, `pwd`, `secret` or
-        `token`. So `SecretAccessKey` and `sslpasswordcallback` are refused. `passwordCharacterEncoding` and
+        `uid`, `sslkey`, `accesskeyid`, `aadsecureprincipalid`, `integratedsecurity` or `authentication`, or contains
+        `password`, `pwd`, `secret` or `token`. So `SecretAccessKey` and `sslpasswordcallback` are refused. `passwordCharacterEncoding` and
         `TokenType` are allowed. Before the match, the parent percent-decodes the options until they stop changing
         (it refuses options still encoded after 5 rounds), folds letter case, and removes `_`, `.`, `-`, `+` and
-        whitespace from each name. One of the six exact names followed by `=` is also refused anywhere after a
+        whitespace from each name. One of the eight exact names followed by `=` is also refused anywhere after a
         non-word character, whatever the separator. A legitimate option with such a name (a trust-store password)
         is refused too.
       x-status: master
       x-pr: [86584, 86791]
-      x-source: EE/api/workspace_manager.clj:176, EE/config.clj:385
+      x-source: EE/api/workspace_manager.clj:176, EE/config.clj:275
       responses:
         "200":
           x-pr: [86585, 87214]
@@ -705,7 +705,7 @@ paths:
             #86788). DELETE answers 409 `workspace_busy` for it until 15 minutes pass without an update to the
             workspace's databases, and tears it down after that.
           x-pr: [86788, 86789]
-          x-source: EE/config.clj:413
+          x-source: EE/config.clj:304
           content:
             text/plain: { schema: { type: string } }
         "422":

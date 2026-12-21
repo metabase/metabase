@@ -48,7 +48,7 @@
         (worktree.tu/with-worktree [worktree-id]
           (mdb/with-worktree-scope worktree-id
             (testing "upload in worktree is refused and creates nothing"
-              (is (= {:status 400 :body {:message "Databases can only be written to in the default worktree."}}
+              (is (= {:status 400 :body {:message "In a worktree other than the default one, only transform runs can write to a database."}}
                      (upload-example-csv-via-api!)))
               (is (not (t2/exists? :model/Card :database_id (mt/id))))
               (is (not (t2/exists? :model/Table :db_id (mt/id)))))))))))

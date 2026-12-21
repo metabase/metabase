@@ -46,6 +46,21 @@
   [cache-key]
   (get-in (#'sql-jdbc.conn/pools-state) [:hashes cache-key]))
 
+(defn- with-effective-details
+  "Call `f` with the Lib metadata of `database` and its effective details."
+  [f database]
+  (let [database (driver.u/ensure-lib-database database)]
+    (f database (driver.conn/effective-details database))))
+
+(defn- create-pool! [database]
+  (with-effective-details @#'sql-jdbc.conn/create-pool! database))
+
+(defn- pool-cache-key [database]
+  (with-effective-details @#'sql-jdbc.conn/pool-cache-key database))
+
+(defn- jdbc-spec-hash [database]
+  (with-effective-details @#'sql-jdbc.conn/jdbc-spec-hash database))
+
 (deftest disallowed-connection-parameters-checked-before-connecting-test
   ;; `validate-db-details!` only runs when a connection is tested. A database that never was -- saved before a
   ;; parameter was disallowed, imported through serialization, provisioned from a config file -- must still be refused
@@ -58,9 +73,9 @@
         (testing "when a connection pool is created"
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo #"dangerous"
-               (#'sql-jdbc.conn/create-pool! (driver.u/ensure-lib-database (t2/instance :model/Database {:id      Integer/MAX_VALUE
-                                                                                                         :engine  driver/*driver*
-                                                                                                         :details details}))))))
+               (create-pool! (t2/instance :model/Database {:id      Integer/MAX_VALUE
+                                                            :engine  driver/*driver*
+                                                            :details details})))))
         (testing "when a connection is tested"
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo #"dangerous"
@@ -82,10 +97,10 @@
     (mt/with-temp [:model/Database {db-id :id} {:engine driver/*driver*, :details {}, :is_stub true}]
       (testing "a query on a stub database is refused before a connection pool is made"
         (let [pools-made   (atom 0)
-              create-pool! (mt/original-fn #'sql-jdbc.conn/create-pool!)]
-          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (fn [database]
+              original     (mt/original-fn #'sql-jdbc.conn/create-pool!)]
+          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (fn [database details]
                                                                    (swap! pools-made inc)
-                                                                   (create-pool! database))]
+                                                                   (original database details))]
             (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                   #"placeholder with no connection details"
                                   (qp/process-query (native-select-1 db-id)))))
@@ -93,7 +108,7 @@
       (testing "a connection pool is never made for a stub database"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo
                               #"placeholder with no connection details"
-                              (#'sql-jdbc.conn/create-pool! (driver.u/lib-database db-id))))))))
+                              (create-pool! (driver.u/lib-database db-id))))))))
 
 (deftest stub-database-read-before-it-became-a-stub-has-no-connection-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
@@ -119,9 +134,9 @@
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
     (mt/with-temp [:model/Database {db-id :id} {:engine driver/*driver*, :details (:details (mt/db))}]
       (testing "a pool made while the Database became a stub is closed, not kept"
-        (let [create-pool! (mt/original-fn #'sql-jdbc.conn/create-pool!)]
-          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (fn [database]
-                                                                   (u/prog1 (create-pool! database)
+        (let [original (mt/original-fn #'sql-jdbc.conn/create-pool!)]
+          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (fn [database details]
+                                                                   (u/prog1 (original database details)
                                                                      (t2/update! :model/Database :id db-id
                                                                                  {:is_stub true, :details {}})))]
             (is (thrown-with-msg? clojure.lang.ExceptionInfo
@@ -143,9 +158,9 @@
         (testing "when a connection pool is created"
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo #"dangerous"
-               (#'sql-jdbc.conn/create-pool! (driver.u/ensure-lib-database (t2/instance :model/Database {:id      Integer/MAX_VALUE
-                                                                                                         :engine  driver/*driver*
-                                                                                                         :details details}))))))
+               (create-pool! (t2/instance :model/Database {:id      Integer/MAX_VALUE
+                                                            :engine  driver/*driver*
+                                                            :details details})))))
         (testing "when a connection is tested"
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo #"dangerous"
@@ -158,8 +173,7 @@
       ;; need to create a new, nonexistent h2 db
       (let [destroyed?         (atom false)
             original-destroy   (mt/original-fn #'sql-jdbc.conn/destroy-pool!)
-            pool-cache-key     @#'sql-jdbc.conn/pool-cache-key
-            connection-details {:db "mem:connection_test"}
+                        connection-details {:db "mem:connection_test"}
             spec               (mdb/spec :h2 connection-details)]
         (mt/with-dynamic-fn-redefs [sql-jdbc.conn/destroy-pool! (fn [id destroyed-spec]
                                                                   (original-destroy id destroyed-spec)
@@ -172,7 +186,7 @@
              (next.jdbc/execute! conn ["CREATE TABLE birds (name varchar)"])
              (next.jdbc/execute! conn ["INSERT INTO birds values ('rasta'),('lucky')"])
              (mt/with-temp [:model/Database database {:engine :h2, :details connection-details}]
-               (let [cache-key (pool-cache-key (driver.u/ensure-lib-database database))]
+               (let [cache-key (pool-cache-key database)]
                  (testing "database id is not in our connection map initially"
                    ;; deref'ing a var to get the atom. looks weird
                    (is (not (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) cache-key))))
@@ -269,9 +283,9 @@
                 ;; Ensure pools are cleared
                 (sql-jdbc.conn/invalidate-pool-for-db! (:id database))
                 (testing "jdbc-spec-hash differs between default and write connection types"
-                  (let [default-hash (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database database))
+                  (let [default-hash (jdbc-spec-hash database)
                         write-hash   (driver.conn/with-write-connection
-                                       (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database database)))]
+                                       (jdbc-spec-hash database))]
                     (is (integer? default-hash))
                     (is (integer? write-hash))
                     (is (not= default-hash write-hash)
@@ -415,7 +429,7 @@
           (mt/with-dynamic-fn-redefs [sql-jdbc.conn/log-jdbc-spec-hash-change-msg! hash-change-fn
                                       driver.u/supports?                           supports?-fn]
             (let [pool-spec-1 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))
-                  db-hash-1   (cached-hash (#'sql-jdbc.conn/pool-cache-key (driver.u/ensure-lib-database db)))]
+                  db-hash-1   (cached-hash (pool-cache-key db))]
               (testing "hash value calculated correctly for new pooled conn"
                 (is (some? pool-spec-1))
                 (is (integer? db-hash-1))
@@ -423,14 +437,14 @@
               (testing "changing DB details results in hash value changing and connection being invalidated"
                 (let [db-perturbed (perturb-db-details db)]
                   (testing "The calculated hash should be different"
-                    (is (not= (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database db))
-                              (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database db-perturbed)))))
+                    (is (not= (jdbc-spec-hash db)
+                              (jdbc-spec-hash db-perturbed))))
                   (mt/with-dynamic-fn-redefs [sql-jdbc.conn/invalidate-pool-for-db! (fn [_db-id] nil)]
                     (t2/update! :model/Database :id (mt/id) {:details (:details db-perturbed)}))
                   (let [;; this call should result in the connection pool becoming invalidated, and the new hash value
                         ;; being stored based upon these updated details
                         pool-spec-2 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db-perturbed))
-                        db-hash-2   (cached-hash (#'sql-jdbc.conn/pool-cache-key (driver.u/ensure-lib-database db)))]
+                        db-hash-2   (cached-hash (pool-cache-key db))]
                     ;; to throw a wrench into things, kick off a sync of the original db (unperturbed); this
                     ;; simulates a long running sync that began before the perturbed details were saved to the app DB
                     ;; the sync steps SHOULD NOT invalidate the connection pool, because doing so could cause a seesaw
@@ -647,7 +661,7 @@
                                                                                  :engine  :h2
                                                                                  :name    "pool-spec-sentinel-name"
                                                                                  :details {:db "mem:pool_spec_test"}}))
-            spec     (#'sql-jdbc.conn/create-pool! database)]
+            spec     (create-pool! database)]
         (try
           (is (not (str/includes? (pr-str spec) "pool-spec-sentinel-name")))
           (finally

@@ -122,6 +122,12 @@
   [driver query context respond]
   (sql-jdbc.execute/execute-reducible-query driver query context respond))
 
+(defn close-worktree-pools!
+  "Close the connection pools of this process that use the login of the workspace of the remote sync worktree with
+  `worktree-id`."
+  [worktree-id]
+  (sql-jdbc.conn/close-worktree-pools! worktree-id))
+
 (defmethod driver/notify-database-updated :sql-jdbc
   [_ database]
   (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id database)))

@@ -1,7 +1,7 @@
 (ns metabase.driver.sql-jdbc.connection
   "Logic for creating and managing connection pools for SQL JDBC drivers. Implementations for connection-related driver
   multimethods for SQL JDBC drivers."
-  (:refer-clojure :exclude [get-in mapv select-keys])
+  (:refer-clojure :exclude [get-in select-keys])
   (:require
    [clojure.java.jdbc :as jdbc]
    [metabase.audit-app.core :as audit-app]
@@ -24,7 +24,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :refer [get-in mapv select-keys]]
+   [metabase.util.performance :refer [get-in select-keys]]
    [potemkin :as p])
   (:import
    (com.mchange.v2.c3p0 C3P0ProxyConnection ConnectionCustomizer DataSources PooledDataSource)
@@ -145,14 +145,14 @@
 
 (mu/defn- pool-data-source-name :- :string
   "The c3p0 `dataSourceName` for `database`'s pool of the current connection type: `db-<id>-<driver>-<name>`, with
-  `-write` (or the other suffixes in [[pool-type->name-suffix]]) appended for a non-default pool type."
+  `-write` (or the other suffixes in [[pool-type->name-suffix]]) appended for a non-default pool type, then
+  `-worktree-<id>` for a pool of a worktree's workspace login."
   [driver   :- :keyword
    database :- ::lib.schema.metadata/database]
-  (str (format "db-%d-%s-%s"
-               (u/the-id database)
-               (name driver)
-               (data-source-name driver (driver.conn/effective-details database)))
-       (pool-type->name-suffix (driver.conn/connection-pool-type database))))
+  (let [details (driver.conn/effective-details database)]
+    (str (format "db-%d-%s-%s" (u/the-id database) (name driver) (data-source-name driver details))
+         (pool-type->name-suffix (driver.conn/connection-pool-type details))
+         (some->> (driver.conn/connection-worktree-id details) (str "-worktree-")))))
 
 (defmethod data-warehouse-connection-pool-properties :default
   [driver database]
@@ -281,10 +281,12 @@
 ;; One value for the three maps that describe the open pools, so a pool, its details hash and its identity token are
 ;; added and removed together in one swap:
 ;;
-;;   {:pools     {[database-id connection-type] pool-spec}
-;;    :hashes    {[database-id connection-type] details-hash}
+;;   {:pools     {cache-key pool-spec}
+;;    :hashes    {cache-key details-hash}
 ;;    :databases {identity-token [driver database]}}
 ;;
+;; A cache key is `[database-id connection-type]`, with the worktree's id as a third element for a pool of the
+;; workspace login of a remote sync worktree.
 ;; Pools are keyed by database id alone, so a test that binds another app DB shares pools with the root app DB's
 ;; Databases of the same ids.
 (def ^:private pools-component
@@ -296,7 +298,7 @@
   Once all have been tried, throws an ex-info whose `:failures` holds each database id with its exception, and whose
   cause is the first failure, with the others attached to it as suppressed exceptions."
   [{:keys [pools]}]
-  (let [failures (u/run-each! (for [[[database-id _connection-type] pool-spec] pools]
+  (let [failures (u/run-each! (for [[[database-id] pool-spec] pools]
                                 [database-id #(destroy-pool! database-id pool-spec)]))]
     (when (seq failures)
       (let [cause (second (first failures))]
@@ -348,7 +350,7 @@
       (update :databases dissoc token))))
 
 (defn- pool-cache-key->connection-pool
-  "The open pools, keyed by `[database-id connection-type]`."
+  "The open pools by [[pool-cache-key]]."
   []
   (:pools (pools-state)))
 
@@ -391,17 +393,16 @@
     e))
 
 (mu/defn- create-pool!
-  "Create a new C3P0 `ComboPooledDataSource` for connecting to the given `database`.
-   Uses [[driver.conn/effective-details]] to select the appropriate connection details
-   for the current connection context, and [[WarehouseConnectionCustomizer]] to set the current user's connection
+  "Create a new C3P0 `ComboPooledDataSource` for connecting to the given `database` with `details`, its
+   [[driver.conn/effective-details]]. Uses [[WarehouseConnectionCustomizer]] to set the current user's connection
    impersonation role on every checkout."
-  [{:keys [id], driver :engine, :as database} :- ::lib.schema.metadata/database]
+  [{:keys [id], driver :engine, :as database} :- ::lib.schema.metadata/database
+   details                                    :- :map]
   (log/debug (u/format-color :cyan "Creating new connection pool for %s database %s (%s) ..."
                              driver id (driver.conn/connection-telemetry-info)))
   ;; the row, not `database`, which a caller can have read before the Database became a stub
   (some-> (driver.db/database-stub-flag id) driver.u/check-not-stub)
-  (let [details             (driver.conn/effective-details database)
-        ;; before the tunnel is set up, since incorporating it rewrites `:host` to the local tunnel entrance. Checking
+  (let [;; before the tunnel is set up, since incorporating it rewrites `:host` to the local tunnel entrance. Checking
         ;; here as well as at connection-test time narrows the DNS-rebinding window and covers databases that never
         ;; went through a connection test (serialization import, config files).
         _                   (driver.u/with-database-network-policy database
@@ -441,19 +442,24 @@
   (ssh/close-tunnel! pool-spec))
 
 (mu/defn- pool-cache-key
-  "Returns the cache key for connection pools: `[database-id, connection-type]`.
-   Uses [[driver.conn/connection-pool-type]] so that a requested write connection
+  "Returns the cache key for connection pools of `database` with `details`, its [[driver.conn/effective-details]]:
+   `[database-id connection-type]`, or `[database-id connection-type worktree-id]` when the details hold the login of a
+   worktree's workspace. Uses [[driver.conn/connection-pool-type]] so that a requested write connection
    without configured `:write-data-details` resolves to `:default`, reusing the
    existing pool instead of creating a duplicate."
-  [database :- ::lib.schema.metadata/database]
-  [(u/the-id database) (driver.conn/connection-pool-type database)])
+  [database :- ::lib.schema.metadata/database
+   details  :- :map]
+  (let [worktree-id (driver.conn/connection-worktree-id details)]
+    (cond-> [(u/the-id database) (driver.conn/connection-pool-type details)]
+      worktree-id (conj worktree-id))))
 
 (mu/defn- jdbc-spec-hash
-  "Computes a hash value for the JDBC connection spec based on the effective connection details, for the purpose of
-  determining if details changed and therefore the existing connection pool needs to be invalidated.
-  Uses [[driver.conn/effective-details]] to select the appropriate details for the current connection context."
-  [{driver :engine, :as database} :- ::lib.schema.metadata/database]
-  (hash (connection-details->spec driver (driver.conn/effective-details database))))
+  "Computes a hash value for the JDBC connection spec of `database` with `details`, its
+  [[driver.conn/effective-details]], for the purpose of determining if details changed and therefore the existing
+  connection pool needs to be invalidated."
+  [{driver :engine} :- ::lib.schema.metadata/database
+   details          :- :map]
+  (hash (connection-details->spec driver details)))
 
 (defn- set-cached-pool!
   "Atomically update the cached connection pool for a database and connection type.
@@ -466,7 +472,7 @@
   error rethrown."
   [cache-key details-hash pool-spec database]
   {:pre [(vector? cache-key) (some? details-hash) (some? pool-spec)]}
-  (let [[database-id _connection-type] cache-key
+  (let [[database-id] cache-key
         [old-state] (try
                       (swap-pools-state!
                        (fn [state]
@@ -491,24 +497,33 @@
         (destroy-pool! database-id old-pool-spec))))
   nil)
 
+(defn- close-cached-pools!
+  "Close the cached pools whose cache key satisfies `pred` and remove them from the cache. Returns how many there were."
+  [pred]
+  (let [cache-keys (filterv pred (keys (pool-cache-key->connection-pool)))]
+    (doseq [[database-id :as cache-key] cache-keys
+            :let                        [[old-state] (swap-pools-state!
+                                                      (fn [state]
+                                                        (if-let [pool-spec (get-in state [:pools cache-key])]
+                                                          (without-pool state cache-key pool-spec)
+                                                          state)))
+                                         pool-spec (get-in old-state [:pools cache-key])]
+            :when                       pool-spec]
+      (destroy-pool! database-id pool-spec))
+    (count cache-keys)))
+
 (mu/defn invalidate-pool-for-db!
-  "Invalidates the connection pools of every connection type for the Database with `db-id` by closing them and removing
-  them from the cache."
+  "Invalidates every connection pool of the Database with `db-id` by closing it and removing it from the cache."
   [db-id :- ::lib.schema.id/database]
-  (let [cache-keys  (mapv (fn [conn-type] [db-id conn-type])
-                          driver.conn/connection-types)
-        pool-map        (pool-cache-key->connection-pool)
-        pool-count (count (filter pool-map cache-keys))]
-    (log/infof "Invalidating connection pools for database %d (count: %d)" db-id pool-count)
-    (doseq [cache-key cache-keys
-            :let      [[old-state] (swap-pools-state!
-                                    (fn [state]
-                                      (if-let [pool-spec (get-in state [:pools cache-key])]
-                                        (without-pool state cache-key pool-spec)
-                                        state)))
-                       pool-spec (get-in old-state [:pools cache-key])]
-            :when     pool-spec]
-      (destroy-pool! db-id pool-spec))))
+  (let [pool-count (close-cached-pools! (fn [[database-id]] (= db-id database-id)))]
+    (log/infof "Invalidated connection pools for database %d (count: %d)" db-id pool-count)))
+
+(mu/defn close-worktree-pools!
+  "Closes the connection pools that use the login of the workspace of the remote sync worktree with `worktree-id`, and
+  removes them from the cache."
+  [worktree-id :- pos-int?]
+  (close-cached-pools! (fn [[_database-id _connection-type pool-worktree-id]] (= worktree-id pool-worktree-id)))
+  nil)
 
 (defn- empty-pool?
   [data-source]
@@ -589,7 +604,7 @@
 (defn- cached-pool-hash-changed?
   "Check if `curr-hash`, the details hash the cached pool was made from, differs from the expected hash.
   Handles stale DatabaseInstance by re-fetching from app DB.
-  `cache-key` is a `[database-id, connection-type]` tuple."
+  `cache-key` is a [[pool-cache-key]]."
   [cache-key curr-hash expected-hash]
   (let [database-id (first cache-key)]
     (when (and (some? curr-hash) (not= curr-hash expected-hash))
@@ -597,12 +612,12 @@
       ;; was passed in (ex: from a long-running sync operation); fetch the latest one from
       ;; our app DB, and see if it STILL doesn't match
       (or (not (driver.db/database-exists? database-id))
-          (not= curr-hash (-> (driver.u/lib-database database-id)
-                              jdbc-spec-hash))))))
+          (let [database (driver.u/lib-database database-id)]
+            (not= curr-hash (jdbc-spec-hash database (driver.conn/effective-details database))))))))
 
 (defn- get-cached-pool
   "Get the cached pool if it exists and is valid, otherwise return nil.
-  `cache-key` is a `[database-id, connection-type]` tuple."
+  `cache-key` is a [[pool-cache-key]]."
   [cache-key details-hash log-invalidation?]
   ;; the pool and its hash come from one read of the state, so they belong together
   (let [database-id (first cache-key)
@@ -632,10 +647,11 @@
   (driver-api/check-allowed-access! db)
   (let [db           (driver.conn/connection-database db)
         _            (driver.u/check-not-stub db)
-        cache-key    (pool-cache-key db)
-        ;; Calculate hash from effective details (includes write-connection merge)
-        details-hash (jdbc-spec-hash db)]
-    (driver.conn/track-connection-acquisition! (driver.conn/effective-details db))
+        ;; read once, so that the pool, its key and its hash belong to one login when a worktree's workspace changes
+        details      (driver.conn/effective-details db)
+        cache-key    (pool-cache-key db details)
+        details-hash (jdbc-spec-hash db details)]
+    (driver.conn/track-connection-acquisition! details)
     (cond
       (or (:is-audit db)
           (and (audit-app/analytics-dev-mode)
@@ -658,7 +674,7 @@
           ;; check if another thread created the pool while we were waiting to acquire the lock
           (get-cached-pool cache-key details-hash false)
           ;; create a new pool and add it to our cache, then return it
-          (u/prog1 (create-pool! db)
+          (u/prog1 (create-pool! db details)
             (set-cached-pool! cache-key details-hash <> db)
             ;; the row again, since the Database can have become a stub while the pool was being made
             (when-let [row (driver.db/database-stub-flag (:id db))]
