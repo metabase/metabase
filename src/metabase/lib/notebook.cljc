@@ -63,25 +63,16 @@
   (and (or (nil? temporal-unit) (= :default temporal-unit))
        (nil? binning)))
 
-(defn- join-selects-field? [{:keys [fields]} [_ _ field-id :as field]]
-  ;; The Join picker selects source columns and cannot edit a transformation in the stage's fields.
-  (and (raw-field? field)
-       (case fields
-         :all        true
-         (:none nil) false
-         (some (fn [[_ _ selected-id :as selected]]
-                 (and (= field-id selected-id) (raw-field? selected)))
-               fields))))
-
 (defn- join-field-issues [{:keys [joins fields]}]
-  (let [joins-by-alias (into {} (map (juxt :alias identity)) joins)]
+  ;; The Data picker lists no joined columns, and unchecking one in the Join picker edits only the join's own
+  ;; `:fields`, so a joined column in the stage's `:fields` stays even when the join also selects it.
+  (let [join-aliases (into #{} (map :alias) joins)]
     (keep-indexed
-     (fn [index [operator {:keys [source-field join-alias]} :as field]]
+     (fn [index [operator {:keys [source-field join-alias]}]]
        (when (= :field operator)
-         (let [join   (get joins-by-alias join-alias)
-               reason (cond
-                        (and join (not (join-selects-field? join field))) :explicit-join-field
-                        (and source-field (nil? join-alias))                :implicit-join-field)]
+         (let [reason (cond
+                        (contains? join-aliases join-alias)  :explicit-join-field
+                        (and source-field (nil? join-alias)) :implicit-join-field)]
            (when reason
              {:path [:stages 0 :fields index], :reason reason}))))
      fields)))

@@ -47,14 +47,15 @@
         stage (assoc table :fields [[:field {} 2]
                                     [:field {:source-field 3, :source-field-join-alias "Accounts"} 4]
                                     field])]
-    (testing "An explicit join field is hidden when the Join step does not select it"
-      (is (= [{:path [:stages 0 :fields 1], :reason :implicit-join-field}
-              {:path [:stages 0 :fields 2], :reason :explicit-join-field}]
-             (diagnostics (assoc stage :joins [(assoc join :fields :none)])))))
-    (testing "The Join step shows fields selected by the join"
+    (testing "An explicit join field in the stage's fields is hidden, whatever the join selects"
+      (doseq [fields [:none :all [[:field {:join-alias "People"} 4]]]]
+        (is (= [{:path [:stages 0 :fields 1], :reason :implicit-join-field}
+                {:path [:stages 0 :fields 2], :reason :explicit-join-field}]
+               (diagnostics (assoc stage :joins [(assoc join :fields fields)]))))))
+    (testing "A join that selects its own fields, with none in the stage's fields, is editable"
       (doseq [fields [:all [[:field {:join-alias "People"} 4]]]]
-        (is (= [{:path [:stages 0 :fields 1], :reason :implicit-join-field}]
-               (diagnostics (assoc stage :joins [(assoc join :fields fields)]))))))))
+        (is (= []
+               (diagnostics (assoc table :joins [(assoc join :fields fields)]))))))))
 
 (deftest ^:parallel first-stage-transformed-join-fields-test
   (let [join  {:alias "People", :stages [table]}
