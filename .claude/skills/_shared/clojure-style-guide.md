@@ -675,12 +675,14 @@ cached validators and explainers, and `mr/def` takes a docstring.
 
 ### Big or recursive schemas: refer with `[:ref ::x]`
 
-Inside another schema, use `[:ref ::x]` when `::x` is recursive, even for one use, or when a large schema
-repeats across `:map` keys or `:multi` branches. Each bare keyword compiles its own copy of the schema it names,
-and `:map` and `:multi` compile every child up front, so the copies multiply at every level. A ref compiles on
-first use, and nested refs to the same schema reuse it. Inside `:cat` or `:*`, write `[:schema [:ref ::x]]`:
-Malli rejects a bare `:ref` there. Small leaf schemas, and an annotation that is only `:- ::x` (already a ref),
-can stay bare.
+Inside another schema, use `[:ref ::x]` when `::x` is recursive, or when a large schema repeats across `:map` keys or
+`:multi` branches.
+
+A bare keyword compiles its own copy of the schema it names, and `:map` and `:multi` compile every child up front, so
+the copies multiply. A ref compiles on first use, and nested refs to the same schema reuse it.
+
+- Inside `:cat` or `:*`, write `[:schema [:ref ::x]]`. Malli rejects a bare `:ref` there.
+- Small leaf schemas, and an annotation that is only `:- ::x` (already a ref), can stay bare.
 
 ### Decoders — `mr/cached` + `mr/explain`, not a `def`'d `mc/coercer`
 
