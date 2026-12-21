@@ -849,6 +849,54 @@
       (is (=? [{:id 100}]
               (lib.card/merge-model-metadata [result-col] [model-col]))))))
 
+(deftest ^:parallel model-with-known-overrides-test
+  (testing "a model whose overrides are known takes from the Field what the user did not override"
+    (let [column      {:name         "NAME"
+                       :id           (meta/id :venues :name)
+                       :base_type    :type/Text
+                       :display_name "Saved name"
+                       :lib/desired-column-alias "NAME"
+                       :description  "Saved description"}
+          columns     (fn [overrides query]
+                        (let [mp (lib.tu/mock-metadata-provider
+                                  (lib.tu/merged-mock-metadata-provider
+                                   meta/metadata-provider
+                                   {:fields [{:id (meta/id :venues :name), :description "Field description"}]})
+                                  {:cards [{:id                        1
+                                            :name                      "Model"
+                                            :type                      :model
+                                            :database-id               (meta/id)
+                                            :dataset-query             query
+                                            :result-metadata           [column]
+                                            :result-metadata-overrides overrides}]})]
+                          (map (juxt :display-name :description)
+                               (lib.card/card-returned-columns mp (lib.metadata/card mp 1)))))
+          query       (lib.tu.macros/mbql-query venues)
+          reads-card  (lib.tu.macros/mbql-query nil {:source-table "card__2"})
+          joins-card  (lib.tu.macros/mbql-query venues
+                        {:joins [{:source-table "card__2", :alias "J", :condition [:= $id &J.venues.id]}]})]
+      (is (= [["Venue" "Field description"]]
+             (columns {"NAME" {:display-name "Venue"}} query)))
+      (is (= [["Venue" "Model description"]]
+             (columns {"NAME" {:display-name "Venue", :description "Model description"}} query)))
+      (is (= [["Saved name" "Saved description"]]
+             (columns nil query)))
+      (testing "also when it has no saved metadata"
+        (let [mp (lib.tu/mock-metadata-provider
+                  meta/metadata-provider
+                  {:cards [{:id                        1
+                            :name                      "Model"
+                            :type                      :model
+                            :database-id               (meta/id)
+                            :dataset-query             query
+                            :result-metadata-overrides {"NAME" {:display-name "Venue"}}}]})]
+          (is (= ["ID" "Venue" "Category ID" "Latitude" "Longitude" "Price"]
+                 (map :display-name (lib.card/card-returned-columns mp (lib.metadata/card mp 1)))))))
+      (testing "and keeps the saved value, which can come from another Card that it reads"
+        (doseq [query [reads-card joins-card]]
+          (is (= [["Venue" "Saved description"]]
+                 (columns {"NAME" {:display-name "Venue"}} query))))))))
+
 (deftest ^:parallel fallback-display-name-test
   (is (= "Question 42" (lib.card/fallback-display-name 42)))
   (is (= "Question 7" (lib.card/fallback-display-name 7))))

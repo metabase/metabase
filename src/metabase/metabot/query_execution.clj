@@ -219,7 +219,7 @@
           (lib/update-query-stage -1 assoc :lib/stage-metadata (lib/->normalized-stage-metadata native-cols)))
         (update :stages into stages)
         ;; It describes the card's own columns, which an aggregating stage replaces
-        (update :info dissoc :metadata/model-metadata :metadata/own-model-query?))))
+        (update :info dissoc :metadata/model-metadata :metadata/model-overrides :metadata/own-model-query?))))
 
 (defn execute-dashcard-page!
   "Run the query of `card` on `dashcard` of `dashboard` with the dashboard filter values `parameters`

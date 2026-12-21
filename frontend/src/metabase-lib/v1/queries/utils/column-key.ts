@@ -13,6 +13,7 @@ import {
 import type {
   ColumnSettings,
   DatasetColumn,
+  Field,
   VisualizationSettings,
 } from "metabase-types/api";
 
@@ -20,6 +21,14 @@ export type DatasetColumnReference = Pick<DatasetColumn, "name" | "field_ref">;
 
 export const getColumnKey = (column: DatasetColumnReference): string => {
   return JSON.stringify(["name", column.name]);
+};
+
+export const getDesiredColumnAlias = (
+  column: DatasetColumn | Field,
+): string | undefined => {
+  return "lib/desired-column-alias" in column
+    ? column["lib/desired-column-alias"]
+    : undefined;
 };
 
 export type LegacyColumnKeyOptions = {

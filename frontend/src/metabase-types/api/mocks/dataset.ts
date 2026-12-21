@@ -19,6 +19,7 @@ export const createMockColumn = (
     display_name: "Column",
     source: "native",
     name: "column",
+    "lib/desired-column-alias": data.name ?? "column",
     description: null,
     coercion_strategy: null,
     visibility_type: "normal",

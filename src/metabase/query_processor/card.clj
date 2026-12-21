@@ -454,8 +454,10 @@
                              :card-name              (:name card)
                              :dashboard-id           dashboard-id
                              :visualization-settings merged-viz}
-                      (and (= (:type card) :model) (seq (:result_metadata card)))
+                      (and (= (:type card) :model) (or (seq (:result_metadata card)) (:result_metadata_overrides card)))
                       (assoc :metadata/model-metadata (:result_metadata card)
+                             :metadata/model-overrides (queries.schema/result-metadata-overrides->lib
+                                                        (:result_metadata_overrides card))
                              :metadata/own-model-query? true))]
     (when (seq parameters)
       (validate-card-parameters card-id (:dataset_query card) (lib/normalize ::lib.schema.parameter/parameters parameters)))

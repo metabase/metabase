@@ -38,7 +38,11 @@ export const turnQuestionIntoModel =
       return;
     }
 
-    const model = question.setType("model").setDisplay("table").setSettings({});
+    const model = question
+      .setType("model")
+      .setDisplay("table")
+      .setSettings({})
+      .setResultMetadataOverrides({});
     await dispatch(apiUpdateQuestion(model, { rerunQuery: true }));
 
     dispatch(

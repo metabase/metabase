@@ -229,6 +229,8 @@
   {:detail nil, :message "Field [\"Fixture Database\" \"PUBLIC\" \"ORDERS\" \"MISSING_97\"] was not found", :rule_id "missing-field"}
   {:detail nil, :message "Field [\"Fixture Database\" \"PUBLIC\" \"ORDERS\" \"MISSING_98\"] was not found", :rule_id "missing-field"}
   {:detail nil, :message "Field [\"Fixture Database\" \"PUBLIC\" \"ORDERS\" \"MISSING_99\"] was not found", :rule_id "missing-field"}
+  {:detail nil, :message "Field [\"Fixture Database\" \"PUBLIC\" \"ORDERS\" \"MISSING_OVERRIDE_1\"] was not found", :rule_id "missing-field"}
+  {:detail nil, :message "Field [\"Fixture Database\" \"PUBLIC\" \"ORDERS\" \"MISSING_OVERRIDE_2\"] was not found", :rule_id "missing-field"}
   {:detail nil, :message "Measure \"missing_0000000000034\" was not found", :rule_id "missing-entity"}
   {:detail nil, :message "Measure \"missing_0000000000117\" was not found", :rule_id "missing-entity"}
   {:detail nil, :message "Segment \"missing_0000000000133\" was not found", :rule_id "missing-entity"}

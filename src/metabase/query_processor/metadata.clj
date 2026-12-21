@@ -70,13 +70,16 @@
 (mu/defn- metadata-from-driver :- [:sequential :map]
   "Get metadata from the driver's implementation of [[metabase.driver/query-result-metadata]]. For JDBC-based drivers
   this returns metadata without actually running queries; the default implementation will run the query with `LIMIT 1`
-  to get results."
+  to get results. The columns get the `:lib/desired-column-alias` that a run of the query gives them."
   [query           :- ::qp.schema/any-query
    current-user-id :- [:maybe ::lib.schema.id/user]]
   (let [query  (cond-> query
                  current-user-id (assoc-in [:info :executed-by] current-user-id))
         driver (driver.u/database->driver (:database query))]
-    (driver/query-result-metadata driver query)))
+    (mapv (let [unique-name-fn (lib/non-truncating-unique-name-generator)]
+            (fn [col]
+              (merge {:lib/desired-column-alias (unique-name-fn (:name col))} col)))
+          (driver/query-result-metadata driver query))))
 
 (mu/defn- add-extra-column-metadata :- :map
   [col           :- [:or ::lib.schema.metadata/column :metabase.legacy-mbql.schema/legacy-column-metadata]

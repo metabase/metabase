@@ -931,4 +931,5 @@ visualization_settings:
   table.pivot_column: text
 serdes/meta:
 - model: Card
+result_metadata_overrides: {}
 type: model

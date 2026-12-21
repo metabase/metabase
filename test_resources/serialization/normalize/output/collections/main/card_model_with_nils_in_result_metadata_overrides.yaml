@@ -1,0 +1,21 @@
+name: Card model with nils in result metadata overrides
+entity_id: denormalized_00000104
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  database: Fixture Database
+  stages:
+  - native: SELECT 1 AS ONE, 2 AS TWO
+    lib/type: mbql.stage/native
+  lib/type: mbql/query
+visualization_settings: {}
+serdes/meta:
+- model: Card
+result_metadata_overrides:
+  ONE:
+    display_name: First
+    semantic_type: type/Quantity
+    visibility_type: normal
+type: model

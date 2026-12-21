@@ -397,29 +397,44 @@
 
 ;;; TODO (Cam 6/13/25) -- duplicated/overlapping responsibility with [[metabase.lib.card/merge-model-metadata]] as
 ;;; well as [[metabase.lib.field/previous-stage-metadata]] -- find a way to deduplicate these
+(defn- merge-model-options
+  "The options that [[lib.card/merge-model-metadata]] takes, for the last stage of `query`."
+  [query]
+  (let [last-stage (lib.util/query-stage query -1)]
+    ;; Assumption: we're in a call path in which fetch-source-query has added this field.
+    ;; Fallback: for direct model queries (e.g. viewing a native model), fetch-source-query
+    ;; doesn't run because there's no :source-card to resolve. In that case, check if the
+    ;; query stage itself is native.
+    {:native-model?    (if (contains? last-stage :source-query/native-model?)
+                         (:source-query/native-model? last-stage)
+                         (lib.util/native-stage? last-stage))
+     ;; Set explicitly by [[metabase.query-processor.card]] when the card is run
+     ;; directly. When true, aggregation columns are merged and temporal/binning
+     ;; suffixes are NOT re-appended (preserving user-customized names).
+     ;; When absent/false, this is an outer query using the model as source.
+     :own-model-query? (boolean (get-in query [:info :metadata/own-model-query?]))}))
+
 (mu/defn- merge-model-metadata :- [:sequential ::kebab-cased-map]
-  "Merge in snake-cased `:metadata/model-metadata`."
+  "Merge in snake-cased `:metadata/model-metadata`. When the overrides of the model are known, only its own native query
+  needs it, for the semantic types inferred from its results, and [[merge-model-overrides]] does the rest."
   [query :- ::lib.schema/query
    cols  :- [:sequential ::kebab-cased-map]]
-  (let [model-metadata (some->> (get-in query [:info :metadata/model-metadata])
-                                (lib.card/->card-metadata-columns query))]
-    (if-not (seq model-metadata)
-      cols ; If not a model, nothing to change
-      (let [last-stage (lib.util/query-stage query -1)
-            ;; Assumption: we're in a call path in which fetch-source-query has added this field.
-            ;; Fallback: for direct model queries (e.g. viewing a native model), fetch-source-query
-            ;; doesn't run because there's no :source-card to resolve. In that case, check if the
-            ;; query stage itself is native.
-            native-model? (if (contains? last-stage :source-query/native-model?)
-                            (:source-query/native-model? last-stage)
-                            (lib.util/native-stage? last-stage))
-            ;; Set explicitly by [[metabase.query-processor.card]] when the card is run
-            ;; directly. When true, aggregation columns are merged and temporal/binning
-            ;; suffixes are NOT re-appended (preserving user-customized names).
-            ;; When absent/false, this is an outer query using the model as source.
-            own-model-query? (boolean (get-in query [:info :metadata/own-model-query?]))]
-        (lib.card/merge-model-metadata cols model-metadata {:native-model?    native-model?
-                                                            :own-model-query? own-model-query?})))))
+  (let [{:metadata/keys [model-metadata model-overrides]} (:info query)
+        {:keys [native-model? own-model-query?] :as options} (merge-model-options query)
+        model-metadata (when (or (nil? model-overrides) (and native-model? own-model-query?))
+                         (cond->> (some->> model-metadata (lib.card/->card-metadata-columns query))
+                           model-overrides (mapv #(select-keys % [:lib/type :name :base-type :semantic-type]))))]
+    (if (seq model-metadata)
+      (lib.card/merge-model-metadata cols model-metadata options)
+      cols)))
+
+(mu/defn- merge-model-overrides :- [:sequential ::kebab-cased-map]
+  "Merge in the `:metadata/model-overrides`, by desired column alias."
+  [query :- ::lib.schema/query
+   cols  :- [:sequential ::kebab-cased-map]]
+  (if-let [model-overrides (not-empty (get-in query [:info :metadata/model-overrides]))]
+    (lib.card/merge-model-overrides cols model-overrides (merge-model-options query))
+    cols))
 
 (defn- add-source-and-desired-aliases [query cols]
   (into []
@@ -464,7 +479,8 @@
            (add-legacy-field-refs query)
            (merge-model-metadata query)
            (add-nested-display-names query)
-           (add-source-and-desired-aliases query)))))
+           (add-source-and-desired-aliases query)
+           (merge-model-overrides query)))))
 
 (defn- add-unit [col]
   ;; TODO -- we also need to 'flow' the unit from previous stage(s) "so the frontend can use the correct formatting to

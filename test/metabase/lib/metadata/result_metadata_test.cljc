@@ -1240,3 +1240,48 @@
                 col)))
       (is (= (meta/id :venues :name) (:lib/wrapped-field-id lib-col)))
       (is (not (contains? persisted-col :lib/wrapped-field-id))))))
+
+(deftest ^:parallel known-model-overrides-take-the-place-of-model-metadata-test
+  (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                  (lib/with-fields [(meta/field-metadata :venues :name) (meta/field-metadata :venues :price)])
+                  (assoc :info {:metadata/own-model-query? true
+                                :metadata/model-metadata   [{:name "NAME", :base_type :type/Text, :display_name "Venue"}
+                                                            {:name "PRICE", :base_type :type/Integer, :display_name "Old price"}]}))
+        names (fn [overrides]
+                (map :display-name (column-info (assoc-in query [:info :metadata/model-overrides] overrides) nil)))]
+    (is (= ["Venue" "Price"] (names {"NAME" {:display-name "Venue"}})))
+    (is (= ["Name" "Price"] (names {})))
+    (is (= ["Venue" "Old price"] (names nil)))))
+
+(deftest ^:parallel model-overrides-by-desired-column-alias-test
+  (testing "the overrides of a model apply by desired column alias, never by name"
+    (let [model     (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                        (lib/with-fields [(meta/field-metadata :orders :id)])
+                        (lib/join (-> (lib/join-clause (meta/table-metadata :products)
+                                                       [(lib/= (meta/field-metadata :orders :product-id)
+                                                               (meta/field-metadata :products :id))])
+                                      (lib/with-join-alias "P")
+                                      (lib/with-join-fields [(meta/field-metadata :products :id)]))))
+          overrides {"P__ID" {:display-name "By alias"}
+                     "ID_2"  {:display-name "By name"}}
+          names     (fn [query info]
+                      (map (juxt :name :lib/desired-column-alias :display-name)
+                           (column-info (assoc query :info (assoc info :metadata/model-overrides overrides)) nil)))]
+      (is (= [["ID" "ID" "ID"] ["ID_2" "P__ID" "By alias"]]
+             (names model {:metadata/own-model-query? true}))))))
+
+(deftest ^:parallel native-model-with-known-overrides-keeps-inferred-metadata-test
+  (testing "the own query of a native model keeps the inferred semantic types, and no override that is gone"
+    (are [overrides expected] (= [expected]
+                                 (-> (lib/native-query meta/metadata-provider "SELECT ID FROM VENUES")
+                                     (assoc :info {:metadata/own-model-query? true
+                                                   :metadata/model-metadata   [{:name          "ID"
+                                                                                :base_type     :type/Integer
+                                                                                :display_name  "Old name"
+                                                                                :description   "Old description"
+                                                                                :semantic_type :type/PK}]
+                                                   :metadata/model-overrides  overrides})
+                                     (column-info {:cols [{:name "ID", :base_type :type/Integer}]})
+                                     (->> (map #(select-keys % [:display-name :description :semantic-type])))))
+      {"ID" {:display-name "Venue ID"}} {:display-name "Venue ID", :semantic-type :type/PK}
+      {}                                {:display-name "ID", :semantic-type :type/PK})))

@@ -9,6 +9,7 @@ import {
   NATIVE_QUERY_TEMPLATE,
   STRUCTURED_QUERY_TEMPLATE,
 } from "metabase-lib/v1/queries/templates";
+import { getDesiredColumnAlias } from "metabase-lib/v1/queries/utils/column-key";
 import type {
   Card,
   CardCreationType,
@@ -27,6 +28,7 @@ import type {
   ParameterId,
   Parameter as ParameterObject,
   ParameterValuesMap,
+  ResultMetadataOverrides,
   ResultsMetadata,
   TableId,
   UserInfo,
@@ -492,10 +494,22 @@ class Question {
     });
   }
 
+  getResultMetadataOverrides() {
+    return this.card().result_metadata_overrides;
+  }
+
+  setResultMetadataOverrides(overrides: ResultMetadataOverrides | null) {
+    return this.setCard({
+      ...this.card(),
+      result_metadata_overrides: overrides,
+    });
+  }
+
   setResultMetadataDiff(metadataDiff: Record<string, Partial<DatasetColumn>>) {
     const metadata = this.getResultMetadata();
     const newMetadata = metadata.map((column) => {
-      const columnDiff = metadataDiff[column.name];
+      const alias = getDesiredColumnAlias(column);
+      const columnDiff = alias != null ? metadataDiff[alias] : undefined;
       return columnDiff ? { ...column, ...columnDiff } : column;
     });
     return this.setResultsMetadata({ columns: newMetadata });

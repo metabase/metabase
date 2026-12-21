@@ -115,7 +115,7 @@
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (let [columns     (disj (set (revisions.spec/tracked-columns :model/Card))
                               ;; we only record result metadata for models, so we'll test that seperately
-                              :result_metadata)
+                              :result_metadata :result_metadata_overrides)
             update-col  (fn [col value]
                           (cond
                             (= col :collection_id)     (:id coll)
@@ -197,6 +197,24 @@
       (let [serialized (revision/snapshot :model/Card card)]
         (is (not (contains? serialized :metabot_chart_id)))
         (is (not (contains? serialized :metabot_conversation_id)))))))
+
+(deftest revert-to-revision-without-result-metadata-overrides-test
+  (testing "a revert to a revision that does not have the overrides of a model makes them unknown"
+    (mt/with-temp [:model/Card {card-id :id} {:type          :model
+                                              :dataset_query (let [mp (mt/metadata-provider)]
+                                                               (lib/query mp (lib.metadata/table mp (mt/id :venues))))}]
+      (let [snapshot    (dissoc (revision/snapshot :model/Card (t2/select-one :model/Card :id card-id))
+                                :result_metadata_overrides)
+            revision-id (t2/insert-returning-pk! :model/Revision {:model    "Card"
+                                                                  :model_id card-id
+                                                                  :user_id  (mt/user->id :rasta)
+                                                                  :object   snapshot})]
+        (t2/update! :model/Card :id card-id {:result_metadata_overrides {"NAME" {:display_name "Venue"}}})
+        (revision/revert! {:entity      :model/Card
+                           :id          card-id
+                           :user-id     (mt/user->id :crowberto)
+                           :revision-id revision-id})
+        (is (nil? (t2/select-one-fn :result_metadata_overrides :model/Card :id card-id)))))))
 
 (deftest revert-to-revision-holding-card-schema-test
   (testing "a revision recorded while Cards had `card_schema` holds it, and still reads and reverts"

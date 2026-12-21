@@ -49,6 +49,7 @@ export type AggregationType =
 export interface DatasetColumn {
   id?: FieldId;
   name: string;
+  "lib/desired-column-alias"?: string;
   display_name: string;
   description?: string | null;
   source: string;

@@ -173,14 +173,18 @@ saved later when it is ready."
 
   - If the `card` is not a model, that fresh metadata is returned directly.
   - If the `card` **is** a model, then the fresh metadata is returned, but any existing `:result_metadata` is included
-  so model metadata overrides (eg. new display_name or field types) are preserved in the result."
+  so model metadata overrides (eg. new display_name or field types) are preserved in the result. Known
+  `:result_metadata_overrides` are included too, and the QP merges those instead."
   [query card]
-  (let [model?         (= (:type card) :model)
-        model-metadata (when model? (:result_metadata card))
+  (let [model?          (= (:type card) :model)
+        model-metadata  (when model? (:result_metadata card))
+        model-overrides (when model? (:result_metadata_overrides card))
         ;; If this is a model, include that model metadata so QP will infer correctly overridden metadata.
-        query          (cond-> query
-                         model-metadata (update :info merge {:metadata/model-metadata   model-metadata
-                                                             :metadata/own-model-query? true}))]
+        query           (cond-> query
+                          (or model-metadata model-overrides)
+                          (update :info merge {:metadata/model-metadata   model-metadata
+                                               :metadata/model-overrides  (queries.schema/result-metadata-overrides->lib model-overrides)
+                                               :metadata/own-model-query? true}))]
     (infer-metadata query)))
 
 (defn untyped-metadata?

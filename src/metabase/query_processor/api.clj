@@ -25,6 +25,7 @@
    [metabase.parameters.field :as parameters.field]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.queries.core :as queries]
+   [metabase.queries.schema :as queries.schema]
    [metabase.query-processor :as qp]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.db :as query-processor.db]
@@ -94,7 +95,9 @@
                                          :context     context
                                          :card-id     source-card-id})
                            (= (:type source-card) :model)
-                           (assoc :metadata/model-metadata (:result_metadata source-card)))]
+                           (assoc :metadata/model-metadata  (:result_metadata source-card)
+                                  :metadata/model-overrides (queries.schema/result-metadata-overrides->lib
+                                                             (:result_metadata_overrides source-card))))]
       (qp.streaming/streaming-response [rff export-format]
         (if was-pivot
           (let [constraints (if (= export-format :api)

@@ -405,6 +405,7 @@
                  :public_uuid_prefix
                  :query_type
                  :result_metadata
+                 :result_metadata_overrides
                  :source_card_id
                  :table_id
                  :type
