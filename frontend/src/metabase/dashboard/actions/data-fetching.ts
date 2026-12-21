@@ -308,7 +308,7 @@ export const fetchCardDataAction = createAsyncThunk<
       const inFlight = cardDataCancelControllers[`${dashcard.id},${card.id}`];
       if (
         inFlight &&
-        inFlight.dispatch === dispatch &&
+        inFlight.dispatch === dispatch && // is this the same redux/metabase provider
         _.isEqual(inFlight.queryParams, getDatasetQueryParams(datasetQuery))
       ) {
         return;
@@ -642,7 +642,6 @@ export const cancelFetchDashboardCardData = createThunkAction(
 type InFlightEntry = {
   controller: AbortController;
   queryParams: ReturnType<typeof getDatasetQueryParams>;
-  // The store that gets the result. Another store, like a remounted SDK provider, must not wait for it.
   dispatch: unknown;
 };
 
