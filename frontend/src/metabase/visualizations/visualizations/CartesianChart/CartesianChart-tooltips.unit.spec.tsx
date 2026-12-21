@@ -479,6 +479,43 @@ describe("CartesianChart tooltips", () => {
       rows: [`${YELLOW} | TOTAL | 135.23`],
     });
   });
+
+  it("names an additional column by its title in the column settings, or else by its own name", async () => {
+    const chart = await setupChart({
+      rawSeries: [
+        createSeries({
+          cols: [
+            createNativeColumn("CREATED_AT", "type/DateTime"),
+            createNativeColumn("TOTAL", "type/Float"),
+            createNativeColumn("QUANTITY", "type/Integer"),
+            createNativeColumn("DISCOUNT", "type/Float"),
+          ],
+          rows: [
+            ["2028-03-11T00:00:00-08:00", 40.5, 2, 1.5],
+            ["2028-03-12T00:00:00-08:00", 135.23, 5, 2.5],
+          ],
+          settings: {
+            "graph.dimensions": ["CREATED_AT"],
+            "graph.metrics": ["TOTAL"],
+            "graph.tooltip_columns": [
+              '["name","QUANTITY"]',
+              '["name","DISCOUNT"]',
+            ],
+            column_settings: {
+              '["name","QUANTITY"]': { column_title: "Items" },
+            },
+          },
+        }),
+      ],
+    });
+
+    await hoverChartElement(chart, point(YELLOW, 0));
+    await expectTooltip({
+      header: "March 11, 2028",
+      rows: [`${YELLOW} | TOTAL | 40.5`, "Items | 2", "DISCOUNT | 1.5"],
+    });
+  });
+
   it("places the tooltip of a small chart next to the hovered point, not over it", async () => {
     const TOOLTIP_SIZE: [number, number] = [240, 120];
     jest.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);

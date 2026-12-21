@@ -158,6 +158,22 @@ describe("DisplayPanel", () => {
     expect(screen.queryByText("Show lines and marks")).not.toBeInTheDocument();
   });
 
+  it("leaves out a display option whose setting the analysis derives", () => {
+    const derivedSettings = { ...DERIVED_SETTINGS, "graph.show_values": true };
+    setup({
+      chart: {
+        ...createChart(),
+        settings: derivedSettings,
+        analysisSettings: { defaultSettings: {}, derivedSettings },
+      },
+    });
+
+    expect(
+      screen.queryByRole("switch", { name: "Show values on data points" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Goal line")).toBeInTheDocument();
+  });
+
   it("reports only the setting the user changed", async () => {
     const { onChangeSettings } = setup();
 

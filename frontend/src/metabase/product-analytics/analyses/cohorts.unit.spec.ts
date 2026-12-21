@@ -1,19 +1,46 @@
+import { color } from "metabase/ui/colors";
+import type { CohortsAnalysisDisplayInfo } from "metabase-lib/analysis";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
-import type { ProductAnalysisGranularity, RowValue } from "metabase-types/api";
+import type {
+  CardDisplayType,
+  ProductAnalysisGranularity,
+  RowValue,
+} from "metabase-types/api";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import type { DrillValue } from "../drills/drill";
 import { createNewAnalysis } from "../new-analysis";
-import { EVENTS_PROVIDER, getCohortsInfo, getTableQuery } from "../test-utils";
+import {
+  EVENTS_PROVIDER,
+  getBreakoutClause,
+  getCohortsInfo,
+  getTableQuery,
+} from "../test-utils";
 
 import { COHORTS_CONFIG } from "./cohorts";
 
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
+const BY_CATEGORY = getBreakoutClause(TABLE_QUERY, "Product → Category");
 
 const INFO = getCohortsInfo(
   createNewAnalysis("cohorts", ORDERS_ID, EVENTS_PROVIDER),
 );
+
+const CURVES: CohortsAnalysisDisplayInfo = {
+  ...INFO,
+  "cohorts.view": "curves",
+};
+const AVERAGE: CohortsAnalysisDisplayInfo = {
+  ...CURVES,
+  "cohorts.lines": "average",
+};
+const BY_DATE: CohortsAnalysisDisplayInfo = {
+  ...CURVES,
+  "cohorts.x_axis": "date",
+};
+
+const PICKED_COLOR = "#EF8C8C";
 
 const getDrillValues = (
   cohort: string | undefined,
@@ -30,9 +57,41 @@ const getDrillValues = (
     ].filter((entry): entry is [string, DrillValue] => entry !== undefined),
   );
 
-describe("COHORTS_CONFIG", () => {
-  it("adds the events per returning person to a cell's tooltip", () => {
+describe("COHORTS_CONFIG.getDisplay", () => {
+  it.each<[string, CohortsAnalysisDisplayInfo, CardDisplayType]>([
+    ["the table", INFO, "cohort"],
+    [
+      "the table, whatever the curves' settings",
+      { ...AVERAGE, "cohorts.view": "table" },
+      "cohort",
+    ],
+    ["a line per cohort", CURVES, "line"],
+    ["a line for the average", AVERAGE, "line"],
+    ["a line per cohort by date", BY_DATE, "line"],
+    [
+      "a stacked area for counts by date",
+      { ...BY_DATE, "cohorts.values": "count" },
+      "area",
+    ],
+    [
+      "a line per cohort for counts since the start",
+      { ...CURVES, "cohorts.values": "count" },
+      "line",
+    ],
+    [
+      "a line per group",
+      { ...BY_DATE, "cohorts.values": "count", breakout: BY_CATEGORY },
+      "line",
+    ],
+  ])("draws %s", (_name, info, display) => {
+    expect(COHORTS_CONFIG.getDisplay(info)).toBe(display);
+  });
+});
+
+describe("COHORTS_CONFIG.getVizSettings", () => {
+  it("shows the table's percentages, with the events per returning person in a cell's tooltip", () => {
     expect(COHORTS_CONFIG.getVizSettings(INFO)).toEqual({
+      "cohort.value_format": "percent",
       "cohort.tooltip_columns": ["avg_events"],
       column_settings: {
         [getColumnKey({ name: "avg_events" })]: {
@@ -40,6 +99,125 @@ describe("COHORTS_CONFIG", () => {
         },
       },
     });
+  });
+
+  it("shows the table's counts", () => {
+    expect(
+      COHORTS_CONFIG.getVizSettings({ ...INFO, "cohorts.values": "count" }),
+    ).toMatchObject({ "cohort.value_format": "counts" });
+  });
+
+  it("draws a line per cohort over the periods since its start", () => {
+    expect(COHORTS_CONFIG.getVizSettings(CURVES)).toMatchObject({
+      "graph.dimensions": ["offset", "cohort"],
+      "graph.metrics": ["retention"],
+      "graph.x_axis.scale": "ordinal",
+      "graph.x_axis.title_text": "Weeks since start",
+      "graph.y_axis.title_text": "Retained",
+      "graph.tooltip_columns": [
+        getColumnKey({ name: "cohort_size" }),
+        getColumnKey({ name: "retained" }),
+      ],
+      column_settings: {
+        [getColumnKey({ name: "retention" })]: {
+          column_title: "Retained",
+          number_style: "percent",
+        },
+      },
+    });
+  });
+
+  it("draws counts, with the percentage in the tooltip", () => {
+    const vizSettings = COHORTS_CONFIG.getVizSettings({
+      ...CURVES,
+      "cohorts.values": "count",
+    });
+
+    expect(vizSettings).toMatchObject({
+      "graph.metrics": ["retained"],
+      "graph.y_axis.title_text": "Retained people",
+      "graph.tooltip_columns": [
+        getColumnKey({ name: "cohort_size" }),
+        getColumnKey({ name: "retention" }),
+      ],
+    });
+    expect(vizSettings["stackable.stack_type"]).toBeUndefined();
+  });
+
+  it("draws one line for the average, in the picked color", () => {
+    const vizSettings = COHORTS_CONFIG.getVizSettings({
+      ...AVERAGE,
+      "display.colors": { series: PICKED_COLOR },
+    });
+
+    expect(vizSettings).toMatchObject({
+      "graph.dimensions": ["offset"],
+      "graph.metrics": ["retention"],
+      series_settings: {
+        retention: { title: "All cohorts", color: PICKED_COLOR },
+      },
+    });
+  });
+
+  it("draws a line per cohort along the dates, without an x-axis title", () => {
+    const vizSettings = COHORTS_CONFIG.getVizSettings(BY_DATE);
+
+    expect(vizSettings).toMatchObject({
+      "graph.dimensions": ["date", "cohort"],
+      "graph.x_axis.scale": "timeseries",
+      "graph.x_axis.labels_enabled": false,
+      "graph.y_axis.title_text": "Retained",
+    });
+    expect(vizSettings["stackable.stack_type"]).toBeUndefined();
+  });
+
+  it("stacks the counts by date", () => {
+    expect(
+      COHORTS_CONFIG.getVizSettings({ ...BY_DATE, "cohorts.values": "count" }),
+    ).toMatchObject({
+      "graph.dimensions": ["date", "cohort"],
+      "graph.metrics": ["retained"],
+      "stackable.stack_type": "stacked",
+    });
+  });
+
+  it("draws a line per group over the periods since the start, whatever the lines and the x-axis are", () => {
+    const vizSettings = COHORTS_CONFIG.getVizSettings({
+      ...AVERAGE,
+      "cohorts.x_axis": "date",
+      breakout: BY_CATEGORY,
+    });
+
+    expect(vizSettings).toMatchObject({
+      "graph.dimensions": ["offset", "cohort"],
+      "graph.x_axis.scale": "ordinal",
+    });
+    expect(vizSettings.series_settings).toBeUndefined();
+  });
+
+  it.each<[ProductAnalysisGranularity, string]>([
+    ["day", "Days since start"],
+    ["month", "Months since start"],
+  ])("titles the x-axis by the granularity: %s", (granularity, title) => {
+    expect(
+      COHORTS_CONFIG.getVizSettings({ ...CURVES, granularity }),
+    ).toMatchObject({ "graph.x_axis.title_text": title });
+  });
+});
+
+describe("COHORTS_CONFIG.getColorSlots", () => {
+  it("lets the user pick the color of the average's line", () => {
+    expect(COHORTS_CONFIG.getColorSlots(AVERAGE)).toEqual([
+      { key: "series", label: "Color", color: color("accent0") },
+    ]);
+  });
+
+  it.each<[string, CohortsAnalysisDisplayInfo]>([
+    ["the table", INFO],
+    ["a line per cohort", CURVES],
+    ["a line per group", { ...AVERAGE, breakout: BY_CATEGORY }],
+  ])("has no color to pick for %s", (_name, info) => {
+    expect(COHORTS_CONFIG.getColorSlots(info)).toEqual([]);
   });
 });
 
