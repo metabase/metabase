@@ -816,10 +816,7 @@
   "Collect at most eight expired leases other than `coordinate`.
   The scan has a one-second query timeout. Servers that reject the JDBC timeout get MySQL's native limits instead."
   [conn :- (ms/InstanceOfClass java.sql.Connection)
-   {engine :engine, version :version, lang-code :lang_code} :- [:map
-                                                                [:engine    :string]
-                                                                [:version   :string]
-                                                                [:lang_code :string]]]
+   {engine :engine, version :version, lang-code :lang_code} :- LeaseCoordinate]
   (let [now     [:clock-timestamp :utc]
         expired (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout 1)]
                   (t2/query conn {:select [:engine :version :lang_code :owner]

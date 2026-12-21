@@ -184,8 +184,10 @@
           (mdb/with-worktree-scope id
             (insert-index-row! conn engine ours "en" "active" (* 2 hour))
             (insert-index-row! conn engine stale "en" "active" (* 8 day))
-            ;; only the default worktree still uses this version
-            (insert-index-row! conn engine used "en" "active" (if (= id worktree-id) (* 8 day) day))))
+            (insert-index-row! conn engine used "en" "active" (* 8 day))
+            ;; only the default worktree still uses this version, for a rebuild
+            (when (= id mdb/default-worktree-id)
+              (insert-index-row! conn engine used "en" "pending" day))))
         (testing "a thread that works in every worktree touches the default worktree's rows only"
           (mdb/with-all-worktrees-scope
             (is (= 1 (search.db/touch-active-index-metadata! conn coordinate hour)))))
@@ -195,4 +197,7 @@
         (testing "the default worktree's sweep deletes the unused rows of every worktree, and counts use by worktree"
           (mdb/with-default-worktree-scope
             (is (= 3 (search.db/delete-unused-index-metadata! conn coordinate week-millis))))
-          (is (= #{[mdb/default-worktree-id ours] [mdb/default-worktree-id used] [worktree-id ours]} (rows))))))))
+          (is (= #{[mdb/default-worktree-id ours] [mdb/default-worktree-id used] [worktree-id ours]} (rows)))
+          (testing "keeping the old active row that the recent pending row protects"
+            (is (= 2 (mdb/with-default-worktree-scope
+                       (t2/count :search_index_metadata :engine (name engine) :version used))))))))))
