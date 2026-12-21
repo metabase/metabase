@@ -1,4 +1,4 @@
-import { definePluginSlot } from "metabase/plugins";
+import { definePluginSlot } from "metabase/plugins/slot";
 import type { State } from "metabase/redux/store";
 
 import { getUserIsAdmin } from "./selectors";
