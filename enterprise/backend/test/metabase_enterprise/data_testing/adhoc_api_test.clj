@@ -1285,3 +1285,23 @@
           (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:visibility_type "sensitive"}
             (is (=? {:status "passed" :results [{:status "passed"}]}
                     (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-health-with-card-tests-test
+  (testing "a health run of an archive that also holds card tests runs them, and measures only the transform"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              archive    (merge (health-archive)
+                                {"collections/c/question.yaml"
+                                 (card-entity "adhocHealthQuestion01" "question"
+                                              (mbql-stage (named-people-stage people-tbl)))
+                                 "collections/tests/question.yaml"
+                                 (subject-test "CardTest" :card_id "adhocHealthCardTest01" "adhocHealthQuestion01"
+                                               [(people-with-a-nameless)] [(only-ann)])})
+              {:keys [results health]}
+              (post-parts :crowberto 200 [[:file (archive-bytes archive)] [:health "true"]])]
+          (is (=? [{:test_type "transform" :status "passed"}
+                   {:test_type "card" :entity_id "adhocHealthCardTest01" :status "passed"}]
+                  (sort-by :test_type #(compare %2 %1) results)))
+          (is (=? [{:subject {:entity_id "adhocHealthPeople0001" :from "archive"} :status "measured"}]
+                  health)))))))

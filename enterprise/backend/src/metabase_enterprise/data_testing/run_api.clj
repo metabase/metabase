@@ -181,10 +181,10 @@
     every test of the archive runs. With it, only those tests run, each once, and an entity id that no test of the
     archive has is `missing`. Their transforms and fixtures still resolve against the whole archive. An empty array,
     or a value that is not a JSON array of strings, is a 400.
-  - `health`: `true` to also plant bugs (optional). For each transform the tests ran against, up to 30 one-edit
-    mutants of its SQL each run against those tests, in memory, and `health` reports which the tests caught, with a
-    diff per mutant and the catch rate. A transform whose tests did not all pass, or whose query is not SQL, gets the
-    reason instead."
+  - `health`: `true` to also plant bugs (optional). For each transform the transform tests ran against, up to 30
+    one-edit mutants of its SQL each run against those tests, in memory, and `health` reports which the tests caught,
+    with a diff per mutant and the catch rate. A transform whose tests did not all pass, or whose query is not SQL,
+    gets the reason instead. Cards, segments and measures get no health entry."
   {:multipart true}
   [_route-params
    _query-params
