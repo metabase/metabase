@@ -58,7 +58,8 @@
   (do-with-plugins!
    ["guest-a" "guest-b"]
    (fn [{plugin-a "guest-a" plugin-b "guest-b"}]
-     (mt/with-temp [:model/Card {card-id :id entity-id :entity_id} {:display "custom:guest-a" :enable_embedding true}]
+     (mt/with-temp [:model/Card {card-id :id entity-id :entity_id} {:display "custom:guest-a" :enable_embedding true
+                                                                    :embedding_type "guest-embed"}]
        (let [token (question-token card-id)]
          (testing "the list holds only the plugin of the signed question"
            (is (=? [{:id           plugin-a
@@ -83,7 +84,7 @@
   (do-with-plugins!
    ["guest-a" "guest-b"]
    (fn [_]
-     (mt/with-temp [:model/Dashboard {dashboard-id :id} {:enable_embedding true}
+     (mt/with-temp [:model/Dashboard {dashboard-id :id} {:enable_embedding true :embedding_type "guest-embed"}
                     ;; only the dashboard is published, as in an embedded dashboard
                     :model/Card {card-a :id} {:display "custom:guest-a" :enable_embedding false}
                     :model/Card {card-b :id} {:display "custom:guest-b" :archived true}
@@ -99,9 +100,12 @@
   (do-with-plugins!
    ["guest-a"]
    (fn [{plugin-id "guest-a"}]
-     (mt/with-temp [:model/Card {published :id} {:display "custom:guest-a" :enable_embedding true}
-                    :model/Card {unpublished :id} {:display "custom:guest-a" :enable_embedding false}
-                    :model/Card {archived :id} {:display "custom:guest-a" :enable_embedding true :archived true}]
+     (mt/with-temp [:model/Card {published :id} {:display "custom:guest-a" :enable_embedding true
+                                                 :embedding_type "guest-embed"}
+                    :model/Card {unpublished :id} {:display "custom:guest-a" :enable_embedding false
+                                                   :embedding_type "guest-embed"}
+                    :model/Card {archived :id} {:display "custom:guest-a" :enable_embedding true :archived true
+                                                :embedding_type "guest-embed"}]
        (doseq [path ["list" (str plugin-id "/bundle")]]
          (testing path
            (testing "a token signed with another key"
@@ -125,12 +129,37 @@
            (testing "control: the same question is served when nothing is wrong"
              (guest-get 200 (question-token published) path))))))))
 
+(deftest only-guest-embeds-get-plugins-test
+  (do-with-plugins!
+   ["guest-a"]
+   (fn [{plugin-id "guest-a"}]
+     (doseq [embedding-type ["guest-embed" "static-legacy" nil]
+             :let [served? (= "guest-embed" embedding-type)]]
+       (testing (str "embedding_type " (pr-str embedding-type))
+         (mt/with-temp [:model/Card {card-id :id} {:display "custom:guest-a" :enable_embedding true
+                                                   :embedding_type embedding-type}
+                        :model/Dashboard {dashboard-id :id} {:enable_embedding true :embedding_type embedding-type}
+                        :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id}]
+           (doseq [token [(question-token card-id) (dashboard-token dashboard-id)]]
+             (is (= (if served? ["guest-a"] []) (listed-identifiers token)))
+             (if served?
+               (is (= "console.log('hi')" (guest-get 200 token (str plugin-id "/bundle"))))
+               (is (= "Not found." (guest-get 400 token (str plugin-id "/bundle")))))))))
+     (testing "a dashboard's own embedding_type counts, not that of its cards"
+       (mt/with-temp [:model/Card {card-id :id} {:display "custom:guest-a" :enable_embedding true
+                                                 :embedding_type "guest-embed"}
+                      :model/Dashboard {dashboard-id :id} {:enable_embedding true :embedding_type "static-legacy"}
+                      :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id}]
+         (is (= [] (listed-identifiers (dashboard-token dashboard-id)))))))))
+
 (deftest guest-endpoints-refuse-previews-test
   (do-with-plugins!
    ["guest-a"]
    (fn [{plugin-id "guest-a"}]
-     (mt/with-temp [:model/Card {published :id} {:display "custom:guest-a" :enable_embedding true}
-                    :model/Card {unpublished :id} {:display "custom:guest-a" :enable_embedding false}]
+     (mt/with-temp [:model/Card {published :id} {:display "custom:guest-a" :enable_embedding true
+                                                 :embedding_type "guest-embed"}
+                    :model/Card {unpublished :id} {:display "custom:guest-a" :enable_embedding false
+                                                   :embedding_type "guest-embed"}]
        (doseq [path ["list" (str plugin-id "/bundle")]
                :let [url #(format "ee/custom-viz-plugin/guest/%s/%s" % path)]]
          (testing path

@@ -1,6 +1,7 @@
 (ns metabase-enterprise.custom-viz-plugin.api.guest
   "/api/ee/custom-viz-plugin/guest endpoints: the plugins a guest embed needs, authorized by its signed JWT instead of a
-  session. The token of a legacy static embed works too: only the frontend keeps custom visualizations out of those.
+  session. Only an item published as a guest embed gets plugins: the token of a deprecated static embed gets none, so
+  the embed shows the default visualization.
 
   The admin-only previews of these endpoints are in [[metabase.embedding-rest.api.preview-embed]], which calls the
   `defenterprise` functions here."
@@ -40,6 +41,12 @@
     (api/check (:enable_embedding object)
                [400 (tru "Embedding is not enabled for this object.")])))
 
+(defn- guest-embed?
+  "Whether `object` was published as a guest embed, not as a deprecated static embed. A preview has no such need: an
+  unpublished object has no `:embedding_type`."
+  [object preview?]
+  (or preview? (= "guest-embed" (:embedding_type object))))
+
 (defn- dashboard-displays
   "The displays that the dashboard draws from the main card of each dashcard."
   [dashboard-id]
@@ -52,8 +59,8 @@
     (custom-viz-plugin.db/unarchived-card-displays card-ids)))
 
 (defn- token-displays
-  "The displays that the resource named in `unsigned-token` draws, as a set of strings. Throws a 400 or a 404 when that
-  resource can't be embedded; with `preview?`, it need not be published."
+  "The displays that the resource named in `unsigned-token` draws, as a set of strings, none unless it is published as a
+  guest embed. Throws a 400 or a 404 when that resource can't be embedded; with `preview?`, it need not be published."
   [unsigned-token preview?]
   (let [{:keys [question dashboard]} (embedding.jwt/get-in-unsigned-token-or-throw unsigned-token [:resource])
         displays                     (cond
@@ -61,12 +68,15 @@
                                        (let [card (custom-viz-plugin.db/embedded-card
                                                    (eid-translation/->id-or-404 :model/Card question))]
                                          (check-embeddable card preview?)
-                                         [(:display card)])
+                                         (when (guest-embed? card preview?)
+                                           [(:display card)]))
 
                                        dashboard
-                                       (let [dashboard-id (eid-translation/->id-or-404 :model/Dashboard dashboard)]
-                                         (check-embeddable (custom-viz-plugin.db/embedded-dashboard dashboard-id) preview?)
-                                         (dashboard-displays dashboard-id))
+                                       (let [dashboard-id (eid-translation/->id-or-404 :model/Dashboard dashboard)
+                                             dashboard    (custom-viz-plugin.db/embedded-dashboard dashboard-id)]
+                                         (check-embeddable dashboard preview?)
+                                         (when (guest-embed? dashboard preview?)
+                                           (dashboard-displays dashboard-id)))
 
                                        :else
                                        (throw (ex-info (tru "Token is missing a question or a dashboard.")

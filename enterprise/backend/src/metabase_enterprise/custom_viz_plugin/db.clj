@@ -88,14 +88,14 @@
   (app-db/select-batched #(t2/select [:model/CustomVizPlugin :id :identifier :display_name] :id [:in %]) ids))
 
 (mu/defn embedded-card
-  "The `:id`, `:display`, `:enable_embedding` and `:archived` of the Card with `card-id`, or nil."
+  "The `:id`, `:display`, `:enable_embedding`, `:embedding_type` and `:archived` of the Card with `card-id`, or nil."
   [card-id :- ::lib.schema.id/card]
-  (t2/select-one [:model/Card :id :display :enable_embedding :archived] :id card-id))
+  (t2/select-one [:model/Card :id :display :enable_embedding :embedding_type :archived] :id card-id))
 
 (mu/defn embedded-dashboard
-  "The `:id`, `:enable_embedding` and `:archived` of the Dashboard with `dashboard-id`, or nil."
+  "The `:id`, `:enable_embedding`, `:embedding_type` and `:archived` of the Dashboard with `dashboard-id`, or nil."
   [dashboard-id :- ::lib.schema.id/dashboard]
-  (t2/select-one [:model/Dashboard :id :enable_embedding :archived] :id dashboard-id))
+  (t2/select-one [:model/Dashboard :id :enable_embedding :embedding_type :archived] :id dashboard-id))
 
 (mu/defn dashboard-dashcards
   "What each DashboardCard of the Dashboard with `dashboard-id` shows: `:card_id`, `:action_id` and
