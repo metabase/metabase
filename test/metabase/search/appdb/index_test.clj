@@ -1226,3 +1226,23 @@
         (is (= #{"2"} (index! :except-writes oversized))))
       (testing "a strict rebuild aborts on any failed write"
         (is (= (ex-message oversized) (index! true oversized)))))))
+
+(deftest except-writes-fill-keeps-documents-past-the-failure-budget-test
+  (let [records (for [id (range 160)] {:id id, :model "card"})
+        build   (fn [m _]
+                  (if (< (:id m) 11)
+                    (throw (ex-info "bad document" {}))
+                    {:model "card", :id (:id m), :name (str "document " (:id m)), :display_data {}, :legacy_input {},
+                     :archived false}))
+        fill!   (fn [policy]
+                  (binding [search.ingestion/*fail-on-error* policy]
+                    (search.index/index-docs! :search/reindexing (#'search.ingestion/query->documents records))))]
+    (mt/with-dynamic-fn-redefs [search.ingestion/->document build]
+      (testing "filling an active table writes every document that built, though 11 of 160 failed"
+        (search.tu/with-temp-index-table
+          (fill! :except-writes)
+          (is (= 149 (count (t2/select (search.index/active-table)))))))
+      (testing "a strict rebuild still aborts over the budget"
+        (search.tu/with-temp-index-table
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"failed to build 11 of 160 documents"
+                                (fill! true))))))))

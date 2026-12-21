@@ -36,8 +36,9 @@
   True is for a rebuild, which must not activate an index that is missing documents or attribute values.
   A required attribute that fails drops its document instead of leaving the column nil, a failed batch write aborts,
   and the rebuild aborts at the end if more documents failed than [[rebuild-failures-allowed]].
-  The value `:except-writes` is the same, except that a failed batch write is skipped as in an ordinary update.
-  It is for filling a table that is already active, where an abort would only leave it partly filled."
+  The value `:except-writes` is for filling a table that is already active, where an abort would only leave it partly
+  filled. It skips a failed batch write, as an ordinary update does, and keeps what it built when more documents failed
+  than [[rebuild-failures-allowed]], logging an error. The other rules are those of true."
   false)
 
 ;; Currently we use a single queue, even if multiple engines are enabled, but may want to revisit this.
@@ -307,9 +308,13 @@
                 (when (pos? @failures)
                   (log/warnf "Failed to build %d of %d search documents; they were skipped" @failures @documents)
                   (when (and *fail-on-error* (> @failures (rebuild-failures-allowed @documents)))
-                    (throw (ex-info (format "Search rebuild failed to build %d of %d documents"
-                                            @failures @documents)
-                                    {:failures @failures, :documents @documents}))))
+                    (if (true? *fail-on-error*)
+                      (throw (ex-info (format "Search rebuild failed to build %d of %d documents"
+                                              @failures @documents)
+                                      {:failures @failures, :documents @documents}))
+                      ;; The table is already active, and the documents built so far are in it.
+                      (log/errorf "Search index fill failed to build %d of %d documents; keeping the rest"
+                                  @failures @documents))))
                 (rf result))
                ([result [m batch-results]]
                 (vswap! documents inc)
