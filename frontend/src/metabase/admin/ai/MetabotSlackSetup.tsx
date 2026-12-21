@@ -7,6 +7,7 @@ import * as Yup from "yup";
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { useDocsUrl } from "metabase/common/hooks";
+import { getUserIsAdmin } from "metabase/current-user";
 import {
   Form,
   FormErrorMessage,
@@ -15,6 +16,7 @@ import {
   FormTextInput,
 } from "metabase/forms";
 import { useUpdateMetabotSlackSettingsMutation } from "metabase/metabot";
+import { useSelector } from "metabase/redux";
 import {
   useAdminSetting,
   useAdminSettings,
@@ -124,6 +126,7 @@ const MetabotSlackSettingsForm = ({
 };
 
 export function MetabotSlackSetup() {
+  const isAdmin = useSelector(getUserIsAdmin);
   const isMetabotSetup = !!useSetting("llm-metabot-configured?");
   const isSlackTokenValid = useSetting("slack-token-valid?") ?? false;
   const isEncryptionEnabled = useSetting("encryption-enabled");
@@ -178,7 +181,7 @@ export function MetabotSlackSetup() {
     "databases/encrypting-details-at-rest",
   );
 
-  if (!isSlackTokenValid) {
+  if (!isSlackTokenValid || !isAdmin) {
     return null;
   }
 

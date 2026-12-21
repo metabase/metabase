@@ -98,6 +98,75 @@
               (set-slack-settings! :crowberto 200)
               (get-manifest :crowberto 200))))))))
 
+(defn- stored-metabot-slack-settings []
+  {:client-id      (setting/get-value-of-type :string :slack-connect-client-id)
+   :client-secret  (setting/get-value-of-type :string :slack-connect-client-secret)
+   :signing-secret (setting/get-value-of-type :string :metabot-slack-signing-secret)
+   :version        (setting/get-value-of-type :integer :slack-connect-signing-secret-version)})
+
+(def ^:private stored-before
+  {:client-id "old-id" :client-secret "old-secret" :signing-secret "old-signing" :version 3})
+
+(defn- do-with-stored-metabot-slack-settings!
+  [thunk]
+  (mt/with-temporary-setting-values [slack-connect-enabled                true
+                                     slack-connect-signing-secret-version 3]
+    (mt/with-temporary-raw-setting-values [slack-connect-client-id      "old-id"
+                                           slack-connect-client-secret  "old-secret"
+                                           metabot-slack-signing-secret "old-signing"]
+      (thunk))))
+
+(deftest metabot-slack-settings-api-test
+  (testing "PUT /api/metabot/slack/settings requires an admin, even with the `setting` permission"
+    (mt/with-premium-features #{:advanced-permissions}
+      (mt/with-user-in-groups
+        [group {:name "Settings managers"}
+         user  [group]]
+        (perms/grant-application-permissions! group :setting)
+        (doseq [[label body] {"setting"  {:slack-connect-client-id      "evil-id"
+                                          :slack-connect-client-secret  "evil-secret"
+                                          :metabot-slack-signing-secret "evil-signing"}
+                              "clearing" {:slack-connect-client-id      nil
+                                          :slack-connect-client-secret  nil
+                                          :metabot-slack-signing-secret nil}}]
+          (testing (str "a settings manager " label " the values gets a 403 and changes nothing")
+            (do-with-stored-metabot-slack-settings!
+             (fn []
+               (mt/user-http-request user :put 403 "metabot/slack/settings" body)
+               (is (= stored-before (stored-metabot-slack-settings)))))))
+        (testing "an admin can set the values, and a new signing secret bumps the version"
+          (do-with-stored-metabot-slack-settings!
+           (fn []
+             (mt/user-http-request :crowberto :put 200 "metabot/slack/settings"
+                                   {:slack-connect-client-id      "new-id"
+                                    :slack-connect-client-secret  "new-secret"
+                                    :metabot-slack-signing-secret "new-signing"})
+             (is (= {:client-id "new-id" :client-secret "new-secret" :signing-secret "new-signing" :version 4}
+                    (stored-metabot-slack-settings))))))
+        (testing "an admin can clear the values"
+          (do-with-stored-metabot-slack-settings!
+           (fn []
+             (mt/user-http-request :crowberto :put 200 "metabot/slack/settings"
+                                   {:slack-connect-client-id      nil
+                                    :slack-connect-client-secret  nil
+                                    :metabot-slack-signing-secret nil})
+             (is (= {:client-id nil :client-secret nil :signing-secret nil :version 3}
+                    (stored-metabot-slack-settings))))))))))
+
+(deftest slack-token-clear-cascade-test
+  (testing "a settings manager who clears the Slack app token also clears the Metabot Slack values"
+    (mt/with-premium-features #{:advanced-permissions}
+      (mt/with-user-in-groups
+        [group {:name "Settings managers"}
+         user  [group]]
+        (perms/grant-application-permissions! group :setting)
+        (do-with-stored-metabot-slack-settings!
+         (fn []
+           (mt/with-temporary-setting-values [slack-app-token "fake-token"]
+             (mt/user-http-request user :put 200 "slack/settings" {:slack-app-token nil})
+             (is (= {:client-id nil :client-secret nil :signing-secret nil :version 3}
+                    (stored-metabot-slack-settings))))))))))
+
 (deftest geojson-api-test
   (testing "/api/geojson"
     (mt/with-user-in-groups

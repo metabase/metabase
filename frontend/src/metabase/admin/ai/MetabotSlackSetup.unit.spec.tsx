@@ -18,6 +18,7 @@ import {
   createMockSettingDefinition,
   createMockSettings,
   createMockSlackAppInfo,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import { MetabotSlackSetup } from "./MetabotSlackSetup";
@@ -38,6 +39,7 @@ const MISSING_SCOPES = createMockSlackAppInfo({
 });
 
 interface SetupOptions {
+  isAdmin?: boolean;
   isSlackTokenValid?: boolean;
   isEncryptionEnabled?: boolean;
   isMetabotConfigured?: boolean;
@@ -49,6 +51,7 @@ interface SetupOptions {
 }
 
 const setup = async ({
+  isAdmin = true,
   isSlackTokenValid = true,
   isEncryptionEnabled = true,
   isMetabotConfigured = true,
@@ -93,11 +96,14 @@ const setup = async ({
   setupSlackAppInfoEndpoint(appInfo);
 
   renderWithProviders(<MetabotSlackSetup />, {
-    storeInitialState: { settings: createMockSettingsState(settings) },
+    storeInitialState: {
+      settings: createMockSettingsState(settings),
+      currentUser: createMockUser({ is_superuser: isAdmin }),
+    },
   });
 
   // Wait for component to fully render
-  if (isSlackTokenValid) {
+  if (isSlackTokenValid && isAdmin) {
     await screen.findByText("Natural language questions in Slack");
   }
 };
@@ -113,6 +119,42 @@ describe("MetabotSlackSetup", () => {
     expect(
       screen.queryByText("Natural language questions in Slack"),
     ).not.toBeInTheDocument();
+  });
+
+  describe("non-admin settings manager", () => {
+    const waitForManifestRequest = () =>
+      waitFor(() =>
+        expect(
+          fetchMock.callHistory
+            .calls()
+            .find((call) => call.request?.url.includes("/api/slack/manifest")),
+        ).toBeDefined(),
+      );
+
+    it("does not show the credentials form", async () => {
+      await setup({ isAdmin: false });
+      await waitForManifestRequest();
+
+      expect(
+        screen.queryByText("Natural language questions in Slack"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Client ID")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Save changes" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("does not show the remove action when configured", async () => {
+      await setup({ ...CONFIGURED, isAdmin: false });
+      await waitForManifestRequest();
+
+      expect(
+        screen.queryByText("View connection details"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Remove" }),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it("shows unconfigured form with all fields when secrets are missing", async () => {
