@@ -74,7 +74,7 @@ const createTyping = (editor: Editor) =>
           editor,
           view,
           view.state.selection,
-          slice.content.textBetween(0, slice.content.size),
+          slice.content.textBetween(0, slice.content.size, " "),
         ),
       handleDOMEvents: {
         compositionend: () => {
