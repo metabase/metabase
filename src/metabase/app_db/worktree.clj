@@ -116,10 +116,11 @@
                                 (descendants :hook/worktree-id))))
 
 (def ^:private view-substitutions
-  "The views a query in a worktree other than the default one reads in place of the Table and Field tables, which
-  overlay them with the worktree's user settings."
-  {:metabase_table :v_worktree_table
-   :metabase_field :v_worktree_field})
+  "The views a query in a worktree other than the default one reads in place of the Table, Field and FieldValues tables,
+  which overlay them with the worktree's user settings and its copies of tables."
+  {:metabase_table       :v_worktree_table
+   :metabase_field       :v_worktree_field
+   :metabase_fieldvalues :v_worktree_fieldvalues})
 
 (mu/defn- row-filters :- [:map-of :keyword [:sequential ::funnysql.schema/sandbox.row-filter]]
   "A filter on `worktree_id` keeping the rows of the worktree with `worktree-id` for each of `tables`."

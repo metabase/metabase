@@ -158,8 +158,10 @@
         (if (seq constraints)
           (do
             (classloader/require 'metabase.parameters.chain-filter)
-            ((resolve 'metabase.parameters.chain-filter/unremapped-chain-filter)
-             (:id field) constraints (or extra {})))
+            (field-values/call-with-tables-of-stored-values
+             (:id field)
+             #((resolve 'metabase.parameters.chain-filter/unremapped-chain-filter)
+               (:id field) constraints (or extra {}))))
           ;; No constraints: pull the raw distinct values. `distinct-values` row-caps at
           ;; `*distinct-limit*`; we treat hitting that as `has_more_values`.
           (let [rows (-> (field-values/distinct-values field) :values)]
