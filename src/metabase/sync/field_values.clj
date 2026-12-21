@@ -129,11 +129,12 @@
   "Fetch distinct values for `fields` from `table` and return `{:queries n :changes pairs}`: the number of warehouse
   queries and, for each of `fields`, a pair of the Field and what [[field-values/field-values-change]] returns for it,
   or the Throwable fetching or comparing its values threw. It takes the ::scan-options of the scan and reads the same
-  values for every option.
+  values for every option. A routine scan does not store again, for a time, a list that is still too large, as
+  [[field-values/field-values-change]] says.
 
   Nested fields (with a `:parent_id`) and unfolded JSON fields (with an `:nfc_path`) do not go in the UNION batch query,
   because it uses only the field name, which is not a column for these fields."
-  [database table fields fvs-map _opts]
+  [database table fields fvs-map opts]
   (if (empty? fields)
     {:queries 0 :changes []}
     (let [{nested true plain false}    (group-by (comp boolean (some-fn :parent_id :nfc_path)) fields)
@@ -152,7 +153,8 @@
                                    (sync-util/with-error-handling
                                     (format "Error updating field values for %s" (sync-util/name-for-logging field))
                                      (field-values/field-values-change
-                                      field (get fvs-map field-id) (get-in results [field-id :values] []))))]))
+                                      field (get fvs-map field-id) (get-in results [field-id :values] [])
+                                      {:keep-too-large? (sync-util/routine? opts)})))]))
                       fields)})))
 
 (defn- record-scan-times!

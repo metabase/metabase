@@ -1054,3 +1054,46 @@
           (is (some? (scanned-at))))
         (finally
           (field-values/get-or-create-full-field-values! (field)))))))
+
+(deftest ^:parallel field-values-change-keep-too-large-test
+  (let [field     {:id 1 :name "f"}
+        too-large {:id 10 :field_id 1 :type :full :values ["a" "b"] :has_more_values true
+                   :updated_at (t/offset-date-time)}
+        aged      #(assoc too-large :updated_at (t/minus (t/offset-date-time) (t/days %)))
+        result    (fn [& args] (:result (apply field-values/field-values-change field args)))
+        keep      {:keep-too-large? true}]
+    (binding [field-values/*distinct-limit* 2]
+      (testing "a list that was too large and is still too large is kept when asked"
+        (is (= ::field-values/fv-skipped (result too-large ["c" "d"] keep))))
+      (testing "without the option it is stored again, as before"
+        (is (= ::field-values/fv-updated (result too-large ["c" "d"])))
+        (is (= ::field-values/fv-updated (result too-large ["c" "d"] nil))))
+      (testing "a list whose values were stored more than 30 days ago is stored again"
+        (is (= ::field-values/fv-updated (result (aged 31) ["c" "d"] keep)))
+        (is (= ::field-values/fv-skipped (result (aged 29) ["c" "d"] keep))))
+      (testing "a list that becomes too large is stored"
+        (is (= ::field-values/fv-updated (result (assoc too-large :has_more_values false) ["c" "d"] keep)))))
+    (testing "a list that is no longer too large is stored"
+      (is (= ::field-values/fv-updated (result too-large ["c"] keep))))))
+
+(deftest ^:parallel field-values-change-keep-too-large-edges-test
+  (let [field     {:id 1 :name "f"}
+        too-large (fn [age]
+                    {:id 10 :field_id 1 :type :full :values ["a" "b"] :has_more_values true
+                     :updated_at (t/minus (t/offset-date-time) age)})
+        change    #(field-values/field-values-change field %1 %2 {:keep-too-large? true})]
+    (binding [field-values/*distinct-limit* 2]
+      (testing "a list stored one hour less than 30 days ago is kept"
+        (is (= ::field-values/fv-skipped (:result (change (too-large (t/hours 719)) ["c" "d"])))))
+      (testing "a list stored one hour more than 30 days ago is stored again"
+        (is (= ::field-values/fv-updated (:result (change (too-large (t/hours 721)) ["c" "d"])))))
+      (testing "a kept list says that the Field has more values than the list holds"
+        (is (= {:result ::field-values/fv-skipped :too-large? true}
+               (change (too-large (t/days 1)) ["c" "d"]))))
+      (testing "a stored list that is marked too large but has no values is stored again"
+        (is (= ::field-values/fv-updated
+               (:result (change (assoc (too-large (t/days 1)) :values []) ["c" "d"])))))
+      (testing "a scan whose values all exceed the character cap deletes a list that would be kept"
+        (binding [field-values/*total-max-length* 3]
+          (is (= {:result ::field-values/fv-deleted :delete 1}
+                 (change (too-large (t/days 1)) ["longer-than-cap"]))))))))

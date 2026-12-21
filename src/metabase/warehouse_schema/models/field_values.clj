@@ -12,7 +12,8 @@
 
   * Life cycle
   - Full FieldValues are created by the fingerprint or scanning process.
-    Once it's created the values will be updated by the scanning process that runs daily.
+    Once it's created the values will be updated by the scanning process that runs daily, except that it keeps a
+    list that is still too large for up to [[kept-too-large-max-age]] (see [[field-values-change]]).
     Only active FieldValues that have a last_used_at within [[active-field-values-cutoff]] will be updated on sync.
     FieldValues get a new last_used_at when going through [[get-or-create-full-field-values!]].
   - Advanced FieldValues are created on demand: for example the Sandbox FieldValues are created when a user with
@@ -481,13 +482,37 @@
   (warehouse-schema.db/field-values-last-used-at-by-field
    (into [] (comp (remove (comp used-recently? :last_used_at)) (map :field_id)) field-values)))
 
+(def ^:private kept-too-large-max-age
+  "How long a list that is too large is kept with `:keep-too-large?` after its values were stored."
+  (t/days 30))
+
+(mu/defn- stored-recently? :- :boolean
+  "Whether the `updated_at` of `existing-fv` is less than [[kept-too-large-max-age]] ago."
+  [existing-fv :- [:map [:updated_at {:optional true} [:maybe ms/TemporalInstant]]]]
+  (boolean (some-> (:updated_at existing-fv)
+                   t/instant
+                   (t/after? (t/minus (t/instant) kept-too-large-max-age)))))
+
+(defn- keep-too-large?
+  "Whether a scan that read more values than a list holds keeps `existing-fv` with `:keep-too-large?`."
+  [existing-fv]
+  (and (:has_more_values existing-fv)
+       (seq (:values existing-fv))
+       (stored-recently? existing-fv)))
+
 (defn field-values-change
   "What persisting `raw-values`, the raw distinct values of one Field from the warehouse, changes against
   `existing-fv`, its full FieldValues or nil: `{:result r}` with `r` one of `::fv-skipped`, `::fv-updated`,
   `::fv-created` or `::fv-deleted`, and the `:delete` Field id, `:create` row or `:update` row that
   [[save-field-values-changes!]] writes. A change that keeps a list also says with `:too-large?` whether the Field
-  has more values than the list holds."
-  [field existing-fv raw-values]
+  has more values than the list holds.
+
+  With `:keep-too-large?`, a stored list with `has_more_values` is not stored again when the Field still has more
+  values than the list holds, while the list's `updated_at` is less than [[kept-too-large-max-age]] ago; after that
+  the new values are stored once. The reason: a read cut at [[*distinct-limit*]] without an order can return other
+  values each time. A read in a fixed order returns the same values each time; for it the option only delays a real
+  change."
+  [field existing-fv raw-values & [{keep? :keep-too-large?}]]
   (let [field-name      (or (:name field) (:id field))
         row-cap-hit?    (>= (count raw-values) *distinct-limit*)
         {values        :values
@@ -508,6 +533,12 @@
                   :has_more_values       has-more-values
                   :values                values
                   :human_readable_values nil}})
+
+      ;; storing the list again would delete the Field's advanced FieldValues
+      (and keep? has-more-values (keep-too-large? existing-fv))
+      (do
+        (log/debugf "FieldValues for Field %s are still too large. Keeping the stored ones..." field-name)
+        {:result ::fv-skipped, :too-large? true})
 
       (and (= (:values existing-fv) values)
            (= (:has_more_values existing-fv) has-more-values))
