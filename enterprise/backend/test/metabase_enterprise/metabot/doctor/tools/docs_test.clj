@@ -7,6 +7,7 @@
    [metabase-enterprise.metabot.doctor.tools.docs :as doctor.tools.docs]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.error :as tools.error]
+   [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.malli.registry :as mr]))
 
@@ -229,8 +230,8 @@
     (docs-test/with-docs docs-test/fixture-pages
       (fn []
         (let [builds (atom 0)
-              build  redact/instance-redactor]
-          (with-redefs [redact/instance-redactor (fn [] (swap! builds inc) (build))]
+              build  (mt/original-fn #'redact/instance-redactor)]
+          (mt/with-dynamic-fn-redefs [redact/instance-redactor (fn [] (swap! builds inc) (build))]
             (search-output "sync schedule" "filters" "zebra")
             (is (= 1 @builds))
             (reset! builds 0)
