@@ -1593,7 +1593,7 @@
           chart       (create-chart-tools/create-chart
                        {:query-id      (:query-id structured)
                         :chart-type    chart-type
-                        :columns       (shared/visualization-columns visualization)
+                        :columns       (:columns visualization)
                         :queries-state {(:query-id structured) (:query structured)}})
           column-settings (:column-settings chart)
           ;; The chart's settings, title and description go to memory with it, for an edit of the chart to keep.

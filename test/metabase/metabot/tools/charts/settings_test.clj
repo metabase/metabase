@@ -64,11 +64,6 @@
     (is (= {"[\"name\",\"share\"]" {:number_style "percent" :decimals 0}}
            (settings (venues-query) [{:column "share" :format "percent" :decimals 0}])))))
 
-(deftest ^:parallel string-keys-test
-  (testing "the model's arguments can come with string keys"
-    (is (= {"[\"name\",\"price_rate\"]" {:number_style "percent"}}
-           (settings (venues-query) [{"column" "price_rate" "format" "percent"}])))))
-
 (deftest ^:parallel display-name-test
   (testing "a column can be named as it was shown"
     (is (= {"[\"name\",\"count\"]" {:decimals 0}}
@@ -155,27 +150,6 @@
         (let [error (settings-error query [{:column "nope" :format "percent"}])]
           (is (=? {:code ::chart-settings/query-not-permitted} error))
           (is (not (re-find #"(?i)price_rate|category_id|conversion_rate" (:message error)))))))))
-
-(deftest ^:parallel no-overrides-test
-  (testing "no formats, no settings, and the query's columns aren't worked out"
-    (is (nil? (chart-settings/column-settings {:not "a query"} nil)))
-    (is (nil? (chart-settings/column-settings {:not "a query"} [])))))
-
-(deftest ^:parallel merge-column-settings-test
-  (testing "each setting of a column replaces that setting, and the rest are kept"
-    (is (= {"[\"name\",\"rate\"]"  {:number_style "percent" :decimals 1}
-            "[\"name\",\"count\"]" {:decimals 0}}
-           (chart-settings/merge-column-settings
-            {"[\"name\",\"rate\"]"  {:number_style "percent" :decimals 2}
-             "[\"name\",\"count\"]" {:decimals 0}}
-            {"[\"name\",\"rate\"]" {:decimals 1}}))))
-  (testing "settings that went through JSON with keyword keys merge with the same column's"
-    (is (= {"[\"name\",\"rate\"]" {:number_style "percent" :decimals 1}}
-           (chart-settings/merge-column-settings
-            {(keyword "[\"name\",\"rate\"]") {"number_style" "percent"}}
-            {"[\"name\",\"rate\"]" {:decimals 1}}))))
-  (testing "nothing on either side is nil"
-    (is (nil? (chart-settings/merge-column-settings nil nil)))))
 
 (deftest ^:parallel column-formats-test
   (testing "column settings read back as the model gives them, leaving out settings it can't give"

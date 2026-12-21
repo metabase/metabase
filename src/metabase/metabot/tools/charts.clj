@@ -52,7 +52,7 @@
     (let [result     (create-chart-tools/create-chart
                       {:query-id      (get data_source :query_id)
                        :chart-type    (keyword (get viz_settings :chart_type))
-                       :columns       (shared/visualization-columns viz_settings)
+                       :columns       (:columns viz_settings)
                        :queries-state (shared/current-queries-state)})
           structured (assoc (dissoc result :results-url)
                             :result-type :chart
@@ -109,8 +109,8 @@
           {:keys [new-chart-data result]}
           (edit-chart-tools/edit-chart
            {:chart-id       chart_id
-            :new-chart-type (some-> new_viz_settings shared/visualization-chart-type-or-nil)
-            :columns        (shared/visualization-columns new_viz_settings)
+            :new-chart-type (some-> (:chart_type new_viz_settings) keyword)
+            :columns        (:columns new_viz_settings)
             :charts-state   (shared/current-charts-state)
             :query          query})
 

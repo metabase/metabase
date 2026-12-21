@@ -89,15 +89,13 @@
 (defn query-and-viz-link
   "Generate a question link for query and chart type, with the `column-settings` of the chart's columns when it has
   any."
-  ([query chart-type]
-   (query-and-viz-link query chart-type nil))
-  ([query chart-type column-settings]
-   ;; Without a chart type the frontend picks the display from the results, as it did in the conversation.
-   (pseudo-card->link
-    (cond-> {:dataset_query query}
-      chart-type            (assoc :displayIsLocked true
-                                   :display (keyword chart-type))
-      (seq column-settings) (assoc :visualization_settings {:column_settings column-settings})))))
+  [query chart-type column-settings]
+  ;; Without a chart type the frontend picks the display from the results, as it did in the conversation.
+  (pseudo-card->link
+   (cond-> {:dataset_query query}
+     chart-type            (assoc :displayIsLocked true
+                                  :display (keyword chart-type))
+     (seq column-settings) (assoc :visualization_settings {:column_settings column-settings}))))
 
 (defn- resolve-query-link
   "Resolve a metabase://query/{id} link to a /question# URL."
