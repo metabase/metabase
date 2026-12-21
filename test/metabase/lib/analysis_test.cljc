@@ -620,6 +620,75 @@
         (is (= ["USER_ID" "cohort" "offset" "events"]
                (take 4 (map :name (lib/returned-columns drill)))))))))
 
+(defn- join-named
+  "The join with `join-alias` anywhere in `query`."
+  [query join-alias]
+  (m/find-first #(and (map? %) (= join-alias (:alias %))) (tree-seq coll? seq query)))
+
+(deftest ^:parallel cohorts-breakout-test
+  (let [base     (cohorts-orders-query)
+        columns  (m/index-by :name (lib/returned-columns base))
+        big      {:name "Big order", :conditions [(lib/> (columns "TOTAL") 100)]}
+        analysis (assoc (make-cohorts-analysis) :breakout (lib/ref (columns "DISCOUNT")))
+        query    (analysis/->mbql analysis)]
+    (testing "a breakout gives a row per group and offset, with the group as the cohort"
+      (is (mr/validate ::lib.schema/query query))
+      (is (=? {:aggregation [[:count {:name "cohort_size"}]
+                             [:sum {:name "retained"} [:field {} "returned"]]
+                             [:/ {:name "avg_events"}
+                              [:sum {} [:field {} "events"]]
+                              [:sum {} [:case {} [[[:> {} [:field {} "events"] 0] 1]] 0]]]
+                             [:/ {:name "retention"} [:sum {} [:field {} "returned"]] [:count {}]]]
+               :breakout    [[:field {} "cohort"] [:field {} "offset"]]}
+              (last (:stages query))))
+      (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
+             (map :name (lib/returned-columns query)))))
+    (testing "a person's group is the value in the first of their start events that has one"
+      (is (=? {:stages [{:expressions [[:> {:lib/expression-name "cohorts.start"} some? 100]
+                                       [:window {:lib/expression-name "breakout"}
+                                        [:first-value {} [:field {} (:id (columns "DISCOUNT"))]]
+                                        {:partition-by [[:field {} (:id (columns "USER_ID"))]]
+                                         :order-by     [[[:is-null {} [:field {} (:id (columns "DISCOUNT"))]] :asc]
+                                                        [[:field {} (:id (columns "CREATED_AT"))] :asc]]}]]
+                         :filters     [[:expression {} "cohorts.start"]]}
+                        {:breakout [[:field {} (:id (columns "USER_ID"))]
+                                    [:field {} "breakout"]]}]}
+              (join-named (analysis/->mbql (assoc analysis :cohorts.start big)) "groups"))))
+    (testing "the people carry their group, which the people in a cell are listed by"
+      (is (=? {:expressions [[:field {:lib/expression-name "group", :join-alias "groups"} "breakout"] some?]}
+              (-> (join-named query "people") :stages last)))
+      (is (=? [[:field {:lib/expression-name "cohort", :join-alias "people"} "group"] some? some?]
+              (-> query :stages second :expressions))))
+    (testing "a temporal bucket or a binning of the breakout is on the groups and on the result's cohort"
+      (doseq [[breakout options] [[(lib/with-temporal-bucket (lib/ref (columns "CREATED_AT")) :month)
+                                   {:temporal-unit :month}]
+                                  [(lib/with-binning (lib/ref (columns "DISCOUNT")) {:strategy :num-bins, :num-bins 10})
+                                   {:binning {:strategy :num-bins, :num-bins 10}}]]
+              :let [query (analysis/->mbql (assoc analysis :breakout breakout))]]
+        (is (=? [[:field {} (:id (columns "USER_ID"))] [:field options "breakout"]]
+                (-> (join-named query "groups") :stages last :breakout)))
+        (is (=? [[:field options "cohort"] [:field {} "offset"]]
+                (:breakout (last (:stages query)))))))
+    (testing "the groups have no average: a breakout keeps a row per group whatever the lines are"
+      (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
+             (map :name (lib/returned-columns
+                         (analysis/->mbql (assoc analysis :cohorts.view :curves, :cohorts.lines :average)))))))
+    (testing "a drill lists the people of the cell's group who came back at its offset"
+      (let [result-cols (m/index-by :name (lib/returned-columns query))
+            drill       (analysis/->mbql
+                         (assoc analysis :drill {:type       :actors
+                                                 :dimensions [{:column (column/column-unique-key (result-cols "cohort"))
+                                                               :value  0.5}
+                                                              {:column (column/column-unique-key (result-cols "offset"))
+                                                               :value  2}]}))]
+        (is (mr/validate ::lib.schema/query drill))
+        (is (=? {:filters [[:= {} [:field {} "returned"] 1]
+                           [:= {} [:field {} "cohort"] 0.5]
+                           [:= {} [:field {} "offset"] 2]]}
+                (last (:stages drill))))
+        (is (= ["USER_ID" "cohort" "offset" "events"]
+               (take 4 (map :name (lib/returned-columns drill)))))))))
+
 (deftest ^:parallel cohorts-drill-test
   (let [analysis    (make-cohorts-analysis)
         result-cols (m/index-by :name (lib/returned-columns (analysis/->mbql analysis)))
@@ -884,10 +953,9 @@
     (testing "a setting of another kind is not accepted"
       (is (=? {:habit.values ["disallowed key"]} (error (assoc cohorts :habit.values "count"))))
       (is (=? {:cohorts.return-rule ["disallowed key"]} (error (assoc habit :cohorts.return-rule "exactly"))))
-      (testing "nor a granularity or a breakout that the kind doesn't have"
+      (testing "nor a granularity that the kind doesn't have"
         (is (=? {:granularity [some?]} (error (assoc habit :granularity "month"))))
-        (is (=? {:granularity [some?]} (error (assoc cohorts :granularity "year"))))
-        (is (=? {:breakout ["disallowed key"]} (error (assoc cohorts :breakout nil))))))
+        (is (=? {:granularity [some?]} (error (assoc cohorts :granularity "year"))))))
     (testing "the settings every kind shares are accepted"
       (doseq [analysis [habit cohorts]]
         (is (nil? (error (assoc analysis

@@ -3004,7 +3004,8 @@
                   "cohorts.view"        (name (:cohorts.view analysis))
                   "cohorts.lines"       (name (:cohorts.lines analysis))
                   "cohorts.x_axis"      (name (:cohorts.x-axis analysis))
-                  "cohorts.values"      (name (:cohorts.values analysis))}))
+                  "cohorts.values"      (name (:cohorts.values analysis))
+                  "breakout"            (:breakout analysis)})) ; opaque
 
 (defn ^:export analysis-display-info
   "Return display info for analysis."

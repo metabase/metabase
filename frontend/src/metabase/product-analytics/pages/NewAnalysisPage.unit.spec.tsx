@@ -1072,7 +1072,7 @@ describe("NewAnalysisPage", () => {
       });
     });
 
-    it("asks whether people keep coming back, by week, with no breakout", async () => {
+    it("asks whether people keep coming back, by week, with a breakout button", async () => {
       setup({ initialRoute: COHORTS_ROUTE });
 
       expect(
@@ -1090,8 +1090,8 @@ describe("NewAnalysisPage", () => {
       ).toBeInTheDocument();
       expect(screen.getByText("Count people")).toBeInTheDocument();
       expect(
-        screen.queryByRole("button", { name: "Break out" }),
-      ).not.toBeInTheDocument();
+        screen.getByRole("button", { name: "Break out" }),
+      ).toBeInTheDocument();
     });
 
     it("can run by day, week or month", async () => {

@@ -86,6 +86,7 @@ export type CohortsAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
   "cohorts.lines": CohortsLines;
   "cohorts.x_axis": CohortsXAxis;
   "cohorts.values": CohortsValues;
+  breakout: BreakoutClause | null;
 };
 
 type AnalysisDisplayInfoByKind = {

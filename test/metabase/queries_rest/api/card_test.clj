@@ -7107,7 +7107,7 @@
                                           :cohorts.lines "average", :cohorts.x_axis "date", :cohorts.values "count"}}
                       (mt/user-http-request :crowberto :get 200 (str "card/" card-id))))))
           (testing "a setting Cohorts doesn't have isn't saved"
-            (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis) :breakout nil))]
+            (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis) :habit.values "count"))]
               (is (= #{:kind :base-query :date-range :columns.person :columns.timestamp :counting :granularity
                        :cohorts.return-rule :cohorts.view :cohorts.lines :cohorts.x-axis :cohorts.values}
                      (set (keys (t2/select-one-fn :product_analysis :model/Card :id card-id)))))))
@@ -7209,6 +7209,83 @@
                                                                :value  offset}]}))))]
             (is (pos? retained))
             (is (== retained (count people)))))))))
+
+(defn- expected-group-cells
+  "The cells a Cohorts analysis by month, broken out, has for `orders`, rows of user, timestamp and the breakout's
+  value, when it observes the cohorts up to the month `last-period`: rows of group, offset, people and those who came
+  back. Any order starts a cohort and counts as a return. This works them out in memory, without the planner."
+  [orders {:keys [return-rule last-period]}]
+  (let [people (for [[_person events] (group-by first orders)
+                     :let [periods (map (comp month-number second) events)
+                           cohort  (apply min periods)]]
+                 {:group       (->> events (sort-by second) (keep #(nth % 2)) first)
+                  :max-offset  (- last-period cohort)
+                  :offsets     (into #{} (map #(- % cohort)) periods)
+                  :last-offset (- (apply max periods) cohort)})]
+    (for [[group people] (group-by :group people)
+          offset         (range (inc (apply max (map :max-offset people))))
+          :let           [observed (filter #(<= offset (:max-offset %)) people)]]
+      [group
+       offset
+       (count observed)
+       (count (filter (case return-rule
+                        :exactly  #(contains? (:offsets %) offset)
+                        :or-later #(<= offset (:last-offset %)))
+                      observed))])))
+
+(deftest product-analysis-cohorts-breakout-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
+                                                   :expressions/datetime :now)
+    (let [analysis   (orders-cohorts-analysis)
+          base-query (:base_query analysis)
+          created-at (returned-column base-query "CREATED_AT")
+          date-range (lib/between created-at "2016-01-01" "2021-06-30")
+          state      (fn [return-rule breakout drill]
+                       {:kind                :cohorts
+                        :base-query          base-query
+                        :date-range          date-range
+                        :columns.person      (:columns.person analysis)
+                        :columns.timestamp   (:columns.timestamp analysis)
+                        :granularity         :month
+                        :cohorts.return-rule return-rule
+                        :breakout            (lib/ref (returned-column base-query breakout))
+                        :drill               drill})
+          orders-of  (fn [breakout]
+                       (mt/rows (qp/process-query
+                                 (lib/with-fields base-query [(returned-column base-query "USER_ID")
+                                                              created-at
+                                                              (returned-column base-query breakout)]))))
+          cells-of   (fn [query]
+                       ;; `long`, because some databases, like ClickHouse, return a sum as a decimal.
+                       (for [[group offset size retained] (mt/rows (qp/process-query query))]
+                         [group offset (long size) (long retained)]))]
+      (doseq [return-rule [:exactly :or-later]]
+        (testing (str "the " return-rule " rule: a group's cells count the people whose first order has its value")
+          (let [cells-query (lib.analysis/->mbql (state return-rule "QUANTITY" nil))
+                cells       (cells-of cells-query)]
+            (is (= (set (expected-group-cells (orders-of "QUANTITY") {:return-rule return-rule
+                                                                      :last-period (month-number "2021-06")}))
+                   (set cells)))
+            (testing "a cell's drill lists as many people as the cell counts"
+              (let [[group offset _size retained] (m/find-first (fn [[_group offset _size retained]]
+                                                                  (and (= 3 offset) (pos? retained)))
+                                                                cells)
+                    people (mt/rows (qp/process-query
+                                     (lib.analysis/->mbql
+                                      (state return-rule "QUANTITY"
+                                             {:type       :actors
+                                              :dimensions [{:column (column-key cells-query "cohort"), :value group}
+                                                           {:column (column-key cells-query "offset")
+                                                            :value  offset}]}))))]
+                (is (some? group))
+                (is (== retained (count people))))))))
+      (testing "the people whose orders all lack the value form one group without a value"
+        (let [expected (expected-group-cells (orders-of "DISCOUNT") {:return-rule :exactly
+                                                                     :last-period (month-number "2021-06")})
+              no-value (fn [cells] (filter (comp nil? first) cells))]
+          (is (seq (no-value expected)))
+          (is (= (set (no-value expected))
+                 (set (no-value (cells-of (lib.analysis/->mbql (state :exactly "DISCOUNT" nil))))))))))))
 
 (deftest ^:parallel product-analysis-date-range-bounds-test
   (testing "the planner finds the bounds of the date ranges the API turns into conditions"

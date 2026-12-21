@@ -261,7 +261,7 @@ describe("fromTableMetadata", () => {
     });
   });
 
-  it("gives every Cohorts setting its default, without a breakout", () => {
+  it("gives every Cohorts setting its default", () => {
     expect(LibAnalysis.displayInfo(setup({ kind: "cohorts" }))).toEqual({
       kind: "cohorts",
       date_range: PAST_90_DAYS,
@@ -279,6 +279,7 @@ describe("fromTableMetadata", () => {
       "cohorts.lines": "each",
       "cohorts.x_axis": "since-start",
       "cohorts.values": "percent",
+      breakout: null,
     });
   });
 
@@ -326,21 +327,12 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
         "cohorts.lines": "average",
         "cohorts.x_axis": "date",
         "cohorts.values": "count",
+        breakout: getBreakout("Product → Category"),
         "display.settings": { "cohort.density": "compact" },
       },
     });
-    // The average has no cohort to name.
-    const drill: AnalysisDrill = {
-      type: "actors",
-      dimensions: [
-        {
-          column: getColumnKey(LibAnalysis.buildQuery(analysis), "offset"),
-          value: 2,
-        },
-      ],
-    };
     const jsAnalysis = LibAnalysis.toJsAnalysis(
-      LibAnalysis.updateAnalysis(analysis, { drill }),
+      LibAnalysis.updateAnalysis(analysis, { drill: getCohortDrill(analysis) }),
     );
 
     expect(
@@ -362,6 +354,7 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
       "cohorts.lines",
       "cohorts.x_axis",
       "cohorts.values",
+      "breakout",
     ]);
 
     expect(
@@ -706,7 +699,6 @@ describe("updateAnalysis for Cohorts", () => {
   );
 
   it.each<[string, AnalysisChanges]>([
-    ["a breakout", { breakout: getBreakout("Product → Category") }],
     ["another kind's setting", { "habit.values": "percent" }],
     [
       "an event without conditions",
@@ -1053,6 +1045,11 @@ describe("buildQuery for Cohorts", () => {
       { "cohorts.return_rule": "exactly" },
       { "cohorts.return_rule": "or-later" },
     ],
+    [
+      "breakout",
+      { breakout: getBreakout("Product → Category") },
+      { breakout: null },
+    ],
   ])(
     "builds a query that depends on the %s",
     (_name, changes, otherChanges) => {
@@ -1094,6 +1091,37 @@ describe("buildQuery for Cohorts", () => {
       "avg_events",
       "retention",
     ]);
+  });
+
+  it("gives a breakout a row per group, whatever the lines are", () => {
+    const setupGroups = (changes: AnalysisChanges) =>
+      setup({
+        kind: "cohorts",
+        changes: {
+          ...changes,
+          "cohorts.view": "curves",
+          breakout: getBreakout("Product → Category"),
+        },
+      });
+
+    expect(
+      getColumnNames(
+        LibAnalysis.buildQuery(setupGroups({ "cohorts.lines": "average" })),
+      ),
+    ).toEqual([
+      "cohort",
+      "offset",
+      "cohort_size",
+      "retained",
+      "avg_events",
+      "retention",
+    ]);
+    expect(
+      areBuiltQueriesEqual(
+        setupGroups({ "cohorts.lines": "each" }),
+        setupGroups({ "cohorts.lines": "average" }),
+      ),
+    ).toBe(true);
   });
 
   it("builds the table's query whatever the lines are, which only the curves have", () => {
