@@ -72,6 +72,11 @@ export function MetabotInlineChart({
 }) {
   const { id: chartId, title, description, display, query } = value;
   const datasetQuery = query.query;
+  // Charts of older messages have no settings.
+  const visualizationSettings = useMemo(
+    () => value.visualization_settings ?? {},
+    [value.visualization_settings],
+  );
   const clipboard = useClipboard();
   const savedCardId = useSavedChartCardId(chartId);
   const siteUrl = useSetting("site-url");
@@ -80,12 +85,19 @@ export function MetabotInlineChart({
   const question = useMemo(() => {
     const base = buildQuestion({
       dataset_query: datasetQuery,
-      visualization_settings: {},
+      visualization_settings: visualizationSettings,
       name: title,
       display: display ?? undefined,
     }).setDescription(description ?? null);
     return display != null ? base.lockDisplay() : base.setDefaultDisplay();
-  }, [buildQuestion, datasetQuery, title, description, display]);
+  }, [
+    buildQuestion,
+    datasetQuery,
+    visualizationSettings,
+    title,
+    description,
+    display,
+  ]);
 
   const card = useMemo(() => question.card(), [question]);
 
@@ -97,11 +109,18 @@ export function MetabotInlineChart({
           description,
           display: question.display(),
           dataset_query: datasetQuery,
-          visualization_settings: {},
+          visualization_settings: visualizationSettings,
         },
         siteUrl,
       ),
-    [title, description, question, datasetQuery, siteUrl],
+    [
+      title,
+      description,
+      question,
+      datasetQuery,
+      visualizationSettings,
+      siteUrl,
+    ],
   );
 
   const link = useMemo(

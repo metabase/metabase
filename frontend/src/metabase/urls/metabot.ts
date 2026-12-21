@@ -1,8 +1,10 @@
 import { serializeCardForUrl } from "metabase/common/utils/card";
 import type {
   CardDisplayType,
+  ColumnSettings,
   DatasetQuery,
   UnsavedCard,
+  VisualizationSettings,
 } from "metabase-types/api";
 
 import { serializedQuestion } from "./questions";
@@ -15,6 +17,7 @@ type GeneratedCardLink = {
   type: "card";
   query: { query: DatasetQuery };
   display?: CardDisplayType;
+  visualization_settings?: VisualizationSettings;
 };
 
 type GeneratedDashboardLink = {
@@ -28,7 +31,7 @@ export function generatedCard(card: GeneratedCardLink) {
   const unsavedCard: UnsavedCard = {
     dataset_query: card.query.query,
     display: card.display ?? "table",
-    visualization_settings: {},
+    visualization_settings: card.visualization_settings ?? {},
     displayIsLocked: card.display != null,
   };
   return serializedQuestion(unsavedCard, { includeDisplayIsLocked: true });
@@ -51,7 +54,10 @@ export function metabotConversation(conversationId: string) {
 
 export type ConversationChart = {
   queries?: DatasetQuery[];
-  visualization_settings?: { chart_type?: CardDisplayType };
+  visualization_settings?: {
+    chart_type?: CardDisplayType;
+    column_settings?: Record<string, ColumnSettings>;
+  };
 };
 
 export const hasLinkableChartQuery = (chart: ConversationChart): boolean =>
@@ -64,11 +70,13 @@ export const conversationChartUrl = (
   if (query == null) {
     return undefined;
   }
+  const columnSettings = chart.visualization_settings?.column_settings;
   const hash = serializeCardForUrl(
     {
       display: chart.visualization_settings?.chart_type ?? "table",
       dataset_query: query,
-      visualization_settings: {},
+      visualization_settings:
+        columnSettings != null ? { column_settings: columnSettings } : {},
       displayIsLocked: true,
     },
     { includeDisplayIsLocked: true },
