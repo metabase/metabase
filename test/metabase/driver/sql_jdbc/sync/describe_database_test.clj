@@ -28,7 +28,7 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
-   (java.sql Connection ResultSet SQLException SQLSyntaxErrorException)))
+   (java.sql Connection ResultSet SQLException SQLSyntaxErrorException SQLTimeoutException)))
 
 (set! *warn-on-reflection* true)
 
@@ -48,14 +48,20 @@
       #_{:clj-kondo/ignore [:metabase/disallow-hardcoded-driver-names-in-tests]}
       :postgres)))
 
+(defn- uses-default-have-select-privilege?
+  "Whether `driver` checks SELECT privileges the default way, which is by running the probe query."
+  [driver]
+  (identical? (get-method sql-jdbc.sync.interface/have-select-privilege? :sql-jdbc)
+              (get-method sql-jdbc.sync.interface/have-select-privilege? driver)))
+
 (deftest ^:parallel simple-select-probe-query-test-3
-  (testing "simple-select-probe-query shouldn't actually return any rows"
-    (let [{:keys [name schema]} (t2/select-one :model/Table :id (mt/id :venues))]
-      (is (= []
-             (mt/rows
-              (qp/process-query
-               (let [[sql] (sql-jdbc.describe-database/simple-select-probe-query (or driver/*driver* :h2) schema name)]
-                 (mt/native-query {:query sql})))))))))
+  (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc
+                                             :+fns    [uses-default-have-select-privilege?]})
+    (testing "simple-select-probe-query shouldn't actually return any rows"
+      (let [{:keys [name schema]} (t2/select-one :model/Table :id (mt/id :venues))
+            [sql]                 (sql-jdbc.describe-database/simple-select-probe-query driver/*driver* schema name)]
+        (is (= []
+               (mt/rows (qp/process-query (mt/native-query {:query sql})))))))))
 
 (defn- sql-jdbc-drivers-with-default-describe-database-impl
   "All SQL JDBC drivers that use the default SQL JDBC implementation of `describe-database`. (As far as I know, this is
@@ -68,23 +74,31 @@
         ;; redshift wraps the default implementation, but additionally filters tables according to the database name
         :redshift))
 
-(deftest fast-active-tables-test
-  (is (set/subset? #{"CATEGORIES" "CHECKINS" "ORDERS" "PEOPLE" "PRODUCTS"
-                     "REVIEWS" "USERS" "VENUES"}
-                   (sql-jdbc.execute/do-with-connection-with-options
-                    (or driver/*driver* :h2)
-                    (mt/id)
-                    nil
-                    (fn [^Connection conn]
-                      ;; We have to mock this to make it work with all DBs
-                      (mt/with-dynamic-fn-redefs [sql-jdbc.describe-database/all-schemas
-                                                  (constantly #{"PUBLIC"})]
-                        (->> (into [] (sql-jdbc.describe-database/fast-active-tables
-                                       (or driver/*driver* :h2) conn nil nil))
-                             (map :name)
-                             set)))))))
+(defn- uses-fast-active-tables?
+  "Whether sync lists `driver`'s tables with `fast-active-tables`."
+  [driver]
+  (and (identical? (get-method driver/describe-database* :sql-jdbc)
+                   (get-method driver/describe-database* driver))
+       (identical? (get-method sql-jdbc.sync.interface/active-tables :sql-jdbc)
+                   (get-method sql-jdbc.sync.interface/active-tables driver))))
 
-(deftest post-filtered-active-tables-test
+(deftest fast-active-tables-test
+  ;; H2 has schemas, so `fast-active-tables` works on it, though its own sync lists tables another way
+  (mt/test-drivers (conj (mt/normal-driver-select {:+parent :sql-jdbc
+                                                   :+fns    [uses-fast-active-tables?]})
+                         :h2)
+    (let [test-data-tables [:categories :checkins :orders :people :products :reviews :users :venues]]
+      (is (set/subset? (t2/select-fn-set :name :model/Table :id [:in (map mt/id test-data-tables)])
+                       (sql-jdbc.execute/do-with-connection-with-options
+                        driver/*driver*
+                        (mt/id)
+                        nil
+                        (fn [^Connection conn]
+                          (into #{}
+                                (map :name)
+                                (sql-jdbc.describe-database/fast-active-tables driver/*driver* conn nil nil)))))))))
+
+(deftest ^:parallel post-filtered-active-tables-test
   (is (set/subset? #{"CATEGORIES" "CHECKINS" "ORDERS" "PEOPLE" "PRODUCTS"
                      "REVIEWS" "USERS" "VENUES"}
                    (sql-jdbc.execute/do-with-connection-with-options
@@ -97,7 +111,7 @@
                            (map :name)
                            set))))))
 
-(deftest describe-database-test
+(deftest ^:parallel describe-database-test
   (is (set/subset? #{{:name "USERS", :schema "PUBLIC", :description nil, :is_writable true}
                      {:name "VENUES", :schema "PUBLIC", :description nil, :is_writable true}
                      {:name "CATEGORIES", :schema "PUBLIC", :description nil, :is_writable true}
@@ -312,7 +326,7 @@
               (is (>= 1 (count (set/difference all-tables all-tables-sans-one)))))))))))
 
 (defn- run-retry-have-select-privilege!
-  [probe-errors query-canceled probe-error-fn]
+  [probe-errors query-canceled? probe-error-fn]
   (let [{schema :schema, table-name :name} (t2/select-one :model/Table :id (mt/id :checkins))]
     (sql-jdbc.execute/do-with-connection-with-options
      driver/*driver* (mt/id) nil
@@ -323,8 +337,8 @@
                        (fn [_driver conn' [sql]]
                          (let [n (swap! select-probes inc)]
                            (when (< n probe-errors)
-                             (probe-error-fn conn' sql))))
-                       driver/query-canceled? (constantly query-canceled)]
+                             (probe-error-fn conn' sql n))))
+                       driver/query-canceled? query-canceled?]
            [(try
               (sql-jdbc.sync/have-select-privilege? driver/*driver* conn schema table-name)
               (catch SQLException e
@@ -337,26 +351,37 @@
                      :+fns [#(identical? (get-method sql-jdbc.sync/have-select-privilege? :sql-jdbc)
                                          (get-method sql-jdbc.sync/have-select-privilege? %))]
                      :-features [:table-privileges]})
-    (letfn [(probe-error-fn [^Connection conn sql]
+    (letfn [(probe-error-fn [^Connection conn sql _attempt]
               (.close conn)
               (.prepareStatement conn sql))]
       (testing "we will retry syncing a table once if the connection is closed"
-        (let [[result probes] (run-retry-have-select-privilege! 2 false probe-error-fn)]
+        (let [[result probes] (run-retry-have-select-privilege! 2 (constantly false) probe-error-fn)]
           (is (true? result))
           (is (= 2 probes))))
       (testing "we will only retry syncing a table if the connection is closed"
-        (let [[result probes] (run-retry-have-select-privilege! 2 false (fn [_conn _sql]
-                                                                          (throw (ex-info "not connection closed error" {}))))]
+        (let [[result probes] (run-retry-have-select-privilege! 2 (constantly false) (fn [_conn _sql _attempt]
+                                                                                       (throw (ex-info "not connection closed error" {}))))]
           (is (false? result))
           (is (= 1 probes))))
       (testing "we won't retry syncing a table more than once, and throw if the connection is still closed (#61709)"
-        (let [[result probes] (run-retry-have-select-privilege! 3 false probe-error-fn)]
+        (let [[result probes] (run-retry-have-select-privilege! 3 (constantly false) probe-error-fn)]
           (is (instance? SQLException result))
           (is (= 2 probes))))
       (testing "we won't retry syncing a table if the probe query was canceled"
-        (let [[result probes] (run-retry-have-select-privilege! 3 true probe-error-fn)]
+        (let [[result probes] (run-retry-have-select-privilege! 3 (constantly true) probe-error-fn)]
           (is (true? result))
-          (is (= 1 probes)))))))
+          (is (= 1 probes))))
+      (testing "a canceled probe keeps the table if the database becomes reachable after the retry"
+        (mt/with-dynamic-fn-redefs [sql-jdbc.describe-database/database-reachable? (constantly true)]
+          (let [[result probes] (run-retry-have-select-privilege!
+                                 4
+                                 (fn [_driver e] (instance? SQLTimeoutException e))
+                                 (fn [conn sql attempt]
+                                   (if (= 3 attempt)
+                                     (throw (SQLTimeoutException.))
+                                     (probe-error-fn conn sql attempt))))]
+            (is (true? result))
+            (is (= 3 probes))))))))
 
 (deftest sync-keeps-tables-when-select-probe-loses-connection-test
   (mt/test-drivers (mt/normal-driver-select
@@ -454,3 +479,53 @@
         (let [tables (into [] (:tables (driver/describe-database driver/*driver* (lib.metadata/database (mt/metadata-provider)))))]
           (is (seq tables))
           (is (empty? (filter #(re-find #"SELECT privileges confirmed" (str (:message %))) (log-messages)))))))))
+
+(deftest ^:parallel row-count-estimates-test
+  (testing "The counts by key, without the rows whose count is nil or 0, as on Postgres"
+    (is (= {["s" "venues"] 100
+            ["o" "venues"] 18000
+            ["s" "big"]    7}
+           (sql-jdbc.sync/row-count-estimates
+            (juxt :schema :name) :n
+            [{:schema "s" :name "venues" :n 100}
+             {:schema "o" :name "venues" :n (biginteger 18000)}
+             {:schema "s" :name "big" :n 7M}
+             {:schema "s" :name "empty" :n 0}
+             {:schema "s" :name "a_view" :n nil}])))))
+
+(driver/register! ::estimating-driver, :parent :sql-jdbc, :abstract? true)
+
+(defmethod driver/database-supports? [::estimating-driver :metadata/table-row-count-estimates]
+  [_driver _feature _database]
+  true)
+
+(driver/register! ::driver-without-estimates, :parent :sql-jdbc, :abstract? true)
+
+(deftest ^:parallel with-row-count-estimates-test
+  (let [tables [{:schema "s" :name "venues"} {:schema "s" :name "empty"}]
+        with-estimates (fn [driver read-estimates table-key]
+                         (into [] (sql-jdbc.sync/with-row-count-estimates
+                                    driver "database d" read-estimates table-key tables)))]
+    (testing "A table with no estimate gets nil, so that sync clears a stored one"
+      (is (= [{:schema "s" :name "venues" :estimated_row_count 100}
+              {:schema "s" :name "empty" :estimated_row_count nil}]
+             (with-estimates ::estimating-driver (constantly {["s" "venues"] 100}) (juxt :schema :name)))))
+    (testing "The key of a table is the caller's, such as the name alone"
+      (is (= [{:schema "s" :name "venues" :estimated_row_count 100}
+              {:schema "s" :name "empty" :estimated_row_count nil}]
+             (with-estimates ::estimating-driver (constantly {"venues" 100}) :name))))
+    (testing "A driver without :metadata/table-row-count-estimates reads none"
+      (let [read? (atom false)]
+        (is (= tables
+               (with-estimates ::driver-without-estimates #(do (reset! read? true) {"venues" 100}) :name)))
+        (is (false? @read?))))))
+
+(deftest with-row-count-estimates-failed-read-test
+  (testing "A failed read is logged with the database; the tables come without the key, so sync keeps the estimates"
+    (let [tables [{:schema "s" :name "venues"}]]
+      (mt/with-log-messages-for-level [messages [metabase.driver.sql-jdbc.sync.describe-database :warn]]
+        (is (= tables
+               (into [] (sql-jdbc.sync/with-row-count-estimates
+                          ::estimating-driver "database d" #(throw (ex-info "no estimates" {})) :name tables))))
+        (is (some #(= "Could not read the row count estimates of the tables of database d" (:message %))
+                  (messages)))))))

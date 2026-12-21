@@ -1,1 +1,1 @@
-export { BookmarksSection } from "./BookmarksSection";
+export * from "./BookmarksSection";

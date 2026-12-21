@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.warehouses.models.database-test
+(ns metabase.warehouses.models.database-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -14,6 +14,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.logger.core :as logger]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
@@ -192,7 +193,7 @@
         (testing "stub databases can't claim an engine's slot"
           (is (not (contains? candidate-ids stub))))))))
 
-(deftest check-health!-test
+(deftest ^:mb/driver-tests check-health!-test
   (mt/test-drivers (mt/normal-drivers)
     (let [original-select (mt/original-fn #'t2/select)]
       (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))
@@ -210,7 +211,7 @@
                 (database/check-health!)
                 (is (== 1.0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"})))))))))))
 
-(deftest health-check-database-test
+(deftest ^:mb/driver-tests health-check-database-test
   (mt/test-drivers (mt/normal-drivers)
     (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
       (binding [driver.settings/*allow-testing-h2-connections* true]
@@ -256,7 +257,7 @@
               (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "user-input" :connection-type "default"})) "unhealthy user-input")
               (is (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "exception" :connection-type "default"})) "unhealthy exception"))))))))
 
-(deftest health-check-write-connection-test
+(deftest ^:mb/driver-tests health-check-write-connection-test
   (mt/test-drivers (mt/normal-drivers)
     (when config/ee-available?
       (mt/with-premium-features #{:writable-connection}
@@ -331,7 +332,7 @@
           (is (=? [{:level :debug, :message #"Hiding unknown setting :removed-setting.*"}]
                   (filter #(re-find #"removed-setting" (:message %)) (messages)))))))))
 
-(deftest driver-supports-actions-and-database-enable-actions-test
+(deftest ^:mb/driver-tests driver-supports-actions-and-database-enable-actions-test
   (mt/test-drivers #{:sqlite}
     (testing "Updating database-enable-actions to true should fail if the engine doesn't support actions"
       (mt/with-temp [:model/Database database {:engine :sqlite}]
@@ -1580,3 +1581,27 @@
                         (events.tu/statement-count! #(database/delete-databases! ids))))]
         (delete! 1)
         (is (= (delete! 2) (delete! 6)))))))
+
+(deftest health-check-log-context-test
+  (testing "a failed health check logs its error with the database in the log context"
+    (mt/test-driver :h2
+      (let [marker (str "health-check-log-context-test " (random-uuid))]
+        (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
+          (with-redefs [driver/can-connect? (fn [& _args] (throw (Exception. marker)))]
+            (database/health-check-database! (mt/db))))
+        (is (= {"db-id" (str (mt/id)), "db-name" (:name (mt/db))}
+               (some #(when (str/includes? (str (:msg %)) marker)
+                        (select-keys (:context %) ["db-id" "db-name"]))
+                     (logger/messages))))))))
+
+(deftest health-check-driver-log-context-test
+  (testing "an event that the driver logs in a health check has the database in the log context"
+    (mt/test-driver :h2
+      (let [marker (str "health-check-driver-log-context-test " (random-uuid))]
+        (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
+          (with-redefs [driver/can-connect? (fn [& _args] (log/warn marker) true)]
+            (database/health-check-database! (mt/db))))
+        (is (= {"db-id" (str (mt/id)), "db-name" (:name (mt/db))}
+               (some #(when (= marker (str (:msg %)))
+                        (select-keys (:context %) ["db-id" "db-name"]))
+                     (logger/messages))))))))

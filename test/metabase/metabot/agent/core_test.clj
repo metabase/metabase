@@ -39,6 +39,8 @@
    [metabase.metabot.self.zai :as zai]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.test-util :as mut]
+   [metabase.metabot.tools.charts.create :as create-chart-tools]
+   [metabase.metabot.tools.construct :as construct]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.legacy :as tools.legacy]
    [metabase.metabot.tools.search :as metabot-search]
@@ -274,13 +276,14 @@
   (metabot-row metabot.config/internal-metabot-id))
 
 (defn- declares-show-chart?
-  "Whether the turn's `tools` declare `show_chart` on the tool named `tool-name`."
+  "How the turn's `tools` declare `show_chart` on the tool named `tool-name`: `:required`, `:optional`, or false when
+   the model is not told about it."
   [tools tool-name]
-  (-> (get tools tool-name)
-      :declaration
-      deref
-      (get-in [:parameters :properties])
-      (contains? :show_chart)))
+  (let [{:keys [properties required]} (-> (get tools tool-name) :declaration deref :parameters)]
+    (cond
+      (not (contains? properties :show_chart))         false
+      (some #{:show_chart "show_chart"} required)       :required
+      :else                                            :optional)))
 
 (defn- init-agent-as-admin
   "Initializes a turn with every Metabot permission, as the agent loop would for an admin. Returns its tools and
@@ -325,8 +328,8 @@
                    :model/MetabotConversation {someone :id} {:user_id (mt/user->id :crowberto)}]
       (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
         (mt/with-current-user rasta
-          (testing "the user's own conversation offers run_query, says results can be read, and declares show_chart"
-            (is (= {:tool? true, :prompt? true, :show-chart? true} (offered own))))
+          (testing "the user's own conversation offers run_query, says results can be read, and requires show_chart"
+            (is (= {:tool? true, :prompt? true, :show-chart? :required} (offered own))))
           (testing "a conversation other people can read does none of them"
             (testing "a Slack thread"
               (is (= {:tool? false, :prompt? false, :show-chart? false} (offered thread))))
@@ -356,6 +359,29 @@
                 (is (=? {:tool? false, :prompt? false}
                         (run-query-offered-at-turn-start own [] embedded profile-id)))))))))))
 
+;; The model is told show_chart is required, but a call that leaves it out must still run, and show its query.
+(deftest required-show-chart-still-accepts-a-call-without-it-test
+  (let [rasta (mt/user->id :rasta)]
+    (mt/with-temp [:model/MetabotConversation {own :id} {:user_id rasta}]
+      (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
+        (mt/with-current-user rasta
+          (mt/with-dynamic-fn-redefs [construct/execute-representations-query
+                                      (fn [_ & _]
+                                        {:structured-output {:query-id       "q-1"
+                                                             :query          {:database 1}
+                                                             :result-columns []}})
+                                      create-chart-tools/create-chart
+                                      (fn [_] {:chart-id "c-1", :chart-type :table})]
+            (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) :internal)
+                  construct!      (:fn (get tools "construct_notebook_query"))
+                  result          (construct! {:query       {:lib/type "mbql/query", :stages []}
+                                               :title       "Seat check"
+                                               :description "Total order count."})]
+              (is (= :required (declares-show-chart? tools "construct_notebook_query")))
+              (testing "the call passes validation and shows its query"
+                (is (=? [{:data {:type "card", :id "c-1", :query {:id "q-1"}}}]
+                        (:data-parts result)))))))))))
+
 (deftest sql-tools-declare-show-chart-only-where-sql-results-can-be-read-test
   (let [rasta     (mt/user->id :rasta)
         sql-tools ["create_sql_query" "edit_sql_query" "replace_sql_query"]
@@ -368,9 +394,9 @@
                    :model/MetabotConversation {someone :id} {:user_id (mt/user->id :crowberto)}]
       (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
         (mt/with-current-user rasta
-          (testing "with SQL execution on, the user's own conversation declares show_chart on every SQL tool"
+          (testing "with SQL execution on, the user's own conversation requires show_chart on every SQL tool"
             (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
-              (is (= (all-of true) (declared own)))))
+              (is (= (all-of :required) (declared own)))))
           (testing "with SQL execution off, no SQL tool declares it"
             (mt/with-temporary-setting-values [metabot-sql-execution-enabled? false]
               (is (= (all-of false) (declared own)))))
@@ -509,11 +535,102 @@
              :context context))
 
 (defn- turn-outcome
-  "The LLM call count, the finish reason and the text the user saw, for a turn that [[run-tool-call-turn!]] ran."
+  "Return the LLM call count, finish reason and user-visible text from a [[run-turn!]] result."
   [{:keys [llm-calls parts]}]
   {:llm-calls     llm-calls
    :finish-reason (:finish-reason (last parts))
    :text          (str/join (keep #(when (= :text (:type %)) (:text %)) parts))})
+
+(deftest repeated-failures-with-coerced-arguments-test
+  (mt/as-admin
+    (doseq [[tool args alternate]
+            [;; The handler sees an integer.
+             ["search" {:limit 15} {:limit "15"}]
+             ;; The schema removes null fields before checking for required arguments.
+             ["write_dashboard"
+              {:ops [{"op" "add_text", "id" -1}]}
+              {:ops [{"op" "add_text", "id" -1, "markdown" nil}]}]
+             ;; The model can double-encode JSON for both known and unknown tools.
+             ["load_skill"  {:ids ["missing"]} {:ids "[\"missing\"]"}]
+             ["unavailable" {:ids ["missing"]} {:ids "[\"missing\"]"}]]]
+      (testing tool
+        (let [inputs    [args alternate args]
+              responses (mapv (fn [n arguments]
+                                [{:type      :tool-input
+                                  :id        (str "t" n)
+                                  :function  tool
+                                  :arguments arguments}])
+                              (range) inputs)
+              turn      (run-turn! :internal "Find a table" responses)]
+          (is (=? {:llm-calls 3, :finish-reason :terminal-error} (turn-outcome turn)))
+          (is (= inputs (keep :arguments (:parts turn)))))))))
+
+(deftest repeated-skill-failure-test
+  (mt/as-admin
+    (let [response (fn [n id]
+                     [(merge {:type :tool-input, :id (str "t" n)}
+                             (if id
+                               {:function "load_skill", :arguments {:ids (if (vector? id) id [id])}}
+                               {:function "ask_for_sql_clarification", :arguments {:question "Which table?"}}))])
+          run      (fn [ids]
+                     (run-turn! :sql "Write a query" (mapv response (range) ids)
+                                :context {:capabilities    ["permission:write_sql_queries"]
+                                          :user_is_viewing sql-editor-viewing}))]
+      (testing "three rejected loads end the turn without another model call (BOT-3019)"
+        (let [turn (run (repeat 4 "create-sql-query"))]
+          (is (=? {:llm-calls 3, :finish-reason :terminal-error, :text #"(?s).*same step failed repeatedly.*"}
+                  (turn-outcome turn)))
+          (is (= 3 (count (filter #(and (= :tool-output (:type %))
+                                        (str/includes? (get-in % [:result :output]) "already in the system prompt"))
+                                  (:parts turn)))))))
+      (testing "the same skills in another order count as the same call"
+        (is (=? {:llm-calls 3, :finish-reason :terminal-error}
+                (turn-outcome (run (take 4 (cycle [["read-resource" "create-sql-query"]
+                                                   ["create-sql-query" "read-resource"]])))))))
+      (testing "changing arguments resets the count and the model can recover"
+        (is (=? {:llm-calls 5, :finish-reason :terminal-tool}
+                (turn-outcome (run ["missing" "missing" "read-resource" "read-resource" nil]))))))))
+
+(defn- failed-call [id tool]
+  [{:type      :tool-input
+    :id        id
+    :function  tool
+    :arguments {}}
+   {:type   :tool-output
+    :id     id
+    :result {:error {:class :recoverable}, :output "Invalid arguments"}}])
+
+(deftest ^:parallel failure-streak-test
+  (let [calls  (into (failed-call "a" "search") (failed-call "b" "read_resource"))
+        streak (#'agent/failure-streak nil calls)]
+    (testing "call IDs and parallel execution order can change between retries"
+      (let [retry (into (failed-call "c" "read_resource") (failed-call "d" "search"))]
+        (is (= 2 (:count (#'agent/failure-streak streak retry))))))
+    (testing "a missing result breaks the streak"
+      (is (nil? (#'agent/failure-streak streak (pop calls)))))
+    (testing "a second identical call in the same step changes the set of retries"
+      (let [retry (into calls (failed-call "c" "search"))]
+        (is (= 1 (:count (#'agent/failure-streak streak retry))))))
+    (testing "a successful call breaks the streak"
+      (is (nil? (#'agent/failure-streak streak (assoc-in calls [3 :result] {:output "ok"})))))))
+
+(deftest provider-failure-on-third-attempt-test
+  (mt/as-admin
+    (doseq [[reason part] [[:error  {:type :error, :error "Provider failed"}]
+                           [:length {:type          :usage
+                                     :model         "m"
+                                     :usage         {:promptTokens 1, :completionTokens 64, :totalTokens 65}
+                                     :finish-reason "length"}]]]
+      (testing (str "the retry limit preserves the provider finish reason " reason)
+        (let [calls (atom 0)
+              reply (fn [& _]
+                      (let [n (swap! calls inc)]
+                        (cond-> (failed-call (str "t" n) "load_skill")
+                          (= 3 n) (conj part))))]
+          (mt/with-dynamic-fn-redefs [self/call-llm reply]
+            (let [{:keys [parts]} (run-turn! :sql "Write a query" [])]
+              (is (= 3 @calls))
+              (is (= reason (:finish-reason (last parts)))))))))))
 
 (deftest missing-sql-editor-ends-a-forced-tool-call-turn-test
   (testing "the SQL profile ends the turn when no SQL editor is open, and tells the user why"
@@ -1724,9 +1841,10 @@
               (is (=? {:type :tool-output :function "search" :duration-ms number?}
                       (first (filter #(= :tool-output (:type %)) result))))
               (is (= 2 (count @requests)))
+              ;; `test-provider` is a Claude model on OpenRouter, which sends each message as text blocks.
               (is (=? [{:role       "assistant"
                         :tool_calls [{:id "call-search-1" :function {:name "search"}}]}
-                       {:role "tool" :tool_call_id "call-search-1" :content string?}]
+                       {:role "tool" :tool_call_id "call-search-1" :content [{:type "text" :text string?}]}]
                       (filterv #(or (:tool_calls %) (= "tool" (:role %))) (:messages replay-body))))
               (is (=? {:type :text :text "The orders table has what you need."}
                       (last (filter #(= :text (:type %)) result)))))))))))
@@ -1811,7 +1929,8 @@
                                                   (mut/mock-llm-response [{:type      :tool-input
                                                                            :id        "call-1"
                                                                            :function  "load_skill"
-                                                                           :arguments {:ids ["read-resource"]}}]))
+                                                                           :arguments
+                                                                           {:ids ["construct-notebook-query-core"]}}]))
                                               (mut/mock-llm-response [{:type :text :text "Done."}])))]
                 (run-agent-loop! {:messages   [{:role :user :content "Help me with this dashboard."}]
                                   :state      {}

@@ -16,6 +16,7 @@ import {
   setupLibraryEndpoints,
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
+  setupTableListEndpoint,
   setupTablesBulkEndpoints,
   setupUserAcknowledgementEndpoints,
   setupUserMetabotPermissionsEndpoint,
@@ -243,6 +244,8 @@ function setupBackend({
       ...fieldPatch[Number(field.id)],
     })),
   }));
+
+  setupTableListEndpoint(tables);
 
   return setupDataModelStoreEndpoints({
     database: createMockDatabase({
@@ -1036,7 +1039,7 @@ describe("data studio data model page", () => {
       });
 
       await selectOption(
-        within(getTableSection()).getByRole("textbox", {
+        within(getTableSection()).getByRole("combobox", {
           name: "Visibility layer",
         }),
         "Hidden",

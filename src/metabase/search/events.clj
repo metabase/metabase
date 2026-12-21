@@ -3,11 +3,14 @@
   one ingestion each for the rows created, the rows updated and the rows deleted. The documents that a delete leaves
   unpurgeable are enumerated at the delete, before it runs, and checked once it commits."
   (:require
+   [clojure.string :as str]
    [metabase.app-db.core :as app-db]
+   [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.search.core :as search]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.spec :as search.spec]
+   [metabase.search.worktree :as search.worktree]
    [metabase.util.events :as u.events]
    [metabase.util.log :as log]
    [methodical.core :as methodical]
@@ -101,6 +104,17 @@
     (when (seq steps)
       (apply search/after-commit! "delete" steps))))
 
+(defn- worktree-table-instance
+  "The Table of the TableUserSettings update `event` as an updated instance, changed in the columns of the Table that
+  the update set, in a remote sync worktree other than the default one; nil otherwise.
+  There the write leaves the Table's row as it is, and the worktree's view of the Table reads those columns from the
+  settings row, so no event of the Table announces the change. A `<column>_set` flag counts as a change to `<column>`."
+  [{:keys [model object changed]}]
+  (when (and (= :model/TableUserSettings model) (app-db/non-default-worktree?))
+    (let [columns (into #{} (map #(keyword (str/replace (name %) #"_set$" ""))) changed)]
+      (merge (t2/instance :model/Table {:id (:table_id object)})
+             (into {} (map (fn [column] [column (get object column)])) columns)))))
+
 (defn- wanted?
   "Whether the row `event` changes a search document."
   [{:keys [model operation] :as event}]
@@ -113,7 +127,8 @@
           events  (filter #(feeds-index? (:model %) (:operation %)) events)
           by-op   (group-by :operation events)
           created (map #(t2/instance (:model %) (:object %)) (:create by-op))
-          updated (map updated-instance (:update by-op))
+          updated (concat (map updated-instance (:update by-op))
+                          (keep worktree-table-instance (:update by-op)))
           deleted (:delete by-op)]
       ;; A Revision is no row of a document: the entity it records is reindexed by its own id, whichever Revisions
       ;; the batch inserted after it.
@@ -125,6 +140,20 @@
         (handle-deleted! deleted)))))
 
 (events/derive! :metabase/lifecycle-event ::search)
+
+(events/derive! ::worktree-create :metabase/event)
+(events/derive! :event/remote-sync-worktree-create ::worktree-create)
+
+(methodical/defmethod events/publish-event! ::worktree-create
+  [_topic {:keys [worktree-id]}]
+  ;; Built now, while the worktree is empty, the index then takes the worktree's writes, including those of its pulls.
+  ;; The build runs on a connection of its own, which cannot see the worktree before the commit. On MySQL it would wait
+  ;; for the creating transaction while it holds the index's lock, which that transaction may need.
+  ;; In tests the build would outlive the test's worktree, and hold the lock that other tests' builds take.
+  (when-not config/is-test?
+    (app-db/do-after-commit
+     #(app-db/with-worktree-scope worktree-id
+        (search.worktree/request-index-build!)))))
 
 (methodical/defmethod events/publish-event! ::search
   [topic event]

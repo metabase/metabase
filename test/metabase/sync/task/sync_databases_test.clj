@@ -7,6 +7,7 @@
    [clojure.test :refer :all]
    [clojurewerkz.quartzite.conversion :as qc]
    [java-time.api :as t]
+   [metabase.driver.util :as driver.u]
    [metabase.sync.field-values :as sync.field-values]
    [metabase.sync.schedules :as sync.schedules]
    [metabase.sync.task.sync-databases :as task.sync-databases]
@@ -19,6 +20,7 @@
    [toucan2.core :as t2])
   (:import
    (metabase.sync.task.sync_databases SyncAndAnalyzeDatabase UpdateFieldValues)
+   (org.apache.logging.log4j ThreadContext)
    (org.quartz TriggerKey)))
 
 (set! *warn-on-reflection* true)
@@ -425,3 +427,14 @@
           ;; Old schedule should be randomized if it existed
           (is (not= (:metadata_sync_schedule before) (:metadata_sync_schedule after))
               "Sync schedule randomized"))))))
+
+(deftest scheduled-sync-connection-test-log-context-test
+  (testing "the connection test before a scheduled sync runs with the database in the log context"
+    (let [seen (atom nil)]
+      (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details?
+                                  (fn [& _]
+                                    (reset! seen (select-keys (ThreadContext/getImmutableContext)
+                                                              ["mb-db-id" "mb-db-name"]))
+                                    (throw (Exception. "connection refused")))]
+        (#'task.sync-databases/sync-and-analyze-database*! (mt/id)))
+      (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))

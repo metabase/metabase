@@ -10,6 +10,7 @@ Before frontend edits, including test-only changes, read `frontend/AGENTS.md`, `
 @./../_shared/development-workflow.md
 @./../_shared/typescript-commands.md
 @./../_shared/react-redux-patterns.md
+@./../_shared/react-component-structure.md
 
 ## No `any` — hard rule
 
@@ -17,6 +18,10 @@ Before frontend edits, including test-only changes, read `frontend/AGENTS.md`, `
 - **Stop untyped values at the boundary.** Use canonical types, typed wrappers, or `unknown` with validation or narrowing. Check library defaults and inferred types: a passing type-check does not guarantee that `any` hasn't propagated into your code. For example, capture untyped `JSON.parse` and response `.json()` results as `unknown`; narrow or validate before accessing fields or passing to typed callers.
 - **Type the captured value, not only its eventual result.** A return annotation doesn't change the inferred types of parameters or destructured bindings. Capture untyped data as `unknown`, then narrow or validate before destructuring or accessing fields.
 - **Mandatory type verification.** Before finishing a TS/TSX change, run `bun run type-check-pure`. If TypeScript LSP tools are available, also inspect changed symbols with hover and go-to-definition; otherwise skip LSP check.
+
+## Permission flags — hard rule
+
+- **Enable, disable or hide an action's control only from its permission selector or flag**: a create control from the feature's `canCreate<X>` selector, an update control from the entity's `can_write`, a run control from its `can_run`. No decision in a component from `is_superuser` or remote sync settings; a disabled tooltip's text may use them. The [`permission-flags`](../permission-flags/SKILL.md) skill holds the whole rule.
 
 ## Type tightening
 
@@ -35,6 +40,8 @@ Before frontend edits, including test-only changes, read `frontend/AGENTS.md`, `
 - **Keep unavoidable assertions local.** Isolate a repeated or complex assertion behind a helper when that makes its invariant easier to enforce. Test nontrivial runtime assumptions that justify it; a trivial assertion does not automatically need a new helper or test. Do not weaken a public signature just to silence implementation errors.
 
 ## Type modeling
+
+Before adding or changing an RTK Query endpoint or editing request or response types in `metabase-types/api`, read [fix-api-contract](../fix-api-contract/SKILL.md). It explains how to check the request sent by the client and trace disagreements through the frontend types, backend schema, and handler.
 
 - **Reuse existing types; don't re-declare them.** Use canonical IDs and domain entity types from `metabase-types/api` (`FieldId`, `TableId`, `ConcreteTableId`, `SchemaName`, …) and key data structures by them (`new Map<ConcreteTableId, …>()`). Don't duplicate generated/API types — compose or derive (`Pick`, `Omit`, indexed access `SomeType["field"]`, `ReturnType`). Search for the canonical declaration before introducing a local domain shape. If a type isn't exported directly, derive it from the owning function, endpoint, or hook rather than recreating its shape.
 - **Generics must make promises the implementation can keep.** A caller-selected `get<T>(): T` must not disguise an unchecked assertion about external data. Return `unknown` and validate, or accept a validator that establishes `T`. A factory such as `function empty<T>(): T[] { return []; }` is valid; judge the implementation, not how often `T` appears in the signature.
@@ -120,4 +127,5 @@ For new or edited tests, including Jest and Cypress:
 ## Verify before done
 
 - **Run the project type-check** when finished (see the shared TypeScript commands above).
+- Run `bun run api-contract-check` after API-related changes.
 - **Review the finished changes.** Use `typescript-review` to check the full diff and new files, including tests and helpers, against the applicable guidelines. Passing tests, lint, and type-checking don't establish guideline compliance.

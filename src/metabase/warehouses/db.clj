@@ -1,4 +1,4 @@
-(ns metabase.warehouses.db
+(ns ^{:instrument/args true} metabase.warehouses.db
   "Application database queries for the warehouses module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -71,11 +71,6 @@
              :is_audit false
              :router_database_id nil
              {:order-by [[[:lower :name] :asc] [:id :asc]]}))
-
-(mu/defn database-by-name
-  "The Database named `database-name`, or nil."
-  [database-name :- :string]
-  (t2/select-one :model/Database :name database-name))
 
 (mu/defn databases-with-uploads-enabled
   "The Databases that have uploads enabled."

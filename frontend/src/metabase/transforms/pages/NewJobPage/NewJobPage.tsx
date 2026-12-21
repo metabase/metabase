@@ -6,10 +6,13 @@ import {
   useCreateTransformJobMutation,
   useLazyGetTransformJobQuery,
 } from "metabase/api";
+import { NotFound } from "metabase/common/components/ErrorPages";
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { PaneHeaderActions } from "metabase/common/data-studio/components/PaneHeader";
 import { useMetadataToasts } from "metabase/common/hooks";
+import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
+import { canCreateTransformJobs } from "metabase/transforms/selectors";
 import * as Urls from "metabase/urls";
 import type { ScheduleDisplayType, TransformTagId } from "metabase-types/api";
 
@@ -17,6 +20,11 @@ import { trackTransformJobCreated } from "../../analytics";
 import { JobEditor, type TransformJobInfo } from "../../components/JobEditor";
 
 export function NewJobPage() {
+  const canCreate = useSelector(canCreateTransformJobs);
+  return canCreate ? <NewJobPageBody /> : <NotFound />;
+}
+
+function NewJobPageBody() {
   const initialJob = useMemo(() => getNewJobInfo(), []);
   const [job, setJob] = useState(initialJob);
   const isDirty = useMemo(() => !_.isEqual(job, initialJob), [job, initialJob]);

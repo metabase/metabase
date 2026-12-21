@@ -33,6 +33,7 @@ Different databases have different setups, so _what_ you can route between (data
 - Athena: Only routing between different connections is supported (e.g., different buckets, roles, or catalogs).
 - BigQuery: Only routing between databases in different projects is supported.
 - Databricks: When multi-catalog is not enabled, you can route between catalogs on the same host. If multi-catalog is enabled, then you can only route between databases on separate hosts.
+- Oracle: You can route between pluggable databases (PDBs) or between servers. In Oracle, a schema is the user that owns the tables, so the same user names must own the tables in each destination database, like `APP.ORDERS` in each PDB. Each destination database can connect as a different user, as long as that user can read those tables. In SQL queries, always include the owner (`APP.ORDERS`), because Oracle looks up a table name that has no owner in the schema of the user who's connected.
 
 ### Functionality limitations
 
@@ -50,15 +51,26 @@ Some other features don't work with routed data:
 - Metabase doesn't [refresh caches automatically](../configuring-metabase/caching.md#some-permissions-setups-are-incompatible-with-automatic-cache-refreshing) for questions on a router database, even if you turn the setting on. Caching still works for the queries people run.
 - If routing applies to a person on any router database, that person won't see [individual records from indexed models](../data-modeling/models/models.md#surface-individual-records-in-search-by-matching-against-this-column) in search results, including models on other databases.
 
-With **guest embedding**, database queries will always be routed to the router database. This is because guest embed users don't have Metabase accounts, so there are no user attributes available to determine which destination database to route to.
-
-**Public links** will not work with database routing.
+**Public links** and **guest embeds** have no user attributes to route on. They work with a router database only if you [allow anonymous access](#allow-anonymous-access-for-public-links-and-guest-embeds), and then they always query the router database.
 
 ## How database routing works
 
 You connect Metabase to a database as normal. When you turn on database routing for that database, it becomes a **router database** - the main database that will handle routing queries to **destination databases**. You'll add these destination databases to this router database, with each destination database associated with a value for the user attribute you assign to the router database. You don't need to have your customer databases as separate connections.
 
 With the router database set up with its destination databases, an admin can then create questions that query the router database. When other people log in and view these questions, Metabase will route the queries to the destination database specified by the person's user attribute.
+
+## Metabase runs the same query on each destination database
+
+Metabase writes each query with the schema and table names from the router database, then runs that query over the destination database's connection. Routing changes the connection. The query stays the same.
+
+For routing to work:
+
+- **Each destination database has the same schema and table names as the router database**: If a question queries `analytics.orders`, each destination database needs its own `analytics.orders`. If the table is missing, the query returns an error.
+- **Each customer has their own database, not their own schema**: Metabase can't route between schemas in one database, like `acme.orders` and `globex.orders`, because every query names the router database's schema. A destination database that connects to the same database as the router database still queries the router database's schema, so people see the router database's data instead of their own, and Metabase doesn't show an error.
+
+### Include the schema name in SQL queries
+
+In SQL queries, write `analytics.orders`, not `orders`. Some databases look up a table name that has no schema based on the user who's connected. If your destination databases connect as different users, a SQL question can read a different table than a query builder question does.
 
 ## Setting up database routing
 
@@ -68,6 +80,26 @@ With the router database set up with its destination databases, an admin can the
 2. Once connected to this initial database (the "Router database"), go to its Database routing section and toggle on **Enable database routing**.
 3. In the **User attribute to match destination database slug** dropdown, choose the user attribute you want to use to determine which database a user should be routed to. The dropdown lists the attributes your people already have, so you'll need to [add the attribute](#user-attributes-and-database-routing) to at least one person first.
 4. In the **Destination databases** section, click **Add**, then fill out the connection details. For each destination database, you'll need to specify a **slug** - this slug is the value that Metabase will use to match against the user attribute you assigned to the router database. At run time, when a user views a question built on the router database, Metabase will check the person's user attribute. If the value matches this slug, the question will query this destination database instead.
+
+## Allow anonymous access for public links and guest embeds
+
+People who view public links and guest embeds don't log in, so Metabase has no user attribute to match to a destination database. By default, Metabase refuses queries from public links and guest embeds on a router database, and shows the error "This database does not allow anonymous access."
+
+To let public links and guest embeds query a router database:
+
+1. Go to _Admin > Databases_, select the router database, and find its **Database routing** section.
+2. If you haven't chosen a **User attribute to match destination database slug**, choose one.
+3. Turn on **Allow anonymous access**.
+
+With **Allow anonymous access** on, public links, guest embeds, and guest embed previews always query the router database, never a destination database.
+
+If you turn on routing for a database that public links or guest embeds already use, Metabase lists them and asks whether to keep serving them. **Keep serving them** turns on **Allow anonymous access**. **Stop serving them** leaves it off, and those public links and guest embeds stop returning data.
+
+If you turn off **Allow anonymous access**, Metabase lists the public links and guest embeds that will stop returning data, and asks you to confirm.
+
+While **Allow anonymous access** is off, you can't create a public link for a question, dashboard, or document that uses data from the router database. In the sharing menu, Metabase grays out **Create a public link** and links to the **Allow anonymous access** setting.
+
+When you upgrade to Metabase 66, Metabase turns on **Allow anonymous access** for each router database that has a question or dashboard with guest embedding enabled. Router databases that serve public links but no guest embeds keep the setting off, so their public links stop returning data until you turn it on. To find the affected databases, check each router database's **Database routing** section. If the database has public links or guest embeds that stopped returning data, the section lists them in a warning.
 
 ## User attributes and database routing
 

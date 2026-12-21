@@ -6,7 +6,8 @@
   the receiver has is inserted as a new Table. An active Table inside a range that the batch covers and that the batch
   has no entry for is retired, as sync retires a table that is gone, and so is a Field that its Table's entry does not
   have. After a Table is written, the receiver stores the entry's hash for it: an entry whose hash is the stored one,
-  for an active Table, is not written again, so a second merge of the same batch writes nothing.
+  for an active Table, is not written again, so a second merge of the same batch writes nothing, if nothing else wrote
+  to the Database in between.
 
   Every write goes through the models' write functions, in one transaction."
   (:require
@@ -435,7 +436,7 @@
   (if (empty? pairs)
     {:fields_inserted 0 :fields_updated 0 :fields_retired 0}
     (let [table-ids      (mapv (comp :id second) pairs)
-          existing       (group-by :table_id (sync.db/fields-of-tables table-ids))
+          existing       (group-by :table_id (field/with-fingerprint-origins (sync.db/fields-of-tables table-ids)))
           all-fields     (into [] cat (vals existing))
           settings       (u/index-by :table_id (sync.db/table-user-settings-for-tables table-ids))
           field-settings (u/index-by :field_id (sync.db/field-user-settings-for-fields

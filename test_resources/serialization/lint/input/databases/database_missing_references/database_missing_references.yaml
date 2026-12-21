@@ -1,0 +1,47 @@
+name: Dangling 19
+description: text
+engine: postgres
+creator_id: user@example.com
+timezone: UTC
+auto_run_queries: false
+refingerprint: false
+is_full_sync: false
+is_sample: false
+metadata_sync_schedule: 0 22 * * * ? *
+cache_field_values_schedule: 0 0 7 * * ? *
+settings:
+  persist-models-enabled: true
+caveats: text
+points_of_interest: text
+initial_sync_status: complete
+details:
+  card_id: 1
+  database: 1
+  field:
+  - field
+  - 1
+  - null
+  source-table: 1
+serdes/meta:
+- model: Database
+admin_details:
+  card_id: 1
+  database: 1
+  field:
+  - field
+  - 1
+  - null
+  source-table: 1
+default_schema: text
+is_stub: false
+router_database_id: Missing Database 331
+uploads_schema_name: text
+uploads_table_prefix: text
+write_data_details:
+  card_id: 1
+  database: 1
+  field:
+  - field
+  - 1
+  - null
+  source-table: 1

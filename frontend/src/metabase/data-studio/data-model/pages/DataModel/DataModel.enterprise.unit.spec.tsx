@@ -6,6 +6,7 @@ import {
   setupCardDataset,
   setupDatabasesEndpoints,
   setupLibraryEndpoints,
+  setupTableListEndpoint,
   setupTablesBulkEndpoints,
   setupUserAcknowledgementEndpoints,
   setupUsersEndpoints,
@@ -79,6 +80,7 @@ async function setup({ tab, fieldId }: SetupOpts) {
   setupDatabasesEndpoints([SAMPLE_DB]);
   setupCardDataset();
   setupTablesBulkEndpoints();
+  setupTableListEndpoint([ORDERS_TABLE]);
   setupUsersEndpoints([createMockUserListResult()]);
   setupUserAcknowledgementEndpoints({
     key: "seen-publish-tables-info",

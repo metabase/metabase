@@ -1,6 +1,7 @@
 ---
 title: "Metabase config file template"
 summary: A commented example config file you can copy and adapt to configure Metabase on launch.
+generated: true
 ---
 
 # Metabase config file template
@@ -165,6 +166,7 @@ config:
     git-sync-auto-import-rate: 5
     git-sync-branch: null
     git-sync-branch-read-only: false
+    git-sync-mark-official: true
     git-sync-task-time-limit-ms: 300000
     git-sync-timeout-seconds: 60
     git-sync-token: null

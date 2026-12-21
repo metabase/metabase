@@ -12,8 +12,10 @@
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.ingestion.query :as search.ingestion.query]
+   [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.spec :as search.spec]
    [metabase.search.util :as search.util]
+   [metabase.search.worktree :as search.worktree]
    [metabase.settings.core :as setting]
    [metabase.startup.core :as startup]
    [metabase.tracing.core :as tracing]
@@ -33,9 +35,16 @@
   SearchableModel]
  [search.debug
   diagnose]
+ [search.instrumentation
+  with-operation
+  with-permit-attempt
+  with-stage]
  [search.engine
   model-set]
+ [search.worktree
+  build-worktree-index!]
  [search.impl
+  available-models
   search
   ranked-results
   search-results
@@ -78,6 +87,11 @@
   [_]
   (for [model (keys (search.spec/specifications))]
     {:model model}))
+
+;; Read the effective configuration after startup applies config.yml.
+(defmethod startup/def-startup-logic! ::engine-gauges [_]
+  (let [{:keys [mismatch?]} (search.engine/default-selection)]
+    (analytics/set-gauge! :metabase-search/engine-configuration-mismatch (if mismatch? 1 0))))
 
 (defmethod analytics.core/known-labels :metabase-search/engine-default
   [_]
@@ -157,12 +171,13 @@
             (throw (ex-info msg {:env-var "MB_SEMANTIC_SEARCH_ENABLED"}))
             (log/warn msg)))))))
 
+(defmethod startup/def-startup-validation! ::check-for-deprecated-engine [_]
+  (search.engine/warn-in-place-configured!))
+
 (defmethod startup/def-startup-validation! ::check-for-removed-env-vars [_]
   (check-for-removed-env-vars!))
 
-(defn init-index!
-  "Ensure there is an index ready to be populated."
-  [& {:as opts}]
+(defn- init-index-logic! [opts]
   (search.engine/log-resolution!)
   (when-let [engines (seq (search.engine/active-engines))]
     (log/info "Initializing search indexes")
@@ -211,18 +226,32 @@
             (analytics/inc! :metabase-search/index-error)
             (throw e)))))))
 
+(defn init-index!
+  "Ensure there is an index ready to be populated.
+  Works in the default remote sync worktree, whichever one the caller works in.
+  Then requests the builds of the other worktrees' indexes, see [[search.worktree/request-index-builds!]]."
+  [& {:as opts}]
+  ;; the indexes hold only the rows of the default worktree
+  (mdb/with-default-worktree-scope
+    (u/prog1 (init-index-logic! opts)
+      (search.worktree/request-index-builds!))))
+
 (defn reindex!
   "Rebuild the search index.
   By default, stages a new index and activates it once populated.
   The active index keeps receiving updates meanwhile.
   With `:in-place? true`, empties and repopulates the active index instead.
   Runs asynchronously and returns a future.
-  Runs synchronously and returns a delivered promise when `:async?` is false or
-  [[search.ingestion/*force-sync*]] is true."
+  Runs synchronously and returns a delivered promise if `:async?` is false or [[search.ingestion/*force-sync*]] is true.
+  Works in the default remote sync worktree, whichever one the caller works in.
+  Then requests the builds of the other worktrees' indexes, see [[search.worktree/request-index-builds!]]."
   [& {:keys [async?] :or {async? true} :as opts}]
   (let [f (fn []
             (try
-              (reindex-logic! opts)
+              ;; the indexes hold only the rows of the default worktree
+              (mdb/with-default-worktree-scope
+                (u/prog1 (reindex-logic! opts)
+                  (search.worktree/request-index-builds! {:rebuild? true})))
               (catch Exception e
                 (log/errorf "Reindex failed: %s" (ex-message e))
                 (analytics/inc! :metabase-search/index-error)
@@ -275,23 +304,29 @@
 (defn after-commit!
   "Run each of `steps` in order once the enclosing transaction commits; a rollback discards them.
   A step that throws is logged, naming the work by `description`, and the steps after it still run.
-  An interrupt stops the remaining steps."
+  An interrupt stops the remaining steps.
+  The steps run in the remote sync worktree scope of this call, which an outer transaction can outlive."
   [description & steps]
-  (mdb/do-after-commit
-   (fn []
-     (reduce (fn [_ step]
-               (try
-                 (step)
-                 nil
-                 ;; Later steps are skipped: on an interrupted thread their queries fail at once and log a second error.
-                 (catch InterruptedException e
-                   (.interrupt (Thread/currentThread))
-                   (log/errorf e "Interrupted; skipping the rest of the search-index handoff: %s" description)
-                   (reduced nil))
-                 (catch Throwable e
-                   (log/errorf e "Failed search-index handoff: %s" description))))
-             nil
-             steps))))
+  (let [scope (mdb/worktree-scope)]
+    (mdb/do-after-commit
+     (fn []
+       (mdb/do-with-worktree-scope
+        scope
+        (fn []
+          (reduce (fn [_ step]
+                    (try
+                      (step)
+                      nil
+                      ;; Later steps are skipped: on an interrupted thread their queries fail at once and log a second
+                      ;; error.
+                      (catch InterruptedException e
+                        (.interrupt (Thread/currentThread))
+                        (log/errorf e "Interrupted; skipping the rest of the search-index handoff: %s" description)
+                        (reduced nil))
+                      (catch Throwable e
+                        (log/errorf e "Failed search-index handoff: %s" description))))
+                  nil
+                  steps)))))))
 
 ;; Ingestion re-derives what these messages name, and purges a document named by its own id once its row is gone.
 (defn update-changed!

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { t } from "ttag";
 
 import { IconButtonWrapper } from "metabase/common/components/IconButtonWrapper";
 import { Link } from "metabase/common/components/Link";
@@ -6,18 +7,28 @@ import { Anchor, Flex, Icon, Paper, Stack, Text } from "metabase/ui";
 
 import S from "./NavbarPromoCard.module.css";
 
-type LinkTarget =
-  | { linkTo: string; linkHref?: never }
-  | { linkHref: string; linkTo?: never };
+type InternalNavbarPromoCardLink = {
+  linkTo: string;
+  linkHref?: never;
+};
 
-type Props = {
+type ExternalNavbarPromoCardLink = {
+  linkHref: string;
+  linkTo?: never;
+};
+
+type NavbarPromoCardLink =
+  | InternalNavbarPromoCardLink
+  | ExternalNavbarPromoCardLink;
+
+type NavbarPromoCardProps = {
   icon: ReactNode;
   title: string;
   body?: ReactNode;
   linkText: string;
-  onDismiss?: () => void;
   external?: boolean;
-} & LinkTarget;
+  onDismiss?: () => void;
+} & NavbarPromoCardLink;
 
 export function NavbarPromoCard({
   icon,
@@ -26,9 +37,9 @@ export function NavbarPromoCard({
   linkText,
   linkTo,
   linkHref,
-  onDismiss,
   external,
-}: Props) {
+  onDismiss,
+}: NavbarPromoCardProps) {
   return (
     <Paper p="lg" shadow="sm" withBorder>
       <Stack gap="sm">
@@ -37,6 +48,7 @@ export function NavbarPromoCard({
           {onDismiss && (
             <IconButtonWrapper
               className={S.DismissIconButtonWrapper}
+              aria-label={t`Dismiss notification`}
               onClick={onDismiss}
             >
               <Icon name="close" />
@@ -55,19 +67,19 @@ export function NavbarPromoCard({
           )}
         </Stack>
 
-        {linkHref ? (
+        {linkHref !== undefined ? (
           <Anchor
             component="a"
             href={linkHref}
             size="sm"
             fw="bold"
-            {...(external ? { target: "_blank", rel: "noreferrer" } : {})}
+            target={external ? "_blank" : undefined}
+            rel={external ? "noreferrer" : undefined}
           >
             {linkText}
           </Anchor>
         ) : (
-          // Unjustified type cast. FIXME
-          <Anchor component={Link} to={linkTo as string} size="sm" fw="bold">
+          <Anchor component={Link} to={linkTo} size="sm" fw="bold">
             {linkText}
           </Anchor>
         )}

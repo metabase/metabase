@@ -1,4 +1,4 @@
-(ns metabase-enterprise.security-center.db
+(ns ^{:instrument/args true} metabase-enterprise.security-center.db
   "Application database queries for the security-center module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions and hydration methods."
   (:require
@@ -8,7 +8,8 @@
    [metabase.security-center.schema :as security-center.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.realize :as t2.realize]))
 
 (mu/defn advisory
   "The SecurityAdvisory with `id`, or nil."
@@ -37,13 +38,16 @@
   (t2/reducible-select :model/SecurityAdvisory))
 
 (mu/defn advisories-with-statuses-reducible
-  "Reducible severity and acknowledgement time of the SecurityAdvisories whose match status is one of `statuses`."
+  "Reducible of the severity, acknowledgement time, match status and affected versions of the SecurityAdvisories whose
+  match status is one of `statuses`, each row realized."
   [statuses :- [:set [:or :keyword :string]]]
-  (t2/reducible-select [:model/SecurityAdvisory :severity :acknowledged_at] :match_status [:in statuses]))
+  (eduction (map t2.realize/realize)
+            (t2/reducible-select [:model/SecurityAdvisory :severity :acknowledged_at :match_status :affected_versions]
+                                 :match_status [:in statuses])))
 
 (mu/defn unacknowledged-advisories-with-statuses
   "The unacknowledged SecurityAdvisories whose match status is one of `statuses`."
-  [statuses :- [:sequential [:or :keyword :string]]]
+  [statuses :- [:set [:or :keyword :string]]]
   (t2/select :model/SecurityAdvisory :acknowledged_at nil :match_status [:in statuses]))
 
 (mu/defn unacknowledged-advisories-by-advisory-ids

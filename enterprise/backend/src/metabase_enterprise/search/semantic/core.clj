@@ -35,6 +35,9 @@
 (defn- fallback-engine []
   (search.engine/fallback-engine :search.engine/semantic))
 
+(defn- fallback-results [ctx fallback]
+  (search.engine/results (assoc ctx :search-engine fallback, :telemetry-engine :search.engine/semantic)))
+
 (defn- index-active? [pgvector index-metadata]
   (boolean (semantic.index-metadata/get-active-index-state pgvector index-metadata)))
 
@@ -74,20 +77,16 @@
   nil)
 
 (defn- with-zero-semantic-distance-score
-  "Record a 0 `:semantic-distance` score on `results` that lack it, for a consistent merged-result score breakdown."
+  "Append a zero semantic distance score to fallback score breakdowns."
   [search-ctx results]
-  ;; Fallback (appdb/in-place) results never went through vector search, so they carry no semantic distance.
-  ;; Score them as least-relevant: the 0 below is a score, not a distance -- the opposite of a zero cosine
-  ;; distance, which would be a perfect match.
+  ;; Neither keyword engine computes semantic distance. Keep AppDB scores lazy until pagination.
   (let [entry {:name         :semantic-distance
                :score        0
                :weight       (search.config/weight search-ctx :semantic-distance)
                :contribution 0}]
     (map (fn [result]
            (cond-> result
-             (and (contains? result :all-scores)
-                  (not-any? (comp #{:semantic-distance} :name) (:all-scores result)))
-             (update :all-scores conj entry)))
+             (contains? result :all-scores) (update :all-scores concat [entry])))
          results)))
 
 (defenterprise results
@@ -129,9 +128,11 @@
               (log/warn "Using an offset with semantic search will produce strange results, e.g. missing expected results, or duplicating them across pages"))
             (let [total-limit      (semantic.settings/semantic-search-results-limit)
                   fallback-results (try
-                                     (cond->> (search.engine/results (assoc search-ctx :search-engine fallback))
+                                     (cond->> (fallback-results search-ctx fallback)
                                        ;; The in-place engine returns a reducible (but not seqable) result that needs to
                                        ;; be realized before we concat and dedup with the semantic engine results.
+                                       ;; Only a test makes it the fallback, since it left the engine precedence; this
+                                       ;; goes with the engine (BOT-2874).
                                        (= :search.engine/in-place fallback)
                                        (into [] (comp (map t2.realize/realize)
                                                       (take total-limit))))
@@ -148,7 +149,7 @@
         (let [fallback (fallback-engine)]
           (analytics/inc! :metabase-search/semantic-error-fallback {:fallback-engine fallback})
           (if fallback
-            (search.engine/results (assoc search-ctx :search-engine fallback))
+            (fallback-results search-ctx fallback)
             (throw (ex-info "Error executing semantic search" {:type :semantic-search-error} e))))))))
 
 (defenterprise update-index!
