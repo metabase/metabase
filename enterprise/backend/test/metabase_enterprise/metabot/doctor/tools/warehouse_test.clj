@@ -489,6 +489,14 @@
                      string"
               (is (str/includes? out "- dbname: old-db"))
               (is (str/includes? out "The database name `dbname` is set, so the driver uses it"))))
+          (testing "with the SSH tunnel on, the host and the port stay, as the driver opens the tunnel to them"
+            (t2/update! :model/Database :id db-id {:details (assoc details :tunnel-enabled true)})
+            (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+              (doseq [line ["- host: old.example.com" "- port: 27017" "- tunnel-enabled: true"
+                            "Hosts of the connection string: new.example.com"]]
+                (is (str/includes? out line) line))
+              (doseq [stale ["old-user" "- ssl: " "- ssl-use-client-auth: " certificate-line-prefix]]
+                (is (not (str/includes? out stale)) stale))))
           (testing "with no database name in the form, no line about it"
             (t2/update! :model/Database :id db-id {:details (dissoc details :dbname)})
             (is (not (str/includes? (run-tool doctor.warehouse/database-status-tool db-id)

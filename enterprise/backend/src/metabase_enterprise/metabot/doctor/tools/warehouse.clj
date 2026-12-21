@@ -138,16 +138,20 @@
   of the form (`metabase.driver.mongo.connection/db-details->mongo-client-settings`). The form keeps the old values
   when an admin changes to a connection string, so these values are stale. `:dbname` is not in this set: the driver
   uses a non-empty `:dbname` in place of the database of the connection string
-  (`metabase.driver.mongo.database/details->db-name`). MongoDB is the only driver of this repository with
+  (`metabase.driver.mongo.database/details->db-name`). When the SSH tunnel is on, `:host` and `:port` stay used: the
+  driver opens the tunnel to them (`metabase.driver.sql-jdbc.connection.ssh-tunnel/include-ssh-tunnel!`), while the
+  client connects to the hosts of the connection string. MongoDB is the only driver of this repository with
   `:use-conn-uri`."
   #{:host :port :user :ssl :ssl-use-client-auth})
 
 (defn- connection-detail-lines
   "One line for each non-secret connection detail of `db` that is set and that the driver uses: when a connection
-  string gives the connection, without the [[conn-uri-replaced-keys]]."
+  string gives the connection, without the [[conn-uri-replaced-keys]], but with `host` and `port` when the SSH tunnel
+  is on."
   [{:keys [details]}]
   (let [details (if (:use-conn-uri details)
-                  (apply dissoc details conn-uri-replaced-keys)
+                  (apply dissoc details (cond-> conn-uri-replaced-keys
+                                          (:tunnel-enabled details) (disj :host :port)))
                   details)]
     (for [k     connection-detail-keys
           :let  [v (get details k)]

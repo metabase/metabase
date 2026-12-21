@@ -2,12 +2,11 @@
   "The doctor tool that reads this Metabase instance as a whole: `instance_status`. Its output holds the version, the
   hosting, the plan, the names of the token features that are on (never the token), the time zone of the server and
   the type of the application database (never its connection details). On a self-hosted instance, it also holds the
-  facts that a bug report holds about the server: the hosting environment, Java, the OS, the JVM memory and the
-  version of the application database."
+  facts that a bug report holds about the server: Java, the OS, the JVM memory and the version of the application
+  database."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
-   [metabase.analytics.core :as analytics]
    ;; Only for `mdb/db-type` and `mdb/application-database-details`: the type and the version of the app DB are status
    ;; fields, and the app-db module owns them.
    ^{:clj-kondo/ignore [:discouraged-namespace]}
@@ -57,13 +56,12 @@
 
 (defn- server-lines
   "The facts of a self-hosted server that a bug report holds, from the same functions. A bug report of Metabase Cloud
-  does not hold Java, the OS, the JVM memory and the application database version. It holds the hosting environment,
-  but on Cloud that value comes from the environment variables of the Cloud servers. None of these facts tells the
-  admin of a Cloud instance something that they can change, so the tool shows them only on a self-hosted instance."
+  does not hold them, and none of them tells the admin of a Cloud instance something that they can change, so the tool
+  shows them only on a self-hosted instance. The hosting environment of a bug report is not here: it says `heroku`
+  for each instance that sets `DATABASE_URL` (`analytics/environment-type`), and other hosts set it too."
   []
   (let [info (u.system-info/system-info)]
-    [(str "Hosting environment (from its environment variables): " (name (analytics/environment-type)))
-     (str "Java: " (get info "java.version") " (" (get info "java.runtime.name") ", " (get info "java.vendor") ")")
+    [(str "Java: " (get info "java.version") " (" (get info "java.runtime.name") ", " (get info "java.vendor") ")")
      (str "OS: " (get info "os.name") " " (get info "os.version"))
      (str "JVM memory: max " (get info "jvm.max-memory")
           ", available processors " (get info "jvm.available-processors")
@@ -92,8 +90,8 @@
     {:name        "instance_status"
      :description (str "Read the status of this Metabase instance: its version, hosting, plan, the license token "
                        "features that are on, the time zone of the server, and the type of its application database. "
-                       "On a self-hosted instance, also the hosting environment, Java, the OS, the JVM memory and the "
-                       "version of the application database. Call this first when you troubleshoot a problem.")
+                       "On a self-hosted instance, also Java, the OS, the JVM memory and the version of the "
+                       "application database. Call this first when you troubleshoot a problem.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}]})
   (handle [_ _args _ctx]
