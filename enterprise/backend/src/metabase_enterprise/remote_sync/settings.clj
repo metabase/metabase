@@ -336,8 +336,8 @@
 (mu/defn set-synced-content!
   "Syncs the top-level collections whose id `collections` maps to true, and their descendants, and stops syncing those
   it maps to false; syncs transforms, and custom visualizations, or stops syncing them as `:transforms?` and
-  `:custom-viz?` say, unless it is nil or an environment variable sets `git-sync-transforms` or `git-sync-custom-viz`.
-  Refuses a change after which synced content depends on content that isn't synced."
+  `:custom-viz?` say, unless that option is nil or an environment variable sets `git-sync-transforms` or
+  `git-sync-custom-viz`. Refuses a change after which synced content depends on content that isn't synced."
   [collections                       :- [:maybe [:map-of pos-int? :boolean]]
    {:keys [transforms? custom-viz?]} :- [:map {:closed true}
                                          [:transforms? {:optional true} [:maybe :boolean]]
