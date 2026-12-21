@@ -26,6 +26,7 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.string :as string]
    [toucan2.connection :as t2.conn]
    [toucan2.core :as t2])
@@ -784,7 +785,8 @@
   "Whether `e` says that the app DB can never store a document, as when its text makes a `tsvector` over the limit of
   PostgreSQL, rather than that the write failed for a reason a retry could outlast."
   [e]
-  (or (sql-errors/row-rejected? e)
+  (or (= ::specialization/document-rejected (:type (ex-data e)))
+      (sql-errors/row-rejected? e)
       (sql-errors/program-limit-exceeded? e)))
 
 (defn- strict-batch-update!
@@ -809,20 +811,29 @@
                  (partial merge-with +)
                  documents))))
 
-(defn- assert-few-rejected!
-  "Throw when a rebuild left out more of its `total` documents than it may, so it does not replace a fuller index."
-  [rejected total]
-  (when (> rejected (search.ingestion/rebuild-failures-allowed total))
-    (throw (ex-info (format "The app DB rejected %d of %d search documents" rejected total)
-                    {:rejected rejected, :documents total}))))
+(defn- assert-few-left-out!
+  "Throw when a rebuild left out more documents than it may, so it does not replace a fuller index.
+  `built` counts the documents that were built, including the `rejected` ones. `build-failures` counts the others."
+  [built rejected build-failures]
+  (let [total (+ built build-failures)]
+    (when (> (+ rejected build-failures) (search.ingestion/rebuild-failures-allowed total))
+      (throw (ex-info (format "Search rebuild left out too many of %d documents: %d failed to build and the app DB rejected %d"
+                              total build-failures rejected)
+                      {:documents total, :failures build-failures, :rejected rejected})))))
 
 (mu/defn index-docs! :- [:maybe [:map-of :string :int]]
   "Indexes the documents. The context should be :search/updating or :search/reindexing.
-   Context should be :search/updating or :search/reindexing to help control how to manage the updates"
+   Context should be :search/updating or :search/reindexing to help control how to manage the updates.
+   `build-failures` is a volatile with the number of documents that failed to build, once `document-reducible` is
+   reduced. A rebuild counts them with the documents the app DB rejects."
   ([context :- :keyword, document-reducible :- ::search.schema/document-source]
    (index-docs! context document-reducible nil))
   ([context :- :keyword, document-reducible :- ::search.schema/document-source
     rebuild :- [:maybe ::search.schema/rebuild-context]]
+   (index-docs! context document-reducible rebuild (volatile! 0)))
+  ([context :- :keyword, document-reducible :- ::search.schema/document-source
+    rebuild :- [:maybe ::search.schema/rebuild-context]
+    build-failures :- (ms/InstanceOfClass clojure.lang.Volatile)]
    (tracing/with-span :search "search.appdb.index-docs" {:search/context (name context)}
      (let [worktree-build? (and (= :search/reindexing context) (mdb/non-default-worktree?))
            reindexing?     (and (= :search/reindexing context) (not search.ingestion/*force-sync*))
@@ -837,11 +848,11 @@
                                                                   {:worktree-id (mdb/worktree-id)})))
                              reindexing?      (or (pending-table) (active-table)))
            strict?         (true? search.ingestion/*fail-on-error*)
-           total           (volatile! 0)
+           built           (volatile! 0)
            rejected        (volatile! 0)]
        (u/prog1 (transduce (comp (partition-all insert-batch-size)
                                  (map (fn [batch]
-                                        (vswap! total + (count batch))
+                                        (vswap! built + (count batch))
                                         (or (if strict?
                                               (strict-batch-update! reindex-table batch rejected)
                                               (batch-update! reindex-table batch))
@@ -851,7 +862,7 @@
                            (partial merge-with +)
                            document-reducible)
          (when strict?
-           (assert-few-rejected! @rejected @total)))))))
+           (assert-few-left-out! @built @rejected @build-failures)))))))
 
 (defmethod search.engine/update! :search.engine/appdb [_engine document-reducible]
   (index-docs! :search/updating document-reducible))

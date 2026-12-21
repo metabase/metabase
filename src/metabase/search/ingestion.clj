@@ -35,7 +35,8 @@
   False is for ordinary updates, which log and skip what fails.
   True is for a rebuild, which must not activate an index that is missing documents or attribute values.
   A required attribute that fails drops its document instead of leaving the column nil. A failed batch write aborts,
-  except that documents the app DB rejects are left out, up to the same limit. The rebuild aborts at the end if more documents failed than [[rebuild-failures-allowed]].
+  except that documents the app DB rejects are left out. The rebuild aborts at the end if more documents failed to build
+  or were rejected than [[rebuild-failures-allowed]].
   The value `:except-writes` is for filling a table that is already active, where an abort would only leave it partly
   filled. It skips a failed batch write, as an ordinary update does, and keeps what it built when more documents failed
   than [[rebuild-failures-allowed]], logging an error. The other rules are those of true."
@@ -254,7 +255,7 @@
 (def ^:private max-document-error-logs 10)
 
 (defn rebuild-failures-allowed
-  "How many of `documents` may fail to build before a rebuild aborts: 1%, and at least 10, so that a few bad rows don't
+  "How many of `documents` a rebuild may leave out before it aborts: 1%, and at least 10, so that a few bad rows don't
   keep a small instance on its old index."
   [documents]
   (max 10 (quot documents 100)))
@@ -292,8 +293,11 @@
   "Records whose batch function attributes are computed together, see [[execute-batch-function-attrs]]."
   150)
 
-(defn- query->documents [query-reducible]
-  (let [failures  (volatile! 0)
+(defn- query->documents
+  "The documents built from the records of `query-reducible`.
+  Adds the number of records that fail to build to the volatile `failures`, if given."
+  [query-reducible & [failures]]
+  (let [failures  (or failures (volatile! 0))
         documents (volatile! 0)]
     (->> query-reducible
          (eduction
@@ -338,11 +342,13 @@
 
 (defn searchable-documents
   "Return all existing searchable documents from the database.
-  In a remote sync worktree other than the default one, return those its index holds."
-  []
+  In a remote sync worktree other than the default one, return those its index holds.
+  Adds the number of documents that fail to build to the volatile `failures`, if given."
+  [& [failures]]
   (query->documents (if (mdb/non-default-worktree?)
                       (worktree-items-reducible)
-                      (search-items-reducible))))
+                      (search-items-reducible))
+                    failures))
 
 (defn search-items-count
   "Returns a count of all searchable items in the database."

@@ -72,7 +72,7 @@
 (deftest strict-rebuild-leaves-out-rejected-documents-test
   (let [document   (fn [id] {:model "card", :id id})
         rejection  (fn [state] (SQLException. "rejected" ^String state))
-        index!     (fn [documents rejected-ids error]
+        index!     (fn [documents rejected-ids error & {:keys [build-failures] :or {build-failures 0}}]
                      (let [written (atom [])]
                        (mt/with-dynamic-fn-redefs [search.index/batch-update! (fn [_table batch]
                                                                                 (when (some (comp rejected-ids :id) batch)
@@ -82,7 +82,8 @@
                          (binding [search.ingestion/*fail-on-error* true]
                            (let [result (try
                                           (search.index/index-docs! :search/reindexing documents
-                                                                    (search.index/rebuild-context :rebuild-destination))
+                                                                    (search.index/rebuild-context :rebuild-destination)
+                                                                    (volatile! build-failures))
                                           (catch Exception e (ex-message e)))]
                              {:result result, :written @written})))))]
     (doseq [state ["22001" "54000"]]
@@ -93,8 +94,16 @@
         (is (= {:result {"card" 2}, :written [1 3]}
                (index! (map document [1 2 3]) #{2} (rejection state))))))
     (testing "the rebuild fails when the app DB rejects too many documents"
-      (is (= "The app DB rejected 11 of 20 search documents"
+      (is (= "Search rebuild left out too many of 20 documents: 0 failed to build and the app DB rejected 11"
              (:result (index! (map document (range 20)) (set (range 11)) (rejection "22001"))))))
+    (testing "documents that failed to build count toward the same limit"
+      (is (= {"card" 14}
+             (:result (index! (map document (range 20)) (set (range 6)) (rejection "22001") :build-failures 4))))
+      (is (= "Search rebuild left out too many of 25 documents: 5 failed to build and the app DB rejected 6"
+             (:result (index! (map document (range 20)) (set (range 6)) (rejection "22001") :build-failures 5)))))
+    (testing "an oversized MySQL row counts as rejected"
+      (is (= {:result {"card" 2}, :written [1 3]}
+             (index! (map document [1 2 3]) #{2} (ex-info "too large" {:type ::specialization/document-rejected})))))
     (testing "a failure that is not about a document stops the rebuild at once"
       (is (= {:result "rejected", :written []}
              (index! (map document [1 2 3]) #{2} (rejection "40P01")))))))
@@ -224,7 +233,7 @@
                 at-population (promise)
                 documents     (mt/original-fn #'search.ingestion/searchable-documents)]
             (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
-                                        (fn []
+                                        (fn [& _]
                                           (deliver at-population (#'search.index/exists? old-pending))
                                           (documents))]
               (is (:acquired? (search.lease/do-with-lease
@@ -847,7 +856,7 @@
       (search.index/reset-index!)
       (let [orphan (search.index/gen-table-name)]
         (search.index/create-table! orphan)
-        (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents #(throw (ex-info "Simulated connection loss" {}))]
+        (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents (fn [& _] (throw (ex-info "Simulated connection loss" {})))]
           (mt/with-log-level [metabase.search.appdb.core :fatal]
             (is (thrown-with-msg? Exception #"Simulated connection loss"
                                   (search.engine/reindex! :search.engine/appdb {})))))
@@ -1248,7 +1257,7 @@
             (is (search.index/exists? pending))
             (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])
                                         search.ingestion/searchable-documents
-                                        (fn []
+                                        (fn [& _]
                                           (swap! calls inc)
                                           (is (not (Thread/holdsLock (mc/slot-lock handle))))
                                           (is (not (search.index/exists? pending)))

@@ -268,7 +268,8 @@
 (defn- populate-index!
   [context rebuild failure-policy]
   (binding [search.ingestion/*fail-on-error* failure-policy]
-    (search.index/index-docs! context (search.ingestion/searchable-documents) rebuild)))
+    (let [build-failures (volatile! 0)]
+      (search.index/index-docs! context (search.ingestion/searchable-documents build-failures) rebuild build-failures))))
 
 (defmethod search.engine/init! :search.engine/appdb
   [_ {:keys [re-populate?] :as opts}]
