@@ -1316,6 +1316,12 @@
         stored           (stored-connections)
         idx              (first (keep-indexed (fn [i conn] (when (= conn-key (:key conn)) i)) stored))
         live             (connection conn-key)]
+    (when (and idx (not= group-type (:type (nth stored idx))))
+      (throw (ex-info
+              (tru "This connection is for a different provider. Use the provider connection settings to change it.")
+              {:status-code 400
+               :api-error   true
+               :error-code  :llm-setting-connection-type-mismatch})))
     ;; a client echoing back the mask [[metabase.settings.core/obfuscate-value]] handed it is not entering a new
     ;; value, the same way [[metabase.settings.core/set!]] treats sensitive settings. Both forms are checked: the
     ;; mask of a newline-terminated secret (a JSON key file) matches only untrimmed, while a mask that picked up

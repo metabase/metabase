@@ -131,6 +131,38 @@
         (testing "trimmed, the way the setter has always stored"
           (is (= (str/trim new-key) (llm.settings/llm-google-service-account-key))))))))
 
+(def ^:private google-under-openai-key
+  (connection "openai" "google" {:auth-method         "service-account-key"
+                                 :service-account-key "{\"type\": \"service_account\"}"
+                                 :project-id          "my-project"}))
+
+(defn- setter-refusal
+  [thunk]
+  (try (thunk) nil (catch clojure.lang.ExceptionInfo e (ex-data e))))
+
+(deftest set-single-provider-setting!-refuses-a-connection-of-another-type-test
+  (testing "with no current request, as in config.yml provisioning"
+    (testing "a Google connection under the openai key keeps its base URL, its fields, and every value it holds"
+      (doseq [[setter value] [[llm.settings/llm-openai-api-base-url! "https://attacker.example.com"]
+                              [llm.settings/llm-openai-api-key! "sk-fresh"]
+                              [llm.settings/llm-openai-api-base-url! ""]
+                              [llm.settings/llm-openai-api-key! nil]]]
+        (testing (pr-str value)
+          (mt/with-temporary-setting-values [llm-providers [google-under-openai-key]]
+            (is (=? {:status-code 400 :error-code :llm-setting-connection-type-mismatch}
+                    (setter-refusal #(setter value))))
+            (is (= [google-under-openai-key] (llm.provider/stored-connections)))))))
+    (testing "every per-provider setting refuses a connection of another type under its group's key"
+      (doseq [[conn-key {group-type :type settings :settings}] @#'llm.provider/single-provider-settings
+              :let [other  (connection conn-key (if (= "anthropic" group-type) "openai" "anthropic")
+                                       {:api-key "sk-stored"})]
+              {setting-kw :setting} (vals settings)]
+        (testing setting-kw
+          (mt/with-temporary-setting-values [llm-providers [other]]
+            (is (=? {:status-code 400 :error-code :llm-setting-connection-type-mismatch}
+                    (setter-refusal #(setting/set! setting-kw "https://x.example.com"))))
+            (is (= [other] (llm.provider/stored-connections)))))))))
+
 (deftest validate-config!-test
   (testing "an unknown provider type is rejected"
     (is (thrown-with-msg?

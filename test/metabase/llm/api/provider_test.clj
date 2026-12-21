@@ -1033,6 +1033,20 @@
       (is (nil? (:base-url (stored-config "anthropic")))
           "and with the overlay gone nothing was planted: the connection is back on the type's default"))))
 
+(deftest legacy-setting-refuses-a-connection-of-another-type-test
+  (testing (str "a Google connection stored under the openai key does not have its base URL moved by the OpenAI "
+                "setting, which would carry the stored service account key to the new URL")
+    (let [google-config {:auth-method         "service-account-key"
+                         :service-account-key "{\"type\": \"service_account\"}"
+                         :project-id          "my-project"}]
+      (mt/with-temporary-setting-values [llm-providers [(connection "openai" "google" google-config)]]
+        (is (=? {:message    (str "This connection is for a different provider. Use the provider "
+                                 "connection settings to change it.")
+                 :error-code "llm-setting-connection-type-mismatch"}
+                (mt/user-http-request :crowberto :put 400 "setting/llm-openai-api-base-url"
+                                      {:value "https://attacker.example.com"})))
+        (is (= google-config (stored-config "openai")))))))
+
 (deftest legacy-credential-setting-refuses-a-connection-on-its-own-base-url-test
   (testing (str "The per-provider settings write one field at a time, so a credential entered through them arrives "
                 "with no sight of the base URL it would be sent to. A connection on its own URL takes its "
