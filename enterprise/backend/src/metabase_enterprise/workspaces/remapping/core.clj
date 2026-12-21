@@ -35,7 +35,7 @@
     "Targeted lookup: return the to-side `::table-spec` for `from-spec`, or nil if no
      matching remap exists. AppDB impl uses an indexed select-one (matches the unique
      constraint on `(database_id, from_schema, from_table_name)`); MapStore
-     does a hash-map get. Hot path -- called per-table during sync, so stays O(1) per call.")
+     does a hash-map get.")
   ;; writes
   (insert-mapping!* [store db-id from-spec to-spec]
     "Idempotently ensure the remapping from `from-spec` points at `to-spec`, replacing one that
@@ -61,8 +61,8 @@
 
 (defn- may-have-remappings?
   "False when `db-id` has no TableRemapping as far as this process's cache of the Database ids with remappings
-  knows. Every QP run and every synced table asks, so on an instance without remappings the answer must usually cost
-  no query; see [[table-remapping/database-ids-with-remappings]] for when it queries.
+  knows. Every QP run asks, so on an instance without remappings the answer must usually cost no query; see
+  [[table-remapping/database-ids-with-remappings]] for when it queries.
 
   The cache can miss rows that another node inserted, for at most one minute after this node last filled it."
   [db-id]
@@ -177,7 +177,7 @@
 
 (defn get-mapping
   "Targeted lookup: return the to-side `::table-spec` for `from-spec`, or nil if no
-   matching remap exists. Hot path during sync -- O(1) per call."
+   matching remap exists."
   [db-id from-spec]
   (get-mapping* *remapping-store* db-id from-spec))
 
