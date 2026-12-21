@@ -36,6 +36,7 @@
                [reduced-support :semantic  1.0]
                [reduced-support nil        0.0]
                [all-engines     :retired   1.0]
+               [#{}             :retired   1.0]
                [all-engines     :fulltext  0.0]]]
         (testing (pr-str [supported configured])
           (with-engines {:supported supported, :configured configured}

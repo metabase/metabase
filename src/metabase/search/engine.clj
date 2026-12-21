@@ -5,7 +5,9 @@
    [metabase.search.hierarchy :as search.hierarchy]
    [metabase.search.settings :as settings]
    [metabase.util :as u]
-   [metabase.util.log :as log]))
+   [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]))
 
 (def ^:private default-engine-precedence
   "The engines to use as the default, in decreasing order of preference.
@@ -178,15 +180,22 @@
   ;; [[default-engine]], so reading it here would recurse.
   (validated-engine (settings/configured-search-engine)))
 
+(mr/def ::engine
+  "A canonical engine keyword, as [[canonical-engine]] returns it."
+  [:qualified-keyword {:namespace :search.engine}])
+
+(mu/defn- supported-engines* :- [:sequential ::engine]
+  "The supported engines in preference order, starting with `configured` if supported."
+  [configured :- [:maybe ::engine]]
+  ;; Settings can be read before metabase.search.init registers the engine implementations.
+  (let [candidates (cond->> default-engine-precedence
+                     configured (cons configured))]
+    (filter supported-engine? (filter known-engine? (distinct candidates)))))
+
 (defn supported-engines
-  "List the supported engines in preference order, starting with the configured engine if supported.
-  `configured` is a validated engine, or nil."
-  ([] (supported-engines (configured-engine)))
-  ([configured]
-   ;; Settings can be read before metabase.search.init registers the engine implementations.
-   (let [candidates (cond->> default-engine-precedence
-                      configured (cons configured))]
-     (filter supported-engine? (filter known-engine? (distinct candidates))))))
+  "List the supported engines in preference order, starting with the configured engine if supported."
+  []
+  (supported-engines* (configured-engine)))
 
 (defn additional-engines
   "The supported engines force-enabled by [[settings/additional-search-engines]]."
@@ -204,26 +213,31 @@
   (fn [search-engine _terms] search-engine)
   :hierarchy #'search.hierarchy/hierarchy)
 
+(mu/defn- default-engine* :- [:maybe ::engine]
+  "`configured` when supported, otherwise the first supported engine in the precedence."
+  [configured :- [:maybe ::engine]]
+  (let [default (first (supported-engines* configured))]
+    (when (and configured (not= configured default))
+      (warn-once! [:unsupported configured]
+                  (format "Configured search engine %s is not supported on this instance, using %s instead"
+                          configured default)))
+    default))
+
 (defn default-engine
-  "The configured engine when supported, otherwise the first supported engine in the precedence.
-  `configured` is a validated engine, or nil."
-  ([] (default-engine (configured-engine)))
-  ([configured]
-   (let [default (first (supported-engines configured))]
-     (when (and configured (not= configured default))
-       (warn-once! [:unsupported configured]
-                   (format "Configured search engine %s is not supported on this instance, using %s instead"
-                           configured default)))
-     default)))
+  "The engine that serves requests with no explicit engine argument.
+  The configured override when supported, otherwise the first supported engine in the precedence."
+  []
+  (default-engine* (configured-engine)))
 
 (defn default-selection
   "Resolve the default and check for a mismatch from one setting read. Unknown settings always mismatch."
   []
   (let [raw        (settings/configured-search-engine)
         configured (validated-engine raw)
-        default    (default-engine configured)]
+        default    (default-engine* configured)]
     {:default   default
-     :mismatch? (and (some? raw) (not= configured default))}))
+     :mismatch? (and (some? raw)
+                     (or (nil? configured) (not= configured default)))}))
 
 (defn log-resolution!
   "Log the engine that serves search."
