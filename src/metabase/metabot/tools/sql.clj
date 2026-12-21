@@ -179,8 +179,10 @@
                             :columns       (shared/visualization-columns visualization)
                             :queries-state {query-id (:query action-result)}}))
           structured    (cond-> (assoc action-result :result-type :query)
+                          ;; Without a `visualization` the frontend picks the chart type, so the chart records none,
+                          ;; and an edit of its column formats leaves the choice to the frontend too.
                           chart (m/assoc-some :chart-id        (:chart-id chart)
-                                              :chart-type      (:chart-type chart)
+                                              :chart-type      (when visualization (:chart-type chart))
                                               :column-settings (:column-settings chart)
                                               :title           title))
           readable?     (and (not code-edit?) (tools.run-query/sql-results-readable?))

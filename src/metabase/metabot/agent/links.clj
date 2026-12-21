@@ -92,10 +92,11 @@
   ([query chart-type]
    (query-and-viz-link query chart-type nil))
   ([query chart-type column-settings]
+   ;; Without a chart type the frontend picks the display from the results, as it did in the conversation.
    (pseudo-card->link
-    (cond-> {:dataset_query query
-             :displayIsLocked true
-             :display (keyword chart-type)}
+    (cond-> {:dataset_query query}
+      chart-type            (assoc :displayIsLocked true
+                                   :display (keyword chart-type))
       (seq column-settings) (assoc :visualization_settings {:column_settings column-settings})))))
 
 (defn- resolve-query-link
