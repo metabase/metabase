@@ -219,8 +219,8 @@
            :queries (transduce (map :queries) + 0 fetched))))
 
 (mu/defn sync-fields-grouped-by-table!
-  "Sync FieldValues for `fields`, grouping by `:table_id`, as a scan with the ::scan-options `opts`, `:changed` when
-  not given. Filters to FV-eligible fields via `field-should-have-field-values?` before dispatching. SQL drivers use
+  "Sync FieldValues for `fields`, grouping by `:table_id`, as a scan with the ::scan-options `opts`. Without `opts`,
+  the reason is `:changed`. Filters to FV-eligible fields via `field-should-have-field-values?` before dispatching. SQL drivers use
   the UNION batch path; non-SQL drivers use the per-field path. Returns the aggregated counts across all tables.
 
   Non-recoverable errors propagate out and abort."
@@ -324,8 +324,8 @@
                   (sync-fields-of-tables! tables (constantly database) table-id->to-sync fvs-map opts)))))
 
 (mu/defn update-field-values-for-table!
-  "Update the FieldValues of the Fields of `table` that need it, as a scan with the ::scan-options `opts`, `:changed`
-  when not given."
+  "Update the FieldValues of the Fields of `table` that need it, as a scan with the ::scan-options `opts`. Without
+  `opts`, the reason is `:changed`."
   ([table :- ::warehouse-schema.schema/table]
    (update-field-values-for-table! (driver.u/lib-database (:db_id table)) table))
 
@@ -339,10 +339,10 @@
    (update-field-values-for-tables! database [table] opts)))
 
 (mu/defn rescan-field-values-for-table!
-  "Like [[update-field-values-for-table!]], for a rescan that a user asked for, with
-  `{:reason :rescan}` as its scan options."
+  "Like [[update-field-values-for-table!]], for a rescan that a user asked for, with `{:reason :changed}` as its scan
+  options."
   [table :- ::warehouse-schema.schema/table]
-  (update-field-values-for-tables! (driver.u/lib-database (:db_id table)) [table] {:reason :rescan}))
+  (update-field-values-for-tables! (driver.u/lib-database (:db_id table)) [table] {:reason :changed}))
 
 (mu/defn- update-field-values-for-database!
   [database :- ::lib.schema.metadata/database
@@ -395,7 +395,7 @@
       (log/debugf "Updating FieldValues for %d on-demand fields across %d tables"
                   (count on-demand-fields) (count (set (map :table_id on-demand-fields))))
       (database-routing/with-anonymous-router-access
-        (sync-fields-grouped-by-table! on-demand-fields {:reason :on-demand})))))
+        (sync-fields-grouped-by-table! on-demand-fields {:reason :changed})))))
 
 (mu/defn- delete-expired-advanced-field-values-for-database!
   [database :- ::lib.schema.metadata/database]
@@ -425,8 +425,8 @@
 
 (mu/defn update-field-values!
   "Update the full FieldValues (the distinct values shown in widgets like filters) of the Fields that need it in the
-  Database with `database-id`, and delete its expired advanced FieldValues, as a scan with the ::scan-options `opts`,
-  `:changed` when not given."
+  Database with `database-id`, and delete its expired advanced FieldValues, as a scan with the ::scan-options `opts`.
+  Without `opts`, the reason is `:changed`."
   ([database-id :- ::lib.schema.id/database]
    (update-field-values! database-id {:reason :changed}))
   ([database-id :- ::lib.schema.id/database
@@ -434,6 +434,6 @@
    (scan-field-values! database-id opts)))
 
 (mu/defn rescan-field-values!
-  "Like [[update-field-values!]], for a rescan that a user asked for, with `{:reason :rescan}` as its scan options."
+  "Like [[update-field-values!]], for a rescan that a user asked for, with `{:reason :changed}` as its scan options."
   [database-id :- ::lib.schema.id/database]
-  (scan-field-values! database-id {:reason :rescan}))
+  (scan-field-values! database-id {:reason :changed}))
