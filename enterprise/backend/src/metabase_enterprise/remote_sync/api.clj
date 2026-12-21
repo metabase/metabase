@@ -326,6 +326,7 @@
        [:git-sync-branch-read-only {:optional true} [:maybe :boolean]]
        [:git-sync-mark-official {:optional true} [:maybe :boolean]]
        [:git-sync-transforms {:optional true} [:maybe :boolean]]
+       [:git-sync-custom-viz {:optional true} [:maybe :boolean]]
        [:remote-sync-url {:optional true} [:maybe :string]]
        [:remote-sync-token {:optional true} [:maybe :string]]
        [:remote-sync-type {:optional true} [:maybe [:enum :read-only :read-write]]]
@@ -342,7 +343,9 @@
       (let [default-branch (remote-sync.settings/default-branch settings)]
         (t2/with-transaction [_conn]
           (remote-sync.settings/save! (dissoc settings :collections) default-branch)
-          (remote-sync.settings/set-synced-content! collections (:git-sync-transforms settings))))
+          (remote-sync.settings/set-synced-content! collections
+                                                    (:git-sync-transforms settings)
+                                                    (:git-sync-custom-viz settings))))
       (catch clojure.lang.ExceptionInfo e
         (throw (ex-info (ex-message e)
                         (if-let [dependencies (:unsynced-dependencies (ex-data e))]

@@ -56,6 +56,12 @@
   []
   true)
 
+(defenterprise custom-viz-synced?
+  "Whether custom visualizations sync, which they do without the `:remote-sync` feature."
+  metabase-enterprise.remote-sync.settings
+  []
+  true)
+
 (defenterprise synced-content-official?
   "Whether synced content is the official content, in place of Official collections and verified content.
   Without the `:remote-sync` feature it is false."

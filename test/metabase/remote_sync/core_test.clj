@@ -14,7 +14,7 @@
 (defn- synced?
   "Whether the row of `model` with `pk` is synced."
   ([model pk]
-   (synced? model pk {:library-synced? true :transforms-synced? true}))
+   (synced? model pk {:library-synced? true :transforms-synced? true :custom-viz-synced? true}))
   ([model pk opts]
    (let [pk-column (first (t2/primary-keys model))]
      (t2/exists? model {:where [:and [:= pk-column pk] [:in pk-column (remote-sync/synced-ids-clause model opts)]]}))))
@@ -66,7 +66,7 @@
                  :model/Action             action   {:name "Library action" :type :query}
                  :model/Collection         folder   {:name "Folder" :namespace "snippets" :location "/"}]
     (doseq [library? [true false]
-            :let     [opts {:library-synced? library? :transforms-synced? (not library?)}]]
+            :let     [opts {:library-synced? library? :transforms-synced? (not library?) :custom-viz-synced? true}]]
       (testing (str "snippets, their folders, glossary entries and actions of no model sync with the Library: " library?)
         (is (= library? (synced? :model/NativeQuerySnippet (:id snippet) opts)))
         (is (= library? (synced? :model/Glossary (:id term) opts)))
@@ -79,7 +79,7 @@
                  :model/Transform    transform {:collection_id (:id folder)}
                  :model/TransformTag tag       {:name "Birds"}]
     (doseq [transforms? [true false]
-            :let        [opts {:library-synced? (not transforms?) :transforms-synced? transforms?}]]
+            :let        [opts {:library-synced? (not transforms?) :transforms-synced? transforms? :custom-viz-synced? true}]]
       (testing (str "transforms, their folders and tags sync while transforms do: " transforms?)
         (is (= transforms? (synced? :model/Transform (:id transform) opts)))
         (is (= transforms? (synced? :model/TransformTag (:id tag) opts)))

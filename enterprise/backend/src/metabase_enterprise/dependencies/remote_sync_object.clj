@@ -96,7 +96,8 @@
   "The options that make the clauses of every model select what remote sync syncs now, to read once and pass to all."
   []
   {:library-synced?    (remote-sync/library-synced?)
-   :transforms-synced? (remote-sync/transforms-synced?)})
+   :transforms-synced? (remote-sync/transforms-synced?)
+   :custom-viz-synced? (remote-sync/custom-viz-synced?)})
 
 (mu/defn export-remote-sync-objects! :- ms/IntGreaterThanOrEqualToZero
   "Export up to `batch-size` rows remote sync syncs whose RemoteSyncObject counts a write, is missing or was exported by

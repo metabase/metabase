@@ -174,17 +174,20 @@
   (retry-when-changed #(push-once! repo branch base-version options)))
 
 (defn- after-pull-opts
-  "The synced filter options `opts` as a pull that loads the documents with the keys `loaded` leaves them: the Library
-  and transforms start to sync when the pull brings them, transforms unless an environment variable sets
-  `git-sync-transforms`."
+  "The synced filter options `opts` as a pull that loads the documents with the keys `loaded` leaves them: the Library,
+  transforms and custom visualizations start to sync when the pull brings them, transforms and custom visualizations
+  unless an environment variable sets `git-sync-transforms` or `git-sync-custom-viz`."
   [opts loaded]
-  (let [{:keys [library-synced? transforms-synced?]} (remote-sync/after-pull-synced-opts loaded)]
+  (let [{:keys [library-synced? transforms-synced? custom-viz-synced?]} (remote-sync/after-pull-synced-opts loaded)]
     (cond-> opts
       library-synced?
       (assoc :library-synced? true)
 
       (and transforms-synced? (not= :env (setting/get-raw-value-source :git-sync-transforms)))
-      (assoc :transforms-synced? true))))
+      (assoc :transforms-synced? true)
+
+      (and custom-viz-synced? (not= :env (setting/get-raw-value-source :git-sync-custom-viz)))
+      (assoc :custom-viz-synced? true))))
 
 (defn- pull-tip!
   "Pulls the content of `tip`, the fetched version at the tip of the branch, into the app DB with the options of
@@ -211,7 +214,7 @@
            (not= opts new-opts)
            (some #(not (or (contains? ours %) (contains? theirs %))) (content/synced-keys new-opts)))
       {:status  :error
-       :message (tru "The repository has a Library or transforms that don''t sync here yet, and pulling them would delete Library content or transforms that are only on this instance. Switch to read-write, sync the Library and transforms, and push them first.")}
+       :message (tru "The repository has content that doesn''t sync here yet, and pulling it would delete content that is only on this instance. Switch to read-write, turn on syncing that content, and push it first.")}
 
       (seq missing)
       {:status  :error
@@ -222,6 +225,8 @@
           (let [changed (apply! repo ours merged)]
             (when (and (:transforms-synced? new-opts) (not (:transforms-synced? opts)))
               (remote-sync.settings/git-sync-transforms! true))
+            (when (and (:custom-viz-synced? new-opts) (not (:custom-viz-synced? opts)))
+              (remote-sync.settings/git-sync-custom-viz! true))
             {:status  :success
              :version tip
              :outcome (if (pos? changed) {:kind "pulled" :count changed} {:kind "pull-skipped"})})))))

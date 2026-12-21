@@ -782,7 +782,8 @@
   (let [model (dependencies/entity-model entity-type)]
     (if (some #{model} (remote-sync/synced-models))
       (remote-sync/synced-filter-clause model table-alias {:library-synced?    (remote-sync/library-synced?)
-                                                           :transforms-synced? (remote-sync/transforms-synced?)})
+                                                           :transforms-synced? (remote-sync/transforms-synced?)
+                                                           :custom-viz-synced? (remote-sync/custom-viz-synced?)})
       [:= 1 0])))
 
 (mr/def ::pending-statuses-opts

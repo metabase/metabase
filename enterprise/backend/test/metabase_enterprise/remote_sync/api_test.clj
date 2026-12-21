@@ -722,6 +722,15 @@
                                     {transforms-key synced? :collections {(:id library) synced?}})
               (is (= [synced? synced?] [(remote-sync/library-synced?) (remote-sync/transforms-synced?)])))))))))
 
+(deftest settings-choose-whether-custom-viz-syncs-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temporary-setting-values [git-sync-custom-viz false]
+        (doseq [synced? [true false]]
+          (testing (str "plugins are set to " synced?)
+            (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-custom-viz synced?})
+            (is (= synced? (remote-sync/custom-viz-synced?)))))))))
+
 (deftest settings-refuse-read-only-while-worktrees-exist-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]

@@ -141,6 +141,16 @@
   :default false
   :audit :getter)
 
+(defsetting git-sync-custom-viz
+  (deferred-tru "Whether git integration syncs custom visualizations.")
+  :feature :remote-sync
+  :type :boolean
+  :visibility :admin
+  :export? false
+  :encryption :no
+  :default false
+  :audit :getter)
+
 (defenterprise library-synced?
   "Whether there is a Library and its Collection is remote-synced."
   :feature :remote-sync
@@ -152,6 +162,12 @@
   :feature :remote-sync
   []
   (git-sync-transforms))
+
+(defenterprise custom-viz-synced?
+  "Whether `git-sync-custom-viz` is on."
+  :feature :remote-sync
+  []
+  (git-sync-custom-viz))
 
 (defsetting git-sync-auto-import
   (deferred-tru "Whether a read-only instance pulls changes from the repository on a schedule.")
@@ -308,21 +324,30 @@
         (when (and (setting/get :git-sync-url) (str/blank? (setting/get :git-sync-branch)))
           (setting/set! :git-sync-branch default-branch))))))
 
+(defn- changes-setting?
+  "Whether saving `value` to the setting `k` changes it: `value` is given, differs from the current value, and no
+  environment variable sets `k`."
+  [k value]
+  (and (some? value)
+       (not= value (setting/get k))
+       (not= :env (setting/get-raw-value-source k))))
+
 (defn set-synced-content!
   "Syncs the top-level collections whose id `collections` maps to true, and their descendants, and stops syncing those
-  it maps to false; syncs transforms or stops syncing them as `transforms?` says, unless it is nil or an environment
-  variable sets `git-sync-transforms`. Refuses a change after which synced content depends on content that isn't
-  synced."
-  [collections transforms?]
-  (let [set-transforms? (and (some? transforms?)
-                             (not= transforms? (git-sync-transforms))
-                             (not= :env (setting/get-raw-value-source :git-sync-transforms)))]
-    (when (or (seq collections) set-transforms?)
+  it maps to false; syncs transforms, and custom visualizations, or stops syncing them as `transforms?` and
+  `custom-viz?` say, unless it is nil or an environment variable sets `git-sync-transforms` or `git-sync-custom-viz`.
+  Refuses a change after which synced content depends on content that isn't synced."
+  [collections transforms? custom-viz?]
+  (let [set-transforms? (changes-setting? :git-sync-transforms transforms?)
+        set-custom-viz? (changes-setting? :git-sync-custom-viz custom-viz?)]
+    (when (or (seq collections) set-transforms? set-custom-viz?)
       (when (current-worktree-read-only?)
         (throw (ex-info (tru "You can''t change which collections sync while synced content is read-only here.") {:status-code 400})))
       (t2/with-transaction [_conn]
         (when set-transforms?
           (git-sync-transforms! transforms?))
+        (when set-custom-viz?
+          (git-sync-custom-viz! custom-viz?))
         (let [id->collection (m/index-by :id (remote-sync.db/collections (vec (keys collections))))]
           (doseq [id   (keys collections)
                   :let [collection (id->collection id)]]
