@@ -35,7 +35,6 @@
    [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.query-processor.error-type :as qp.error-type]
-   [metabase.query-processor.middleware.constraints :as qp.constraints]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.pivot :as qp.pivot]
@@ -465,8 +464,7 @@
              export-format :api}
       :as   options}]
   (let [options (merge
-                 {:context     :public-dashboard
-                  :constraints (qp.constraints/default-query-constraints)}
+                 {:context :public-dashboard}
                  options
                  {:dashboard     dashboard
                   :dashcard      dashcard
@@ -972,11 +970,7 @@
                             [:parameters {:optional true} [:maybe ::parameters.schema/api.parameter-values]]]]
   (let [{:keys [card]} (resolve-public-document-card uuid card-id)]
     ;; Run the query as admin since public documents are available to everyone anyway
-    (u/prog1 (process-query-for-card-with-id
-              card
-              :api
-              parameters
-              :constraints (qp.constraints/default-query-constraints))
+    (u/prog1 (process-query-for-card-with-id card :api parameters)
       (events/publish-event! :event/card-read {:object-id card-id :user-id api/*current-user-id* :context :question}))))
 
 (api.macros/defendpoint :post "/document/:uuid/card/:card-id/:export-format"

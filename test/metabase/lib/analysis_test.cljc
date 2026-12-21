@@ -51,6 +51,7 @@
                   :granularity :day}]
     (testing "basic habit"
       (is (=? {:lib/type :mbql/query
+               :product-analysis :habit
                :stages [{:lib/type :mbql.stage/mbql
                          :source-table (:id table)
                          :aggregation
@@ -152,7 +153,8 @@
         drill        (fn [dimensions] (assoc analysis :drill {:type :actors, :dimensions dimensions}))]
     (testing "an actors drill lists the people active on that many periods, instead of counting them"
       (let [query (analysis/->mbql (drill [{:column periods-key, :value 6}]))]
-        (is (=? {:stages [{:aggregation [[:distinct {:name "periods"} some?]]}
+        (is (=? {:product-analysis (symbol "nil #_\"key is not present.\"")
+                 :stages [{:aggregation [[:distinct {:name "periods"} some?]]}
                           {:aggregation (symbol "nil #_\"key is not present.\"")
                            :breakout    (symbol "nil #_\"key is not present.\"")
                            :filters     [[:= {} [:field {} "periods"] 6]]}]}
@@ -313,6 +315,8 @@
         members                                     [[:not-null {} [:field {} "USER_ID"]]
                                                      [:not-null {} [:field {} "cohort"]]]]
     (is (mr/validate ::lib.schema/query query))
+    (testing "the query is marked as a Cohorts analysis"
+      (is (= :cohorts (:product-analysis query))))
     (testing "a CTE counts each person's events in each period, with their cohort and the last period of all"
       (is (= ["activity"] (map :cte-name (:ctes query))))
       (is (=? {:query {:stages [{:source-table (meta/id :orders)
@@ -389,6 +393,10 @@
                :breakout    [[:field {:temporal-unit :week} "cohort"]
                              [:field {} "offset"]]}
               cells))
+      (testing "with the newest cohort first, so a row limit leaves out the oldest cohorts"
+        (is (=? {:order-by [[:desc {} [:field {:temporal-unit :week} "cohort"]]
+                            [:asc {} [:field {} "offset"]]]}
+                cells)))
       (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events"]
              (map :name (lib/returned-columns query)))))))
 
@@ -589,6 +597,7 @@
                                               :value  2}]))]
     (testing "an actors drill lists the people of the cell's cohort who came back at its offset"
       (is (mr/validate ::lib.schema/query query))
+      (is (=? {:product-analysis absent} query))
       (is (= ["activity"] (map :cte-name (:ctes query))))
       (is (=? {:aggregation absent
                :breakout    absent

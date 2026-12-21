@@ -58,6 +58,19 @@
                        "pivot query returns. Otherwise it only approximates the cap, and larger "
                        "pivots can exceed it. Must be less than 1048575."))
 
+(defsetting product-analysis-max-result-rows
+  (deferred-tru (str "Maximum number of rows a product analysis can return. "
+                     "Overrides MB_AGGREGATED_QUERY_ROW_LIMIT for product analyses."))
+  :visibility     :admin
+  :export?        true
+  :type           :integer
+  :default        200000
+  :database-local :allowed
+  :audit          :getter
+  :doc            (str "Applies to the results of product analyses, such as Cohorts, and not to the lists of people "
+                       "that drilling into a result shows. Each row of an analysis's result is one cell, so the "
+                       "results need more rows than other aggregated queries. Must be less than 1048575."))
+
 (defsetting attachment-row-limit
   "Row limit in file attachments excluding the header."
   :visibility :internal

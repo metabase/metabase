@@ -226,6 +226,11 @@
       (when-let [{:keys [with-time?]} (lib/specific-date-filter-parts query -1 date-range)]
         (specific-bounds date-range with-time?))))
 
+(defn- analysis-result
+  "`query`, marked as computing the result of an analysis of `kind` (as opposed to a drill into one)."
+  [query kind]
+  (assoc query :product-analysis kind))
+
 (defmulti ->mbql
   "Convert the given analysis state into MBQL."
   {:arglists '([analysis-state])}
@@ -364,7 +369,8 @@
         (-> actors-query
             (lib/aggregate (named (habit-period-aggregation habit-values percent-group) "people"))
             (cond-> breakout (add-breakout "breakout" breakout))
-            (add-breakout "periods" nil))))))
+            (add-breakout "periods" nil)
+            (analysis-result :habit))))))
 
 (defn- joined-columns
   "The columns `query` returns, as a query that joins it under `join-alias` sees them."
@@ -666,15 +672,20 @@
                   (lib/expression "retained" retained)
                   (lib/expression "avg_events" (lib// events returners))
                   lib/append-stage)
-        [offset cohort cohort-size retained avg-events] (lib/returned-columns cells)]
-    ;; Each cohort and offset already is one row, so the aggregations only pass its values on. The breakouts give the
-    ;; result its order, and the cohort its unit, which tells the result's readers what a period is.
-    (-> cells
-        (lib/aggregate (named (lib/max cohort-size) "cohort_size"))
-        (lib/aggregate (named (lib/max retained) "retained"))
-        (lib/aggregate (named (lib/max avg-events) "avg_events"))
-        (lib/breakout (lib/with-temporal-bucket cohort granularity))
-        (lib/breakout offset))))
+        [offset cohort cohort-size retained avg-events] (lib/returned-columns cells)
+        ;; Each cohort and offset already is one row, so the aggregations only pass its values on. The cohort's unit
+        ;; tells the result's readers what a period is.
+        summary (-> cells
+                    (lib/aggregate (named (lib/max cohort-size) "cohort_size"))
+                    (lib/aggregate (named (lib/max retained) "retained"))
+                    (lib/aggregate (named (lib/max avg-events) "avg_events"))
+                    (lib/breakout (lib/with-temporal-bucket cohort granularity))
+                    (lib/breakout offset))
+        [cohort-breakout offset-breakout] (lib/breakouts-metadata summary)]
+    ;; The newest cohort first, so that a row limit leaves out the oldest cohorts, not the newest.
+    (-> summary
+        (lib/order-by cohort-breakout :desc)
+        (lib/order-by offset-breakout :asc))))
 
 (defn- cohort-drill->mbql
   "The query `drill` asks for, from `actors-query`, from [[cohort-actors]]: only the people who came back."
@@ -716,10 +727,11 @@
     (if drill
       ;; Only the drill needs a row per person, and only for one cell.
       (cohort-drill->mbql (cohort-actors offsets people offset-activity or-later?) drill)
-      (cohort-cells (cohort-grid offsets (cohort-sizes people))
-                    (cohort-returns offset-activity or-later?)
-                    or-later?
-                    granularity))))
+      (-> (cohort-cells (cohort-grid offsets (cohort-sizes people))
+                        (cohort-returns offset-activity or-later?)
+                        or-later?
+                        granularity)
+          (analysis-result :cohorts)))))
 
 (defn validate!
   "Returns `analysis`, or throws when it doesn't match the schema or its date range isn't a [[date-range?]]. Its base

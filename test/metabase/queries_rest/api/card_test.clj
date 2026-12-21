@@ -3,6 +3,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.queries-rest.api.card-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.queries-rest.api.card-test]}}}}}}
   (:require
+   [buddy.sign.jwt :as jwt]
    [clojure.data.csv :as csv]
    [clojure.set :as set]
    [clojure.string :as str]
@@ -56,6 +57,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.random :as u.random]
    [metabase.warehouses.models.database :as database]
    [ring.util.codec :as codec]
    [toucan2.core :as t2])
@@ -6944,8 +6946,8 @@
 
 (defn- expected-cohort-cells
   "The cells a Cohorts analysis by month has for `orders`, rows of user, timestamp and quantity, when it observes the
-  cohorts up to the month `last-period`, or up to the last order's month without one. This works them out in memory,
-  without the planner."
+  cohorts up to the month `last-period`, or up to the last order's month without one, the newest cohort first. This
+  works them out in memory, without the planner."
   [orders {:keys [start? return? return-rule last-period]}]
   (let [events      (for [[person timestamp quantity] orders]
                       {:person person, :period (month-number timestamp), :quantity quantity})
@@ -6958,7 +6960,7 @@
                             {}
                             (keys returns))
         people-of   (group-by cohort-of (keys cohort-of))]
-    (for [cohort (sort (keys people-of))
+    (for [cohort (sort > (keys people-of))
           period periods
           :when  (>= period cohort)
           :let   [people (people-of cohort)
@@ -7065,6 +7067,59 @@
                                       (dissoc :dataset_query)
                                       (assoc :type             "product-analysis"
                                              :product_analysis (assoc (orders-cohorts-analysis) :granularity "year"))))))))))
+
+(deftest product-analysis-cohorts-row-limit-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
+                                                   :expressions/datetime :now)
+    (mt/with-full-data-perms-for-all-users!
+      (mt/with-model-cleanup [:model/Card]
+        (let [card-id     (create-analysis-card! (orders-cohorts-analysis))
+              card-uuid   (str (random-uuid))
+              cells-query (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+          (t2/update! :model/Card :id card-id {:public_uuid card-uuid, :enable_embedding true})
+          (mt/with-temp [:model/Dashboard     {dashboard-id :id, dashboard-uuid :public_uuid}
+                         {:public_uuid (str (random-uuid)), :enable_embedding true}
+                         :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id, :card_id card-id}]
+            (let [secret-key (u.random/secure-hex 32)
+                  token      #(jwt/sign {:resource %, :params {}} secret-key)]
+              (mt/with-temporary-setting-values [enable-public-sharing    true
+                                                 enable-embedding-modular true
+                                                 embedding-secret-key     secret-key]
+                (let [runs      [["saved"
+                                  #(mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id))]
+                                 ["ad-hoc"
+                                  #(mt/user-http-request :crowberto :post 202 "dataset" cells-query)]
+                                 ["on a dashboard"
+                                  #(mt/user-http-request :crowberto :post 202
+                                                         (format "dashboard/%d/dashcard/%d/card/%d/query"
+                                                                 dashboard-id dashcard-id card-id))]
+                                 ["public"
+                                  #(client/client :get 202 (str "public/card/" card-uuid "/query"))]
+                                 ["public, on a dashboard"
+                                  #(client/client :get 202 (format "public/dashboard/%s/dashcard/%d/card/%d"
+                                                                   dashboard-uuid dashcard-id card-id))]
+                                 ["embedded"
+                                  #(client/client :get 202 (str "embed/card/" (token {:question card-id}) "/query"))]
+                                 ["embedded, on a dashboard"
+                                  #(client/client :get 202 (format "embed/dashboard/%s/dashcard/%d/card/%d"
+                                                                   (token {:dashboard dashboard-id})
+                                                                   dashcard-id card-id))]]
+                      all-cells (-> ((second (first runs))) :data :rows)]
+                  (doseq [[run response] runs
+                          :let [cells #(:data (response))]]
+                    (testing (str run ": an analysis isn't held to the row limit of other aggregated queries")
+                      (mt/with-temporary-setting-values [aggregated-query-row-limit   5
+                                                         unaggregated-query-row-limit 5]
+                        (is (=? {:rows           all-cells
+                                 :rows_truncated (symbol "nil #_\"key is not present.\"")}
+                                (cells)))))
+                    (testing (str run ": an analysis has a row limit of its own, which keeps the newest cohorts")
+                      (mt/with-temporary-setting-values [product-analysis-max-result-rows 5]
+                        (is (=? {:rows           (take 5 all-cells)
+                                 :rows_truncated 5}
+                                (cells))))))
+                  (testing "the newest cohort comes first"
+                    (is (apply >= (map (comp month-number first) all-cells)))))))))))))
 
 (deftest product-analysis-cohorts-table-id-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions

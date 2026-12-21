@@ -26,12 +26,6 @@
 (def ^:private ^:const default-unaggregated-query-row-limit 2000)
 (def ^:private ^:const default-aggregated-query-row-limit 10000)
 
-(defn default-query-constraints
-  "Default map of constraints that we apply on dataset queries executed by the api."
-  []
-  {:max-results           (or (qp.settings/aggregated-query-row-limit) default-aggregated-query-row-limit)
-   :max-results-bare-rows (or (qp.settings/unaggregated-query-row-limit) default-unaggregated-query-row-limit)})
-
 (defn- ensure-valid-constraints
   "Clamps the value of `max-results-bare-rows` to be less than or equal to the value of `max-results`."
   [{:keys [max-results max-results-bare-rows], :as constraints}]
@@ -39,13 +33,22 @@
     constraints
     (assoc constraints :max-results-bare-rows max-results)))
 
-(defn- merge-default-constraints [constraints]
-  (merge (default-query-constraints) constraints))
+(defn default-query-constraints
+  "Default map of constraints that we apply on dataset queries executed by the api, for `query`, or for no query in
+  particular when `query` is nil. A product analysis, like Cohorts, has a row limit of its own,
+  [[qp.settings/product-analysis-max-result-rows]]: each of its rows is one cell of the analysis, so it needs more rows
+  than other aggregated queries."
+  [query]
+  (ensure-valid-constraints
+   {:max-results           (if (:product-analysis query)
+                             (qp.settings/product-analysis-max-result-rows)
+                             (or (qp.settings/aggregated-query-row-limit) default-aggregated-query-row-limit))
+    :max-results-bare-rows (or (qp.settings/unaggregated-query-row-limit) default-unaggregated-query-row-limit)}))
 
 (defn add-constraints
-  "Add default values of `:max-results` and `:max-results-bare-rows` to `:constraints` map `m`."
+  "Add default values of `:max-results` and `:max-results-bare-rows` to the `:constraints` of `query`."
   [query]
-  (update query :constraints (comp ensure-valid-constraints merge-default-constraints)))
+  (update query :constraints #(ensure-valid-constraints (merge (default-query-constraints query) %))))
 
 (defn- should-add-userland-constraints? [query]
   (and (get-in query [:middleware :userland-query?])

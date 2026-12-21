@@ -97,7 +97,7 @@
       (qp.streaming/streaming-response [rff export-format]
         (if was-pivot
           (let [constraints (if (= export-format :api)
-                              (qp.constraints/default-query-constraints)
+                              (qp.constraints/default-query-constraints query)
                               (:constraints query))]
             (qp.pivot/run-pivot-query (-> query
                                           (assoc :constraints constraints)
@@ -286,7 +286,7 @@
       (qp.pivot/run-pivot-query (assoc (-> query
                                            (dissoc :cache-strategy)
                                            (update :middleware select-keys [:js-int-to-string? :ignore-cached-results?]))
-                                       :constraints (qp.constraints/default-query-constraints)
+                                       :constraints (qp.constraints/default-query-constraints query)
                                        :info        info)
                                 rff))))
 

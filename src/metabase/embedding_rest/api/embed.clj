@@ -16,6 +16,7 @@
        :params   <params>}"
   (:require
    [malli.core :as mc]
+   [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.eid-translation.core :as eid-translation]
@@ -104,15 +105,18 @@
 (defn ^:private run-query-for-card-token-async
   "Run the query belonging to the Card identified by `token`. Returns a `StreamingResponse`."
   [token export-format query-params & {:keys [constraints qp]
-                                       :or {constraints (qp.constraints/default-query-constraints)
-                                            qp qp.card/process-query-for-card-default-qp}
+                                       :or {qp qp.card/process-query-for-card-default-qp}
                                        :as options}]
-  (api.embed.common/process-query-for-card-context
-   (resolve-card-context token query-params)
-   :export-format export-format
-   :qp qp
-   :constraints constraints
-   :options options))
+  (let [context (resolve-card-context token query-params)]
+    (api.embed.common/process-query-for-card-context
+     context
+     :export-format export-format
+     :qp qp
+     ;; `nil` constraints, like a download's, stay
+     :constraints (if (contains? options :constraints)
+                    constraints
+                    (qp.constraints/default-query-constraints (get-in context [:card :dataset_query])))
+     :options options)))
 
 (api.macros/defendpoint :get "/card/:token/query"
   :- ::api.public/query-result-response
@@ -212,15 +216,16 @@
 
   Returns a `StreamingResponse`."
   [token dashcard-id card-id export-format query-params
-   & {:keys [constraints qp middleware]
-      :or {constraints (qp.constraints/default-query-constraints)
-           qp qp.card/process-query-for-card-default-qp}}]
-  (api.embed.common/process-query-for-dashcard-context
-   (resolve-dashcard-context token dashcard-id card-id query-params)
-   :export-format export-format
-   :constraints constraints
-   :qp qp
-   :middleware middleware))
+   & {:keys [qp middleware]
+      :or {qp qp.card/process-query-for-card-default-qp}
+      :as options}]
+  ;; without `:constraints`, the dashcard's query gets its default ones
+  (m/mapply api.embed.common/process-query-for-dashcard-context
+            (resolve-dashcard-context token dashcard-id card-id query-params)
+            (merge (select-keys options [:constraints])
+                   {:export-format export-format
+                    :qp            qp
+                    :middleware    middleware})))
 
 (api.macros/defendpoint :get "/dashboard/:token/dashcard/:dashcard-id/card/:card-id"
   :- ::api.public/query-result-response
