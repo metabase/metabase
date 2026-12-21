@@ -123,6 +123,11 @@
                         :labels [:outcome]})
    (prometheus/counter :metabase-query-processor/cache-bytes-written
                        {:description "Serialized bytes of query results written to the results cache."})
+   (prometheus/histogram :metabase-app-db/cluster-lock-hold-ms
+                         {:description "Duration in milliseconds that the body of a cluster lock ran while holding it."
+                          :labels      [:kind]
+                          ;; holds should stay under 1s, and never pass 10s
+                          :buckets     [10 100 500 1000 5000 10000 30000 60000 300000 600000 3600000]})
    (prometheus/histogram :metabase-remote-sync/export-duration-ms
                          {:description "Duration in milliseconds that remote-sync exports took."
                           ;; 1ms -> 10minutes

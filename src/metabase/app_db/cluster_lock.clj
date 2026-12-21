@@ -3,11 +3,13 @@
 
   These locks are for quick critical sections: aim to hold one for under a second, and never for over 10 seconds.
   By default a waiter gives up after about 9 seconds, so a longer hold fails the callers waiting on it.
-  Each lock is a row lock, held until its transaction ends. Inside a caller's transaction, that is when the outermost
-  one ends, not when the body does. On PostgreSQL an open transaction also keeps vacuum from removing rows, in any
+  Each lock is a row lock, held until its transaction ends. For [[with-cluster-lock]] inside a caller's
+  transaction, that is when the outermost one ends, not when the body does. On PostgreSQL an open transaction also keeps vacuum from removing rows, in any
   table of the app DB, that died after it began.
   On H2 the lock is in-process: it opens no transaction, and a waiter waits without a limit.
   Coordinate a long job with a lease instead: a row with an expiry, which the job renews in short transactions.
+  The `metabase-app-db/cluster-lock-hold-ms` metric records every hold. A hold of a second or more is logged with the
+  lock's name, and one of 10 seconds or more is a warning.
 
   Supports two modes:
   - `:exclusive` (default) — row-level `FOR UPDATE`. Two exclusive holders of the
@@ -26,6 +28,7 @@
   manually nesting `with-cluster-lock` forms."
   (:require
    [clojure.string :as str]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.query :as mdb.query]
    [metabase.app-db.query-cancelation :as app-db.query-cancelation]
@@ -307,6 +310,41 @@
   transactional — would block against our own row lock; acquisitions fail fast instead."
   #{})
 
+(def ^:private long-hold-ms
+  "A hold at least this long is logged. Holds should be shorter than this."
+  1000)
+
+(def ^:private excessive-hold-ms
+  "A hold at least this long is logged as a warning. By then a waiter with the default retries has given up."
+  10000)
+
+(defn- report-hold!
+  "Record a hold of the locks named `lock-names`. `kind` is `:ordinary` or `:detached`.
+  The metric leaves out the names, since some hold entity IDs. The log has them."
+  [kind lock-names hold-ms]
+  (analytics/observe! :metabase-app-db/cluster-lock-hold-ms {:kind (name kind)} hold-ms)
+  (let [message (format "Held %s cluster lock %s for %s"
+                        (name kind) (str/join ", " lock-names) (u/format-milliseconds hold-ms))]
+    (cond
+      (>= hold-ms excessive-hold-ms) (log/warn message)
+      (>= hold-ms long-hold-ms)      (log/info message)
+      :else                          (log/debug message))))
+
+(defn- do-while-held
+  "Run `thunk`, the body of a hold of the locks named `lock-names`, and report how long it took.
+  An ordinary lock taken inside a caller's transaction is held for longer, until that transaction ends."
+  [kind lock-names thunk]
+  (let [timer (u/start-timer)]
+    (try
+      (thunk)
+      (finally
+        (report-hold! kind lock-names (u/since-ms timer))))))
+
+(defn- do-while-held-detached
+  [lock-name-str thunk]
+  (binding [*detached-locks-held* (conj *detached-locks-held* lock-name-str)]
+    (do-while-held :detached [lock-name-str] thunk)))
+
 (defn- do-with-cluster-locks*
   "Acquire all `locks` (each a `{:lock-name-str, :mode}` map) inside a single
   transaction, then run `thunk`."
@@ -320,7 +358,7 @@
     (t2/with-transaction [conn]
       (doseq [{:keys [lock-name-str mode]} locks]
         (acquire-lock-row! conn lock-name-str timeout-seconds mode ambient-transaction?))
-      (thunk))))
+      (do-while-held :ordinary (map :lock-name-str locks) thunk))))
 
 ;; ---------- h2 in-process rw locks ----------
 ;;
@@ -450,7 +488,7 @@
       ;; h2 does not respect the query timeout when taking the lock and is not cross-process,
       ;; so we fall back to an in-process ReentrantReadWriteLock per lock name.
       (= (mdb.connection/db-type) :h2)
-      (do-with-h2-cluster-locks* locks thunk)
+      (do-with-h2-cluster-locks* locks #(do-while-held :ordinary (map :lock-name-str locks) thunk))
 
       :else
       (let [config (assoc (merge default-retry-config retry-config)
@@ -482,32 +520,6 @@
   ([lock-options & body]
    `(do-with-cluster-lock ~lock-options (fn [] ~@body))))
 
-(def ^:private long-hold-ms
-  "A detached hold at least this long is logged. Holds should be shorter than this."
-  1000)
-
-(def ^:private excessive-hold-ms
-  "A detached hold at least this long is logged as a warning. By then a waiter with the default retries has given up."
-  10000)
-
-(defn- log-hold!
-  [lock-name-str hold-ms]
-  (let [message (format "Held detached cluster lock %s for %s" lock-name-str (u/format-milliseconds hold-ms))]
-    (cond
-      (>= hold-ms excessive-hold-ms) (log/warn message)
-      (>= hold-ms long-hold-ms)      (log/info message)
-      :else                          (log/debug message))))
-
-(defn- do-while-held
-  "Run `thunk`, the body of a detached hold of the lock named `lock-name-str`, and log how long it took."
-  [lock-name-str thunk]
-  (let [timer (u/start-timer)]
-    (try
-      (binding [*detached-locks-held* (conj *detached-locks-held* lock-name-str)]
-        (thunk))
-      (finally
-        (log-hold! lock-name-str (u/since-ms timer))))))
-
 (mu/defn do-with-detached-cluster-lock
   "Impl for [[with-detached-cluster-lock]]."
   [{:keys [lock timeout-seconds retry-config]
@@ -524,7 +536,7 @@
     (if (= (mdb.connection/db-type) :h2)
       ;; the h2 in-process lock never holds a transaction, so it is already 'detached'
       (do-with-h2-cluster-locks* [{:lock-name-str lock-name-str :mode :exclusive}]
-                                 #(do-while-held lock-name-str thunk))
+                                 #(do-while-held-detached lock-name-str thunk))
       (mdb.connection/with-unshared-connection [conn]
         (.setAutoCommit ^Connection conn false)
         (let [config (merge default-retry-config retry-config)]
@@ -549,7 +561,7 @@
             (.execute stmt "SET LOCAL idle_in_transaction_session_timeout = 0")))
         ;; the body runs outside the retry above, so its errors are never retried (its work has already
         ;; committed) and never mistaken for acquisition failure
-        (let [result (do-while-held lock-name-str thunk)]
+        (let [result (do-while-held-detached lock-name-str thunk)]
           ;; releases the row lock; on a body throw the pool's check-in rollback releases it instead
           (.commit ^Connection conn)
           result)))))
@@ -562,9 +574,8 @@
   throws (pool check-in rollback) — but `body`'s already-committed work is NOT rolled back by a throw,
   so `body` must be idempotent/self-healing (the audit boot pipeline).
 
-  This does not make a long hold cheap: except on H2, the lock's own transaction still stays open, on a connection of its
-  own, until `body` ends. Don't add callers that run for long; see the namespace docstring. A hold of 10
-  seconds or more is logged as a warning.
+  This does not make a long hold cheap: except on H2, the lock's own transaction still stays open, on a
+  connection of its own, until `body` ends. Don't add callers that run for long; see the namespace docstring.
 
   Not reentrant: re-acquiring a lock this scope already holds detached — in either detached or
   transactional form — throws instead of self-deadlocking against the dedicated connection. (The

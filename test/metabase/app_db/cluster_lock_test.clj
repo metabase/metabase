@@ -300,22 +300,30 @@
   (testing "returns the body's value and works non-concurrently"
     (is (= :ok (sut/with-detached-cluster-lock {:lock ::detached-basic} :ok)))))
 
-(deftest detached-lock-logs-long-holds-test
-  (let [lock-logs (fn [thunk]
+(deftest reports-holds-test
+  (let [hold-logs (fn [thunk]
                     (mt/with-log-messages-for-level [messages [metabase.app-db.cluster-lock :debug]]
                       (thunk)
-                      (into [] (comp (filter #(re-find #"Held detached" (:message %))) (map :level)) (messages))))]
-    (testing "the level rises with the length of the hold"
-      (are [hold-ms level] (= [level] (lock-logs #(#'sut/log-hold! "test/lock" hold-ms)))
+                      (into [] (keep (fn [{:keys [level message]}]
+                                       (when-let [[_ held] (re-find #"^Held (.*) for " message)]
+                                         [level held])))
+                            (messages))))]
+    (testing "the log level rises with the length of the hold"
+      (are [hold-ms level] (= [[level "detached cluster lock test/a, test/b"]]
+                              (hold-logs #(#'sut/report-hold! :detached ["test/a" "test/b"] hold-ms)))
         999   :debug
         1000  :info
         9999  :info
         10000 :warn))
-    (testing "a hold is logged when its body returns and when it throws"
-      (is (= [:debug] (lock-logs #(sut/with-detached-cluster-lock {:lock ::detached-log} :ok))))
-      (is (= [:debug] (lock-logs #(is (thrown-with-msg? Exception #"boom"
-                                                        (sut/with-detached-cluster-lock {:lock ::detached-log}
-                                                          (throw (ex-info "boom" {})))))))))))
+    (mt/with-prometheus-system! [_ system]
+      (doseq [[kind hold!] {"ordinary" #(sut/with-cluster-lock ::reported (%))
+                            "detached" #(sut/with-detached-cluster-lock {:lock ::reported} (%))}
+              :let         [expected [[:debug (str kind " cluster lock metabase.app-db.cluster-lock-test/reported")]]]]
+        (testing (str "a hold of an " kind " lock is reported when its body returns and when it throws")
+          (is (= expected (hold-logs #(hold! (constantly :ok)))))
+          (is (= expected (hold-logs #(is (thrown-with-msg? Exception #"boom"
+                                                            (hold! (fn [] (throw (ex-info "boom" {})))))))))
+          (is (== 2 (:count (mt/metric-value system :metabase-app-db/cluster-lock-hold-ms {:kind kind})))))))))
 
 (deftest detached-lock-body-commits-incrementally-test
   (let [email (mt/random-email)]
