@@ -1312,11 +1312,13 @@
            app-db
            lib
            lib.be
+           lib.metadata
            lib.schema
            metabot
            parameters
            permissions
            query-permissions
+           query-processor
            util}
    :model-imports #{:model/Field}}
 
