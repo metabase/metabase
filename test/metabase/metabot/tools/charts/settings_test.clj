@@ -138,9 +138,13 @@
             (settings-error (mt/native-query {:query "SELECT FROM NOWHERE"}) [{:format "percent"}])))))
 
 (deftest non-jdbc-driver-test
+  (testing "only a JDBC driver works out a query's columns without running it"
+    (is (true? (#'chart-settings/metadata-without-running? (native-query))))
+    (mt/with-dynamic-fn-redefs [driver.u/database->driver (constantly :mongo)]
+      (is (false? (#'chart-settings/metadata-without-running? (native-query))))))
   (testing "a SQL query on a database whose driver would run it to find its columns isn't run"
-    (mt/with-dynamic-fn-redefs [driver.u/database->driver (constantly :mongo)
-                                qp/result-metadata        (fn [& _] (throw (ex-info "ran the query" {})))]
+    (mt/with-dynamic-fn-redefs [chart-settings/metadata-without-running? (constantly false)
+                                qp/result-metadata                       (fn [& _] (throw (ex-info "ran it" {})))]
       (is (= {"[\"name\",\"conversion_rate\"]" {:number_style "percent"}}
              (settings (native-query) [{:column "conversion_rate" :format "percent"}]))))))
 
