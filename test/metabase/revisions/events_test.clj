@@ -143,10 +143,11 @@
             (is (= before (revisions)))))))))
 
 (defn- with-expired-search-tracking [thunk]
-  (let [indexes (search.index/indexes-handle)
-        now     (mt/original-fn #'search.index/now)]
+  (let [indexes    (search.index/indexes-handle)
+        now        (mt/original-fn #'search.index/now)
+        advance-ns (inc @#'search.index/sync-tracking-period)]
     (mc/with-bindings {indexes @indexes}
-      (mt/with-dynamic-fn-redefs [search.index/now #(+ (now) (* 6 60 1000000000))]
+      (mt/with-dynamic-fn-redefs [search.index/now #(+ (now) advance-ns)]
         (thunk)))))
 
 (defn- revision-statement-count!
@@ -167,7 +168,7 @@
                                                                                     :model_id [:in @dashboard-ids]))))))
                                          (fn [measure]
                                            (mt/with-current-user nil
-                                             ;; Refreshing search tracking in just one measurement skews the difference.
+                                             ;; Make a refresh due on one side to verify it stays out of the statement count.
                                              (if (= n 2)
                                                (with-expired-search-tracking measure)
                                                (measure)))))))
