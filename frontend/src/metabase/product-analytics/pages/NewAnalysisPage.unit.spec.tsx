@@ -32,6 +32,7 @@ import * as Urls from "metabase/urls";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
+import * as LibAnalysis from "metabase-lib/analysis";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
 import type { Dataset, Field, Table } from "metabase-types/api";
 import {
@@ -42,24 +43,21 @@ import {
   createMockDataset,
   createMockDatasetData,
   createMockField,
-  createMockProductAnalysis,
   createMockSegment,
   createMockTable,
   createMockUser,
 } from "metabase-types/api/mocks";
 
-import {
-  getQueryEventDefinition,
-  readEventDefinition,
-  toJsEventDefinition,
-} from "../event-definition";
+import { getQueryEventDefinition } from "../event-definition";
 import { getRoutes } from "../routes";
 import {
   COHORTS_DATABASE_FEATURES,
+  createJsHabitAnalysis,
   getHabitDrill,
+  getHabitInfo,
   getHabitQuery,
 } from "../test-utils";
-import { decodeSettings, encodeSettings } from "../url-state";
+import { decodeAnalysis, encodeAnalysis } from "../url-state";
 
 registerVisualizations();
 
@@ -202,11 +200,22 @@ const getUserQuery = (filterValues: string[]) =>
     ],
   });
 
-const getBaseQuery = (filterValues: string[]) =>
-  Lib.toJsQuery(getUserQuery(filterValues));
+const getUserFilters = (filterValues: string[]) =>
+  Lib.filters(getUserQuery(filterValues), -1);
 
-const getStoredSettings = (router: ReturnType<typeof setup>["router"]) =>
-  decodeSettings(router?.location.hash.replace(/^#/, "") ?? "");
+/** The URL hash of a new analysis of `SET_UP_TABLE` with `changes`. */
+const getAnalysisHash = (changes: LibAnalysis.AnalysisChanges) =>
+  `#${encodeAnalysis(createJsHabitAnalysis(SET_UP_TABLE.id, METADATA_PROVIDER, changes))}`;
+
+/** The analysis in the URL hash. */
+const getHashAnalysis = (router: ReturnType<typeof setup>["router"]) =>
+  LibAnalysis.fromJsAnalysis(
+    METADATA_PROVIDER,
+    checkNotNull(decodeAnalysis(router?.location.hash.replace(/^#/, "") ?? "")),
+  );
+
+const getHashAnalysisInfo = (router: ReturnType<typeof setup>["router"]) =>
+  LibAnalysis.displayInfo(getHashAnalysis(router));
 
 const NATIVE_QUERY = "SELECT 'analysis'";
 
@@ -326,7 +335,7 @@ describe("NewAnalysisPage", () => {
 
   it("starts another table with the default settings", async () => {
     const { router } = setup({
-      initialRoute: `${SET_UP_TABLE_ROUTE}#${encodeSettings({ granularity: "week" })}`,
+      initialRoute: `${SET_UP_TABLE_ROUTE}${getAnalysisHash({ granularity: "week" })}`,
       tables: [SET_UP_TABLE, PAGE_VIEWS_TABLE],
     });
     expect(
@@ -352,7 +361,7 @@ describe("NewAnalysisPage", () => {
 
   it("asks to discard the changes to a new analysis when leaving", async () => {
     const { router } = setup({
-      initialRoute: `${SET_UP_TABLE_ROUTE}#${encodeSettings({ granularity: "week" })}`,
+      initialRoute: `${SET_UP_TABLE_ROUTE}${getAnalysisHash({ granularity: "week" })}`,
     });
     expect(
       await screen.findByRole("button", { name: "by week" }),
@@ -487,9 +496,7 @@ describe("NewAnalysisPage", () => {
       expect(router?.location.search).toBe(
         `?kind=habit&table=${SET_UP_TABLE.id}`,
       );
-      expect(router?.location.hash).toBe(
-        `#${encodeSettings({ granularity: "week" })}`,
-      );
+      expect(getHashAnalysisInfo(router).granularity).toBe("week");
     });
 
     it("reruns the analysis with a changed date range, and keeps it in the URL", async () => {
@@ -507,13 +514,15 @@ describe("NewAnalysisPage", () => {
       expect(
         await screen.findByRole("button", { name: /Previous 30 days/ }),
       ).toBeInTheDocument();
-      expect(router?.location.hash).toBe(
-        `#${encodeSettings({ date_range: "past30days" })}`,
-      );
+      expect(getHashAnalysisInfo(router).date_range).toMatchObject({
+        type: "relative",
+        value: -30,
+        unit: "day",
+      });
       await waitFor(() => expect(getRunRequests()).toHaveLength(2));
     });
 
-    it("offers no date filter that can't be stored", async () => {
+    it("offers date ranges, and no exclusions", async () => {
       setup({ initialRoute: SET_UP_TABLE_ROUTE });
 
       await userEvent.click(
@@ -522,16 +531,15 @@ describe("NewAnalysisPage", () => {
       await userEvent.click(
         await screen.findByRole("button", { name: "Back" }),
       );
-      await userEvent.click(await screen.findByText("Exclude…"));
 
-      expect(await screen.findByText("Days of the week…")).toBeInTheDocument();
-      expect(screen.queryByText("Empty values")).not.toBeInTheDocument();
-      expect(screen.queryByText("Not empty values")).not.toBeInTheDocument();
+      expect(await screen.findByText("Fixed date range…")).toBeInTheDocument();
+      expect(screen.getByText("Relative date range…")).toBeInTheDocument();
+      expect(screen.queryByText("Exclude…")).not.toBeInTheDocument();
     });
 
     it("opens with the settings in the URL", async () => {
       setup({
-        initialRoute: `${SET_UP_TABLE_ROUTE}#${encodeSettings({ granularity: "week" })}`,
+        initialRoute: `${SET_UP_TABLE_ROUTE}${getAnalysisHash({ granularity: "week" })}`,
       });
 
       expect(
@@ -572,7 +580,7 @@ describe("NewAnalysisPage", () => {
 
     it("hides the filters when the last one is removed", async () => {
       setup({
-        initialRoute: `${SET_UP_TABLE_ROUTE}#${encodeSettings({ base_query: getBaseQuery(["u1"]) })}`,
+        initialRoute: `${SET_UP_TABLE_ROUTE}${getAnalysisHash({ filters: getUserFilters(["u1"]) })}`,
       });
       await userEvent.click(
         await screen.findByRole("button", { name: "1 filter" }),
@@ -604,7 +612,7 @@ describe("NewAnalysisPage", () => {
 
     it("counts the filters in the URL, and shows them on the Filters button", async () => {
       setup({
-        initialRoute: `${SET_UP_TABLE_ROUTE}#${encodeSettings({ base_query: getBaseQuery(["u1", "u2"]) })}`,
+        initialRoute: `${SET_UP_TABLE_ROUTE}${getAnalysisHash({ filters: getUserFilters(["u1", "u2"]) })}`,
       });
 
       expect(await screen.findByTestId("filters-count")).toHaveTextContent("2");
@@ -625,7 +633,7 @@ describe("NewAnalysisPage", () => {
 
     it("reruns the analysis without a removed filter, and keeps it in the URL", async () => {
       const { router } = setup({
-        initialRoute: `${SET_UP_TABLE_ROUTE}#${encodeSettings({ base_query: getBaseQuery(["u1", "u2"]) })}`,
+        initialRoute: `${SET_UP_TABLE_ROUTE}${getAnalysisHash({ filters: getUserFilters(["u1", "u2"]) })}`,
       });
       await waitFor(() => expect(getRunRequests()).toHaveLength(1));
       await userEvent.click(
@@ -654,13 +662,12 @@ describe("NewAnalysisPage", () => {
       expect(
         screen.getAllByTestId("filter-pill").map((pill) => pill.textContent),
       ).toEqual(["User ID is u2"]);
-      expect(getStoredSettings(router)).toMatchObject({
-        base_query: {
-          stages: [
-            { filters: [["=", {}, ["field", {}, USER_ID_FIELD_ID], "u2"]] },
-          ],
-        },
-      });
+      const filterQuery = LibAnalysis.filterQuery(getHashAnalysis(router));
+      expect(
+        Lib.filters(filterQuery, -1).map(
+          (filter) => Lib.displayInfo(filterQuery, -1, filter).displayName,
+        ),
+      ).toEqual(["User ID is u2"]);
     });
 
     it("undoes a change with browser back, and redoes it with forward", async () => {
@@ -750,11 +757,11 @@ describe("NewAnalysisPage", () => {
 
   describe("drill", () => {
     const DRILL = getHabitDrill(
-      getHabitQuery(SET_UP_TABLE, METADATA_PROVIDER),
+      getHabitQuery(SET_UP_TABLE.id, METADATA_PROVIDER),
       6,
     );
     const DRILL_LABEL = "People active on 6 days";
-    const DRILLED_ROUTE = `${SET_UP_TABLE_ROUTE}#${encodeSettings({ drill: DRILL })}`;
+    const DRILLED_ROUTE = `${SET_UP_TABLE_ROUTE}${getAnalysisHash({ drill: DRILL })}`;
     // The modal's title reads the clicked value from the chart's result, and
     // the page answers every query with the same result.
     const PERIODS_COLUMN = createMockColumn({
@@ -884,19 +891,18 @@ describe("NewAnalysisPage", () => {
         within(getActiveEvent()).getByText("Created At is today"),
       ).toBeInTheDocument();
       await waitFor(() => expect(getRunRequests()).toHaveLength(2));
-      const event = readEventDefinition(
-        getStoredSettings(router)["habit.active"],
-      );
+      const event = getHabitInfo(getHashAnalysis(router))["habit.active"];
       expect(event?.name).toBeNull();
       expect(event?.conditions).toHaveLength(1);
     });
 
     it("opens with the active event in the URL, and removes it", async () => {
-      const activeEvent = toJsEventDefinition(
-        getQueryEventDefinition(getUserQuery(["u1"]), "Signed up"),
+      const activeEvent = getQueryEventDefinition(
+        getUserQuery(["u1"]),
+        "Signed up",
       );
       const { router } = setup({
-        initialRoute: `${SET_UP_TABLE_ROUTE}#${encodeSettings({ "habit.active": activeEvent })}`,
+        initialRoute: `${SET_UP_TABLE_ROUTE}${getAnalysisHash({ "habit.active": activeEvent })}`,
       });
       await screen.findByRole("region", { name: "Setup" });
       await waitFor(() => expect(getRunRequests()).toHaveLength(1));
@@ -911,7 +917,8 @@ describe("NewAnalysisPage", () => {
       expect(
         within(getActiveEvent()).getByText("Any event"),
       ).toBeInTheDocument();
-      expect(getStoredSettings(router)["habit.active"]).toBeNull();
+      // Without the event, the analysis is a new one again.
+      expect(router?.location.hash).toBe("");
       await waitFor(() => expect(getRunRequests()).toHaveLength(2));
     });
 
@@ -932,7 +939,9 @@ describe("NewAnalysisPage", () => {
       expect(
         within(values).getByRole("radio", { name: "Percent of total" }),
       ).toBeChecked();
-      expect(getStoredSettings(router)["habit.values"]).toBe("percent");
+      expect(getHabitInfo(getHashAnalysis(router))["habit.values"]).toBe(
+        "percent",
+      );
       await waitFor(() => expect(getRunRequests()).toHaveLength(2));
     });
 
@@ -1103,7 +1112,7 @@ describe("NewAnalysisPage", () => {
       expect(
         await screen.findByRole("button", { name: "by month" }),
       ).toBeInTheDocument();
-      expect(getStoredSettings(router)).toEqual({ granularity: "month" });
+      expect(getHashAnalysisInfo(router).granularity).toBe("month");
     });
 
     it("shows the result as a cohort table", async () => {
@@ -1156,7 +1165,7 @@ describe("NewAnalysisPage", () => {
       );
 
       await waitFor(() => expect(getRunRequests()).toHaveLength(2));
-      expect(getStoredSettings(router)).toEqual({
+      expect(getHashAnalysisInfo(router)).toMatchObject({
         "cohorts.return_rule": "or-later",
       });
     });
@@ -1169,9 +1178,10 @@ describe("NewAnalysisPage", () => {
         name: "Habit analysis on Events",
         type: "product-analysis",
         table_id: SET_UP_TABLE.id,
-        product_analysis: createMockProductAnalysis({
-          base_query: getBaseQuery([]),
-        }),
+        product_analysis: createJsHabitAnalysis(
+          SET_UP_TABLE.id,
+          METADATA_PROVIDER,
+        ),
       });
       setupCardCreateEndpoint();
       setupCardEndpoints(savedCard);
@@ -1207,7 +1217,7 @@ describe("NewAnalysisPage", () => {
         type: "product-analysis",
         product_analysis: {
           kind: "habit",
-          date_range: "past90days",
+          date_range: expect.anything(),
           granularity: "day",
           "columns.person": expect.any(String),
           "columns.timestamp": expect.any(String),

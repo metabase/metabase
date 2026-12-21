@@ -4,46 +4,7 @@ import {
   type AnalysisChartSettings,
   applyDisplaySettings,
   getDisplaySettings,
-  isDisplayColors,
-  isDisplaySettings,
 } from "./display-settings";
-
-describe("isDisplaySettings", () => {
-  it.each([
-    ["an empty map", {}],
-    ["a map of chart settings", { "graph.show_values": true }],
-  ])("accepts %s", (_description, value) => {
-    expect(isDisplaySettings(value)).toBe(true);
-  });
-
-  it.each([
-    ["nothing", undefined],
-    ["null", null],
-    ["a string", "graph.show_values"],
-    ["a list", [{ "graph.show_values": true }]],
-  ])("rejects %s", (_description, value) => {
-    expect(isDisplaySettings(value)).toBe(false);
-  });
-});
-
-describe("isDisplayColors", () => {
-  it.each([
-    ["an empty map", {}],
-    ["a map of colors", { series: "#509EE3", "step.0": "#EF8C8C" }],
-  ])("accepts %s", (_description, value) => {
-    expect(isDisplayColors(value)).toBe(true);
-  });
-
-  it.each([
-    ["nothing", undefined],
-    ["null", null],
-    ["a list", ["#509EE3"]],
-    ["a color that isn't a string", { series: 1 }],
-    ["a missing color", { series: null }],
-  ])("rejects %s", (_description, value) => {
-    expect(isDisplayColors(value)).toBe(false);
-  });
-});
 
 const DERIVED: VisualizationSettings = {
   "graph.dimensions": ["periods"],

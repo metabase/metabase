@@ -1,12 +1,12 @@
 import { useMemo } from "react";
 import { match } from "ts-pattern";
 
-import { QuarterYearPicker } from "metabase/querying/common/components/QuarterYearPicker";
-import type { QuarterYearPickerValue } from "metabase/querying/common/types";
 import {
+  type QuarterYearPickerValue,
   deserializeDateParameterValue,
   serializeDateParameterValue,
-} from "metabase/querying/parameters/utils/parsing";
+} from "metabase/date-filters";
+import { QuarterYearPicker } from "metabase/querying/common/components/QuarterYearPicker";
 import type { ParameterValueOrArray } from "metabase-types/api";
 
 type DateQuarterYearPickerProps = {

@@ -1,29 +1,17 @@
 import { match } from "ts-pattern";
 import { c, t } from "ttag";
 
-import type { SegmentedControlItem } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type {
-  CohortsAnalysis,
   CohortsReturnRule,
   ProductAnalysisGranularity,
 } from "metabase-types/api";
-import { isOneOf } from "metabase-types/guards";
 
-import { getTableQuery } from "../base-query";
 import { findColumnByUniqueKey } from "../columns";
-import { SegmentedControlWidget } from "../components/SegmentedControlWidget";
-import { EventDefinitionWidget } from "../components/event-definition/EventDefinitionWidget";
-import { isJsEventDefinition, readEventDefinition } from "../event-definition";
+import { CohortsSetupSettings } from "../components/CohortsSetupSettings";
 
-import { getCommonSettings } from "./common-settings";
-import type {
-  AnalysisConfig,
-  AnalysisContext,
-  CommonSettingsOptions,
-} from "./types";
-import { withWidgetProps } from "./with-widget-props";
+import type { AnalysisConfig, ToolbarOptions } from "./types";
 
 /** The planner's result columns. */
 const COHORT_COLUMN = "cohort";
@@ -32,39 +20,8 @@ const AVG_EVENTS_COLUMN = "avg_events";
 /** A column of the planner's drill result. */
 const EVENTS_COLUMN = "events";
 
-const RETURN_RULES: readonly CohortsReturnRule[] = ["exactly", "or-later"];
-
-const COHORTS_OPTIONS: CommonSettingsOptions = {
-  counting: ["person"],
+const COHORTS_OPTIONS: ToolbarOptions = {
   granularity: ["day", "week", "month"],
-  defaultGranularity: "week",
-  breakout: false,
-};
-
-type ReturnRuleLabels = Record<CohortsReturnRule, string>;
-
-const getReturnRuleLabels = (granularity: ProductAnalysisGranularity) =>
-  match(granularity)
-    .returnType<ReturnRuleLabels>()
-    .with("day", () => ({
-      exactly: t`In that day`,
-      "or-later": t`In that day or later`,
-    }))
-    .with("week", () => ({
-      exactly: t`In that week`,
-      "or-later": t`In that week or later`,
-    }))
-    .with("month", () => ({
-      exactly: t`In that month`,
-      "or-later": t`In that month or later`,
-    }))
-    .exhaustive();
-
-const getReturnRuleItems = (
-  granularity: ProductAnalysisGranularity,
-): SegmentedControlItem<CohortsReturnRule>[] => {
-  const labels = getReturnRuleLabels(granularity);
-  return RETURN_RULES.map((value) => ({ label: labels[value], value }));
 };
 
 const getOffsetTitle = (granularity: ProductAnalysisGranularity) =>
@@ -119,60 +76,9 @@ const describeReturn = (
     )
     .exhaustive();
 
-const getEventWidgetProps = ({ table, metadataProvider }: AnalysisContext) => ({
-  tableQuery: getTableQuery(metadataProvider, table.id),
-  emptyLabel: t`Any event`,
-});
-
 export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
   options: COHORTS_OPTIONS,
-  settings: {
-    ...getCommonSettings(COHORTS_OPTIONS),
-    "cohorts.start": withWidgetProps("cohorts.start", {
-      getTitle: () => t`What marks the start of a cohort?`,
-      widget: EventDefinitionWidget,
-      getDefault: () => null,
-      isValid: (_context, settings) =>
-        settings["cohorts.start"] === null ||
-        isJsEventDefinition(settings["cohorts.start"]),
-      getProps: getEventWidgetProps,
-    }),
-    "cohorts.return": withWidgetProps("cohorts.return", {
-      getTitle: () => t`What do they have to do to count as returning?`,
-      widget: EventDefinitionWidget,
-      getDefault: () => null,
-      isValid: (_context, settings) =>
-        settings["cohorts.return"] === null ||
-        isJsEventDefinition(settings["cohorts.return"]),
-      getProps: getEventWidgetProps,
-    }),
-    "cohorts.return_rule": withWidgetProps("cohorts.return_rule", {
-      getTitle: () => t`Counts as retained if they return…`,
-      widget: SegmentedControlWidget,
-      getDefault: (): CohortsReturnRule => "exactly",
-      isValid: (_context, settings) =>
-        isOneOf(RETURN_RULES, settings["cohorts.return_rule"]),
-      getProps: (_context, settings) => ({
-        data: getReturnRuleItems(settings.granularity),
-      }),
-    }),
-  },
-  getPlannerState: (settings, commonState) => ({
-    ...commonState,
-    kind: "cohorts",
-    "cohorts.start": readEventDefinition(settings["cohorts.start"]),
-    "cohorts.return": readEventDefinition(settings["cohorts.return"]),
-    "cohorts.return_rule": settings["cohorts.return_rule"],
-  }),
-  // The return type is spelled out so that a key the analysis doesn't have is
-  // an error: a returned object is only checked for extra keys against one.
-  getProductAnalysis: (settings, commonAnalysis): CohortsAnalysis => ({
-    ...commonAnalysis,
-    kind: "cohorts",
-    "cohorts.start": settings["cohorts.start"],
-    "cohorts.return": settings["cohorts.return"],
-    "cohorts.return_rule": settings["cohorts.return_rule"],
-  }),
+  SetupSettings: CohortsSetupSettings,
   getTitle: () => t`Do people keep coming back?`,
   getDisplay: () => "cohort",
   getVizSettings: () => ({
@@ -186,10 +92,10 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
   getDefaultDisplaySettings: () => ({}),
   // The cohort table has its own base color, among its display settings.
   getColorSlots: () => [],
-  getDrillVizSettings: (settings, baseQuery) => {
-    const person = findColumnByUniqueKey(baseQuery, settings["columns.person"]);
+  getDrillVizSettings: (info, { eventQuery }) => {
+    const person = findColumnByUniqueKey(eventQuery, info["columns.person"]);
     const personInfo =
-      person !== undefined ? Lib.displayInfo(baseQuery, -1, person) : null;
+      person !== undefined ? Lib.displayInfo(eventQuery, -1, person) : null;
     return {
       column_settings: {
         // The planner joins the people in, and a joined column's own title
@@ -205,7 +111,7 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
           time_enabled: null,
         },
         [getColumnKey({ name: OFFSET_COLUMN })]: {
-          column_title: getOffsetTitle(settings.granularity),
+          column_title: getOffsetTitle(info.granularity),
         },
         [getColumnKey({ name: EVENTS_COLUMN })]: {
           column_title: t`Return events`,
@@ -213,15 +119,15 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
       },
     };
   },
-  describeDrill: (settings, values) => {
+  describeDrill: (info, values) => {
     const cohort = values.get(COHORT_COLUMN)?.displayValue;
     const offset = values.get(OFFSET_COLUMN)?.value;
     if (cohort === undefined || typeof offset !== "number") {
       return null;
     }
     return describeReturn(
-      settings.granularity,
-      settings["cohorts.return_rule"],
+      info.granularity,
+      info["cohorts.return_rule"],
       cohort,
       offset,
     );

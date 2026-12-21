@@ -3,6 +3,7 @@ import { t } from "ttag";
 
 import { Button, Group, Icon, Tooltip } from "metabase/ui";
 import type * as Lib from "metabase-lib";
+import type * as LibAnalysis from "metabase-lib/analysis";
 import type {
   CardDisplayType,
   ProductAnalyticsKind,
@@ -11,7 +12,7 @@ import type {
   VisualizationSettings,
 } from "metabase-types/api";
 
-import type { CommonSettings, CommonSettingsOptions } from "../analyses/types";
+import type { ToolbarOptions } from "../analyses/types";
 import type { RoleColumnChange } from "../role-column-changes";
 
 import { EventTablePicker } from "./EventTablePicker";
@@ -28,12 +29,13 @@ type AnalysisToolbarProps = {
   table: Table | undefined;
   isTableLoading: boolean;
   isTablePickerInitiallyOpened: boolean;
-  settings: CommonSettings | undefined;
-  options: CommonSettingsOptions;
+  analysisInfo: LibAnalysis.AnalysisDisplayInfo | undefined;
+  options: ToolbarOptions;
   display: CardDisplayType | undefined;
   vizSettings: VisualizationSettings | undefined;
   query: Lib.Query | undefined;
-  baseQuery: Lib.Query | undefined;
+  filterQuery: Lib.Query | undefined;
+  breakoutQuery: Lib.Query | undefined;
   areFiltersExpanded: boolean;
   isSegmentsOpen: boolean;
   isSetupOpen: boolean;
@@ -43,9 +45,9 @@ type AnalysisToolbarProps = {
   roleColumnChanges: RoleColumnChange[];
   /** Absent when the table is fixed, as it is for a saved analysis. */
   onTableChange?: (tableId: TableId) => void;
-  onChangeSettings: (changes: Partial<CommonSettings>) => void;
+  onChangeAnalysis: (changes: LibAnalysis.AnalysisChanges) => void;
   onToggleFilters: () => void;
-  onAddFilter: (baseQuery: Lib.Query) => void;
+  onAddFilter: (filterQuery: Lib.Query) => void;
   onToggleSegments: () => void;
   onToggleSetup: () => void;
   onSave: () => void;
@@ -58,12 +60,13 @@ export const AnalysisToolbar = ({
   table,
   isTableLoading,
   isTablePickerInitiallyOpened,
-  settings,
+  analysisInfo,
   options,
   display,
   vizSettings,
   query,
-  baseQuery,
+  filterQuery,
+  breakoutQuery,
   areFiltersExpanded,
   isSegmentsOpen,
   isSetupOpen,
@@ -72,7 +75,7 @@ export const AnalysisToolbar = ({
   actionsMenu,
   roleColumnChanges,
   onTableChange,
-  onChangeSettings,
+  onChangeAnalysis,
   onToggleFilters,
   onAddFilter,
   onToggleSegments,
@@ -104,7 +107,7 @@ export const AnalysisToolbar = ({
           </Button>
         )}
         <FiltersButton
-          query={baseQuery}
+          query={filterQuery}
           isExpanded={areFiltersExpanded}
           onToggle={onToggleFilters}
           onAdd={onAddFilter}
@@ -115,27 +118,27 @@ export const AnalysisToolbar = ({
             px="sm"
             aria-label={t`Event segments`}
             aria-pressed={isSegmentsOpen}
-            disabled={settings === undefined}
+            disabled={analysisInfo === undefined}
             leftSection={<Icon name="segment" />}
             onClick={onToggleSegments}
           />
         </Tooltip>
       </Button.Group>
-      {settings !== undefined && (
+      {analysisInfo !== undefined && (
         <Button.Group>
-          <CountingMenu value={settings.counting} />
-          {options.breakout && (
+          <CountingMenu value={analysisInfo.counting} />
+          {"breakout" in analysisInfo && (
             <BreakoutButton
-              query={baseQuery}
-              value={settings.breakout}
-              onChange={(breakout) => onChangeSettings({ breakout })}
+              query={breakoutQuery}
+              value={analysisInfo.breakout}
+              onChange={(breakout) => onChangeAnalysis({ breakout })}
             />
           )}
         </Button.Group>
       )}
       <SetupButton
         isSetupOpen={isSetupOpen}
-        disabled={settings === undefined}
+        disabled={analysisInfo === undefined}
         tableName={table?.display_name}
         roleColumnChanges={roleColumnChanges}
         onToggleSetup={onToggleSetup}
@@ -143,16 +146,16 @@ export const AnalysisToolbar = ({
       />
     </Group>
     <Group gap="sm">
-      {settings !== undefined && (
+      {analysisInfo !== undefined && (
         <>
           <DateRangeButton
-            value={settings.date_range}
-            onChange={(date_range) => onChangeSettings({ date_range })}
+            value={analysisInfo.date_range}
+            onChange={(date_range) => onChangeAnalysis({ date_range })}
           />
           <GranularityButton
-            value={settings.granularity}
+            value={analysisInfo.granularity}
             units={options.granularity}
-            onChange={(granularity) => onChangeSettings({ granularity })}
+            onChange={(granularity) => onChangeAnalysis({ granularity })}
           />
         </>
       )}

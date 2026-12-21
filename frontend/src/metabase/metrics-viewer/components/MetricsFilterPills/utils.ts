@@ -1,7 +1,7 @@
 import { t } from "ttag";
 
 import { getDatePickerValue } from "metabase/common/metrics/utils/dates";
-import { getDateFilterDisplayName } from "metabase/querying/common/utils/dates";
+import { getDateFilterDisplayName } from "metabase/date-filters";
 import * as Lib from "metabase-lib";
 import * as LibMetric from "metabase-lib/metric";
 

@@ -3,13 +3,13 @@ import type { ReactNode } from "react";
 
 import { renderWithProviders, screen } from "__support__/ui";
 import { waitForFloatingPosition } from "__support__/utils";
-import { DATE_PICKER_UNITS } from "metabase/querying/common/constants";
-import type {
-  DatePickerTruncationUnit,
-  DatePickerUnit,
-  RelativeDatePickerValue,
-  RelativeIntervalDirection,
-} from "metabase/querying/common/types";
+import {
+  DATE_PICKER_UNITS,
+  type DatePickerTruncationUnit,
+  type DatePickerUnit,
+  type RelativeDatePickerValue,
+  type RelativeIntervalDirection,
+} from "metabase/date-filters";
 
 import type { DatePickerSubmitButtonProps } from "../../types";
 

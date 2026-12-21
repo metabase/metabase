@@ -15,8 +15,6 @@
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.analysis :as lib.analysis]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata.column :as lib.metadata.column]
-   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -37,7 +35,6 @@
    [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.query-processor.middleware.permissions :as qp.perms]
-   [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.streaming :as qp.streaming]
@@ -496,7 +493,7 @@
                                                       [:size_x ms/PositiveInt]
                                                       [:size_y ms/PositiveInt]]]]
    [:product_analysis       {:optional true} [:maybe {:decode/api #(some-> % u/kebab-keys)}
-                                              ::lib.schema/product-analysis]]
+                                              ::lib.analysis/analysis]]
    [:source_card_id         {:optional true} [:maybe ms/PositiveInt]]])
 
 (defn- check-parameter-permissions
@@ -519,28 +516,22 @@
       (queries.card/place-new-dashboard-questions! [created] [card])
       created)))
 
-;; TODO: parsing the date range belongs in the planner too, but presently it depends on a JVM-specific namespace of
-;; params.dates. we should factor out the jvm-specific bits because they aren't relevant to what we need and move
-;; this functionality into lib.analysis.
-(defn- date-range-filter
-  "The condition that keeps the rows of `base-query` in `date-range`, by its column with the key `timestamp-key`."
-  [base-query date-range timestamp-key]
-  (let [timestamp (api/check-400 (lib.metadata.column/column-with-unique-key base-query timestamp-key)
-                                 (tru "columns.timestamp must refer to column in query"))]
-    (api/check-400 (try
-                     (params.dates/date-string->filter date-range (lib/ref timestamp))
-                     (catch Exception _))
-                   (tru "unsupported date_range"))))
-
 (defn- maybe-update-analysis-query [{analysis :product_analysis :as card-update} old-card]
   (if (and analysis (= :product-analysis (or (:type card-update) (:type old-card))))
-    (let [base-query (:base-query analysis)
-          base-query (lib/query (lib-be/application-database-metadata-provider (:database base-query)) base-query)
-          date-range (date-range-filter base-query (:date-range analysis) (:columns.timestamp analysis))]
-      (assoc card-update :dataset_query (lib.analysis/->mbql (assoc analysis
-                                                                    :base-query base-query
-                                                                    :date-range date-range))))
+    (let [analysis (-> analysis
+                       (dissoc :drill) ; should never be saved
+                       (update :base-query #(lib/query (lib-be/application-database-metadata-provider (:database %)) %))
+                       lib.analysis/validate!)]
+      (assoc card-update :dataset_query (lib.analysis/->mbql analysis)))
     card-update))
+
+(defn- card-to-run
+  "The Card with `card-id`, to run, when the current user can read it. A product analysis gets its query from its
+  analysis again, whose errors say what's wrong with it, so they only reach someone who can read it."
+  [card-id]
+  (-> (queries-rest.db/card card-id)
+      api/read-check
+      (maybe-update-analysis-query nil)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -624,7 +615,7 @@
    [:dashboard_id           {:optional true} [:maybe ms/PositiveInt]]
    [:dashboard_tab_id {:optional true} [:maybe ms/PositiveInt]]
    [:product_analysis {:optional true} [:maybe {:decode/api #(some-> % u/kebab-keys)}
-                                        ::lib.schema/product-analysis]]])
+                                        ::lib.analysis/analysis]]])
 
 (defn- populate-collection-id
   "`card-updates` with the `collection-id` that [[queries/actual-collection-id]] gives them when they change the
@@ -888,13 +879,9 @@
    request]
   (let [resolved-card-id (eid-translation/->id-or-404 :model/Card card-id)
         _                (some-> (data-apps/request-data-app request) (data-apps/check-card resolved-card-id))
-        card             (-> (queries-rest.db/card resolved-card-id)
-                             (api/check-404)
-                             (maybe-update-analysis-query nil))]
+        card             (card-to-run resolved-card-id)]
     (if stored_result_id
-      (do
-        (api/read-check card)
-        (serve-cached-stored-result resolved-card-id stored_result_id sort))
+      (serve-cached-stored-result resolved-card-id stored_result_id sort)
       (do
         (when dashboard_id
           (api/read-check :model/Dashboard dashboard_id))
@@ -933,9 +920,7 @@
        [:csv_include_bom {:default false} ms/BooleanValue]]
    request]
   (some-> (data-apps/request-data-app request) (data-apps/check-card card-id))
-  (let [card (-> (queries-rest.db/card card-id)
-                 (api/check-404)
-                 (maybe-update-analysis-query nil))]
+  (let [card (card-to-run card-id)]
     (qp.card/process-query-for-card
      card export-format
      :parameters  parameters

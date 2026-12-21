@@ -1,4 +1,4 @@
-import * as Lib from "metabase-lib";
+import * as LibAnalysis from "metabase-lib/analysis";
 import { createMockDatabase } from "metabase-types/api/mocks";
 
 import {
@@ -6,8 +6,8 @@ import {
   canDatabaseRunAnyAnalysisKind,
 } from "./analysis-kinds";
 
-const COHORTS_FEATURES = Lib.productAnalyticsRequiredFeatures("cohorts");
-const HABIT_FEATURES = Lib.productAnalyticsRequiredFeatures("habit");
+const COHORTS_FEATURES = LibAnalysis.requiredFeatures("cohorts");
+const HABIT_FEATURES = LibAnalysis.requiredFeatures("habit");
 
 describe("canDatabaseRunAnalysisKind", () => {
   it("is true for Cohorts on a database with every feature Cohorts needs", () => {

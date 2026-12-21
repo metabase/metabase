@@ -1,8 +1,10 @@
 import { dayjs } from "metabase/dayjs";
+import * as Lib from "metabase-lib";
+
 import {
   DATE_PICKER_EXTRACTION_UNITS,
   DATE_PICKER_TRUNCATION_UNITS,
-} from "metabase/querying/common/constants";
+} from "./constants";
 import type {
   DateFilterValue,
   DatePickerExtractionUnit,
@@ -14,14 +16,7 @@ import type {
   QuarterYearPickerValue,
   RelativeDatePickerValue,
   SpecificDatePickerValue,
-} from "metabase/querying/common/types";
-import * as Lib from "metabase-lib";
-
-export {
-  formatDate,
-  getDateFilterDisplayName,
-  type DateFilterDisplayOpts,
-} from "metabase/querying/common/utils/dates";
+} from "./types";
 
 export function isDatePickerUnit(unit: string): unit is DatePickerUnit {
   return isDatePickerTruncationUnit(unit) || isDatePickerExtractionUnit(unit);

@@ -1,7 +1,7 @@
 import type {
   DatePickerTruncationUnit,
   RelativeDatePickerValue,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 import * as Lib from "metabase-lib";
 
 import { DEFAULT_OFFSETS } from "./constants";

@@ -3,7 +3,7 @@ import { useDisclosure } from "@mantine/hooks";
 import type {
   DatePickerShortcut,
   RelativeIntervalDirection,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 import { SearchFilterDateDisplay } from "metabase/querying/filters/components/SearchFilterDateDisplay";
 import { SearchFilterDatePicker } from "metabase/querying/filters/components/SearchFilterDatePicker";
 import { Popover } from "metabase/ui";

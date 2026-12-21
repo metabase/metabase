@@ -6698,8 +6698,9 @@
   (let [mp         (mt/metadata-provider)
         base-query (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
     {:kind              "habit"
+     :counting "person"
      :base_query        base-query
-     :date_range        "past100years"
+     :date_range        (lib/time-interval (returned-column base-query "CREATED_AT") -100 :year)
      :columns.person    (column-key base-query "USER_ID")
      :columns.timestamp (column-key base-query "CREATED_AT")
      :habit.values      "count"
@@ -6714,12 +6715,13 @@
               user-id-column (m/find-first (comp #{"USER_ID"} :name)
                                            (lib/returned-columns base-query))
               user-id-field (lib.metadata.column/column-unique-key user-id-column)
-              created-at-field (lib.metadata.column/column-unique-key
-                                (m/find-first (comp #{"CREATED_AT"} :name)
-                                              (lib/returned-columns base-query)))
+              created-at-column (m/find-first (comp #{"CREATED_AT"} :name)
+                                              (lib/returned-columns base-query))
+              created-at-field (lib.metadata.column/column-unique-key created-at-column)
               analysis {:kind "habit"
+                        :counting "person"
                         :base_query base-query
-                        :date_range "past100years"
+                        :date_range (lib/time-interval created-at-column -100 :year)
                         :columns.person user-id-field
                         :columns.timestamp created-at-field
                         :habit.values "count"
@@ -6774,7 +6776,19 @@
                                   (assoc-in card [:product_analysis :kind] "determination"))
             (mt/user-http-request :rasta :post 400 "card"
                                   (assoc-in card [:product_analysis :date_range]
-                                            "since the dawn of time")))
+                                            "since the dawn of time"))
+            (testing "with a date condition that isn't a date range"
+              (mt/user-http-request :rasta :post 400 "card"
+                                    (assoc-in card [:product_analysis :date_range]
+                                              (lib/is-null created-at-column))))
+            (testing "with a date range whose field ref has no types"
+              (mt/user-http-request :rasta :post 200 "card"
+                                    (assoc-in card [:product_analysis :date_range]
+                                              ["time-interval" {} ["field" {} (mt/id :orders :created_at)] -30 "day"])))
+            (testing "with an Event time column the table doesn't have"
+              (mt/user-http-request :rasta :post 400 "card"
+                                    (assoc-in card [:product_analysis :columns.timestamp]
+                                              "column-unique-key-v1$NOT_A_COLUMN"))))
           (testing "running a card's query"
             (is (=? {:row_count 35
                      :status "completed"}
@@ -6787,7 +6801,7 @@
                                                 {:format_rows true})))))
           (testing "updating date range affects results"
             (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
-                                  {:product_analysis (assoc analysis :date_range "past1days")})
+                                  {:product_analysis (assoc analysis :date_range (lib/time-interval created-at-column -1 :day))})
             (is (=? {:row_count 0
                      :status "completed"}
                     (mt/user-http-request :crowberto :post 202
@@ -6851,7 +6865,25 @@
                                                    :display.colors   {:series "#EF8C8C"}))
             analysis (t2/select-one-fn :product_analysis :model/Card :id card-id)]
         (is (= {"series" "#EF8C8C"} (:display.colors analysis)))
-        (is (nil? (mr/explain :metabase.lib.schema/product-analysis analysis)))))))
+        (is (nil? (mr/explain :metabase.lib.analysis/analysis analysis)))))))
+
+(deftest run-product-analysis-without-its-person-column-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-model-cleanup [:model/Card]
+        (let [card-id   (create-analysis-card! (orders-habit-analysis))
+              analysis  (t2/select-one-fn :product_analysis :model/Card :id card-id)
+              query-url (format "card/%d/query" card-id)]
+          (t2/update! :model/Card :id card-id
+                      {:product_analysis (assoc analysis :columns.person "column-unique-key-v1$GONE")})
+          (doseq [url [query-url (str query-url "/json")]]
+            (testing url
+              (testing "says what's missing"
+                (is (= "Couldn't find the Person column"
+                       (mt/user-http-request :crowberto :post 400 url))))
+              (testing "but not to someone who can't read the card"
+                (is (= "You don't have permissions to do that."
+                       (mt/user-http-request :rasta :post 403 url)))))))))))
 
 (deftest product-analysis-query-metadata-test
   (mt/with-full-data-perms-for-all-users!
@@ -6884,7 +6916,7 @@
           (is (=? {:kind              :habit
                    :granularity       :day
                    :habit.values      :count
-                   :date-range        "past100years"
+                   :date-range        [:time-interval {} [:field {} (mt/id :orders :created_at)] -100 :year]
                    :columns.person    (:columns.person first-analysis)
                    :columns.timestamp (:columns.timestamp first-analysis)
                    :display.settings  {:graph.show_values true}
@@ -6897,13 +6929,14 @@
 (defn- orders-cohorts-analysis
   "A Cohorts analysis of the orders table by month, as a request sends it."
   []
-  (-> (orders-habit-analysis)
-      (dissoc :habit.values)
-      (assoc :kind                "cohorts"
-             :granularity         "month"
-             ;; It ends after the last order, in April 2020.
-             :date_range          "2016-01-01~2021-06-30"
-             :cohorts.return_rule "exactly")))
+  (let [{:keys [base_query] :as analysis} (orders-habit-analysis)]
+    (-> analysis
+        (dissoc :habit.values)
+        (assoc :kind                "cohorts"
+               :granularity         "month"
+               ;; It ends after the last order, in April 2020.
+               :date_range          (lib/between (returned-column base_query "CREATED_AT") "2016-01-01" "2021-06-30")
+               :cohorts.return_rule "exactly"))))
 
 (defn- month-number [timestamp]
   (+ (* 12 (parse-long (subs timestamp 0 4)))
@@ -7001,11 +7034,11 @@
                                                    :last-period (month-number
                                                                  (str (java.time.LocalDate/now
                                                                        java.time.ZoneOffset/UTC)))}))
-                   (cells-of (assoc (orders-cohorts-analysis) :date_range "2016-01-01~2100-12-31")))))
+                   (cells-of (assoc (orders-cohorts-analysis) :date_range (lib/between created-at "2016-01-01" "2100-12-31"))))))
           (testing "a range open at its end observes them up to the last event"
             (is (= (comparable-cohort-cells
                     (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
-                   (cells-of (assoc (orders-cohorts-analysis) :date_range "2016-01-01~")))))
+                   (cells-of (assoc (orders-cohorts-analysis) :date_range (lib/> created-at "2016-01-01"))))))
           (testing "a period nobody did anything in has its cells too"
             (let [gappy (lib/filter base-query (lib/or (lib/< created-at "2018-01-01")
                                                        (lib/>= created-at "2018-04-01")))]
@@ -7021,9 +7054,9 @@
                       (t2/select-one-fn :product_analysis :model/Card :id card-id)))
               (is (=? {:product_analysis {:kind "cohorts", :cohorts.return_rule "exactly"}}
                       (mt/user-http-request :crowberto :get 200 (str "card/" card-id))))))
-          (testing "the settings every kind has on the page, but Cohorts doesn't save, are dropped"
-            (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis) :counting "person", :breakout nil))]
-              (is (= #{:kind :base-query :date-range :columns.person :columns.timestamp :granularity
+          (testing "a setting Cohorts doesn't have isn't saved"
+            (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis) :breakout nil))]
+              (is (= #{:kind :base-query :date-range :columns.person :columns.timestamp :counting :granularity
                        :cohorts.return-rule}
                      (set (keys (t2/select-one-fn :product_analysis :model/Card :id card-id)))))))
           (testing "the analysis is checked by its kind"
@@ -7052,6 +7085,7 @@
                 on-model   (fn [analysis]
                              (assoc analysis
                                     :base_query        base-query
+                                    :date_range        (lib/time-interval (returned-column base-query "CREATED_AT") -100 :year)
                                     :columns.person    (column-key base-query "USER_ID")
                                     :columns.timestamp (column-key base-query "CREATED_AT")))]
             (doseq [analysis [(orders-habit-analysis) (orders-cohorts-analysis)]]

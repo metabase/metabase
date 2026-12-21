@@ -15,7 +15,7 @@ import {
   screen,
   waitFor,
 } from "__support__/ui";
-import * as Lib from "metabase-lib";
+import * as LibAnalysis from "metabase-lib/analysis";
 import type {
   Database,
   ProductAnalyticsKind,
@@ -61,11 +61,11 @@ const UNFINISHED_TABLE = createMockTable({
 
 const DATABASE = createMockDatabase({
   id: SET_UP_TABLE.db_id,
-  features: Lib.productAnalyticsRequiredFeatures("habit"),
+  features: LibAnalysis.requiredFeatures("habit"),
 });
 const COHORTS_DATABASE = createMockDatabase({
   id: SET_UP_TABLE.db_id,
-  features: Lib.productAnalyticsRequiredFeatures("cohorts"),
+  features: LibAnalysis.requiredFeatures("cohorts"),
 });
 
 type SetupOpts = {

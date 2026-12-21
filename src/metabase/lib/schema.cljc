@@ -6,7 +6,7 @@
   Some primitives below are duplicated from [[metabase.util.malli.schema]] since that's not `.cljc`. Other stuff is
   copied from [[metabase.legacy-mbql.schema]] so this can exist completely independently; hopefully at some point in the
   future we can deprecate that namespace and eventually do away with it entirely."
-  (:refer-clojure :exclude [ref every? some select-keys empty? get-in update-keys run!])
+  (:refer-clojure :exclude [ref every? some select-keys empty? get-in run!])
   (:require
    [clojure.set :as set]
    [medley.core :as m]
@@ -38,7 +38,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [every? select-keys some empty? get-in update-keys run!]]))
+   [metabase.util.performance :refer [every? select-keys some empty? get-in run!]]))
 
 (comment metabase.lib.schema.expression.arithmetic/keep-me
          metabase.lib.schema.expression.conditional/keep-me
@@ -905,46 +905,3 @@
   [:and
    [:ref ::query]
    [:fn {:error/message "native-only query"} native-only-query?]])
-
-(mr/def ::product-analysis.event
-  [:map
-   [:name       [:maybe :string]]
-   [:conditions [:sequential {:min 1} ::expression/boolean]]])
-
-(mr/def ::product-analysis.common
-  "What every kind of analysis saves."
-  [:map {:closed true}
-   [:base-query ::query]
-   [:date-range :string]
-   [:columns.person :string]
-   [:columns.timestamp :string]
-   ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
-   ;; analysis's color slot.
-   [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
-   [:display.colors {:optional true} [:map-of
-                                      ;; The keys are color slot names like "series", so they are strings. The
-                                      ;; Card model reads its JSON with keyword keys, so without this an analysis
-                                      ;; with a picked color wouldn't match its own schema once it's read.
-                                      {:decode/normalize #(cond-> % (map? %) (update-keys common/normalize-string-key))}
-                                      :string :string]]])
-
-(mr/def ::product-analysis
-  "A saved analysis. Each kind has its own settings, so a setting of one kind isn't accepted on another."
-  [:multi {:dispatch      (fn [analysis] (some-> (:kind analysis) keyword))
-           :error/message "Invalid analysis :kind"}
-   [:habit   [:merge
-              ::product-analysis.common
-              [:map {:closed true}
-               [:kind [:= {:decode/normalize keyword} :habit]]
-               [:habit.active {:optional true} [:maybe ::product-analysis.event]]
-               [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
-               [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]
-               [:breakout {:optional true} [:maybe ::breakout]]]]]
-   [:cohorts [:merge
-              ::product-analysis.common
-              [:map {:closed true}
-               [:kind [:= {:decode/normalize keyword} :cohorts]]
-               [:cohorts.start {:optional true} [:maybe ::product-analysis.event]]
-               [:cohorts.return {:optional true} [:maybe ::product-analysis.event]]
-               [:cohorts.return-rule [:enum {:decode/normalize keyword} :exactly :or-later]]
-               [:granularity [:enum {:decode/normalize keyword} :day :week :month]]]]]])

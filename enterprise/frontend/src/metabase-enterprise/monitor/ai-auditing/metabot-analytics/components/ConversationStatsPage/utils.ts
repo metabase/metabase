@@ -1,4 +1,4 @@
-import { deserializeDateParameterValue } from "metabase/querying/parameters/utils/parsing";
+import { deserializeDateParameterValue } from "metabase/date-filters";
 
 import type { UsageStatsMetric } from "./query-utils";
 

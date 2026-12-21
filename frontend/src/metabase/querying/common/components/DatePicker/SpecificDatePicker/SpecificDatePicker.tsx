@@ -5,7 +5,7 @@ import type {
   DatePickerUnit,
   SpecificDatePickerOperator,
   SpecificDatePickerValue,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 import { Divider, Flex, PopoverBackButton, Tabs } from "metabase/ui";
 
 import type { DatePickerSubmitButtonProps } from "../types";

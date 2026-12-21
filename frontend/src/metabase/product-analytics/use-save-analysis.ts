@@ -14,24 +14,30 @@ import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { getRegisteredDefaultSize } from "metabase/viz-core";
+import * as LibAnalysis from "metabase-lib/analysis";
 import type Question from "metabase-lib/v1/Question";
 import type {
   Card,
   CardDisplayType,
+  CreateProductAnalysisCardRequest,
   DashboardCardSize,
   DashboardTabId,
   DatasetQuery,
+  VisualizationSettings,
 } from "metabase-types/api";
 
-import type { AnalysisCard } from "./analysis-card";
 import type { JUST_CREATED_STATE } from "./use-add-to-dashboard-toast";
 
 type UseSaveAnalysisOptions = {
   savedCard: Card | undefined;
-  /** Undefined until the analysis's query is built. */
-  card: AnalysisCard | undefined;
+  /** What a new card is named by default. */
+  name: string;
+  /** The analysis can be saved once this and its query and chart are known. */
+  analysis: LibAnalysis.Analysis | undefined;
   /** The analysis's query, for the save modal's question. */
   datasetQuery: DatasetQuery | undefined;
+  display: CardDisplayType | undefined;
+  vizSettings: VisualizationSettings | undefined;
   hasUnsavedChanges: boolean;
   /** The router state for the navigation to a new card's page. */
   createdState: typeof JUST_CREATED_STATE;
@@ -51,8 +57,11 @@ type UseSaveAnalysisOptions = {
  */
 export const useSaveAnalysis = ({
   savedCard,
-  card,
+  name,
+  analysis,
   datasetQuery,
+  display,
+  vizSettings,
   hasUnsavedChanges,
   createdState,
 }: UseSaveAnalysisOptions) => {
@@ -85,10 +94,21 @@ export const useSaveAnalysis = ({
         !savedCard.archived &&
         (savedCard.can_write || canWriteToCollections === true)
       : canWriteToCollections === true;
-  const isSaveDisabled = card === undefined || datasetQuery === undefined;
+  const isSaveDisabled =
+    analysis === undefined ||
+    datasetQuery === undefined ||
+    display === undefined ||
+    vizSettings === undefined;
 
   const handleSave = () => {
-    if (canSave && card !== undefined && datasetQuery !== undefined) {
+    if (canSave && !isSaveDisabled) {
+      const card: AnalysisCard = {
+        name: savedCard?.name ?? name,
+        type: "product-analysis",
+        display,
+        visualization_settings: vizSettings,
+        product_analysis: LibAnalysis.toJsAnalysis(analysis),
+      };
       setSaveRequest({ card, datasetQuery, savedCard });
     }
   };
@@ -180,6 +200,12 @@ export const useSaveAnalysis = ({
     isLocationAllowed: () => isLeavingAfterSaveRef.current,
   };
 };
+
+/** What's saved: the card, without where it goes. */
+type AnalysisCard = Pick<
+  CreateProductAnalysisCardRequest,
+  "name" | "type" | "visualization_settings" | "product_analysis"
+> & { display: CardDisplayType };
 
 type SaveRequest = {
   card: AnalysisCard;
