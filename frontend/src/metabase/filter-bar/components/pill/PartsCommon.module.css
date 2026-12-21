@@ -56,6 +56,8 @@
 }
 
 .parts[data-text] {
+  /* align prompt, caret, and new query */
+  margin-left: calc(var(--mantine-spacing-xxs) * -1);
   padding-right: 0;
   border-right: none;
 }

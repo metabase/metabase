@@ -41,6 +41,7 @@ type PopoverView<F> =
       step: DraftStep;
       groups: SuggestionGroup<DraftPick<F>>[];
       exact: DraftPick<F> | null;
+      selectFirstByDefault: boolean;
     };
 
 const getPopoverView = <F,>({
@@ -62,7 +63,8 @@ const getPopoverView = <F,>({
   const { editor, range, query } = suggestion;
   const { doc } = editor.state;
   const draft = findDraftStartingAt(doc, range.from);
-  const list = match(draft ? readDraft(draft) : null)
+  const draftState = draft ? readDraft(draft) : null;
+  const list = match(draftState)
     .with(P.union(null, { step: "column" }), () =>
       getColumnSuggestions(
         adapter.tree(getTreeIndexAt(doc, range.from)).columnGroups(),
@@ -81,7 +83,14 @@ const getPopoverView = <F,>({
   if (!list || list.groups.length === 0) {
     return null;
   }
-  return { type: "suggestionList", suggestion, ...list };
+  // An edited part is kept, not replaced by the first suggestion, until user types
+  const isEditedPart = Boolean(draftState?.edited);
+  return {
+    type: "suggestionList",
+    suggestion,
+    ...list,
+    selectFirstByDefault: list.step === "operator" && !isEditedPart,
+  };
 };
 
 type FilterPopoverProps<F> = {
@@ -161,7 +170,7 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
             ))
             .with(
               { type: "suggestionList" },
-              ({ suggestion, step, groups, exact }) => (
+              ({ suggestion, step, groups, exact, selectFirstByDefault }) => (
                 <SuggestionList
                   key={step}
                   groups={groups}
@@ -169,7 +178,7 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
                   exact={exact}
                   keys={keyHandlerRef}
                   footer={step === "column" && <LogicOperatorsFooter />}
-                  selectFirstByDefault={step !== "column"}
+                  selectFirstByDefault={selectFirstByDefault}
                   onPick={suggestion.pick}
                 />
               ),
