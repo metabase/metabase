@@ -354,11 +354,11 @@
   ([engine active]
    ;; Read `active` last: probing for it can hit the app DB, and these cases do not need it.
    (cond
-     (not (known-engine? engine))     :unknown
-     (not (supported-engine? engine)) :unsupported
-     (= engine :search.engine/in-place) :ok
+     (not (known-engine? engine))                          :unknown
+     (not (supported-engine? engine))                      :unsupported
+     (= engine :search.engine/in-place)                    :ok
      (contains? (set (or active (active-engines))) engine) :ok
-     :else                            :inactive)))
+     :else                                                 :inactive)))
 
 (defn fallback-engine
   "The engine to mix results with and fall back to when `engine` cannot serve alone.
