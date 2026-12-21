@@ -19,6 +19,12 @@
   Under normal situations it shouldn't be rebound, but it's dynamic to make unit testing easier."
   1000)
 
+(defn db-fetch-limit
+  "The rows a search engine fetches: one more than [[*db-max-results*]], so that search can tell a result that fills
+  the cap from one that the cap cut short."
+  []
+  (inc *db-max-results*))
+
 (def ^:const max-filtered-results
   "Number of results to return in an API response"
   1000)

@@ -39,7 +39,7 @@ For more on why you should use PostgreSQL as your application database, check ou
 If you're migrating from a Metabase Cloud Pro plan to a self-hosted Pro plan, you'll need to cancel your Metabase Cloud Pro plan and start a new Pro self-hosted plan in [Metabase Store](https://store.metabase.com). The switch is necessary because:
 
 - The terms and conditions differ between Cloud and self-hosted plans.
-- You'll need a license token to activate your Pro features when self-hosting.
+- You'll need a [license token](../../installation-and-operation/activating-the-enterprise-edition.md#find-your-license-token) to activate your Pro features when self-hosting.
 
 ## How to migrate from Metabase Cloud to a self-hosted instance
 

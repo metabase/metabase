@@ -695,7 +695,7 @@
                     :collection_id nil
                     :archived      false
                     :view_count    (- 40 (* i 10))})
-                 [2 9 10 12])
+                 [2 9 10 12 15])
     (t2/with-connection [_conn]
       (with-weights {:view-count 1}
         (binding [search.config/*db-max-results* 3]
@@ -709,19 +709,20 @@
                                                  :search-string        "ibis cap"
                                                  :limit-int            1
                                                  :offset-int           1})]
-            (testing "The query returns the candidate window, independent of the requested page"
-              (is (= [2 9 10] (mapv :id (search.engine/results ctx)))))
-            (testing "The database query itself applies the cap"
-              (is (= 3 (count (search.db/scored-search-rows (search.index/active-table) ctx "ibis cap"
+            (testing "The query returns the candidate window and one row past it, independent of the requested page"
+              (is (= [2 9 10 12] (mapv :id (search.engine/results ctx)))))
+            (testing "The database query itself applies the cap, plus the row that shows the cap cut the result"
+              (is (= 4 (count (search.db/scored-search-rows (search.index/active-table) ctx "ibis cap"
                                                             (scoring/scorers ctx {})
                                                             (collections.curation/official-signals) nil)))))
             (testing "The cap does not affect a later query on the same connection"
-              (is (= 4 (count (t2/query {:select [:model_id]
+              (is (= 5 (count (t2/query {:select [:model_id]
                                          :from   [(search.index/active-table)]
                                          :where  [:= :model "card"]})))))
             (testing "The page is taken from the capped candidates, and the total is the cap"
               (let [response (search.impl/search ctx)]
                 (is (= 3 (:total response)))
+                (is (true? (:total_capped response)))
                 (is (= [9] (mapv :id (:data response))))))
             (testing "A zero-sized page still reports the capped total"
               (let [response (search.impl/search (assoc ctx :limit-int 0))]
@@ -796,6 +797,32 @@
                (into [] (keep :from) (tree-seq coll? seq score))))))
     (testing "Tables have no bookmark score or bookmark lookup"
       (is (= [:inline 0] (bookmark-score #{"table"}))))))
+
+(deftest ^:parallel score-contribution-test
+  (is (= [{:name         :text
+           :score        2
+           :weight       5
+           :contribution 10}]
+         (scoring/all-scores {:text 5} [:text] {:text 2}))))
+
+(deftest score-breakdown-on-demand-test
+  (with-index-contents (for [id (range 1 4)]
+                         {:model         "card"
+                          :id            id
+                          :name          (str "pageonly " id)
+                          :collection_id nil})
+    (let [calls      (atom 0)
+          all-scores (mt/original-fn #'search.scoring/all-scores)]
+      (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])
+                                  search.scoring/all-scores    (fn [& args]
+                                                                 (swap! calls inc)
+                                                                 (apply all-scores args))]
+        (let [response (mt/user-http-request :crowberto :get 200 "search"
+                                             :search_engine "appdb" :models "card" :q "pageonly" :offset 1 :limit 1)]
+          (is (= 3 (:total response)))
+          (is (= 1 (count (:data response))))
+          (is (seq (:scores (first (:data response)))))
+          (is (= 1 @calls)))))))
 
 (deftest count-only-skips-ranking-lookups-test
   (with-index-contents [{:model "card", :id 1, :name "countonlybenchmark one", :collection_id nil}

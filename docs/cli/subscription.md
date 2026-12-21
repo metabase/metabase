@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb subscription"
-summary: "Manage Metabase dashboard subscriptions (scheduled dashboard delivery)."
+summary: "Manage subscriptions (scheduled dashboard delivery)."
 ---
 
 # mb subscription
 
-Manage Metabase dashboard subscriptions (scheduled dashboard delivery).
+Manage subscriptions (scheduled dashboard delivery).
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

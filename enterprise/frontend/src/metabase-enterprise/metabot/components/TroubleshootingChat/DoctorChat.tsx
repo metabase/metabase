@@ -12,7 +12,7 @@ import type { MetabotAgentId } from "metabase/metabot/state";
 import type { SuggestionModel } from "metabase/rich_text_editing/tiptap/extensions/shared/types";
 import { useSetting } from "metabase/settings";
 import { SettingsSection } from "metabase/settings-components";
-import { Flex, Group, Stack } from "metabase/ui";
+import { Flex, Group, Stack, Text } from "metabase/ui";
 
 import S from "./DoctorChat.module.css";
 
@@ -112,6 +112,11 @@ export function DoctorChat() {
             )}
           </Flex>
         </MetabotChatComposer>
+        {isConfigured && (
+          <Text fz="sm" c="text-secondary" ta="center">
+            {t`${metabotName} isn't perfect. Double-check results.`}
+          </Text>
+        )}
       </Stack>
       <AIProviderConfigurationModal
         opened={isAiProviderModalOpen}

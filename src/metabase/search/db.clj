@@ -45,7 +45,9 @@
                              :updated_at
                              :with_native_query_vector}
                            (remove #{:id :created_at :updated_at} search.spec/attr-columns))]
-          [column {:optional true} ::funnysql.schema/expr])))
+          ;; with `:ref`, expressions nested in a column reuse the column's compiled expression schema; with a bare
+          ;; keyword, each nested position compiles its own
+          [column {:optional true} [:ref ::funnysql.schema/expr]])))
 
 (def ^:private boolean-columns
   "The ingestion query columns of the attributes typed `:boolean`."
@@ -122,7 +124,7 @@
   (mdb/streaming-reducible-query (legacy/full-search-query search-ctx)))
 
 (mu/defn scored-search-rows
-  "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first, with `is_curated`: whether the
+  "At most [[search.config/db-fetch-limit]] scored, filtered index rows, best first, with `is_curated`: whether the
   row is curated when, of the official signals, only those in `counted` count. Kept to the rows `restriction`, a WHERE
   clause over `search_index`, admits when given.
   The prepared `scorers` map supplies each score's SQL expression."
@@ -144,8 +146,8 @@
                                                              counted)
                                                             :is_curated]]))
                  restriction                                            (sql.helpers/where restriction)
-                 (and (nil? search-string) (= :postgres (mdb/db-type))) (assoc :limit search.config/*db-max-results*))
-               :max-rows search.config/*db-max-results*)))
+                 (and (nil? search-string) (= :postgres (mdb/db-type))) (assoc :limit (search.config/db-fetch-limit)))
+               :max-rows (search.config/db-fetch-limit))))
 
 (mu/defn distinct-model-rows
   "The distinct `:model` rows of the search index `index-table` with at least one visible result for `search-ctx`,

@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb search"
-summary: "Search Metabase content (cards, dashboards, collections, …)."
+summary: "Search content (cards, dashboards, collections, …)."
 ---
 
 # mb search
 
-Search Metabase content (cards, dashboards, collections, …).
+Search content (cards, dashboards, collections, …).
 
 Ranks content against a query string. To simply enumerate a resource, prefer its `… list` verb.
 

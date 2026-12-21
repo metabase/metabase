@@ -28,6 +28,34 @@
                  search.settings/additional-search-engines  (constantly ~additional)]
      ~@body))
 
+(deftest startup-engine-configuration-mismatch-test
+  (let [reduced-support (disj all-engines :search.engine/semantic)]
+    (mt/with-prometheus-system! [_ system]
+      (doseq [[supported        configured expected]
+              [;; honoured, or unset
+               [all-engines     :semantic  0.0]
+               [reduced-support nil        0.0]
+               ;; unsupported
+               [reduced-support :semantic  1.0]
+               ;; unknown, or a legacy name
+               [all-engines     :retired   1.0]
+               [#{}             :retired   1.0]
+               [all-engines     :fulltext  0.0]]]
+        (testing (pr-str [supported configured])
+          (with-engines {:supported supported, :configured configured}
+            (startup/def-startup-logic! :metabase.search.core/engine-gauges)
+            (is (= expected (mt/metric-value system :metabase-search/engine-configuration-mismatch)))))))))
+
+(deftest default-selection-test
+  (testing "an honoured setting is the default, with no mismatch"
+    (with-engines {:supported all-engines, :configured :appdb}
+      (is (= {:default :search.engine/appdb, :mismatch? false}
+             (search.engine/default-selection)))))
+  (testing "an unsupported setting falls back to the precedence, and mismatches"
+    (with-engines {:supported #{:search.engine/appdb :search.engine/in-place}, :configured :semantic}
+      (is (= {:default :search.engine/appdb, :mismatch? true}
+             (search.engine/default-selection))))))
+
 (deftest default-engine-resolution-test
   (testing "the first supported engine in the precedence wins"
     (with-engines {:supported all-engines}
