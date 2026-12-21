@@ -205,10 +205,9 @@
     normalized))
 
 (defn- resolve-chart
-  "Look up the generated chart from agent memory and return the pieces needed to
-  build a card: an MBQL 5 `dataset_query`, a `display` keyword and the card's `visualization_settings`, which hold the
-  chart's column settings. Mirrors the
-  lookup in `edit_chart` and in the chart links of [[metabase.metabot.agent.links]]."
+  "Look up the generated chart from agent memory and return the pieces needed to build a card: an MBQL 5
+  `dataset_query`, a `display` keyword and the card's `visualization_settings`, which hold the chart's column settings.
+  Mirrors the lookup in `edit_chart` and in the chart links of [[metabase.metabot.agent.links]]."
   [chart-id]
   (let [charts (shared/current-charts-state)
         chart  (get charts chart-id)

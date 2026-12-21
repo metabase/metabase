@@ -108,7 +108,8 @@ Reference items using: [name](metabase://type/id)")
        (str/join ", " (map #(str "`" % "`") chart-ids))
        ", so " (if (next chart-ids) "their" "its") " column formats were removed and the results are shown unformatted."
        (when edit-chart?
-         " If a column should still be shown in a number format, such as a percent, call `edit_chart` to format it again.")))
+         (str " If a column should still be shown in a number format, such as a percent, call `edit_chart` to "
+              "format it again."))))
 
 (defn edit-sql-query-instructions-for
   "Generate instructions for an edited SQL query.
