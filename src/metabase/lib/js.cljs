@@ -91,7 +91,6 @@
    [metabase.lib.query.test-spec :as lib.query.test-spec]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
-   [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.ref :as lib.schema.ref]
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.lib.util :as lib.util]
@@ -2829,42 +2828,6 @@
   (-> cljs-query
       lib.core/prepare-for-serialization
       mbql5->js))
-
-(defn ^:export to-js-filter-clause
-  "Serialize a filter clause to a plain JS value."
-  [a-filter-clause]
-  (->> a-filter-clause
-       (lib.core/prepare-for-serialization ::lib.schema.expression/boolean)
-       mbql5->js))
-
-(defn ^:export from-js-filter-clause
-  "Deserialize a filter clause from a plain JS value. Returns nil when the value isn't a filter clause."
-  [js-filter-clause]
-  (let [a-filter-clause (try
-                          (lib.normalize/normalize ::lib.schema.expression/boolean (js->clj js-filter-clause))
-                          (catch :default _
-                            nil))]
-    ;; The schema also accepts literals, which aren't filter clauses.
-    (when (and (lib.util/clause? a-filter-clause)
-               (mr/validate ::lib.schema.expression/boolean a-filter-clause))
-      a-filter-clause)))
-
-(defn ^:export to-js-breakout-clause
-  "Serialize a breakout clause to a plain JS value."
-  [a-breakout-clause]
-  (->> a-breakout-clause
-       (lib.core/prepare-for-serialization ::lib.schema/breakout)
-       mbql5->js))
-
-(defn ^:export from-js-breakout-clause
-  "Deserialize a breakout clause from a plain JS value. Returns nil when the value isn't a breakout clause."
-  [js-breakout-clause]
-  (let [a-breakout-clause (try
-                            (lib.normalize/normalize ::lib.schema/breakout (js->clj js-breakout-clause))
-                            (catch :default _
-                              nil))]
-    (when (mr/validate ::lib.schema/breakout a-breakout-clause)
-      a-breakout-clause)))
 
 ;;; TODO (Cam 10/8/25) -- I'm starting to think that we should just have this be a Cljs-specific implementation
 ;;; of [[metabase.lib.query/query-method]], then you can just use the normal `lib/query` with a JS map and things will

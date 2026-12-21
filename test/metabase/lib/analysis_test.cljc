@@ -119,7 +119,7 @@
                         {}]}
               (analysis/->mbql (assoc analysis :habit.active {:name "Bought a widget", :conditions (lib/filters widget)})))))
     (testing "the event's conditions can come in as stored, alongside keys the planner doesn't know"
-      ;; Like `to-js-filter-clause`, then a JSON round trip.
+      ;; Serialized, then a JSON round trip.
       (let [->json (fn [x] (walk/postwalk #(cond-> % (keyword? %) u/qualified-name) x))
             stored (mapv #(lib/prepare-for-serialization ::lib.schema.expression/boolean %) (lib/filters widget))
             state  (-> analysis
@@ -165,7 +165,7 @@
                   "SOURCE" "BIRTH_DATE" "ZIP" "LATITUDE" "CREATED_AT"]
                  (map :name (lib/returned-columns query)))))))
     (testing "the drill can come in as JSON"
-      ;; Like `to-js-filter-clause`, then a JSON round trip.
+      ;; Serialized, then a JSON round trip.
       (let [->json (fn [x] (walk/postwalk #(cond-> % (keyword? %) u/qualified-name) x))
             state  (-> (drill [{:column periods-key, :value 6}])
                        (dissoc :base-query)
@@ -767,7 +767,19 @@
                                                     -30 "day"])]]
         (is (=? {:status-code 400} (error date-range)))))
     (testing "an analysis without a date range isn't valid"
-      (is (=? {:error {:date-range some?}} (validation-error! (dissoc analysis :date-range)))))))
+      (is (=? {:status-code 400, :error {:date-range some?}}
+              (validation-error! (dissoc analysis :date-range)))))
+    (testing "a filter of the base query that equals the date range doesn't get in its way"
+      (let [date-range (lib/time-interval created-at -30 :day)
+            over-ten   (lib/> (filterable-column base-query "TOTAL") 10)
+            since-2020 (lib/> created-at "2020-01-01")]
+        (doseq [other-filter [over-ten since-2020]]
+          (let [analysis (assoc analysis
+                                :base-query (reduce lib/filter base-query [date-range other-filter])
+                                :date-range date-range)]
+            (is (nil? (validation-error! analysis)))
+            (is (=? [:time-interval {} [:field {} (meta/id :orders :created-at)] -30 :day]
+                    (:date-range (analysis/with-typed-date-range analysis))))))))))
 
 (deftest ^:parallel role-columns-test
   (doseq [analysis        [(make-analysis) (make-cohorts-analysis)]

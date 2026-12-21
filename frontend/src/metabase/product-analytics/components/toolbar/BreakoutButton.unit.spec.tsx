@@ -1,11 +1,20 @@
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
+import { createMockMetadata } from "__support__/metadata";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import { ORDERS_ID } from "metabase-types/api/mocks/presets";
+import {
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
+import { createMockField } from "metabase-types/api/mocks";
+import {
+  ORDERS_ID,
+  createOrdersTable,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
 
 import { getBreakoutClause, getTableQuery } from "../../test-utils";
 
@@ -13,18 +22,33 @@ import { BreakoutButton } from "./BreakoutButton";
 
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 
-const MISSING_FIELD_ID = 999999;
-
-/** A breakout by a field the table's metadata doesn't have. */
-const MISSING_COLUMN_BREAKOUT = checkNotNull(
-  Lib.fromJsBreakoutClause([
-    "field",
-    {
-      "lib/uuid": "00000000-0000-0000-0000-000000000000",
-      "base-type": "type/Text",
-    },
-    MISSING_FIELD_ID,
-  ]),
+/** A breakout by a column that `TABLE_QUERY`'s table no longer has. */
+const MISSING_COLUMN_BREAKOUT = getBreakoutClause(
+  getTableQuery(
+    createMetadataProvider({
+      metadata: createMockMetadata({
+        databases: [
+          createSampleDatabase({
+            tables: [
+              createOrdersTable({
+                fields: [
+                  createMockField({
+                    id: 999999,
+                    table_id: ORDERS_ID,
+                    name: "PLAN",
+                    display_name: "Plan",
+                    base_type: "type/Text",
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      }),
+    }),
+    ORDERS_ID,
+  ),
+  "Plan",
 );
 
 type SetupOpts = {

@@ -129,10 +129,12 @@
   range on a ref without types."
   [{:keys [base-query date-range] :as analysis}]
   (cond-> analysis
-    date-range (assoc :date-range (-> (lib/filter base-query date-range)
+    ;; In place of the stage's own filters, one of which may equal it: `lib/filter` skips a duplicate.
+    date-range (assoc :date-range (-> (lib/query-stage base-query -1)
+                                      (assoc :filters [date-range])
                                       (lib.query/add-types-to-fields (lib.metadata/->metadata-provider base-query))
-                                      lib/filters
-                                      last))))
+                                      :filters
+                                      first))))
 
 (defn- date-range?
   "Whether `date-range`, a condition on a column of `base-query`, is a valid date range for an analysis."
@@ -728,7 +730,7 @@
   (when-let [error (mr/explain ::analysis analysis)]
     (let [humanized (me/humanize error)]
       (throw (ex-info (i18n/tru "Invalid analysis: {0}" (pr-str humanized))
-                      {:error humanized}))))
+                      {:status-code 400, :error humanized}))))
   (when-not (date-range? base-query date-range)
     (throw (invalid-date-range date-range)))
   analysis)

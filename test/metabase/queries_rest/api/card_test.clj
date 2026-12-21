@@ -6867,6 +6867,24 @@
         (is (= {"series" "#EF8C8C"} (:display.colors analysis)))
         (is (nil? (mr/explain :metabase.lib.analysis/analysis analysis)))))))
 
+(deftest run-product-analysis-without-its-person-column-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-model-cleanup [:model/Card]
+        (let [card-id   (create-analysis-card! (orders-habit-analysis))
+              analysis  (t2/select-one-fn :product_analysis :model/Card :id card-id)
+              query-url (format "card/%d/query" card-id)]
+          (t2/update! :model/Card :id card-id
+                      {:product_analysis (assoc analysis :columns.person "column-unique-key-v1$GONE")})
+          (doseq [url [query-url (str query-url "/json")]]
+            (testing url
+              (testing "says what's missing"
+                (is (= "Couldn't find the Person column"
+                       (mt/user-http-request :crowberto :post 400 url))))
+              (testing "but not to someone who can't read the card"
+                (is (= "You don't have permissions to do that."
+                       (mt/user-http-request :rasta :post 403 url)))))))))))
+
 (deftest product-analysis-query-metadata-test
   (mt/with-full-data-perms-for-all-users!
     (mt/with-model-cleanup [:model/Card]

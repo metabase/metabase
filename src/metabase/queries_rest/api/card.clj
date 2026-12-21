@@ -525,6 +525,14 @@
       (assoc card-update :dataset_query (lib.analysis/->mbql analysis)))
     card-update))
 
+(defn- card-to-run
+  "The Card with `card-id`, to run, when the current user can read it. A product analysis gets its query from its
+  analysis again, whose errors say what's wrong with it, so they only reach someone who can read it."
+  [card-id]
+  (-> (queries-rest.db/card card-id)
+      api/read-check
+      (maybe-update-analysis-query nil)))
+
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
@@ -871,13 +879,9 @@
    request]
   (let [resolved-card-id (eid-translation/->id-or-404 :model/Card card-id)
         _                (some-> (data-apps/request-data-app request) (data-apps/check-card resolved-card-id))
-        card             (-> (queries-rest.db/card resolved-card-id)
-                             (api/check-404)
-                             (maybe-update-analysis-query nil))]
+        card             (card-to-run resolved-card-id)]
     (if stored_result_id
-      (do
-        (api/read-check card)
-        (serve-cached-stored-result resolved-card-id stored_result_id sort))
+      (serve-cached-stored-result resolved-card-id stored_result_id sort)
       (do
         (when dashboard_id
           (api/read-check :model/Dashboard dashboard_id))
@@ -916,9 +920,7 @@
        [:csv_include_bom {:default false} ms/BooleanValue]]
    request]
   (some-> (data-apps/request-data-app request) (data-apps/check-card card-id))
-  (let [card (-> (queries-rest.db/card card-id)
-                 (api/check-404)
-                 (maybe-update-analysis-query nil))]
+  (let [card (card-to-run card-id)]
     (qp.card/process-query-for-card
      card export-format
      :parameters  parameters

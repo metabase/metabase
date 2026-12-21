@@ -13,7 +13,10 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { getQueryEventDefinition } from "../../event-definition";
+import {
+  areEventsEqual,
+  getQueryEventDefinition,
+} from "../../event-definition";
 import { getTableQuery } from "../../test-utils";
 
 import { EventDefinitionWidget } from "./EventDefinitionWidget";
@@ -25,6 +28,8 @@ const STATE = createMockState({
 });
 
 const PROVIDER = selectMetadataProvider(STATE, DATABASE.id);
+
+const EVENT_QUERY = getTableQuery(PROVIDER, ORDERS_ID);
 
 const TOTAL_ABOVE_100: TestFilterSpec = {
   type: "operator",
@@ -48,14 +53,6 @@ const createEvent = (name: string | null): AnalysisEvent =>
     name,
   );
 
-const toJson = (event: AnalysisEvent | null) =>
-  event !== null
-    ? {
-        name: event.name,
-        conditions: event.conditions.map(Lib.toJsFilterClause),
-      }
-    : null;
-
 type SetupOpts = {
   value: AnalysisEvent | null;
 };
@@ -66,7 +63,7 @@ const setup = ({ value }: SetupOpts) => {
     <EventDefinitionWidget
       id="habit.active"
       value={value}
-      eventQuery={getTableQuery(PROVIDER, ORDERS_ID)}
+      eventQuery={EVENT_QUERY}
       emptyLabel="Any event"
       onChange={onChange}
     />
@@ -122,10 +119,12 @@ describe("EventDefinitionWidget", () => {
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
 
     expect(onChange).toHaveBeenCalledTimes(1);
-    expect(toJson(getNextValue())).toEqual({
-      ...toJson(value),
-      name: "Big orders",
-    });
+    expect(
+      areEventsEqual(EVENT_QUERY, getNextValue(), {
+        ...value,
+        name: "Big orders",
+      }),
+    ).toBe(true);
     expect(
       screen.queryByRole("button", { name: "Done" }),
     ).not.toBeInTheDocument();
@@ -138,7 +137,7 @@ describe("EventDefinitionWidget", () => {
     await userEvent.click(screen.getByText("Total is greater than 100"));
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
 
-    expect(toJson(getNextValue())).toEqual(toJson(value));
+    expect(areEventsEqual(EVENT_QUERY, getNextValue(), value)).toBe(true);
   });
 
   it("closes the editor without a change when it's cancelled", async () => {
