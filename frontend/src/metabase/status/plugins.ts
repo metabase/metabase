@@ -1,4 +1,4 @@
-import { definePluginSlot } from "metabase/plugins";
+import { definePluginSlot } from "metabase/plugins/slot";
 
 import { _FileUploadErrorModal } from "./components/FileUploadStatusLarge/FileUploadErrorModal";
 

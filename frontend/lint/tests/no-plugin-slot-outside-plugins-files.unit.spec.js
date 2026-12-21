@@ -10,12 +10,13 @@ const MODULE_PLUGINS_FILE = "/repo/frontend/src/metabase/search/plugins.ts";
 
 const SLOT_EXPORT = `export const PLUGIN_SEARCH = { isEnabled: () => false };`;
 const SLOT_FROM_FACTORY = `
-  import { definePluginSlot } from "metabase/plugins";
+  import { definePluginSlot } from "metabase/plugins/slot";
   export const PLUGIN_SEARCH = definePluginSlot(() => ({}));
 `;
 
 const slotDeclaration = { messageId: "slotDeclaration" };
 const slotFactory = { messageId: "slotFactory" };
+const slotFactorySource = { messageId: "slotFactorySource" };
 
 const VALID_CASES = [
   // Where a slot may be declared.
@@ -236,6 +237,25 @@ const INVALID_CASES = [
     filename: MODULE_FILE,
     code: SLOT_FROM_FACTORY,
     errors: [slotFactory, slotDeclaration],
+  },
+  // A plugins file that imports the slot factory from the metabase/plugins index.
+  {
+    name: "definePluginSlot imported from the index in a plugins.ts",
+    filename: MODULE_PLUGINS_FILE,
+    code: `import { definePluginSlot } from "metabase/plugins";`,
+    errors: [slotFactorySource],
+  },
+  {
+    name: "definePluginSlot imported from the index under an alias",
+    filename: MODULE_PLUGINS_FILE,
+    code: `import { definePluginSlot as defineSlot } from "metabase/plugins";`,
+    errors: [slotFactorySource],
+  },
+  {
+    name: "definePluginSlot imported from the index under a plugins/ directory",
+    filename: "/repo/frontend/src/metabase/querying/plugins/slots.ts",
+    code: `import { definePluginSlot } from "metabase/plugins";`,
+    errors: [slotFactorySource],
   },
 ];
 

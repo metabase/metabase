@@ -1,4 +1,4 @@
-import { definePluginSlot } from "metabase/plugins";
+import { definePluginSlot } from "metabase/plugins/slot";
 import type { Dispatch, GetState } from "metabase/redux/store";
 
 import type { SlashCommand } from "./state/types";

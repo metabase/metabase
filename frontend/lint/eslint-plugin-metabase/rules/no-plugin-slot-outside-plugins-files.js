@@ -3,13 +3,14 @@ const path = require("path");
 const SLOT_NAME = /^PLUGIN_[A-Z0-9_]+$/;
 const SLOT_FACTORY = "definePluginSlot";
 const PLUGINS_FILE = /^plugins\.(ts|tsx|js|jsx)$/;
+const SLOT_MODULE = "metabase/plugins/slot";
 
 module.exports = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Restrict plugin slot declarations, an exported `PLUGIN_*` binding or a use of `definePluginSlot`, to metabase/plugins/ and to a module's plugins.ts file or plugins/ directory",
+        "Restrict plugin slot declarations, an exported `PLUGIN_*` binding or a use of `definePluginSlot`, to metabase/plugins/ and to a module's plugins.ts file or plugins/ directory, which import `definePluginSlot` from metabase/plugins/slot",
       category: "Best Practices",
       recommended: true,
     },
@@ -19,12 +20,28 @@ module.exports = {
         '`{{name}}` declares a plugin slot, which is only allowed in "metabase/plugins/" or in a module\'s "plugins.ts" file or "plugins/" directory. Declare the slot there and export it through the module\'s index.',
       slotFactory:
         '`definePluginSlot` may only be called in "metabase/plugins/" or in a module\'s "plugins.ts" file or "plugins/" directory. Declare the slot there and export it through the module\'s index.',
+      slotFactorySource:
+        'Import `definePluginSlot` from "metabase/plugins/slot", not from "{{source}}". The metabase/plugins index imports many modules, so a slot file that imports it can close an import cycle, and that cycle crashes development builds.',
     },
   },
   create(context) {
     const filename = context.filename.replaceAll("\\", "/");
-    if (isPluginsFile(filename) || isUnderPluginsDirectory(filename)) {
+    if (isUnderMetabasePluginsDirectory(filename)) {
       return {};
+    }
+    if (isPluginsFile(filename) || isUnderPluginsDirectory(filename)) {
+      return {
+        ImportSpecifier(node) {
+          const source = node.parent.source.value;
+          if (isSlotFactoryImport(node) && source !== SLOT_MODULE) {
+            context.report({
+              node,
+              messageId: "slotFactorySource",
+              data: { source },
+            });
+          }
+        },
+      };
     }
 
     return {
@@ -89,6 +106,11 @@ module.exports = {
 
 function isPluginsFile(filename) {
   return PLUGINS_FILE.test(path.posix.basename(filename));
+}
+
+// Files under metabase/plugins/ import definePluginSlot from "../slot".
+function isUnderMetabasePluginsDirectory(filename) {
+  return filename.includes("/frontend/src/metabase/plugins/");
 }
 
 // Covers metabase/plugins/ itself as well as a module's plugins/ directory.
