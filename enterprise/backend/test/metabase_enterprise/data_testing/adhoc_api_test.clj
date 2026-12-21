@@ -19,6 +19,7 @@
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util.compress :as u.compress]
    [metabase.util.json :as json]
+   [metabase.util.malli :as mu]
    [metabase.util.yaml :as yaml]
    [toucan2.core :as t2]
    [toucan2.pipeline :as t2.pipeline]))
@@ -417,7 +418,32 @@
                             :status    "refused"
                             :error     {:error_code "card-test.unsupported-test-type"}}]}
                 (post-archive :crowberto 200
-                              (with-transform {"z_card.yaml" (dissoc card-test-entity :expectations)}))))))))
+                              (with-transform {"z_card.yaml" (dissoc card-test-entity :expectations)}))))
+        (testing ", and so is one without a name or entity id, which the result reads as empty"
+          (is (=? {:results [{:entity_id "adhocTestPasses000001" :status "passed"}
+                             {:entity_id "" :name "" :status "refused"}]}
+                  (post-archive :crowberto 200
+                                (with-transform {"z_card.yaml" (dissoc card-test-entity :name :entity_id)})))))))))
+
+(deftest adhoc-run-fixture-rows-must-match-columns-test
+  (testing (str "an archive fixture whose row does not carry exactly its declared columns is a 422 naming its file, "
+                "as an import would refuse it, even where output schemas are not checked, as in production")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [archive (with-transform {"b_uses_fixture.yaml"
+                                       (test-entity "adhocTestFixtureRows1" transform-eid
+                                                    [(people-input "adhocFixtureBadRows01")] [(no-null-names)])})
+              archive (assoc archive "data_test_fixtures/bad_rows.yaml"
+                             {:name        "bad rows"
+                              :entity_id   "adhocFixtureBadRows01"
+                              :creator_id  "someone@example.com"
+                              :format      "rows"
+                              :columns     (data-testing.test-util/id+name)
+                              :rows        [{"id" 1 "nmae" "Bob"}]
+                              :serdes/meta [{:model "TestFixture"}]})]
+          (mu/disable-enforcement
+            (is (re-find #"data_test_fixtures/bad_rows\.yaml"
+                         (str (post-archive :crowberto 422 archive))))))))))
 
 ;;; ------------------------------------------- Which transform and fixtures -------------------------------------------
 
