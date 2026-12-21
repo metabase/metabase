@@ -2855,7 +2855,8 @@
                   :base-query (lib/query meta/metadata-provider
                                          (lib.metadata/table meta/metadata-provider
                                                              (meta/id :orders)))
-                  :date-range "past1days"
+                  :date-range (lib/time-interval (meta/field-metadata :orders :created-at) -1 :day)
+                  :counting :person
                   :columns.person "hehe"
                   :columns.timestamp "lol"
                   :habit.values :count
