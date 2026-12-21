@@ -16,9 +16,9 @@ import type { LlmProviderConfig, LlmProviderField } from "metabase-types/api";
 
 import { isVisibleField } from "./visible-fields";
 
-export type FieldError = {
-  field: string;
+export type SaveError = {
   message: string;
+  field?: string;
 };
 
 export function ProviderConfigFields({
@@ -27,7 +27,7 @@ export function ProviderConfigFields({
   onChange,
   disabled,
   disabledFields = [],
-  fieldError,
+  saveError,
   autoFocusFirstField,
 }: {
   fields: LlmProviderField[];
@@ -36,7 +36,7 @@ export function ProviderConfigFields({
   disabled?: boolean;
   // fields the environment owns: shadowed by an MB_LLM_* variable, so editing them here would do nothing
   disabledFields?: string[];
-  fieldError?: FieldError;
+  saveError?: SaveError;
   autoFocusFirstField?: boolean;
 }) {
   const visibleFields = fields.filter((field) =>
@@ -56,9 +56,7 @@ export function ProviderConfigFields({
           value={values[field.key] ?? ""}
           onChange={(value) => onChange(field.key, value)}
           disabled={disabled || disabledFields.includes(field.key)}
-          error={
-            fieldError?.field === field.key ? fieldError.message : undefined
-          }
+          error={saveError?.field === field.key ? saveError.message : undefined}
           autoFocus={autoFocusFirstField && index === 0}
         />
       ))}
@@ -177,7 +175,7 @@ function ProviderConfigFileField({
   value,
   onChange,
   disabled,
-  error: refusal,
+  error,
 }: {
   field: LlmProviderField;
   value: string;
@@ -186,21 +184,21 @@ function ProviderConfigFileField({
   error?: string;
 }) {
   const [file, setFile] = useState<File | null>(null);
-  const [error, setError] = useState<string | undefined>();
+  const [fileError, setFileError] = useState<string | undefined>();
   // The stored file is a secret the API only ever echoes back masked, so the picker starts empty
   // and an empty picker means the saved one is kept.
   const hasSavedValue = value !== "" && file == null;
 
   const handleChange = (nextFile: File | null) => {
     setFile(nextFile);
-    setError(undefined);
+    setFileError(undefined);
     if (!nextFile) {
       onChange("");
       return;
     }
     const reader = new FileReader();
     reader.onload = () => onChange(String(reader.result));
-    reader.onerror = () => setError(t`Could not read the file.`);
+    reader.onerror = () => setFileError(t`Could not read the file.`);
     reader.readAsText(nextFile);
   };
 
@@ -217,7 +215,7 @@ function ProviderConfigFileField({
       accept="application/json"
       value={file}
       onChange={handleChange}
-      error={error ?? refusal}
+      error={fileError ?? error}
       disabled={disabled}
       required={field.required}
       clearable

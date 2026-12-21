@@ -29,8 +29,9 @@ import type {
   LlmProviderField,
   LlmProviderType,
 } from "metabase-types/api";
+import { isObject } from "metabase-types/guards/common";
 
-import { type FieldError, ProviderConfigFields } from "./ProviderConfigFields";
+import { ProviderConfigFields, type SaveError } from "./ProviderConfigFields";
 import { ProviderTypeIcon } from "./ProviderTypeIcon";
 import { ProviderTypePicker } from "./ProviderTypePicker";
 import { findProviderTypeForApiKey } from "./api-key";
@@ -224,11 +225,6 @@ export function ProviderConnectionForm({
     }
   };
 
-  const fieldError: FieldError | undefined =
-    error?.field != null
-      ? { field: error.field, message: error.message }
-      : undefined;
-
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     handleSave();
@@ -267,7 +263,7 @@ export function ProviderConnectionForm({
             onChange={handleConfigChange}
             disabled={isSaving}
             disabledFields={connection?.env_fields}
-            fieldError={fieldError}
+            saveError={error}
             autoFocusFirstField
           />
           {selected.type === OLLAMA_TYPE &&
@@ -315,10 +311,10 @@ export function ProviderConnectionForm({
               onChange={handleConfigChange}
               disabled={isSaving}
               disabledFields={connection?.env_fields}
-              fieldError={fieldError}
+              saveError={error}
             />
           </AdvancedSettings>
-          {error && error.field == null && (
+          {error && error.field === undefined && (
             <Text c="feedback-negative">{error.message}</Text>
           )}
         </Stack>
@@ -402,25 +398,15 @@ function SelectedProvider({ providerType }: { providerType: LlmProviderType }) {
   );
 }
 
-type SaveError = {
-  message: string;
-  // the form field the server named, when the form shows it
-  field?: string;
-};
-
 function getRefusedField(
   caught: unknown,
   fields: LlmProviderField[],
   config: LlmProviderConfig,
 ): string | undefined {
-  if (typeof caught !== "object" || caught == null || !("data" in caught)) {
+  if (!isObject(caught) || !isObject(caught.data)) {
     return undefined;
   }
-  const { data } = caught;
-  if (typeof data !== "object" || data == null || !("field" in data)) {
-    return undefined;
-  }
-  const { field } = data;
+  const { field } = caught.data;
   return typeof field === "string" &&
     fields.some(
       (candidate) =>

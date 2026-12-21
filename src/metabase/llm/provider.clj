@@ -239,8 +239,7 @@
     ;; A service account key authenticates on its own (it can carry the project); an OAuth token needs the project
     ;; named beside it.
     :required-any  [[:service-account-key] [:oauth-access-token :project-id]]
-    ;; the project goes into the request path and the endpoint names a dedicated host; the location only picks
-    ;; among Google's own hosts
+    ;; not :location, which only picks among Google's own hosts
     :routing-fields [:project-id :endpoint-id]
     :fields        [{:key         :project-id
                      :label       (deferred-tru "Project ID")
@@ -515,8 +514,6 @@
         (:fields (provider-type type-name))))
 
 (defn- routing-field-keys
-  "The `:config` keys of `type-name` that decide where its credentials are sent: the base URL, which every type has,
-  then the type's own `:routing-fields`."
   [type-name]
   (into [:base-url] (:routing-fields (provider-type type-name))))
 
@@ -1260,46 +1257,41 @@
       (or (u/trimmed-string (setting/env-var-value setting-kw))
           (get (with-field-defaults group-type {}) field)))))
 
-(defn- base-url-change-refusal
-  "The message and error code refusing a base URL change that carries secrets the caller did not supply."
-  [type-name {:keys [env-secret? legacy-setting?]}]
-  [(cond
-     env-secret?
-     ;; the message names the variable because the operator can change only that. A create has no base URL of its
-     ;; own to change.
-     (tru "This connection''s credentials come from environment variables, so its base URL has to as well. Set {0}."
-          (get (connection-env-vars type-name) :base-url "the matching base URL variable"))
+(defn- routing-change-message
+  [type-name field env-secret? legacy-setting?]
+  (let [base-url? (= :base-url field)
+        label     (str (:label (field-descriptor type-name field)))
+        env-var   (get (connection-env-vars type-name) field)]
+    (cond
+      env-secret?
+      (cond
+        ;; the message names the variable because the operator can change only that. A create has no base URL of
+        ;; its own to change.
+        base-url?
+        (tru "This connection''s credentials come from environment variables, so its base URL has to as well. Set {0}."
+             (or env-var "the matching base URL variable"))
 
-     legacy-setting?
-     (tru "Use the provider connection settings to change the base URL and enter the credentials again.")
+        env-var
+        (tru "This connection''s credentials come from environment variables, so its {0} has to as well. Set {1}."
+             label env-var)
 
-     :else
-     (tru "Enter this connection''s credentials again to point it at a different base URL."))
-   :llm-base-url-change-requires-credentials])
+        :else
+        (tru "This connection''s credentials come from environment variables, so its {0} cannot be changed here."
+             label))
 
-(defn- routing-change-refusal
-  "The message and error code refusing a change to the routing field `field` that carries secrets the caller did not
-  supply."
-  [type-name field {:keys [env-secret? legacy-setting?]}]
-  (let [label (str (:label (field-descriptor type-name field)))]
-    [(cond
-       env-secret?
-       (if-let [env-var (get (connection-env-vars type-name) field)]
-         (tru "This connection''s credentials come from environment variables, so its {0} has to as well. Set {1}."
-              label env-var)
-         (tru "This connection''s credentials come from environment variables, so its {0} cannot be changed here."
-              label))
+      legacy-setting?
+      (if base-url?
+        (tru "Use the provider connection settings to change the base URL and enter the credentials again.")
+        (tru "Use the provider connection settings to change the {0} and enter the credentials again." label))
 
-       legacy-setting?
-       (tru "Use the provider connection settings to change the {0} and enter the credentials again." label)
-
-       :else
-       (tru "Enter this connection''s credentials again to change where its requests go."))
-     :llm-routing-change-requires-credentials]))
+      :else
+      (if base-url?
+        (tru "Enter this connection''s credentials again to point it at a different base URL.")
+        (tru "Enter this connection''s credentials again to change where its requests go.")))))
 
 (defn assert-routing-change-authorized!
   "Reject a change to where a connection's requests go while it carries a secret that the API caller did not freshly
-  supply. The fields that decide where they go are the base URL and the type's `:routing-fields`.
+  supply.
 
   `old-config` and `new-config` are the effective configs before and after the edit, including environment overlays;
   registry defaults and normalization are applied here before comparing them. `submitted-config` is the unmerged
@@ -1321,18 +1313,16 @@
          changed-field   (some #(when (not= (get old-config %) (get new-config %)) %)
                                (routing-field-keys type-name))]
      (when (and changed-field (seq missing-secrets))
-       (let [context              {:env-secret?     (some env-fields missing-secrets)
-                                   :legacy-setting? legacy-setting?}
-             [message error-code] (if (= :base-url changed-field)
-                                    (base-url-change-refusal type-name context)
-                                    (routing-change-refusal type-name changed-field context))]
-         (throw (ex-info message
-                         {:status-code   400
-                          :api-error     true
-                          :error-code    error-code
-                          :field         changed-field
-                          :secrets       (mapv name missing-secrets)
-                          :response/keys #{:field}})))))))
+       (throw (ex-info (routing-change-message type-name changed-field (some env-fields missing-secrets)
+                                               legacy-setting?)
+                       {:status-code   400
+                        :api-error     true
+                        :error-code    (if (= :base-url changed-field)
+                                         :llm-base-url-change-requires-credentials
+                                         :llm-routing-change-requires-credentials)
+                        :field         changed-field
+                        :secrets       (mapv name missing-secrets)
+                        :response/keys #{:field}}))))))
 
 (defn- assert-credential-write-authorized!
   "Reject adding a secret to a connection sitting on a base URL this API cannot show the caller.
