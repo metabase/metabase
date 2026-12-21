@@ -87,6 +87,11 @@ export const documentToTokens = <F>(doc: PmNode): TokensByTree<F> =>
 export const getTreeIndexAt = (doc: PmNode, pos: number) =>
   findChildren(doc, isThenNode).filter((then) => then.pos < pos).length;
 
+export const getOriginTreeIndex = (doc: PmNode, range: Range) => {
+  const value: unknown = doc.nodeAt(range.from)?.attrs.originTreeIndex;
+  return typeof value === "number" ? value : getTreeIndexAt(doc, range.from);
+};
+
 /** The range of the tree at `pos`, between the `then`s around it */
 export const getTreeRangeAt = (doc: PmNode, pos: number): Range => {
   const thens = findChildren(doc, isThenNode);
@@ -147,14 +152,17 @@ export const placeNode = (
   editor: Editor,
   range: Range,
   node: PmNode,
-  targetTree: number,
+  nodeTreeIndex: number,
   caretOffset = node.nodeSize,
+  caretTreeIndex = nodeTreeIndex,
 ) => {
   const { tr } = editor.state;
-  const pos = insertAtTree(tr, range, node, targetTree);
-  editor.view.dispatch(
-    tr.setSelection(TextSelection.create(tr.doc, pos + caretOffset)),
-  );
+  const pos = insertAtTree(tr, range, node, nodeTreeIndex);
+  const caret =
+    caretTreeIndex === nodeTreeIndex
+      ? pos + caretOffset
+      : findTreeEnd(tr.doc, caretTreeIndex).pos;
+  editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, caret)));
   return true;
 };
 
@@ -163,13 +171,18 @@ export const placePill = <F>(
   range: Range,
   token: PillToken<F>,
   targetTree: number,
-) =>
-  placeNode(
+) => {
+  const { doc, schema } = editor.state;
+  const node = schema.nodeFromJSON(pillContent(token));
+  return placeNode(
     editor,
     range,
-    editor.state.schema.nodeFromJSON(pillContent(token)),
+    node,
     targetTree,
+    node.nodeSize,
+    getOriginTreeIndex(doc, range),
   );
+};
 
 export const readTokens = <F>(editor: Editor) =>
   applyImplicitAnds(documentToTokens<F>(editor.state.doc));
