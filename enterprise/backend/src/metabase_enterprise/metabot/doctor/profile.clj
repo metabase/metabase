@@ -3,6 +3,7 @@
   changes nothing."
   (:require
    [metabase-enterprise.metabot.doctor.tools.docs :as doctor.tools.docs]
+   [metabase-enterprise.metabot.doctor.tools.filter :as doctor.filter]
    [metabase-enterprise.metabot.doctor.tools.instance :as doctor.instance]
    [metabase-enterprise.metabot.doctor.tools.logs :as doctor.logs]
    [metabase-enterprise.metabot.doctor.tools.notification :as doctor.notification]
@@ -42,6 +43,7 @@
                           #'doctor.warehouse/check-database-connection-tool
                           #'doctor.question/question-status-tool
                           #'doctor.permission/permission-status-tool
+                          #'doctor.filter/filter-status-tool
                           #'doctor.logs/read-logs-tool
                           #'doctor.logs/read-task-logs-tool
                           #'doctor.notification/notification-channels-tool
