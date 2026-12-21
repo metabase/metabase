@@ -16,6 +16,7 @@
    [metabase-enterprise.advanced-config.file.interface :as advanced-config.file.i]
    [metabase-enterprise.advanced-config.file.workspace.output :as-alias wkspc-output]
    [metabase-enterprise.workspaces.core :as ws]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.match :as match]))
 
@@ -36,10 +37,10 @@
   (s/coll-of ::non-blank-string))
 
 (s/def ::wkspc-output/db
-  (s/nilable string?))
+  (s/nilable ::non-blank-string))
 
 (s/def ::wkspc-output/schema
-  (s/nilable string?))
+  (s/nilable ::non-blank-string))
 
 (s/def ::output
   (s/and (s/keys :opt-un [::wkspc-output/db
@@ -89,7 +90,7 @@
   [config]
   (let [section-schemas (into {}
                               (map (fn [[db-name database]]
-                                     [(clojure.core/name db-name) (workspace-schema database)]))
+                                     [(u/qualified-name db-name) (workspace-schema database)]))
                               (:databases (ordered->plain (:workspace config))))]
     (doseq [{db-name :name settings :settings} (:databases config)
             :let [settings-schema (:database-workspace-schema settings)
@@ -125,7 +126,7 @@
   (let [{:keys [name databases]} (ordered->plain section-config)
         schemas (into {}
                       (map (fn [[db-name-kw database]]
-                             [(:id (resolve-db (clojure.core/name db-name-kw)))
+                             [(:id (resolve-db (u/qualified-name db-name-kw)))
                               (workspace-schema database)]))
                       databases)]
     (ws/set-instance-workspace! schemas)
