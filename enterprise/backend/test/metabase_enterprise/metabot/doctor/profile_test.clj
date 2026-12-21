@@ -207,7 +207,8 @@
                        "loads with a signed token")
                   "When the values come from the connected columns, \"Dropdown list\" and \"Search box\" don't decide"
                   "Do not ask the admin for what it shows"
-                  "scheduled scans and re-scans of the table or the database skip it"]]
+                  "scheduled scans and re-scans of the table or the database skip it"
+                  "A discard also deletes the custom display values of the column"]]
       (is (str/includes? (:body (skills/get-skill :troubleshoot-filters)) line) line))))
 
 (deftest doctor-profile-needs-a-superuser-test

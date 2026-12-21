@@ -70,7 +70,7 @@ Check in this order, and put checks that match a clue or a recent change first:
 
 [A7] If "env": CHECK what differs between the two: the Filtering setting (a sync keeps a Filtering setting that someone set by hand, but a database that was added again, or a column that the sync created again after a rename, starts with the default setting), and the database connection, including its name if content was moved with serialization or Remote Sync.
 
-[A8] CHECK cached values: **Discard cached field values** on the field, then click **Re-scan field** (see the gotchas in branch B). If that doesn't fix it, or "env" or "embed" points at one database, discard the saved field values for the whole database (Admin, Databases).
+[A8] CHECK cached values: click **Re-scan field** on the field. If that doesn't fix it, **Discard cached field values** on the field, then click **Re-scan field** again (see the gotchas in branch B, also about custom display values). If that doesn't fix it either, or "env" or "embed" points at one database, discard the saved field values for the whole database (Admin, Databases).
 - Fixed → EXIT-B2
 
 [A9] CHECK: More than 1,000 distinct values → EXIT-A9 (expected). `filter_status` with `field_id` says when the stored list was cut at its limit.
@@ -84,10 +84,11 @@ Check in this order, and put checks that match a clue or a recent change first:
 - Another question or model → first check that the question or model isn't archived and still returns the column chosen for the values. If it doesn't, Metabase uses the connected column instead → B2, and if "linked", also A3 and A4. Else check that the question returns the expected values for this user. It won't follow linked filters or locked parameters either → EXIT-B1.
 - The connected column → B2
 
-[B2] CHECK cached values: `filter_status` with `field_id` says when the stored values were updated. If the missing value is newer, or the list looks wrong, **Discard cached field values** on the field, then click **Re-scan field**. Then, if needed, discard for the whole database.
+[B2] CHECK cached values: `filter_status` with `field_id` says when the stored values were updated. If the missing value is newer, or the list looks wrong, click **Re-scan field** on the field. If the list is still wrong, **Discard cached field values** on the field, then click **Re-scan field**. Then, if needed, discard for the whole database.
 
 Gotchas:
 - A re-sync doesn't refresh dropdown values.
+- A discard also deletes the custom display values of the column (its Display values set to "Custom mapping" in Table Metadata). A re-scan keeps them. A discard for the whole database or a table does that for each of its columns. Before you suggest a discard, ask whether these columns have custom display values, and tell the admin to note them first.
 - After a discard, the column has no stored values, and scheduled scans and re-scans of the table or the database skip it. Metabase stores the values again when a filter next asks for the list, or when the admin clicks **Re-scan field** on the column.
 - Values for linked filters, locked parameters and users with row-level security are cached separately. The scheduled scan clears them only when the column's full list of values changes, or when they are more than 30 days old. After changes like reassigning which user sees which rows, the full list usually stays the same, so those values can stay stale for up to 30 days unless they're discarded. → EXIT-B6 (expected)
 - A value that's new for one tenant but already exists for another doesn't trigger a refresh.
@@ -136,7 +137,7 @@ Gotchas:
 ## Exits
 
 - EXIT-A1-FILTER: In the filter's settings, choose "Dropdown list" and save the dashboard (or the question, for a SQL variable). Changing the column's setting in Table Metadata or re-scanning doesn't change "Input box". When the values come from the connected columns, also check the columns as in EXIT-A1: a column set to "Search box" still gives a search box.
-- EXIT-A1: Set Filtering to "A list of all values" on each column that's set to something else, then use **Discard cached field values** and re-scan.
+- EXIT-A1: Set Filtering to "A list of all values" on each column that's set to something else, then click **Re-scan field** on each of them.
 - EXIT-A2: Expected. A linked filter falls back to a text box when the parent selection leaves no values.
 - EXIT-A3: Map the filter to the same column on every card. Wire the parent to every card the child uses, or unwire the child from columns with no relationship to the parent.
 - EXIT-A4: Remove or correct the extra foreign key in Table Metadata so there's one clear path. If the locked parameter limits which rows a viewer sees (for example a customer or tenant ID), never suggest unlocking it: that shows every viewer the rows of all the others. Then fix the foreign keys, or map the locked parameter to fewer different columns (EXIT-C2). Only a locked parameter that hides no data can be made editable instead.
@@ -147,7 +148,7 @@ Gotchas:
 - EXIT-B3: Set Filtering to "Search box", or connect the filter to a column with fewer values.
 - EXIT-B4: Expected. Workaround: a custom column that replaces NULL with a label like "Empty".
 - EXIT-B5: Set up the variable's dropdown values in the variables sidebar (see the SQL parameters page).
-- EXIT-B6: Expected. Discard cached field values on the table whenever the assignments change. This can be scripted with the API.
+- EXIT-B6: Expected. Discard cached field values on the table whenever the assignments change. This can be scripted with the API. The discard also deletes custom display values (see the gotchas in branch B).
 - EXIT-C1: Add an index on the columns the values query uses. Their database admin does this.
 - EXIT-C2: Keep the locked parameter connected to every card it filters now. A card that loses its mapping is no longer limited by it, and shows every viewer the rows of all the others. To make the lookup lighter, map it on each card to the same column, reached the same way, for example the customer or tenant ID column of one table that every card starts from. The same column reached through a different join on some cards still makes the lookup check each path. After the change, preview the embed with the value of one customer or tenant, and check that every card shows only their rows.
 - EXIT-D1: Expected. A filter that isn't connected to any card on the current tab isn't shown. Connect it to a card.
