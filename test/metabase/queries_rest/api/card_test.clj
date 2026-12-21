@@ -7117,6 +7117,11 @@
                       (mt/with-temporary-setting-values [product-analysis-max-result-rows 5]
                         (is (=? {:rows           (take 5 all-cells)
                                  :rows_truncated 5}
+                                (cells)))))
+                    (testing (str run ": an analysis has its database's row limit")
+                      (mt/with-temp-vals-in-db :model/Database (mt/id) {:settings {:product-analysis-max-result-rows 5}}
+                        (is (=? {:rows           (take 5 all-cells)
+                                 :rows_truncated 5}
                                 (cells))))))
                   (testing "the newest cohort comes first"
                     (is (apply >= (map (comp month-number first) all-cells)))))))))))))

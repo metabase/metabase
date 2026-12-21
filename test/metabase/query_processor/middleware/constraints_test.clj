@@ -3,8 +3,12 @@
    [clojure.test :refer :all]
    [metabase.lib.core :as lib]
    [metabase.lib.test-metadata :as meta]
+   [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.middleware.constraints :as qp.constraints]
-   [metabase.query-processor.settings :as qp.settings]))
+   [metabase.query-processor.settings :as qp.settings]
+   [metabase.test.fixtures :as fixtures]))
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (deftest ^:parallel no-op-without-middleware-options-test
   (testing "don't do anything to queries without [:middleware :add-default-userland-constraints?] and :userland-query? set"
@@ -92,3 +96,22 @@
         (is (= {:max-results           @#'qp.constraints/default-aggregated-query-row-limit
                 :max-results-bare-rows @#'qp.constraints/default-unaggregated-query-row-limit}
                (qp.constraints/default-query-constraints query)))))))
+
+(deftest ^:parallel database-local-constraints-test
+  (let [mp    (lib.tu/merged-mock-metadata-provider
+               meta/metadata-provider
+               {:database {:settings {:aggregated-query-row-limit       200
+                                      :unaggregated-query-row-limit     100
+                                      :product-analysis-max-result-rows 300}}})
+        query (lib/query mp (meta/table-metadata :orders))]
+    (testing "the default constraints of a query are those of its database"
+      (is (= {:max-results 200, :max-results-bare-rows 100}
+             (qp.constraints/default-query-constraints query)))
+      (is (= {:max-results 300, :max-results-bare-rows 100}
+             (qp.constraints/default-query-constraints (assoc query :product-analysis :cohorts)))))))
+
+(deftest ^:parallel missing-database-constraints-test
+  (testing "a query on a database that doesn't exist has the usual default constraints"
+    (is (= {:max-results           @#'qp.constraints/default-aggregated-query-row-limit
+            :max-results-bare-rows @#'qp.constraints/default-unaggregated-query-row-limit}
+           (qp.constraints/default-query-constraints {:database Integer/MAX_VALUE})))))
