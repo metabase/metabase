@@ -7,6 +7,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.channel.settings :as channel.settings]
+   [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
@@ -429,6 +430,15 @@
                                                         :parameters   [{:id "cat" :value "Gadget"}]})))]
              (is (= [{:id "cat" :value "Gadget"}]
                     (t2/select-one-fn :parameters :model/Pulse :id (:id result)))))))))))
+
+(deftest parameters-without-the-subscription-filters-feature-are-feature-unavailable-test
+  (testing "the refusal names a feature the instance lacks, so it is recorded as feature_unavailable"
+    (mt/with-premium-features #{}
+      (is (= :feature-unavailable
+             (try
+               (#'tools.subscription/resolve-parameters [{:id "cat" :value "Gadget"}] [{:id "cat"}])
+               nil
+               (catch clojure.lang.ExceptionInfo e (::common/error-category (ex-data e)))))))))
 
 (deftest parameters-need-the-subscription-filters-feature-test
   (testing "without the dashboard-subscription-filters feature the send-time merge is the OSS no-op, so the
