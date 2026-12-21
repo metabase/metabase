@@ -79,6 +79,65 @@ jobs:
       runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
+  compact-ee-experiment:
+    name: Measure compact EE JAR
+    needs: uberjar
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'uladzimirdev/compact-ee-jar' }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5.2.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Fetch the control EE JAR
+        id: ee
+        uses: ./.github/actions/fetch-artifact
+        with:
+          commit: ${{ github.event.pull_request.head.sha }}
+          edition: ee
+      - name: Measure packing and launch, then verify parity
+        shell: bash
+        env:
+          FETCH_HIT: ${{ steps.ee.outputs.fetch-hit }}
+        run: |
+          test "$FETCH_HIT" = true
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          compact="$work/compact.jar"
+          TIMEFORMAT='%3R'
+
+          { time bash bin/build/compact-ee.sh "$JAR_PATH" "$compact" >&3 2>&3; } 3>&2 2>"$work/pack.time"
+          for edition in normal compact; do
+            jar="$JAR_PATH"
+            if [[ "$edition" == compact ]]; then jar="$compact"; fi
+            { time java -jar "$jar" version >"$work/$edition.log" 2>&1; } 2>"$work/$edition.time" || {
+              tail -60 "$work/$edition.log" >&2
+              exit 1
+            }
+            {
+              grep '^Metabase version: ' "$work/$edition.log"
+              grep '^Metabase Enterprise Edition extensions are PRESENT\.' "$work/$edition.log"
+            } >"$work/$edition.version"
+          done
+
+          awk -v original="$(wc -c < "$JAR_PATH")" -v compact="$(wc -c < "$compact")" \
+              -v pack="$(<"$work/pack.time")" -v normal="$(<"$work/normal.time")" \
+              -v launch="$(<"$work/compact.time")" 'BEGIN {
+            printf "- EE JAR: %d → %d bytes (%.1f%% of control, half-size stretch: %s)\n", original, compact, 100 * compact / original, (compact <= original / 2 ? "met" : "missed")
+            printf "- Pack: %.3f s (<10 s: %s)\n", pack, (pack < 10 ? "met" : "missed")
+            printf "- Version: %.3f s control, %.3f s compact (%+.3f s, ≤2 s extra: %s)\n", normal, launch, launch - normal, (launch - normal <= 2 ? "met" : "missed")
+          }' | tee -a "$GITHUB_STEP_SUMMARY"
+          diff -u "$work/normal.version" "$work/compact.version"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$work/compact.version"
+          java --enable-native-access=ALL-UNNAMED -cp "$JAR_PATH" bin/build/CompactEe.java verify "$JAR_PATH" "$compact" | tee -a "$GITHUB_STEP_SUMMARY"
+
   containerize:
     needs: [uberjar, runners]
     if: >-
