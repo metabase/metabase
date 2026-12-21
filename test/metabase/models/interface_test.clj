@@ -305,15 +305,23 @@
   (t2/count :model/User)
   row)
 
+(setting/defsetting ^:private hook-guard-test-setting
+  "Setting read inside the statement guard test."
+  :can-read-from-env? false
+  :visibility :internal
+  :type :string
+  :encryption :no
+  :default "default")
+
 (t2/define-before-insert ::setting-reading-before-insert
   [row]
   ;; Bind here so insert setup cannot warm the cache before the hook runs.
   (let [state (#'setting.cache/new-state)]
     (mt/with-dynamic-fn-redefs [setting.cache/current-state (constantly state)]
       (is (nil? (setting.cache/cache)) "cache is empty when the hook runs")
-      (let [site-locale (setting/get :site-locale)]
+      (let [value (hook-guard-test-setting)]
         (is (some? (setting.cache/cache)) "reading the setting refreshes the cache inside the hook")
-        (assoc row :value (str site-locale))))))
+        (assoc row :value value)))))
 
 (def ^:private guard-test-key
   "The setting key the hook guard tests write."
@@ -358,7 +366,7 @@
   (try
     (t2/insert! ::setting-reading-before-insert {:key guard-test-key, :value "v"})
     (testing "hook read its setting from refreshed cache"
-      (is (= (str (setting/get :site-locale))
+      (is (= (hook-guard-test-setting)
              (t2/select-one-fn :value (t2/table-name :model/Setting) :key guard-test-key))))
     (finally
       (t2/delete! (t2/table-name :model/Setting) :key guard-test-key))))
