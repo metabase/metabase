@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.jar.Attributes;
 import java.util.jar.JarOutputStream;
@@ -126,17 +127,36 @@ public final class CompactEe {
 
         public static void main(String[] args) throws Exception {
             var compact = Path.of(Launcher.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            var inner = Files.createTempFile("compact-ee-", ".jar");
+            var payloadDir = System.getProperty("compact.payloadDir");
+            Path inner;
+            if (payloadDir == null) {
+                inner = Files.createTempFile("compact-ee-", ".jar");
+            } else {
+                var directory = Path.of(payloadDir);
+                if (!directory.isAbsolute()) {
+                    throw new IllegalArgumentException("compact.payloadDir must be an absolute path");
+                }
+                inner = Files.createTempFile(directory, "compact-ee-", ".jar");
+            }
             inner.toFile().deleteOnExit();
+            boolean timings = Boolean.getBoolean("compact.timings");
             int status;
             try {
+                long unpackStart = timings ? System.nanoTime() : 0;
                 unpack(compact, inner);
+                long unpackNanos = timings ? System.nanoTime() - unpackStart : 0;
                 var command = new ArrayList<>(Arrays.asList(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                         "-jar", inner.toString()));
                 command.addAll(Arrays.asList(args));
+                long childStart = timings ? System.nanoTime() : 0;
                 var child = new ProcessBuilder(command).inheritIO().start();
                 Runtime.getRuntime().addShutdownHook(new Thread(child::destroy));
                 status = child.waitFor();
+                if (timings) {
+                    long childNanos = System.nanoTime() - childStart;
+                    System.err.printf(Locale.ROOT, "Compact EE timings: unpack=%.3f s, child=%.3f s%n",
+                            unpackNanos / 1e9, childNanos / 1e9);
+                }
             } finally {
                 Files.deleteIfExists(inner);
             }

@@ -109,33 +109,81 @@ jobs:
         run: |
           test "$FETCH_HIT" = true
           work=$(mktemp -d)
-          trap 'rm -rf -- "$work"' EXIT
+          payload_dir=
+          trap 'rm -rf -- "$work"; if [[ -n "$payload_dir" ]]; then rm -rf -- "$payload_dir"; fi' EXIT
           compact="$work/compact.jar"
           TIMEFORMAT='%3R'
 
           { time bash bin/build/compact-ee.sh "$JAR_PATH" "$compact" >&3 2>&3; } 3>&2 2>"$work/pack.time"
-          for edition in normal compact; do
-            jar="$JAR_PATH"
-            if [[ "$edition" == compact ]]; then jar="$compact"; fi
-            { time java -jar "$jar" version >"$work/$edition.log" 2>&1; } 2>"$work/$edition.time" || {
-              tail -60 "$work/$edition.log" >&2
-              exit 1
-            }
-            {
-              grep '^Metabase version: ' "$work/$edition.log"
-              grep '^Metabase Enterprise Edition extensions are PRESENT\.' "$work/$edition.log"
-            } >"$work/$edition.version"
-          done
-
           awk -v original="$(wc -c < "$JAR_PATH")" -v compact="$(wc -c < "$compact")" \
-              -v pack="$(<"$work/pack.time")" -v normal="$(<"$work/normal.time")" \
-              -v launch="$(<"$work/compact.time")" 'BEGIN {
+              -v pack="$(<"$work/pack.time")" 'BEGIN {
             printf "- EE JAR: %d → %d bytes (%.1f%% of control, half-size stretch: %s)\n", original, compact, 100 * compact / original, (compact <= original / 2 ? "met" : "missed")
             printf "- Pack: %.3f s (<10 s: %s)\n", pack, (pack < 10 ? "met" : "missed")
-            printf "- Version: %.3f s control, %.3f s compact (%+.3f s, ≤2 s extra: %s)\n", normal, launch, launch - normal, (launch - normal <= 2 ? "met" : "missed")
           }' | tee -a "$GITHUB_STEP_SUMMARY"
-          diff -u "$work/normal.version" "$work/compact.version"
-          tee -a "$GITHUB_STEP_SUMMARY" < "$work/compact.version"
+
+          # Allow for ZIP headers and leave RAM for the two JVMs.
+          uncompressed=$(LC_ALL=C zipinfo -t "$JAR_PATH" | awk '/bytes uncompressed/ {print $3}')
+          [[ "$uncompressed" =~ ^[0-9]+$ ]]
+          required=$((uncompressed + 256 * 1024**2))
+          available_ram=$(awk '/^MemAvailable:/ {printf "%.0f\n", $2 * 1024}' /proc/meminfo)
+          if (( available_ram < required + 3 * 1024**3 )); then
+            echo "- tmpfs skipped: available RAM is below the payload estimate plus 3 GiB." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            for candidate in /dev/shm "/run/user/$UID"; do
+              [[ -d "$candidate" && -w "$candidate" && -x "$candidate" ]] || continue
+              [[ $(stat -f -c %T -- "$candidate") == tmpfs ]] || continue
+              free_bytes=$(df -B1 --output=avail -- "$candidate" | awk 'NR == 2 {print $1}')
+              (( free_bytes >= required )) || continue
+              if payload_dir=$(mktemp -d -- "$candidate/compact-ee.XXXXXX"); then
+                echo "- tmpfs payload mount: $candidate" | tee -a "$GITHUB_STEP_SUMMARY"
+                break
+              fi
+            done
+            if [[ -z "$payload_dir" ]]; then
+              echo "- tmpfs skipped: neither /dev/shm nor /run/user/$UID could provide a private tmpfs directory with $required free bytes." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+          echo "- Version timings use fresh payload files. Filesystem caches are not cleared." | tee -a "$GITHUB_STEP_SUMMARY"
+          for round in 1 2; do
+            order=(stock disk tmpfs)
+            if [[ "$round" == 2 ]]; then order=(tmpfs disk stock); fi
+            for arm in "${order[@]}"; do
+              id="$arm-$round"
+              case "$arm" in
+                stock) args=(-jar "$JAR_PATH") ;;
+                disk) args=(-Dcompact.timings=true -jar "$compact") ;;
+                tmpfs)
+                  [[ -n "$payload_dir" ]] || continue
+                  args=("-Dcompact.payloadDir=$payload_dir" -Dcompact.timings=true -jar "$compact")
+                  ;;
+              esac
+              { time java "${args[@]}" version >"$work/$id.log" 2>&1; } 2>"$work/$id.time" || {
+                tail -60 "$work/$id.log" >&2
+                exit 1
+              }
+              {
+                grep '^Metabase version: ' "$work/$id.log"
+                grep '^Metabase Enterprise Edition extensions are PRESENT\.' "$work/$id.log"
+              } >"$work/$id.version"
+              diff -u "$work/stock-1.version" "$work/$id.version"
+              if [[ "$arm" == tmpfs ]]; then
+                test -z "$(find "$payload_dir" -mindepth 1 -print -quit)"
+              fi
+            done
+
+            printf '%s\n' "- Version pass $round: stock $(<"$work/stock-$round.time") s" | tee -a "$GITHUB_STEP_SUMMARY"
+            for arm in disk tmpfs; do
+              if [[ "$arm" == tmpfs && -z "$payload_dir" ]]; then continue; fi
+              id="$arm-$round"
+              stages=$(grep '^Compact EE timings: unpack=' "$work/$id.log")
+              awk -v arm="$arm" -v stages="$stages" -v stock="$(<"$work/stock-$round.time")" \
+                  -v launch="$(<"$work/$id.time")" 'BEGIN {
+                printf "  - %s: %.3f s (%+.3f s vs stock, ≤2 s extra: %s). %s\n", arm, launch, launch - stock, (launch - stock <= 2 ? "met" : "missed"), stages
+              }' | tee -a "$GITHUB_STEP_SUMMARY"
+            done
+          done
+          tee -a "$GITHUB_STEP_SUMMARY" < "$work/stock-1.version"
           java --enable-native-access=ALL-UNNAMED -cp "$JAR_PATH" bin/build/CompactEe.java verify "$JAR_PATH" "$compact" | tee -a "$GITHUB_STEP_SUMMARY"
 
   containerize:
