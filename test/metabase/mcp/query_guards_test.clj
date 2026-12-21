@@ -181,6 +181,9 @@
       {:stages [{:source-table 1} {:filters []}]}
       {:stages [{:source-table 1 :limit 50}]}       ; positive int limit is fine
       {:stages [{:source-table 1 :limit 1}]}))
+  (testing "Callers that support zero-sized results can allow a zero limit"
+    (is (nil? (query-guards/validate-serialized-query! {:stages [{:source-table 1, :limit 0}]}
+                                                       {:allow-zero-limit? true}))))
   (testing "a missing or malformed :stages is a 400, not a downstream 500"
     (are [query-map] (= 400 (thrown-status #(query-guards/validate-serialized-query! query-map)))
       {}                                 ; no :stages
