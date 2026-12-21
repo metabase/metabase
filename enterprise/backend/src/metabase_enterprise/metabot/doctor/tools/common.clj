@@ -115,17 +115,16 @@
   10)
 
 (mu/defn candidate-lines :- [:sequential :string]
-  "The lines that list `rows`, the things that match a name, when more than one matches: the heading `title`, one line
-  `- <line-fn row>` for each of the first [[max-candidates]] rows, a line when more match, and `call-again`, which tells
-  the model how to call again for one of them."
-  [title      :- :string
-   rows       :- [:sequential :map]
-   line-fn    :- ifn?
-   call-again :- :string]
+  "The lines that list the things that match a name, when more than one matches: the heading `title`, `- <line>` for
+  each of the first [[max-candidates]] of `match-lines` (one line for each match), a line when more match, and
+  `call-again`, which tells the model how to call again for one of them."
+  [title       :- :string
+   match-lines :- [:sequential :string]
+   call-again  :- :string]
   (concat [title]
-          (for [row (take max-candidates rows)]
-            (str "- " (line-fn row)))
-          (when (> (count rows) max-candidates)
+          (for [line (take max-candidates match-lines)]
+            (str "- " line))
+          (when (> (count match-lines) max-candidates)
             [(str "More than " max-candidates " match.")])
           [call-again]))
 
