@@ -64,15 +64,20 @@ Reference items using: [name](metabase://type/id)")
 
 (defn query-hidden-instructions-for
   "Instructions for a query, SQL or notebook, that the model asked not to show the user. When `create-chart?`, the
-   create_chart tool is offered, and the model is told it can show the query with it rather than build it again."
-  [query-id create-chart?]
+   create_chart tool is offered, and the model is told it can show the query with it rather than build it again.
+   With `formatted-chart-id`, the query has that chart with column formats, which only a link to the chart keeps."
+  [query-id create-chart? & [formatted-chart-id]]
   (str "The user has not been shown this query.\n"
        "- To read its values, call `run_query` with `query_id` `" query-id "`, then give the user the values in "
        "your answer.\n"
        (when create-chart?
          (str "- If the user asked to see this data or a chart, show it to them: call `create_chart` with `query_id` `"
               query-id "` in `data_source`. Don't build the query again.\n"))
-       "- If the user wants to open the query, link it using `[Link text](metabase://query/" query-id ")`.\n"
+       "- If the user wants to open the query, link it using `[Link text]("
+       (if formatted-chart-id
+         (str "metabase://chart/" formatted-chart-id)
+         (str "metabase://query/" query-id))
+       ")`.\n"
        not-saved-instruction))
 
 (defn add-to-dashboard-instruction
@@ -106,7 +111,7 @@ Reference items using: [name](metabase://type/id)")
   [chart-ids edit-chart?]
   (str "The edit changed the query of the chart" (when (next chart-ids) "s") " "
        (str/join ", " (map #(str "`" % "`") chart-ids))
-       ", so " (if (next chart-ids) "their" "its") " column formats were removed and the results are shown unformatted."
+       ", so " (if (next chart-ids) "their" "its") " column formats were removed."
        (when edit-chart?
          (str " If a column should still be shown in a number format, such as a percent, call `edit_chart` to "
               "format it again."))))

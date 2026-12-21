@@ -1567,6 +1567,13 @@
                 (is (str/includes? (:output result) (str "metabase://chart/" chart-id)))
                 (is (not (str/includes? (:output result) "metabase://query/")))))))))))
 
+(deftest ^:parallel hidden-formatted-chart-link-test
+  (testing "a hidden query's instructions link its formatted chart, since a link to the query would drop the formats"
+    (is (str/includes? (instructions/query-hidden-instructions-for "q-1" true) "metabase://query/q-1"))
+    (let [text (instructions/query-hidden-instructions-for "q-1" true "c-1")]
+      (is (str/includes? text "metabase://chart/c-1"))
+      (is (not (str/includes? text "metabase://query/"))))))
+
 (deftest edit-sql-query-clears-column-formats-test
   (testing "an edit of a formatted chart's SQL removes the chart's column formats, and says so"
     (mt/test-drivers #{:h2}
