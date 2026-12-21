@@ -381,7 +381,10 @@
      (when-let [text (stale-text stale)]
        [(str "Note: " text ".")])
      (when (< 1 (count fields))
-       ["Note: The connected cards use different columns. A value of one column can be missing in the other."])
+       [(if-let [key-id (custom-values/pk-of-fk-pk-field-ids (map :id fields))]
+          (str "Note: The connected columns are foreign keys to the column with field id " key-id ", or that column: "
+               "the usual way to connect one filter to cards on different tables.")
+          "Note: The connected cards use different columns. A value of one column can be missing in the other.")])
      (when (and (nil? (:values_source_type parameter))
                 (not no-list)
                 (not-every? #(= :list (:effective_has_field_values %)) fields))

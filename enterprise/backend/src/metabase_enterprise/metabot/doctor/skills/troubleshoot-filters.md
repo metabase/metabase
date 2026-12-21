@@ -59,7 +59,7 @@ Check in this order, and put checks that match a clue or a recent change first:
 [A2] If "linked": CHECK whether the parent's current selection leaves any values. Have them clear the parent and look again.
 - It works with the parent cleared, and the parent's selection truly has no matching rows → EXIT-A2 (expected)
 
-[A3] If "linked", "mapping" or "users", or the mapping changed recently: CHECK which column the filter is mapped to on each card, with `filter_status` for this filter and for its parent. Look for three things. The filter maps to different columns or tables on different cards. A linked child is wired to a column with no foreign key path to the parent's column. The parent isn't wired to all the cards the child is wired to.
+[A3] If "linked", "mapping" or "users", or the mapping changed recently: CHECK which column the filter is mapped to on each card, with `filter_status` for this filter and for its parent. Look for three things. The filter maps to different columns or tables on different cards; foreign keys to one column, with that column, are the usual setup, and `filter_status` says when they are. A linked child is wired to a column with no foreign key path to the parent's column. The parent isn't wired to all the cards the child is wired to.
 - Found → EXIT-A3
 
 [A4] If "linked" (including locked parameters), or only some filters are affected: CHECK the foreign keys in Table Metadata on the tables between this filter's column and the linked or locked column. A table with two foreign keys that both lead to the locked or parent column, or an unexpected path through a long chain of joins, can leave the lookup with no values or narrow them more than expected.

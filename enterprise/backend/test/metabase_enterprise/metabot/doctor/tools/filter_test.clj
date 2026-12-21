@@ -158,9 +158,29 @@
         (is (line-with out (str "\"Venues\" (card id " venues-id ", dashcard " venues-dc ")")))
         (is (line-with out (str "\"Categories\" (card id " categories-id ", dashcard " categories-dc ")")))
         (is (line-with out (str "Not connected (1): \"Checkins\" (card id " checkins-id ", dashcard " checkins-dc ")")))
-        (is (line-with out "The connected cards use different columns"))))
+        (testing "a foreign key and the key that it points to are the usual setup, not different columns"
+          (is (line-with out (str "Note: The connected columns are foreign keys to the column with field id "
+                                  (mt/id :categories :id) ", or that column")))
+          (is (not (line-with out "The connected cards use different columns"))))))
     (testing "a filter whose values come from a question notes the permission of its collection"
       (is (line-with (run-tool {:dashboard_id dashboard-id :filter "Name"}) "cannot view the collection of the source question")))))
+
+(deftest dashboard-different-columns-test
+  (mt/with-temp [:model/Card {venues-id :id} {:name "Venues" :dataset_query (table-query :venues)}
+                 :model/Card {categories-id :id} {:name "Categories" :dataset_query (table-query :categories)}
+                 :model/Dashboard {dashboard-id :id}
+                 {:name "Names" :parameters [{:id "n" :slug "name" :name "Name" :type :string/=}]}
+                 :model/DashboardCard _
+                 {:dashboard_id dashboard-id :card_id venues-id
+                  :parameter_mappings [{:parameter_id "n" :card_id venues-id
+                                        :target [:dimension [:field (mt/id :venues :name) nil]]}]}
+                 :model/DashboardCard _
+                 {:dashboard_id dashboard-id :card_id categories-id
+                  :parameter_mappings [{:parameter_id "n" :card_id categories-id
+                                        :target [:dimension [:field (mt/id :categories :name) nil]]}]}]
+    (testing "columns that are not keys to one column are different columns"
+      (is (line-with (run-tool {:dashboard_id dashboard-id})
+                     "Note: The connected cards use different columns.")))))
 
 (deftest dashboard-names-are-quoted-test
   (testing "a name cannot close its quotes or add a line to the output"
