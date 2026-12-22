@@ -27,11 +27,11 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private max-entries
-  "How many matching events `read_logs` returns at most."
+  "How many matching events a log tool returns at most."
   50)
 
 (def ^:private max-output-chars
-  "How many characters of events `read_logs` returns at most."
+  "How many characters of events a log tool returns at most."
   30000)
 
 (defn- log-level-presets
@@ -274,25 +274,22 @@
                           (str n " " (u/upper-case-en (name level)))))
          ").")))
 
-(defn- not-ended-line
-  "The line that tells that a task history row with `status` has no log lines because no end of its task is recorded, or
-  nil when the task ended. A task stores its log lines only when it ends. A cleanup job sets a row to `:unknown` when
-  the node of its run stopped, and also when the run started more than 24 hours ago and still goes on."
-  [status]
-  (when-let [reason (case status
-                      :started "This task has not ended, so it has no log lines yet."
-                      :unknown (str "This task has no recorded end: the node that ran it stopped, or its run took more "
-                                    "than 24 hours and can still go on. So it has no log lines.")
-                      nil)]
-    (str reason " Read the rows of its steps that ended, or call read_logs.")))
-
-(defn- no-stored-logs-line
-  "The line that tells that the ended task history row with `status` and `logs` stored no log lines, or nil. The `logs`
-  are nil when the row is older than the column or when the code that ran the task does not store them. A task that
-  logged nothing has an empty list."
+(defn- no-logs-line
+  "The line that tells why the task history row with `status` and `logs` has no log lines, or nil when it stored its
+  lines, also when it stored none because the task logged nothing.
+  - A task stores its log lines only when it ends, so a `:started` row has none.
+  - A cleanup job sets a row to `:unknown` when the node of its run stopped, and also when the run started more than 24
+    hours ago and still goes on.
+  - The `logs` of an ended row are nil when the row is older than the column, or when the code that ran the task does
+    not store them."
   [status logs]
-  (when (and (nil? logs) (#{:success :failed} status))
-    "This row has no stored log lines, so it does not tell whether the task logged a warning or an error."))
+  (let [read-instead " Read the rows of its steps that ended, or call read_logs."]
+    (case status
+      :started (str "This task has not ended, so it has no log lines yet." read-instead)
+      :unknown (str "This task has no recorded end: the node that ran it stopped, or its run took more than 24 hours "
+                    "and can still go on. So it has no log lines." read-instead)
+      (when (nil? logs)
+        "This row has no stored log lines, so it does not tell whether the task logged a warning or an error."))))
 
 (defn- log-context-line
   "The line that tells which database the log lines of a task history row with `db-id` are about. The stored lines have
@@ -319,8 +316,7 @@
            "directly, such as a JDBC driver or the connection pool, are not kept: read_logs can have them for a "
            "recent run on this node.")
       (log-context-line db_id)]
-     (remove nil? [(not-ended-line status)
-                   (no-stored-logs-line status logs)
+     (remove nil? [(no-logs-line status logs)
                    (dropped-lines-line (some :trunc logs))]))))
 
 (defn- task-logs-text
