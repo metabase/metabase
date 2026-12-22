@@ -899,7 +899,11 @@
   [updates id->stored writer]
   (when (= :import writer)
     (doseq [row updates]
-      (warehouses.serialization/check-imported-row (merge (select-keys (get id->stored (:id row)) [:engine :name]) row)))))
+      (let [stored (get id->stored (:id row))]
+        (warehouses.serialization/check-imported-row
+         (assoc row
+                :engine (or (:engine row) (:engine stored))
+                :name   (or (:name row) (:name stored))))))))
 
 (defn- enables-uploads?
   "Whether one of `updates`, the id of one of the `id->stored` Databases and its changes, enables uploads on it."
