@@ -95,7 +95,8 @@
   rows that it read; a method that has neither leaves them out. `:row-count` is the row count estimate of the Table
   when the fingerprint was taken (nil when the Table has none). `:tried-row-count` is the largest row count estimate of
   the Table at a failed try to fingerprint it again, which left this fingerprint in place. `:collected-at` is the time
-  the fingerprint was taken, as an ISO-8601 instant in UTC.
+  the fingerprint was taken, as an ISO-8601 instant in UTC. `:resampled` is true when sync took the fingerprint only
+  because the Table grew since the earlier one; classification then leaves the Field's `preview_display` as it was.
 
   When statistics from the database's catalog fill some parts of a fingerprint, `:parts` holds the origin of each of
   them, as entries with the `:part`, such as `global.distinct-count`, and its `:source`, `:kind` and `:collected-at`.
@@ -111,6 +112,7 @@
    [:runs         {:optional true} [:maybe :int]]
    [:row-count    {:optional true} [:maybe :int]]
    [:tried-row-count {:optional true} [:maybe :int]]
+   [:resampled {:optional true} [:maybe :boolean]]
    [:collected-at {:optional true} [:maybe [:ref ::field.fingerprint-origin.collected-at]]]
    [:parts        {:optional true} [:maybe [:sequential [:map {:closed true}
                                                          [:part :string]

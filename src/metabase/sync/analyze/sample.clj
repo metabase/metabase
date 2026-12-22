@@ -30,7 +30,8 @@
 
 (mu/defn better-sample-supported? :- :boolean
   "Whether the `driver` of the Database `database-id` supports a better sample than the first rows, the feature
-  `:table-random-sample`. `database` is the Lib metadata of the Database, or nil to read it."
+  `:table-random-sample`, whether or not the better sample is off for the Database in this run. `database` is the Lib
+  metadata of the Database, or nil to read it."
   [driver      :- :keyword
    database-id :- ::lib.schema.id/database
    database    :- [:maybe ::lib.schema.metadata/database]]

@@ -11,10 +11,12 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor :as qp]
+   [metabase.sync.analyze.classify :as classify]
    [metabase.sync.analyze.fingerprint :as sync.fingerprint]
    [metabase.sync.analyze.fingerprint-run :as fingerprint-run]
    [metabase.sync.analyze.sample :as sample]
    [metabase.sync.analyze.test-util :as analyze.tu]
+   [metabase.sync.field-values :as sync.field-values]
    [metabase.sync.interface :as sync.interface]
    [metabase.sync.sync :as sync.sync]
    [metabase.test :as mt]
@@ -1059,6 +1061,80 @@
    :base_type           :type/Text
    :fingerprint_version sync.interface/*latest-fingerprint-version*
    :fingerprint_origin  {:source :sample :row-count row-count}})
+
+(defn- text-fingerprint
+  [distinct-count average-length]
+  {:global {:distinct-count distinct-count :nil% 0.0}
+   :type   {:type/Text {:percent-json 0.0 :percent-url 0.0 :percent-email 0.0 :percent-state 0.0
+                        :average-length average-length}}})
+
+(defn- list-values-after-a-resample!
+  "The row count of the origin and the FieldValues of an untyped text Field for which an admin chose a list and entered
+  display values, after its Table doubled and sync sampled it again, with a new average length of `average-length`,
+  classified it and updated its FieldValues. With `refingerprint?`, sync sampled it in a refingerprint run."
+  [average-length & {:keys [refingerprint?]}]
+  (mt/with-temp [:model/Database db    {:engine :h2}
+                 :model/Table    table {:db_id (:id db) :name "T" :estimated_row_count 100}
+                 :model/Field    field (assoc (fingerprinted-field table "KIND" 100)
+                                              :database_type "TEXT"
+                                              :fingerprint   (text-fingerprint 3 20.0)
+                                              :last_analyzed (java.time.OffsetDateTime/now))]
+    (mt/user-http-request :crowberto :put 200 (format "field/%d" (:id field)) {:has_field_values "list"})
+    (mt/user-http-request :crowberto :post 200 (format "field/%d/values" (:id field))
+                          {:values [["a" "Alpha"] ["b" "Bravo"] ["c" "Charlie"]]})
+    (t2/update! :model/Table :id (:id table) {:estimated_row_count 200})
+    (let [table (t2/select-one :model/Table :id (:id table))]
+      (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints
+                                  (fn [database table fields]
+                                    (update (stub-resample-fingerprints database table fields) :rows
+                                            (partial mapv #(assoc % :fingerprint
+                                                                  (text-fingerprint 2000 average-length)))))]
+        (binding [sync.fingerprint/*refingerprint?* (boolean refingerprint?)]
+          (sync.fingerprint/fingerprint-table! table)))
+      (classify/classify-fields! table)
+      (sync.field-values/update-field-values-for-table! table))
+    {:row-count    (:row-count (origin-of (:id field)))
+     :field-values (mapv #(select-keys % [:values :human_readable_values])
+                         (t2/select :model/FieldValues :field_id (:id field)))}))
+
+(deftest ^:mb/driver-tests resample-keeps-the-list-values-an-admin-set-up-test
+  (mt/test-driver :h2
+    (let [admin-values [{:values ["a" "b" "c"] :human_readable_values ["Alpha" "Bravo" "Charlie"]}]]
+      (testing "control: a new sample of short text keeps the list values"
+        (is (= {:row-count 200 :field-values admin-values} (list-values-after-a-resample! 20.0))))
+      (testing "a new sample whose text is longer than 50 characters on average keeps the list values and display values
+               that an admin set up"
+        (let [{:keys [row-count field-values]} (list-values-after-a-resample! 60.0)]
+          (testing "premise: the Field was sampled again"
+            (is (= 200 row-count)))
+          (is (= admin-values field-values))))
+      (testing "a refingerprint run still lets the classifier hide long text, which removes the list values"
+        (is (= {:row-count 200 :field-values []} (list-values-after-a-resample! 60.0 :refingerprint? true)))))))
+
+(deftest ^:mb/driver-tests grown-table-is-not-sampled-again-from-the-first-rows-test
+  (mt/test-driver :h2
+    (mt/with-temp [:model/Database db  {:engine ::better-sample}
+                   :model/Table    big {:db_id (:id db) :name "BIG" :estimated_row_count 30000}
+                   :model/Field    _   (fingerprinted-field big "A" 10000)]
+      (let [sampled (atom 0)
+            pass!   (fn [prepare!]
+                      (reset! sampled 0)
+                      (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints
+                                                  (fn [database table fields]
+                                                    (swap! sampled inc)
+                                                    (stub-sample-fingerprints database table fields))]
+                        (fingerprint-run/do-with-run
+                         (fn []
+                           (prepare!)
+                           (fingerprint-db! (driver.u/lib-database (:id db))))))
+                      @sampled)]
+        (testing "control: with the better sample on, a Table that grew twice since a sample of 10,000 rows is sampled
+                 again"
+          (is (= 1 (pass! (constantly nil)))))
+        (testing "with the better sample off for the run, such a Table is not sampled again, since the sample would read
+                 the same first rows"
+          (is (zero? (pass! #(fingerprint-run/give-up! :sample big
+                                                       "the better sample of an earlier table timed out")))))))))
 
 (deftest ^:mb/driver-tests origin-with-a-huge-row-count-does-not-stop-the-database-pass-test
   (mt/test-driver :h2

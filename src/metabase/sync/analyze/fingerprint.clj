@@ -384,11 +384,12 @@
   "The ids of `tables`, of the Database `database-id`, whose row count estimate reached [[resample-growth-factor]]
   times their baseline, as [[tables-grown-since-fingerprints]] computes it: sync samples them again. When the driver
   does not support a better sample than the first rows, only Tables whose baseline is below [[sample/sample-rows]].
-  None in a refingerprint run. `database` is the Lib metadata of the Database, or nil to read it when needed."
+  None in a refingerprint run, and none while the better sample is off for the Database in this run: they stay grown
+  for the next run. `database` is the Lib metadata of the Database, or nil to read it when needed."
   [database    :- [:maybe ::lib.schema.metadata/database]
    database-id :- ::lib.schema.id/database
    tables      :- [:sequential ::warehouse-schema.schema/table]]
-  (if (or *refingerprint?* (empty? tables))
+  (if (or *refingerprint?* (empty? tables) (fingerprint-run/off? :sample database-id))
     #{}
     (tables-grown-since-fingerprints tables
                                      resample-growth-factor
@@ -407,10 +408,23 @@
     (cond-> (analyze/fingerprint-field-counts table-ids *refingerprint?* versions)
       (seq grown) (merge (analyze/fingerprint-field-counts (vec grown) true versions)))))
 
+(defn- resampled?
+  "Whether sync takes a new fingerprint of `field` only because its Table grew, as [[mark-resampled]] marks it."
+  [field]
+  (boolean (::resampled (meta field))))
+
+(defn- mark-resampled
+  "`fields`, all the Fields to fingerprint of one grown Table, each marked as [[resampled?]] unless `selected`, the
+  Fields to fingerprint by Table id without the growth, has it."
+  [selected fields]
+  (let [selected-ids (into #{} (comp (mapcat val) (map :id)) (select-keys selected [(:table_id (first fields))]))]
+    (mapv #(cond-> % (not (selected-ids (:id %))) (vary-meta assoc ::resampled true)) fields)))
+
 (mu/defn- fields-to-fingerprint :- [:map-of ::lib.schema.id/table [:sequential ::warehouse-schema.schema/field]]
   "Up to `limit` Fields of each of `tables` to fingerprint, new active and visible ones included, by Table id, ordered
   by id so that the selection is stable across syncs. For a Table among `grown`, the ids that [[grown-table-ids]]
-  gives, these are the first `limit` of all the Fields that sync fingerprints."
+  gives, these are the first `limit` of all the Fields that sync fingerprints, those that only the growth selects
+  marked as [[resampled?]]."
   [tables :- [:sequential ::warehouse-schema.schema/table]
    grown  :- [:set ::lib.schema.id/table]
    limit  :- ms/PositiveInt]
@@ -419,9 +433,10 @@
     (doseq [table grown-tables]
       (log/infof "Table %s grew to about %d rows since its fingerprints; sampling it again"
                  (sync-util/name-for-logging table) (:estimated_row_count table)))
-    (cond-> (group-by :table_id (analyze/fields-to-fingerprint (mapv :id tables) *refingerprint?* versions limit))
-      (seq grown-tables) (merge (group-by :table_id (analyze/fields-to-fingerprint (mapv :id grown-tables) true
-                                                                                   versions limit))))))
+    (let [select   #(group-by :table_id (analyze/fields-to-fingerprint (mapv :id %1) %2 versions limit))
+          selected (select tables *refingerprint?*)]
+      (cond-> selected
+        (seq grown-tables) (merge (update-vals (select grown-tables true) (partial mark-resampled selected)))))))
 
 (mu/defn- warn-too-many-fields!
   "Log that `table` has more fields to fingerprint than fingerprint-max-fields-per-table (`limit`), so only the first
@@ -446,6 +461,16 @@
               (cond-> row
                 (not (:fingerprint row)) (assoc ::tried-row-count row-count))))
           fields)))
+
+(defn- with-resampled-origins
+  "`rows`, the update rows of `fields`, with `:resampled` in the origin of each row that saves a fingerprint of a Field
+  that is [[resampled?]]."
+  [fields rows]
+  (let [resampled-ids (into #{} (comp (filter resampled?) (map :id)) fields)]
+    (mapv (fn [row]
+            (cond-> row
+              (and (resampled-ids (:id row)) (:fingerprint_origin row)) (assoc-in [:fingerprint_origin :resampled] true)))
+          rows)))
 
 (defn- failed-rows
   "The update rows that advance the fingerprint version of `fields` of `table` without saving fingerprints, as
@@ -477,7 +502,7 @@
            :fields fields
            :grown? grown?
            :rows   (cond
-                     (nil? throwable)                           (cond->> (:rows sample)
+                     (nil? throwable)                           (cond->> (with-resampled-origins fields (:rows sample))
                                                                   grown? (with-tried-row-count table fields))
                      (sync-util/transient-exception? throwable) []
                      (sync-util/fatal-exception? throwable)     []
@@ -485,6 +510,17 @@
            :stats  (if throwable
                      (merge (empty-stats-map 0) sample)
                      (:stats sample))})))))
+
+(defn- resample-unless-sample-off
+  "`[fields grown?]` of `table` for [[table-fingerprints]]. When the better sample is off for its Database in this run,
+  the Fields that are [[resampled?]] are left out and the Table is not grown: a sample of the first rows would replace
+  better fingerprints, and the Table stays grown for the next run."
+  [table fields grown?]
+  (if (and grown? (fingerprint-run/off? :sample (:db_id table)))
+    (do (log/infof "The better sample is off for this run; %s is sampled again in a later run"
+                   (sync-util/name-for-logging table))
+        [(into [] (remove resampled?) fields) false])
+    [fields grown?]))
 
 (defn- save-table-fingerprints!
   "Save the rows of `result`, the fingerprints of one Table, returning it with the stats of a failure when that fails,
@@ -544,8 +580,9 @@
         step                     (if *refingerprint?* "refingerprint-fields" "fingerprint-fields")
         {:keys [results stop?]}  (reduce (fn [{:keys [results running]} table]
                                            (log-progress-fn step table)
-                                           (let [fields  (table-id->fields (:id table))
-                                                 grown?  (contains? grown (:id table))
+                                           (let [[fields grown?] (resample-unless-sample-off
+                                                                  table (table-id->fields (:id table))
+                                                                  (contains? grown (:id table)))
                                                  result  (table-fingerprints database table fields limit grown?)
                                                  running (add-table-stats running (:stats result))
                                                  state   {:results (conj results result) :running running}]
