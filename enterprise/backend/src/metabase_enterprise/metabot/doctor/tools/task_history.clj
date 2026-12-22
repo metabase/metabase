@@ -91,8 +91,8 @@
         (map row-json rows)
         [(str "Each password, token and webhook URL that Metabase stores in a field for secrets shows as "
               "[redacted], and so does its start before a '...' where a text is cut. A text can still hold another "
-              "secret, for example a password in the additional options of a connection. The stack traces are left "
-              "out.")])))))
+              "secret, for example a password in the additional options of a connection, or a password that Metabase "
+              "no longer stores, such as that of a deleted database. The stack traces are left out.")])))))
 
 (defn- output
   "The tool result for `args`: the rows, or the error of an argument that cannot be read."

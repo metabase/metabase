@@ -11,7 +11,7 @@
   - The password of the isolated database user of each workspace database.
   - The value of each setting that is a secret, and the secrets inside the JSON settings of [[json-setting-secrets]].
   - The URL of each webhook, its user info, and the values of its auth info.
-  - The embedding token in the path of a request log line ([[token-patterns]]).
+  - The embedding token or the UUID of a public link in the path of a request log line ([[token-patterns]]).
   - The start of one of these values before a `...`, where a text was cut.
 
   The redaction does not look for text that only looks like a secret.
@@ -36,6 +36,8 @@
     of a JDBC connection. A driver error can quote that value, in a task error or in a log line, and the doctor does
     not remove it.
   - A part of a secret other than its start before a `...`, for example the token in the path of a webhook URL.
+  - A secret that Metabase no longer stores, for example the password of a deleted database or a password that an admin
+    changed. An older task history row or log line can still quote it, and it can still be valid in the other system.
 
   A tool does not quote the free-text arguments of its call, as a `[redacted]` there would tell that the argument
   matches a secret. The same guess is still possible with a text that a person first puts in the instance, for example
@@ -82,22 +84,28 @@
   4)
 
 (def ^:private token-patterns
-  "The patterns of the embedding tokens that the request log writes in the path of a request, at DEBUG. Group 1 of each
-  is the token. A token is not a stored secret, but it opens its question or dashboard until it expires. The token
-  holds the id of the question or dashboard, so the redacted line no longer tells which embed it was."
+  "The patterns of the embedding tokens and the UUIDs of public links that the request log writes in the path of a
+  request, at DEBUG. Group 1 of each is the token or the UUID. An embedding token opens its question or dashboard until
+  it expires, and a UUID opens its question, dashboard, document or action for as long as it is shared, both with no
+  sign-in. The redacted line no longer tells which embed or public link it was."
   [#"/api/(?:preview_embed|embed)/(?:pivot/|tiles/)?(?:card|dashboard)/([^/\s?#\"']+)"
-   #"/api/ee/content-translation/dictionary/([^/\s?#\"']+)"])
+   #"/api/ee/content-translation/dictionary/([^/\s?#\"']+)"
+   #"/api/public/(?:pivot/|tiles/)?(?:card|dashboard|document|action)/([^/\s?#\"']+)"])
 
 (defn- value-forms
-  "The forms of `value` that an output can hold: as it is, URL-encoded with `+` and with `%20` for a space, and as in a
-  JSON string."
+  "The forms of `value` that an output can hold: as it is, URL-encoded with `+` and with `%20` for a space, as in a JSON
+  string, and as in a JSON string whose text already quotes the value with escapes."
   [^String value]
   (let [form-encoded (URLEncoder/encode value StandardCharsets/UTF_8)
-        json-encoded (json/encode value)]
+        json-escape  (fn [s]
+                       (let [json-encoded (json/encode s)]
+                         (subs json-encoded 1 (dec (count json-encoded)))))
+        json-escaped (json-escape value)]
     [value
      form-encoded
      (str/replace form-encoded "+" "%20")
-     (subs json-encoded 1 (dec (count json-encoded)))]))
+     json-escaped
+     (json-escape json-escaped)]))
 
 (defn- value-regex
   "The regex of `value`, in which each run of whitespace matches each run of whitespace of a text. So a value still
@@ -181,7 +189,9 @@
     JDBC URL of Snowflake, or a webhook auth value in a query param.
   - The start before a `...`: TaskHistory stores each string of its details cut, the log buffer cuts long messages and
     lines, and [[metabase-enterprise.metabot.doctor.tools.common/error-text]] and `read_logs` cut their texts.
-  - The JSON form: `task_history` encodes each row as JSON, which escapes a `\"` or a `\\` in a value.
+  - The JSON form: `task_history` encodes each row as JSON, which escapes a `\"` or a `\\` in a value. An
+    error message can already hold the value with escapes, for example in the printed `ex-data` of a cause, and the row
+    then escapes it a second time.
   - Whitespace that matches any whitespace: `error-text` joins the lines of an error, and `read_logs` indents the
     lines of an event after its first line.
 

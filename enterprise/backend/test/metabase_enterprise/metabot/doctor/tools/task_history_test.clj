@@ -194,6 +194,21 @@
         (doseq [secret ["pg pa55+word&1" "pg+pa55%2Bword%261" "pa55"]]
           (is (not (str/includes? out secret)) secret))))))
 
+(deftest task-history-quoted-password-test
+  (testing "a password with a quote and a backslash that the error already quotes with escapes is replaced"
+    (let [password "pa55\"wo\\rd"
+          ;; the message of the outer exception is the `toString` of its cause, which prints the ex-data
+          error    (java.util.concurrent.ExecutionException. (ex-info "refused" {:password password}))]
+      (mt/with-temp [:model/Database _ {:engine :postgres :details {:password password}}
+                     :model/TaskHistory _ {:task         "doctor-quoted-password-test"
+                                           :status       :failed
+                                           :started_at   (t/offset-date-time)
+                                           :ended_at     (t/offset-date-time)
+                                           :task_details {:message (ex-message error)}}]
+        (let [out (run-tool doctor.task-history/task-history-tool {:task ["doctor-quoted-password-test"]})]
+          (is (str/includes? out "{:password \\\"[redacted]\\\"}"))
+          (is (not (str/includes? out "pa55"))))))))
+
 (deftest task-history-number-secret-test
   (testing "a secret in a number of a row is replaced"
     (mt/with-temporary-setting-values [email-smtp-password "123456"]

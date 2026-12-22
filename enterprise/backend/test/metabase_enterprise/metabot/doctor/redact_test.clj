@@ -105,6 +105,9 @@
     (testing "a value in a JSON string is replaced"
       (is (= "{\"message\":\"login [redacted] refused\"}"
              (redact (json/encode {:message (str "login " secret " refused")}) [secret]))))
+    (testing "a value that the text of a JSON string already quotes with escapes is replaced"
+      (is (= "{\"message\":\"{:password \\\"[redacted]\\\"} refused\"}"
+             (redact (json/encode {:message (str (pr-str {:password secret}) " refused")}) [secret]))))
     (testing "a value with its whitespace joined, as error-text writes it, is replaced"
       (let [key "-----BEGIN KEY-----\nMIIEvQIBADANBg\n-----END KEY-----"]
         (is (= "tunnel failed: [redacted]"
@@ -153,6 +156,24 @@
     (testing "other paths are not changed"
       (is (= "GET /api/card/12/query 202" (redact "GET /api/card/12/query 202" nil)))
       (is (= "GET /api/embed/card 404" (redact "GET /api/embed/card 404" nil))))))
+
+(deftest ^:parallel redactor-public-link-test
+  (testing "the UUID of a public link in the path of a request log line is replaced, and the rest of the line stays"
+    (let [uuid (str (random-uuid))]
+      (doseq [path ["/api/public/card/%s"
+                    "/api/public/card/%s/query/csv?parameters=x"
+                    "/api/public/dashboard/%s/dashcard/1/card/2"
+                    "/api/public/document/%s/card/2"
+                    "/api/public/action/%s/execute"
+                    "/api/public/pivot/card/%s/query"
+                    "/api/public/pivot/dashboard/%s/dashcard/1/card/2"
+                    "/api/public/tiles/card/%s/1/2/3"
+                    "/api/public/tiles/dashboard/%s/dashcard/1/card/2/1/2/3"]]
+        (is (= (str "GET " (format path "[redacted]") " 202 12.3 ms")
+               (redact (str "GET " (format path uuid) " 202 12.3 ms") nil))
+            path))))
+  (testing "a public path with no UUID is not changed"
+    (is (= "GET /api/public/oembed 200" (redact "GET /api/public/oembed 200" nil)))))
 
 (deftest ^:parallel redactor-real-error-texts-test
   (testing "the Snowflake error for a JDBC URL that does not parse quotes the passphrase form-encoded"
