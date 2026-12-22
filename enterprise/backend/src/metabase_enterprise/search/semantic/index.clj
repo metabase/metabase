@@ -743,7 +743,7 @@
      :order-by [[:keyword_rank :asc]]
      :limit (semantic-settings/semantic-search-results-limit)}))
 
-(def ^:private ^:const max-cosine-distance "Cut-off used to filter semantic search results" 0.83)
+(def ^:private ^:const max-cosine-distance "Cut-off used to filter semantic search results" 0.86)
 
 (defn- hnsw-search-query
   "Build the semantic vector subquery using the HNSW index, applying `filters` after candidate selection."
