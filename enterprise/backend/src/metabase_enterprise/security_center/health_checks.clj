@@ -188,7 +188,7 @@
    :title             (deferred-tru "People should sign in with SSO")
    :description       (deferred-tru "SSO lets your identity provider enforce MFA.")
    :remediation       (deferred-tru "Turn on SAML, OIDC or JWT.")
-   :docs-page         "people-and-groups/start"
+   :docs-page         "authentication/start"
    :docs-anchor       "sso-for-metabase-pro-and-enterprise-plans"
    :requires-restart? false
    :applicable?       (constantly true)
@@ -208,7 +208,7 @@
    :title             (deferred-tru "Users should be provisioned with SCIM")
    :description       (deferred-tru "Without SCIM, people who leave your identity provider keep their Metabase accounts.")
    :remediation       (deferred-tru "Turn on SCIM user provisioning in Admin settings.")
-   :docs-page         "people-and-groups/user-provisioning"
+   :docs-page         "authentication/user-provisioning"
    :requires-restart? false
    :applicable?       premium-features/enable-scim?
    :run               (fn []
@@ -222,7 +222,7 @@
    :title             (deferred-tru "Two-factor authentication should be required")
    :description       (deferred-tru "A stolen password alone is enough to sign in.")
    :remediation       (deferred-tru "Require 2FA for password and LDAP login.")
-   :docs-page         "people-and-groups/two-factor-authentication"
+   :docs-page         "authentication/two-factor-authentication"
    :requires-restart? false
    ;; Metabase 2FA covers password and LDAP login only, so the check is hidden when both are off.
    :applicable?       (fn []

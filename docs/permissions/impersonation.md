@@ -25,7 +25,7 @@ For now, impersonation access is only available for the following databases:
 - SQL Server
 - Starburst/Trino.
 
-If you want to switch database _connections_ based on who is logged in, check out [Database routing](./database-routing.md).
+If you want to switch database _connections_ based on who is logged in, check out [Database routing](../databases/database-routing.md).
 
 ## Impersonation vs row and column security
 

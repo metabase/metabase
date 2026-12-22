@@ -148,9 +148,9 @@ The agent starts the [data app preview](./build.md#preview-the-app-on-your-compu
 
 Open the preview in your browser, and keep the tab open while the agent works: the agent reads the app's errors from the open preview.
 
-The preview gets its data from your Metabase with an admin [API key](../people-and-groups/api-keys.md). So the preview shows what an admin can see, not necessarily what the app's viewers can see. You choose who can open the app in [step 10](#10-add-groups-to-the-app).
+The preview gets its data from your Metabase with an admin [API key](../authentication/api-keys.md). So the preview shows what an admin can see, not necessarily what the app's viewers can see. You choose who can open the app in [step 10](#10-add-groups-to-the-app).
 
-The agent asks before it creates the key, and deletes the key when it's done. If your session ends first, [delete the key](../people-and-groups/api-keys.md#deleting-api-keys) yourself. The key's name starts with `data-app`.
+The agent asks before it creates the key, and deletes the key when it's done. If your session ends first, [delete the key](../authentication/api-keys.md#deleting-api-keys) yourself. The key's name starts with `data-app`.
 
 Ask your agent for changes until the app looks the way you want.
 

@@ -91,4 +91,4 @@ Another useful picture of a running Metabase system is a Thread Dump. In cases w
 ## Further reading
 
 - [Running Metabase](./running.md)
-- [Observability with Prometheus](../installation-and-operation/observability-with-prometheus.md)
+- [Observability with Prometheus](../monitor/observability-with-prometheus.md)

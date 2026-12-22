@@ -25,7 +25,7 @@ Here are a few ideas for what you can do with model actions:
 
 Model actions only run on the raw tables in your database, so they never edit your [model definition](../../../data-modeling/models/models.md#edit-a-models-query).
 
-If you're an admin who just wants to edit data in your tables, check out [Editable table data](../../../data-modeling/editable-tables.md).
+If you're an admin who just wants to edit data in your tables, check out [Editable table data](../../../databases/editable-tables.md).
 
 ## Enabling model actions for a database
 
@@ -71,7 +71,7 @@ Restoring the model from the trash doesn't bring its actions back.
 
 {% include plans-blockquote.html feature="Usage analytics" %}
 
-Metabase records every action run in the [Query log](../../../usage-and-performance-tools/usage-analytics-reference.md#query-log) model in your Usage analytics collection.
+Metabase records every action run in the [Query log](../../../monitor/usage-analytics-reference.md#query-log) model in your Usage analytics collection.
 
 ## Actions change data in tables, which affect models
 

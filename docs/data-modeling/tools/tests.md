@@ -139,7 +139,7 @@ If you use [Git integration](../semantic-layer/git-integration.md), your tests a
 
 ### Run every test
 
-To run every test in a Metabase, use [`mb ci run --all`](../../cli/ci.md#mb-ci-run). For example, you can run every test on a schedule to catch changes that people make directly in Metabase, outside Git. Use an [API key](../../people-and-groups/api-keys.md) in the Administrators group, because only admins can check content for broken references. Here's a GitHub Actions workflow that runs every test each night:
+To run every test in a Metabase, use [`mb ci run --all`](../../cli/ci.md#mb-ci-run). For example, you can run every test on a schedule to catch changes that people make directly in Metabase, outside Git. Use an [API key](../../authentication/api-keys.md) in the Administrators group, because only admins can check content for broken references. Here's a GitHub Actions workflow that runs every test each night:
 
 ```yaml
 {% raw %}
@@ -339,7 +339,7 @@ Tests are supported on a subset of [databases that support transforms](../transf
 
 Tests run on the database's main connection. The main connection's login needs the [minimum database privileges](../../databases/users-roles-privileges.md#minimum-database-privileges), plus the privilege to create temporary tables. We recommend a login that can't insert, update, or delete rows in your tables, because a test's inputs and checks can run SQL as that login. This matters most for data action tests: Metabase points the action's SQL at the test's inputs by rewriting the table names in the SQL. In rare cases, like a table that the SQL uses inside a function, the rewrite can miss a table, and the action changes the real table. Metabase rolls back the test when it ends, but a rollback can't undo every change. To test a data action, the action's database also needs [data actions turned on](../data-actions.md#turn-on-data-actions-for-a-database).
 
-You can't run tests on a database that uses [database routing](../../permissions/database-routing.md), or on a database where your group has [Impersonated](../../permissions/impersonation.md) view data permission. You can't run a test of an entity that's archived or in the trash.
+You can't run tests on a database that uses [database routing](../../databases/database-routing.md), or on a database where your group has [Impersonated](../../permissions/impersonation.md) view data permission. You can't run a test of an entity that's archived or in the trash.
 
 Tests are part of [Data Studio](../data-studio.md), so only admins and members of the [Data Analysts](../../people-and-groups/managing.md#data-analysts) group can see and run them. A member of the Data Analysts group also needs to be able to see the entity to see its tests.
 
