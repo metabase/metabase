@@ -71,28 +71,58 @@
       (testing "the inner branch is itself a :union-all form"
         (is (some #(contains? % :union-all) (:union-all hsql)))))))
 
-;; A set-operation joins its branches' SQL with no parentheses, so a branch that is more than a plain `SELECT` has to
-;; be a subselect.
+;; A set-operation joins its branches' SQL with no parentheses. A branch whose SQL would not work there, for example
+;; because it ends in a limit, is a subselect. Any other branch is joined as is, without its `ORDER BY`.
+(defn- first-branch
+  "The HoneySQL of `query` as the first branch of a `UNION ALL`."
+  [query]
+  (first (:union-all (compile-body (lib/union-all [query (venues)])))))
+
+(defn- subselect-of?
+  "Whether `branch-hsql` is a subselect of all that `query` compiles to on its own."
+  [branch-hsql query]
+  (= {:select [:*], :from (compile-body query)}
+     (update branch-hsql :from ffirst)))
+
 (deftest ^:parallel compile-branch-order-by-without-limit-test
   (testing "the order of a branch with no limit means nothing, so its ORDER BY is dropped"
-    (let [ordered (fn [] (lib/order-by (venues) (meta/field-metadata :venues :id)))
-          hsql    (compile-body (lib/union-all [(ordered) (ordered)]))]
-      (is (= 2 (count (:union-all hsql))))
-      (is (not-any? :order-by (:union-all hsql)))
-      (testing "and it is not nested"
-        (is (= (:union-all (compile-body (lib/union-all [(venues) (venues)])))
-               (:union-all hsql)))))))
+    (is (= (compile-body (venues))
+           (first-branch (lib/order-by (venues) (meta/field-metadata :venues :id)))))))
 
 (deftest ^:parallel compile-limited-branch-test
   (doseq [[clause limited] {:limit (lib/limit (venues) 3)
                             :page  (lib/with-page (venues) {:page 2, :items 3})}]
     (testing (str "a branch with a " clause " is a subselect that keeps its ORDER BY")
-      (let [limited (lib/order-by limited (meta/field-metadata :venues :id))
-            branch  (first (:union-all (compile-body (lib/union-all [limited (venues)]))))
-            [[subselect _alias]] (:from branch)]
-        (is (= [:*] (:select branch)))
-        (is (not-any? branch [:order-by :limit :offset]))
-        (is (every? subselect [:order-by :limit]))))))
+      (let [limited (lib/order-by limited (meta/field-metadata :venues :id))]
+        (is (every? (compile-body limited) [:order-by :limit]))
+        (is (subselect-of? (first-branch limited) limited))))))
+
+(deftest ^:parallel compile-multi-stage-branch-test
+  (testing "only a limit in the last stage of a branch makes it a subselect"
+    (let [limited-last  (-> (venues) lib/append-stage (lib/limit 3))
+          limited-first (-> (venues) (lib/limit 3) lib/append-stage)]
+      (is (subselect-of? (first-branch limited-last) limited-last))
+      (is (= (compile-body limited-first)
+             (first-branch limited-first))))))
+
+(deftest ^:parallel compile-native-branch-test
+  (let [native (fn [sql]
+                 (lib/native-query meta/metadata-provider sql
+                                   {:lib/type :metadata/results, :columns (lib/returned-columns (venues))}
+                                   nil))]
+    (testing "a native branch is a subselect if its SQL may not work as a branch"
+      (doseq [sql ["SELECT * FROM venues ORDER BY id"
+                   "select * from venues\nlimit 3"
+                   "SELECT * FROM venues FETCH FIRST 3 ROWS ONLY"
+                   "SELECT * FROM venues UNION SELECT * FROM venues"
+                   "WITH v AS (SELECT * FROM venues) SELECT * FROM v"]
+              :let [query (native sql)]]
+        (testing sql
+          (is (subselect-of? (first-branch query) query)))))
+    (testing "any other is not, because its columns may have no names that work in a subselect"
+      (let [query (native "SELECT v.*, c.* FROM venues v JOIN categories c ON v.category_id = c.id")]
+        (is (= (compile-body query)
+               (first-branch query)))))))
 
 (deftest ^:parallel compile-persisted-branch-test
   (testing "a branch that reads a persisted model is a subselect of the raw SQL"
@@ -103,7 +133,7 @@
       (is (str/includes? sql "(SELECT * FROM cache_1 ORDER BY 1)")))))
 
 (defn- venue-ids-query
-  "The IDs of the venues with an ID below `n`."
+  "A query for the IDs of the venues with an ID below `n`."
   [mp n]
   (let [venues (lib/query mp (lib.metadata/table mp (mt/id :venues)))
         id     (nb/find-col-with-spec venues (lib/visible-columns venues) {:is-main-group true} "ID")]
@@ -153,7 +183,9 @@
                                                      (venue-ids-query mp 3)])))))
           (testing "also as the only branch of a nested set-operation"
             (is (= [1 1 2 4 5]
-                   (sorted-union-ids (lib/union-all [(lib/union-all [(last-two 6)]) (last-two 3) (venue-ids-query mp 2)])))))))
+                   (sorted-union-ids (lib/union-all [(lib/union-all [(last-two 6)])
+                                                     (last-two 3)
+                                                     (venue-ids-query mp 2)])))))))
       (testing "branches with a breakout, which adds an implicit order"
         (let [per-price (fn []
                           (let [venues (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
@@ -179,6 +211,23 @@
                                       nil)]
         (is (= [1 2 3 4]
                (sorted-union-ids (lib/union-all [native (venue-ids-query mp 3)]))))))))
+
+(deftest ^:parallel native-branch-with-duplicate-column-names-run-test
+  (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :set-operations/union-all], :+parent :sql})
+    (testing "a native branch can return columns that have the same name"
+      (let [mp     (mt/metadata-provider)
+            venues (lib.metadata/table mp (mt/id :venues))
+            counts (-> (lib/query mp venues)
+                       (lib/aggregate (lib/count))
+                       (lib/aggregate (lib/count)))
+            [sql]  (qp.store/with-metadata-provider mp
+                     (sql.qp/format-honeysql driver/*driver*
+                                             {:select [[[:count :*] :x] [[:count :*] :x]]
+                                              :from   [[(sql.qp/->honeysql driver/*driver* venues)]]}))
+            native (lib/native-query mp sql {:lib/type :metadata/results, :columns (lib/returned-columns counts)} nil)]
+        (is (= [[100 100] [100 100]]
+               (mt/formatted-rows [int int]
+                                  (qp/process-query (lib/wrap-as-cte (lib/union-all [counts native]) "both")))))))))
 
 (deftest ^:parallel compile-set-operation-cte-body-test
   (testing "a CTE whose body is a set-operation compiles — outer pipeline reads the CTE"

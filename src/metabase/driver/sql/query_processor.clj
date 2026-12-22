@@ -2558,12 +2558,17 @@
                          (and (map? form) (vector? (:stages form))) (update :stages name-stages)))
                      query))))
 
+(defn- raw-sql-matches?
+  "Whether `stage` is compiled to raw SQL, and that SQL has a match for the regular expression `re`."
+  [re stage]
+  (let [sql (or (:persisted-info/native stage)
+                (when (lib/native-stage? stage) (:native stage)))]
+    (boolean (and (string? sql) (re-find re sql)))))
+
 (defn- native-stage-has-cte?
   "Whether the raw SQL of `stage` contains `WITH`. A false positive only makes the query use subselects."
   [stage]
-  (let [sql (or (:persisted-info/native stage)
-                (when (lib/native-stage? stage) (:native stage)))]
-    (boolean (and (string? sql) (re-find #"(?i)\bwith\b" sql)))))
+  (raw-sql-matches? #"(?i)\bwith\b" stage))
 
 (defn- use-stage-ctes?
   [driver query]
@@ -2624,16 +2629,23 @@
                        :type  driver-api/qp.error-type.driver})))))
 
 (defn- only-branch
-  "`query-like`, or when it is a set-operation with one branch, which compiles to that branch, the branch."
+  "The query that `query-like` compiles as: the only branch, at any depth, of a set-operation with one branch, or else
+  `query-like` itself."
   [query-like]
   (let [[branch & more] (get-in query-like [:set-operation :branches])]
     (if (and branch (empty? more))
       (recur branch)
       query-like)))
 
+(def ^:private raw-sql-needs-subselect-re
+  "Matches raw SQL that may mean something else, or be invalid, as a branch of a set-operation: SQL with a set
+  operation, a `WITH`, or a clause that databases apply to the result of the whole set operation. A false positive only
+  matters if the columns of the SQL have duplicate names, or none."
+  #"(?i)\b(?:union|intersect|except|minus|with|order|sort|cluster|distribute|window|limit|offset|fetch)\b")
+
 (defn- branch-needs-subselect?
-  "Whether `branch` of a set-operation with `op` means something else, or is invalid, when its SQL is joined to that of
-  the other branches as is. Parentheses would do too, but not every database allows them there."
+  "Whether `branch` of a set-operation with `op` has to be a subselect, because its SQL, even with no `ORDER BY` of
+  ours, may mean something else or be invalid when it is joined to that of the other branches as is."
   [op branch]
   (let [{:keys [set-operation stages]} (only-branch branch)
         last-stage                     (last stages)]
@@ -2643,14 +2655,15 @@
        (not= op (:op set-operation))
        (or (:limit last-stage)
            (:page last-stage)
-           ;; Raw SQL can end in an `ORDER BY` or a `LIMIT`, or have a set operation.
-           (:persisted-info/native last-stage)
-           (= (:lib/type last-stage) :mbql.stage/native))))))
+           ;; Not all raw SQL, because its columns can have duplicate names, or none, which many databases reject in a
+           ;; subselect.
+           (raw-sql-matches? raw-sql-needs-subselect-re last-stage))))))
 
 (defn- set-operation-branch
   "The HoneySQL for `branch-hsql`, compiled from `branch`, as one of several branches of a set-operation with `op`."
   [driver op branch branch-hsql]
   (if (branch-needs-subselect? op branch)
+    ;; Parentheses would do too, but not every database allows them here.
     (merge {:select [:*]} (stage-source-form driver branch-hsql nil))
     ;; With no limit the order means nothing, and an `ORDER BY` is invalid before the next branch.
     (dissoc branch-hsql :order-by)))
