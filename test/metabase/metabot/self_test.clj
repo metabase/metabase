@@ -1519,6 +1519,12 @@
                  (sse-events [{:type :reasoning :id "r1" :text "hi"}
                               {:type :reasoning :id "r1" :text ""
                                :provider-metadata {:anthropic {:signature "sig"}}}])))))
+  (testing "an empty delta sends an SSE comment, so a proxy sees traffic while the model thinks"
+    (is (= [": keepalive\n" ": keepalive\n"]
+           (->> [{:type :reasoning :id "r1" :text ""}
+                 {:type :reasoning :id "r1" :text ""}]
+                (into [] (self.core/parts->aisdk-sse-xf))
+                (filterv #(str/starts-with? % ":"))))))
   (testing "a whitespace-only part (paragraph separator) flows as a delta"
     (is (= [["reasoning-delta" "part one"]
             ["reasoning-delta" "\n\n"]

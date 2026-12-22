@@ -704,6 +704,10 @@
   "AI SDK stream terminator line."
   "data: [DONE]\n")
 
+(def ^:private keepalive-sse-line
+  "SSE comment line. Clients ignore it, but its bytes stop a proxy from closing an idle connection."
+  ": keepalive\n")
+
 (defn format-sse-event
   "Format a payload map as an SSE event line: data: {JSON}\\n. The streaming
   writer appends another newline, forming the blank-line event boundary."
@@ -864,7 +868,8 @@
     :start (1st)      -> start + start-step
     :start (Nth)      -> finish-step + start-step
     :text             -> [text-end]? [text-start]? text-delta
-    :reasoning        -> [reasoning-end]? [reasoning-start]? reasoning-delta (empty text -> nothing)
+    :reasoning        -> [reasoning-end]? [reasoning-start]? reasoning-delta (empty text -> keepalive comment,
+                         or nothing when the part carries provider metadata)
     :tool-input-start -> tool-input-start
     :tool-input       -> tool-input-available
     :tool-output      -> tool-output-available | tool-output-error
@@ -962,11 +967,13 @@
                         (rf (format-sse-event {:type "text-start" :id id}))
                         (rf (format-sse-event {:type "text-delta" :id id :delta (:text part)}))))))
 
-              ;; empty-text parts (signature/metadata carriers, redacted blocks) open
-              ;; no reasoning block; whitespace-only deltas (paragraph separators) flow
+              ;; empty-text parts open no reasoning block; whitespace-only deltas (paragraph separators) flow.
+              ;; Claude Opus and Sonnet 5.6 stream empty deltas until their thinking ends, so those keep the
+              ;; connection active. Signature carriers and redacted blocks come once per block and send nothing.
               :reasoning
               (if (empty? (:text part))
-                result
+                (cond-> result
+                  (not (:provider-metadata part)) (rf keepalive-sse-line))
                 (let [id (or (:id part) (mkid))]
                   (if (= id @current-reasoning-id)
                     (rf result (format-sse-event {:type "reasoning-delta" :id @reasoning-wire-id :delta (:text part)}))
