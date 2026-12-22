@@ -44,9 +44,14 @@ import {
   useMeasureCreateStyle,
   useV8NonAdminCardId,
 } from "metabase/common/metrics/definition-prototype";
+import { getDimensionDescriptors } from "metabase/common/metrics/utils/dimension-descriptors";
 import { BreakoutLegend } from "metabase/metrics-viewer/components/BreakoutLegend/BreakoutLegend";
 import { DimensionPickerSidebar } from "metabase/metrics-viewer/components/DimensionPickerSidebar";
-import { OwnDimensionsContext } from "metabase/metrics-viewer/components/DimensionPickerSidebar/own-dimensions";
+import {
+  OwnDimensionsContext,
+  useOwnDimensionCategories,
+} from "metabase/metrics-viewer/components/DimensionPickerSidebar/own-dimensions";
+import { hasSameDimensions } from "metabase/metrics-viewer/components/DimensionPickerSidebar/utils";
 import {
   MetricsViewerEmptyState,
   MetricsViewerNoDimensionBreakoutEmptyState,
@@ -2339,17 +2344,10 @@ function EmbeddedExplorer({
           {cardId != null && !isReadOnly && <DescriptionCard cardId={cardId} />}
           <Stack gap="md" flex={1} mih={MIN_PREVIEW_HEIGHT}>
             <Text fw={700} fz="lg">
-              {isReadOnly ? "At a glance" : "Preview"}
+              {isReadOnly ? <GlanceTitle /> : "Preview"}
             </Text>
             <Card withBorder shadow="none" radius="sm" p={0} flex={1} mih={0}>
-              <Stack
-                px="xl"
-                pt={isReadOnly ? "xl" : 0}
-                h="100%"
-                gap={0}
-                className={PageS.root}
-              >
-                {isReadOnly && <HeadlineValue isInline withoutChange />}
+              <Stack px="xl" h="100%" gap={0} className={PageS.root}>
                 <ExplorerBody />
               </Stack>
             </Card>
@@ -2416,6 +2414,44 @@ function DefinitionDescription({ cardId }: { cardId: CardId }) {
       {card.description}
     </Text>
   ) : null;
+}
+
+/** V9 non-admin: the chart's title, "By Timestamp", or "At a glance" without a breakout. */
+function GlanceTitle() {
+  const {
+    activeDimensionBreakout: breakout,
+    definitions,
+    metricSlots,
+  } = useMetricsViewerContext();
+  const ownCategories = useOwnDimensionCategories();
+
+  if (!breakout || breakout.type === "scalar") {
+    return "At a glance";
+  }
+
+  const ownName = ownCategories?.find((category) =>
+    hasSameDimensions(category, breakout),
+  )?.name;
+  // The breakout's own label is "Time" for any date: name the column, unless the measures' differ.
+  const columnNames = new Set(
+    metricSlots.flatMap(({ slotIndex, sourceId }) => {
+      const definition = definitions[sourceId]?.definition;
+      const columnId = breakout.dimensionMapping[slotIndex];
+      const column =
+        definition && columnId
+          ? getDimensionDescriptors(definition).get(columnId)
+          : undefined;
+      return column?.displayName ? [column.displayName] : [];
+    }),
+  );
+  const [columnName] = columnNames;
+  const dimensionName =
+    ownName ??
+    (columnNames.size === 1
+      ? columnName
+      : getDimensionBreakoutLabel(breakout, definitions, metricSlots));
+
+  return dimensionName ? `By ${dimensionName}` : "At a glance";
 }
 
 /** V9 admin: the description's own section. A text area in a card, with its border on hover. */

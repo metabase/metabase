@@ -60,7 +60,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
   is 14px (`.v9` in `Explorer.module.css`). There is no About column, Source or Relationships: the
   description has its own card between the two, with a text area (`DescriptionCard`), and the column slides open
   only for a panel (`.sliding`). Last updated is in the header. As a non-admin, the description is plain text under the
-  expression (`DefinitionDescription`), Explore is in the header, and the chart's card starts with the number and its period, no change (`HeadlineValue` `withoutChange`). The New metric page has no V9.
+  expression (`DefinitionDescription`), Explore is in the header, and the chart's title is "By {dimension}", or At a glance without a breakout (`GlanceTitle`), with no number above the chart. The New metric page has no V9.
 - Popover steps (`popover-c`, iteration 7) is V7 plus `MeasureCreateStyleContext` (`useMeasureCreateStyle`,
   `measureCreateStyleOf`): `drill` in place of V7's `inline` New measure. Its last step names the measure, prefilled with the
   suggested name.
