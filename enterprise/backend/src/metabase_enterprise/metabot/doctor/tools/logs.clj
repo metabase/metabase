@@ -101,8 +101,8 @@
 (defn- filters
   "A pair of a predicate and its description for each filter of `args` that the call gives. A namespace with no name
   part, for example only dots, is no filter. The text filter searches the text that `redacted-text` gives. It is the
-  last filter, as it is the slowest. Its description does not quote the text: a quoted text that showed as
-  `[redacted]` would tell that it is a secret."
+  last filter, as it is the slowest. The descriptions do not quote the namespace or the text, as
+  [[doctor.common/tool-output]] tells."
   [{:keys [level minutes text], ns-name :namespace, database-id :database_id} redacted-text]
   (let [ns-name (some-> ns-name str/trim (str/replace #"\.+$" ""))]
     (cond-> []
@@ -113,7 +113,7 @@
       (conj [(since-pred minutes) (str "the last " minutes " minutes")])
 
       (not (str/blank? ns-name))
-      (conj [(namespace-pred ns-name) (str "namespace " ns-name " and the namespaces under it")])
+      (conj [(namespace-pred ns-name) "the namespace of the call and the namespaces under it"])
 
       database-id
       (conj [(database-pred database-id) (str "database " database-id)])

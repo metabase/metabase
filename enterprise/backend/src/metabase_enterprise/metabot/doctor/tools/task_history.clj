@@ -43,7 +43,7 @@
     (try
       (t/offset-date-time arg)
       (catch Exception _
-        (throw (ex-info (str arg-name " is not a time with an offset, such as 2026-12-08T08:00:00Z: " arg)
+        (throw (ex-info (str arg-name " is not a time with an offset, such as 2026-12-08T08:00:00Z.")
                         {::bad-arg true}))))))
 
 (defn- filters

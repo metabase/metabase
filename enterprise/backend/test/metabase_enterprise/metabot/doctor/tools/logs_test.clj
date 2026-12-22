@@ -127,7 +127,7 @@
   (testing "the filters line names each filter"
     (is (str/includes? (logs-text {:level "error" :minutes 10 :namespace "metabase.sync" :text "x"})
                        (str "Filters: level ERROR and above, the last 10 minutes, "
-                            "namespace metabase.sync and the namespaces under it, the text of the call"))))
+                            "the namespace of the call and the namespaces under it, the text of the call"))))
   (testing "one match"
     (is (str/includes? (logs-text {:text "PASSWORD auth"}) "1 event matches.")))
   (testing "no match"

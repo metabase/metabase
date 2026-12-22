@@ -35,7 +35,12 @@
   - A secret that an admin puts in a field that is not for secrets, for example a password in the additional options
     of a JDBC connection. A driver error can quote that value, in a task error or in a log line, and the doctor does
     not remove it.
-  - A part of a secret other than its start before a `...`, for example the token in the path of a webhook URL."
+  - A part of a secret other than its start before a `...`, for example the token in the path of a webhook URL.
+
+  A tool does not quote the free-text arguments of its call, as a `[redacted]` there would tell that the argument
+  matches a secret. The same guess is still possible with a text that a person first puts in the instance, for example
+  the name of a database or the path of a request that the log holds. This is accepted, as each round of guesses needs
+  a new text."
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]

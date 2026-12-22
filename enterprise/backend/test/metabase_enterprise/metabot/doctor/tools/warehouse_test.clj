@@ -268,7 +268,7 @@
             (is (str/includes? out "To find one of them, call database_overview again with a part of its name"))))
         (testing "the name filter finds a database past the limit, case ignored"
           (let [out (run-tool doctor.warehouse/database-overview-tool {:name "unusual WAREHOUSE"})]
-            (is (str/includes? out "whose name contains \"unusual WAREHOUSE\" (1;"))
+            (is (str/includes? out "whose name contains the `name` of the call (1;"))
             (is (str/includes? out (str "- Doctor Unusual Warehouse (id " db-id ")")))
             (is (not (str/includes? out "more databases are not listed")))))))))
 

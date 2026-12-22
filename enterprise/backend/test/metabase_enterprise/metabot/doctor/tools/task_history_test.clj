@@ -123,7 +123,7 @@
              (is (str/starts-with? out "2 rows match. The newest 1 follow"))
              (is (= 1 (count (rows out))))))
          (testing "a time that it cannot read gives the form to use"
-           (is (= "since is not a time with an offset, such as 2026-12-08T08:00:00Z: yesterday"
+           (is (= "since is not a time with an offset, such as 2026-12-08T08:00:00Z."
                   (run-tool doctor.task-history/task-history-tool {:since "yesterday"}))))
          (testing (str "a notification_id with no run_type of a notification is refused, as an alert and a "
                        "subscription can have the same id")

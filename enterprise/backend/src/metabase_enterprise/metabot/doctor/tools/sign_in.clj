@@ -232,7 +232,8 @@
     (str/join
      "\n"
      (concat
-      [(str "Accounts whose email or name contains " (str/join " or " (map doctor.common/quoted-name texts))
+      [(str "Accounts whose email or name contains the `query` of the call"
+            (when (next texts) " or its part before the `@`")
             " (" (count users) (when more? " shown") "):")]
       (if (seq users)
         (mapcat #(account-lines % facts) users)

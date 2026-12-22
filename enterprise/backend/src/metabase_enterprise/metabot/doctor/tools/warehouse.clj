@@ -425,7 +425,7 @@
     (str/join
      "\n"
      (concat
-      [(str "Databases of this instance" (when name-filter (str " whose name contains \"" name-filter "\""))
+      [(str "Databases of this instance" (when name-filter " whose name contains the `name` of the call")
             " (" (count dbs) "; destination databases of database routing are not listed),"
             " the databases with failed tasks first:")]
       (or (seq (for [db listed] (overview-line db (get summaries (:id db)))))

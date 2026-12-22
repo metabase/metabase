@@ -2,7 +2,42 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]))
+   [metabase-enterprise.metabot.doctor.redact :as redact]
+   [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
+   [metabase-enterprise.metabot.doctor.tools.logs :as doctor.logs]
+   [metabase-enterprise.metabot.doctor.tools.notification :as doctor.notification]
+   [metabase-enterprise.metabot.doctor.tools.settings :as doctor.settings]
+   [metabase-enterprise.metabot.doctor.tools.sign-in :as doctor.sign-in]
+   [metabase-enterprise.metabot.doctor.tools.task-history :as doctor.task-history]
+   [metabase-enterprise.metabot.doctor.tools.warehouse :as doctor.warehouse]
+   [metabase.metabot.tools.core :as tools.core]
+   [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]))
+
+(use-fixtures :once (fixtures/initialize :test-users))
+
+(deftest free-text-arguments-test
+  (testing (str "no tool quotes a free-text argument: a start of a secret before a `...` that showed as [redacted] "
+                "would tell a caller that the start is right")
+    (mt/with-dynamic-fn-redefs [redact/secret-values (constantly ["hunter2xyz"])]
+      (let [guess "hunte...x"]
+        (is (= "[redacted]...x" ((redact/instance-redactor) guess)))
+        (doseq [[tool args] [[doctor.logs/read-logs-tool {:namespace guess}]
+                             [doctor.logs/read-logs-tool {:text guess}]
+                             [doctor.warehouse/database-overview-tool {:name guess}]
+                             [doctor.settings/settings-tool {:query guess}]
+                             [doctor.settings/settings-tool {:keys [guess (str "MB_" guess)]}]
+                             [doctor.notification/alerts-and-subscriptions-tool {:query guess}]
+                             [doctor.sign-in/user-status-tool {:query guess}]
+                             [doctor.sign-in/user-status-tool {:query (str guess "@example.com")}]
+                             [doctor.task-history/task-history-tool {:since guess}]
+                             [doctor.task-history/task-history-tool {:until guess}]
+                             [doctor.task-history/task-history-tool {:task [guess]}]
+                             [doctor.task-history/notification-task-history-tool {:since guess}]]]
+          (testing (pr-str (:name (tools.core/declaration tool)) args)
+            (let [out (mt/with-test-user :crowberto (:output (tools.core/handle tool args nil)))]
+              (is (not (str/includes? out "[redacted]")))
+              (is (not (str/includes? out "...x"))))))))))
 
 (deftest ^:parallel error-text-test
   (testing "a multi-line error becomes one line"

@@ -297,7 +297,7 @@
 (deftest alerts-and-subscriptions-no-match-test
   (testing "a query that matches nothing says so in both lists"
     (let [out (setup-out "no such bird")]
-      (is (= 2 (count (re-seq #"- none that matches" out)))))))
+      (is (= 2 (count (re-seq #"- none that matches the `query` of the call" out)))))))
 
 (deftest ^:parallel section-test
   (testing "a list lists at most 30 items, and counts the others"

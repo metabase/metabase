@@ -272,7 +272,7 @@
     (mt/with-temporary-setting-values [saml-attribute-email "mail"]
       (let [out (settings-out {:query "saml email"})]
         (testing "each word matches the name, the environment variable, the namespace or the description"
-          (is (str/starts-with? out "The settings of this instance that match \"saml email\""))
+          (is (str/starts-with? out "The settings of this instance that match the `query` of the call ("))
           (is (= "- saml-attribute-email = \"mail\"; saved in Metabase. SAML attribute for the user's email address"
                  (line out "saml-attribute-email")))))))
   (testing "the settings that are set come first, also when `limit` cuts the result"
@@ -315,22 +315,22 @@
 (deftest missing-names-test
   (let [out (settings-out {:keys ["MB_DB_HOST" "site-urll" "dismissed-browse-models-banner"]})]
     (testing "an environment variable that no setting reads"
-      (is (str/includes? out "- \"MB_DB_HOST\": no setting reads this environment variable. It can be startup")))
+      (is (str/includes? out "- name 1 of `keys`: no setting reads this environment variable. It can be startup")))
     (testing "a name that no setting has, with near names"
-      (is (re-find #"- \"site-urll\": no setting has this name\. Near names: .*site-url" out)))
+      (is (re-find #"- name 2 of `keys`: no setting has this name\. Near names: .*site-url" out)))
     (testing "a setting of each user"
-      (is (str/includes? out "- \"dismissed-browse-models-banner\": a setting of each user,"))))
+      (is (str/includes? out "- name 3 of `keys`: a setting of each user,"))))
   (let [out (settings-out {:keys ["auto-cruft-columns" "security-center-disabled"]})]
     (testing "a setting of each database"
-      (is (str/includes? out "- \"auto-cruft-columns\": a setting of each database, which this tool does not read")))
+      (is (str/includes? out "- name 1 of `keys`: a setting of each database, which this tool does not read")))
     (testing "a setting that Metabase does not list"
-      (is (str/includes? out (str "- \"security-center-disabled\": a setting that Metabase does not list in its "
+      (is (str/includes? out (str "- name 2 of `keys`: a setting that Metabase does not list in its "
                                   "settings, which this tool does not read")))))
   (testing "a name with a leading `:` finds the setting"
     (let [out (settings-out {:keys [":site-name"]})]
       (is (line out "site-name"))
-      (is (not (str/includes? out "\":site-name\"")))))
+      (is (not (str/includes? out "of `keys`")))))
   (testing "a query that matches nothing says so"
     (let [out (settings-out {:query "zzqx-no-such-word"})]
-      (is (str/starts-with? out "The settings of this instance that match \"zzqx-no-such-word\" (0)."))
+      (is (str/starts-with? out "The settings of this instance that match the `query` of the call (0)."))
       (is (str/includes? out "\n- none. Call again with other words, or with fewer of them.")))))

@@ -295,7 +295,7 @@
   (concat
    [(str title " (" (count items) "):")]
    (if (empty? items)
-     [(str "- none" (when query (str " that matches " (doctor.common/quoted-name query))))]
+     [(str "- none" (when query " that matches the `query` of the call"))]
      (mapcat ->lines (take max-listed items)))
    (when (> (count items) max-listed)
      [(str "(" (- (count items) max-listed) " more are not listed. Call again with a name or an id in `query`.)")])))
