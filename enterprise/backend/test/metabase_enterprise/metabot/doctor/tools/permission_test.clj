@@ -63,6 +63,29 @@
           (is (line-with out ": in effect"))
           (is (not (str/includes? out "secret-value-42"))))))))
 
+(deftest person-attribute-values-stay-out-test
+  (testing "impersonation and database routing name the login attributes of a person, never their values"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {:name "Analysts"}
+                     :model/User {user-id :id} {:login_attributes {"db_role"     "secret-role"
+                                                                   "destination" "secret-destination"}}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                     :model/ConnectionImpersonation _ {:group_id group-id :db_id (mt/id) :attribute "db_role"}
+                     :model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "destination"}
+                     :model/Database {destination-id :id} {:name "secret-destination" :engine :h2
+                                                           :details {:db "mem:doctor-attribute-values"}
+                                                           :router_database_id (mt/id)}]
+        (perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted)
+        (doseq [target [{:database_id (mt/id)} {:table_id (mt/id :venues)}]]
+          (testing (str target)
+            (let [out (run-tool (assoc target :user_id user-id))]
+              (is (line-with out "the database role comes from the login attribute \"db_role\" (set)"))
+              (is (= (str "Database routing: by the login attribute \"destination\", which sends this person's queries "
+                          "to destination database id " destination-id)
+                     (line-with out "Database routing")))
+              (is (not (str/includes? out "secret-role")))
+              (is (not (str/includes? out "secret-destination"))))))))))
+
 (deftest group-on-table-test
   (mt/with-no-data-perms-for-all-users!
     (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {:name "Sales"}
