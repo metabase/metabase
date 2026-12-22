@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
-import { useListCollectionItemsQuery } from "metabase/api";
+import { skipToken, useListCollectionItemsQuery } from "metabase/api";
 import type { OnFileUpload } from "metabase/common/collections/types";
 import { UploadMode } from "metabase/redux/store/upload";
 import { Button, Icon, Modal, Radio, Select, Stack, Text } from "metabase/ui";
@@ -24,10 +24,9 @@ export function ModelUploadModal({
   const [uploadMode, setUploadMode] = useState<UploadMode>(UploadMode.create);
   const [tableId, setTableId] = useState<TableId | null>(null);
 
-  const { data, isLoading } = useListCollectionItemsQuery({
-    id: collectionId,
-    models: ["card", "dataset"],
-  });
+  const { data, isLoading } = useListCollectionItemsQuery(
+    opened ? { id: collectionId, models: ["card", "dataset"] } : skipToken,
+  );
 
   const uploadableCards = useMemo(
     () => data?.data?.filter((card) => !!card.based_on_upload),

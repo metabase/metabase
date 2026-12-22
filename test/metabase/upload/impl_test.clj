@@ -2633,6 +2633,21 @@
            (is (= (header-with-auto-pk ["Name" "Age"])
                   (column-display-names-for-model (:database_id card) (:id card))))))))))
 
+(deftest append-keeps-distinct-display-names-for-headers-that-humanize-alike-test
+  (testing "Headers that differ only in case keep distinct display names, so later appends still match their columns"
+    (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+      (do-with-uploaded-example-csv!
+       {:user-id (mt/user->id :crowberto)
+        :file    (csv-file-with ["Name,name" "Luke,Skywalker"])}
+       (fn [card]
+         (doseq [row ["Han,Solo" "Leia,Organa"]]
+           (testing (str "Appending " row)
+             (is (= {:row-count 1}
+                    (update-csv! :metabase.upload/append {:file     (csv-file-with ["Name,name" row])
+                                                          :table-id (:table_id card)})))
+             (is (= (header-with-auto-pk ["Name" "Name 2"])
+                    (column-display-names-for-table (t2/select-one :model/Table :id (:table_id card))))))))))))
+
 (deftest append-with-really-long-names-that-duplicate-test
   (testing "Upload a CSV file with unique column names that get sanitized to the same string\n"
     (mt/test-drivers (mt/normal-drivers-with-feature :uploads)

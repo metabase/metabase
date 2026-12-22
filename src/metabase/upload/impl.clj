@@ -787,9 +787,7 @@
                 ;; Match colliding columns to existing fields by display name so reordering them between
                 ;; uploads doesn't write data to the wrong column. See [[match-column-names]] (GDGT-2233).
                 column-names       (match-column-names driver header name->field)
-                display-names      (for [h header]
-                                     (warehouse-schema.humanization/name->human-readable-name
-                                      (normalize-display-name h)))
+                display-names      (derive-display-names driver header)
                 create-auto-pk?    (and
                                     auto-pk?
                                     (driver/create-auto-pk-with-append-csv? driver)
