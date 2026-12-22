@@ -60,6 +60,27 @@
   (when (seq new-field-metadatas)
     (sync.db/inactive-fields-by-lower-name (u/the-id table) parent-id (map common/canonical-name new-field-metadatas))))
 
+(mu/defn- inferred-has-field-values :- [:maybe [:= :auto-list]]
+  "The `has_field_values` that sync gives a Field described by `field-metadata`."
+  [{:keys [base-type] :as field-metadata} :- i/TableMetadataField]
+  (when (sync-util/can-be-list? base-type (common/semantic-type field-metadata))
+    :auto-list))
+
+(mu/defn- auto-list-reactivation-ids :- [:sequential ::lib.schema.id/field]
+  "The IDs of the `fields` to reactivate that lack `has_field_values` and whose match in `field-metadatas`, by
+  canonical name, gets `:auto-list` as a newly inserted Field."
+  [fields          :- [:sequential i/FieldInstance]
+   field-metadatas :- [:sequential i/TableMetadataField]]
+  (let [name->metadata (m/index-by common/canonical-name field-metadatas)]
+    (into []
+          (keep (fn [field]
+                  (let [field-metadata (name->metadata (common/canonical-name field))]
+                    (when (and (nil? (:has_field_values field))
+                               field-metadata
+                               (inferred-has-field-values field-metadata))
+                      (u/the-id field)))))
+          fields)))
+
 (mu/defn- insert-new-fields! :- [:maybe [:sequential ::lib.schema.id/field]]
   "Insert new Field rows for for all the Fields described by `new-field-metadatas`. Returns IDs of newly inserted
   Fields."
@@ -72,9 +93,8 @@
                    database-is-generated database-is-nullable database-default pk?
                    database-required database-type effective-type field-comment json-unfolding nfc-path visibility-type]
             field-name :name :as field} (sort-by :database-position new-field-metadatas)
-           :let [semantic-type (common/semantic-type field)
-                 has-field-values (when (sync-util/can-be-list? base-type semantic-type)
-                                    :auto-list)]]
+           :let [semantic-type    (common/semantic-type field)
+                 has-field-values (inferred-has-field-values field)]]
        (do
          (when (and effective-type
                     base-type
@@ -121,7 +141,9 @@
   (let [fields-to-reactivate (matching-inactive-fields table new-field-metadatas parent-id)]
     ;; if the fields already exist but were just marked inactive then reäctivate them
     (when (seq fields-to-reactivate)
-      (sync.db/reactivate-fields! (map u/the-id fields-to-reactivate)))
+      (sync.db/reactivate-fields! (map u/the-id fields-to-reactivate))
+      (when-let [auto-list-ids (not-empty (auto-list-reactivation-ids fields-to-reactivate new-field-metadatas))]
+        (sync.db/set-fields-has-field-values! auto-list-ids :auto-list)))
     (let [reactivated?  (comp (set (map common/canonical-name fields-to-reactivate))
                               common/canonical-name)
           ;; If we reactivated the fields, no need to insert them; insert new rows for any that weren't reactivated
