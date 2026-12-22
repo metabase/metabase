@@ -185,6 +185,34 @@
                       (mt/user-http-request :crowberto :get 200
                                             (format "revision/transform-test/%d/%d" transform-test-id tested)))))))))))
 
+(deftest transform-test-revision-vs-current-api-requires-feature-test
+  (testing "GET /api/revision/transform-test/:id/:revision-id is refused without :transforms-testing, as the test's own API is"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-temp [:model/Transform {transform-id :id} {}]
+          (let [{transform-test-id :id} (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
+                                          (transform-test! {:transform_id transform-id
+                                                            :name         "Original"
+                                                            :expectations [{:type :empty :name "none" :sql "SELECT 'secret-sql'"}]}))
+                tested                  (:id (first (revisions/revisions :model/TransformTest transform-test-id)))
+                revision-url            (format "revision/transform-test/%d/%d" transform-test-id tested)]
+            (testing "control: with the feature, the test's own API and the endpoint answer"
+              (mt/with-premium-features #{:transforms-basic :transforms-testing}
+                (mt/user-http-request :crowberto :get 200 (str "ee/transform-test/" transform-test-id))
+                (is (=? {:revision {:id tested :object {:name "Original"}}}
+                        (mt/user-http-request :crowberto :get 200 revision-url)))))
+            (mt/with-premium-features #{:transforms-basic}
+              (testing "premise: without the feature, the test's own API is refused"
+                (mt/assert-has-premium-feature-error
+                 "Transforms Testing"
+                 (mt/user-http-request :crowberto :get 402 (str "ee/transform-test/" transform-test-id))))
+              (testing "the history list still answers, as master pins"
+                (mt/user-http-request :crowberto :get 200 (str "revision/transform-test/" transform-test-id)))
+              (testing "the endpoint does not serve the stored and current definition"
+                (let [{:keys [status body]} (mt/user-http-request-full-response :crowberto :get revision-url)]
+                  (is (= 402 status))
+                  (is (not (re-find #"secret-sql" (pr-str body)))))))))))))
+
 (deftest transform-test-revision-history-without-display-name-api-test
   (testing "GET /api/revision/transform-test/:id loads when the model has no display name"
     (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}

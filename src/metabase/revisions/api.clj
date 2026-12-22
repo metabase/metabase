@@ -6,11 +6,13 @@
    [metabase.config.core :as config]
    [metabase.models.interface :as mi]
    [metabase.parameters.params :as params]
+   [metabase.premium-features.core :as premium-features]
    [metabase.queries.core :as queries]
    [metabase.query-permissions.core :as query-perms]
    [metabase.revisions.db :as revisions.db]
    [metabase.revisions.models.revision :as revision]
    [metabase.revisions.schema :as revisions.schema]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
    [metabase.util.regex :as u.regex]
    [toucan2.core :as t2]
@@ -34,6 +36,10 @@
   (into
    [:enum {:api/regex (u.regex/re-or (keys entity->model))}]
    (keys entity->model)))
+
+(def ^:private data-test-models
+  "The models of saved data tests, whose own API needs the `:transforms-testing` feature."
+  #{:model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest})
 
 (defn- entity-model
   "The model named by `entity-name`, with its namespace loaded."
@@ -140,7 +146,7 @@
       ;; restoring saved content, so a reverted query may keep referencing columns marked "Do not include"
       (query-perms/check-run-permissions-for-queries [(dissoc (get-in revision [:object :dataset_query]) :query-permissions/perms)]
                                                      {:allow-sensitive-fields? true}))
-    (when (contains? #{:model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest} model)
+    (when (contains? data-test-models model)
       (api/check-403 (mi/can-write? (t2/hydrate (merge instance (:object revision)) :can_write))))
     (when (contains? #{:model/Transform :model/Segment :model/Measure :model/Dashboard :model/Card
                        :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest} model)
@@ -184,14 +190,14 @@
   when the caller may not read the object, or that Revision's snapshot; the history of the object omits such a
   Revision.
 
-  No premium feature is checked, as in the history. So on an EE instance without `:transforms-testing`, where a data
-  test's own GET answers 402, this returns the test's whole stored and current definition, the SQL of its expectations
-  included, to anyone who may read its subject. Gating the data-test entities on that feature is a separate decision."
+  402 for a data test when the instance lacks `:transforms-testing`, as the test's own API answers."
   [{:keys [entity id revision-id]} :- [:map {:closed true}
                                        [:entity      Entity]
                                        [:id          ms/PositiveInt]
                                        [:revision-id ms/PositiveInt]]]
   (let [[model instance] (model-and-instance entity id)
+        _                (when (contains? data-test-models model)
+                           (premium-features/assert-has-feature :transforms-testing (tru "Transforms Testing")))
         _                (api/read-check instance)
         revision         (api/check-404 (revisions.db/revision (name model) id revision-id))]
     (api/check-403 (first (revision/revisions-readable? model [(:object revision)])))

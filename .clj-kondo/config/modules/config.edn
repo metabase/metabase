@@ -2705,6 +2705,7 @@
            lib.schema
            models
            parameters
+           premium-features
            queries
            query-permissions
            revisions.schema
