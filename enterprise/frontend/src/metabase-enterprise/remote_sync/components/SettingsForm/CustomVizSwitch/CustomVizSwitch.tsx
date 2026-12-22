@@ -13,7 +13,7 @@ export function CustomVizSwitch() {
     <Input.Wrapper
       id={id}
       label={t`Sync custom visualizations`}
-      description={t`Syncs uploaded custom visualizations with their bundles. Custom visualizations added from a dev server, with no uploaded bundle, don't sync.`}
+      description={t`Syncs uploaded custom visualizations with their bundles.`}
     >
       <FormSwitch
         id={id}
