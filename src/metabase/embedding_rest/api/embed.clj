@@ -27,7 +27,6 @@
    [metabase.parameters.schema :as parameters.schema]
    [metabase.public-sharing-rest.api :as api.public]
    [metabase.query-processor.card :as qp.card]
-   [metabase.query-processor.middleware.constraints :as qp.constraints]
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.streaming :as qp.streaming]
@@ -104,19 +103,16 @@
 
 (defn ^:private run-query-for-card-token-async
   "Run the query belonging to the Card identified by `token`. Returns a `StreamingResponse`."
-  [token export-format query-params & {:keys [constraints qp]
+  [token export-format query-params & {:keys [qp]
                                        :or {qp qp.card/process-query-for-card-default-qp}
                                        :as options}]
-  (let [context (resolve-card-context token query-params)]
-    (api.embed.common/process-query-for-card-context
-     context
-     :export-format export-format
-     :qp qp
-     ;; `nil` constraints, like a download's, stay
-     :constraints (if (contains? options :constraints)
-                    constraints
-                    (qp.constraints/default-query-constraints (get-in context [:card :dataset_query])))
-     :options options)))
+  ;; without `:constraints`, the card's query gets its default ones
+  (m/mapply api.embed.common/process-query-for-card-context
+            (resolve-card-context token query-params)
+            (merge (select-keys options [:constraints])
+                   {:export-format export-format
+                    :qp            qp
+                    :options       options})))
 
 (api.macros/defendpoint :get "/card/:token/query"
   :- ::api.public/query-result-response

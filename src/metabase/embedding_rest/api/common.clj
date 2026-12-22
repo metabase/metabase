@@ -456,14 +456,16 @@
 (mu/defn process-query-for-card-context
   "Run the query of a [[card-context]] with additional query `options`. Returns a `StreamingResponse`."
   [{:keys [card parameters]} :- ::card-context
-   & {:keys [export-format qp constraints options]
-      :or   {qp qp.card/process-query-for-card-default-qp}} :- [:maybe ::card-context-options]]
+   & {:keys [export-format qp options]
+      :or   {qp qp.card/process-query-for-card-default-qp}
+      :as   context-options} :- [:maybe ::card-context-options]]
+  ;; without `:constraints`, the card's query gets its default ones
   (m/mapply api.public/process-query-for-card-with-id
             card export-format parameters
-            :context     (get-embed-card-context export-format)
-            :constraints constraints
-            :qp          qp
-            options))
+            (merge (select-keys context-options [:constraints])
+                   {:context (get-embed-card-context export-format)
+                    :qp      qp}
+                   options)))
 
 (mu/defn goal-values-response
   "The goal values of a resolved [[card-context]] or [[dashcard-context]]. Withheld when the token signs a parameter
