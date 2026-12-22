@@ -279,6 +279,14 @@
    :recovery [{:uses #{}
                :text (str "Read `metabase://database/" database-id "/tables` to find active tables.")}]})
 
+(tools/defrecoverable no-column-metadata!
+  "Report a native model with no stored result metadata: its columns are unknown."
+  {:payload [:map {:closed true} [:id :int]]}
+  [{:keys [id]}]
+  {:message  (str "Model " id " has no column metadata, so its columns are unknown.")
+   :recovery [{:uses #{"search"}
+               :text "Choose another metric or model from the `search` results, or call `search` again."}]})
+
 (tools/defrecoverable missing-schema!
   "Report a schema with no browsable tables."
   {:payload [:map {:closed true} [:database-id :int] [:schema :string]]
@@ -756,6 +764,12 @@
           :card-uri (uri-preview (apply llm-shape/metabase-uri actual id path-segments))})))
     card))
 
+(defn- check-model-has-column-metadata
+  "Throw [[no-column-metadata!]] when the model `card` is native and has no stored result metadata."
+  [{:keys [id query_type result_metadata]}]
+  (when (and (= :native query_type) (empty? result_metadata))
+    (no-column-metadata! {:id id})))
+
 (defn- usable-metrics
   "The `metrics` embedded in a table's or card's details that a `metric/{id}` read would serve (see
    [[curation/usable-metric-ids]]). Only metrics the current user can read are judged, so the listing reveals nothing
@@ -787,7 +801,9 @@
   [entity-type id with-fields?]
   (case entity-type
     :table (active-table-resource id)
-    (:model :question) (apply check-card-kind id entity-type (when with-fields? ["fields"])))
+    (:model :question) (let [card (apply check-card-kind id entity-type (when with-fields? ["fields"]))]
+                         (when (and with-fields? (= entity-type :model))
+                           (check-model-has-column-metadata card))))
   (curated-only-details
    (entity-details/get-table-details {:entity-type          entity-type
                                       :entity-id            id
