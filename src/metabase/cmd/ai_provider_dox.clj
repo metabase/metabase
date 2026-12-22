@@ -18,12 +18,8 @@
 (def ^:private intro-resource "metabase/cmd/resources/ai-provider-intro.md")
 
 (def ^:private provider-notes-resources
-  "Hand-written prose appended to a provider type's section, keyed by type, for what an admin needs to know that the
-  registry doesn't hold. Anthropic's covers the data retention Opus 5.6 requires. The managed provider's covers that
-  it's a Metabase Cloud offering, how it's billed, and how it authenticates. Bedrock's covers the IAM actions the mantle
-  endpoint needs and why the model picker is region-scoped. Google's covers the data sharing Opus 5.6 requires, and
-  connecting a Model Garden endpoint, which its fixed catalog cannot list. The OpenAI-compatible type's covers what
-  connecting checks, what it doesn't promise, the servers it was tried with and example base URLs."
+  "Markdown resource holding each provider type's hand-written notes, keyed by type.
+  The notes are appended to the type's section of the page."
   {"anthropic"         "metabase/cmd/resources/ai-provider-anthropic.md"
    "metabase"          "metabase/cmd/resources/ai-provider-metabase.md"
    "bedrock"           "metabase/cmd/resources/ai-provider-bedrock.md"
