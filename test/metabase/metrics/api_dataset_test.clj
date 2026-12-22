@@ -401,6 +401,34 @@
                (result-rows response))
             "the 3 days before 2014-07-01; 2014-06-27 and 2014-07-01 also have checkins")))))
 
+(deftest dataset-time-interval-include-current-filter-test
+  (testing "POST /api/metric/dataset with a relative date filter that includes the current day"
+    (let [today    (t/local-date)
+          days-ago #(str (t/minus today (t/days %)) "T00:00:00Z")]
+      (mt/dataset (mt/dataset-definition (mt/random-name)
+                                         [["visits"
+                                           [{:field-name "day", :base-type :type/Date}]
+                                           (for [n (range -1 5)]
+                                             [(t/minus today (t/days n))])]])
+        (mt/with-temp [:model/Card metric {:name          "Visit Metric"
+                                           :type          :metric
+                                           :dataset_query (mt/mbql-query visits {:aggregation [[:count]]})}]
+          (let [day-dim (find-dimension-by-name (hydrate-metric (:id metric)) "DAY")
+                rows    (fn [options]
+                          (result-rows
+                           (dataset-request
+                            {:expression  [:metric {:lib/uuid "a"} (:id metric)]
+                             :filters     [{:lib/uuid "a"
+                                            :filter   [:time-interval options [:dimension {} (:id day-dim)] -3 :day]}]
+                             :projections [{:type       :metric
+                                            :id         (:id metric)
+                                            :lib/uuid   "a"
+                                            :projection [[:dimension {:temporal-unit :day} (:id day-dim)]]}]})))]
+            (is (= [[(days-ago 3) 1] [(days-ago 2) 1] [(days-ago 1) 1]]
+                   (rows {})))
+            (is (= [[(days-ago 3) 1] [(days-ago 2) 1] [(days-ago 1) 1] [(days-ago 0) 1]]
+                   (rows {:include-current true})))))))))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                        Category 5: Compound Filters                                             |
 ;;; +----------------------------------------------------------------------------------------------------------------+
