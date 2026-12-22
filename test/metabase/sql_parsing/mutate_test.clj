@@ -148,6 +148,29 @@
   (testing "a number in an expression of ORDER BY or GROUP BY is"
     (is (= ["SELECT a FROM t ORDER BY a + 2"] (operator-sqls "shift-number" "SELECT a FROM t ORDER BY a + 1")))))
 
+(deftest ^:parallel shift-number-exclusions-test
+  (testing "a number in a LIMIT, an OFFSET, a FETCH or a type is not shifted"
+    (are [sql] (= [] (operator-sqls "shift-number" sql))
+      "SELECT a FROM t LIMIT 10"
+      "SELECT a FROM t OFFSET 5"
+      "SELECT a FROM t FETCH FIRST 5 ROWS ONLY"
+      "SELECT CAST(a AS VARCHAR(10)) FROM t"))
+  (testing "a number elsewhere in the same query is"
+    (is (= ["SELECT CAST(a AS VARCHAR(10)) FROM t WHERE x > 8 LIMIT 10 OFFSET 5"]
+           (operator-sqls "shift-number" "SELECT CAST(a AS VARCHAR(10)) FROM t WHERE x > 7 LIMIT 10 OFFSET 5")))))
+
+(deftest ^:parallel join-type-exclusions-test
+  (testing "a CROSS join and a join without ON keep their type"
+    (are [sql] (= [] (operator-sqls "join-type" sql))
+      "SELECT a FROM t CROSS JOIN u"
+      ;; MySQL takes an ON here.
+      "SELECT a FROM t CROSS JOIN u ON u.id = t.id"
+      "SELECT a FROM t JOIN u USING (id)"
+      "SELECT a FROM t, u"))
+  (testing "a join with ON does not"
+    (is (= ["SELECT a FROM t LEFT JOIN u ON u.id = t.id"]
+           (operator-sqls "join-type" "SELECT a FROM t JOIN u ON u.id = t.id")))))
+
 (deftest ^:parallel drop-group-key-keeps-quoting-test
   (testing "dropping a GROUP BY key keeps the quoting of the name MIN of it gets"
     (are [sql expected] (str/includes? (:sql (some #(when (= "drop-group-key" (:operator %)) %)
