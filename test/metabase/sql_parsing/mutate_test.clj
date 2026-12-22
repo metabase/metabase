@@ -97,7 +97,7 @@
       (is (= 4 (count (distinct (map :operator (:mutants cap))))))
       (is (= (take 4 (:mutants all)) (:mutants cap))))))
 
-(deftest render-stops-at-the-cap-test
+(deftest ^:parallel render-stops-at-the-cap-test
   (testing "rendering stops once the cap's number of mutants is made, though the query allows more edits"
     (let [renders (atom 0)
           pretty  (dynamic-redefs/original-fn #'ast/pretty-sql)
