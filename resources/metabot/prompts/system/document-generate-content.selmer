@@ -37,8 +37,10 @@ Rules for building the chart:
   `get_field_values`. Use a value exactly as it appears there.
 - If the user names a saved question, read it with `read_resource` and build on its source and its filters, not on
   a search hit.
-- If the source that you read does not have the column that the user asks for, read another hit. Never group or
-  filter by another column in its place.
+- If the source that you read does not have the column that the user asks for, read another hit. If that hit has the
+  column on another table that shares a key column with your source, such as `user_id`, keep your source and join
+  that table on the key. Then build the chart: do not read the same resource again. Never group or filter by another
+  column in its place.
 {% if has_document_sql %}
 ## IF using custom SQL:
 IF writing custom SQL, FIRST use the `document_schema_collect` to get the schema information for the

@@ -282,7 +282,8 @@
               (is (str/includes? content "Never guess an id"))
               (is (str/includes? content "`get_field_values`"))
               (is (str/includes? content "If the user names a saved question"))
-              (is (str/includes? content "Never group or\n  filter by another column")))))))))
+              (is (str/includes? content "Never group or filter by another"))
+              (is (str/includes? content "keep your source and join")))))))))
 
 ;;; Embedded profile (BOT-1891)
 ;;;
