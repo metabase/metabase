@@ -309,7 +309,7 @@
   "Throws a 400 unless the required filter and default segment that `body` sets on `table` satisfy these rules:
 
   - the required field is a Field of the Table, active, and neither sensitive nor retired
-  - a default value has a required field, and that field has a date or datetime effective type
+  - a default value has a required field, and matches the field's effective type
   - the default segment is a Segment of the Table, and not archived"
   [{table-id :id :as table} body]
   (when (or (contains? body :required_filter_field_id) (contains? body :required_filter_default))
@@ -332,8 +332,8 @@
       (when (some? default)
         (api/check-400 field
                        (tru "A default value needs a required filter field."))
-        (api/check-400 (isa? (:effective_type field) :type/HasDate)
-                       (tru "A relative date default needs a required filter field of a date or datetime type.")))))
+        (api/check-400 (lib/valid-required-filter-default-for-type? (:effective_type field) default)
+                       (tru "The default value does not match the required filter field type.")))))
   (when-let [segment-id (:default_segment_id body)]
     (let [segment (warehouse-schema-rest.db/segment segment-id)]
       (api/check-400 (= table-id (:table_id segment))

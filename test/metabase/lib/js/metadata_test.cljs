@@ -144,7 +144,9 @@
                                                 :db_id                    1
                                                 :name                     "WITH_RULE"
                                                 :required_filter_field_id 100
-                                                :required_filter_default  #js {:type "relative-date" :value -30 :unit "day"}
+                                                :required_filter_default  #js {:type     "filter"
+                                                                               :operator "time-interval"
+                                                                               :args     #js [-30 "day"]}
                                                 :required_filter_set_at   "2026-12-15T00:00:00Z"
                                                 :default_segment_id       200}
                                       "11" #js {:id                       11
@@ -156,27 +158,25 @@
                                                 :default_segment_id       nil}
                                       "12" #js {:id                       12
                                                 :db_id                    1
-                                                :name                     "WITH_OFFSET"
+                                                :name                     "WITH_OPTIONS"
                                                 :required_filter_field_id 101
-                                                :required_filter_default  #js {:type            "relative-date"
-                                                                               :value           -7
-                                                                               :unit            "day"
-                                                                               :offset_value    -1
-                                                                               :offset_unit     "month"}}}}
+                                                :required_filter_default  #js {:type     "filter"
+                                                                               :operator "contains"
+                                                                               :args     #js ["vip"]
+                                                                               :options  #js {:case-sensitive false}}}}}
         mp       (lib.js.metadata/metadata-provider 1 metadata)]
     (testing "a Table with a rule returns its required filter and default segment"
       (is (=? {:required-filter-field-id 100
-               :required-filter-default  {:type "relative-date" :value -30 :unit "day"}
+               :required-filter-default  {:type "filter" :operator "time-interval" :args [-30 "day"]}
                :required-filter-set-at   "2026-12-15T00:00:00Z"
                :default-segment-id       200}
               (lib.metadata/table mp 10))))
-    (testing "a default with an offset keeps its snake_case keys and matches the Lib schema"
+    (testing "a filter default with options keeps its option keys and matches the Lib schema"
       (let [table (lib.metadata/table mp 12)]
-        (is (= {:type            "relative-date"
-                :value           -7
-                :unit            "day"
-                :offset_value    -1
-                :offset_unit     "month"}
+        (is (= {:type     "filter"
+                :operator "contains"
+                :args     ["vip"]
+                :options  {:case-sensitive false}}
                (:required-filter-default table)))
         (is (mr/validate ::lib.schema.metadata/table table))))
     (testing "a Table with no rule returns the keys as nil"
