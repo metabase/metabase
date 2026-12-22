@@ -28,7 +28,7 @@ Before you let more people open an app, check which data the app reads and write
 
 ![Data app Overview tab](./images/data-apps-overview-tab.png)
 
-These tabs don't show everything that the app can read. The app can also query any table that the person who opens it can access, and the metrics in your semantic layer. See [what a data app can read and write](./build.md#what-a-data-app-can-read-and-write).
+A live app queries data only through the questions in its collection, which the **Questions** tab lists. The app can't query tables or metrics directly. The app can also read table and field metadata, and the field values that the person who opens the app has access to. See [what a data app can read and write](./build.md#what-a-data-app-can-read-and-write).
 
 To see what a question or action depends on, open the question or action, and go to its **Dependencies** tab. To see the whole app, look up the app in the [dependency graph](../data-modeling/tools/graph.md).
 

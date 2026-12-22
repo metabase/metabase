@@ -1,0 +1,7 @@
+identifier: denormalized-19
+manifest:
+  metabase:
+    version: null
+  sdk: null
+serdes/meta:
+- model: CustomVizPlugin

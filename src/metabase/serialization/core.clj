@@ -31,7 +31,9 @@
    [metabase.serialization.lint :as serialization.lint]
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.mbql :as serialization.mbql]
+   [metabase.serialization.normalize :as serialization.normalize]
    [metabase.serialization.parameters :as serialization.parameters]
+   [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.resolve :as resolve]
    [metabase.serialization.spec :as serialization.spec]
@@ -40,20 +42,29 @@
    [metabase.serialization.util :as serialization.util]
    [metabase.serialization.visualization-settings :as serialization.viz]
    [metabase.serialization.writes :as serialization.writes]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.namespaces :as shared.ns]))
+
+(mr/def ::store
+  "A [[metabase.serialization.protocol/Store]]: what rows are read from and written to. The transforms of a spec take
+  one as their first argument."
+  [:fn {:error/message "a serialization store"} #(satisfies? protocol/Store %)])
 
 (shared.ns/import-fns
  [serialization.dependencies
   export-dependencies
   export-escapes
   export-mbql-dependencies
+  export-parameter-mappings-dependencies
   export-parameters-dependencies
   export-visualization-settings-dependencies
   import-dependencies
   import-escapes
   import-mbql-dependencies
+  import-parameter-mappings-dependencies
   import-parameters-dependencies
-  import-visualization-settings-dependencies]
+  import-visualization-settings-dependencies
+  walk-dependencies]
  [serialization.entity
   entity-ref
   check-entity
@@ -84,6 +95,7 @@
   load-error?
   missing-entity-error?
   read-error
+  read-error?
   schema-error?]
  [serialization.writes
   delete!
@@ -102,6 +114,7 @@
   resolve-storage-paths
   resource-files
   serialization-sorted-map
+  shared-top-level-paths
   slugify-name
   without-resources
   yaml-content
@@ -127,9 +140,13 @@
   recording-card-entity-ids
   serialized-query-source-table
   walk-export
+  walk-export-clause
+  walk-export-query-refs
+  walk-export-template-tags
   walk-import
-  walk-export-refs
-  walk-import-refs]
+  walk-import-clause
+  walk-import-query-refs
+  walk-import-template-tags]
  [resolve
   collecting?
   export-in-bulk
@@ -148,6 +165,8 @@
   setting-rows-by-refs
   table-rows-by-refs
   table-user-settings-rows-by-refs]
+ [serialization.normalize
+  normalize-all]
  [serialization.parameters
   export-parameter-mappings
   export-parameters

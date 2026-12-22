@@ -7,6 +7,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.collections.core :as collections]
    [metabase.database-routing.core :as database-routing]
+   [metabase.dependencies.core :as dependencies]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
@@ -110,7 +111,9 @@
             :owner-email                owner-email
             :orphan-only?               orphan-only
             :published-only?            published-only
-            :check-unused?              (and unused-only (premium-features/has-feature? :dependencies))
+            ;; an edge from a saved test does not make a Table used
+            :use-types                  (when (and unused-only (premium-features/has-feature? :dependencies))
+                                          (vec (sort (dependencies/use-types :table))))
             :include-transform-targets? include-transform-targets})
           tables
       (apply t2/hydrate tables hydrations)
@@ -138,11 +141,13 @@
        [:include_editable_data_model {:optional true} [:maybe :boolean]]]]
   (let [api-perm-check-fn (if include_editable_data_model
                             schema.table/check-data-model-perms
-                            api/read-check)]
-    (-> (api/check-404 (warehouse-schema-rest.db/table id))
-        api-perm-check-fn
-        (t2/hydrate :db :pk_field :collection)
-        schema.table/present-table)))
+                            api/read-check)
+        hydrations        (cond-> [:db :pk_field :collection]
+                            (premium-features/any-transforms-enabled?) (conj :transform))]
+    (as-> (api/check-404 (warehouse-schema-rest.db/table id)) table
+      (api-perm-check-fn table)
+      (apply t2/hydrate table hydrations)
+      (schema.table/present-table table))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

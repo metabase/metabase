@@ -20,8 +20,8 @@ This page is the reference for data apps. To set up your tools and build your fi
 - A Pro or Enterprise plan.
 - An admin account. Only admins can build and manage apps.
 - An AI coding agent, like Claude Code or Codex.
-- The [Metabase CLI](../installation-and-operation/metabase-cli.md) (`mb`), version 0.5.10 or later. To update the CLI, run `mb upgrade`.
-- Node.js 22.12 or later on your computer.
+- The [Metabase CLI](../installation-and-operation/metabase-cli.md) (`mb`), version 0.5.14 or later. To update the CLI, run `mb upgrade`.
+- Node.js on your computer: version 22 (22.22.2 or later), version 24 (24.15 or later), or version 26 or later.
 - A Git repository that your Metabases connect to with [Git integration](../data-modeling/semantic-layer/git-integration.md), and permission to push to it. Metabase gets apps from the repository, which also keeps each app's source code.
 - A Metabase where your agent builds each app. See [Choose where to build apps](#choose-where-to-build-apps).
 - A [semantic layer](../data-modeling/semantic-layer/library.md) with the [published tables](../data-modeling/semantic-layer/published-tables.md) and metrics that your apps read. Your agent can publish tables and create metrics on a Metabase that's set to **Read-write** while it builds an app. See [Publish tables to your semantic layer](#publish-tables-to-your-semantic-layer).
@@ -54,17 +54,15 @@ If your app needs a table that isn't published, your agent stops and tells you w
 
 A data app runs with the permissions of the person who opens it. Their [data permissions](../permissions/data.md), including [row and column security](../permissions/row-and-column-security.md), apply to everything the app reads from Metabase. If row and column security applies to a person on any table in a database, that person can't run the app's actions on that database.
 
-An app can read:
+A live app can run only the questions in its own collection. The app's code can also run unsaved queries on the results of those questions, like a filter or a summary. The app can't query tables, [segments](../data-modeling/semantic-layer/segments.md), [measures](../data-modeling/semantic-layer/measures.md), or metrics directly. Tables and the metrics in your [semantic layer](../data-modeling/semantic-layer/library.md) can be sources for the app's questions. The app can also read table and field metadata, and the field values that the person who opens the app has access to.
 
-- Tables, with their [segments](../data-modeling/semantic-layer/segments.md) and [measures](../data-modeling/semantic-layer/measures.md).
-- The metrics in your [semantic layer](../data-modeling/semantic-layer/library.md), but no other metrics.
-- The questions in the app's own collection, but no other questions.
+The [preview on your computer](#preview-the-app-on-your-computer) runs the app's questions from the app's code, not from the app's collection. This means the preview can query tables directly, with their segments, measures, and metrics, but can't run saved questions.
 
 An app can write data only through the actions in its own collection.
 
 Your agent writes the questions and actions that the app needs in the app's code, and generates the app's collection with those items. The collection can hold only questions and actions. Items follow these rules:
 
-- Questions must be built with the query builder, not SQL, and must start from a table. So a question can't start from another saved question or model, even one in the app's collection. Questions also can't have explicit joins, custom columns, parameters, or more than one stage. But a question can use columns from linked tables through foreign keys, and the metrics in your semantic layer.
+- Questions must be built with the query builder, not SQL, and must start from a table. So a question in the collection can't start from another saved question or model, even one in the same collection. Questions also can't have explicit joins, custom columns, parameters, or more than one stage. But a question can use columns from linked tables through foreign keys, and the metrics in your semantic layer.
 - Actions are table actions, which insert, update, or delete one row of a table by its primary key. Apps can't use SQL actions or model actions.
 - Items in the collection can't be archived or made public. Questions in the collection can't be embedded.
 
@@ -101,22 +99,88 @@ To let other people open the app, [add their groups](./manage.md#choose-who-can-
 
 ## Preview the app on your computer
 
-> **The preview changes real data:** The preview runs the app's actions against the database that your development Metabase connects to. If that's your production data warehouse, the adds, edits, and deletes that you try out in the preview change your production data. Try out actions on rows that you add for testing.
+> **The preview changes real data:** The preview runs the app's actions against the database connected to the Metabase that you build on. If that's your production data warehouse, the adds, edits, and deletes that you try out in the preview change your production data. Try out actions on rows that you add for testing.
 
-The agent starts a preview of the app at a `localhost` address on your computer. The preview gets its data from your development Metabase, but it runs the app's questions and actions from the app's code, so your development Metabase doesn't need the app yet. Open the preview in your browser, and keep the tab open while the agent works: the agent reads the app's errors from the open preview. To start the preview again later, ask your agent.
+The agent starts a preview of the app at a `localhost` address on your computer. The preview gets its data from the Metabase that you build on: your development Metabase, or your production Metabase if that's the only one you have. The preview runs the app's questions and actions from the app's code, so that Metabase doesn't need the app yet. Open the preview in your browser, and keep the tab open while the agent works: the agent reads the app's errors from the open preview. To start the preview again later, ask your agent.
 
 In the preview, the app has a **Diagnostics** button, which shows the errors that the agent reads. The app in Metabase doesn't have this button.
 
-The preview needs an admin [API key](../people-and-groups/api-keys.md). The agent asks before it creates the key on your development Metabase. Then the agent writes the key into a `.env.local` file that Git ignores, and deletes the key when it's done. If your session ends before the agent deletes the key, [delete the key](../people-and-groups/api-keys.md#deleting-api-keys) yourself. The key's name starts with `data-app`. Since the preview uses an admin key, it shows what an admin can see, not what the app's viewers can see.
+The preview needs an admin [API key](../people-and-groups/api-keys.md). The agent asks before it creates the key on the Metabase that you build on. Then the agent writes the key into a `.env.local` file that Git ignores, and deletes the key when it's done. If your session ends before the agent deletes the key, [delete the key](../people-and-groups/api-keys.md#deleting-api-keys) yourself. The key's name starts with `data-app`. Since the preview uses an admin key, it shows what an admin can see, not what the app's viewers can see.
 
 If your agent can't create the key, for example because its permission settings block it, [create an API key](../people-and-groups/api-keys.md#create-an-api-key) in the **Administrators** group yourself. Then put it in a `.env.local` file at the root of your clone of the repository:
 
 ```text
-DATA_APP_MB_URL=<your development Metabase URL>
+DATA_APP_MB_URL=<the URL of the Metabase that you build on>
 DATA_APP_MB_API_KEY=<your API key>
 ```
 
 Delete the key when you no longer need the preview.
+
+## Test the app
+
+Your agent writes tests for the app while it builds the app, and runs them before it ships. The tests live with the app's source code in your repository, but they aren't part of the bundle that Metabase runs. An app has two kinds of tests:
+
+| Tests            | What they check                                                                                      | What they need                                                      |
+| ---------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Unit tests       | Each component shows the right thing for the data it gets. The data is made up.                      | Nothing. Unit tests don't connect to Metabase.                      |
+| End-to-end tests | In a real browser, each page opens, shows data, and responds to filters and links. The data is real. | The [preview's](#preview-the-app-on-your-computer) URL and API key. |
+
+**Passing tests don't mean the numbers are right.** Your agent writes both the app and its tests, so if it misunderstands what you asked for, the tests can pass anyway. Before you ship, compare the app's key numbers with a metric or question that you trust, using the same filters and date range.
+
+To get more useful end-to-end tests, tell your agent what to check. For example:
+
+```text
+Test that when I filter the orders table by "refunded", refunded orders show up and paid orders don't.
+```
+
+If your agent built the app with a Metabase CLI earlier than 0.5.14, the app has no tests. Update the CLI, then ask your agent to add tests to the app.
+
+To run the tests yourself, go to the app's directory, `data_apps/<slug>/`. The first time that you run the tests on a computer, install the app's packages, and the browser that the end-to-end tests use:
+
+```sh
+npm ci
+npx playwright install chromium
+```
+
+The end-to-end tests start the preview if it isn't already running, so they need the preview's API key. Your agent deletes that key when it's done. To run the end-to-end tests after that, [create a key and put it in `.env.local`](#preview-the-app-on-your-computer) again.
+
+> **End-to-end tests can change real data:** Like the preview, end-to-end tests run against the database connected to the Metabase that you build on. If you build on your production Metabase, that's your production data. Your agent should check an action's form without submitting it, unless you say that the tests can write to the database. Say so only if you can afford to change the data in that database.
+
+Then run the tests:
+
+```sh
+npm run test:unit
+npm run test:e2e
+```
+
+### Fix charts that fail after your Metabase's IDs change
+
+The app's code stores the IDs of your tables, fields, and metrics. If you reset your Metabase or build on another one, charts can fail in the preview and the end-to-end tests. To update the IDs, ask your agent:
+
+```text
+Regenerate the schema of the orders-overview app from my Metabase, then run the app's tests.
+```
+
+### Run the tests in CI
+
+To check each change before you merge it, run the tests in your repository's CI, like GitHub Actions. Unit tests need only a [version of Node.js that data apps support](#requirements-for-data-apps). End-to-end tests also need to connect to a Metabase:
+
+1. On the Metabase that you build on, [create an API key](../people-and-groups/api-keys.md#create-an-api-key) in the **Administrators** group. Use a separate key for CI.
+2. In the CI job, set these environment variables:
+   - `DATA_APP_MB_URL`: The URL of the Metabase that you build on. The job must be able to reach this URL. A different Metabase won't work, because the tests use this Metabase's IDs for tables, fields, and metrics.
+   - `DATA_APP_MB_API_KEY`: The API key. Save the key as a secret in your CI provider, and set the variable from the secret.
+
+3. Have the job run these commands in the app's directory:
+
+   ```sh
+   npm ci
+   npm run typecheck
+   npm run test:unit
+   npx playwright install --with-deps chromium
+   npm run test:e2e
+   ```
+
+**The API key gives full admin access to your Metabase**, so make the secret available only to people and jobs that you trust with that access. If you can't do that, run only the unit tests in CI.
 
 ## Ship the app to your development Metabase
 
@@ -136,7 +200,7 @@ Then check the app at `/apps/<slug>` on your development Metabase.
 
 ## Move the app to production
 
-After you check the app on your development Metabase, do these steps yourself:
+After you check the app on your development Metabase, and [its tests pass](#test-the-app), do these steps yourself:
 
 1. Merge your branch into the branch that your production Metabase pulls from, for example with a [pull request](../data-modeling/semantic-layer/git-integration.md#step-4-create-a-pull-request).
 2. On your production Metabase, [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git). If [automatic pulls](../data-modeling/semantic-layer/git-integration.md#pulling-changes-automatically) are on, your production Metabase pulls the changes on its own within five minutes.

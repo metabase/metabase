@@ -113,7 +113,7 @@ If you limit AI usage by message count, only prompts from these features count t
 - The [Metabot chat](./metabot.md#the-metabot-chat-sidebar)
 - [Metabot in Slack](./metabot.md#metabot-in-slack)
 - Metabot in [documents](../documents/introduction.md)
-- [Generating a formula with AI](./metabot.md#generate-formulas-in-the-summarize-sidebar) in the query builder's **Summarize** step
+- [Generating a formula with AI](./metabot.md#generate-formulas-in-the-summarize-sidebar) in the summarize sidebar
 
 Other AI features don't add to the message count. Once usage reaches a limit, they stop working until the limit resets.
 

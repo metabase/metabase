@@ -1,0 +1,29 @@
+name: Orders by day
+entity_id: older_metric_dimensio
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  database: Fixture Database
+  stages:
+  - aggregation:
+    - - count
+      - {}
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+visualization_settings: {}
+card_schema: 24
+serdes/meta:
+- model: Card
+curated_dimensions:
+- column: ID
+  default: true
+  display-name: Order
+  id: 22222222-2222-4222-8222-222222222222
+  name: ID
+type: metric

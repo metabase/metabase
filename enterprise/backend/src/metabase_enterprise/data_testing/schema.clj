@@ -7,6 +7,7 @@
    [malli.core :as mc]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.schema :as models.schema]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
@@ -27,20 +28,23 @@
   "Whether every row of a `rows` value carries a value for each declared column and none besides, which is nothing to
   answer when no column is declared -- the columns have their own schema to fail."
   [{:keys [columns rows]}]
-  (let [declared (into #{} (map :name) columns)]
+  (let [declared (into #{} (map :name) (when (sequential? columns) columns))]
     (or (empty? declared)
+        (not (sequential? rows))
         (every? (fn [row] (and (map? row) (= declared (set (keys row))))) rows))))
 
 (defn- rows-match-columns-message
   "What the first row that does not carry exactly its declared columns got wrong."
   [{{:keys [columns rows]} :value} _options]
-  (let [declared (into #{} (map :name) columns)
+  (let [declared (into #{} (map :name) (when (sequential? columns) columns))
+        rows     (when (sequential? rows) rows)
         offender (first (remove (fn [row] (and (map? row) (= declared (set (keys row))))) rows))
-        missing  (sort (remove (set (keys offender)) declared))
-        extra    (sort (remove declared (keys offender)))]
+        offender (if (map? offender) offender {})
+        missing  (sort (map pr-str (remove (set (keys offender)) declared)))
+        extra    (sort (map pr-str (remove declared (keys offender))))]
     (str "every row must carry exactly the declared columns"
-         (when (seq missing) (str "; missing " (str/join ", " (map pr-str missing))))
-         (when (seq extra) (str "; not declared: " (str/join ", " (map pr-str extra)))))))
+         (when (seq missing) (str "; missing " (str/join ", " missing)))
+         (when (seq extra) (str "; not declared: " (str/join ", " extra))))))
 
 (mr/def ::table
   "A table read by the query under test, by schema and name."
@@ -133,14 +137,16 @@
   [:= {:decode/normalize lib.schema.common/normalize-keyword} :rows])
 
 (def ^:private fixture-properties
-  "The schema of each property of a TestFixture, serialized keys included."
+  "The schema of each property of a TestFixture, hydrated and serialized keys included."
   {:id           ms/PositiveInt
    :entity_id    ms/NanoIdString
    :name         ::lib.schema.common/non-blank-string
    :format       fixture-format
    :columns      ::fixture-columns
    :rows         ::fixture-row-list
-   :creator_id   ::lib.schema.id/user
+   :fixture_rows ::fixture-row-list
+   :creator_id   ::models.schema/creator-id
+   :creator      :metabase.users.schema/user
    :created_at   ms/TemporalInstant
    :updated_at   ms/TemporalInstant
    :serdes/meta  ::models.schema/external-meta})
@@ -188,6 +194,48 @@
   (mu/map-of
    fixture-properties
    {:required [:id :entity_id :name :format :columns :rows :creator_id :created_at :updated_at]}))
+
+(mr/def ::stored-test-fixture
+  "A TestFixture row as the app DB holds it, with its rows under `:fixture_rows`."
+  (mu/map-of
+   fixture-properties
+   {:required [:id :entity_id :name :format :columns :fixture_rows :creator_id :created_at :updated_at]}))
+
+(mr/def ::test-fixture.using-test.table
+  "The table of the segment or measure of a test that names a test fixture, nil when that table is gone."
+  [:maybe [:map {:closed true}
+           [:id     ::lib.schema.id/table]
+           [:db_id  ::lib.schema.id/database]
+           [:schema [:maybe :string]]]])
+
+(defn- using-test-schema
+  [test-type subject-id-schema & details]
+  (into [:map {:closed true}
+         [:test_type  [:= test-type]]
+         [:id         ms/PositiveInt]
+         [:name       :string]
+         [:subject_id subject-id-schema]]
+        details))
+
+(mr/def ::test-fixture.using-test
+  "A saved test whose inputs name a test fixture, with the id of the thing it tests. A card test carries the type of
+  its card, and a segment or measure test the table of its segment or measure."
+  [:multi {:dispatch (comp keyword :test_type)}
+   [:transform (using-test-schema :transform ::lib.schema.id/transform)]
+   [:action    (using-test-schema :action ::lib.schema.id/action)]
+   [:card      (using-test-schema :card ::lib.schema.id/card
+                                  [:card_type [:maybe ::lib.schema.metadata/card.type]])]
+   [:segment   (using-test-schema :segment ::lib.schema.id/segment
+                                  [:table ::test-fixture.using-test.table])]
+   [:measure   (using-test-schema :measure ::lib.schema.id/measure
+                                  [:table ::test-fixture.using-test.table])]])
+
+(mr/def ::test-fixture.usage
+  "The saved tests that name a test fixture in an input: those the current user can read, by type and then by name,
+  and the number of the others."
+  [:map {:closed true}
+   [:tests                 [:sequential ::test-fixture.using-test]]
+   [:unreadable_test_count ms/IntGreaterThanOrEqualToZero]])
 
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
@@ -337,7 +385,7 @@
    :action       :metabase.actions.schema/action
    :segment      :metabase.segments.schema/segment
    :measure      :metabase.measures.schema/measure
-   :creator_id   ::lib.schema.id/user
+   :creator_id   ::models.schema/creator-id
    :created_at   ms/TemporalInstant
    :updated_at   ms/TemporalInstant
    :serdes/meta  ::models.schema/external-meta})
@@ -609,6 +657,31 @@
     [:database_refusal [:maybe ::database-refusal]]
     [:can_run          :boolean]]])
 
+(def ^:private graph-node-creator
+  "The creator that the dependency graph hydrates onto a saved test or a test fixture, as a `:map` entry."
+  [:creator {:optional true} [:maybe :metabase.users.schema/user]])
+
+(def ^:private graph-node-last-run
+  "The newest run that the dependency graph hydrates onto a saved test, as a `:map` entry."
+  [:last_run {:optional true} [:maybe ::data-test-run]])
+
+(mr/def ::saved-test.graph-node
+  "A saved test of any subject type as the dependency graph reads it: some of its columns, with its creator and its
+  newest run when hydrated."
+  (into [:or]
+        (map (fn [row-schema]
+               [:merge row-schema [:map {:closed true} graph-node-creator graph-node-last-run]]))
+        [::transform-test ::card-test ::action-test ::segment-test ::measure-test]))
+
+(mr/def ::test-fixture.graph-node
+  "A test fixture as the dependency graph reads it: its `:id` and some of its other columns, with its creator when
+  hydrated."
+  (mu/map-of
+   fixture-properties
+   {:required         [:id]
+    :optional-not-nil [:entity_id :name :format :columns :rows :creator_id :created_at :updated_at]
+    :optional         [:creator]}))
+
 (mr/def ::test-suite.member.request
   "A test in a suite, as a client names it: by its type and either its id or its entity id."
   [:and
@@ -625,7 +698,7 @@
    :entity_id   ms/NanoIdString
    :name        ::lib.schema.common/non-blank-string
    :description :string
-   :creator_id  ::lib.schema.id/user
+   :creator_id  ::models.schema/creator-id
    :created_at  ms/TemporalInstant
    :updated_at  ms/TemporalInstant
    :serdes/meta ::models.schema/external-meta})
@@ -874,7 +947,7 @@
   "A TestSuiteMember as serialization writes it, nested in its suite. It names its test by type and entity id, which
   serialization copies as they are: a suite can name a test the importing instance lacks."
   (mu/map-of
-   (assoc suite-member-properties :test_type [:or :keyword :string])
+   suite-member-properties
    {:required [:test_type :test_entity_id :position]
     :optional [:serdes/meta]}))
 
@@ -887,23 +960,23 @@
                 (when (> n 1)
                   (str test-type " test " eid))))
         (frequencies (keep (fn [{:keys [test_type test_entity_id]}]
-                             (when (and test_type test_entity_id)
+                             (when (and ((some-fn keyword? string?) test_type) test_entity_id)
                                [(name test_type) test_entity_id]))
-                           members))))
+                           (when (sequential? members) members)))))
 
 (mr/def ::external-test-suite
   "A TestSuite as serialization writes it, with its members nested in order. A test can be a member at most once."
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
     (assoc suite-properties
-           :members [:and
+           :members [:and {:default []}
                      [:sequential [:ref ::external-test-suite-member]]
                      [:fn {:error/fn (fn [{members :value} _options]
                                        (str "names the same test more than once: "
                                             (str/join ", " (repeated-tests members))))}
                       #(empty? (repeated-tests %))]])
-    {:required [:entity_id :name :creator_id]
-     :optional [:description :members :serdes/meta]})])
+    {:required [:entity_id :name :creator_id :members]
+     :optional [:description :serdes/meta]})])
 
 (mr/def ::external-card-test
   "A CardTest as serialization writes it, with references in place of ids."

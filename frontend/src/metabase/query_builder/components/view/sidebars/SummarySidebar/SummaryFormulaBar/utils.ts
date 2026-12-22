@@ -3,6 +3,7 @@ import {
   editExpression,
   findExpression,
   isDefaultFormulaName,
+  renameAggregationDependents,
 } from "metabase/querying/components/FormulaEditor";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
@@ -252,13 +253,13 @@ function rebucketFormulaBreakouts(
     }, rebucketedQuery);
 }
 
-export function editSummaryFormula(
+export async function editSummaryFormula(
   query: Lib.Query,
   stageIndex: number,
   formula: SummaryFormula,
   expression: NamedExpression,
   hasCustomName: boolean,
-): { query: Lib.Query; options: SummaryQueryChangeOptions } {
+): Promise<{ query: Lib.Query; options: SummaryQueryChangeOptions }> {
   if (formula.wellId === "values" || formula.name == null) {
     const name = getEditedAggregationName(
       formula.name,
@@ -271,17 +272,34 @@ export function editSummaryFormula(
       formula.clause,
       Lib.withExpressionName(expression.clause, name),
     );
-    return { query: nextQuery, options: { editedFormula: true } };
+    const result =
+      formula.wellId === "values"
+        ? await renameAggregationDependents(
+            query,
+            nextQuery,
+            stageIndex,
+            formula.clause,
+          )
+        : { query: nextQuery, renamedExpressions: [] };
+    return {
+      query: result.query,
+      options: {
+        editedFormula: true,
+        renamedFormulas: result.renamedExpressions,
+      },
+    };
   }
-  const { query: nextQuery, name: nextName } = editExpression(
+  const {
+    query: nextQuery,
+    name: nextName,
+    renamedExpressions,
+  } = await editExpression(
     query,
     stageIndex,
     formula.clause,
     expression,
     hasCustomName,
   );
-  const renamedFormula =
-    nextName === formula.name ? undefined : { name: formula.name, nextName };
   return {
     query: rebucketFormulaBreakouts(
       query,
@@ -290,6 +308,6 @@ export function editSummaryFormula(
       formula.name,
       nextName,
     ),
-    options: { editedFormula: true, renamedFormula },
+    options: { editedFormula: true, renamedFormulas: renamedExpressions },
   };
 }

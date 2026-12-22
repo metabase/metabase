@@ -1674,7 +1674,7 @@
   measures
   {:team "UX West"
    :module-exports #{measures.schema}
-   :api  #{metabase.measures.api metabase.measures.init}
+   :api  #{metabase.measures.api metabase.measures.core metabase.measures.init}
    :uses #{api
            api.eid-translation
            app-db
@@ -2600,6 +2600,7 @@
            query-processor.cache-backend
            query-processor.pivot
            request
+           serialization
            server
            settings
            sync.analyze
@@ -2858,7 +2859,7 @@
   {:team "UX West"
    :module-exports #{segments.rest
                      segments.schema}
-   :api  #{metabase.segments.init}
+   :api  #{metabase.segments.core metabase.segments.init}
    :uses #{api.eid-translation
            app-db
            audit-app
@@ -2925,6 +2926,7 @@
                     :model/Channel
                     :model/Collection
                     :model/Dashboard
+                    :model/DashboardCard
                     :model/DashboardTab
                     :model/Database
                     :model/Dimension
@@ -3045,6 +3047,7 @@
    :ns-prefix "metabase.settings-rest"
    :api  #{metabase.settings-rest.api}
    :uses #{api
+           channel
            permissions
            settings
            util}}
@@ -3650,6 +3653,7 @@
            sso
            sso.auth-identity
            system
+           transforms
            users
            users.schema
            users.tenants
@@ -3719,6 +3723,7 @@
            app-db
            audit-app
            change-log
+           dependencies
            driver
            events
            lib
@@ -3820,7 +3825,6 @@
            parameters.schema
            permissions
            premium-features
-           queries
            query-permissions
            query-processor
            remote-sync
@@ -3856,6 +3860,7 @@
            app-db
            collections
            database-routing
+           dependencies
            driver
            events
            funnysql
@@ -3972,11 +3977,13 @@
            api-keys
            app-db
            driver
+           global-system
            lib
            lib.schema
            permissions
            premium-features
            sample-data
+           server
            settings
            setup
            sso.auth-identity
@@ -4352,12 +4359,14 @@
            audit-app
            collections
            database-routing
+           dependencies
            driver
            events
            lib
            lib.be
            lib.metadata
            lib.schema
+           measures
            measures.schema
            model-persistence
            models
@@ -4370,12 +4379,14 @@
            request
            revisions
            run-tracking
+           segments
            segments.schema
            serialization
            settings
            sql-tools
            sql-tools.parsing
            task
+           transforms
            transforms.base
            transforms.schema
            util
@@ -4465,6 +4476,7 @@
            util
            util.config
            util.graph
+           enterprise/data-testing
            enterprise/permissions.sandbox}
    :model-imports #{:model/Action
                     :model/Card
@@ -4989,6 +5001,7 @@
            api
            app-db
            appearance
+           channel
            collections
            lib.schema
            logger

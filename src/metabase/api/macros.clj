@@ -38,6 +38,7 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.decoder :as mu.decoder]
    [metabase.util.malli.describe :as umd]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -420,29 +421,10 @@
        (str/replace #" " "-")
        (str/replace #":" ""))))
 
-(def ^:private decode-transformer
-  (mtx/transformer
-   (mtx/string-transformer)
-   (mtx/json-transformer)
-   (mtx/default-value-transformer)
-   {:name :api}
-   {:name :normalize}
-   ;; A param map drops the keys it doesn't declare instead of rejecting them, so a client sending a field the
-   ;; endpoint has no use for is still served -- which in turn means every key an endpoint reads has to be declared,
-   ;; at every level of nesting. A `{:closed false}` map opts out, for values we deliberately
-   ;; pass through as they arrived: a query, viz settings, database details, a settings bag.
-   ;;
-   ;; Runs last: `:normalize` renames keys into the ones the schema declares, so stripping any earlier would drop
-   ;; them before they are recognized.
-   (mtx/strip-extra-keys-transformer)))
-
 (def ^:private encode-transformer
   (mtx/transformer
    (mtx/default-value-transformer)
    {:name :api}))
-
-(defn- decoder [schema]
-  (mr/cached ::decoder schema #(mc/decoder schema decode-transformer)))
 
 (defn- encoder [schema]
   (mr/cached ::encoder schema #(mc/encoder schema encode-transformer)))
@@ -529,7 +511,7 @@
    schema      :- ::schema-form-or-instance
    params      :- ::decode-params-input]
   (let [params  (or params {})
-        decoded ((decoder schema) params)]
+        decoded ((mu.decoder/decoder schema) params)]
     (when-not (mr/validate schema decoded)
       (let [explanation (mr/explain schema decoded)]
         (throw (ex-info (format "Invalid %s" (case params-type
@@ -664,7 +646,7 @@
            ...))))
 
   Note that the schema functions are generated only once and reused for better performance.
-  See: [[mr/validator]], [[mr/expaliner]], [[decoder]], and [[encoder]].
+  See: [[mr/validator]], [[mr/expaliner]], [[mu.decoder/decoder]], and [[encoder]].
 
   This is a drop-in wrapper for a form like
 

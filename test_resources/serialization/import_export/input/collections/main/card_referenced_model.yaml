@@ -1,0 +1,24 @@
+name: Card referenced model
+entity_id: model_000000000000000
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  database: Fixture Database
+  stages:
+  - source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+result_metadata:
+- display_name: ID
+  name: ID
+  visibility_type: normal
+visualization_settings: {}
+card_schema: 24
+serdes/meta:
+- model: Card
+type: model

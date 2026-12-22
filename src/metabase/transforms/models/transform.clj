@@ -131,7 +131,10 @@
 
 (t2/define-before-update :model/Transform
   [transform]
-  (let [changes    (t2/changes transform)
+  (let [transform  (cond-> transform
+                     (nil? (:source_database_id (t2/changes transform) :unchanged))
+                     (assoc :source_database_id (source-database-id transform)))
+        changes    (t2/changes transform)
         definition (when (definition-changed? transform) (merge transform (derived-columns transform)))]
     (when (and (or (contains? changes :source_type)
                    (and (contains? changes :source_database_id) (source-database-id transform)))
@@ -239,7 +242,7 @@
   ([instance]
    (transform-deletable? instance nil nil))
   ([instance models-cache db-perms]
-   (and (not (remote-sync/current-worktree-read-only?))
+   (and (not (and (remote-sync/current-worktree-read-only?) (remote-sync/transforms-synced?)))
         (transform-writable? instance models-cache db-perms))))
 
 (defn- unsynced-change-writable?
@@ -260,7 +263,7 @@
   ;; Inline can-write? logic since instance is a plain map without model metadata.
   ;; can-write? requires: synced content not read-only here, can-read? and user-has-transforms-permission-for-database?
   ;; can-read? requires: is-superuser? OR (entitled-data-analyst? AND source-tables-readable?)
-  (and (not (remote-sync/current-worktree-read-only?))
+  (and (not (and (remote-sync/current-worktree-read-only?) (remote-sync/transforms-synced?)))
        (transforms.u/check-feature-enabled (transforms.u/->definition instance))
        (or api/*is-superuser?*
            (let [source-db-id (or (:source_database_id instance) (transforms-base.i/source-db-id instance))]
@@ -268,6 +271,18 @@
                   (transforms.u/source-tables-readable? (transforms.u/->definition instance))
                   (transform-database-permissions? instance nil)
                   (native-transform-write-allowed? instance source-db-id nil))))))
+
+(defn current-user-can-create-transforms?
+  "Whether the current user is a superuser, or an entitled data analyst with the transforms permission on a Database
+  other than the audit one. Ignores whether transforms are enabled or licensed, whether synced content is read-only,
+  and the permissions that a particular transform's source and target need."
+  []
+  (boolean
+   (or api/*is-superuser?*
+       (and (api/entitled-data-analyst?)
+            (perms/user-has-highest-permission-anywhere? (perms/user-info api/*current-user-id*)
+                                                         :perms/transforms
+                                                         :exclude-db-ids [audit/audit-db-id])))))
 
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
 
@@ -793,7 +808,9 @@
 
 (defmethod remote-sync/spec :model/Transform
   [_model]
-  {:synced-items transforms.db/synced-transform-items})
+  {:synced-items           transforms.db/synced-transform-items
+   :synced-filter-clause   transforms.db/synced-transforms-clause
+   :after-pull-synced-opts (constantly {:transforms-synced? true})})
 
 (defmethod revisions/spec :model/Transform [_model]
   {:track     revision-columns

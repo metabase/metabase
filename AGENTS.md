@@ -30,6 +30,7 @@ For detailed guidance on writing and reviewing code and documentation, see the s
 
 - **[backend-model-rules](.claude/skills/backend-model-rules/SKILL.md)** - Where a rule about a model lives: hooks for what the row alone answers (no statements), bulk write functions in the model file for the rest, `mi/can-*?` for per-user rules
 - **[backend-worktree-rules](.claude/skills/backend-worktree-rules/SKILL.md)** - Remote sync worktrees: which app DB tables get `worktree_id`, their composite foreign keys and per-worktree unique keys, and the `:hook/worktree-id` model trait
+- **[permission-flags](.claude/skills/permission-flags/SKILL.md)** - Hard rule for backend and frontend: entities carry `can_*` flags computed by the function their endpoint checks; the frontend gates create controls on one `canCreate<X>` selector per entity, update and run controls on the entity's flags
 
 ### Application database
 
@@ -47,6 +48,7 @@ For detailed guidance on writing and reviewing code and documentation, see the s
 
 ## Serialization
 
+- **[backend-serialization-rules](.claude/skills/backend-serialization-rules/SKILL.md)** - When stored data of an exported model changes: specs, external schemas, files of older releases, the test corpus
 - **[serdes-workflow](.claude/skills/serdes-workflow/SKILL.md)** - Export, validate, and import Metabase content via serdes
 - **[serdes-yaml-edit](.claude/skills/serdes-yaml-edit/SKILL.md)** - Edit exported YAML files with correct portable references
 

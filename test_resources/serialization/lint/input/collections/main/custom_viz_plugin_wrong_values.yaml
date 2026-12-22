@@ -1,0 +1,16 @@
+bundle:
+  unexpected: true
+display_name:
+  unexpected: true
+enabled:
+  unexpected: true
+icon:
+  unexpected: true
+identifier:
+  unexpected: true
+manifest:
+  unexpected: true
+metabase_version:
+  unexpected: true
+serdes/meta:
+- model: CustomVizPlugin

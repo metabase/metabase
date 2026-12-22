@@ -37,8 +37,6 @@
     :suspicious-test
     {metabase-enterprise.search.entity-retrieval.appdb-mode-test  true
      metabase-enterprise.search.semantic.appdb-pgvector-mode-test true
-     ;; `ts/with-db` wraps its body in `testing`, and Eastwood can't see that its value is used
-     metabase-enterprise.serialization.v2.metric-dimensions-test  true
      metabase.driver.clickhouse-impersonation-test                true
      metabase.driver.mongo-test                                   true}
 

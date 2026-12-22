@@ -44,6 +44,13 @@
   "The memoized [[serialization-sorted-map*]], whose cache the memoize monitor measures."
   (memoize/memo serialization-sorted-map*))
 
+(defn- comparable-keys
+  "The map `m` with its string keys as keywords when only some of its keys are, as parsing YAML keeps a key that makes
+  no simple keyword a string."
+  [m]
+  (cond-> m
+    (and (some string? (keys m)) (some keyword? (keys m))) (update-keys keyword)))
+
 (defn serialization-deep-sort
   "The map `m` with every nested map sorted by [[serialization-sorted-map]], the same for the same content."
   ([m]
@@ -52,7 +59,7 @@
   ([m path]
    (cond
      (map? m)  (into (serialization-sorted-map path)
-                     (for [[k v] m]
+                     (for [[k v] (comparable-keys m)]
                        [k (serialization-deep-sort v (conj path k))]))
      (sequential? m) (mapv #(serialization-deep-sort % path) m)
      :else                  m)))
@@ -143,12 +150,12 @@
     [(into (vec (drop-last resolved)) (serialization.storage/resource-path-segments path)) content]))
 
 (defn- read-timestamps
-  "The parsed `entity` with its `:last_analyzed` and `*_at` values parsed as timestamps."
+  "The parsed `entity` with the strings of its `:last_analyzed` and `*_at` keys parsed as timestamps."
   [entity]
   (->> (keys entity)
        (filter #(or (#{:last_analyzed} %)
                     (.endsWith (name %) "_at")))
-       (reduce #(update %1 %2 u.date/parse) entity)))
+       (reduce (fn [entity k] (update entity k #(cond-> % (string? %) u.date/parse))) entity)))
 
 (defn- parse-key
   "Convert suitable string keys to clojure keywords, ignoring keys with whitespace, etc."
@@ -187,7 +194,7 @@
   "The top-level directories of an export, with `python-libraries` for the exports from before `python_libraries`."
   #{"actions" "channels" "collections" "custom_viz_plugins" "data_apps" "data_test_fixtures" "databases" "embedding_themes" "glossary" "metabots" "python_libraries" "python-libraries" "osi_ai_context" "snippets" "test_suites" "transforms"})
 
-(def ^:private shared-top-level-paths
+(def shared-top-level-paths
   "The [[legal-top-level-paths]] whose directories also hold files serialization does not own, such as a data app's
   source code, to the name of the entity files in them."
   {"data_apps" "data_app.yaml"})

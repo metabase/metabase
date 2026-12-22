@@ -1811,7 +1811,8 @@
                                                   (mut/mock-llm-response [{:type      :tool-input
                                                                            :id        "call-1"
                                                                            :function  "load_skill"
-                                                                           :arguments {:ids ["read-resource"]}}]))
+                                                                           :arguments
+                                                                           {:ids ["construct-notebook-query-core"]}}]))
                                               (mut/mock-llm-response [{:type :text :text "Done."}])))]
                 (run-agent-loop! {:messages   [{:role :user :content "Help me with this dashboard."}]
                                   :state      {}

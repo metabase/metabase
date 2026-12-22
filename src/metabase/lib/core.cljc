@@ -1425,6 +1425,7 @@
   describe-query ; Tests only
   describe-top-level-key ; Used only by the Toucan models for segments and measures.
   display-info ; Tests and FE only, plus one use in lib-metric that could be replaced?
+  implicitly-joinable-columns ; lib-metric resolves a curated dimension through one foreign key with it.
   metadata ; Opened a thread about this one!
   suggested-name ; Single use in a metrics v1 upgrade thing, and some tests.
   type-of ; Unexport: Friends and tests only
@@ -1753,6 +1754,7 @@
   missing-table-alias-error
   missing-table-error
   syntax-error
+  test-refusal-error
   validation-exception-error]
  [metabase.lib.walk
   walk-clauses

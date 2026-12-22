@@ -1,0 +1,33 @@
+dimensions:
+- entity_id:
+    unexpected: true
+  name: text
+  type: internal
+- name: text
+  type: internal
+- entity_id: any_00000000000000000
+  field_id:
+    unexpected: true
+  name: text
+  type: internal
+- entity_id: any_00000000000000000
+  human_readable_field_id:
+    unexpected: true
+  name: text
+  type: internal
+- entity_id: any_00000000000000000
+  name: text
+  type:
+    unexpected: true
+- entity_id: any_00000000000000000
+  name: text
+parent_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+nfc_path:
+- unexpected: true
+- unexpected: true
+serdes/meta:
+- model: Field

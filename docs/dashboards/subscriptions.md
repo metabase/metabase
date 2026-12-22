@@ -148,6 +148,13 @@ The section to call out here is the **Set filter values for when this gets sent*
 
 ## How permissions work with dashboard subscriptions
 
+If you can't find the **Subscriptions** option on a dashboard, check that:
+
+- Your admin has set up email or Slack.
+- The dashboard has at least one card that isn't a text or heading card.
+- Your group has the [Subscriptions and alerts](../permissions/application.md#subscriptions-and-alerts) permission (Pro and Enterprise plans).
+- You can view every question on the dashboard. If even one question is saved in a collection that you can't view, Metabase hides the option.
+
 See [Notification permissions](../permissions/notifications.md).
 
 ## Removing Metabase branding from subscriptions

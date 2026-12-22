@@ -1,0 +1,939 @@
+name: Card without result metadata
+entity_id: card_0000000000000005
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  database: Fixture Database
+  stages:
+  - source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+visualization_settings:
+  card.title: text
+  click_behavior:
+    actionType: insert
+    linkTemplate: text
+    linkTextTemplate: text
+    linkType: question
+    objectDetailDashCardId: dashcard_000000000000
+    parameterMapping:
+      text:
+        source:
+          dimension:
+          - dimension
+          - - field
+            - Field
+            - base-type: type/Integer
+              temporal-unit: day
+          - stage-number: 1
+        target:
+          dimension:
+          - dimension
+          - - field
+            - Field
+            - base-type: type/Integer
+              temporal-unit: day
+          - stage-number: 1
+      text_1:
+        source:
+          dimension:
+          - dimension
+          - - field
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+            - null
+          - stage-number: 0
+        target:
+          dimension:
+          - dimension
+          - - field
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+            - null
+          - stage-number: 0
+      text_10:
+        source:
+          dimension:
+          - field
+          - date
+        target:
+          dimension:
+          - field
+          - date
+      text_11:
+        source:
+          dimension: keyword
+        target:
+          dimension: keyword
+      text_12:
+        source:
+          dimension: text
+        target:
+          dimension: text
+      text_13:
+        source:
+          dimension: false
+        target:
+          dimension: false
+      text_14:
+        source:
+          dimension: true
+        target:
+          dimension: true
+      text_15:
+        source:
+          dimension: 1.5
+        target:
+          dimension: 1.5
+      text_16:
+        source:
+          dimension: []
+        target:
+          dimension: []
+      text_17:
+        source:
+          dimension: {}
+        target:
+          dimension: {}
+      text_18:
+        source:
+          dimension: 1
+        target:
+          dimension: 1
+      text_19:
+        source: {}
+        target: {}
+      text_2:
+        source:
+          dimension:
+          - dimension
+          - - field
+            - Field
+            - base-type: type/Integer
+              temporal-unit: day
+        target:
+          dimension:
+          - dimension
+          - - field
+            - Field
+            - base-type: type/Integer
+              temporal-unit: day
+      text_20: {}
+      text_21:
+        card_id: 1
+        database: 1
+        field:
+        - field
+        - 1
+        - null
+        source-table: 1
+      text_3:
+        source:
+          dimension:
+          - dimension
+          - - field
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+            - null
+        target:
+          dimension:
+          - dimension
+          - - field
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+            - null
+      text_4:
+        source:
+          dimension:
+            card_id: 1
+            database: 1
+            field:
+            - field
+            - 1
+            - null
+            source-table: 1
+        target:
+          dimension:
+            card_id: 1
+            database: 1
+            field:
+            - field
+            - 1
+            - null
+            source-table: 1
+      text_5:
+        source:
+          card_id: 1
+          database: 1
+          field:
+          - field
+          - 1
+          - null
+          source-table: 1
+        target:
+          card_id: 1
+          database: 1
+          field:
+          - field
+          - 1
+          - null
+          source-table: 1
+      text_6:
+        source:
+          dimension:
+          - dimension
+          - - aggregation
+            - 0
+          - stage-number: 0
+        target:
+          dimension:
+          - dimension
+          - - aggregation
+            - 0
+          - stage-number: 0
+      text_7:
+        source:
+          dimension:
+          - dimension
+          - - expression
+            - Expression 1
+          - {}
+        target:
+          dimension:
+          - dimension
+          - - expression
+            - Expression 1
+          - {}
+      text_8:
+        source:
+          dimension:
+          - dimension
+          - - expression
+            - Expression 1
+        target:
+          dimension:
+          - dimension
+          - - expression
+            - Expression 1
+      text_9:
+        source:
+          dimension:
+          - dimension
+          - - aggregation
+            - 0
+        target:
+          dimension:
+          - dimension
+          - - aggregation
+            - 0
+    tableId:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    type: action
+  column_settings:
+    '["name","COLUMN_0"]':
+      duration_unit: week
+    '["name","COLUMN_1"]': {}
+    '["name","COLUMN_2"]':
+      card_id: 1
+      database: 1
+      field:
+      - field
+      - 1
+      - null
+      source-table: 1
+    '["name","a/b"]':
+      duration_unit: day
+    '["name","field"]':
+      click_behavior:
+        type: link
+      duration_unit: minute
+      number_style: duration
+    '["name","segment"]':
+      click_behavior: {}
+      duration_unit: hour
+    '["ref",["aggregation",0]]':
+      click_behavior:
+        actionType: delete
+        linkType: url
+        type: crossfilter
+      currency_style: name
+      duration_unit: second
+      number_style: currency
+    '["ref",["expression","Expression 1"]]':
+      click_behavior:
+        card_id: 1
+        database: 1
+        field:
+        - field
+        - 1
+        - null
+        source-table: 1
+      currency_style: code
+      duration_precision: millisecond
+      duration_unit: millisecond
+      number_style: scientific
+      text_align: right
+      time_enabled: milliseconds
+    '["ref",["field","Field",{"base-type":"type/Integer","temporal-unit":"day"}]]':
+      click_behavior:
+        actionType: update
+        linkType: dashboard
+        parameterMapping: {}
+        tableId:
+        - Fixture Database
+        - null
+        - EVENTS
+        type: actionMenu
+      currency_in_header: true
+      currency_position: after
+      currency_style: narrowSymbol
+      date_abbreviate: true
+      decimals: 1
+      duration_precision: second
+      duration_style: narrow
+      duration_unit: microsecond
+      number_style: percent
+      pivot_table.column_show_totals: true
+      pivot_table.column_sort_order: descending
+      scale: 1.5
+      show_mini_bar: true
+      text_align: middle
+      text_wrapping: true
+      time_enabled: seconds
+    '["ref",["field",["Fixture Database","PUBLIC","ORDERS","ID"],null]]':
+      click_behavior:
+        actionType: insert
+        linkTemplate: text
+        linkTextTemplate: text
+        linkType: question
+        objectDetailDashCardId: dashcard_000000000000
+        parameterMapping:
+          text:
+            source:
+              dimension:
+              - dimension
+              - - field
+                - Field
+                - base-type: type/Integer
+                  temporal-unit: day
+              - stage-number: 1
+            target:
+              dimension:
+              - dimension
+              - - field
+                - Field
+                - base-type: type/Integer
+                  temporal-unit: day
+              - stage-number: 1
+          text_1:
+            source:
+              dimension:
+              - dimension
+              - - field
+                - - Fixture Database
+                  - PUBLIC
+                  - ORDERS
+                  - ID
+                - null
+              - stage-number: 0
+            target:
+              dimension:
+              - dimension
+              - - field
+                - - Fixture Database
+                  - PUBLIC
+                  - ORDERS
+                  - ID
+                - null
+              - stage-number: 0
+          text_10:
+            source:
+              dimension:
+              - field
+              - date
+            target:
+              dimension:
+              - field
+              - date
+          text_11:
+            source:
+              dimension: keyword
+            target:
+              dimension: keyword
+          text_12:
+            source:
+              dimension: text
+            target:
+              dimension: text
+          text_13:
+            source:
+              dimension: false
+            target:
+              dimension: false
+          text_14:
+            source:
+              dimension: true
+            target:
+              dimension: true
+          text_15:
+            source:
+              dimension: 1.5
+            target:
+              dimension: 1.5
+          text_16:
+            source:
+              dimension: []
+            target:
+              dimension: []
+          text_17:
+            source:
+              dimension: {}
+            target:
+              dimension: {}
+          text_18:
+            source:
+              dimension: 1
+            target:
+              dimension: 1
+          text_19:
+            source: {}
+            target: {}
+          text_2:
+            source:
+              dimension:
+              - dimension
+              - - field
+                - Field
+                - base-type: type/Integer
+                  temporal-unit: day
+            target:
+              dimension:
+              - dimension
+              - - field
+                - Field
+                - base-type: type/Integer
+                  temporal-unit: day
+          text_20: {}
+          text_21:
+            card_id: 1
+            database: 1
+            field:
+            - field
+            - 1
+            - null
+            source-table: 1
+          text_3:
+            source:
+              dimension:
+              - dimension
+              - - field
+                - - Fixture Database
+                  - PUBLIC
+                  - ORDERS
+                  - ID
+                - null
+            target:
+              dimension:
+              - dimension
+              - - field
+                - - Fixture Database
+                  - PUBLIC
+                  - ORDERS
+                  - ID
+                - null
+          text_4:
+            source:
+              dimension:
+                card_id: 1
+                database: 1
+                field:
+                - field
+                - 1
+                - null
+                source-table: 1
+            target:
+              dimension:
+                card_id: 1
+                database: 1
+                field:
+                - field
+                - 1
+                - null
+                source-table: 1
+          text_5:
+            source:
+              card_id: 1
+              database: 1
+              field:
+              - field
+              - 1
+              - null
+              source-table: 1
+            target:
+              card_id: 1
+              database: 1
+              field:
+              - field
+              - 1
+              - null
+              source-table: 1
+          text_6:
+            source:
+              dimension:
+              - dimension
+              - - aggregation
+                - 0
+              - stage-number: 0
+            target:
+              dimension:
+              - dimension
+              - - aggregation
+                - 0
+              - stage-number: 0
+          text_7:
+            source:
+              dimension:
+              - dimension
+              - - expression
+                - Expression 1
+              - {}
+            target:
+              dimension:
+              - dimension
+              - - expression
+                - Expression 1
+              - {}
+          text_8:
+            source:
+              dimension:
+              - dimension
+              - - expression
+                - Expression 1
+            target:
+              dimension:
+              - dimension
+              - - expression
+                - Expression 1
+          text_9:
+            source:
+              dimension:
+              - dimension
+              - - aggregation
+                - 0
+            target:
+              dimension:
+              - dimension
+              - - aggregation
+                - 0
+        tableId:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+        type: action
+      column_title: text
+      currency: text
+      currency_in_header: false
+      currency_position: before
+      currency_style: symbol
+      date_abbreviate: false
+      date_separator: text
+      date_style: text
+      decimals: 0
+      duration_precision: minute
+      duration_style: digital
+      duration_unit: nanosecond
+      link_text: text
+      link_url: text
+      number_separators: text
+      number_style: decimal
+      pivot_table.column_show_totals: false
+      pivot_table.column_sort_order: ascending
+      prefix: text
+      scale: 1
+      show_mini_bar: false
+      suffix: text
+      text_align: left
+      text_wrapping: false
+      time_enabled: minutes
+      time_style: text
+      view_as: text
+  funnel.dimension: text
+  funnel.metric: text
+  funnel.rows:
+  - color: text
+    enabled: false
+    key: text
+    name: text
+  - enabled: true
+    key: 1
+    name: 1
+  - key: 1.5
+    name: 1.5
+  - key: false
+    name: false
+  - key: true
+    name: true
+  - {}
+  - card_id: 1
+    database: 1
+    field:
+    - field
+    - 1
+    - null
+    source-table: 1
+  link:
+    entity:
+      id:
+      - Fixture Database
+      - PUBLIC
+      - ORDERS
+      model: table
+    url: text
+  map.latitude_column: text
+  map.longitude_column: text
+  map.region: text
+  pie.percent_visibility: 'off'
+  pivot.condense_duplicate_totals: false
+  pivot.show_column_totals: false
+  pivot.show_row_totals: false
+  pivot_table.collapsed_rows:
+    rows:
+    - text
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+    - - field
+      - Field
+      - base-type: type/Integer
+        temporal-unit: day
+    - - expression
+      - Expression 1
+    - - aggregation
+      - 0
+    - false
+    - true
+    - keyword
+    - 1
+    - 1.5
+    - []
+    - - segment
+      - a/b
+    - {}
+    - card_id: 1
+      database: 1
+      field:
+      - field
+      - 1
+      - null
+      source-table: 1
+    value:
+    - text
+    - false
+    - true
+    - keyword
+    - 1
+    - 1.5
+    - []
+    - - field
+      - date
+    - {}
+    - card_id: 1
+      database: 1
+      field:
+      - field
+      - 1
+      - null
+      source-table: 1
+  pivot_table.column_split:
+    columns:
+    - text
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+    - - field
+      - Field
+      - base-type: type/Integer
+        temporal-unit: day
+    - - expression
+      - Expression 1
+    - - aggregation
+      - 0
+    - false
+    - true
+    - keyword
+    - 1
+    - 1.5
+    - []
+    - - segment
+      - a/b
+    - {}
+    - card_id: 1
+      database: 1
+      field:
+      - field
+      - 1
+      - null
+      source-table: 1
+    rows:
+    - text
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+    - - field
+      - Field
+      - base-type: type/Integer
+        temporal-unit: day
+    - - expression
+      - Expression 1
+    - - aggregation
+      - 0
+    - false
+    - true
+    - keyword
+    - 1
+    - 1.5
+    - []
+    - - segment
+      - a/b
+    - {}
+    - card_id: 1
+      database: 1
+      field:
+      - field
+      - 1
+      - null
+      source-table: 1
+    values:
+    - text
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+    - - field
+      - Field
+      - base-type: type/Integer
+        temporal-unit: day
+    - - expression
+      - Expression 1
+    - - aggregation
+      - 0
+    - false
+    - true
+    - keyword
+    - 1
+    - 1.5
+    - []
+    - - segment
+      - a/b
+    - {}
+    - card_id: 1
+      database: 1
+      field:
+      - field
+      - 1
+      - null
+      source-table: 1
+  scalar.field: text
+  scalar.segments:
+  - color: text
+    label: text
+    max:
+      column: text
+      id: measure_0000000000000
+      type: measure
+    min:
+      column: text
+      id: measure_0000000000000
+      type: measure
+  - max:
+      column: text
+      id: card_0000000000000000
+      type: card
+    min:
+      column: text
+      id: card_0000000000000000
+      type: card
+  - max: text
+    min: text
+  - max: 1
+    min: 1
+  - max: 1.5
+    min: 1.5
+  - {}
+  - card_id: 1
+    database: 1
+    field:
+    - field
+    - 1
+    - null
+    source-table: 1
+  table.cell_column: text
+  table.column_formatting:
+  - color: text
+    colors:
+    - field
+    - date
+    columns:
+    - text
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+    - - field
+      - Field
+      - base-type: type/Integer
+        temporal-unit: day
+    - - expression
+      - Expression 1
+    - - aggregation
+      - 0
+    - false
+    - true
+    - keyword
+    - 1
+    - 1.5
+    - []
+    - - segment
+      - a/b
+    - {}
+    - card_id: 1
+      database: 1
+      field:
+      - field
+      - 1
+      - null
+      source-table: 1
+    highlight_row: false
+    max_type: custom
+    max_value: 1
+    min_type: custom
+    min_value: 1
+    operator: text
+    type: single
+    value:
+      card_id: 1
+      database: 1
+      field:
+      - field
+      - 1
+      - null
+      source-table: 1
+  - colors:
+    - text
+    columns:
+    - field
+    - date
+    highlight_row: true
+    max_type: all
+    max_value: 1.5
+    min_type: all
+    min_value: 1.5
+    type: range
+    value:
+    - field
+    - date
+  - colors: []
+    columns: []
+    value: []
+  - value: {}
+  - value: text
+  - value: false
+  - value: true
+  - value: keyword
+  - value: 1
+  - value: 1.5
+  - {}
+  - card_id: 1
+    database: 1
+    field:
+    - field
+    - 1
+    - null
+    source-table: 1
+  table.column_widths:
+  - 1
+  - 1.5
+  table.columns:
+  - enabled: false
+    fieldRef:
+    - field
+    - Field
+    - base-type: type/Integer
+      temporal-unit: day
+    name: text
+  - enabled: true
+    fieldRef:
+      card_id: 1
+      database: 1
+      field:
+      - field
+      - 1
+      - null
+      source-table: 1
+  - fieldRef:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - fieldRef:
+    - expression
+    - Expression 1
+  - fieldRef:
+    - aggregation
+    - 0
+  - fieldRef:
+    - segment
+    - a/b
+  - fieldRef: []
+  - fieldRef: {}
+  - fieldRef: text
+  - fieldRef: false
+  - fieldRef: true
+  - fieldRef: keyword
+  - fieldRef: 1
+  - fieldRef: 1.5
+  - {}
+  - card_id: 1
+    database: 1
+    field:
+    - field
+    - 1
+    - null
+    source-table: 1
+  table.pivot: false
+  table.pivot_column: text
+card_schema: 24
+serdes/meta:
+- model: Card
+document_id: document_000000000000
+type: question

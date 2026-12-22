@@ -67,6 +67,9 @@ frontend_specs: &frontend_specs
   - "frontend/**/*.unit.*"
   - "enterprise/frontend/**/*.unit.*"
   - "metaplow/**/*.unit.*"
+  # The e2e gate does not run jest, so these unit specs and the reporter they cover are gated here.
+  - "e2e/**/*.unit.*"
+  - "e2e/support/ci_conductor.ts"
   - "jest.config.js"
   - "jest.base.conf.js"
   - "jest.esm-packages.js"
@@ -478,10 +481,6 @@ embedder_plugin:
   - "src/metabase/search/embeddings/provider.clj"
   - "src/metabase/search/embeddings/startup.clj"
   - "test/metabase/search/embeddings/embedder_plugin_artifact_test.clj"
-
-serialization_baseline:
-  - ".github/workflows/serialization.yml"
-  - "test_resources/serialization_baseline/**"
 
 openapi:
   - ".github/workflows/lint.yml"

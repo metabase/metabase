@@ -17,7 +17,6 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.query-permissions.core :as query-perms]
    [metabase.replacement.spec :as replacement]
    [metabase.search.spec :as search]
@@ -416,19 +415,14 @@
 
 (mi/define-batched-hydration-method with-metrics
   :metrics
-  "Efficiently hydrate the Metrics for a collection of `tables`.
-
-  Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's `:dimensions`, so the
-  `card_schema` 24 backfill is skipped. Without that the upgrade builds the whole implicitly-joined dimension set
-  for every pre-curation metric on these tables -- work proportional to (metrics x columns), then discarded --
-  which is minutes of CPU and enough garbage to exhaust the heap on a wide table with many old metrics (#83937).
-  Every other `card_schema` upgrade still runs."
+  "Efficiently hydrate the Metrics for a collection of `tables`. A metric comes back without its dimensions (see
+  [[metabase.metrics.core/with-dimensions]] for those)."
+  ;; Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's dimensions, so none are
+  ;; computed here: computing them costs time in proportion to metrics x columns (#83937).
   [tables]
   (with-objects :metrics
     (fn [table-ids]
-      (->> (binding [card-schema/*skip-dimension-backfill?* true]
-             (warehouse-schema.db/unarchived-metric-cards-for-tables table-ids))
-           mi/readable))
+      (mi/readable (warehouse-schema.db/unarchived-metric-cards-for-tables table-ids)))
     tables))
 
 (defn with-fields
@@ -625,6 +619,18 @@
         values
         (serialization/column-ids store :model/User (map #(when-not (int? %) %) values) opts)))
 
+(defn- keep-configured-data-authorities
+  "The load `items` of Tables, where an entity holding no data authority keeps the stored Table's configured one.
+  A configured data authority can't go back to `unconfigured`, the default."
+  [items]
+  (mapv (fn [{:keys [entity local] :as item}]
+          (let [stored (keyword (:data_authority local :unconfigured))]
+            (cond-> item
+              (and (nil? (:data_authority entity))
+                   (not= :unconfigured stored))
+              (assoc-in [:row :data_authority] stored))))
+        items))
+
 (defn- storage-paths
   "The storage path of each of the Table `entities`, in the directory of its Database and schema."
   [entities _ctx]
@@ -670,6 +676,7 @@
                          :owner_user_id  (assoc serialization/user-transform :import import-owner-ids)}
    :defaults            {:is_upload               false
                          :show_in_getting_started false}
+   :before-load         keep-configured-data-authorities
    :storage-paths       storage-paths
    :import-dependencies warehouse-schema.serialization/table-import-dependencies
    :loaded-entities     loaded-entities

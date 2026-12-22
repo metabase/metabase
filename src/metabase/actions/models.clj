@@ -69,8 +69,9 @@
               mi/json-out-with-keywordization)})
 
 (def ^:private transform-action-parameters
-  "Like `parameters/transform-parameters`, but normalizes against `::actions.schema/action.parameters`: an implicit
-  action's parameters carry the annotations [[implicit-action-parameters]] computes them with."
+  "Like `parameters/transform-parameters`, but normalizes against `::actions.schema/action.parameters`, which keeps the
+  `:is-auto-increment` of an implicit action's parameters. Normalizing drops their namespaced annotations, which
+  [[select-actions]] computes again from the Fields."
   {:in  (comp mi/json-in #(lib/normalize ::actions.schema/action.parameters %))
    :out (comp (mi/catch-normalization-exceptions #(lib/normalize ::actions.schema/action.parameters %))
               mi/json-out-with-keywordization)})
@@ -1060,6 +1061,11 @@
   Actions that write to one of their Tables."
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (actions.db/action-ids-of-databases database-ids))
+
+(mu/defn model-implicit-action-ids-of-databases :- [:sequential ::lib.schema.id/action]
+  "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (actions.db/model-implicit-action-ids-of-databases database-ids))
 
 (defmethod database/delete-for-databases! :model/Action
   [_model databases]

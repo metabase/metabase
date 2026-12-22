@@ -32,6 +32,7 @@
   card-param-values
   card-param-remapped-value]
  [metabase.queries.db
+  card-ids-for-databases-reducible
   card-query-info
   cards-queries-info
   not-referenced-run]

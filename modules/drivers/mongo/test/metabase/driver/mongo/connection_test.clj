@@ -201,7 +201,7 @@
                        (throw e))
                      (some-> (.getCause e) recur))))))))))
 
-(deftest hard-password-test
+(deftest ^:parallel hard-password-test
   (mt/test-driver
     :mongo
     (testing "Passwords and usernames containing `$ : / ? # [ ] @` are usable (#38697)"

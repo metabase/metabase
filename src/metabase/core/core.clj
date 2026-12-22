@@ -22,7 +22,6 @@
    [metabase.llm.startup :as llm.startup]
    [metabase.logger.core :as logger]
    [metabase.mcp.http-handler :as mcp.http-handler]
-   [metabase.metrics.core :as metrics]
    [metabase.notification.core :as notification]
    [metabase.oauth-server.api :as oauth-server.api]
    [metabase.plugins.core :as plugins]
@@ -273,13 +272,6 @@
       (setup/clear-token!))
     (init-status/set-progress! 0.7)
     (reconcile-sample-database! new-install?)
-    ;; Sample-content metrics are inserted via raw SQL and so never trigger Card after-insert hooks.
-    ;; Not critical to startup: log and carry on if it fails rather than aborting initialization.
-    (when-let [sample-db-id (sample-data/sample-database-id)]
-      (try
-        (metrics/sync-metric-dimensions-for-database! sample-db-id)
-        (catch Throwable e
-          (log/error e "Error syncing metric dimensions for the Sample Database"))))
     (init-status/set-progress! 0.8))
   (ensure-audit-db-installed!)
   (notification/seed-notification!)

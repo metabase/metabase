@@ -35,6 +35,7 @@
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.setup :as qp.setup]
    [metabase.query-processor.streaming :as qp.streaming]
+   [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
@@ -280,6 +281,38 @@
                                        :constraints (qp.constraints/default-query-constraints)
                                        :info        info)
                                 rff))))
+
+;;; ------------------------------------------- External Form of a Query ---------------------------------------------
+
+(api.macros/defendpoint :post "/external" :- [:map {:closed true} [:query ::lib.schema/external-query]]
+  "Convert a query to its external form, with the references serialization writes in YAML in place of ids. Drops its
+  `parameters`, which are not saved with a query.
+
+  Superusers only."
+  [_route-params
+   _query-params
+   {:keys [query]} :- [:map {:closed true}
+                       [:query ::lib-be.schema/maybe-legacy-query]]]
+  (api/check-superuser)
+  (try
+    {:query (first (serialization/export-mbql serialization/app-db-store [query]))}
+    (catch clojure.lang.ExceptionInfo e
+      (throw (ex-info (ex-message e) {:status-code 400} e)))))
+
+(api.macros/defendpoint :post "/instance" :- [:map {:closed true} [:query ::lib.schema/query]]
+  "Convert a query in its external form to one this instance can run, with ids in place of references.
+
+  Superusers only."
+  {:scope api-scope/data-app}
+  [_route-params
+   _query-params
+   {:keys [query]} :- [:map {:closed true}
+                       [:query ::lib.schema/external-query]]]
+  (api/check-superuser)
+  (try
+    {:query (first (serialization/import-mbql serialization/app-db-store [query] {:create-missing? false}))}
+    (catch clojure.lang.ExceptionInfo e
+      (throw (ex-info (ex-message e) {:status-code 400} e)))))
 
 (defn- parameter-field-values
   [field-ids query]
