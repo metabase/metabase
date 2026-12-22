@@ -33,6 +33,7 @@ import {
   buildFilterClause,
   findOperator,
   getOperators,
+  isCaseSensitive,
   readValue,
 } from "./operators";
 import { toFilterClause } from "./query-to-trees";
@@ -112,7 +113,7 @@ const toParts = (
     filter,
   );
   const [columnArg, ...valueArgs] = args;
-  if (!Lib.isColumnMetadata(columnArg) || options["case-sensitive"]) {
+  if (!Lib.isColumnMetadata(columnArg) || isCaseSensitive(operator, options)) {
     return null;
   }
   const { column, filterColumn } = toPillColumn(query, stageIndex, columnArg);

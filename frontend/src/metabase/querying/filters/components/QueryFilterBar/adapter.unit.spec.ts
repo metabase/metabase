@@ -18,6 +18,7 @@ import {
   createQueryWithStringFilter,
   createSummarizedQuery,
   findNumericColumn,
+  findStringColumn,
 } from "../FilterPicker/test-utils";
 
 import { createQueryAdapter } from "./adapter";
@@ -92,6 +93,19 @@ describe("QueryFilterBar adapter", () => {
       );
     },
   );
+
+  it("shows a contains expression without options as opaque", () => {
+    const query = createQuery();
+    const filter = toFilterClause(
+      query,
+      0,
+      Lib.expressionClause("contains", [findStringColumn(query), "Gi"]),
+    );
+
+    expect(createQueryAdapter(query, [0]).tree(0).toPill(filter)).toMatchObject(
+      { type: "opaque", editor: "filter-picker" },
+    );
+  });
 
   it("keeps integers outside the JS number range next to regular ones", () => {
     const { query, filter } = createQueryWithNumberFilter();

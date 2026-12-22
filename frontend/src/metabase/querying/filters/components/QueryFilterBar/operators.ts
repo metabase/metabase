@@ -158,6 +158,12 @@ export const readValue = (arg: Lib.ExpressionArg | Lib.ExpressionParts) => {
   return isBigInteger ? String(arg.args[0]) : null;
 };
 
+export const isCaseSensitive = (
+  operator: string,
+  options: Lib.ExpressionOptions,
+) =>
+  PARTIAL_OPERATORS.includes(operator) && options["case-sensitive"] !== false;
+
 export const buildFilterClause = (
   column: Lib.ColumnMetadata,
   key: string,
