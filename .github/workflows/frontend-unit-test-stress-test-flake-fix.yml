@@ -19,6 +19,7 @@ on:
 jobs:
   frontend-unit-test-stress-test-flake-fix:
     if: >-
+      github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/experiment/openapi-jest-sigbus-30' &&
       inputs.burn_in == '3' &&
       inputs.spec == 'frontend/build/openapi/contracts.unit.spec.ts'
@@ -40,10 +41,13 @@ jobs:
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
       - name: Run frontend unit tests
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
         id: fe-tests
         run: |
           rm -f "$UNIT_TEST_RESULTS_FILE" "$JEST_JUNIT_OUTPUT_DIR/$JEST_JUNIT_OUTPUT_NAME"
-          bash .github/scripts/run-jest-with-diagnostics.sh bun run test-unit-jest --silent --shard=1/3 --maxWorkers=4 --json --outputFile="$UNIT_TEST_RESULTS_FILE"
+          bash .github/scripts/run-jest-with-diagnostics.sh bun run build:cljs
+          exec python3 -B .github/scripts/jest_trace.py bash .github/scripts/run-jest-with-diagnostics.sh \
+            bun run test-unit-jest-keep-cljs --silent --shard=1/3 --maxWorkers=4 --json --outputFile="$UNIT_TEST_RESULTS_FILE"
       - name: Summarize OpenAPI contracts result
         if: ${{ !cancelled() && (steps.fe-tests.outcome == 'success' || steps.fe-tests.outcome == 'failure') }}
         run: |
