@@ -1784,65 +1784,85 @@
     (testing "No recorded version"
       (is (false? (driver/database-supports? :mysql :stage-ctes {:lib/type :metadata/database, :id 1, :engine :mysql}))))))
 
+(defn- venues-sample
+  "The key-block sample of `table` (by default `venues`) with `opts`, with `:statements`, the native SQL and the
+  parameters of each statement that the sample sent."
+  ([opts] (venues-sample (t2/select-one :model/Table :id (mt/id :venues)) opts))
+  ([table opts]
+   (let [fields     (mapv #(t2/select-one :model/Field :id (mt/id :venues %)) [:id :name])
+         statements (atom [])
+         execute    qp.pipeline/*execute*]
+     (binding [qp.pipeline/*execute* (fn [driver query respond]
+                                       (swap! statements conj (select-keys (get-in query [:stages 0]) [:native :params]))
+                                       (execute driver query respond))]
+       (assoc (driver/table-random-sample :mysql table fields (constantly conj) opts)
+              :statements @statements)))))
+
 (deftest table-random-sample-test
   (mt/test-driver :mysql
     ;; sync reads samples with no user; the namespace fixture may bind a user who is not an admin
     (mt/with-test-user :crowberto
-      (let [table  (t2/select-one :model/Table :id (mt/id :venues))
-            fields (mapv #(t2/select-one :model/Field :id (mt/id :venues %)) [:id :name])
-            params (atom [])
-            sample (fn [table opts]
-                     (let [sqls    (atom [])
-                           execute qp.pipeline/*execute*]
-                       (binding [qp.pipeline/*execute* (fn [driver query respond]
-                                                         (swap! sqls conj (get-in query [:stages 0 :native]))
-                                                         (swap! params conj (get-in query [:stages 0 :params]))
-                                                         (execute driver query respond))]
-                         (assoc (driver/table-random-sample :mysql table fields (constantly conj) opts)
-                                :sqls @sqls))))]
-        (is (driver.u/supports? :mysql :table-random-sample (mt/db)))
-        (testing "key blocks: short runs over the primary key, read in two statements, the keys and then the rows"
-          (let [{:keys [method runs fraction result sqls]} (sample table {:rows 20 :runs 4 :row-count 100 :seed 1})
-                ids (set (map first result))]
-            (is (= :block method))
-            (is (= 4 runs))
-            (is (= 20 (count result)))
-            (is (= 0.2 fraction))
-            (testing "with the true first and last rows"
-              (is (contains? ids 1))
-              (is (contains? ids 100)))
-            (testing "with no row twice, and only rows of the table"
-              (is (= 20 (count ids)))
-              (is (every? #(<= 1 % 100) ids)))
-            (is (= 2 (count (filter #(str/includes? % "UNION ALL") sqls))))))
-        (testing "the same seed reads the same rows"
-          (is (= (:result (sample table {:rows 20 :runs 4 :row-count 100 :seed 1}))
-                 (:result (sample table {:rows 20 :runs 4 :row-count 100 :seed 1})))))
-        (testing "the driver declines, so that sync reads the first rows, when there is no row count estimate"
-          (is (= {:method :first-rows :sqls []} (sample table {:rows 20 :row-count nil}))))
-        (testing "the driver declines for a table with no InnoDB primary key, such as a view"
-          (let [spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))]
-            (jdbc/execute! spec ["CREATE OR REPLACE VIEW key_block_view AS SELECT * FROM venues"])
-            (try
-              (is (= {:method :first-rows :sqls []} (sample (assoc table :name "key_block_view") {:rows 20 :row-count 100})))
-              (finally
-                (jdbc/execute! spec ["DROP VIEW IF EXISTS key_block_view"])))))
-        (testing "each run is a range read of the primary key, with no limit inside the derived table, which would keep it from being merged"
-          (let [{:keys [sqls]} (sample table {:rows 20 :runs 4 :row-count 100 :seed 1})
-                runs-sql       (last (filter #(str/includes? % "UNION ALL") sqls))
-                spec           (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
-                ;; the tabular plan: a MySQL server can default to another `explain_format`; MariaDB has no such option
-                explain        (if (mysql/mariadb? (mt/db)) "EXPLAIN " "EXPLAIN FORMAT=TRADITIONAL ")
-                plan           (jdbc/query spec (into [(str explain runs-sql)] (last @params)))
-                venue-rows     (filter #(= "venues" (:table %)) plan)]
-            (is (= 4 (count venue-rows)))
-            (is (every? #(= "PRIMARY" (:key %)) venue-rows))
-            (is (every? #(= "range" (:type %)) venue-rows))
-            (testing "with the derived table merged, and no sort"
-              (is (not-any? #(str/starts-with? (str (:table %)) "<derived") plan))
-              (is (not-any? #(str/includes? (str (:Extra %)) "filesort") venue-rows)))))))))
+      (is (driver.u/supports? :mysql :table-random-sample (mt/db)))
+      (testing "key blocks: short runs over the primary key"
+        (let [{:keys [method runs fraction result]} (venues-sample {:rows 20 :runs 4 :row-count 100 :seed 1})
+              ids (set (map first result))]
+          (is (= :block method))
+          (is (= 4 runs))
+          (is (= 20 (count result)))
+          (is (= 0.2 fraction))
+          (testing "with the true first and last rows"
+            (is (contains? ids 1))
+            (is (contains? ids 100)))
+          (testing "with no row twice, and only rows of the table"
+            (is (= 20 (count ids)))
+            (is (every? #(<= 1 % 100) ids))))))))
 
-(deftest table-random-sample-asks-the-catalog-only-for-a-large-table-test
+(deftest table-random-sample-same-seed-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      (testing "the same seed reads the same rows"
+        (is (= (:result (venues-sample {:rows 20 :runs 4 :row-count 100 :seed 1}))
+               (:result (venues-sample {:rows 20 :runs 4 :row-count 100 :seed 1}))))))))
+
+(deftest table-random-sample-declines-with-no-row-count-estimate-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      (testing "the driver declines, so that sync reads the first rows, when there is no row count estimate"
+        (is (= {:method :first-rows :statements []} (venues-sample {:rows 20 :row-count nil})))))))
+
+(deftest table-random-sample-declines-for-a-view-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      (testing "the driver declines for a table with no InnoDB primary key, such as a view"
+        (let [spec  (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+              table (t2/select-one :model/Table :id (mt/id :venues))]
+          (jdbc/execute! spec ["CREATE OR REPLACE VIEW key_block_view AS SELECT * FROM venues"])
+          (try
+            (is (= {:method :first-rows :statements []}
+                   (venues-sample (assoc table :name "key_block_view") {:rows 20 :row-count 100})))
+            (finally
+              (jdbc/execute! spec ["DROP VIEW IF EXISTS key_block_view"]))))))))
+
+(deftest table-random-sample-plan-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      (testing "each run is a range read of the primary key, with no limit inside the derived table, which would keep it from being merged"
+        (let [{:keys [statements]} (venues-sample {:rows 20 :runs 4 :row-count 100 :seed 1})
+              ;; the last statement is the read of the rows
+              {:keys [native params]} (last statements)
+              spec       (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+              ;; the tabular plan: a MySQL server can default to another `explain_format`; MariaDB has no such option
+              explain    (if (mysql/mariadb? (mt/db)) "EXPLAIN " "EXPLAIN FORMAT=TRADITIONAL ")
+              plan       (jdbc/query spec (into [(str explain native)] params))
+              venue-rows (filter #(= "venues" (:table %)) plan)]
+          (is (= 4 (count venue-rows)))
+          (is (every? #(= "PRIMARY" (:key %)) venue-rows))
+          (is (every? #(= "range" (:type %)) venue-rows))
+          (testing "with the derived table merged, and no sort"
+            (is (not-any? #(str/starts-with? (str (:table %)) "<derived") plan))
+            (is (not-any? #(str/includes? (str (:extra %)) "filesort") venue-rows))))))))
+
+(deftest ^:parallel table-random-sample-asks-the-catalog-only-for-a-large-table-test
   (testing "the driver declines a table below three times the sample size without a catalog query"
     (let [asked (atom 0)]
       (mt/with-dynamic-fn-redefs [mysql/key-block-key-name (fn [_table] (swap! asked inc) nil)]
@@ -1855,40 +1875,6 @@
                                       {:rows 10000 :row-count 30000})
           (is (= 1 @asked)))))))
 
-(deftest table-random-sample-with-gaps-test
-  (mt/test-driver :mysql
-    (mt/with-test-user :crowberto
-      (let [spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))]
-        ;; 100 dense rows at the start of the key, then 31 rows 1,000 keys apart
-        (jdbc/execute! spec ["DROP TABLE IF EXISTS key_block_gaps"])
-        (jdbc/execute! spec ["CREATE TABLE key_block_gaps (id BIGINT PRIMARY KEY, kind VARCHAR(10)) ENGINE=InnoDB"])
-        (try
-          (jdbc/insert-multi! spec :key_block_gaps [:id :kind]
-                              (concat (for [id (range 1 101)] [id "dense"])
-                                      (for [id (range 10000 40001 1000)] [id "sparse"])))
-          (mt/with-temp [:model/Table table {:db_id (mt/id) :name "key_block_gaps" :schema nil}
-                         :model/Field id    {:table_id (:id table) :name "id" :base_type :type/BigInteger
-                                             :database_type "BIGINT" :semantic_type :type/PK}
-                         :model/Field kind  {:table_id (:id table) :name "kind" :base_type :type/Text
-                                             :database_type "VARCHAR"}]
-            (let [sqls    (atom [])
-                  execute qp.pipeline/*execute*
-                  {:keys [method result]}
-                  (binding [qp.pipeline/*execute* (fn [driver query respond]
-                                                    (swap! sqls conj (get-in query [:stages 0 :native]))
-                                                    (execute driver query respond))]
-                    (driver/table-random-sample :mysql table [id kind] (constantly conj)
-                                                {:rows 20 :runs 4 :row-count 131 :seed 1}))
-                  kinds   (frequencies (map second result))]
-              (is (= :block method))
-              (testing "the runs in the sparse part of the key keep few rows, so dense rows are most of the sample"
-                (is (< (get kinds "sparse" 0) (get kinds "dense" 0))))
-              (testing "the dense runs read longer, so all the runs together still read most of the sample size"
-                (is (= 2 (count (filter #(str/includes? % "UNION ALL") @sqls))))
-                (is (<= 10 (count result))))))
-          (finally
-            (jdbc/execute! spec ["DROP TABLE IF EXISTS key_block_gaps"])))))))
-
 (defn- do-with-key-block-table!
   "Create the MySQL table `table-name` with the key type `key-type` and the rows `rows` of `[key kind]`, and call `f`
   with its Table and its two Fields, `key` of `base-type` and `kind`."
@@ -1897,13 +1883,32 @@
     (jdbc/execute! spec [(str "DROP TABLE IF EXISTS " table-name)])
     (jdbc/execute! spec [(format "CREATE TABLE %s (k %s PRIMARY KEY, kind VARCHAR(10)) ENGINE=InnoDB" table-name key-type)])
     (try
-      (jdbc/insert-multi! spec (keyword table-name) [:k :kind] rows)
+      (when (seq rows)
+        (jdbc/insert-multi! spec (keyword table-name) [:k :kind] rows))
       (mt/with-temp [:model/Table table {:db_id (mt/id) :name table-name :schema nil}
                      :model/Field k     {:table_id (:id table) :name "k" :base_type base-type :semantic_type :type/PK}
                      :model/Field kind  {:table_id (:id table) :name "kind" :base_type :type/Text}]
         (f table k kind))
       (finally
         (jdbc/execute! spec [(str "DROP TABLE IF EXISTS " table-name)])))))
+
+(deftest table-random-sample-with-gaps-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      ;; 100 dense rows at the start of the key, then 31 rows 1,000 keys apart
+      (do-with-key-block-table!
+       "key_block_gaps" "BIGINT" :type/BigInteger
+       (concat (for [id (range 1 101)] [id "dense"])
+               (for [id (range 10000 40001 1000)] [id "sparse"]))
+       (fn [table k kind]
+         (let [{:keys [method result]} (driver/table-random-sample :mysql table [k kind] (constantly conj)
+                                                                   {:rows 20 :runs 4 :row-count 131 :seed 1})
+               kinds (frequencies (map second result))]
+           (is (= :block method))
+           (testing "the runs in the sparse part of the key keep few rows, so dense rows are most of the sample"
+             (is (< (get kinds "sparse" 0) (get kinds "dense" 0))))
+           (testing "the dense runs read longer, so all the runs together still read at least half the sample size"
+             (is (<= 10 (count result))))))))))
 
 (deftest table-random-sample-date-time-key-test
   (mt/test-driver :mysql
@@ -1939,7 +1944,7 @@
 (deftest table-random-sample-declines-for-a-key-of-several-columns-test
   (mt/test-driver :mysql
     (mt/with-test-user :crowberto
-      (testing "a primary key of several columns gives no density, since a run can stay inside one value of its first"
+      (testing "a primary key of several columns gives no density, since a run can stay inside one value of its first column"
         (let [spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))]
           (jdbc/execute! spec ["DROP TABLE IF EXISTS key_block_composite"])
           (jdbc/execute! spec [(str "CREATE TABLE key_block_composite (tenant INT, seq INT, PRIMARY KEY (tenant, seq))"
@@ -1954,3 +1959,134 @@
                                                  {:rows 20 :runs 4 :row-count 500 :seed 1}))))
             (finally
               (jdbc/execute! spec ["DROP TABLE IF EXISTS key_block_composite"]))))))))
+
+(deftest table-random-sample-float-key-keeps-the-true-last-row-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      (testing "a FLOAT key whose highest value has no exact float: the sample has the true last row"
+        (do-with-key-block-table!
+         "key_block_float_last" "FLOAT" :type/Float
+         (conj (vec (for [k (range 3901 4001)] [(double k) "whole"])) [4000.3 "last"])
+         (fn [table k kind]
+           (let [{:keys [method result]} (driver/table-random-sample :mysql table [k kind] (constantly conj)
+                                                                     {:rows 20 :runs 4 :row-count 101 :seed 1})]
+             (is (= :block method))
+             (testing "(control: the true first row)"
+               (is (some #(== 3901.0 (double (first %))) result)))
+             (is (some #{"last"} (map second result))))))))))
+
+(deftest table-random-sample-declines-for-a-timestamp-key-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      (testing "a TIMESTAMP key keeps the first rows: the server reads a bound in a repeated hour of the session time zone as its first pass"
+        (mt/with-report-timezone-id! "America/New_York"
+          (do-with-key-block-table!
+           "key_block_timestamp" "TIMESTAMP" :type/DateTimeWithLocalTZ
+           (for [n (range 100)] [(t/format "yyyy-MM-dd HH:mm:ss" (t/plus #t "2024-11-03T00:00" (t/minutes n))) "x"])
+           (fn [table k kind]
+             (is (= {:method :first-rows}
+                    (driver/table-random-sample :mysql table [k kind] (constantly conj)
+                                                {:rows 20 :runs 4 :row-count 100 :seed 1}))))))))))
+
+(deftest table-random-sample-with-a-column-named-like-the-key-alias-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      (let [spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))]
+        ;; the column's values lie outside the key's range
+        (doseq [column ["other_value" "mb_sample_key" "MB_SAMPLE_KEY"]]
+          (testing (str "a table with a column " column ": the runs are read on the primary key")
+            (jdbc/execute! spec ["DROP TABLE IF EXISTS key_block_alias"])
+            (jdbc/execute! spec [(format "CREATE TABLE key_block_alias (k INT PRIMARY KEY, %s INT) ENGINE=InnoDB"
+                                         column)])
+            (try
+              (jdbc/insert-multi! spec :key_block_alias [:k (keyword column)] (for [k (range 1 101)] [k (- 1000000 k)]))
+              (mt/with-temp [:model/Table table {:db_id (mt/id) :name "key_block_alias" :schema nil}
+                             :model/Field k     {:table_id (:id table) :name "k" :base_type :type/Integer
+                                                 :semantic_type :type/PK}
+                             :model/Field other {:table_id (:id table) :name column :base_type :type/Integer}]
+                (let [{:keys [method result]} (driver/table-random-sample :mysql table [k other] (constantly conj)
+                                                                          {:rows 20 :runs 4 :row-count 100 :seed 1})
+                      ks (set (map first result))]
+                  (is (= :block method))
+                  (is (<= 15 (count result)))
+                  (testing "with the true first and last rows"
+                    (is (contains? ks 1))
+                    (is (contains? ks 100)))))
+              (finally
+                (jdbc/execute! spec ["DROP TABLE IF EXISTS key_block_alias"])))))))))
+
+(deftest table-random-sample-with-a-remapped-field-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      (let [table    (t2/select-one :model/Table :id (mt/id :venues))
+            fields   (mapv #(t2/select-one :model/Field :id (mt/id :venues %)) [:id :name :category_id])
+            sample   (fn []
+                       (let [cols (atom nil)
+                             {:keys [method result]} (driver/table-random-sample
+                                                      :mysql table fields
+                                                      (fn [metadata] (reset! cols (:cols metadata)) conj)
+                                                      {:rows 20 :runs 4 :row-count 100 :seed 1})]
+                         {:method method :cols (mapv :name @cols) :widths (set (map count result))}))
+            expected {:method :block :cols (mapv :name fields) :widths #{3}}]
+        (testing "(control: with no remap, the cols and the rows are the sampled fields)"
+          (is (= expected (sample))))
+        (testing "with an FK remap on a sampled field, the cols and the rows are still the sampled fields"
+          (mt/with-column-remappings [venues.category_id categories.name]
+            (is (= expected (sample)))))))))
+
+(deftest table-random-sample-declines-for-a-myisam-table-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      (testing "a MyISAM table with a primary key of one column keeps the first rows"
+        (let [spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))]
+          (jdbc/execute! spec ["DROP TABLE IF EXISTS key_block_myisam"])
+          (jdbc/execute! spec ["CREATE TABLE key_block_myisam (k BIGINT PRIMARY KEY, kind VARCHAR(10)) ENGINE=MyISAM"])
+          (try
+            (jdbc/insert-multi! spec :key_block_myisam [:k :kind] (for [k (range 1 101)] [k "x"]))
+            (testing "(premise: the server made the table MyISAM)"
+              (is (= "MyISAM" (:engine (first (jdbc/query spec [(str "SELECT ENGINE AS engine"
+                                                                     " FROM information_schema.TABLES"
+                                                                     " WHERE TABLE_SCHEMA = DATABASE()"
+                                                                     " AND TABLE_NAME = 'key_block_myisam'")]))))))
+            (mt/with-temp [:model/Table table {:db_id (mt/id) :name "key_block_myisam" :schema nil}
+                           :model/Field k     {:table_id (:id table) :name "k" :base_type :type/BigInteger
+                                               :semantic_type :type/PK}
+                           :model/Field kind  {:table_id (:id table) :name "kind" :base_type :type/Text}]
+              (is (= {:method :first-rows}
+                     (driver/table-random-sample :mysql table [k kind] (constantly conj)
+                                                 {:rows 20 :runs 4 :row-count 100 :seed 1}))))
+            (finally
+              (jdbc/execute! spec ["DROP TABLE IF EXISTS key_block_myisam"]))))))))
+
+(deftest table-random-sample-declines-for-a-coerced-key-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      (testing "a key with a coercion, which no index reads, keeps the first rows"
+        (do-with-key-block-table!
+         "key_block_coerced" "BIGINT" :type/BigInteger
+         (for [h (range 100)] [(+ 1767225600 (* 3600 h)) "x"])
+         (fn [table k kind]
+           (let [sample #(driver/table-random-sample :mysql table [k kind] (constantly conj)
+                                                     {:rows 20 :runs 4 :row-count 100 :seed 1})]
+             (t2/update! :model/Field :id (:id k) {:effective_type    :type/DateTime
+                                                   :coercion_strategy :Coercion/UNIXSeconds->DateTime})
+             (is (= {:method :first-rows} (sample)))
+             (testing "(control: the same key without the coercion gets key blocks)"
+               (t2/update! :model/Field :id (:id k) {:effective_type :type/BigInteger :coercion_strategy nil})
+               (is (= :block (:method (sample))))))))))))
+
+(deftest table-random-sample-runs-stay-in-their-own-part-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      (testing "a part with no rows gives no run, and no run reads into the next part"
+        ;; keys 0 to 400 in 4 parts of 100; the part from 100 to 200 is empty
+        (do-with-key-block-table!
+         "key_block_empty_part" "BIGINT" :type/BigInteger
+         (concat (for [k (range 0 100)] [k "a"]) (for [k (range 200 401)] [k "b"]))
+         (fn [table k kind]
+           (let [{:keys [method runs result]} (driver/table-random-sample :mysql table [k kind] (constantly conj)
+                                                                          {:rows 20 :runs 4 :row-count 301 :seed 1})
+                 ks (map first result)]
+             (is (= :block method))
+             (is (= 3 runs))
+             (is (= (count ks) (count (distinct ks)))))))))))

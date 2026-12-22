@@ -927,28 +927,37 @@
   15)
 
 (defn- key-block-key-name
-  "The name of the column of the primary key of `table`, when it is an InnoDB table with a primary key of one column,
-  or nil. InnoDB stores a table in the order of its primary key, so a run of rows from a start point on that column is
-  a short read of the index. A key of several columns is not used: a run of its first column can stay inside one value,
-  which gives the run no density. The query names the table in each catalog table, so that MariaDB does not read the
-  catalog of every database."
+  "The name of the column of the primary key of `table`, when it is an InnoDB table with a primary key of one column
+  that is not a `TIMESTAMP`, or nil."
   [table]
-  (-> (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database (:db_id table)))
-                  [(str "SELECT COLUMN_NAME AS column_name FROM information_schema.STATISTICS"
-                        " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?"
-                        " AND INDEX_NAME = 'PRIMARY' AND SEQ_IN_INDEX = 1"
-                        " AND (SELECT ENGINE FROM information_schema.TABLES"
-                        "      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?) = 'InnoDB'"
-                        " AND (SELECT COUNT(*) FROM information_schema.STATISTICS"
-                        "      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = 'PRIMARY') = 1")
-                   (:name table) (:name table) (:name table)]
-                  {:timeout key-block-key-timeout-seconds})
-      first
-      :column_name))
+  ;; InnoDB stores a table in the order of its primary key, so a run of rows from a start point on that column is a
+  ;; short read of the index. A run of the first column of a key of several columns can stay inside one value, which
+  ;; gives the run no density. The server reads a `TIMESTAMP` bound in the session time zone, where a clock time of a
+  ;; repeated hour is ambiguous. Each catalog subquery names the table, so that MariaDB opens only that table's
+  ;; definition.
+  (let [{:keys [column_name data_type]}
+        (first (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database (:db_id table)))
+                           [(str "SELECT s.COLUMN_NAME AS column_name,"
+                                 " (SELECT c.DATA_TYPE FROM information_schema.COLUMNS c"
+                                 "  WHERE c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME = ?"
+                                 "  AND c.COLUMN_NAME = s.COLUMN_NAME) AS data_type"
+                                 " FROM information_schema.STATISTICS s"
+                                 " WHERE s.TABLE_SCHEMA = DATABASE() AND s.TABLE_NAME = ?"
+                                 " AND s.INDEX_NAME = 'PRIMARY' AND s.SEQ_IN_INDEX = 1"
+                                 " AND (SELECT ENGINE FROM information_schema.TABLES"
+                                 "      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?) = 'InnoDB'"
+                                 " AND (SELECT COUNT(*) FROM information_schema.STATISTICS"
+                                 "      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = 'PRIMARY') = 1")
+                            (:name table) (:name table) (:name table) (:name table)]
+                           {:timeout key-block-key-timeout-seconds}))]
+    (when-not (= "timestamp" (some-> data_type u/lower-case-en))
+      column_name)))
 
-;; Key blocks on the primary key of an InnoDB table, when it has one column. Other tables, such as views and tables of other
-;; storage engines, keep the first rows.
-(defmethod driver/table-random-sample :mysql
+;; Key blocks on the one-column primary key of an InnoDB table; other tables, such as views and tables of other
+;; storage engines, keep the first rows. A driver with `:mysql` as its parent inherits this method and the feature.
+(mu/defmethod driver/table-random-sample :mysql :- [:or
+                                                    ::driver/table-random-sample.result
+                                                    [:map {:closed true} [:method [:= :first-rows]]]]
   [driver table fields rff opts]
   (if-let [key-name (and (key-blocks/large-enough? opts) (key-block-key-name table))]
     (key-blocks/sample driver table fields key-name rff opts)

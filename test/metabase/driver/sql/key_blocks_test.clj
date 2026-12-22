@@ -1,9 +1,9 @@
 (ns metabase.driver.sql.key-blocks-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.driver.sql.key-blocks :as key-blocks])
   (:import
-   (java.time LocalDate LocalDateTime)
    (java.util Random)))
 
 (set! *warn-on-reflection* true)
@@ -27,20 +27,20 @@
       (is (= starts (#'key-blocks/run-starts bounds (Random. 1)))))))
 
 (deftest ^:parallel run-density-test
-  (testing "a full run covers the key range from its requested start to its last key"
-    (is (= 0.5 (#'key-blocks/run-density {:start 10.0 :end 50.0 :keys [11.0 13.0 15.0 17.0 19.0]} 5 1.0))))
-  (testing "measured from the requested start, not from the first row, so that a hole before it counts"
-    (is (= (/ 5 31.0) (#'key-blocks/run-density {:start 10.0 :end 50.0 :keys [36.0 37.0 38.0 39.0 40.0]} 5 1.0))))
+  (testing "a full run covers the key range from its start point as sent to its last key"
+    (is (= 0.5 (#'key-blocks/run-density {:start 10.0 :end 50.0 :run-keys [11.0 13.0 15.0 17.0 19.0]} 5 1.0))))
+  (testing "measured from the start point as sent, not from the first row, so that a hole before it counts"
+    (is (= (/ 5 31.0) (#'key-blocks/run-density {:start 10.0 :end 50.0 :run-keys [36.0 37.0 38.0 39.0 40.0]} 5 1.0))))
   (testing "a run that stopped at the end of its part covers the rest of the part"
-    (is (= (/ 2 41.0) (#'key-blocks/run-density {:start 10.0 :end 50.0 :keys [20.0 30.0]} 5 1.0))))
+    (is (= (/ 2 41.0) (#'key-blocks/run-density {:start 10.0 :end 50.0 :run-keys [20.0 30.0]} 5 1.0))))
   (testing "the descending last run covers the range from the highest key down"
-    (is (= 0.5 (#'key-blocks/run-density {:start 100.0 :end 75.0 :descending? true :keys [99.0 97.0 95.0 93.0 91.0]}
+    (is (= 0.5 (#'key-blocks/run-density {:start 100.0 :end 75.0 :descending? true :run-keys [99.0 97.0 95.0 93.0 91.0]}
                                          5 1.0))))
   (testing "a run with no rows has no density"
-    (is (= 0.0 (#'key-blocks/run-density {:start 10.0 :end 50.0 :keys []} 5 1.0))))
+    (is (= 0.0 (#'key-blocks/run-density {:start 10.0 :end 50.0 :run-keys []} 5 1.0))))
   (testing "a run reaches to its largest key, or its smallest for the descending run, in whatever order its rows came"
-    (is (= 0.5 (#'key-blocks/run-density {:start 10.0 :end 50.0 :keys [19.0 11.0 17.0 13.0 15.0]} 5 1.0)))
-    (is (= 0.5 (#'key-blocks/run-density {:start 100.0 :end 75.0 :descending? true :keys [91.0 99.0 93.0 97.0 95.0]}
+    (is (= 0.5 (#'key-blocks/run-density {:start 10.0 :end 50.0 :run-keys [19.0 11.0 17.0 13.0 15.0]} 5 1.0)))
+    (is (= 0.5 (#'key-blocks/run-density {:start 100.0 :end 75.0 :descending? true :run-keys [91.0 99.0 93.0 97.0 95.0]}
                                          5 1.0)))))
 
 (deftest ^:parallel large-enough-test
@@ -50,7 +50,7 @@
     (is (true? (key-blocks/large-enough? {:rows 10000 :row-count 30000})))))
 
 (defn- run [start end ks]
-  {:start start :end end :keys (mapv double ks)})
+  {:start start :end end :run-keys (mapv double ks)})
 
 (deftest ^:parallel arm-limits-test
   (testing "runs of the same density read the same number of rows, about the sample size in all"
@@ -78,12 +78,25 @@
                                      50 1.0 10000)))))
 
 (deftest ^:parallel run-plan-test
-  (testing "the first run starts at the true lowest key, the others at a key of the same type"
-    (let [{:keys [params]} (#'key-blocks/run-plan 1 1000 4 1)]
-      (is (= 1 (first params)))
-      (is (every? int? params))))
+  (let [{:keys [runs]} (#'key-blocks/run-plan 1 1000 4 1)]
+    (testing "the first run has no lower bound and the last no upper bound, so a key read and sent back loses no row"
+      (is (= [["<"]] (map #(vec (take 1 %)) (:conditions (first runs)))))
+      (is (= [[">="]] (map #(vec (take 1 %)) (:conditions (last runs)))))
+      (is (:descending? (last runs))))
+    (testing "a middle run is bounded by its start point and the end of its part, as keys of the key's type"
+      (is (every? #(= [">=" "<"] (map first (:conditions %))) (subvec runs 1 3)))
+      (is (every? int? (mapcat #(map second (:conditions %)) runs))))
+    (testing "a middle run starts in its own part, and the last run reads down to the end of the run before it"
+      (let [[[_ end-0]] (:conditions (first runs))
+            [[_ start-1] [_ end-1]] (:conditions (second runs))
+            [_ [_ end-2]] (:conditions (nth runs 2))
+            [[_ start-3]] (:conditions (last runs))]
+        (is (<= end-0 start-1 end-1))
+        (is (= end-2 start-3)))))
   (testing "no runs for a key of whole numbers with fewer than 2 values for each run"
     (is (nil? (#'key-blocks/run-plan 1 7 4 1))))
+  (testing "no runs for fewer than 2 runs"
+    (is (nil? (#'key-blocks/run-plan 1 1000 1 1))))
   (testing "no runs for a key with no range"
     (is (nil? (#'key-blocks/run-plan 5 5 4 1)))
     (is (nil? (#'key-blocks/run-plan "a" "b" 4 1)))))
@@ -91,10 +104,10 @@
 (deftest ^:parallel key-values-test
   (testing "a start point becomes a key of the type of the lowest key, rounded up to a whole step"
     (is (= 11 (#'key-blocks/number-> 1 10.2)))
-    (is (= (LocalDate/of 2026 1 2) (#'key-blocks/number-> (LocalDate/of 2026 1 1)
-                                                          (+ 0.5 (#'key-blocks/->number (LocalDate/of 2026 1 1)))))))
+    (is (= (t/local-date 2026 1 2) (#'key-blocks/number-> (t/local-date 2026 1 1)
+                                                          (+ 0.5 (#'key-blocks/->number (t/local-date 2026 1 1)))))))
   (testing "dates and times round-trip through their numbers"
-    (let [t (LocalDateTime/of 2026 1 1 12 30)]
+    (let [t (t/local-date-time 2026 1 1 12 30)]
       (is (= t (#'key-blocks/number-> t (#'key-blocks/->number t))))))
   (testing "a key of another type has no number, so the sample declines"
     (is (nil? (#'key-blocks/->number "abc")))))
