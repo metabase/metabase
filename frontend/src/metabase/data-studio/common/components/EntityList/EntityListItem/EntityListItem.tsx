@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { Link } from "metabase/common/components/Link";
 import { Card, Ellipsified, Flex, Icon, Stack, Text } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
@@ -11,6 +13,8 @@ type EntityListItemProps = {
   icon: IconName;
   iconColor?: ColorName;
   href: string;
+  badge?: ReactNode;
+  ariaLabel?: string;
 };
 
 export function EntityListItem({
@@ -19,13 +23,15 @@ export function EntityListItem({
   icon,
   iconColor = "core-brand",
   href,
+  badge,
+  ariaLabel,
 }: EntityListItemProps) {
   return (
     <Card
       className={S.card}
       component={Link}
       to={href}
-      aria-label={name}
+      aria-label={ariaLabel ?? name}
       role="listitem"
       px="lg"
       py="0.75rem"
@@ -37,6 +43,7 @@ export function EntityListItem({
           <Ellipsified lines={1} tooltip={name}>
             <Text fw="bold">{name}</Text>
           </Ellipsified>
+          {badge}
         </Flex>
 
         {description && (

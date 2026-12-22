@@ -69,11 +69,17 @@ export function setupTableQueryMetadataEndpoint(
 export function setupTableQueryMetadataEndpointError(
   tableId: TableId,
   message = "Table not found",
+  { once = false }: { once?: boolean } = {},
 ) {
-  fetchMock.get(`path:/api/table/${tableId}/query_metadata`, {
+  const response = {
     status: 500,
-    body: message,
-  });
+    body: { message },
+  };
+  if (once) {
+    fetchMock.getOnce(`path:/api/table/${tableId}/query_metadata`, response);
+  } else {
+    fetchMock.get(`path:/api/table/${tableId}/query_metadata`, response);
+  }
 }
 
 export function setupTableQueryMetadataNotFoundEndpoint(tableId: TableId) {

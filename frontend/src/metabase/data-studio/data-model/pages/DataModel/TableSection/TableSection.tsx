@@ -3,7 +3,11 @@ import { t } from "ttag";
 
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { ForwardRefLink } from "metabase/common/components/Link";
-import { trackDependencyEntitySelected } from "metabase/common/data-studio/analytics";
+import {
+  trackDependencyEntitySelected,
+  trackSegmentCreateStarted,
+} from "metabase/common/data-studio/analytics";
+import { getUserCanWriteSegments } from "metabase/common/data-studio/selectors";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import {
   FieldOrderPicker,
@@ -35,7 +39,6 @@ import type { FieldId, Table } from "metabase-types/api";
 import { MeasureList } from "./MeasureList";
 import { SegmentList } from "./SegmentList";
 import { TableActionsMenu } from "./TableActionsMenu";
-import AttributesS from "./TableAttributes.module.css";
 import { TableAttributesEditSingle } from "./TableAttributesEditSingle";
 import { TableCollection } from "./TableCollection";
 import { TableMetadata } from "./TableMetadata";
@@ -74,7 +77,11 @@ const TableSectionBase = ({
   const readOnly = !table.can_write;
   const isLibraryEnabled = PLUGIN_LIBRARY.isEnabled;
   const isDependencyGraphEnabled = PLUGIN_DEPENDENCIES.isEnabled;
+  const isPublished = table.collection != null;
   const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
+  const canCreateSegment = useSelector((state) =>
+    getUserCanWriteSegments(state, isPublished),
+  );
 
   const getFieldHref = (fieldId: FieldId) => {
     return Urls.dataStudioData({
@@ -105,8 +112,6 @@ const TableSectionBase = ({
     },
     [table.db_id, table.schema, table.id, navigate],
   );
-
-  const isPublished = table.collection != null;
 
   const handlePublishToggle = () => {
     if (!hasLibrary) {
@@ -198,19 +203,24 @@ const TableSectionBase = ({
 
               <TableAttributesEditSingle table={table} onUpdate={onUpdate} />
 
-              <TableSectionGroup title={t`Required filter`}>
-                <div className={AttributesS.container}>
-                  <TableRequiredFilterSettings
-                    table={table}
-                    disabled={readOnly}
-                    className={AttributesS.gridLabelInput}
-                    classNames={{
-                      input: AttributesS.input,
-                      label: AttributesS.label,
-                    }}
-                    onUpdate={onUpdate}
-                  />
-                </div>
+              <TableSectionGroup title={t`Required filter and default segment`}>
+                <TableRequiredFilterSettings
+                  table={table}
+                  disabled={readOnly}
+                  createSegmentHref={
+                    canCreateSegment
+                      ? Urls.newDataStudioDataModelSegment({
+                          databaseId: table.db_id,
+                          schemaName: table.schema,
+                          tableId: table.id,
+                        })
+                      : undefined
+                  }
+                  onCreateSegmentClick={() =>
+                    trackSegmentCreateStarted("data_studio_segments", table.id)
+                  }
+                  onUpdate={onUpdate}
+                />
               </TableSectionGroup>
 
               <TableSectionGroup title={t`Metadata`}>

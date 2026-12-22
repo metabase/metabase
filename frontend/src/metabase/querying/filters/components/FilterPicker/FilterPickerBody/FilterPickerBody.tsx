@@ -14,7 +14,7 @@ import type { FilterChangeOpts } from "../types";
 
 import S from "./FilterPickerBody.module.css";
 
-interface FilterPickerBodyProps {
+export interface FilterPickerBodyProps {
   autoFocus?: boolean;
   query: Lib.Query;
   stageIndex: number;
@@ -23,6 +23,7 @@ interface FilterPickerBodyProps {
   isNew?: boolean;
   withAddButton?: boolean;
   withSubmitButton?: boolean;
+  allowMultiColumnOperators?: boolean;
   onChange: (filter: Lib.ExpressionClause, opts: FilterChangeOpts) => void;
   onBack?: () => void;
   readOnly?: boolean;
@@ -37,11 +38,12 @@ export function FilterPickerBody({
   isNew = filter == null,
   withAddButton = false,
   withSubmitButton = true,
+  allowMultiColumnOperators = true,
   onChange,
   onBack,
   readOnly,
 }: FilterPickerBodyProps) {
-  const FilterWidget = getFilterWidget(column);
+  const FilterWidget = getFilterWidget(column, allowMultiColumnOperators);
   if (!FilterWidget) {
     return null;
   }
@@ -65,7 +67,10 @@ export function FilterPickerBody({
   );
 }
 
-function getFilterWidget(column: Lib.ColumnMetadata) {
+function getFilterWidget(
+  column: Lib.ColumnMetadata,
+  allowMultiColumnOperators: boolean,
+) {
   if (Lib.isBoolean(column)) {
     return BooleanFilterPicker;
   }
@@ -76,7 +81,7 @@ function getFilterWidget(column: Lib.ColumnMetadata) {
     return DateFilterPicker;
   }
   if (Lib.isNumeric(column)) {
-    return Lib.isCoordinate(column)
+    return allowMultiColumnOperators && Lib.isCoordinate(column)
       ? CoordinateFilterPicker
       : NumberFilterPicker;
   }

@@ -12,6 +12,7 @@ export {
 export { createEmptyStateItem } from "./create-empty-space-item";
 export { filterTreeByName } from "./filter-tree-by-name";
 export { getDatasetQueryPreviewUrl } from "./get-dataset-query-preview-url";
+export { getDefaultSegmentAriaLabel } from "./get-default-segment-aria-label";
 export { getLibraryCollectionDisplayName } from "./get-library-collection-display-name";
 export { getTreeRowHref } from "./get-tree-row-href";
 export { openNewCollectionModal } from "./open-new-collection-modal";

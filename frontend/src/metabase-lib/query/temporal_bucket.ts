@@ -55,10 +55,11 @@ export function defaultTemporalBucket(
 }
 
 type IntervalAmount = number | "current" | "next" | "last";
+type TemporalIntervalUnit = TemporalUnit | "second" | "millisecond";
 
 export function describeTemporalInterval(
   n: IntervalAmount,
-  unit?: TemporalUnit,
+  unit?: TemporalIntervalUnit,
   opts?: { "include-current"?: boolean },
 ): string {
   return ML.describe_temporal_interval(n, unit, opts);
@@ -66,7 +67,7 @@ export function describeTemporalInterval(
 
 export function describeRelativeDatetime(
   n: IntervalAmount,
-  unit?: TemporalUnit,
+  unit?: TemporalIntervalUnit,
 ): string {
   return ML.describe_relative_datetime(n, unit);
 }

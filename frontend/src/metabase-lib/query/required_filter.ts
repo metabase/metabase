@@ -1,8 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return -- the cljs exports are untyped */
 import * as ML from "cljs/metabase.lib.js";
+import type { TableRequiredFilterDefault } from "metabase-types/api";
 
 import type {
   ColumnMetadata,
+  ExpressionClause,
   FilterClause,
   Query,
   TableMetadata,
@@ -35,6 +37,16 @@ export function applyRequiredFilterDefault(query: Query): {
   needsValue: RequiredFilterViolation | null;
 } {
   return ML.apply_required_filter_default(query);
+}
+
+/**
+ * The MBQL filter clause for a Table's required filter `defaultValue` on `column`, or `null` when it does not fit.
+ */
+export function requiredFilterDefaultClause(
+  column: ColumnMetadata,
+  defaultValue: TableRequiredFilterDefault,
+): ExpressionClause | null {
+  return ML.required_filter_default_clause(column, defaultValue);
 }
 
 export function requiredFilterViolation(

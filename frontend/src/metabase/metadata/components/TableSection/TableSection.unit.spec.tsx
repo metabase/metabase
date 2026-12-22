@@ -8,7 +8,6 @@ import { Route } from "metabase/router";
 import type { FieldId, Table } from "metabase-types/api";
 import { createMockDatabase, createMockTable } from "metabase-types/api/mocks";
 import {
-  createOrdersCreatedAtField,
   createOrdersQuantityField,
   createOrdersTable,
 } from "metabase-types/api/mocks/presets";
@@ -22,10 +21,18 @@ const ORDERS_TABLE = createOrdersTable({
 type SetupOpts = {
   table?: Table;
   fieldId?: FieldId;
+  withRequiredFilter?: boolean;
 };
 
-function setup({ table = createMockTable(), fieldId }: SetupOpts = {}) {
-  const onSyncOptionsClick = jest.fn();
+function setup({
+  table = createMockTable(),
+  fieldId,
+  withRequiredFilter = false,
+}: SetupOpts = {}) {
+  const onSyncOptionsClick = jest.fn<void, []>();
+  const onRequiredFilterClick = withRequiredFilter
+    ? jest.fn<void, []>()
+    : undefined;
 
   setupTableEndpoints(table);
 
@@ -40,6 +47,7 @@ function setup({ table = createMockTable(), fieldId }: SetupOpts = {}) {
             withName
             getFieldHref={(fieldId) => `/field/${fieldId}`}
             onSyncOptionsClick={onSyncOptionsClick}
+            onRequiredFilterClick={onRequiredFilterClick}
           />
           <UndoListing />
         </>
@@ -48,7 +56,7 @@ function setup({ table = createMockTable(), fieldId }: SetupOpts = {}) {
     { withRouter: true },
   );
 
-  return { onSyncOptionsClick };
+  return { onSyncOptionsClick, onRequiredFilterClick };
 }
 
 async function assertErrorToast(message: string) {
@@ -77,31 +85,19 @@ describe("TableSection", () => {
     expect(screen.queryByText("Sync options")).not.toBeInTheDocument();
   });
 
-  it("opens the required filter settings in a modal", async () => {
-    const createdAt = createOrdersCreatedAtField();
-    setup({
-      table: createOrdersTable({
-        fields: [createdAt],
-        required_filter_field_id: createdAt.id,
-      }),
+  it("calls onRequiredFilterClick and onSyncOptionsClick when their buttons are clicked", async () => {
+    const { onRequiredFilterClick, onSyncOptionsClick } = setup({
+      table: ORDERS_TABLE,
+      withRequiredFilter: true,
     });
 
     await userEvent.click(
       screen.getByRole("button", { name: /Required filter/ }),
     );
+    expect(onRequiredFilterClick).toHaveBeenCalledTimes(1);
 
-    const modal = await screen.findByRole("dialog", {
-      name: "Required filter",
-    });
-    expect(
-      within(modal).getByRole("combobox", { name: "Required field" }),
-    ).toBeInTheDocument();
-    expect(
-      within(modal).getByRole("button", { name: "Default value" }),
-    ).toBeInTheDocument();
-    expect(
-      within(modal).getByRole("combobox", { name: "Default segment" }),
-    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Sync options/ }));
+    expect(onSyncOptionsClick).toHaveBeenCalledTimes(1);
   });
 
   describe("error handling", () => {
