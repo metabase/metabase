@@ -4228,7 +4228,9 @@
   [query stage-number]
   (let [{:keys [aggregation breakout order-by] :as stage} (lib.util/query-stage query stage-number)
         breakout-refs (row-refs stage breakout)
-        grouped?      (or (seq aggregation) (seq breakout))]
+        grouped?      (or (seq aggregation) (seq breakout))
+        ;; Without a breakout, `offset` over a column returns every row, and the sort gives the order it reads them in.
+        checked?      (or (seq breakout) (lib/single-row-summary? stage))]
     (doseq [[_direction _opts sorted :as clause] order-by
             :let [tags (into #{} (comp (filter vector?) (map first)) (tree-seq sequential? seq sorted))]]
       ;; The QP compiles a window function OVER the stage's sorts, so one inside a sort never stops compiling.
@@ -4241,7 +4243,7 @@
                           (name op))
                   (format "A sort cannot contain `%s`. Sort by a column, or use a SQL question." (name op)))
                 clause)))
-      (when grouped?
+      (when checked?
         (when-let [a-ref (some (fn [a-ref]
                                  (when-not (some #(grouped-by? query stage-number % a-ref) breakout-refs)
                                    a-ref))

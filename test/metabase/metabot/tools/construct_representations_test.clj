@@ -15,7 +15,6 @@
    [metabase.agent-lib.representations.repair :as repr.repair]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.api.common :as api]
-   [metabase.driver :as driver]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -4663,34 +4662,35 @@
                                 "aggregation"  [["count" {}]]
                                 "breakout"     [["field" {} ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]]]
                                 "order-by"     [["desc" {} ["offset" {} ["count" {}] -1]]]}]}
-            error (try
-                    (tools/handle construct/construct-notebook-query-tool {:query (query-data query), :show_chart false} {})
-                    nil
-                    (catch Exception e
-                      (tools.error/classify e)))]
+            error (test-util/tool-failure construct/construct-notebook-query-tool
+                                          {:query (query-data query), :show_chart false}
+                                          #{})]
         (is (= :recoverable (:class error)))
-        (is (str/includes? (tools.error/recoverable-text error #{}) "sort by a reference to it"))))))
+        (is (str/includes? (:text error) "sort by a reference to it"))))))
 
 (deftest sort-gate-agrees-with-the-query-processor-test
-  (testing "the gate refuses the sorts that fail on the sample database, and no sort that runs"
-    (let [mp     (mt/metadata-provider)
-          orders (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-          column (fn [k] (lib.metadata/field mp (mt/id :orders k)))
-          unit   (fn [u] (cond-> (column :created_at) u (lib/with-temporal-bucket u)))
-          query  (fn [breakout sorted]
-                   (-> orders
-                       (lib/aggregate (lib/count))
-                       (lib/breakout breakout)
-                       (lib/limit 3)
-                       (assoc-in [:stages 0 :order-by] [[:asc {:lib/uuid (str (random-uuid))} (lib/ref sorted)]])))
-          runs?  (fn [q] (try (some? (mt/rows (qp/process-query q))) (catch Exception _ false)))
-          passes? (fn [q] (try (some? (repr.repair/assert-sorts-can-run! q)) (catch Exception _ false)))]
-      (doseq [[label q expected] [["month, sorted by the date"  (query (unit :month) (unit nil)) true]
-                                  ["month, sorted by the month" (query (unit :month) (unit :month)) true]
-                                  ["month, sorted by the day"   (query (unit :month) (unit :day)) false]
-                                  ["the key, sorted by total"   (query (column :id) (column :total)) true]
-                                  ["product, sorted by total"   (query (column :product_id) (column :total)) false]]]
-        (testing label
-          (is (= expected (passes? q)))
-          (when (= :h2 driver/*driver*)
+  (testing "the gate refuses the sorts that fail on H2, and no sort that runs"
+    (mt/test-driver :h2
+      (let [mp      (mt/metadata-provider)
+            orders  (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+            column  (fn [k] (lib.metadata/field mp (mt/id :orders k)))
+            unit    (fn [u] (cond-> (column :created_at) u (lib/with-temporal-bucket u)))
+            query   (fn [aggregation breakout sorted]
+                      (-> (cond-> (lib/aggregate orders aggregation)
+                            breakout (lib/breakout breakout))
+                          (lib/limit 3)
+                          (assoc-in [:stages 0 :order-by] [[:asc {:lib/uuid (str (random-uuid))} (lib/ref sorted)]])))
+            offset  (lib/offset (column :total) -1)
+            runs?   (fn [q] (try (some? (mt/rows (qp/process-query q))) (catch Exception _ false)))
+            passes? (fn [q] (try (some? (repr.repair/assert-sorts-can-run! q)) (catch Exception _ false)))]
+        (doseq [[label q expected]
+                [["month, sorted by the date"      (query (lib/count) (unit :month) (unit nil)) true]
+                 ["month, sorted by the month"     (query (lib/count) (unit :month) (unit :month)) true]
+                 ["month, sorted by the day"       (query (lib/count) (unit :month) (unit :day)) false]
+                 ["the key, sorted by total"       (query (lib/count) (column :id) (column :total)) true]
+                 ["product, sorted by total"       (query (lib/count) (column :product_id) (column :total)) false]
+                 ["one row, sorted by the date"    (query (lib/count) nil (unit nil)) false]
+                 ["every row, sorted by the date"  (query offset nil (unit nil)) true]]]
+          (testing label
+            (is (= expected (passes? q)))
             (is (= expected (runs? q)))))))))
