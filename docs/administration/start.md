@@ -21,7 +21,13 @@ For data that isn't in a database, people can [upload CSV files](../databases/up
 
 ## Configure Metabase
 
-Settings to take care of early are the [site URL](../configuring-metabase/settings.md#site-url) (self-hosted only), [email](../configuring-metabase/email.md) and [Slack](../configuring-metabase/slack.md) for alerts and dashboard subscriptions, and [localization](../configuring-metabase/localization.md) for language, timezone, and number formats. To match Metabase to your brand, see [Appearance](../configuring-metabase/appearance.md) (Pro and Enterprise plans).
+When you first set up Metabase, configure these settings:
+
+- [Site URL](../configuring-metabase/settings.md#site-url) (self-hosted only)
+- [Email](../configuring-metabase/email.md) and [Slack](../configuring-metabase/slack.md) for alerts and dashboard subscriptions
+- [Localization](../configuring-metabase/localization.md) for language, timezone, and number formats
+
+To match Metabase to your brand, see [Appearance](../configuring-metabase/appearance.md) (Pro and Enterprise plans).
 
 Everything else is in the [configuration overview](../configuring-metabase/start.md). You can also configure Metabase with [environment variables](../configuring-metabase/environment-variables.md), or with a [config file](../configuring-metabase/config-file.md) on self-hosted Pro and Enterprise plans.
 
@@ -29,13 +35,13 @@ Everything else is in the [configuration overview](../configuring-metabase/start
 
 [Create accounts](../people-and-groups/managing.md#creating-an-account) in Metabase, or set up [SSO](../authentication/start.md) so people sign in with an account they already have. Google Sign-in and LDAP work on all plans. SAML, JWT, OIDC, and [SCIM provisioning](../authentication/user-provisioning.md) need a Pro or Enterprise plan.
 
-Put people in [groups](../people-and-groups/managing.md#groups). Permissions go to groups, not people, so make groups that match how you want to split up access, like by team.
+To control what people can access, add them to [groups](../people-and-groups/managing.md#groups). Metabase grants permissions to groups, not to individual people, so create groups that match how you want to divide access. For example, you can create a group for each team at your company.
 
 You can also set rules for [passwords](../authentication/passwords.md), [session expiration](../authentication/session-expiration.md), and [two-factor authentication](../authentication/two-factor-authentication.md).
 
 ## Set permissions
 
-Everyone is in the All users group, so restrict that group first. If someone is in several groups, they get the most permissive access of any of them.
+If a person belongs to more than one group, they get the broadest access that any of those groups has. Everyone is in the All users group, so restrict that group first. Otherwise, its permissions override any stricter limits you set for other groups.
 
 Most of the time, you'll set:
 
@@ -59,6 +65,6 @@ To move content between Metabases, like from staging to production, use [seriali
 
 ## Monitor your Metabase
 
-[Monitor](../monitor/start.md) shows you what's broken, like erroring questions and failing alerts, and what Metabase is doing in the background. Some of its tools need a Pro or Enterprise plan. [Usage analytics](../monitor/usage-analytics.md) (Pro and Enterprise plans) shows who's using what.
+[Monitor](../monitor/start.md) shows you what's broken, like erroring questions and failing alerts, and what Metabase is doing in the background. Some Monitor tools need a Pro or Enterprise plan. [Usage analytics](../monitor/usage-analytics.md) (Pro and Enterprise plans) shows who's using what.
 
 If something's not working, see [Troubleshooting](../troubleshooting-guide/index.md).

@@ -17,7 +17,7 @@ To have Metabase send alerts to your app or a third-party service, set up [webho
 
 The [Metabase CLI](../installation-and-operation/metabase-cli.md) (`mb`) is a command-line client that drives your Metabase over its API. The [command reference](../cli/start.md) covers each `mb` command.
 
-The CLI ships with skills for AI agents, so a coding agent can run the CLI for you. Install the [metabase-cli skill](../installation-and-operation/metabase-cli.md#the-metabase-cli-skill), then describe what you want in plain language, and the agent works out the commands. The bundled skills always match the version of the CLI you're running.
+The CLI ships with skills for AI agents, so a coding agent can run the CLI for you. Install the [metabase-cli skill](../installation-and-operation/metabase-cli.md#the-metabase-cli-skill), then describe what you want in plain language, and the agent determines the commands to run. The bundled skills always match the version of the CLI you're running.
 
 ## Build Metabase content with a coding agent
 
@@ -27,7 +27,7 @@ To let AI clients search, explore, and query your data, connect them to the [MCP
 
 ## Build an app on your data
 
-[Data apps](../data-apps/start.md) are custom apps on your Metabase data that you build with an AI coding agent. A data app has its own pages and layout, and people can add and edit data from it.
+[Data apps](../data-apps/start.md) are custom apps that run on your Metabase data. You build them with an AI coding agent. A data app has its own pages and layout, and people can add and edit data from it.
 
 ## Embed Metabase in your app
 
@@ -41,4 +41,4 @@ With [Git integration](../data-modeling/semantic-layer/git-integration.md), your
 
 To move content between instances, like from staging to production, export and import it with [serialization](../installation-and-operation/serialization.md).
 
-On self-hosted Pro and Enterprise plans, you can set up people, databases, API keys, and settings from a [configuration file](../configuring-metabase/config-file.md) when Metabase starts.
+On self-hosted Pro and Enterprise plans, you can set up people, databases, API keys, and settings from a [configuration file](../configuring-metabase/config-file.md) that Metabase loads at startup.
