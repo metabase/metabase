@@ -105,7 +105,7 @@
       (testing "a single wrap-as-cte compiles to a WITH clause and runs correctly"
         (mt/with-native-query-testing-context query
           (let [native (-> query qp/process-query :data :native_form :query)]
-            (is (re-find #"(?i)WITH\s+[\"`]?venues_cte[\"`]?\s+AS" native)))
+            (is (re-find #"(?i)WITH\s+[\"`]?__mb_cte_venues_cte[\"`]?\s+AS" native)))
           (is (= (count (mt/rows (qp/process-query base)))
                  (count (mt/rows (qp/process-query query))))))))))
 
@@ -126,7 +126,7 @@
       (testing "a CTE body with breakout + aggregate, then filter on the aggregated column"
         (mt/with-native-query-testing-context popular
           (let [native (-> popular qp/process-query :data :native_form :query)]
-            (is (re-find #"(?i)WITH\s+[\"`]?venue_counts[\"`]?\s+AS" native))
+            (is (re-find #"(?i)WITH\s+[\"`]?__mb_cte_venue_counts[\"`]?\s+AS" native))
             (is (re-find #"(?i)GROUP\s+BY" native))
             (is (re-find #"(?i)>=\s*10" native)))
           (let [rows (mt/rows (qp/process-query popular))]
@@ -152,7 +152,7 @@
                                          (lib/with-join-alias "c")))]
         (mt/with-native-query-testing-context joined
           (let [native (-> joined qp/process-query :data :native_form :query)]
-            (is (re-find #"(?i)WITH\s+[\"`]?checked_in_venues[\"`]?\s+AS" native))
+            (is (re-find #"(?i)WITH\s+[\"`]?__mb_cte_checked_in_venues[\"`]?\s+AS" native))
             (is (re-find #"(?i)JOIN\s+[\"`]?checked_in_venues[\"`]?|JOIN\s*\(" native)))
           ;; test-data venues has 100 rows; every venue appears in checkins
           (is (= 100 (count (mt/rows (qp/process-query joined))))))))))
@@ -199,7 +199,7 @@
                            (lib/aggregate (lib/count)))]
         (mt/with-native-query-testing-context aggregated
           (let [native (-> aggregated qp/process-query :data :native_form :query)]
-            (is (re-find #"(?i)WITH\s+[\"`]?events_base[\"`]?\s+AS" native))
+            (is (re-find #"(?i)WITH\s+[\"`]?__mb_cte_events_base[\"`]?\s+AS" native))
             (is (re-find #"(?i)GROUP\s+BY" native)))
           ;; test-data: user 1 has 31 checkins across 29 distinct venues. Coerce numeric columns so Oracle's
           ;; BigDecimal results compare equal to the integer expectations.
@@ -229,7 +229,7 @@
             cte-query (lib/wrap-as-cte from-card "card_cte")]
         (mt/with-native-query-testing-context cte-query
           (let [native (-> cte-query qp/process-query :data :native_form :query)]
-            (is (re-find #"(?i)WITH\s+[\"`]?card_cte[\"`]?\s+AS" native)))
+            (is (re-find #"(?i)WITH\s+[\"`]?__mb_cte_card_cte[\"`]?\s+AS" native)))
           ;; test-data has 6 venues with price = 4
           (is (= 6 (count (mt/rows (qp/process-query cte-query))))))))))
 
@@ -250,7 +250,7 @@
                        (lib/aggregate (lib/count)))]
         (mt/with-native-query-testing-context counts
           (let [result (qp/process-query counts)]
-            (is (re-find #"(?i)WITH\s+[\"`]?venues_remapped[\"`]?\s+AS"
+            (is (re-find #"(?i)WITH\s+[\"`]?__mb_cte_venues_remapped[\"`]?\s+AS"
                          (-> result :data :native_form :query)))
             ;; remap decorates the result with a third column carrying the display values
             (is (= 3 (count (:cols (:data result)))))
@@ -291,8 +291,8 @@
                                              (lib/with-join-strategy :inner-join)))]
         (mt/with-native-query-testing-context main
           (let [native (-> main qp/process-query :data :native_form :query)]
-            (is (re-find #"(?i)WITH\s+[\"`]?events_base[\"`]?\s+AS" native))
-            (is (re-find #"(?i)[\"`]?scope_actors[\"`]?\s+AS" native)))
+            (is (re-find #"(?i)WITH\s+[\"`]?__mb_cte_events_base[\"`]?\s+AS" native))
+            (is (re-find #"(?i)[\"`]?__mb_cte_scope_actors[\"`]?\s+AS" native)))
           ;; INNER JOIN with scope_actors restricts to checkins from users with >= 70 events.
           ;; In test-data, 9 of 15 users clear 70 checkins, contributing 677 of the 1000 total rows.
           (is (= 677 (count (mt/rows (qp/process-query main))))))))))
@@ -317,7 +317,39 @@
       (testing "two chained CTEs compile and the result matches the non-CTE equivalent"
         (mt/with-native-query-testing-context price-then-cat
           (let [native (-> price-then-cat qp/process-query :data :native_form :query)]
-            (is (re-find #"(?i)WITH\s+[\"`]?expensive[\"`]?" native))
-            (is (re-find #"(?i)[\"`]?expensive_cat_4[\"`]?\s+AS" native)))
+            (is (re-find #"(?i)WITH\s+[\"`]?__mb_cte_expensive[\"`]?" native))
+            (is (re-find #"(?i)[\"`]?__mb_cte_expensive_cat_4[\"`]?\s+AS" native)))
           (is (= (count (mt/rows (qp/process-query cat=4)))
                  (count (mt/rows (qp/process-query price-then-cat))))))))))
+
+(defn- row-count [query]
+  (count (mt/rows (qp/process-query query))))
+
+(deftest ^:parallel cte-named-like-a-table-test
+  (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes], :+parent :sql})
+    (testing "a CTE with the name of a table does not hide the table (QUE-1509)"
+      (let [mp         (mt/metadata-provider)
+            venues     (lib.metadata/table mp (mt/id :venues))
+            categories (lib/query mp (lib.metadata/table mp (mt/id :categories)))]
+        (testing "from the body of the CTE"
+          (is (= 100 (row-count (lib/wrap-as-cte (lib/query mp venues) (:name venues))))))
+        (testing "from a join"
+          (let [query (lib/wrap-as-cte categories (:name venues))
+                id    (nb/find-col-with-spec query (lib/visible-columns query) {:is-main-group true} "ID")]
+            (is (= 100 (row-count (lib/join query (lib/join-clause
+                                                   venues
+                                                   [(lib/= id (lib.metadata/field mp (mt/id :venues :category_id)))]
+                                                   :inner-join)))))))))))
+
+(deftest ^:parallel cte-named-like-a-table-in-another-branch-test
+  (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :set-operations/union-all], :+parent :sql})
+    (testing "a CTE in one branch does not hide the table with its name from another branch (QUE-1509)"
+      (let [mp     (mt/metadata-provider)
+            venues (lib.metadata/table mp (mt/id :venues))
+            ids    (fn [table-key]
+                     (lib/with-fields (lib/query mp (lib.metadata/table mp (mt/id table-key)))
+                       [(lib.metadata/field mp (mt/id table-key :id))]))]
+        ;; 75 categories and 100 venues
+        (is (= 175 (row-count (-> (lib/union-all [(lib/wrap-as-cte (ids :categories) (:name venues))
+                                                  (ids :venues)])
+                                  (lib/wrap-as-cte "both")))))))))

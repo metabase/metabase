@@ -2585,13 +2585,18 @@
     (vals (u/topological-sort (comp lib/source-cte-uuids :query)
                               (into {} (map (juxt :lib/uuid identity)) collected)))))
 
+(def ^:private user-cte-prefix
+  "Starts the SQL alias of every user CTE. In SQL a CTE hides the tables with its name, so the alias can't be just the
+  `:cte-name`, which may well be the name of a table."
+  "__mb_cte_")
+
 (defn- build-cte-aliases
-  "UUID -> SQL alias map for `all-ctes`, with aliases suffixed to avoid name collisions."
-  [all-ctes stage-cte-names]
-  ;; Prime with `stage-cte-names` so that user CTE aliases don't collide with compiler-generated stage CTEs.
-  (let [gen (lib.util.unique-name-generator/unique-name-generator (vec stage-cte-names))]
+  "UUID -> SQL alias map for `all-ctes`. An alias is the `:cte-name` with [[user-cte-prefix]], and with a suffix if
+  another CTE has the same name."
+  [all-ctes]
+  (let [gen (lib.util.unique-name-generator/unique-name-generator)]
     (into {} (map (fn [{cte-uuid :lib/uuid, cte-name :cte-name}]
-                    [cte-uuid (gen cte-uuid cte-name)]))
+                    [cte-uuid (gen cte-uuid (str user-cte-prefix cte-name))]))
           all-ctes)))
 
 ;; HoneySQL ships `:union` and `:union-all`. `:union-distinct` reuses the same formatter — the keyword's name
@@ -2654,9 +2659,7 @@
     (cond
       can-cte?
       (let [query' (assign-cte-names query)]
-        (set-cte-aliases! (if user-ctes?
-                            (build-cte-aliases all-ctes (keep ::cte-name (all-stages query')))
-                            {}))
+        (set-cte-aliases! (build-cte-aliases all-ctes))
         ;; Every CTE has to come after the CTEs it reads. A user CTE reads only other user CTEs, which
         ;; [[all-user-ctes]] sorts, and what its own body declares. A stage CTE, including one hoisted out of a
         ;; multi-stage join, can read any user CTE, so the user CTEs all come first.
