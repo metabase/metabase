@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [medley.core :as m]
    [metabase.filters.ask-ai.columns :as ask-ai.columns]
+   [metabase.filters.ask-ai.glossary :as ask-ai.glossary]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]))
@@ -52,6 +53,13 @@ Rules:
 - Number values are plain numbers, like `1500` or `0.25`, with no units or thousands separators.
 - When a column has known values, use only values from that list, spelled exactly as in the list. Map the request
   to these values with your world knowledge. Example: \"France\" for a column of country codes gives `FR`.
+- The glossary holds terms that this company defined. When the request uses a term, the definition says what the
+  term means: build the filters from the definition, not from your own idea of the term.
+- When the request uses a term, and the given columns cannot express its definition or a part of it, reject the
+  request and name the term in the reason. Do not replace the definition with a guess.
+- A term that only names the rows of the query, like \"tickets\" in \"open tickets\", adds no filter, whatever its
+  definition says.
+- Ignore the glossary entries that the request does not use.
 - Do not invent constraints that the request does not ask for.
 - Match the words of the request to columns by meaning. A property in the request needs a column for that
   property. When no column holds it, reject the request; do not search for the word in a text column that holds names,
@@ -105,17 +113,27 @@ Rules:
                               :operators operators}
                              :known_values values)))
 
+(defn- glossary-line
+  "The JSON line of one glossary entry."
+  [entry]
+  (json/encode (select-keys entry [:term :definition])))
+
 (mu/defn prompt :- [:map {:closed true}
                     [:system    :string]
                     [:user      :string]
-                    [:untrusted [:map {:closed true} [:request :string] [:columns :string]]]]
+                    [:untrusted [:map {:closed true}
+                                 [:request  :string]
+                                 [:columns  :string]
+                                 [:glossary {:optional true} :string]]]]
   "The `:prompt` option of the model call for the user's `request` text, the `columns` that
-  [[metabase.filters.ask-ai.columns/prompt-columns]] returns, and `today`, the `LocalDate` in the zone the query runs
-  in."
-  [request :- :string
-   columns :- [:sequential ::ask-ai.columns/prompt-column]
-   today   :- (ms/InstanceOfClass java.time.LocalDate)]
+  [[metabase.filters.ask-ai.columns/prompt-columns]] returns, the `glossary` entries to explain the request with, which
+  may be empty, and `today`, the `LocalDate` in the zone the query runs in."
+  [request  :- :string
+   columns  :- [:sequential ::ask-ai.columns/prompt-column]
+   glossary :- [:sequential ::ask-ai.glossary/entry]
+   today    :- (ms/InstanceOfClass java.time.LocalDate)]
   {:system    system-prompt
    :user      (user-message today)
-   :untrusted {:request request
-               :columns (str/join "\n" (map column-line columns))}})
+   :untrusted (cond-> {:request request
+                       :columns (str/join "\n" (map column-line columns))}
+                (seq glossary) (assoc :glossary (str/join "\n" (map glossary-line glossary))))})

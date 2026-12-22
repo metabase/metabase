@@ -4,7 +4,9 @@
    [java-time.api :as t]
    [metabase.filters.ask-ai.clauses :as ask-ai.clauses]
    [metabase.filters.ask-ai.columns :as ask-ai.columns]
+   [metabase.filters.ask-ai.glossary :as ask-ai.glossary]
    [metabase.filters.ask-ai.prompt :as ask-ai.prompt]
+   [metabase.glossary.core :as glossary]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -80,14 +82,15 @@
                         {:status-code 422, :error-code "no_filterable_columns"})))
       (let [;; the zone the query runs in, so that "today" in the prompt and the dates counted back from it are the
             ;; warehouse's today
-            now    (t/zoned-date-time (t/zone-id (qp/results-timezone-id (lib.metadata/database query))))
-            answer (metabot/call-llm! :filters/ask-ai
-                                      {:audience   audience
-                                       :prompt     (ask-ai.prompt/prompt prompt prompt-columns (t/local-date now))
-                                       :response   {:schema      ask-ai.prompt/answer-schema
-                                                    :max-tokens  max-answer-tokens
-                                                    :temperature 0.0}
-                                       :timeout-ms timeout-ms
-                                       :request-id request-id})]
+            now     (t/zoned-date-time (t/zone-id (qp/results-timezone-id (lib.metadata/database query))))
+            entries (ask-ai.glossary/matching-entries (glossary/entries) prompt prompt-columns)
+            answer  (metabot/call-llm! :filters/ask-ai
+                                       {:audience   audience
+                                        :prompt     (ask-ai.prompt/prompt prompt prompt-columns entries (t/local-date now))
+                                        :response   {:schema      ask-ai.prompt/answer-schema
+                                                     :max-tokens  max-answer-tokens
+                                                     :temperature 0.0}
+                                        :timeout-ms timeout-ms
+                                        :request-id request-id})]
         {:filters (lib/prepare-for-serialization ::lib.schema/filters
                                                  (ask-ai.clauses/filter-clauses prompt-columns answer now))}))))
