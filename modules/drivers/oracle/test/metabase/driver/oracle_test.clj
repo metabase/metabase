@@ -11,6 +11,7 @@
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.driver :as driver]
+   [metabase.driver.common.table-rows-sample :as table-rows-sample]
    [metabase.driver.oracle :as oracle]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
@@ -29,6 +30,7 @@
    ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
+   [metabase.sync.analyze.fingerprint :as sync.fingerprint]
    [metabase.sync.core :as sync]
    [metabase.sync.util :as sync-util]
    [metabase.test :as mt]
@@ -45,8 +47,10 @@
    [metabase.util.log.capture :as log.capture]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouses.models.database :as database]
-   [toucan2.core :as t2])
+   [toucan2.core :as t2]
+   [toucan2.tools.with-temp :as t2.with-temp])
   (:import
    (java.io ByteArrayOutputStream FileInputStream)
    (java.security KeyStore)
@@ -1077,27 +1081,61 @@
       (is (instance? KeyStore (open-keystore (:javax.net.ssl.keyStoreType spec) (:javax.net.ssl.keyStore spec) "pw")))
       (is (instance? KeyStore (open-keystore (:javax.net.ssl.trustStoreType spec) (:javax.net.ssl.trustStore spec) "pw"))))))
 
-(defn- do-with-stats-table!
-  "Create the table `kb_stats` in the test schema with 1,000 rows, `a` with 9 values and NULL in a tenth of the rows and
-  `b` unique, gather its statistics when `gather?`, and call `f` with the Lib database, its Table and its Fields."
-  [gather? f]
-  (let [database (lib.metadata/database (mt/metadata-provider))
-        spec     (sql-jdbc.conn/db->pooled-connection-spec database)
-        schema   oracle.tx/session-schema
-        qname    (format "\"%s\".\"kb_stats\"" schema)]
-    (try (jdbc/execute! spec [(str "DROP TABLE " qname " PURGE")]) (catch Exception _))
-    (jdbc/execute! spec [(str "CREATE TABLE " qname " (\"a\" NUMBER, \"b\" NUMBER)")])
+(defn- do-with-statistics-table!
+  "Create a table with a unique name that starts with `prefix` in the test schema, with the columns of `columns-sql`,
+  fill it with `insert-sql` (with `%s` for the quoted table name), gather its statistics unless `gather?` is false, and
+  call `f` with a map of the Lib `:database`, the JDBC `:spec`, the quoted table name `:qname`, the `:table` and its
+  `:fields`, one for each of `fields`: a column name, or a map of the Field's attributes. Drop the table after."
+  [{:keys [prefix columns-sql insert-sql fields gather?] :or {gather? true}} f]
+  (let [database   (lib.metadata/database (mt/metadata-provider))
+        spec       (sql-jdbc.conn/db->pooled-connection-spec database)
+        schema     oracle.tx/session-schema
+        table-name (str prefix "_" (u/lower-case-en (mt/random-name)))
+        qname      (format "\"%s\".\"%s\"" schema table-name)]
+    (jdbc/execute! spec [(str "CREATE TABLE " qname " " columns-sql)])
     (try
-      (jdbc/execute! spec [(str "INSERT INTO " qname " SELECT CASE WHEN MOD(LEVEL, 10) = 0 THEN NULL ELSE MOD(LEVEL, 10) END,"
-                                " LEVEL FROM dual CONNECT BY LEVEL <= 1000")])
+      (when insert-sql
+        (jdbc/execute! spec [(format insert-sql qname)]))
       (when gather?
-        (jdbc/execute! spec [(str "BEGIN DBMS_STATS.GATHER_TABLE_STATS('\"" schema "\"', '\"kb_stats\"'); END;")]))
-      (mt/with-temp [:model/Table table {:db_id (mt/id) :name "kb_stats" :schema schema}
-                     :model/Field a     {:table_id (:id table) :name "a" :base_type :type/Decimal :database_type "NUMBER"}
-                     :model/Field b     {:table_id (:id table) :name "b" :base_type :type/Decimal :database_type "NUMBER"}]
-        (f database spec qname table [a b]))
+        (jdbc/execute! spec [(format "BEGIN DBMS_STATS.GATHER_TABLE_STATS('\"%s\"', '\"%s\"'); END;"
+                                     schema table-name)]))
+      (mt/with-temp [:model/Table table {:db_id (mt/id) :name table-name :schema schema}]
+        (let [fields (mapv (fn [field]
+                             (t2/insert-returning-instance!
+                              :model/Field
+                              (merge (t2.with-temp/with-temp-defaults :model/Field)
+                                     {:table_id (:id table)}
+                                     (if (string? field) {:name field} field))))
+                           fields)]
+          (f {:database database :spec spec :qname qname :table table :fields fields})))
       (finally
         (jdbc/execute! spec [(str "DROP TABLE " qname " PURGE")])))))
+
+(defn- dbms-stats!
+  "Run the `DBMS_STATS` procedure call `call` on `table`, with `%s` for its quoted schema and `%s` for its quoted name."
+  [spec table call]
+  (jdbc/execute! spec [(str "BEGIN DBMS_STATS."
+                            (format call (str "'\"" (:schema table) "\"'") (str "'\"" (:name table) "\"'"))
+                            "; END;")]))
+
+(defn- table-statistics
+  "The answer of [[driver/table-statistics]] for `table` and `fields`, with `want` when it is given."
+  ([database table fields]
+   (table-statistics database table fields nil))
+  ([database table fields want]
+   (driver/table-statistics :oracle database table fields (cond-> {:max-cost :metadata} want (assoc :want want)))))
+
+(def ^:private nine-values-and-unique
+  "A table of 1,000 rows: `nine_values` has 9 values and NULL in a tenth of the rows, and `unique_values` is unique."
+  {:prefix      "kb_stats"
+   :columns-sql "(\"nine_values\" NUMBER, \"unique_values\" NUMBER)"
+   :insert-sql  (str "INSERT INTO %s SELECT CASE WHEN MOD(LEVEL, 10) = 0 THEN NULL ELSE MOD(LEVEL, 10) END, LEVEL"
+                     " FROM dual CONNECT BY LEVEL <= 1000")
+   :fields      ["nine_values" "unique_values"]})
+
+(def ^:private catalog-estimate
+  "The origin of the parts of an answer from the statistics of a gather of all the rows."
+  {:source :catalog :kind :estimate})
 
 (deftest ^:parallel real-time-statistics-test
   (testing "real-time statistics, and the column NOTES of ALL_TAB_STATISTICS, came with Oracle 19c"
@@ -1109,43 +1147,219 @@
   (mt/test-driver :oracle
     (is (driver.u/supports? :oracle :table-statistics (mt/db)))
     (testing "the optimizer statistics: distinct counts and nil fractions"
-      (do-with-stats-table!
-       true
-       (fn [database _spec _qname table [a b]]
-         (let [answer (driver/table-statistics :oracle database table [a b] {:max-cost :metadata})]
+      (do-with-statistics-table!
+       nine-values-and-unique
+       (fn [{:keys [database table] [nine unique :as fields] :fields}]
+         (let [answer (table-statistics database table fields)]
            (is (mr/validate ::driver/table-statistics.result answer))
            (testing "a distinct count that counts NULL as a value, as a sample does"
-             (is (= 10 (get-in answer [:fields (:id a) :fingerprint :global :distinct-count]))))
-           (is (= 0.1 (get-in answer [:fields (:id a) :fingerprint :global :nil%])))
-           (is (= 1000 (get-in answer [:fields (:id b) :fingerprint :global :distinct-count])))
-           (is (= {:source :catalog :kind :estimate} (get-in answer [:fields (:id a) :origin])))
-           (is (= {:value 1000 :origin {:source :catalog :kind :estimate}} (:row-count answer)))))))
-    (testing "only the row count when that is what is wanted, and nothing that is not wanted"
-      (do-with-stats-table!
-       true
-       (fn [database _spec _qname table fields]
-         (is (= {:row-count {:value 1000 :origin {:source :catalog :kind :estimate}}}
-                (driver/table-statistics :oracle database table fields {:max-cost :metadata :want #{:row-count}})))
-         (is (= {} (driver/table-statistics :oracle database table fields {:max-cost :metadata :want #{:values}}))))))
-    (testing "a later gather of some columns: only those columns, since the others have an older row count"
-      (do-with-stats-table!
-       true
-       (fn [database spec _qname table [a b]]
+             (is (= 10 (get-in answer [:fields (:id nine) :fingerprint :global :distinct-count]))))
+           (is (= 0.1 (get-in answer [:fields (:id nine) :fingerprint :global :nil%])))
+           (is (= 1000 (get-in answer [:fields (:id unique) :fingerprint :global :distinct-count])))
+           (is (= catalog-estimate (get-in answer [:fields (:id nine) :origin])))
+           (is (= {:value 1000 :origin catalog-estimate} (:row-count answer)))))))))
+
+(deftest table-statistics-want-test
+  (mt/test-driver :oracle
+    (do-with-statistics-table!
+     nine-values-and-unique
+     (fn [{:keys [database table fields]}]
+       (testing "only the row count when that is what is wanted"
+         (is (= {:row-count {:value 1000 :origin catalog-estimate}}
+                (table-statistics database table fields #{:row-count}))))
+       (testing "only the fingerprints when that is what is wanted, as sync asks"
+         (let [answer (table-statistics database table fields #{:fingerprint})]
+           (is (not (contains? answer :row-count)))
+           (is (= (set (map :id fields)) (set (keys (:fields answer)))))))
+       (testing "nothing that is not wanted"
+         (is (= {} (table-statistics database table fields #{:values}))))))))
+
+(deftest table-statistics-later-column-gather-test
+  (mt/test-driver :oracle
+    (testing "a later gather of some columns: only those, since the others' statistics are older than the row count"
+      (do-with-statistics-table!
+       nine-values-and-unique
+       (fn [{:keys [database spec table] [nine unique] :fields}]
          ;; `LAST_ANALYZED` has a resolution of one second
          (Thread/sleep 1100)
-         (jdbc/execute! spec [(str "BEGIN DBMS_STATS.GATHER_TABLE_STATS('\"" oracle.tx/session-schema
-                                   "\"', '\"kb_stats\"', method_opt => 'FOR COLUMNS \"a\"'); END;")])
-         (is (= #{(:id a)}
-                (set (keys (:fields (driver/table-statistics :oracle database table [a b] {:max-cost :metadata})))))))))
+         (dbms-stats! spec table "GATHER_TABLE_STATS(%s, %s, method_opt => 'FOR COLUMNS \"nine_values\"')")
+         (is (= #{(:id nine)}
+                (set (keys (:fields (table-statistics database table [nine unique])))))))))))
+
+(deftest table-statistics-no-statistics-test
+  (mt/test-driver :oracle
     (testing "a table with no statistics: nothing"
-      (do-with-stats-table!
-       false
-       (fn [database _spec _qname table fields]
-         (is (= {} (driver/table-statistics :oracle database table fields {:max-cost :metadata}))))))
+      (do-with-statistics-table!
+       (assoc nine-values-and-unique :gather? false)
+       (fn [{:keys [database table fields]}]
+         (is (= {} (table-statistics database table fields))))))))
+
+(deftest table-statistics-stale-test
+  (mt/test-driver :oracle
     (testing "stale statistics: nothing"
-      (do-with-stats-table!
-       true
-       (fn [database spec qname table fields]
+      (do-with-statistics-table!
+       nine-values-and-unique
+       (fn [{:keys [database spec qname table fields]}]
          (jdbc/execute! spec [(str "INSERT INTO " qname " SELECT 1, LEVEL + 1000 FROM dual CONNECT BY LEVEL <= 500")])
          (jdbc/execute! spec ["BEGIN DBMS_STATS.FLUSH_DATABASE_MONITORING_INFO; END;"])
-         (is (= {} (driver/table-statistics :oracle database table fields {:max-cost :metadata}))))))))
+         (is (= {} (table-statistics database table fields))))))))
+
+(deftest table-statistics-partitioned-table-test
+  (mt/test-driver :oracle
+    (do-with-statistics-table!
+     {:prefix      "kb_stats_part"
+      :columns-sql (str "(\"k\" NUMBER, \"n\" NUMBER, \"z\" NUMBER) PARTITION BY RANGE (\"k\")"
+                        " (PARTITION p1 VALUES LESS THAN (500), PARTITION p2 VALUES LESS THAN (MAXVALUE))")
+      :insert-sql  (str "INSERT INTO %s SELECT LEVEL, CASE WHEN LEVEL <= 100 THEN NULL ELSE 1 END, NULL"
+                        " FROM dual CONNECT BY LEVEL <= 1000")
+      :fields      ["k" "n" "z"]}
+     (fn [{:keys [database spec table] [k n z :as fields] :fields}]
+       (let [answer (table-statistics database table fields)]
+         (testing "has the row count and nil fractions of the whole table, not of a partition"
+           (is (= {:value 1000 :origin catalog-estimate} (:row-count answer)))
+           (is (= {:global {:distinct-count 1000 :nil% 0.0}} (get-in answer [:fields (:id k) :fingerprint])))
+           (is (= {:global {:distinct-count 2 :nil% 0.1}} (get-in answer [:fields (:id n) :fingerprint]))))
+         (testing "a column of NULLs only: a nil fraction of 1 and no distinct count"
+           (is (= {:global {:nil% 1.0}} (get-in answer [:fields (:id z) :fingerprint])))))
+       (testing "statistics with more NULLs than rows: nothing for the column"
+         (dbms-stats! spec table "SET_COLUMN_STATS(%s, %s, '\"n\"', nullcnt => 5000)")
+         (let [answer (table-statistics database table fields)]
+           (is (nil? (get-in answer [:fields (:id n)])))
+           (is (some? (get-in answer [:fields (:id k)])))))))))
+
+(deftest table-statistics-empty-table-test
+  (mt/test-driver :oracle
+    (testing "an empty table: a row count of 0 and no fingerprint"
+      (do-with-statistics-table!
+       {:prefix "kb_stats_empty" :columns-sql "(\"a\" NUMBER)" :fields ["a"]}
+       (fn [{:keys [database table fields]}]
+         (is (= {:row-count {:value 0 :origin catalog-estimate}}
+                (table-statistics database table fields))))))))
+
+(deftest table-statistics-column-above-long-range-test
+  (mt/test-driver :oracle
+    (testing "a column statistic above the range of a long: nothing for that column, and the others are answered"
+      (do-with-statistics-table!
+       {:prefix      "kb_stats_huge_cols"
+        :columns-sql "(\"a\" NUMBER, \"b\" NUMBER, \"c\" NUMBER)"
+        :insert-sql  (str "INSERT INTO %s SELECT MOD(LEVEL, 3), MOD(LEVEL, 3), MOD(LEVEL, 5)"
+                          " FROM dual CONNECT BY LEVEL <= 100")
+        :fields      ["a" "b" "c"]}
+       (fn [{:keys [database spec table] [a b c :as fields] :fields}]
+         (dbms-stats! spec table "SET_COLUMN_STATS(%s, %s, '\"a\"', distcnt => 1e20, nullcnt => 0)")
+         (dbms-stats! spec table "SET_COLUMN_STATS(%s, %s, '\"b\"', distcnt => 3, nullcnt => 1e20)")
+         (let [answer (table-statistics database table fields #{:fingerprint})]
+           (is (mr/validate ::driver/table-statistics.result answer))
+           (is (nil? (get-in answer [:fields (:id a)])))
+           (is (nil? (get-in answer [:fields (:id b)])))
+           (is (= {:global {:distinct-count 5 :nil% 0.0}} (get-in answer [:fields (:id c) :fingerprint])))))))))
+
+(deftest table-statistics-row-count-above-long-range-test
+  (mt/test-driver :oracle
+    (testing "a row count above the range of a long: no row count and no fingerprints"
+      (do-with-statistics-table!
+       {:prefix      "kb_stats_huge_rows"
+        :columns-sql "(\"a\" NUMBER)"
+        :insert-sql  "INSERT INTO %s SELECT MOD(LEVEL, 3) FROM dual CONNECT BY LEVEL <= 100"
+        :fields      ["a"]}
+       (fn [{:keys [database spec table fields]}]
+         (dbms-stats! spec table "SET_TABLE_STATS(%s, %s, numrows => 1e20)")
+         ;; a later column set keeps the column as recent as the table, so the row passes the query
+         (dbms-stats! spec table "SET_COLUMN_STATS(%s, %s, '\"a\"', distcnt => 3, nullcnt => 0)")
+         (is (= {} (table-statistics database table fields))))))))
+
+(deftest table-statistics-distinct-count-at-most-row-count-test
+  (mt/test-driver :oracle
+    (do-with-statistics-table!
+     {:prefix      "kb_stats_dc_gt_rows"
+      :columns-sql "(\"a\" NUMBER, \"b\" NUMBER)"
+      :insert-sql  (str "INSERT INTO %s SELECT CASE WHEN LEVEL <= 2 THEN NULL ELSE MOD(LEVEL, 3) END, LEVEL"
+                        " FROM dual CONNECT BY LEVEL <= 10")
+      :fields      ["a" "b"]}
+     (fn [{:keys [database spec table] [a b :as fields] :fields}]
+       (dbms-stats! spec table "SET_COLUMN_STATS(%s, %s, '\"a\"', distcnt => 1000000, nullcnt => 2)")
+       (let [answer (table-statistics database table fields #{:fingerprint})]
+         (testing "a distinct count above the rows that are not NULL: nothing for the column"
+           (is (nil? (get-in answer [:fields (:id a)]))))
+         (testing "a column with ordinary statistics keeps its distinct count"
+           (is (= 10 (get-in answer [:fields (:id b) :fingerprint :global :distinct-count])))))))))
+
+(deftest table-statistics-sampled-gather-test
+  (mt/test-driver :oracle
+    (do-with-statistics-table!
+     {:prefix      "kb_stats_sampled"
+      :columns-sql "(\"a\" NUMBER, \"b\" NUMBER)"
+      :insert-sql  "INSERT INTO %s SELECT MOD(LEVEL, 100), LEVEL FROM dual CONNECT BY LEVEL <= 20000"
+      :fields      ["a" "b"]}
+     (fn [{:keys [database spec table] [a b :as fields] :fields}]
+       (testing "a gather of all the rows is an estimate"
+         (is (= catalog-estimate (get-in (table-statistics database table fields) [:fields (:id a) :origin]))))
+       (dbms-stats! spec table "GATHER_TABLE_STATS(%s, %s, estimate_percent => 1)")
+       (testing "premise: the gather read a sample of the rows"
+         (let [{:keys [num_rows sample_size]} (first (jdbc/query spec [(str "SELECT num_rows, sample_size"
+                                                                            " FROM all_tab_statistics"
+                                                                            " WHERE owner = ? AND table_name = ?"
+                                                                            " AND partition_name IS NULL")
+                                                                       (:schema table) (:name table)]))]
+           (is (< sample_size num_rows))))
+       (testing "a gather of a sample of the rows is sampled"
+         (let [answer (table-statistics database table fields)]
+           (is (= :sampled (get-in answer [:fields (:id a) :origin :kind])))
+           (is (= :sampled (get-in answer [:fields (:id b) :origin :kind])))
+           (is (= :sampled (get-in answer [:row-count :origin :kind])))))))))
+
+(defn- gather-table-then-column-a!
+  "Gather `table`, add 3,000 rows with `b` NULL, and gather only its column `a`, in one call. Returns whether the
+  column `b` and the table have the same `LAST_ANALYZED`."
+  [spec qname table]
+  (jdbc/execute! spec [(str "DELETE FROM " qname " WHERE \"a\" = 100")])
+  (jdbc/execute! spec [(format (str "BEGIN"
+                                    " DBMS_STATS.GATHER_TABLE_STATS('\"%1$s\"', '\"%2$s\"');"
+                                    " INSERT INTO %3$s SELECT 100, NULL FROM dual CONNECT BY LEVEL <= 3000;"
+                                    " COMMIT;"
+                                    " DBMS_STATS.GATHER_TABLE_STATS('\"%1$s\"', '\"%2$s\"',"
+                                    " method_opt => 'FOR COLUMNS \"a\"');"
+                                    " END;")
+                               (:schema table) (:name table) qname)])
+  (= 1 (count (jdbc/query spec [(str "SELECT 1 FROM all_tab_col_statistics c"
+                                     " JOIN all_tab_statistics t ON t.owner = c.owner AND t.table_name = c.table_name"
+                                     " AND t.partition_name IS NULL"
+                                     " WHERE c.owner = ? AND c.table_name = ? AND c.column_name = 'b'"
+                                     " AND c.last_analyzed = t.last_analyzed")
+                                (:schema table) (:name table)]))))
+
+(deftest table-statistics-column-gather-same-second-test
+  (mt/test-driver :oracle
+    (do-with-statistics-table!
+     {:prefix      "kb_stats_same_second"
+      :columns-sql "(\"a\" NUMBER, \"b\" NUMBER)"
+      :insert-sql  (str "INSERT INTO %s SELECT MOD(LEVEL, 10), CASE WHEN MOD(LEVEL, 10) = 0 THEN NULL ELSE LEVEL END"
+                        " FROM dual CONNECT BY LEVEL <= 1000")
+      :fields      ["a" "b"]}
+     (fn [{:keys [database spec qname table] [a b :as fields] :fields}]
+       (testing "premise: the column `b` has the same `LAST_ANALYZED` as the table's later row count"
+         (is (some (fn [_] (gather-table-then-column-a! spec qname table)) (range 5))))
+       (let [answer (table-statistics database table fields)]
+         (testing "the column gathered last is answered"
+           (is (= {:distinct-count 11 :nil% 0.0} (get-in answer [:fields (:id a) :fingerprint :global]))))
+         (testing "a column whose statistics are older than the rows is not answered"
+           (is (nil? (get-in answer [:fields (:id b)])))))))))
+
+(deftest fingerprints-use-optimizer-statistics-test
+  (mt/test-driver :oracle
+    (testing "sync takes the distinct count of a column from the optimizer statistics, which read all the rows"
+      (do-with-statistics-table!
+       {:prefix      "kb_stats_big"
+        :columns-sql "(\"k\" NUMBER)"
+        :insert-sql  "INSERT INTO %s SELECT LEVEL FROM dual CONNECT BY LEVEL <= 20000"
+        :fields      [{:name "k" :base_type :type/Integer :database_type "NUMBER"}]}
+       (fn [{:keys [table] [k] :fields}]
+         (binding [sync.fingerprint/*refingerprint?* true]
+           (sync.fingerprint/fingerprint-table! table))
+         (let [{:keys [fingerprint fingerprint_origin]} (first (field/with-fingerprint-origins
+                                                                 [(t2/select-one :model/Field :id (:id k))]))]
+           (testing "premise: the sample reads at most 10,000 rows, so it counts at most 10,000 values"
+             (is (= 10000 table-rows-sample/max-sample-rows)))
+           (is (= 20000 (get-in fingerprint [:global :distinct-count])))
+           (is (= #{"global.distinct-count" "global.nil%"} (set (map :part (:parts fingerprint_origin)))))
+           (is (every? #(= [:catalog :estimate] [(:source %) (:kind %)]) (:parts fingerprint_origin)))))))))

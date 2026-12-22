@@ -1,5 +1,5 @@
 (ns metabase.driver.oracle
-  (:refer-clojure :exclude [empty? mapv not-empty select-keys])
+  (:refer-clojure :exclude [empty? every? mapv not-empty select-keys])
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
@@ -31,7 +31,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.performance :refer [empty? mapv not-empty select-keys]])
+   [metabase.util.performance :refer [empty? every? mapv not-empty select-keys]])
   (:import
    (com.mchange.v2.c3p0 C3P0ProxyConnection)
    (java.security KeyStore)
@@ -844,25 +844,24 @@
 
 ;;; ------------------------------------------------ Table statistics -----------------------------------------------
 
-(def ^:private table-statistics-timeout-seconds
-  "The time limit of the catalog query for the statistics of a table."
-  15)
-
-(defn- real-time-statistics?
-  "Whether `database` can have real-time statistics, which came with Oracle 19c, whose `ALL_TAB_STATISTICS` has the
-  column `NOTES`. True when its version is not known."
-  [database]
+(mu/defn- real-time-statistics? :- :boolean
+  "Whether the `ALL_TAB_STATISTICS` of `database` has the column `NOTES`, which came with real-time statistics in
+  Oracle 19c. True when the version is not known."
+  [database :- :map]
   (if-let [version (-> database :dbms-version :semantic-version)]
-    (driver.u/semantic-version-gte version [19])
+    (boolean (driver.u/semantic-version-gte version [19]))
     true))
 
-(defn- statistics-rows
-  "The optimizer statistics of the columns of `table` with the table's row count, when they are not stale: Oracle sets
-  `STALE_STATS` to `YES` when more rows changed than the table preference `STALE_PERCENT` allows (10% by default),
-  as its change monitoring last flushed them."
-  [database table]
+(mu/defn- statistics-rows :- [:sequential :map]
+  "The optimizer statistics of the columns of `table`, each with the table's row count and sample size, with
+  kebab-case keys. None when the table's statistics are stale or not global, and none for a column whose statistics
+  are older than the table's row count. Oracle marks statistics stale when the inserts, updates and deletes since the
+  gather are more than the table preference `STALE_PERCENT` of the rows (10% by default)."
+  [database :- :map
+   table    :- :map]
   (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec database)
-              [(str "SELECT c.column_name, c.num_distinct, c.num_nulls, t.num_rows"
+              [(str "SELECT c.column_name, c.num_distinct, c.num_nulls, c.sample_size AS column_sample_size,"
+                    " t.num_rows, t.sample_size"
                     " FROM all_tab_col_statistics c"
                     " JOIN all_tab_statistics t ON t.owner = c.owner AND t.table_name = c.table_name"
                     " AND t.partition_name IS NULL AND t.object_type = 'TABLE'"
@@ -876,39 +875,62 @@
                       " AND (t.notes IS NULL OR t.notes NOT LIKE '%STATS_ON_CONVENTIONAL_DML%')")
                     " AND (c.notes IS NULL OR c.notes NOT LIKE '%STATS_ON_CONVENTIONAL_DML%')")
                (:schema table) (:name table)]
-              {:timeout table-statistics-timeout-seconds}))
+              {:timeout     sql-jdbc.sync/table-statistics-timeout-seconds
+               :identifiers u/->kebab-case-en}))
 
-(defn- column-fingerprint
-  "The partial fingerprint of a column from its statistics: `NUM_DISTINCT` does not count NULL, and a fingerprint does,
-  so a column with NULLs gets one more; 0 means no distinct count."
-  [{:keys [num_distinct num_nulls num_rows]}]
-  (let [nulls (some-> num_nulls long)
-        rows  (some-> num_rows long)]
-    {:global (cond-> {}
-               (and nulls rows (pos? rows))
-               (assoc :nil% (min 1.0 (/ nulls (double rows))))
+(mu/defn- ->long :- [:maybe :int]
+  "`n` as a long, or nil when it is nil or outside the range of a long."
+  [n :- [:maybe number?]]
+  (when (and n (<= Long/MIN_VALUE n Long/MAX_VALUE))
+    (long n)))
 
-               (some-> num_distinct pos?)
-               (assoc :distinct-count (+ (long num_distinct) (if (some-> nulls pos?) 1 0))))}))
+(mu/defn- sampled? :- :boolean
+  "Whether the gather of the statistics in `row` read a sample of the table's rows, not all of them."
+  [{:keys [num-rows sample-size]} :- :map]
+  (let [sample-size (->long sample-size)
+        rows        (->long num-rows)]
+    (boolean (and sample-size rows (< sample-size rows)))))
 
-;; `LAST_ANALYZED` is a `DATE` in the time of the database server, with no time zone, so the origin has no time.
-;; With the default sample size, Oracle reads all the rows and estimates the distinct count, so it is an estimate.
-(defmethod driver/table-statistics :oracle
+(mu/defn- column-fingerprint :- [:maybe ::driver/table-statistics.fingerprint]
+  "The partial fingerprint of a column from its statistics in `row`. `NUM_DISTINCT` does not count NULL and a
+  fingerprint does, so a column with NULLs gets `NUM_DISTINCT` + 1. A `NUM_DISTINCT` of 0 gives no distinct count.
+  Nil when a number is outside the range of a long, when the numbers do not fit the row count, or, after a gather of
+  all the rows, when the column's values and NULLs do not add up to the row count, as for a column whose statistics
+  are older than the row count but have the same `LAST_ANALYZED`."
+  [{:keys [num-distinct num-nulls num-rows column-sample-size] :as row} :- :map]
+  (let [numbers [num-distinct num-nulls num-rows column-sample-size]]
+    (when (every? #(or (nil? %) (->long %)) numbers)
+      (let [[distinct-count nulls rows values] (map ->long numbers)]
+        (when (and nulls
+                   rows
+                   (<= nulls rows)
+                   (<= (or distinct-count 0) (- rows nulls))
+                   (or (sampled? row)
+                       (= rows (+ nulls (or values 0)))))
+          {:global (cond-> {}
+                     (pos? rows)
+                     (assoc :nil% (/ (double nulls) rows))
+
+                     (some-> distinct-count pos?)
+                     (assoc :distinct-count (+ distinct-count (if (pos? nulls) 1 0))))})))))
+
+(mu/defmethod driver/table-statistics :oracle :- ::driver/table-statistics.result
   [_driver database table fields {:keys [want]}]
-  (let [want?    #(or (empty? want) (contains? want %))
-        rows     (when (or (want? :fingerprint) (want? :row-count))
-                   (statistics-rows database table))
-        origin   {:source :catalog :kind :estimate}
-        by-name  (u/index-by :column_name rows)
-        by-field (when (want? :fingerprint)
-                   (into {}
-                         (keep (fn [{:keys [id] field-name :name}]
-                                 (when-let [stats (by-name field-name)]
-                                   (let [fingerprint (column-fingerprint stats)]
-                                     (when (seq (:global fingerprint))
-                                       [id {:fingerprint fingerprint :origin origin}])))))
-                         fields))
-        row-count (some-> (first rows) :num_rows long)]
+  (let [want?     #(or (empty? want) (contains? want %))
+        rows      (when (or (want? :fingerprint) (want? :row-count))
+                    (statistics-rows database table))
+        ;; `LAST_ANALYZED` is a `DATE` in the time of the database server, with no time zone, so the origin has no
+        ;; `:collected-at`. A gather of all the rows, as with the default sample size, estimates the distinct count.
+        origin    {:source :catalog :kind (if (some-> (first rows) sampled?) :sampled :estimate)}
+        by-name   (u/index-by :column-name rows)
+        by-field  (when (want? :fingerprint)
+                    (into {}
+                          (keep (fn [{:keys [id] field-name :name}]
+                                  (when-let [fingerprint (some-> (by-name field-name) column-fingerprint)]
+                                    (when (seq (:global fingerprint))
+                                      [id {:fingerprint fingerprint :origin origin}]))))
+                          fields))
+        row-count (some-> (first rows) :num-rows ->long)]
     (cond-> {}
       (and row-count (want? :row-count)) (assoc :row-count {:value row-count :origin origin})
       (seq by-field)                     (assoc :fields by-field))))
