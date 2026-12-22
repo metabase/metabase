@@ -38,11 +38,10 @@ type CreateSnapshotOpts = Partial<Omit<QuestionHistorySnapshot, "card">> & {
 
 function createSnapshot({
   card,
-  isNative = false,
   parameterValues = {},
   summaryGeneratedExpressions = [],
 }: CreateSnapshotOpts): QuestionHistorySnapshot {
-  return { card, isNative, parameterValues, summaryGeneratedExpressions };
+  return { card, parameterValues, summaryGeneratedExpressions };
 }
 
 describe("isSameHistoryCard", () => {
@@ -99,6 +98,7 @@ describe("getCardToRestore", () => {
         snapshot,
         current: createSnapshot({ card: renamedCard }),
         originalCard: renamedCard,
+        areBothNative: false,
       }),
     ).toEqual(renamedCard);
   });
@@ -115,6 +115,7 @@ describe("getCardToRestore", () => {
         snapshot: createSnapshot({ card: changedCard }),
         current: createSnapshot({ card: savedCard }),
         originalCard: savedCard,
+        areBothNative: false,
       }),
     ).toEqual(changedCard);
   });
@@ -129,6 +130,7 @@ describe("getCardToRestore", () => {
         snapshot: createSnapshot({ card: stepCard }),
         current: createSnapshot({ card: currentCard }),
         originalCard: savedCard,
+        areBothNative: false,
       }),
     ).toEqual({ ...currentCard, display: "bar" });
   });
@@ -150,6 +152,7 @@ describe("getCardToRestore", () => {
         snapshot: createSnapshot({ card: stepCard }),
         current: createSnapshot({ card: currentCard }),
         originalCard: currentCard,
+        areBothNative: false,
       }),
     ).toEqual(stepCard);
   });
@@ -165,9 +168,10 @@ describe("getCardToRestore", () => {
 
     expect(
       getCardToRestore({
-        snapshot: createSnapshot({ card: snapshotCard, isNative: true }),
-        current: createSnapshot({ card: currentCard, isNative: true }),
+        snapshot: createSnapshot({ card: snapshotCard }),
+        current: createSnapshot({ card: currentCard }),
         originalCard: null,
+        areBothNative: true,
       }),
     ).toEqual({ ...snapshotCard, dataset_query: currentCard.dataset_query });
   });
@@ -181,8 +185,9 @@ describe("getCardToRestore", () => {
     expect(
       getCardToRestore({
         snapshot: createSnapshot({ card: snapshotCard }),
-        current: createSnapshot({ card: currentCard, isNative: true }),
+        current: createSnapshot({ card: currentCard }),
         originalCard: null,
+        areBothNative: false,
       }),
     ).toBe(snapshotCard);
   });

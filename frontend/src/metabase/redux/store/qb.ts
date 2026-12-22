@@ -127,7 +127,6 @@ export interface QueryBuilderParentEntityState {
 /** A question state that undo and redo restore. */
 export type QuestionHistorySnapshot = {
   card: Card | UnsavedCard;
-  isNative: boolean;
   parameterValues: ParameterValuesMap;
   summaryGeneratedExpressions: SummaryGeneratedExpression[];
 };

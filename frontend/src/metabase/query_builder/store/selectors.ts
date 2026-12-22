@@ -104,20 +104,14 @@ export const getQuestionHistory = (state: QueryBuilderStoreState) =>
   state.qb.history;
 
 export const getQuestionHistorySnapshot = createSelector(
-  [getCard, getQuestion, getParameterValues, getSummaryGeneratedExpressions],
+  [getCard, getParameterValues, getSummaryGeneratedExpressions],
   (
     card,
-    question,
     parameterValues,
     summaryGeneratedExpressions,
   ): QuestionHistorySnapshot | null =>
-    card != null && question != null
-      ? {
-          card,
-          isNative: Lib.queryDisplayInfo(question.query()).isNative,
-          parameterValues,
-          summaryGeneratedExpressions,
-        }
+    card != null
+      ? { card, parameterValues, summaryGeneratedExpressions }
       : null,
 );
 

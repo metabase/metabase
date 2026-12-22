@@ -50,6 +50,7 @@ type GetCardToRestoreOptions = {
   snapshot: QuestionHistorySnapshot;
   current: QuestionHistorySnapshot;
   originalCard: Card | null;
+  areBothNative: boolean;
 };
 
 /**
@@ -67,6 +68,7 @@ export function getCardToRestore({
   snapshot,
   current,
   originalCard,
+  areBothNative,
 }: GetCardToRestoreOptions): Card | UnsavedCard {
   const stepCard =
     originalCard != null && isSameHistoryCard(snapshot.card, originalCard)
@@ -85,7 +87,7 @@ export function getCardToRestore({
         }
       : stepCard;
 
-  if (snapshot.isNative && current.isNative) {
+  if (areBothNative) {
     return { ...card, dataset_query: current.card.dataset_query };
   }
   return card;
