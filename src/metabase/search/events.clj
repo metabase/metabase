@@ -161,8 +161,8 @@
       (when (seq shared)
         (app-db/with-default-worktree-scope
           (handle-events! shared))
-        ;; Both checks read no table, so an instance that cannot have other worktrees pays nothing for them. The feature
-        ;; is the check, not `remote-sync/worktrees-enabled?`, since a read-only instance keeps the indexes it has.
+        ;; Both checks read no table, so an instance without the feature pays nothing for them. The feature is the
+        ;; check, not `remote-sync/worktrees-enabled?`, since a read-only instance keeps the indexes it has.
         (when (and (search/supports-index?) (premium-features/has-feature? :remote-sync))
           (search.ingestion/in-indexed-worktrees! "the changes to shared rows" #(handle-events! shared))))
       (handle-events! own))))

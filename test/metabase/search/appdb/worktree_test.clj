@@ -447,6 +447,52 @@
              (is (= [worktree-id]
                     (distinct (map (comp #'search.ingestion/message-worktree-id :value) test-queue)))))))))))
 
+(deftest ^:synchronized shared-row-writes-do-not-wait-for-the-index-lock-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (let [table-id   (insert! :model/Table {:db_id (mt/id) :name "worktree_lock_table"})
+          created-id (atom nil)]
+      (try
+        (do-with-worktree-index!
+         (fn [worktree-id]
+           (doseq [[description write!]
+                   [["creating" #(reset! created-id (:id (first (table/create-tables! [{:db_id  (mt/id)
+                                                                                        :name   "worktree_lock_created"
+                                                                                        :active true}]))))]
+                    ["updating" #(table/update-tables! [{:id table-id :display_name "Renamed under the lock"}])]
+                    ["deleting" #(table/delete-tables! [table-id])]]]
+             (let [test-queue (queue/delay-queue)
+                   held       (promise)
+                   release    (promise)]
+               (with-redefs [search.ingestion/queue                test-queue
+                             search.ingestion/pending-updates      (atom 0)
+                             search.ingestion/index-worker-exists? (constantly true)]
+                 ;; a read of the worktree's stale state would sync it, which takes the lock
+                 (mc/swap! (search.index/indexes-handle) assoc-in [worktree-id :next-sync-at] nil)
+                 (let [holder (future
+                                (mc/with-slot-lock (search.index/indexes-handle)
+                                  (deliver held true)
+                                  (deref release 60000 nil)))
+                       _      (is (true? (deref held 10000 ::timed-out)))
+                       writer (future
+                                (mdb/with-default-worktree-scope
+                                  (t2/with-transaction [_conn]
+                                    (write!)))
+                                ::committed)]
+                   (try
+                     (testing (str description " a Table commits while a reindex holds the lock on the tracked indexes")
+                       (is (= ::committed (deref writer 10000 ::waited)))
+                       (testing "and queues the worktree's update"
+                         (is (contains? (into #{} (map (comp #'search.ingestion/message-worktree-id :value)) test-queue)
+                                        worktree-id))))
+                     (finally
+                       (deliver release true)
+                       @holder
+                       ;; the redefs are global, so a write that did wait must finish inside them
+                       (deref writer 10000 nil)))))))))
+        (finally
+          (table/delete-tables! (cond-> [table-id] @created-id (conj @created-id))))))))
+
 (deftest ^:synchronized sync-write-in-every-worktree-updates-main-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)

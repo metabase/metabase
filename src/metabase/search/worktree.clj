@@ -2,10 +2,11 @@
   "The search indexes of remote sync worktrees other than the default one.
   A worktree's index is built when the worktree is created, and after the default worktree's index is initialized, as
   after an upgrade. A search that finds no index of its worktree also requests the build.
-  Once built, the writes made in the worktree keep its index current. Each rebuild of the default worktree's index,
-  hourly and on request, and each change of the site locale rebuilds the worktrees' indexes too: as the default
-  worktree's does, the rebuild repairs what incremental updates miss, such as a failed batch, and refreshes view
-  counts, which are written without an event."
+  Once built, the writes made in the worktree, and the writes to Tables and Databases made in any worktree, keep its
+  index current; see [[metabase.search.events]]. Each rebuild of the default worktree's index, hourly and on request,
+  and each change of the site locale rebuilds the worktrees' indexes too: as the default worktree's does, the rebuild
+  repairs what incremental updates miss, such as a failed batch, and refreshes view counts, which are written without
+  an event."
   (:require
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]

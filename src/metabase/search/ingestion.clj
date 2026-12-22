@@ -461,16 +461,19 @@
   have one, by calling `f` in the scope of each.
   An exception in one worktree is logged and counted, and the others still apply, as [[first-failure]] decides. An
   exception finding the worktrees is logged and counted too, and applies to none of them.
-  Either way the write stands."
+  Either way the write stands.
+  The worktrees are listed when this is called, so one whose first index is still being built can miss the change until
+  its next rebuild."
   [what f]
   ;; Each read and each worktree's writes are [[isolated]], since a synchronous write can run in the caller's
   ;; transaction.
+  ;; Whether an engine takes the writes is left to [[bulk-ingest!]]: the check can wait for the lock that a reindex
+  ;; holds on the tracked indexes, and the caller's transaction would keep its row locks meanwhile.
   (try
     (first-failure
      (fn [worktree-id]
        (mdb/with-worktree-scope worktree-id
-         (isolated #(when (seq (search.engine/writing-engines))
-                      (f)))))
+         (isolated f)))
      (fn [worktree-id e]
        (analytics/inc! :metabase-search/index-error)
        (log/errorf e "Failed to apply %s to the search index of worktree %d" what worktree-id))
