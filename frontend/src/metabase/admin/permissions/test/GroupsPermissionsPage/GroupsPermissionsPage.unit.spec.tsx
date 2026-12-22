@@ -253,6 +253,38 @@ describe("GroupsPermissionsPage", () => {
       ).toBeInTheDocument();
     });
 
+    it("shows a group it has loaded before at once, while it refetches its permissions", async () => {
+      const analysts = createMockGroup({ id: 3, name: "Analysts" });
+      const analystsPermissions = createMockPermissionsGraph({
+        groups: [analysts],
+        databases: [TEST_DATABASE],
+      });
+      const refetch = defer<PermissionsGraph>();
+      let isRefetching = false;
+      // Registered first, so it answers before the default route
+      fetchMock.get(`path:/api/permissions/graph/group/${analysts.id}`, () =>
+        isRefetching ? refetch.promise : analystsPermissions,
+      );
+      await setup({
+        initialRoute: `/admin/permissions/data/group/${analysts.id}`,
+        groups: [...TEST_GROUPS, analysts],
+      });
+
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: "Administrators" }),
+      );
+      isRefetching = true;
+      await userEvent.click(screen.getByRole("menuitem", { name: "Analysts" }));
+
+      expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("row", { name: /Sample Database/ }),
+      ).toBeInTheDocument();
+
+      refetch.resolve(analystsPermissions);
+      await waitFor(() => {});
+    });
+
     it("should show 'Cancel' and 'Save Changes' when user makes changes to permissions", async () => {
       await setup();
 

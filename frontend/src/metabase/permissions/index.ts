@@ -61,6 +61,8 @@ export {
 } from "./selectors/confirmations";
 export {
   getDataFocusSidebar,
+  getHasLoadedDatabaseDataPermissions,
+  getHasLoadedGroupDataPermissions,
   getDatabasesPermissionEditor,
   getGroupsDataPermissionEditor,
   getGroupsSidebar,
