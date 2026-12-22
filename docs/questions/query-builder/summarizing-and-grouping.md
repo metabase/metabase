@@ -242,6 +242,8 @@ To summarize or group by something that isn't a column yet, write a [custom expr
 
 To edit a formula, click its chip. To rename it, double-click the chip, or press F2 while the chip has focus.
 
+If you don't name a formula, Metabase names it after its text. When you rename a custom column that the formula uses, Metabase updates the formula's name to match. Names that you typed stay the same.
+
 **Clear all** removes the custom columns that you added in the sidebar. It keeps the custom columns that you added in the editor.
 
 ![Writing a formula in the formula bar](https://cdn.metabase.com/docs/cc5dd1696944e56cd8252bb154c7a35415093994082df7a3f2304aa54ede2acd/summarize-sidebar-formula.png)

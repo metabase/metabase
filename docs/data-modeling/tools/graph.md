@@ -30,6 +30,7 @@ The dependency graph tracks the relationships between Metabase entities:
 - [Dashboards](../../dashboards/introduction.md)
 - [Documents](../../documents/introduction.md)
 - [Data apps](../../data-apps/start.md)
+- [Tests](./tests.md) and [test fixtures](./tests.md#test-fixtures)
 
 Dependency graph will also show the dependencies of Metabase entities on the tables that serve as data sources for those entities.
 

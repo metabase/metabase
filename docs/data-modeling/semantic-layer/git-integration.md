@@ -18,6 +18,8 @@ Git integration syncs:
 - Transforms: their tags, tests, folders, and Python libraries.
 - [Other collections](#syncing-other-collections) you choose: their questions, models, dashboards, documents, timelines, and events.
 
+You can [turn off syncing for the Library or for transforms](#choose-whether-to-sync-the-library-and-transforms). Data apps always sync.
+
 Metabase doesn't sync any of your data. All Metabase stores in Git are [YAML files](../../installation-and-operation/serialization.md#example-of-a-serialized-question) that describe your analytics content. Your actual data stays in your databases and never leaves your Metabase.
 
 ## How Git integration works
@@ -132,9 +134,9 @@ In the Metabase that you use for development:
 
 6. Choose what to sync:
 
-   - Find **Collections to sync**. In Admin, expand **Advanced** to see it. Metabase always syncs the Library and transforms.
-   - To version questions, models, dashboards, and documents, turn on the toggle for the collections that hold them. See [Syncing other collections](#syncing-other-collections).
-   - If you turn on **Protect the main branch**, Metabase hides **Collections to sync**.
+   - Leave **Sync the Library** and **Sync transforms** on, unless you want to [keep either one out of your repository](#choose-whether-to-sync-the-library-and-transforms). In Admin, expand **Advanced** to see these settings. If your Metabase doesn't have a Library yet, you'll only see **Sync transforms**.
+   - To version questions, models, dashboards, and documents, go to **Collections to sync** and turn on the toggle for the collections that hold them. See [Syncing other collections](#syncing-other-collections).
+   - If you turn on **Protect the main branch**, Metabase hides these settings and doesn't save changes to them. Save your choices first, then turn on **Protect the main branch**.
 
 7. Click **Set up git integration**.
 
@@ -215,10 +217,25 @@ On self-hosted Metabases, you can also set up Git integration on a production Me
 - [`MB_GIT_SYNC_TYPE`](../../configuring-metabase/environment-variables.md#mb_git_sync_type). Use `read-only` for a production Metabase and `read-write` for a development Metabase.
 - [`MB_GIT_SYNC_TOKEN`](../../configuring-metabase/environment-variables.md#mb_git_sync_token)
 - [`MB_GIT_SYNC_BRANCH`](../../configuring-metabase/environment-variables.md#mb_git_sync_branch)
+- [`MB_GIT_SYNC_TRANSFORMS`](../../configuring-metabase/environment-variables.md#mb_git_sync_transforms). Set to `true` to sync transforms. The default is `false`.
 - [`MB_GIT_SYNC_AUTO_IMPORT`](../../configuring-metabase/environment-variables.md#mb_git_sync_auto_import)
 - [`MB_GIT_SYNC_AUTO_IMPORT_RATE`](../../configuring-metabase/environment-variables.md#mb_git_sync_auto_import_rate)
 
 The earlier `MB_REMOTE_SYNC_*` variable names still work.
+
+## Choose whether to sync the Library and transforms
+
+To change whether your development Metabase syncs the Library or transforms:
+
+1. Go to **Admin** > **Settings** > **Git integration** and expand **Advanced**.
+2. Turn **Sync the Library** or **Sync transforms** on or off. Metabase hides these settings when **Protect the main branch** is on.
+3. Click **Save changes**.
+
+If synced content depends on content that you want to stop syncing, Metabase won't save the change.
+
+> **If you stop syncing the Library or transforms, your next push deletes their files from your repository.** The content stays in your development Metabase, but any Metabase that pulls from the branch loses it.
+
+When a pull adds a Library or transforms from the repository, Metabase starts syncing them. For example, a new production Metabase starts syncing transforms the first time it pulls from a repository that has them. The exception is when you set the `MB_GIT_SYNC_TRANSFORMS` environment variable: then only the variable decides whether transforms sync.
 
 ## Syncing transforms
 
@@ -227,7 +244,7 @@ Git integration versions your [transforms](../transforms/transforms-overview.md)
 - **Jobs don't sync.** Each Metabase keeps its own jobs. Tag your transforms with the built-in hourly, daily, weekly, or monthly tags so the matching built-in jobs can run them on every Metabase, or create the jobs you need on each Metabase. On a new Metabase, the built-in jobs start disabled, and pulling transforms doesn't enable them. [Re-enable](../transforms/jobs-and-runs.md#re-enable-jobs) the jobs you need on each Metabase.
 - **Built-in tags and the default `common.py` don't sync.** Only custom tags and Python libraries you've changed are tracked.
 - **Transform syncing is all or nothing.** Metabase syncs your entire transforms namespace. You can't selectively sync specific transform folders.
-- **You can't edit transforms on a Metabase that publishes from Git.** Keeping transforms read-only prevents unintended overwrites on subsequent pulls.
+- **You can't edit synced transforms on a Metabase that's set to Read-only.** Keeping transforms read-only prevents unintended overwrites on subsequent pulls.
 - **Use different databases for dev and production.** If you use transforms with Git integration, your development and production Metabases should connect to separate databases that share _identical_ schemas. If you use the same database for both, dev transforms would also change production data.
 
 ## Local file repositories

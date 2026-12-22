@@ -59,7 +59,7 @@ When setting up a custom SMTP server on Metabase Cloud, you'll configure these f
 
 Once you set up your SMTP, you'll be able to [Configure email settings](#configure-email-settings).
 
-You can edit these settings at any time. You can also toggle between this custom SMTP server and the server managed by Metabase Cloud.
+You can edit these settings at any time. If you change the host, port, security, or username, you'll need to enter the SMTP password again before you can save. You can also toggle between this custom SMTP server and the server managed by Metabase Cloud.
 
 ## Set up email on self-hosted Metabases
 
@@ -88,6 +88,8 @@ To set up email on self-hosted Metabase:
 - **SMTP Password**: Your SMTP account password.
 
 3. Click **Save changes**.
+
+If you later change the host, port, security, or username, you'll need to enter the SMTP password again before you can save. If an environment variable sets the password, change the connection in your deployment instead.
 
 ## Configure email settings
 

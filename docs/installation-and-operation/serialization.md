@@ -250,6 +250,7 @@ Metabase will read the imported YAML files and look for [Entity IDs](#metabase-u
 - If you import an item with an [`entity_id`](#metabase-uses-entity-ids-to-identify-metabase-items) that doesn't exist in your target Metabase, Metabase will create a new item.
 - If you import an item with an `entity_id` that already exists in your target Metabase, the import will overwrite the existing item. In particular, this means that if you export a question, then make a change in an exported YAML file — like rename a question by directly editing the `name` field — and then import the edited file back, Metabase will try to apply the changes you made to the YAML.
 - If you import an item with no `entity_id`, or with `entity_id: null`, Metabase will create a new item.
+- If you import an item with no `creator_id`, Metabase sets the creator to the person who runs the import via the API. If you import with the CLI, the creator is Metabase's internal user.
 - All items and data sources referenced in YAML must either exist in the target Metabase already, or be included in the import. For example, if an exported YAML has the field `collection_id: onou5H28Wvy3kWnjxxdKQ`, then the collection `onou5H28Wvy3kWnjxxdKQ` must already exist in the target instance, or there must be a YAML file with the export of a collection that has this ID.
 
 ## Export options
@@ -349,10 +350,15 @@ Sets the name of the directory that holds the exported YAML files.
 
 You can import and export serialized Metabase data via Metabase's API, which makes serialization possible for [Metabase Cloud](https://www.metabase.com/cloud) deployments.
 
-There are two endpoints:
+To move content between Metabases:
 
 - `POST /api/ee/serialization/export`
 - `POST /api/ee/serialization/import`
+
+To [check or clean up exported files](#check-exported-files-before-you-import-them) without importing them:
+
+- `POST /api/ee/serialization/lint`
+- `POST /api/ee/serialization/normalize`
 
 > We use `POST`, not `GET`, for the `/export` endpoint. The export operation does not modify your Metabase, but it's long and intensive, so we use `POST` to prevent accidental exports.
 
@@ -384,7 +390,7 @@ See [Export options](#export-options) for the full list.
 
 ### You must compress your files when serializing via API calls
 
-To keep file sizes over the network under control, both the `export` and `import` endpoints expect GZIP-compressed Tar files (`.tgz`).
+To keep file sizes over the network under control, the serialization endpoints use GZIP-compressed Tar files (`.tgz`).
 
 #### Compress a directory
 
@@ -401,6 +407,38 @@ To extract/unzip a directory:
 ```sh
 tar -xvf  metabase_data.tgz
 ```
+
+### Check exported files before you import them
+
+If you edit exported files by hand, or generate them with a script, you can check the files before you import them. Both of these endpoints need an admin's API key, and neither changes your Metabase.
+
+To find problems in the files, send the compressed files to `/lint`:
+
+```sh
+curl -X POST \
+  -H 'X-API-Key: YOUR_API_KEY' \
+  -F 'file=@metabase_data.tgz' \
+  'https://metabase.example.com/api/ee/serialization/lint'
+```
+
+Metabase returns a JSON report that lists each problem with its file:
+
+- **Errors** make the report's `status` `failed`. A file has an error if Metabase can't read the file, if the item doesn't match the format for its type, or if the item refers to an Entity ID that isn't in the files.
+- **Warnings** don't change the `status`. You'll get a warning when an item refers to a database, table, or field that isn't in the files.
+
+The report covers only the files you send. If an item refers to something that's already in the target Metabase, but not in the files, the report still lists it.
+
+To rewrite the files the way Metabase exports them, send them to `/normalize`:
+
+```sh
+curl -X POST \
+  -H 'X-API-Key: YOUR_API_KEY' \
+  -F 'file=@metabase_data.tgz' \
+  'https://metabase.example.com/api/ee/serialization/normalize' \
+  -o normalized.tar.gz
+```
+
+Metabase returns the same files in a new archive, without the fields that Metabase doesn't recognize. If Metabase can't read a file, or an item doesn't match the format for its type, the request fails with a `422` error.
 
 ## Serialization workflow example
 
