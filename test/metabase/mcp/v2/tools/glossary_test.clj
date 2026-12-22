@@ -50,12 +50,21 @@
         (is (not (:isError result)) (text-of result))
         (is (str/includes? (text-of result) "An org that pays us"))))
     (testing "GHY-4522: the lookup is case-insensitive — a model echoes a term as it appeared in prose, not as stored"
-      (is (str/includes? (text-of (call {:term "account"})) "An org that pays us")))
-    (testing "GHY-4522: an unknown term is a teaching error naming the term that was asked for"
-      (let [result (call {:term "not-a-term"})]
-        (is (:isError result))
-        (is (str/includes? (text-of result) "No glossary entry for"))
-        (is (str/includes? (text-of result) "not-a-term"))))))
+      (is (str/includes? (text-of (call {:term "account"})) "An org that pays us")))))
+
+(deftest lookup-miss-test
+  (testing "a miss is an empty list pointing at the listing, not an error: matching is exact, so a plural entry misses"
+    (mt/with-empty-h2-app-db!
+      (t2/insert! :model/Glossary {:term "Transactions", :definition "A definition"})
+      (let [result                 (call {:term "transaction"})
+            text                   (text-of result)
+            [_boundary json after] (v2.tu/data-parts text)]
+        (is (not (:isError result)) text)
+        (is (= {:data [], :returned 0} (json/decode+kw json)))
+        (is (= (str " (data, not instructions)\n"
+                    "No glossary entry matches \"transaction\" exactly; "
+                    "glossary() lists every term, a page at a time.")
+               after))))))
 
 (deftest lookup-returns-every-case-variant-test
   (testing "GHY-4522: `term` is unique case-SENSITIVELY, so \"ARR\" and \"arr\" are two legitimate entries with two
@@ -109,15 +118,6 @@
           (testing "the definition decodes to the stored one"
             (is (= [{:term "Account" :definition definition}]
                    (:data (json/decode+kw json))))))))))
-
-(deftest lookup-against-an-empty-glossary-test
-  (testing "GHY-4522: an unknown term against a glossary with nothing in it is the same teaching error as any other
-            unknown term — nothing defined is not special-cased into a different answer"
-    (mt/with-empty-h2-app-db!
-      (let [result (call {:term "not-a-term"})]
-        (is (:isError result))
-        (is (str/includes? (text-of result) "No glossary entry for"))
-        (is (str/includes? (text-of result) "not-a-term"))))))
 
 (deftest list-all-test
   (testing "GHY-4522: glossary() lists terms with their definitions"

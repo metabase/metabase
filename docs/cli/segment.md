@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb segment"
-summary: "Manage Metabase segments."
+summary: "Manage segments."
 ---
 
 # mb segment
 
-Manage Metabase segments.
+Manage segments.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

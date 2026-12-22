@@ -398,7 +398,9 @@
                        "with a new certificate when its old one expires. So when SAML sign-in fails since about "
                        "that date, that new certificate is the most likely cause, and the admin saves the current "
                        "certificate of the identity provider in Metabase. A refused signature shows as \"SAML "
-                       "response validation failed\" in the logs and on the sign-in page")))
+                       "response validation failed\" in the logs and on the sign-in page. When a tenant or group "
+                       "message follows \"SAML response validation failed:\" in the logs, the signature passed, so "
+                       "the certificate is not the cause")))
            "set, but Metabase cannot read it as an X.509 certificate"))))
 
 (defn- synced-group-mappings

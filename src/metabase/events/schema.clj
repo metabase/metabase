@@ -143,6 +143,11 @@
    [:version {:optional true} :string]
    [:message {:optional true} [:maybe :string]]])
 
+;; A remote sync worktree was created, empty until someone working in it pulls.
+(mr/def :event/remote-sync-worktree-create
+  [:map {:closed true}
+   [:worktree-id pos-int?]])
+
 ;; security advisory events
 
 (mr/def :event/security-advisory-match

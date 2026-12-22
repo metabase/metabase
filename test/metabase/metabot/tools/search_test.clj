@@ -17,6 +17,7 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools :as metabot.tools]
+   [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.search :as search]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.permissions.core :as perms]
@@ -372,6 +373,33 @@
                                retry-note
                                "</no-results>"]}
                (explain #'search/search-tool {:keyword_queries ["zzz" "broken"]} {:use_verified_content true})))))))
+
+(deftest empty-search-has-no-instructions-test
+  (mt/with-dynamic-fn-redefs [search/search (constantly [])]
+    (let [output (:output (invoke-search [#'search/search-tool] {:keyword_queries ["brex cards"]}))]
+      (is (str/includes? output "<no-results>"))
+      (is (str/includes? output retry-note))
+      (is (not (str/includes? output "<instructions>"))))))
+
+(deftest search-result-has-no-instructions-test
+  (mt/with-test-user :rasta
+    (do-with-search-stub!
+     [:search.engine/appdb]
+     {"orders" (for [id [1 2 3]] {:id id :model "card" :name (str "Orders " id)})}
+     (fn []
+       (let [output (:output (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}))]
+         (is (str/includes? output "Total results: 3"))
+         (is (str/ends-with? output "</result>"))
+         (is (not (str/includes? output "<instructions>"))))))))
+
+(deftest ^:parallel search-descriptions-hold-the-result-rules-test
+  (let [description #(:description (tools/declaration %))]
+    (doseq [tool [search/search-tool search/nlq-search-tool]]
+      (doseq [text ["ranked" "`can_write=true`" "fallback"]]
+        (is (str/includes? (description tool) text) text)))
+    (is (str/includes? (description search/sql-search-tool) "ranked"))
+    (doseq [tool [search/search-tool search/nlq-search-tool search/sql-search-tool]]
+      (is (not (str/includes? (description tool) "](metabase://"))))))
 
 (deftest ^:parallel unsupported-search-entity-types-test
   (mt/with-dynamic-fn-redefs [search/search (fn [_] (throw (ex-info "Search must not run" {})))]

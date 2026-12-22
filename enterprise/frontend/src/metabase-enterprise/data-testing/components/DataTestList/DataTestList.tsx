@@ -45,10 +45,11 @@ export function DataTestList<K extends DataTestType>({
 }: DataTestListProps<K>) {
   const definition = getDataTestTypeDefinition(testType);
   const {
-    data: tests,
-    isLoading: isLoadingTests,
+    currentData: tests,
+    isFetching: isFetchingTests,
     error: testsError,
   } = definition.useListTestsQuery(subjectId);
+  const isLoadingTests = isFetchingTests && tests === undefined;
   const { isLoading: isLoadingReadOnly, error: readOnlyError } =
     definition.useReadOnly({ subjectId, tests: tests ?? [] });
 
