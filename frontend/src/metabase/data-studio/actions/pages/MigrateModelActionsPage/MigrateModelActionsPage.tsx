@@ -1,5 +1,6 @@
 import { useDisclosure, useElementSize } from "@mantine/hooks";
 import cx from "classnames";
+import { useState } from "react";
 import { t } from "ttag";
 
 import { useSearchQuery } from "metabase/api";
@@ -26,8 +27,14 @@ export function MigrateModelActionsPage() {
   const { ref: containerRef, width: containerWidth } = useElementSize();
   const [isResizing, { open: startResizing, close: stopResizing }] =
     useDisclosure();
+  const [convertedActionIds, setConvertedActionIds] = useState<
+    WritebackActionId[]
+  >([]);
   const { actionId } = getParsedParams(location);
-  const searchResults = getModelActionResults(data?.data ?? []);
+  const searchResults = getModelActionResults(
+    data?.data ?? [],
+    convertedActionIds,
+  );
   const isSelectedActionListed = searchResults.some(
     (result) => result.id === actionId,
   );
@@ -68,6 +75,10 @@ export function MigrateModelActionsPage() {
           onResizeStart={startResizing}
           onResizeStop={stopResizing}
           onClose={() => handleSelect(undefined)}
+          onConvert={(id) => {
+            setConvertedActionIds((ids) => [...ids, id]);
+            handleSelect(undefined);
+          }}
         />
       )}
     </Flex>

@@ -213,4 +213,20 @@ describe("MigrateModelActionsPage", () => {
       within(modal).queryByText("The action's public link keeps working."),
     ).not.toBeInTheDocument();
   });
+
+  it("drops a converted action from the list while search still returns it", async () => {
+    setup();
+
+    await moveAction("Refund order");
+    await getConvertBody(QUERY_ACTION.id);
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("row", { name: /Refund order/ }),
+      ).not.toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole("row", { name: /Update order/ }),
+    ).toBeInTheDocument();
+  });
 });

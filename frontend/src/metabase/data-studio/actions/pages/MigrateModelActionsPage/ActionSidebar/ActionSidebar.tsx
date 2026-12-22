@@ -18,6 +18,7 @@ type ActionSidebarProps = {
   onResizeStart: () => void;
   onResizeStop: () => void;
   onClose: () => void;
+  onConvert: (actionId: WritebackActionId) => void;
 };
 
 export const ActionSidebar = memo(function ActionSidebar({
@@ -26,6 +27,7 @@ export const ActionSidebar = memo(function ActionSidebar({
   onResizeStart,
   onResizeStop,
   onClose,
+  onConvert,
 }: ActionSidebarProps) {
   const {
     data: action,
@@ -63,7 +65,11 @@ export const ActionSidebar = memo(function ActionSidebar({
           <Stack gap="xl">
             <SidebarHeader action={action} card={card} onClose={onClose} />
             <LocationSection card={card} />
-            <MoveSection action={action} card={card} onMove={onClose} />
+            <MoveSection
+              action={action}
+              card={card}
+              onMove={() => onConvert(action.id)}
+            />
             <InfoSection action={action} />
           </Stack>
         )}

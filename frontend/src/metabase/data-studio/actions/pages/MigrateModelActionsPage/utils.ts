@@ -1,6 +1,6 @@
 import type { Location } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { SearchResult } from "metabase-types/api";
+import type { SearchResult, WritebackActionId } from "metabase-types/api";
 
 export function getParsedParams(
   location: Location,
@@ -14,6 +14,11 @@ export function getParsedParams(
 
 export function getModelActionResults(
   searchResults: SearchResult[],
+  convertedActionIds: WritebackActionId[],
 ): SearchResult[] {
-  return searchResults.filter((result) => result.model_id != null);
+  return searchResults.filter(
+    (result) =>
+      result.model_id != null &&
+      !convertedActionIds.includes(Number(result.id)),
+  );
 }
