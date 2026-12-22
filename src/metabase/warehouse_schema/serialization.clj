@@ -2,7 +2,8 @@
   "The SerDes of Fields, their Dimensions, FieldValues and user settings, and the user settings of Tables."
   (:require
    [clojure.string :as str]
-   [metabase.serialization.core :as serialization]))
+   [metabase.serialization.core :as serialization]
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -18,7 +19,7 @@
 (defn field-entity-ref
   "The ref of a Field `entity`, the ref of its parent Field or Table with its name."
   [{:keys [table_id parent_id name]}]
-  (conj (or parent_id table_id) name))
+  (conj (vec (u/seek sequential? [parent_id table_id])) name))
 
 (defn field-storage-paths
   "The storage path of each of the Field `entities`, under `fields/` of its Table by its dotted name."
@@ -52,6 +53,20 @@
   [entities _ctx]
   (field-paths-with-suffix entities "___fieldvalues"))
 
+(defn- ref-value
+  "`v`, the value of an identity column of an entity, as a ref holds it, the way the default ref does."
+  [v]
+  (cond
+    (string? v)  (str/trim v)
+    (keyword? v) (u/qualified-name v)
+    :else        v))
+
+(defn field-values-entity-ref
+  "The ref of a FieldValues `entity`, the ref of its Field with its type. A file without a type holds the full
+  FieldValues of its Field, which the app DB stores with the type `full`."
+  [{:keys [field_id type]}]
+  [(ref-value field_id) (ref-value (or type "full"))])
+
 (defn field-user-settings-storage-paths
   "The storage path of each of the FieldUserSettings `entities`, the one of its Field with a `___fieldusersettings`
   suffix."
@@ -67,9 +82,42 @@
                 {:label (nth table_id 2) :suffix "___tableusersettings"}))
         entities))
 
-(defn table-user-settings-import-dependencies
-  "The Collection each of the TableUserSettings `entities` depends on, if any."
-  [entities]
-  (mapv (fn [{:keys [collection_id]}]
-          (cond-> #{} collection_id (conj [:model/Collection collection_id])))
+(defn- column-dependencies
+  "For each of `entities`, the set of `[model ref]` of the refs in its columns, by `column->model`."
+  [column->model entities]
+  (mapv (fn [entity]
+          (into #{} (keep (fn [[column model]] (some->> (get entity column) (vector model)))) column->model))
         entities))
+
+(defn table-import-dependencies
+  "The Database each of the Table `entities` depends on."
+  [entities]
+  (column-dependencies {:db_id :model/Database} entities))
+
+(defn field-import-dependencies
+  "The Table, parent Field and foreign key target each of the Field `entities` depends on."
+  [entities]
+  (column-dependencies {:table_id           :model/Table
+                        :parent_id          :model/Field
+                        :fk_target_field_id :model/Field}
+                       entities))
+
+(defn dimension-import-dependencies
+  "The Fields each of the Dimension `entities` depends on."
+  [entities]
+  (column-dependencies {:field_id :model/Field, :human_readable_field_id :model/Field} entities))
+
+(defn field-values-import-dependencies
+  "The Field each of the FieldValues `entities` depends on."
+  [entities]
+  (column-dependencies {:field_id :model/Field} entities))
+
+(defn field-user-settings-import-dependencies
+  "The Fields each of the FieldUserSettings `entities` depends on."
+  [entities]
+  (column-dependencies {:field_id :model/Field, :fk_target_field_id :model/Field} entities))
+
+(defn table-user-settings-import-dependencies
+  "The Table and the Collection, if any, each of the TableUserSettings `entities` depends on."
+  [entities]
+  (column-dependencies {:table_id :model/Table, :collection_id :model/Collection} entities))

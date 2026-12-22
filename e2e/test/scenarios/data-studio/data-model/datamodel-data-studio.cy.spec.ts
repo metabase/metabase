@@ -666,7 +666,10 @@ describe("scenarios > data studio > datamodel > table editing", () => {
         );
         cy.findByLabelText("Last updated at").should("exist"); // Testing the actual value is done in TableMetadata.unit.spec.tsx
         cy.findByLabelText("View count").should("have.text", viewCount);
-        cy.findByLabelText("Est. row count").should("not.exist");
+        // MySQL gives an estimate from its table statistics, which is approximate
+        cy.findByLabelText("Est. row count")
+          .invoke("text")
+          .should("match", /^[\d,]+$/);
         cy.findByLabelText("Dependencies").should("have.text", "0");
         cy.findByLabelText("Dependents").should("have.text", "0");
 
@@ -896,12 +899,12 @@ type TableLookup = {
 };
 
 function selectOwnerByName(ownerLabel: string) {
-  cy.findByRole("textbox", { name: "Owner" }).click();
+  cy.findByRole("combobox", { name: "Owner" }).click();
   H.popover().contains(ownerLabel).click();
 }
 
 function selectOwnerByEmail(email: string) {
-  cy.findByRole("textbox", { name: "Owner" }).clear().type(email);
+  cy.findByRole("combobox", { name: "Owner" }).clear().type(email);
   H.popover().contains(email).click();
 }
 

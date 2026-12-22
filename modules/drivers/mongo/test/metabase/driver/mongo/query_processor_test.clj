@@ -18,6 +18,7 @@
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.date-time-zone-functions-test :as qp.datetime-test]
    [metabase.query-processor.pivot :as qp.pivot]
+   [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.test :as mt]
@@ -60,6 +61,17 @@
            [{}]
            [{"expression_2~share" {"$divide" ["$count-where-141638" "$count-141639"]}}
             {"expression_2" {"$multiply" [2 "$expression_2~share"]}}]]))))
+
+(deftest ^:parallel zero-limit-compilation-test
+  (qp.store/with-metadata-provider meta/metadata-provider
+    (binding [driver/*driver* :mongo]
+      (let [query              (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                   (lib/aggregate (lib/count)))
+            zero-limit-query   (mongo.qp/mbql->native (assoc-in query [:stages 0 :limit] 0))
+            positive-limit-query (mongo.qp/mbql->native (lib/limit query 1))]
+        (is (= ["count"] (:projections zero-limit-query) (:projections positive-limit-query)))
+        (is (= {"$match" {"$expr" {"$eq" [1 0]}}} (last (:query zero-limit-query))))
+        (is (= {"$limit" 1} (last (:query positive-limit-query))))))))
 
 (deftest relative-datetime-test
   (mt/test-driver :mongo
@@ -527,29 +539,8 @@
   (mt/test-driver :mongo
     (mt/dataset qp.datetime-test/times-mixed
       (mt/with-metadata-provider (mt/id)
-        ;; date arithmetic doesn't supports until mongo 5+
         (when (driver/database-supports? :mongo :date-arithmetics (mt/db))
-          (testing "date arithmetic with date columns"
-            (let [[col-type field-id] [:date (mt/id :times :d)]]
-              (doseq [op               [:datetime-add :datetime-subtract]
-                      unit             [:year :quarter :month :day]
-                      {:keys [expected query]}
-                      [{:expected [(qp.datetime-test/datetime-math op #t "2004-03-19 00:00:00" 2 unit)
-                                   (qp.datetime-test/datetime-math op #t "2008-06-20 00:00:00" 2 unit)
-                                   (qp.datetime-test/datetime-math op #t "2012-11-21 00:00:00" 2 unit)
-                                   (qp.datetime-test/datetime-math op #t "2012-11-21 00:00:00" 2 unit)]
-                        :query   {:expressions {"expr" [op [:field field-id nil] 2 unit]}
-                                  :fields      [[:expression "expr"]]}}
-                       {:expected (into [] (frequencies
-                                            [(qp.datetime-test/datetime-math op #t "2004-03-19 00:00:00" 2 unit)
-                                             (qp.datetime-test/datetime-math op #t "2008-06-20 00:00:00" 2 unit)
-                                             (qp.datetime-test/datetime-math op #t "2012-11-21 00:00:00" 2 unit)
-                                             (qp.datetime-test/datetime-math op #t "2012-11-21 00:00:00" 2 unit)]))
-                        :query    {:expressions {"expr" [op [:field field-id nil] 2 unit]}
-                                   :aggregation [[:count]]
-                                   :breakout    [[:expression "expr"]]}}]]
-                (testing (format "%s %s function works as expected on %s column for driver %s" op unit col-type driver/*driver*)
-                  (is (= (set expected) (set (qp.datetime-test/test-datetime-math query)))))))))))))
+          (qp.datetime-test/check-date-arithmetic [:d]))))))
 
 (deftest ^:parallel expr-test
   (mt/test-driver

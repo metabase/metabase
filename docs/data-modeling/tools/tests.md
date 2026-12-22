@@ -360,4 +360,4 @@ Tests send their inputs and checks to the entity's database as SQL, so running a
 - [Transforms overview](../transforms/transforms-overview.md)
 - [Transform inspector](../transforms/inspector.md)
 - [Metabase CLI](../../installation-and-operation/metabase-cli.md)
-- [Remote Sync](../semantic-layer/remote-sync.md)
+- [Git integration](../semantic-layer/git-integration.md)

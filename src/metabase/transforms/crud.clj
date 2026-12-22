@@ -172,7 +172,7 @@
         target-table (transforms-base.u/target-table (transforms-base.i/target-db-id transform) target :active true)]
     (-> transform
         (t2/hydrate :last_run :transform_tag_ids :creator :owner :can_read :can_write :can_run)
-        (assoc :table target-table)
+        (assoc :table (some-> target-table (t2/hydrate :can_write)))
         transforms.u/add-source-readable)))
 
 (mu/defn create-transform! :- ::transforms.schema/transform

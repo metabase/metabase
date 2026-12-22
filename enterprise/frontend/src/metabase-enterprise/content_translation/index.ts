@@ -1,4 +1,5 @@
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
+import { isEmbedPreview } from "metabase/embedding/config";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
 import { ContentTranslationConfiguration } from "./components";
@@ -41,8 +42,12 @@ export function initializePlugin() {
           return;
         }
 
+        // In the embed preview, we use the base path with the admin session.
+        // The token route refuses the preview token, because it is unsigned.
         dictionaryEndpointStore.setEndpoint(
-          `${getDictionaryBasePath}/${encodedToken}`,
+          isEmbedPreview()
+            ? getDictionaryBasePath
+            : `${getDictionaryBasePath}/${encodedToken}`,
         );
       },
       translateDisplayNames,

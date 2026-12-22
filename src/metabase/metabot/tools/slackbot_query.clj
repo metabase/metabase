@@ -61,14 +61,11 @@
                               :link  (streaming/query->question-url (:query structured) display)}
                        title   (assoc :title title)
                        display (assoc :display display))]
-      ;; Before, this returned `:instructions` and no `:output`, so the adapters fell back to
-      ;; printing the whole result map — the model was shown the EDN of the resolved query as well
-      ;; as the sentence. `:output` is the only thing the model reads now.
-      {:output            (str "<result>\n"
-                               "Query created. The visualization will be posted as a separate "
-                               "follow-up message in the thread with the query results.\n"
-                               "</result>\n"
-                               "<instructions>\n" instruction-text "\n</instructions>")
+      {:output            (construct/notebook-query-output
+                           (str "Query created. The visualization will be posted as a separate "
+                                "follow-up message in the thread with the query results.")
+                           instruction-text
+                           (:notebook-warnings structured))
        :structured-output structured
        :data-parts        [(streaming/adhoc-viz-part viz)]})))
 

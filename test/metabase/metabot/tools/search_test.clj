@@ -17,11 +17,13 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools :as metabot.tools]
+   [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.search :as search]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search-core]
    [metabase.search.engine :as search.engine]
    [metabase.search.test-util :as search.tu]
@@ -354,7 +356,7 @@
                 :notes        ["Total results: 0"
                                "<no-results>"
                                "Only these entity types were searched: dashboard, metric. If other types could match, add them to `entity_types`."
-                               "This Metabot searches only curated content, such as verified items and items in official collections."
+                               "This Metabot searches only curated content."
                                "This Metabot searches only inside its own collection."
                                retry-note
                                "</no-results>"]}
@@ -367,10 +369,37 @@
                 :notes        ["Total results: 0"
                                failed-note
                                "<no-results>"
-                               "This Metabot searches only curated content, such as verified items and items in official collections."
+                               "This Metabot searches only curated content."
                                retry-note
                                "</no-results>"]}
                (explain #'search/search-tool {:keyword_queries ["zzz" "broken"]} {:use_verified_content true})))))))
+
+(deftest empty-search-has-no-instructions-test
+  (mt/with-dynamic-fn-redefs [search/search (constantly [])]
+    (let [output (:output (invoke-search [#'search/search-tool] {:keyword_queries ["brex cards"]}))]
+      (is (str/includes? output "<no-results>"))
+      (is (str/includes? output retry-note))
+      (is (not (str/includes? output "<instructions>"))))))
+
+(deftest search-result-has-no-instructions-test
+  (mt/with-test-user :rasta
+    (do-with-search-stub!
+     [:search.engine/appdb]
+     {"orders" (for [id [1 2 3]] {:id id :model "card" :name (str "Orders " id)})}
+     (fn []
+       (let [output (:output (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}))]
+         (is (str/includes? output "Total results: 3"))
+         (is (str/ends-with? output "</result>"))
+         (is (not (str/includes? output "<instructions>"))))))))
+
+(deftest ^:parallel search-descriptions-hold-the-result-rules-test
+  (let [description #(:description (tools/declaration %))]
+    (doseq [tool [search/search-tool search/nlq-search-tool]]
+      (doseq [text ["ranked" "`can_write=true`" "fallback"]]
+        (is (str/includes? (description tool) text) text)))
+    (is (str/includes? (description search/sql-search-tool) "ranked"))
+    (doseq [tool [search/search-tool search/nlq-search-tool search/sql-search-tool]]
+      (is (not (str/includes? (description tool) "](metabase://"))))))
 
 (deftest ^:parallel unsupported-search-entity-types-test
   (mt/with-dynamic-fn-redefs [search/search (fn [_] (throw (ex-info "Search must not run" {})))]
@@ -881,6 +910,49 @@
                    (u/for-map [hit (get-in result [:structured-output :data])]
                      [(:id hit) (select-keys hit [:in_library :curated])])))))))))
 
+(deftest search-tool-official-flag-follows-mark-official-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:official-collections :remote-sync :content-verification}
+      (search.tu/with-appdb-search-if-available-without-fallback
+        (mt/with-temp [:model/Collection {official-id :id} {:authority_level "official"}
+                       :model/Collection {synced-id :id}   {:is_remote_synced true}
+                       :model/Collection {plain-id :id}    {}]
+          (mt/with-model-cleanup [:model/Card]
+            (let [mp     (mt/metadata-provider)
+                  metric {:type                   :metric
+                          :creator_id             api/*current-user-id*
+                          :database_id            (mt/id)
+                          :display                :scalar
+                          :visualization_settings {}
+                          :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                      (lib/aggregate (lib/count)))}
+                  [official-metric synced-metric verified-metric]
+                  (card/create-cards! [(assoc metric :name "OfficialFlag Cedar" :collection_id official-id)
+                                       (assoc metric :name "OfficialFlag Maple" :collection_id synced-id)
+                                       (assoc metric :name "OfficialFlag Birch" :collection_id plain-id)])
+                  flags-by-id #(u/for-map [hit (get-in (invoke-search [#'search/search-tool]
+                                                                      {:keyword_queries ["OfficialFlag"]
+                                                                       :entity_types    ["metric"]})
+                                                       [:structured-output :data])]
+                                 [(:id hit) (assoc (select-keys hit [:official :verified :moderated_status])
+                                                   :authority_level (get-in hit [:collection :authority_level]))])]
+              (mt/with-verified! {:card [(:id verified-metric)]}
+                (testing "while synced content is official, only synced content is official, and nothing is verified"
+                  (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+                    (is (= {(:id official-metric) {:official false, :verified false, :authority_level nil}
+                            (:id synced-metric)   {:official true, :verified false, :authority_level nil}
+                            (:id verified-metric) {:official false, :verified false, :authority_level nil}}
+                           (flags-by-id)))))
+                (testing "while it isn't, content in Official collections is official, and verified content is verified"
+                  (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+                    (is (= {(:id official-metric) {:official true, :verified false, :authority_level "official"}
+                            (:id synced-metric)   {:official false, :verified false, :authority_level nil}
+                            (:id verified-metric) {:official         false
+                                                   :verified         true
+                                                   :moderated_status "verified"
+                                                   :authority_level  nil}}
+                           (flags-by-id)))))))))))))
+
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"
     (let [result {:model "dataset"
@@ -1281,6 +1353,11 @@
         (mt/with-test-user :rasta
           (is (= [(assoc hit :can_write false)]
                  (#'search/validate-and-enrich-documents false [hit]))))
+        (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-id)
+        (testing "a non-admin with write access gets can_write from the narrow rows"
+          (mt/with-test-user :rasta
+            (is (= [(assoc hit :can_write true)]
+                   (#'search/validate-and-enrich-documents false [hit])))))
         (perms/revoke-collection-permissions! (perms-group/all-users) collection-id)
         (mt/with-test-user :rasta
           (is (empty? (#'search/validate-and-enrich-documents false [hit]))))))))
@@ -1484,6 +1561,26 @@
             (mt/with-test-user :rasta
               (is (empty? (search/entity-refs->search-results refs))))))))))
 
+(deftest entity-refs->search-results-verified-follows-mark-official-test
+  (mt/with-test-user :crowberto
+    (mt/with-temp [:model/Card {verified-id :id} {:type :model}
+                   :model/Card {plain-id :id}    {:type :model}
+                   :model/ModerationReview _     {:moderated_item_id   verified-id
+                                                  :moderated_item_type "card"
+                                                  :moderator_id        (mt/user->id :crowberto)
+                                                  :status              "verified"
+                                                  :most_recent         true}]
+      (let [verified #(into #{}
+                            (comp (filter :verified) (map :id))
+                            (search/entity-refs->search-results [{:model "model" :id verified-id}
+                                                                 {:model "model" :id plain-id}]))]
+        (testing "while synced content is official, no model is verified"
+          (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+            (is (= #{} (verified)))))
+        (testing "while synced content isn't official, the model whose latest review is verified is verified"
+          (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+            (is (= #{verified-id} (verified)))))))))
+
 (def ^:private metric-source-keys
   "Every key [[metabase.metabot.tools.util/metric-source-fields]] can set, so `select-keys` over it asserts presence and
   absence in one comparison."
@@ -1587,7 +1684,8 @@
                                (let [captured (atom ::unset)]
                                  (mt/with-dynamic-fn-redefs [search-core/ranked-results
                                                              (fn [context]
-                                                               (reset! captured (:collection context))
+                                                               (reset! captured
+                                                                       (get-in context [:filters :collection-id]))
                                                                [])]
                                    (search/search (merge {:term-queries ["anything"]
                                                           :entity-types ["dashboard"]

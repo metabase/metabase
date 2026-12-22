@@ -1,0 +1,22 @@
+name:
+  unexpected: true
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+slug:
+  unexpected: true
+type:
+  unexpected: true
+parent_id:
+  unexpected: true
+personal_owner_id:
+  unexpected: true
+namespace:
+  unexpected: true
+authority_level:
+  unexpected: true
+serdes/meta:
+- model: Collection
+archived_directly:
+  unexpected: true

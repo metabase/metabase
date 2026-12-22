@@ -31,7 +31,6 @@ import {
   matchPath,
   navigate,
 } from "metabase/router";
-import { getSetting } from "metabase/settings";
 import * as Urls from "metabase/urls";
 import { getBasename } from "metabase/utils/basename";
 import { retry } from "metabase/utils/retry";
@@ -67,6 +66,8 @@ import {
   getMessageIdToRewind,
   getMessages,
   getMetabotConversationId,
+  getMetabotName,
+  getMetabotSuggestedCodeEdits,
   getPromptText,
   getUserPromptMessage,
 } from "./selectors";
@@ -445,7 +446,7 @@ export const submitInput = createAsyncThunk<
       const result = await sendMessageRequestPromise;
 
       if (isRejected(result)) {
-        const metabotName = getSetting(getState(), "metabot-name");
+        const metabotName = getMetabotName(getState(), conversationId);
         return {
           prompt: rawPrompt,
           success: false,
@@ -564,7 +565,8 @@ type SavedDashboardDestination = {
  * It leaves the user where they are when:
  * - they moved while the turn ran, or are moving now;
  * - they already see the saved dashboard;
- * - leaving would discard unsaved work.
+ * - leaving would discard unsaved work;
+ * - a code edit is waiting for the user in the open editor.
  */
 const openTurnDestination =
   (
@@ -572,7 +574,7 @@ const openTurnDestination =
     savedDashboard: SavedDashboardDestination | undefined,
     startUrl: string | undefined,
   ) =>
-  (dispatch: Dispatch) => {
+  (dispatch: Dispatch, getState: () => State) => {
     const viewedDashboardId = getViewedDashboardId();
     const isChartWhileOnDashboard =
       proposal.type === "generated-entity" &&
@@ -588,8 +590,14 @@ const openTurnDestination =
     const isViewingDestination =
       destination.type === "saved-dashboard" &&
       destination.dashboardId === viewedDashboardId;
+    const hasPendingCodeEdit = Object.values(
+      getMetabotSuggestedCodeEdits(getState()),
+    ).some((edit) => edit?.active);
     const shouldStay =
-      hasUserMoved || isViewingDestination || hasUnsavedChanges();
+      hasUserMoved ||
+      isViewingDestination ||
+      hasPendingCodeEdit ||
+      hasUnsavedChanges();
     if (shouldStay) {
       return;
     }
@@ -923,7 +931,7 @@ export const sendAgentRequest = createAsyncThunk<
 
       const handled = handleResponseError(
         error,
-        getSetting(getState(), "metabot-name"),
+        getMetabotName(getState(), request.conversation_id),
       );
       if (handled.error.type === "unknown") {
         console.error(error);

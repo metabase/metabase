@@ -1,4 +1,4 @@
-(ns metabase.notification.db
+(ns ^{:instrument/args true} metabase.notification.db
   "Application database queries for the notification module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods,
   and transactions."
@@ -374,11 +374,6 @@
   [recipients :- [:sequential {:min 1} NotificationRecipientRow]]
   (u/prog1 (mdb/insert-returning-instances! :model/NotificationRecipient recipients)
     (change-log/log-changes! :model/NotificationRecipient :insert <>)))
-
-(mu/defn recipient
-  "The NotificationRecipient with `recipient-id`, or nil."
-  [recipient-id :- ms/PositiveInt]
-  (t2/select-one :model/NotificationRecipient :id recipient-id))
 
 (mu/defn delete-handlers!
   "Delete the NotificationHandlers with `handler-ids` with their NotificationRecipients, returning the number of

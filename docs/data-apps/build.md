@@ -1,13 +1,11 @@
 ---
-title: Data apps (beta)
+title: Data apps
 summary: Data apps are custom apps that an AI coding agent builds on your semantic layer. They show your data in any layout you want, and can let people add, edit, and delete rows.
 ---
 
-# Data apps (beta)
+# Data apps
 
 ![An example data app: a sales overview of a storefront](https://cdn.metabase.com/docs/a48e3eb34be4b7dcb9939c731414a17aa2f0e231ae75b8fafc6c0582974bb808/example-data-app.png)
-
-> **Beta:** Data apps are in beta.
 
 {% include plans-blockquote.html feature="Data apps" is_plural=true %}
 
@@ -22,23 +20,23 @@ This page is the reference for data apps. To set up your tools and build your fi
 - A Pro or Enterprise plan.
 - An admin account. Only admins can build and manage apps.
 - An AI coding agent, like Claude Code or Codex.
-- The [Metabase CLI](../installation-and-operation/metabase-cli.md) (`mb`), version 0.5.10 or later. To update the CLI, run `mb upgrade`.
-- Node.js 22.12 or later on your computer.
-- A Git repository that your Metabases connect to with [Remote sync](../data-modeling/semantic-layer/remote-sync.md), and permission to push to it. Metabase gets apps from the repository, which also keeps each app's source code.
+- The [Metabase CLI](../installation-and-operation/metabase-cli.md) (`mb`), version 0.5.14 or later. To update the CLI, run `mb upgrade`.
+- Node.js on your computer: version 22 (22.22.2 or later), version 24 (24.15 or later), or version 26 or later.
+- A Git repository that your Metabases connect to with [Git integration](../data-modeling/semantic-layer/git-integration.md), and permission to push to it. Metabase gets apps from the repository, which also keeps each app's source code.
 - A Metabase where your agent builds each app. See [Choose where to build apps](#choose-where-to-build-apps).
-- A [semantic layer](../data-modeling/semantic-layer/library.md) with the [published tables](../data-modeling/semantic-layer/published-tables.md) and metrics that your apps read. Your agent can publish tables and create metrics on a Metabase in Read-write mode while it builds an app. See [Publish tables to your semantic layer](#publish-tables-to-your-semantic-layer).
+- A [semantic layer](../data-modeling/semantic-layer/library.md) with the [published tables](../data-modeling/semantic-layer/published-tables.md) and metrics that your apps read. Your agent can publish tables and create metrics on a Metabase that's set to **Read-write** while it builds an app. See [Publish tables to your semantic layer](#publish-tables-to-your-semantic-layer).
 - If your apps write data, a PostgreSQL or MySQL database with [data actions turned on](../data-modeling/data-actions.md#turn-on-data-actions-for-a-database). Only these databases support actions. An app that only shows data can read from any database that Metabase connects to.
 
 ## Choose where to build apps
 
 Your agent builds and ships each app from a Metabase that it logs in to. You can set this up in two ways:
 
-- **A development Metabase and a production Metabase (recommended).** Set up two Metabases: one for trying things out, and one for the content that people rely on. Your agent builds each app on the development Metabase, where it can also publish tables and create metrics for the app. You review the app before it reaches production. To set this up, connect both Metabases to the same Git repository with [Remote sync](../data-modeling/semantic-layer/remote-sync.md): your development Metabase in Read-write mode, and your production Metabase in Read-only mode.
+- **A development Metabase and a production Metabase (recommended).** Set up two Metabases: one for trying things out, and one for the content that people rely on. Your agent builds each app on the development Metabase, where it can also publish tables and create metrics for the app. You review the app before it reaches production. To set this up, connect both Metabases to the same Git repository with [Git integration](../data-modeling/semantic-layer/git-integration.md): your development Metabase set to **Read-write**, and your production Metabase set to **Read-only**.
 - **Only your production Metabase.** This setup has fewer steps, but each change that your agent ships goes to production without review. [Getting started with data apps](./getting-started.md) uses this setup.
 
 The rest of this page uses a development Metabase and a production Metabase. Here's how an app gets from your agent to the people who open it:
 
-![A flow diagram of the development to production workflow for a data app. An AI coding agent starts a local app preview, which reads and writes data through a development Metabase. The agent also pushes the app to a Git repository. If the development Metabase has changes to tables or metrics, it pushes those changes to the repository too. First, the development Metabase, in Read-write mode, pulls the app's branch, and you check the app. Then you merge the branch, and a production Metabase, in Read-only mode, pulls the app. You set permissions on the production Metabase, and people open the app.](https://cdn.metabase.com/docs/332e1f560fd194c5618cb88f672ff9f34e113b00bcabf0e2a4f7f3136bf4bbd8/data-app-flow.png)
+![A flow diagram of the development to production workflow for a data app. An AI coding agent starts a local app preview, which reads and writes data through a development Metabase. The agent also pushes the app to a Git repository. If the development Metabase has changes to tables or metrics, it pushes those changes to the repository too. First, the development Metabase pulls the app's branch, and you check the app. Then you merge the branch, and a production Metabase pulls the app. You set permissions on the production Metabase, and people open the app.](https://cdn.metabase.com/docs/332e1f560fd194c5618cb88f672ff9f34e113b00bcabf0e2a4f7f3136bf4bbd8/data-app-flow.png)
 
 To see how this works with only one Metabase, check out the [single Metabase workflow](./getting-started.md).
 
@@ -49,24 +47,22 @@ Your agent builds your app on the tables that are [published](../data-modeling/s
 If your app needs a table that isn't published, your agent stops and tells you what's missing. How you publish depends on how your Metabase syncs with your Git repository:
 
 - **No repository yet.** Ideally, publish your tables now, before you connect a repository. You can [publish the tables yourself](../data-modeling/semantic-layer/published-tables.md#publish-a-table-from-the-semantic-layer). Or start your agent in any folder, and ask it to create your semantic layer and publish the tables that your app needs.
-- **Read-write mode** (Metabase can also write to the repository). Publish the tables yourself, or ask your agent to publish them. Your agent pushes the tables to the repository when it [ships the app](#ship-the-app-to-your-development-metabase).
-- **Read-only mode** (Metabase only reads from the repository). You can't change your semantic layer in Metabase directly. You (or your agent) can only change the semantic layer via Remote sync.
+- **Read-write** (Metabase can also write to the repository). Publish the tables yourself, or ask your agent to publish them. Your agent pushes the tables to the repository when it [ships the app](#ship-the-app-to-your-development-metabase).
+- **Read-only** (Metabase only reads from the repository). You can't change your semantic layer in Metabase directly. You (or your agent) can only change the semantic layer via Git integration.
 
 ## What a data app can read and write
 
 A data app runs with the permissions of the person who opens it. Their [data permissions](../permissions/data.md), including [row and column security](../permissions/row-and-column-security.md), apply to everything the app reads from Metabase. If row and column security applies to a person on any table in a database, that person can't run the app's actions on that database.
 
-An app can read:
+A live app can run only the questions in its own collection. The app's code can also run unsaved queries on the results of those questions, like a filter or a summary. The app can't query tables, [segments](../data-modeling/semantic-layer/segments.md), [measures](../data-modeling/semantic-layer/measures.md), or metrics directly. Tables and the metrics in your [semantic layer](../data-modeling/semantic-layer/library.md) can be sources for the app's questions. The app can also read table and field metadata, and the field values that the person who opens the app has access to.
 
-- Tables, with their [segments](../data-modeling/semantic-layer/segments.md) and [measures](../data-modeling/semantic-layer/measures.md).
-- The metrics in your [semantic layer](../data-modeling/semantic-layer/library.md), but no other metrics.
-- The questions in the app's own collection, but no other questions.
+The [preview on your computer](#preview-the-app-on-your-computer) runs the app's questions from the app's code, not from the app's collection. This means the preview can query tables directly, with their segments, measures, and metrics, but can't run saved questions.
 
 An app can write data only through the actions in its own collection.
 
 Your agent writes the questions and actions that the app needs in the app's code, and generates the app's collection with those items. The collection can hold only questions and actions. Items follow these rules:
 
-- Questions must be built with the query builder, not SQL, and must start from a table. So a question can't start from another saved question or model, even one in the app's collection. Questions also can't have explicit joins, custom columns, parameters, or more than one stage. But a question can use columns from linked tables through foreign keys, and the metrics in your semantic layer.
+- Questions must be built with the query builder, not SQL, and must start from a table. So a question in the collection can't start from another saved question or model, even one in the same collection. Questions also can't have explicit joins, custom columns, parameters, or more than one stage. But a question can use columns from linked tables through foreign keys, and the metrics in your semantic layer.
 - Actions are table actions, which insert, update, or delete one row of a table by its primary key. Apps can't use SQL actions or model actions.
 - Items in the collection can't be archived or made public. Questions in the collection can't be embedded.
 
@@ -87,7 +83,7 @@ The app's collection changes only when Metabase pulls it from your repository. Y
 For every step, from installing your tools to opening the app, check out [Getting started with data apps](./getting-started.md). That guide builds on one Metabase. With a development Metabase, do these things differently:
 
 - **Log the CLI in to your development Metabase**, not your production Metabase.
-- **Build each app on its own branch.** Ask your agent to create the branch on your development Metabase and in your clone, or [create a branch](../data-modeling/semantic-layer/remote-sync.md#creating-a-branch) on your development Metabase and switch your clone to it. If you build on the branch that your production Metabase pulls from (by default, your main branch), the app goes to production without review.
+- **Build each app on its own branch.** Ask your agent to create the branch on your development Metabase and in your clone, or [create a worktree](../data-modeling/semantic-layer/worktrees.md#create-a-worktree) for a new branch on your development Metabase and switch your clone to that branch. If you build on the branch that your production Metabase pulls from (by default, your main branch), the app goes to production without review.
 
 The agent stops if the directory isn't a clone of the repository that your development Metabase syncs with, or if the clone isn't on the branch that your development Metabase tracks. See [what syncs with a data app](#what-syncs-with-a-data-app).
 
@@ -103,22 +99,88 @@ To let other people open the app, [add their groups](./manage.md#choose-who-can-
 
 ## Preview the app on your computer
 
-> **The preview changes real data:** The preview runs the app's actions against the database that your development Metabase connects to. If that's your production data warehouse, the adds, edits, and deletes that you try out in the preview change your production data. Try out actions on rows that you add for testing.
+> **The preview changes real data:** The preview runs the app's actions against the database connected to the Metabase that you build on. If that's your production data warehouse, the adds, edits, and deletes that you try out in the preview change your production data. Try out actions on rows that you add for testing.
 
-The agent starts a preview of the app at a `localhost` address on your computer. The preview gets its data from your development Metabase, but it runs the app's questions and actions from the app's code, so your development Metabase doesn't need the app yet. Open the preview in your browser, and keep the tab open while the agent works: the agent reads the app's errors from the open preview. To start the preview again later, ask your agent.
+The agent starts a preview of the app at a `localhost` address on your computer. The preview gets its data from the Metabase that you build on: your development Metabase, or your production Metabase if that's the only one you have. The preview runs the app's questions and actions from the app's code, so that Metabase doesn't need the app yet. Open the preview in your browser, and keep the tab open while the agent works: the agent reads the app's errors from the open preview. To start the preview again later, ask your agent.
 
 In the preview, the app has a **Diagnostics** button, which shows the errors that the agent reads. The app in Metabase doesn't have this button.
 
-The preview needs an admin [API key](../people-and-groups/api-keys.md). The agent asks before it creates the key on your development Metabase. Then the agent writes the key into a `.env.local` file that Git ignores, and deletes the key when it's done. If your session ends before the agent deletes the key, [delete the key](../people-and-groups/api-keys.md#deleting-api-keys) yourself. The key's name starts with `data-app`. Since the preview uses an admin key, it shows what an admin can see, not what the app's viewers can see.
+The preview needs an admin [API key](../people-and-groups/api-keys.md). The agent asks before it creates the key on the Metabase that you build on. Then the agent writes the key into a `.env.local` file that Git ignores, and deletes the key when it's done. If your session ends before the agent deletes the key, [delete the key](../people-and-groups/api-keys.md#deleting-api-keys) yourself. The key's name starts with `data-app`. Since the preview uses an admin key, it shows what an admin can see, not what the app's viewers can see.
 
 If your agent can't create the key, for example because its permission settings block it, [create an API key](../people-and-groups/api-keys.md#create-an-api-key) in the **Administrators** group yourself. Then put it in a `.env.local` file at the root of your clone of the repository:
 
 ```text
-DATA_APP_MB_URL=<your development Metabase URL>
+DATA_APP_MB_URL=<the URL of the Metabase that you build on>
 DATA_APP_MB_API_KEY=<your API key>
 ```
 
 Delete the key when you no longer need the preview.
+
+## Test the app
+
+Your agent writes tests for the app while it builds the app, and runs them before it ships. The tests live with the app's source code in your repository, but they aren't part of the bundle that Metabase runs. An app has two kinds of tests:
+
+| Tests            | What they check                                                                                      | What they need                                                      |
+| ---------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Unit tests       | Each component shows the right thing for the data it gets. The data is made up.                      | Nothing. Unit tests don't connect to Metabase.                      |
+| End-to-end tests | In a real browser, each page opens, shows data, and responds to filters and links. The data is real. | The [preview's](#preview-the-app-on-your-computer) URL and API key. |
+
+**Passing tests don't mean the numbers are right.** Your agent writes both the app and its tests, so if it misunderstands what you asked for, the tests can pass anyway. Before you ship, compare the app's key numbers with a metric or question that you trust, using the same filters and date range.
+
+To get more useful end-to-end tests, tell your agent what to check. For example:
+
+```text
+Test that when I filter the orders table by "refunded", refunded orders show up and paid orders don't.
+```
+
+If your agent built the app with a Metabase CLI earlier than 0.5.14, the app has no tests. Update the CLI, then ask your agent to add tests to the app.
+
+To run the tests yourself, go to the app's directory, `data_apps/<slug>/`. The first time that you run the tests on a computer, install the app's packages, and the browser that the end-to-end tests use:
+
+```sh
+npm ci
+npx playwright install chromium
+```
+
+The end-to-end tests start the preview if it isn't already running, so they need the preview's API key. Your agent deletes that key when it's done. To run the end-to-end tests after that, [create a key and put it in `.env.local`](#preview-the-app-on-your-computer) again.
+
+> **End-to-end tests can change real data:** Like the preview, end-to-end tests run against the database connected to the Metabase that you build on. If you build on your production Metabase, that's your production data. Your agent should check an action's form without submitting it, unless you say that the tests can write to the database. Say so only if you can afford to change the data in that database.
+
+Then run the tests:
+
+```sh
+npm run test:unit
+npm run test:e2e
+```
+
+### Fix charts that fail after your Metabase's IDs change
+
+The app's code stores the IDs of your tables, fields, and metrics. If you reset your Metabase or build on another one, charts can fail in the preview and the end-to-end tests. To update the IDs, ask your agent:
+
+```text
+Regenerate the schema of the orders-overview app from my Metabase, then run the app's tests.
+```
+
+### Run the tests in CI
+
+To check each change before you merge it, run the tests in your repository's CI, like GitHub Actions. Unit tests need only a [version of Node.js that data apps support](#requirements-for-data-apps). End-to-end tests also need to connect to a Metabase:
+
+1. On the Metabase that you build on, [create an API key](../people-and-groups/api-keys.md#create-an-api-key) in the **Administrators** group. Use a separate key for CI.
+2. In the CI job, set these environment variables:
+   - `DATA_APP_MB_URL`: The URL of the Metabase that you build on. The job must be able to reach this URL. A different Metabase won't work, because the tests use this Metabase's IDs for tables, fields, and metrics.
+   - `DATA_APP_MB_API_KEY`: The API key. Save the key as a secret in your CI provider, and set the variable from the secret.
+
+3. Have the job run these commands in the app's directory:
+
+   ```sh
+   npm ci
+   npm run typecheck
+   npm run test:unit
+   npx playwright install --with-deps chromium
+   npm run test:e2e
+   ```
+
+**The API key gives full admin access to your Metabase**, so make the secret available only to people and jobs that you trust with that access. If you can't do that, run only the unit tests in CI.
 
 ## Ship the app to your development Metabase
 
@@ -130,23 +192,23 @@ Ship the app to my development Metabase.
 
 The agent does these steps for you, for a new app and for each change to an app:
 
-1. If your development Metabase has changes to synced content that the app reads, like a table that your agent just published, [push your changes](../data-modeling/semantic-layer/remote-sync.md#pushing-changes-to-git) to the app's branch. Then pull the branch in your local clone.
+1. If your development Metabase has changes to synced content that the app reads, like a table that your agent just published, [push your changes](../data-modeling/semantic-layer/git-integration.md#pushing-changes-to-git) to the app's branch. Then pull the branch in your local clone.
 2. Commit the app's directory, `data_apps/<slug>/`, and the `collections/data_apps/` directory, which holds the app's collection, together, and push the branch.
-3. On your development Metabase, [pull the changes](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-from-git).
+3. On your development Metabase, [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git).
 
 Then check the app at `/apps/<slug>` on your development Metabase.
 
 ## Move the app to production
 
-After you check the app on your development Metabase, do these steps yourself:
+After you check the app on your development Metabase, and [its tests pass](#test-the-app), do these steps yourself:
 
-1. Merge your branch into the branch that your production Metabase pulls from, for example with a [pull request](../data-modeling/semantic-layer/remote-sync.md#step-4-create-a-pull-request).
-2. On your production Metabase (in Read-only mode), [pull the changes](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-from-git). If your production Metabase uses [auto-sync](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-automatically), it pulls the changes on its own within five minutes.
+1. Merge your branch into the branch that your production Metabase pulls from, for example with a [pull request](../data-modeling/semantic-layer/git-integration.md#step-4-create-a-pull-request).
+2. On your production Metabase, [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git). If [automatic pulls](../data-modeling/semantic-layer/git-integration.md#pulling-changes-automatically) are on, your production Metabase pulls the changes on its own within five minutes.
 3. The first time that you move an app to production, [add the groups](./manage.md#choose-who-can-open-an-app) that can open the app on your production Metabase. Then check the **Data access** column on the app's **Permissions** tab. If it says **Missing N tables**, [give the group access to those tables](./manage.md#check-that-groups-can-see-the-apps-data).
 
 Metabase doesn't sync an app's group access or its [status](./manage.md#make-an-app-live-or-a-draft) (live or draft), so each Metabase keeps its own. The first pull creates the app on your production Metabase as live, and only admins can open it until you add groups there. Later pulls keep the app's status on production, so you can make the app a draft on production without changing it on development.
 
-Your production Metabase also needs the tables and metrics that the app reads. They go to production with the app when you pull in the changes from the repo via Remote sync. If your app uses actions, you must [turn on data actions](../data-modeling/data-actions.md#turn-on-data-actions-for-a-database) on the production databases that the app writes to.
+Your production Metabase also needs the tables and metrics that the app reads. They go to production with the app when you pull in the changes from the repo via Git integration. If your app uses actions, you must [turn on data actions](../data-modeling/data-actions.md#turn-on-data-actions-for-a-database) on the production databases that the app writes to.
 
 ## What syncs with a data app
 
@@ -171,7 +233,7 @@ Then [move the app to production](#move-the-app-to-production).
 
 To set up the branch yourself before you start your agent:
 
-1. On your development Metabase, [switch to the branch](../data-modeling/semantic-layer/remote-sync.md#switching-branches) that your production Metabase pulls from, and [pull the changes](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-from-git). Then [create a branch](../data-modeling/semantic-layer/remote-sync.md#creating-a-branch) for the change.
+1. On your development Metabase, [check out the main branch](../data-modeling/semantic-layer/worktrees.md#switch-worktrees), and [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git). Then [create a worktree](../data-modeling/semantic-layer/worktrees.md#create-a-worktree) for the change.
 2. In your local clone of your Git repository, pull the latest changes, and switch to the new branch.
 
 Your repository keeps each version of the app, with the bundle and the source code that it was built from. To go back to an earlier version, revert the change in your repository, merge the revert, and pull the changes into your Metabases. If two people change the same app on different branches, the app's bundle and collection conflict when you merge the second branch. Merge the source code, and ask your agent to generate the collection and build the app again.

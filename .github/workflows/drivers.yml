@@ -35,7 +35,7 @@ jobs:
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: backend_all
+      filters: backend_all driver_all_versions
 
   # This job determines which driver tests should run based on PR context.
   # All decision logic is consolidated in mage driver-decisions.
@@ -418,7 +418,7 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-mysql-mariadb:
-    needs: [determine-driver-skips, runners]
+    needs: [gate, determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mysql-mariadb-should-run == 'true' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mysql-mariadb'] }}
     # On slow runners MySQL Driver Tests run past 40 minutes and time out a few namespaces short of the end.
@@ -470,6 +470,15 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        exclude: >-
+          ${{ github.event_name == 'pull_request'
+          && needs.gate.outputs.force-run == 'false'
+          && needs.gate.outputs.matched != ''
+          && !contains(fromJSON(needs.gate.outputs.matched), 'driver_all_versions')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-all-drivers')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-mysql-mariadb')
+          && fromJSON('[{"version":{"name":"MariaDB 10.6"}},{"version":{"name":"MySQL 8"}}]')
+          || fromJSON('[]') }}
 
     services:
       mysql:
@@ -538,14 +547,14 @@ jobs:
             ${{ matrix.job.test-args }}
             :exclude-tags '[ ${{ matrix.job.exclude-tag }} ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]'
       - name: Cleanup python-runner
-        if: always()
+        if: ${{ always() && matrix.job.needs-python-runner == true }}
         uses: ./.github/actions/cleanup-python-runner
         with:
           upload-logs: ${{ steps.test-driver.outcome == 'failure' }}
           logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-mongo:
-    needs: [determine-driver-skips, runners]
+    needs: [gate, determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-should-run == 'true' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo'] }}
     timeout-minutes: 40
@@ -568,6 +577,15 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        exclude: >-
+          ${{ github.event_name == 'pull_request'
+          && needs.gate.outputs.force-run == 'false'
+          && needs.gate.outputs.matched != ''
+          && !contains(fromJSON(needs.gate.outputs.matched), 'driver_all_versions')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-all-drivers')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-mongo')
+          && fromJSON('[{"version":{"name":"MongoDB 6.0"}}]')
+          || fromJSON('[]') }}
     env:
       CI: 'true'
       DRIVERS: mongo
@@ -768,7 +786,7 @@ jobs:
         logs-artifact-suffix: motherduck-transforms-python
 
   be-tests-oracle:
-    needs: [determine-driver-skips, runners]
+    needs: [gate, determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.oracle-should-run == 'true' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-oracle'] }}
     timeout-minutes: 40
@@ -792,6 +810,15 @@ jobs:
               user: ''
               password: ''
               enable-ssl-tests: true
+        exclude: >-
+          ${{ github.event_name == 'pull_request'
+          && needs.gate.outputs.force-run == 'false'
+          && needs.gate.outputs.matched != ''
+          && !contains(fromJSON(needs.gate.outputs.matched), 'driver_all_versions')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-all-drivers')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-oracle')
+          && fromJSON('[{"version":{"name":"Oracle 18.4"}}]')
+          || fromJSON('[]') }}
     env:
       CI: 'true'
       DRIVERS: oracle
@@ -835,7 +862,7 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-postgres:
-    needs: [determine-driver-skips, runners]
+    needs: [gate, determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.postgres-should-run == 'true' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-postgres'] }}
     timeout-minutes: 50
@@ -875,6 +902,15 @@ jobs:
             test-args: >-
               :only-tags [:mb/transforms-python-test]
             needs-python-runner: true
+        exclude: >-
+          ${{ github.event_name == 'pull_request'
+          && needs.gate.outputs.force-run == 'false'
+          && needs.gate.outputs.matched != ''
+          && !contains(fromJSON(needs.gate.outputs.matched), 'driver_all_versions')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-all-drivers')
+          && !contains(github.event.pull_request.labels.*.name, 'ci:run-postgres')
+          && fromJSON('[{"version":{"name":"Postgres 14.x"}}]')
+          || fromJSON('[]') }}
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     env:
       # __ADDITIONAL_EXCLUDED_TAG__: ${{ !inputs.force-run && ':mb/old-migrations-test' || '' }}
@@ -906,7 +942,9 @@ jobs:
       # partition of the driver tests needs more than the default of 100 connections.
       - name: Start Postgres
         run: |
+          # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
           docker run -d --name postgres -p 5432:5432 \
+            --tmpfs /tmp/pgdata:rw -e PGDATA=/tmp/pgdata \
             -e POSTGRES_USER=mb_test -e POSTGRES_DB=mb_test -e POSTGRES_HOST_AUTH_METHOD=trust \
             ${{ matrix.version.docker-image }} -c max_connections=200
           for _ in $(seq 120); do
@@ -932,7 +970,7 @@ jobs:
         if: failure()
         run: docker logs postgres
       - name: Cleanup python-runner
-        if: always()
+        if: ${{ always() && matrix.job.needs-python-runner == true }}
         uses: ./.github/actions/cleanup-python-runner
         with:
           upload-logs: ${{ steps.test-driver.outcome == 'failure' }}
@@ -960,9 +998,12 @@ jobs:
     services:
       postgres:
         image: postgres:latest
+        # disposable CI database: RAM-backed PGDATA makes DDL/insert fsyncs free
+        options: --tmpfs /tmp/pgdata:rw
         ports:
           - "5432:5432"
         env:
+          PGDATA: /tmp/pgdata
           POSTGRES_USER: mb_test
           POSTGRES_DB: mb_test
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -1057,15 +1098,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `host-slot` spreads the jobs of one run over the Redshift clusters: jobs in different slots get different
-        # clusters, and the cluster of a slot moves on by one with every run and attempt (see
-        # `metabase.test.data.redshift/test-run-host`). There are four clusters. Jobs that share a cluster slow each
-        # other down, the OSS Part 2 and EE Part 2 jobs most of all, so those two get a slot to themselves; the pairs
-        # that share a slot are the ones that showed no effect on each other.
+        # `host-slot` spreads the jobs of one run over the clusters in `MB_REDSHIFT_TEST_HOSTS`. Each job has its own
+        # number, which wraps around at the number of clusters (see `metabase.test.data.redshift/slot-host`), so a change
+        # of the secret needs no change here. Jobs that share a cluster slow each other down, the OSS Part 2 and EE
+        # Part 2 jobs most of all: as 2 and 3, they share with no other job when there are four clusters or more. With
+        # four, the pairs that share (0 and 4, 1 and 5) are the ones that showed no effect on each other. The upload job
+        # is last, because pull requests skip it.
         job:
           - name: Redshift Upload Tests
             skip: ${{ github.event_name == 'pull_request' }} # FIXME: temporary to alleviate pressure on redshift instances
-            host-slot: 0
+            host-slot: 5
             test-args: >-
               :only-tags [:mb/upload-tests]
               :fail-fast? true
@@ -1078,7 +1120,7 @@ jobs:
           # exactly one of them -- so nothing stops running when a namespace is added.
           - name: Redshift EE (Excluding Upload Tests) Part 1
             skip: false
-            host-slot: 0
+            host-slot: 1
             test-args: >-
               :namespace-pattern '"^metabase-enterprise[.].*"'
               :only-tags [:mb/driver-tests]
@@ -1088,7 +1130,7 @@ jobs:
               :partition/index 0
           - name: Redshift EE (Excluding Upload Tests) Part 2
             skip: false
-            host-slot: 1
+            host-slot: 3
             test-args: >-
               :namespace-pattern '"^metabase-enterprise[.].*"'
               :only-tags [:mb/driver-tests]
@@ -1098,7 +1140,7 @@ jobs:
               :partition/index 1
           - name: Redshift OSS (Excluding Upload Tests) Part 1
             skip: false
-            host-slot: 2
+            host-slot: 0
             test-args: >-
               :namespace-pattern '"^(?:metabase[.]|hooks[.]).*"'
               :only-tags [:mb/driver-tests]
@@ -1108,7 +1150,7 @@ jobs:
               :partition/index 0
           - name: Redshift OSS (Excluding Upload Tests) Part 2
             skip: false
-            host-slot: 3
+            host-slot: 2
             test-args: >-
               :namespace-pattern '"^(?:metabase[.]|hooks[.]).*"'
               :only-tags [:mb/driver-tests]
@@ -1118,7 +1160,7 @@ jobs:
               :partition/index 1
           - name: Redshift Transforms Python Tests
             skip: false
-            host-slot: 2
+            host-slot: 4
             test-args: >-
               :only-tags [:mb/transforms-python-test]
               :fail-fast? true
@@ -1196,7 +1238,13 @@ jobs:
       # opt out via the explicit 'skip' sentinel.
       MB_SNOWFLAKE_TEST_WIF_ACCOUNT:   ${{ secrets.MB_SNOWFLAKE_TEST_ACCOUNT }}
       MB_SNOWFLAKE_TEST_WIF_WAREHOUSE: ${{ secrets.MB_SNOWFLAKE_TEST_WAREHOUSE }}
-      MB_SNOWFLAKE_TEST_WIF_USER:      ${{ github.event_name == 'pull_request' && 'METABASE WIF' || (github.ref == 'refs/heads/master' && 'METABASE WIF MAIN' || 'skip') }}
+      # Each Snowflake WIF user trusts the GitHub OIDC subject of one repository and one event.
+      MB_SNOWFLAKE_TEST_WIF_USER: >-
+        ${{ github.event_name == 'pull_request'
+        && (github.repository == 'metabase/metabase' && 'METABASE WIF' || 'METABASE WIF PRIVATE')
+        || (github.ref == 'refs/heads/master'
+        && (github.repository == 'metabase/metabase' && 'METABASE WIF MAIN' || 'METABASE WIF PRIVATE MAIN')
+        || 'skip') }}
       MB_SNOWFLAKE_TEST_WIF_DB:        SNOWFLAKE_SAMPLE_DATA
       MB_SNOWFLAKE_TEST_WIF_ROLE:      PUBLIC
 

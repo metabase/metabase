@@ -215,29 +215,31 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-      (let [{:keys [dimensions dimension_mappings]} (metrics.tu/store-default-dimensions! (:id metric))
-            orphan-id      (:id (first dimensions))
-            orphan-mapping (some #(when (= orphan-id (:dimension-id %)) %) dimension_mappings)
-            mappings       (mapv #(if (= orphan-id (:dimension-id %))
-                                    (assoc-in % [:target 2] (mt/id :users :name))
-                                    %)
-                                 dimension_mappings)]
-        (is (some? orphan-mapping))
-        (t2/update! :model/Card :id (:id metric) {:dimension_mappings mappings})
-        (let [response             (mt/user-http-request :rasta :get 200 (str "metric/" (:id metric)))
-              response-ids         (into #{} (map :id) (:dimensions response))
-              response-mapping-ids (into #{} (map :dimension_id) (:dimension_mappings response))]
-          (is (not (contains? response-ids orphan-id)))
-          (is (not (contains? response-mapping-ids orphan-id))))
-        (let [response (mt/user-http-request :rasta :get 200
+      (metrics.tu/store-default-dimensions! (:id metric))
+      (let [orphan-id            (metrics.tu/orphan-first-dimension! (:id metric))
+            others               (rest (metrics.tu/curated-dimensions (:id metric)))
+            stored               (metrics.tu/stored-dimension-list (:id metric))
+            response             (mt/user-http-request :rasta :get 200 (str "metric/" (:id metric)))
+            response-ids         (into #{} (map :id) (:dimensions response))
+            response-mapping-ids (into #{} (map :dimension_id) (:dimension_mappings response))]
+        (is (= (into #{} (map :id) others) response-ids))
+        (is (not (contains? response-ids orphan-id)))
+        (is (not (contains? response-mapping-ids orphan-id)))
+        (testing "a user who is not an admin does not get it even when asking for orphaned dimensions"
+          (is (= (into #{} (map :id) others)
+                 (into #{} (map :id) (:dimensions (mt/user-http-request :rasta :get 200
+                                                                        (str "metric/" (:id metric))
+                                                                        :include-orphaned true))))))
+        (let [response (mt/user-http-request :crowberto :get 200
                                              (str "metric/" (:id metric))
                                              :include-orphaned true)
-              orphan   (some #(when (= orphan-id (:id %)) %) (:dimensions response))]
-          (is (= "status/orphaned" (:status orphan)))
-          (is (some #(= orphan-id (:dimension_id %)) (:dimension_mappings response))))
-        (let [{:keys [dimensions dimension_mappings]} (t2/select-one :model/Card :id (:id metric))]
-          (is (= :status/orphaned (:status (some #(when (= orphan-id (:id %)) %) dimensions))))
-          (is (some #(= orphan-id (:dimension-id %)) dimension_mappings)))))))
+              orphan'  (some #(when (= orphan-id (:id %)) %) (:dimensions response))]
+          (is (= "status/orphaned" (:status orphan')))
+          (testing "an orphaned dimension has no mapping, since its column is gone"
+            (is (= (into #{} (map :id) others)
+                   (into #{} (map :dimension_id) (:dimension_mappings response))))))
+        (testing "the status is computed for the response, and nothing is stored"
+          (is (= stored (metrics.tu/stored-dimension-list (:id metric)))))))))
 
 (deftest fetch-metric-dimensions-have-has-field-values-test
   (testing "GET /api/metric/:id returns dimensions with has-field-values populated"
@@ -497,24 +499,42 @@
                   "exactly one new QueryExecution row")
               (is (= :metric (:context (first rows)))))))))))
 
-(deftest get-metric-keeps-updated-at-test
-  (testing "GET /api/metric/:id refreshes the status of the stored dimensions of a metric without changing its
-            updated_at"
+(deftest curated-dimensions-are-not-returned-as-stored-test
+  (testing "the curated dimension list of a metric, which names columns, is not part of a response: the dimensions
+            computed from it are"
     (let [mp (mt/metadata-provider)
           q  (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                  (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Card {metric-id :id} {:type :metric, :dataset_query q}]
-        (let [{:keys [dimensions]} (metrics.tu/store-default-dimensions! metric-id)]
-          ;; A stored dimension wrongly marked as orphaned, so that the read has a status to store.
-          (t2/update! :model/Card :id metric-id
-                      {:dimensions (assoc-in (vec dimensions) [0 :status] :status/orphaned)
-                       :updated_at #t "2000-01-01T00:00:00Z"}))
-        (let [before (t2/select-one :model/Card :id metric-id)]
-          (is (= :status/orphaned (:status (first (:dimensions before)))))
-          (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
-          (let [after (t2/select-one :model/Card :id metric-id)]
-            (is (= :status/active (:status (first (:dimensions after)))))
-            (is (= (:updated_at before) (:updated_at after)))))))))
+        (metrics.tu/store-default-dimensions! metric-id)
+        (is (seq (metrics.tu/curated-dimensions metric-id)))
+        (testing "GET /api/metric/:id"
+          (let [response (mt/user-http-request :rasta :get 200 (str "metric/" metric-id))]
+            (is (seq (:dimensions response)))
+            (is (=? {:curated_dimensions (symbol "nil #_\"key is not present.\"")} response))))
+        (testing "GET /api/card/:id"
+          (let [response (mt/user-http-request :rasta :get 200 (str "card/" metric-id))]
+            (is (=? {:id metric-id, :curated_dimensions (symbol "nil #_\"key is not present.\"")} response))))))))
+
+(deftest get-metric-writes-nothing-test
+  (testing "GET /api/metric/:id computes the status of the dimensions of a metric and writes nothing to it (#89702)"
+    (let [mp (mt/metadata-provider)
+          q  (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                 (lib/aggregate (lib/count)))]
+      (mt/with-temp [:model/Card {metric-id :id} {:type :metric, :dataset_query q}]
+        (metrics.tu/store-default-dimensions! metric-id)
+        ;; A curated dimension whose column is gone, so that the read has a status to report.
+        (metrics.tu/orphan-first-dimension! metric-id)
+        (t2/update! :model/Card :id metric-id {:updated_at #t "2000-01-01T00:00:00Z"})
+        (let [row    #(t2/query-one {:select [:curated_dimensions :dimensions_for_downgrade
+                                              :dimension_mappings_for_downgrade :updated_at]
+                                     :from   [(t2/table-name :model/Card)]
+                                     :where  [:= :id metric-id]})
+              before (row)]
+          (is (= "status/orphaned"
+                 (-> (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id) :include-orphaned true)
+                     :dimensions first :status)))
+          (is (= before (row))))))))
 
 (deftest remove-metric-dimension-changes-updated-at-test
   (testing "POST /api/metric/:id/dimension/remove changes updated_at of metric"
@@ -527,5 +547,5 @@
           (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/remove")
                                 {:dimension_ids [(:id (first (:dimensions before)))]})
           (let [after (t2/select-one :model/Card :id metric-id)]
-            (is (< (count (:dimensions after)) (count (:dimensions before))))
+            (is (= (dec (count (:dimensions before))) (count (:curated_dimensions after))))
             (is (not= (:updated_at before) (:updated_at after)))))))))

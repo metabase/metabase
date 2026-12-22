@@ -6,6 +6,7 @@ import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
   setupLibraryEndpoints,
+  setupTableListEndpoint,
   setupTablesBulkEndpoints,
   setupUserAcknowledgementEndpoints,
   setupUsersEndpoints,
@@ -290,6 +291,7 @@ export function setupMeasurePages({
 
   setupDatabasesEndpoints([SAMPLE_DB]);
   setupTablesBulkEndpoints();
+  setupTableListEndpoint(SAMPLE_DB.tables ?? []);
   setupUsersEndpoints([createMockUserListResult()]);
   setupUserAcknowledgementEndpoints({
     key: "seen-publish-tables-info",

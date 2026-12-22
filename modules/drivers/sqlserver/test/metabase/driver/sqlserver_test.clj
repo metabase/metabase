@@ -15,17 +15,21 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
+   [metabase.driver.common.table-rows-sample-test :as table-rows-sample-test]
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql-jdbc :as driver.sql-jdbc]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
+   [metabase.driver.sql.util :as sql.u]
    [metabase.driver.sqlserver :as sqlserver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.preprocess :as qp.preprocess]
@@ -39,6 +43,8 @@
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
    [metabase.test.util.timezone :as test.tz]
+   [metabase.transforms-base.init]
+   [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
@@ -1583,6 +1589,61 @@
                     (.getPrepareMethod ^com.microsoft.sqlserver.jdbc.ISQLServerConnection sqlserver-conn))))))
         (is (= "prepexec" (.getPrepareMethod ^com.microsoft.sqlserver.jdbc.ISQLServerConnection @physical)))))))
 
+(deftest ^:parallel discrete-percentile-test
+  (let [price               (meta/field-metadata :venues :price)
+        compile-aggregation (fn [major-version price-database-type aggregation]
+                              (sql.qp-test-util/compile-venues-aggregation
+                               {:engine :sqlserver, :dbms-version {:semantic-version [major-version 0]}}
+                               [{:id (meta/id :venues :price), :database-type price-database-type}]
+                               aggregation))
+        discrete            #(lib/update-options % assoc :percentile-type :discrete)]
+    (testing "SQL Server 2022 (major version 16) and newer"
+      (sql.qp-test-util/test-percentile-sql
+       {:engine :sqlserver, :dbms-version {:semantic-version [16 0]}}
+       [{:id (meta/id :venues :price), :database-type "int"}]
+       (update-vals sql.qp-test-util/standard-percentile-sql #(str "APPROX_" %))))
+    (testing "APPROX_PERCENTILE_DISC cannot order by a decimal or numeric value, so those are cast to float"
+      (are [database-type] (str/includes?
+                            (compile-aggregation 16 database-type (discrete (lib/median price)))
+                            "APPROX_PERCENTILE_DISC(0.5) within group (order by CAST(\"PUBLIC\".\"VENUES\".\"PRICE\" AS float))")
+        "decimal"
+        "numeric"
+        "numeric identity")
+      (testing "and so is an expression, whose type is not known"
+        (is (str/includes?
+             (compile-aggregation 16 "int" (discrete (lib/median (lib/* price 1.5))))
+             "APPROX_PERCENTILE_DISC(0.5) within group (order by CAST(\"PUBLIC\".\"VENUES\".\"PRICE\" * 1.5 AS float))")))
+      (testing "APPROX_PERCENTILE_CONT takes a decimal as it is"
+        (is (str/includes?
+             (compile-aggregation 16 "decimal" (lib/median price))
+             "APPROX_PERCENTILE_CONT(0.5) within group (order by \"PUBLIC\".\"VENUES\".\"PRICE\")"))))
+    (testing "older versions have no APPROX_PERCENTILE_DISC, so the QP rejects discrete percentiles"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not supported by sqlserver driver"
+                            (compile-aggregation 15 "int" (discrete (lib/median price))))))))
+
+(mt/defdataset ^:private decimal-prices
+  [["prices"
+    [{:field-name "price", :base-type {:native "DECIMAL(10, 2)"}}]
+    [[1.10M] [2.20M] [3.30M] [10.99M]]]])
+
+(deftest discrete-percentile-of-decimal-column-test
+  (testing "a discrete percentile of a DECIMAL column runs, and returns a value of the column"
+    (mt/test-driver :sqlserver
+      (when (driver.u/supports? :sqlserver :percentile-aggregations/discrete (mt/db))
+        (mt/dataset decimal-prices
+          (let [mp        (mt/metadata-provider)
+                price     (lib.metadata/field mp (mt/id :prices :price))
+                aggregate (fn [aggregation]
+                            (-> (lib/query mp (lib.metadata/table mp (mt/id :prices)))
+                                (lib/aggregate (lib/update-options aggregation assoc :percentile-type :discrete))
+                                qp/process-query
+                                mt/rows
+                                ffirst
+                                double))]
+            (is (= "decimal" (u/lower-case-en (:database-type price))))
+            (is (= 2.2 (aggregate (lib/median price))))
+            (is (= 3.3 (aggregate (lib/percentile price 0.75))))))))))
+
 (defn- run-teardown-statements!
   "Runs teardown for workspace user `ws_user` and schema `ws_schema` on a stub connection. `failures` maps a substring
   to an error: the stub throws that error for each statement that contains the substring. Returns each SQL statement
@@ -2048,6 +2109,54 @@
           (finally
             (driver/destroy-workspace-isolation! :sqlserver database ws)))))))
 
+(deftest table-row-count-estimates-test
+  (mt/test-driver :sqlserver
+    (testing "describe-database gives venues its row count estimate, from sys.partitions"
+      (let [tables (into [] (:tables (driver/describe-database :sqlserver (lib.metadata/database (mt/metadata-provider)))))
+            venues (m/find-first (comp #{"venues"} :name) tables)]
+        (is (= 100 (:estimated_row_count venues)))))
+    (testing "when the estimates cannot be read, the tables come without them"
+      (mt/with-dynamic-fn-redefs [sqlserver/query-row-count-estimates (fn [_conn] (throw (ex-info "no estimates" {})))]
+        (let [tables (into [] (:tables (driver/describe-database :sqlserver (lib.metadata/database (mt/metadata-provider)))))]
+          (is (seq tables))
+          (is (not-any? #(contains? % :estimated_row_count) tables)))))))
+
+(deftest row-count-estimates-count-a-nonclustered-index-once-test
+  (mt/test-driver :sqlserver
+    (let [database (lib.metadata/database (mt/metadata-provider))
+          spec     (sql-jdbc.conn/db->pooled-connection-spec database)]
+      (try
+        (jdbc/execute! spec ["CREATE TABLE dbo.row_count_indexed (id INT PRIMARY KEY CLUSTERED, v INT)"])
+        (jdbc/execute! spec ["CREATE NONCLUSTERED INDEX row_count_indexed_v ON dbo.row_count_indexed (v)"])
+        (jdbc/execute! spec ["INSERT INTO dbo.row_count_indexed VALUES (1, 1), (2, 2), (3, 3)"])
+        (let [table (m/find-first (comp #{"row_count_indexed"} :name)
+                                  (into [] (:tables (driver/describe-database :sqlserver database))))]
+          (testing "premise: the table is listed"
+            (is (some? table)))
+          (testing "A table with a nonclustered index gets the rows of its clustered index only"
+            (is (= 3 (:estimated_row_count table)))))
+        (finally
+          (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.row_count_indexed"]))))))
+
+(deftest row-count-estimates-query-has-a-time-limit-test
+  (testing "The estimate query is sent with a 15 second limit"
+    (let [opts (atom nil)]
+      (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db _sql-params & [options]] (reset! opts options) [])]
+        (#'sqlserver/query-row-count-estimates nil))
+      (is (= 15 (:timeout @opts))))))
+
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "SQL Server declares row count estimates"
+    (is (true? (driver/database-supports? :sqlserver :metadata/table-row-count-estimates nil)))))
+
+(driver/register! ::sqlserver-child, :parent :sqlserver)
+
+(deftest ^:parallel table-random-sample-feature-test
+  (testing "SQL Server declares the better sample"
+    (is (true? (driver/database-supports? :sqlserver :table-random-sample nil))))
+  (testing "a child of :sqlserver does not inherit it, since its engine may have no TABLESAMPLE"
+    (is (false? (driver/database-supports? ::sqlserver-child :table-random-sample nil)))))
+
 (defn- do-with-revoke-fixture!
   "Calls `f` with a provisioned workspace that has been granted schema `:b`, which holds a table `t` of one row, and with
   two database users without a login: `:grantor` and `:harmless`. Each name holds a per-run id. Tears everything down
@@ -2338,3 +2447,150 @@
                (is (= [-1] lock-timeouts)))))
          (testing "without another session's lock, the revoke returns and resets the lock timeout"
            (is (= [nil [-1]] (lock-timeouts-after-each-connection! #(revoke-b! fixture))))))))))
+
+(deftest table-sample-compile-test
+  (mt/test-driver :sqlserver
+    (testing "a stage with :table-sample reads the source table with TABLESAMPLE SYSTEM"
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/limit 10)
+                      (lib/with-table-sample {:percent 2.5}))]
+        (is (re-find #"FROM \"dbo\"\.\"venues\" TABLESAMPLE SYSTEM \(2\.5 PERCENT\)"
+                     (:query (qp.compile/compile query))))))
+    (testing "a very small percent is a plain decimal"
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/with-table-sample {:percent 5.0E-5}))]
+        (is (re-find #"TABLESAMPLE SYSTEM \(0\.00005 PERCENT\)"
+                     (:query (qp.compile/compile query))))))))
+
+(deftest table-random-sample-test
+  (mt/test-driver :sqlserver
+    ;; sync reads samples with no user; the namespace fixture may bind a user who is not an admin
+    (mt/with-test-user :crowberto
+      (let [table  (t2/select-one :model/Table :id (mt/id :venues))
+            fields [(t2/select-one :model/Field :id (mt/id :venues :name))]
+            sample #(table-rows-sample-test/table-random-sample-with-sqls :sqlserver table fields %)]
+        (testing "the driver reads a block sample of about the sample size, with a limit it does not usually reach"
+          (is (driver.u/supports? :sqlserver :table-random-sample (mt/db)))
+          (let [{:keys [method fraction result sqls]} (sample {:rows 100 :row-count 100})]
+            (is (= :block method))
+            (is (= 1.0 fraction))
+            (is (=? [#"(?s)SELECT TOP\(200\) .*TABLESAMPLE SYSTEM \(100 PERCENT\).*"] sqls))
+            (is (= 100 (count result)))))
+        (testing "the driver declines, so that sync reads the first rows, when there is no row count estimate"
+          (is (= {:method :first-rows :sqls []} (sample {:rows 100 :row-count nil}))))))))
+
+(defn- do-with-temp-schema!
+  "Calls `(f conn-spec)` with the schema `schema` in the test database, then drops the schema and its tables."
+  [schema f]
+  (let [conn-spec (driver/connection-spec :sqlserver (lib.metadata/database (mt/metadata-provider)))
+        quoted    (partial sql.u/quote-name :sqlserver :table)]
+    (jdbc/execute! conn-spec [(str "CREATE SCHEMA " (quoted schema))])
+    (try
+      (f conn-spec)
+      (finally
+        (doseq [{table :name} (jdbc/query conn-spec ["SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID(?)" schema])]
+          (jdbc/execute! conn-spec [(str "DROP TABLE " (quoted schema table))]))
+        (jdbc/execute! conn-spec [(str "DROP SCHEMA " (quoted schema))])))))
+
+(deftest ^:synchronized rename-table-in-non-default-schema-test
+  (mt/test-driver :sqlserver
+    (doseq [[label schema from to] [["plain names" "rename_s" "old_t" "new_t"]
+                                    ["names that need quoting" "rename-[s]'" "old-[t]'" "new-[t]'"]
+                                    ["names outside the code page" "スキーマ" "古い" "新しい"]]
+            :let [schema  (str schema (subs (str (random-uuid)) 0 8))
+                  exists? #(driver/table-exists? :sqlserver (lib.metadata/database (mt/metadata-provider))
+                                                 {:schema schema, :name %})]]
+      (testing (str label ": a table outside the connection's default schema is renamed, and stays in its schema")
+        (do-with-temp-schema!
+         schema
+         (fn [_conn-spec]
+           (driver/create-table! :sqlserver (mt/id) (keyword schema from) {"id" "INT"} {})
+           (is (nil? (try
+                       (driver/rename-table! :sqlserver (mt/id) (keyword schema from) (keyword schema to))
+                       nil
+                       (catch java.sql.SQLException e
+                         (ex-message e)))))
+           (is (= {from false, to true}
+                  {from (exists? from), to (exists? to)}))))))))
+
+(deftest ^:synchronized rerun-table-transform-in-non-default-schema-test
+  (mt/test-driver :sqlserver
+    (testing "each run of a table transform replaces its target, also outside the connection's default schema"
+      (let [schema (str "rerun_s" (subs (str (random-uuid)) 0 8))]
+        (do-with-temp-schema!
+         schema
+         (fn [conn-spec]
+           (doseq [run [1 2 3]]
+             (driver/run-transform! :sqlserver
+                                    {:database       (lib.metadata/database (mt/metadata-provider))
+                                     :transform-type :table
+                                     :conn-spec      conn-spec
+                                     :query          {:query (format "SELECT %d AS run" run)}
+                                     :output-schema  schema
+                                     :output-table   (keyword schema "target")}
+                                    {})
+             (is (= [{:run run}]
+                    (jdbc/query conn-spec [(format "SELECT run FROM %s.target" schema)]))))))))))
+
+(deftest ^:synchronized full-incremental-run-onto-existing-table-in-non-default-schema-test
+  (mt/test-driver :sqlserver
+    (testing "a full run of an incremental transform replaces a target that exists, also outside the connection's default schema"
+      (let [schema (str "incr_s" (subs (str (random-uuid)) 0 8))]
+        (do-with-temp-schema!
+         schema
+         (fn [conn-spec]
+           (driver/create-table! :sqlserver (mt/id) (keyword schema "target") {"run" "INT"} {})
+           (let [{:keys [status error]} (transforms-base.i/execute-base!
+                                         {:source                {:type  :query
+                                                                  :query (lib/native-query (mt/metadata-provider) "SELECT 1 AS run")}
+                                          :target                {:type "table-incremental", :schema schema, :name "target"}
+                                          :full-incremental-run? true}
+                                         {})]
+             (is (= {:status :succeeded, :error nil}
+                    {:status status, :error (some-> error ex-message)})))
+           (is (= [{:run 1}]
+                  (jdbc/query conn-spec [(format "SELECT run FROM %s.target" schema)])))))))))
+
+(deftest ^:synchronized rename-table-keeps-names-outside-the-code-page-test
+  (mt/test-driver :sqlserver
+    (doseq [[label from to] [["a new name outside the code page" "old_t" "新しい"]
+                             ["both names outside the code page" "古い" "新しい"]]
+            :let [suffix    (subs (str (random-uuid)) 0 8)
+                  from      (str from suffix)
+                  to        (str to suffix)
+                  db-id     (mt/id)
+                  conn-spec (driver/connection-spec :sqlserver (lib.metadata/database (mt/metadata-provider)))
+                  exists?   #(driver/table-exists? :sqlserver (lib.metadata/database (mt/metadata-provider))
+                                                   {:schema "dbo", :name %})]]
+      (testing label
+        (driver/create-table! :sqlserver db-id (keyword "dbo" from) {"id" "INTEGER"} {})
+        (try
+          (driver/rename-table! :sqlserver db-id (keyword "dbo" from) (keyword "dbo" to))
+          (is (= {from false, to true}
+                 {from (exists? from), to (exists? to)}))
+          (finally
+            ;; A name that lost its characters to `?` still ends with the ASCII suffix.
+            (doseq [{table-name :name} (jdbc/query conn-spec [(str "SELECT name FROM sys.tables"
+                                                                   " WHERE schema_id = SCHEMA_ID('dbo') AND name LIKE ?")
+                                                              (str "%" suffix)])]
+              (driver/drop-table! :sqlserver db-id (keyword "dbo" table-name)))))))))
+
+(deftest ^:synchronized create-schema-keeps-names-outside-the-code-page-test
+  (mt/test-driver :sqlserver
+    (testing "a schema whose name is outside the code page is made with that name"
+      (let [suffix    (subs (str (random-uuid)) 0 8)
+            schema    (str "日本" suffix)
+            conn-spec (driver/connection-spec :sqlserver (lib.metadata/database (mt/metadata-provider)))
+            ;; A name that lost its characters to `?` still ends with the ASCII suffix.
+            schemas   #(set (map :name (jdbc/query conn-spec ["SELECT name FROM sys.schemas WHERE name LIKE ?"
+                                                              (str "%" suffix)])))]
+        (try
+          (driver/create-schema-if-needed! :sqlserver conn-spec schema)
+          (testing "and a second call finds it"
+            (driver/create-schema-if-needed! :sqlserver conn-spec schema))
+          (is (= #{schema} (schemas)))
+          (finally
+            (doseq [s (schemas)]
+              (jdbc/execute! conn-spec [(str "DROP SCHEMA " (sql.u/quote-name :sqlserver :schema s))]))))))))

@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.events.audit-log]
+   [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.global-system.mutable-component :as mc]
    [metabase.lib.core :as lib]
@@ -13,6 +14,7 @@
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.search.permissions :as search.permissions]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
@@ -32,7 +34,7 @@
   "Search the appdb index with the tracking state `tracked`. Returns the results, or the exception that the search
   throws."
   [tracked]
-  (mc/reset! (search.index/indexes-handle) tracked)
+  (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id tracked})
   (try
     (vec (search.tu/search-results "orders" {:search-engine "appdb"}))
     (catch Exception e
@@ -41,7 +43,10 @@
 (defn- search-with-tracking!
   "[[search-catching!]], where a sync of the tracking state finds `synced`."
   [tracked synced]
-  (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! (fn [] (mc/reset! (search.index/indexes-handle) synced))]
+  (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! (fn []
+                                                                  (mc/reset! (search.index/indexes-handle)
+                                                                             {mdb/default-worktree-id synced})
+                                                                  synced)]
     (search-catching! tracked)))
 
 (deftest results-sync-the-tracking-state-test
@@ -83,9 +88,11 @@
             (is (= [{:ok 1}] (t2/query {:select [[[:inline 1] :ok]]})))))
         (testing "any caller of do-with-active-table recovers from a gone index, and the transaction goes on"
           (t2/with-transaction [_conn]
-            (mc/reset! (search.index/indexes-handle) {:active gone})
+            (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id {:active gone}})
             (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms!
-                                        (fn [] (mc/reset! (search.index/indexes-handle) {:active table}))]
+                                        (fn []
+                                          (mc/reset! (search.index/indexes-handle) {mdb/default-worktree-id {:active table}})
+                                          {:active table})]
               (is (= {:count [{:n 0}], :ok [{:ok 1}]}
                      {:count (search.index/do-with-active-table
                               #(t2/query {:select [[[:count :*] :n]], :from [%], :where [:= :model "no-such-model"]}))
@@ -99,6 +106,23 @@
     (is (= (get-method search.engine/disjunction :default)
            (get-method search.engine/disjunction :search.engine/appdb)))))
 
+(deftest ^:parallel merge-by-score-test
+  (let [results        (fn [rows] (for [[model id score] rows] {:model model, :id id, :score score}))
+        merge-by-score (fn [xs ys]
+                         (map (juxt :model :id)
+                              (#'metabase.search.appdb.core/merge-by-score (results xs) (results ys))))]
+    (testing "two lists, each best first, interleave best first"
+      (is (= [["table" 1] ["card" 1] ["table" 2] ["card" 2] ["card" 3]]
+             (merge-by-score [["card" 1 8] ["card" 2 4] ["card" 3 1]] [["table" 1 9] ["table" 2 5]]))))
+    (testing "on a tie, results sort by model, then by textual model ID, as the index sorts them"
+      (is (= [["database" 2] ["table" 7] ["card" 10] ["card" 9]]
+             (merge-by-score [["table" 7 5] ["card" 10 3]] [["database" 2 5] ["card" 9 3]]))))
+    (testing "an empty list leaves the other as it is"
+      (is (= {:no-ys [["card" 1] ["card" 2]], :no-xs [["card" 3] ["card" 4]], :neither []}
+             {:no-ys   (merge-by-score [["card" 1 2] ["card" 2 1]] [])
+              :no-xs   (merge-by-score [] [["card" 3 2] ["card" 4 1]])
+              :neither (merge-by-score [] [])})))))
+
 (deftest locale-change-reindexes-after-commit-test
   (when (contains? #{:mysql :postgres} (mdb/db-type))
     (let [reindex-connectable (promise)]
@@ -107,6 +131,18 @@
           (events/publish-event! :event/setting-update {:details {:key :site-locale}})
           (is (not (realized? reindex-connectable))))
         (is (nil? (deref reindex-connectable 5000 ::timed-out)))))))
+
+(deftest locale-change-in-a-worktree-reindexes-the-default-worktree-test
+  (when (and config/ee-available? (contains? #{:mysql :postgres} (mdb/db-type)))
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "locale-change-test-branch"}]
+      (let [reindexed-in-a-worktree? (promise)]
+        (with-redefs [search.engine/reindex! (fn [& _]
+                                               (deliver reindexed-in-a-worktree? (mdb/non-default-worktree?)))]
+          ;; synchronous, since the transaction of `mt/with-temp` rolls back, which drops an after-commit reindex
+          (binding [search.ingestion/*force-sync* true]
+            (mdb/with-worktree-scope worktree-id
+              (events/publish-event! :event/setting-update {:details {:key :site-locale}})))
+          (is (false? (deref reindexed-in-a-worktree? 5000 ::timed-out))))))))
 
 (deftest locale-change-rebuilds-the-index-in-the-new-language-test
   (when (= :postgres (mdb/db-type))
@@ -129,10 +165,10 @@
                                :search-string              "ibis"
                                :search-engine              "appdb"
                                :calculate-available-models? true
-                               :limit                      2}))
+                               :limit-int                  2}))
 
 (deftest indexed-keyword-table-permission-grant-sets-test
-  (let [ctx        (assoc (timing-search-context) :is-superuser? false :is-data-analyst? false :models #{"table"})
+  (let [ctx        (assoc (timing-search-context) :is-superuser? false :models #{"table"})
         column     [:cast :search_index.model_id :integer]
         grant-set? (fn [ctx]
                      (let [clause (search.permissions/permitted-tables-clause ctx column)]
@@ -161,9 +197,10 @@
         (tracing.tu/with-span-exporter [exporter]
           (mt/with-dynamic-fn-redefs [tracing/group-enabled? #(= % :search)]
             (is (= 2 (count (:data (search.impl/search (timing-search-context))))))
-            (is (=? {"search.query" {:search.engine "appdb", :search.row_count 4, :search.outcome "success"}
-                     "search.rank" {:search.row_count 4, :search.outcome "success"}
-                     "search.page" {:search.row_count 2, :search.outcome "success"}}
+            (is (=? {"search.query"   {:search.engine "appdb", :search.row_count 4, :search.outcome "success"}
+                     "search.rank"    {:search.row_count 4, :search.outcome "success"}
+                     "search.page"    {:search.row_count 2, :search.outcome "success"}
+                     "search.execute" {:search.row_count 2, :search.outcome "success"}}
                     (into {} (map (fn [{:keys [name attrs]}] [name (update-keys attrs keyword)]))
                           (tracing.tu/finished-spans exporter))))))))))
 
@@ -181,3 +218,23 @@
                                     (when-let [outcome (get attrs "search.outcome")]
                                       [name outcome])))
                          (tracing.tu/finished-spans exporter))))))))))
+
+(deftest rebuilds-in-a-worktree-index-main-rows-test
+  (when config/ee-available?
+    (search.tu/with-temp-index-table
+      (let [term "Worktree rebuild test card"]
+        (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "rebuild-test-branch"}
+                       :model/Card               {main-card-id :id} {:name term}]
+          (let [indexed-cards (fn []
+                                (mdb/with-default-worktree-scope
+                                  (t2/select-fn-set :model_id (search.index/active-table)
+                                                    :model "card"
+                                                    :name  term)))]
+            (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Card _ {:name term}]
+                (testing "a reindex started in a worktree indexes the rows of the default worktree"
+                  @(search/reindex!)
+                  (is (= #{(str main-card-id)} (indexed-cards))))
+                (testing "a forced reset started in a worktree indexes the rows of the default worktree"
+                  (search/init-index! {:force-reset? true})
+                  (is (= #{(str main-card-id)} (indexed-cards))))))))))))

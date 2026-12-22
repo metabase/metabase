@@ -285,6 +285,27 @@
       (or (not-empty (:user-message terminal))
           (tru "Something went wrong.")))))
 
+(def ^:private repeated-failure-limit
+  "Consecutive steps of the same failed calls that end a turn."
+  3)
+
+(defn- failure-streak
+  "Return `{:calls {[tool arguments] n}, :count steps}` for a step whose calls all failed, or nil otherwise.
+  The count goes up when the calls match the previous step's, and restarts at 1 when they don't.
+  Calls compare by the arguments the tool receives, ignoring call IDs and parallel execution order.
+  A call without a result breaks the streak."
+  [previous parts]
+  (let [{inputs :tool-input, outputs :tool-output} (group-by :type parts)]
+    (when (and (seq inputs)
+               (every? #(get-in % [:result :error]) outputs)
+               (= (set (map :id inputs)) (set (map :id outputs))))
+      (let [results (u/index-by :id :result outputs)
+            calls   (frequencies
+                     (for [{:keys [id function arguments]} inputs]
+                       [function (get (meta (results id)) ::tools.runtime/retry-args arguments)]))]
+        {:calls calls
+         :count (if (= calls (:calls previous)) (inc (:count previous)) 1)}))))
+
 (def ^:private step-limit-instruction
   "What the last call of a turn that reached its step limit asks of the model."
   (str "You have reached the step limit for this request and can't call tools any more. Reply to the user now: say "
@@ -646,8 +667,9 @@
         ;;
         ;; The show_chart argument does nothing unless run_query can read the query's results, so a turn where it
         ;; can't declares the query tools without it. The notebook builder needs run_query; the SQL tools also need
-        ;; SQL execution.
-        ;; Removing it edits the `[:=> [:cat args] out]` `:schema` that `->entries` synthesises.
+        ;; SQL execution. Where it is declared it is required, so the model decides for every query whether the
+        ;; user sees it, and forgetting is not a decision.
+        ;; Both edit the `[:=> [:cat args] out]` `:schema` that `->entries` synthesises.
         run-query?   (contains? base-tools "run_query")
         no-chart-arg (cond-> #{}
                        (not run-query?)
@@ -655,10 +677,14 @@
 
                        (not (and run-query? (scope/sql-execution-allowed?)))
                        (into tools/sql-query-tool-names))
-        tools        (update-vals (reduce #(m/update-existing %1 %2 tools/without-show-chart)
+        tools        (update-vals (reduce (fn [entries tool-name]
+                                            (m/update-existing entries tool-name (if (no-chart-arg tool-name)
+                                                                                   tools/without-show-chart
+                                                                                   tools/with-required-show-chart)))
                                           (tools/->entries (vals base-tools) memory-atom metabot profile-id)
-                                          no-chart-arg)
-                                  #(assoc % :declaration (delay (self.schema/tool-function %))))
+                                          tools/query-generation-tool-names)
+                                  (fn [tool]
+                                    (assoc tool :declaration (delay (self.schema/tool-function tool)))))
         prompt-inputs (messages/system-prompt-inputs context profile tools)
         system-msg    (messages/system-message prompt-inputs)
         ;; Computed here, where the system message and the tools of the whole turn exist. Memory keeps it for
@@ -901,12 +927,9 @@
         (do
           (log/debug "Got parts" {:count (count parts) :types (mapv :type parts)})
           (swap! memory-atom update-memory parts)
-          ;; Every profile, not just the `:required-tool-call?` ones. The failure decides, and for an
-          ;; ordinary exception that no tool declared, so do the profile and the turn's count of them.
-          ;; A tool that wants the agent to carry on past a failure every time declares it
-          ;; recoverable, which is a choice made at the error, where the reason for it is visible.
           (let [undeclared-failures (+ undeclared-failures (count (filter undeclared-failure? parts)))
-                terminal-error      (terminal-error-message profile parts undeclared-failures)]
+                terminal-error      (terminal-error-message profile parts undeclared-failures)
+                streak              (failure-streak (:failure-streak loop-state) parts)]
             (cond
               @consumer-stopped?
               ;; consumer signalled early termination (e.g. client disconnect / cancellation)
@@ -915,12 +938,19 @@
               terminal-error
               (ended-loop-state loop-state result' :terminal-error terminal-error)
 
+              (and (= repeated-failure-limit (:count streak))
+                   (not (errored? parts))
+                   (not (truncated? parts)))
+              (ended-loop-state loop-state result' :terminal-error
+                                (tru "I stopped because the same step failed repeatedly. Try rephrasing your request."))
+
               (should-continue? iteration max-iter terminal-tools parts)
               (assoc loop-state
                      :result              result'
                      :iteration           (inc iteration)
                      :sent-parts          input-parts
                      :sent-steps          input-steps
+                     :failure-streak      streak
                      :undeclared-failures undeclared-failures)
 
               :else
@@ -941,7 +971,7 @@
   that filters `ai_service_event` on `result` counts failed turns the way it counts failed tool calls. A turn
   fails when the user got no answer, or an incomplete one:
   - `:error`           the LLM call failed, or an exception escaped the loop
-  - `:terminal-error`  a tool failed unrecoverably, only the user can act
+  - `:terminal-error`  a tool failed unrecoverably or the agent reached a retry limit
   - `:max-iterations`  the step cap was reached with tool calls still pending
   - `:empty-response`  the model returned nothing
   - `:length`          the provider cut the answer at its output-token limit
@@ -1091,7 +1121,7 @@
                       scope/*current-user-scope*               scopes
                       scope/*current-user-metabot-permissions* perms
                       scope/*current-user-capabilities*        (get-in opts [:context :capabilities] #{})
-                      scope/*current-loadable-skill-ids*       (atom #{})
+                      scope/*current-skill-modes*              (atom {})
                       metabot.perms/*cache*                    (atom {})
                       ;; The tool runtime binds these for each tool call too. Bound for the whole turn, so the
                       ;; viewing context built outside a tool call follows `use_verified_content` as the tools do.

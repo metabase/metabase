@@ -3,11 +3,13 @@
    [clojure.string :as str]
    [honey.sql.helpers :as sql.helpers]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.funnysql.util :as funnysql.util]
    [metabase.premium-features.core :as premium-features]
    [metabase.search.config :as search.config]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (def ^:private seconds-in-a-day 86400)
@@ -143,11 +145,21 @@
 
 (defn official-collection-columns
   "The index columns that rank a result higher for its collection: `official_collection` with the official collections
-  feature, and `is_remote_synced` with the remote sync feature."
+  feature, and `is_remote_synced` with the remote sync feature, each while it is one of the official signals that
+  count."
   []
-  (cond-> []
-    (premium-features/has-feature? :official-collections) (conj :official_collection)
-    (premium-features/has-feature? :remote-sync)          (conj :is_remote_synced)))
+  (let [counted (collections.curation/official-signals)]
+    (cond-> []
+      (and (counted :official_collection) (premium-features/has-feature? :official-collections))
+      (conj :official_collection)
+
+      (and (counted :is_remote_synced) (premium-features/has-feature? :remote-sync))
+      (conj :is_remote_synced))))
+
+(mu/defn verified-counts? :- :boolean
+  "Whether verification is one of the official signals that count."
+  []
+  (contains? (collections.curation/official-signals) :verified))
 
 (defn library-collection-type?
   "Whether `collection-type`, the `type` of a Collection, puts it in the Library."
@@ -196,7 +208,14 @@
         (into [:else [:inline 0.01]]))))
 
 ;; TODO move these to the spec definitions
-(def ^:private bookmarked-models [:card :collection :dashboard])
+(def ^:private bookmark-models
+  {:card        :model/CardBookmark
+   :collection  :model/CollectionBookmark
+   :dashboard   :model/DashboardBookmark
+   :document    :model/DocumentBookmark
+   :exploration :model/ExplorationBookmark})
+
+(def ^:private bookmarked-models (sort (keys bookmark-models)))
 
 (def ^:private bookmarked-sub-models {:card [:card :metric :dataset]})
 
@@ -206,33 +225,32 @@
 
 (def bookmark-score-expr
   "Score an item based on whether it has been bookmarked."
-  (let [match-clause (fn [m] [[:and
-                               (if-let [sms (bookmarked-sub-models (keyword m))]
-                                 [:in :search_index.model (mapv name sms)]
-                                 [:= :search_index.model m])
-                               [:!= nil (keyword (str m "_bookmark." m "_id"))]]
-                              [:inline 1]])]
-    (into [:case] (concat (mapcat (comp match-clause name) bookmarked-models) [:else [:inline 0]]))))
-
-(def ^:private bookmark-models
-  {:card :model/CardBookmark, :collection :model/CollectionBookmark, :dashboard :model/DashboardBookmark})
+  (let [match-clause (fn [model]
+                       (let [m (name model)]
+                         [[:and
+                           (if-let [sms (bookmarked-sub-models model)]
+                             [:in :search_index.model (mapv name sms)]
+                             [:= :search_index.model m])
+                           [:!= nil (keyword (str m "_bookmark." m "_id"))]]
+                          [:inline 1]]))]
+    (into [:case] (concat (mapcat match-clause bookmarked-models) [:else [:inline 0]]))))
 
 (defn bookmark-membership-expr
   "Score membership in the current user's bookmarks, restricted to the requested models."
   [{:keys [current-user-id models]}]
   (let [requested-models (some-> models seq set)
-        cases (for [model bookmarked-models
-                    :let [model-names (mapv name (get bookmarked-sub-models model [model]))
-                          table (t2/table-name (bookmark-models model))]
-                    :when (or (nil? requested-models) (some requested-models model-names))]
-                [[:and
-                  [:in :search_index.model model-names]
-                  [:in :search_index.model_id
-                   ^:allow-subquery
-                   {:select [[(cast-to-text (u/qualified-key table (str (name model) "_id"))) :model_id]]
-                    :from   [table]
-                    :where  [:= (u/qualified-key table :user_id) current-user-id]}]]
-                 [:inline 1]])]
+        cases            (for [model bookmarked-models
+                               :let  [model-names (mapv name (get bookmarked-sub-models model [model]))
+                                      table       (t2/table-name (bookmark-models model))]
+                               :when (or (nil? requested-models) (some requested-models model-names))]
+                           [[:and
+                             [:in :search_index.model model-names]
+                             [:in :search_index.model_id
+                              ^:allow-subquery
+                              {:select [[(cast-to-text (u/qualified-key table (str (name model) "_id"))) :model_id]]
+                               :from   [table]
+                               :where  [:= (u/qualified-key table :user_id) current-user-id]}]]
+                            [:inline 1]])]
     (if (seq cases)
       (into (into [:case] cat cases) [:else [:inline 0]])
       [:inline 0])))

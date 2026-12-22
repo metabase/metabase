@@ -13,6 +13,7 @@
    [metabase.driver.databricks :as databricks]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -874,10 +875,10 @@
                                      slurp
                                      str/trim))]
           (testing "token claims match the federation policy"
-            (is (= {:iss        "https://token.actions.githubusercontent.com"
-                    :aud        audience
-                    :repository "metabase/metabase"}
-                   (select-keys (driver.u/jwt-claims token) [:iss :aud :repository]))))
+            (is (= {:iss              "https://token.actions.githubusercontent.com"
+                    :aud              audience
+                    :repository_owner "metabase"}
+                   (select-keys (driver.u/jwt-claims token) [:iss :aud :repository_owner]))))
           (let [details (wif-live-details-with-token {:wif-token token})]
             (testing "can-connect? via WIF"
               (is (true? (driver/can-connect? :databricks details))))
@@ -929,3 +930,12 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (sql.qp-test-util/test-percentile-sql
+   {:engine :databricks}
+   {:discrete-percentile   "PERCENTILE_DISC(0.9) within group (order by `PUBLIC`.`VENUES`.`PRICE`)"
+    :discrete-median       "PERCENTILE_DISC(0.5) within group (order by `PUBLIC`.`VENUES`.`PRICE`)"
+    :continuous-percentile "PERCENTILE(`PUBLIC`.`VENUES`.`PRICE`, 0.9)"
+    ;; the `:hive-like` median passes 0.5 as a parameter rather than inline
+    :continuous-median     "PERCENTILE(`PUBLIC`.`VENUES`.`PRICE`, "}))
