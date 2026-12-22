@@ -18,16 +18,8 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private max-groups
-  "How many groups of a person the tool lists."
-  10)
-
-(def ^:private max-tables
-  "How many Tables of a Database the tool names."
-  10)
-
-(def ^:private max-policies
-  "How many row and column security policies the tool lists."
+(def ^:private max-listed
+  "How many groups, Tables, policies or filters one list of the tool names."
   10)
 
 (def ^:private kinds
@@ -46,13 +38,13 @@
    :recovery [{:uses #{"permission_status"} :text "Call `permission_status` again with the arguments fixed."}]})
 
 (tools/defrecoverable subject-not-found!
-  "No person, API key or group matches the `user` or `group` argument."
+  "No person, API key or group matches the argument that names it."
   {:payload [:map {:closed true} [:kind [:enum :user :group]]]}
   [{:keys [kind]}]
   {:message  (case kind
-               :user  (str "No person or API key has this id, email or full name. Internal and stand-in users are "
-                           "not checked.")
-               :group "No group has this id or name.")
+               :user  (str "No person or API key matches. `user` takes an email or a full name, and `user_id` takes a "
+                           "user id. Internal and stand-in users are not checked.")
+               :group "No group matches. `group` takes a name, and `group_id` takes an id.")
    :recovery (case kind
                :user  [{:uses #{"permission_status" "user_status"}
                         :text (str "For a person, call `user_status` with a part of the name or of the email to find "
@@ -67,22 +59,11 @@
 
 ;;; --------------------------------------------- Who and what ---------------------------------------------------
 
-(defn- positive-id
-  "`text` as a positive id when it has only digits, else nil."
-  [text]
-  (when (re-matches #"\d{1,18}" text)
-    (let [id (parse-long text)]
-      (when (pos? id) id))))
-
 (defn- find-subject
   "The person, API key or group that `text` names: `{:found row}`, or `{:candidates rows}` when more than one matches.
-  `by-id` and `by-name` read one by id and up to a limit by name. A text of only digits can be an id and a name, as a
-  group can be named \"42\", so it is looked up as both."
-  [kind text by-id by-name]
-  (let [text (str/trim text)
-        rows (->> (concat (some-> (positive-id text) by-id vector)
-                          (by-name text (inc doctor.common/max-candidates)))
-                  (m/distinct-by :id))]
+  `by-name` reads up to a limit by name."
+  [kind text by-name]
+  (let [rows (by-name (str/trim text) (inc doctor.common/max-candidates))]
     (case (count rows)
       0 (subject-not-found! {:kind kind})
       1 {:found (first rows)}
@@ -106,15 +87,15 @@
 (defn- candidate-lines [kind rows]
   (if (= :user kind)
     (doctor.common/candidate-lines "People and API keys that match:" (map user-line rows)
-                                   "Call again with user_id, which is read only as an id.")
+                                   "Call again with user_id.")
     (doctor.common/candidate-lines "Groups that match:" (map group-line rows)
-                                   "Call again with group_id, which is read only as an id.")))
+                                   "Call again with group_id.")))
 
 (defn- named-group [{:keys [group-id group-name]}]
   (named group-name group-id))
 
 (defn- table-name [{:keys [schema name]}]
-  (str (some-> schema doctor.common/quoted-name (str ".")) (doctor.common/quoted-name name)))
+  (doctor.common/qualified-name schema name))
 
 (defn- router-lines
   "A destination Database of database routing has no permissions of its own: they are set on its router Database, and
@@ -195,11 +176,11 @@
              (when (seq filters)
                (str ", " (str/join ", " (doctor.common/capped-lines
                                          (map sandbox-filter-text (sort-by (complement :missing?) filters))
-                                         max-policies
+                                         max-listed
                                          "filters"))))
              (when card-id
                (str ", the results of question id " card-id " replace the table, which can limit rows and columns"))))
-      max-policies
+      max-listed
       "policies"))))
 
 (defn- impersonation-lines
@@ -213,7 +194,7 @@
       (for [impersonation (sort-by (juxt (complement :enforced?) (complement :missing?)) impersonations)]
         (str "- " (named-group impersonation) ": the database role comes from " (attribute-text impersonation)
              (effect-text impersonation person? "," "the database")))
-      max-policies
+      max-listed
       "policies")
      (when (and (not person?) (some :enforced? impersonations))
        [(str "Note: A member without the login attribute gets an error when the impersonation applies. To check one "
@@ -262,7 +243,7 @@
     (str/join ", " (doctor.common/capped-lines
                     (for [{:keys [table-id]} refusals :when table-id]
                       (str (table-name (id->table table-id)) " (id " table-id ")"))
-                    max-tables
+                    max-listed
                     "tables"))))
 
 (defn- policy-lines
@@ -307,7 +288,7 @@
              (str "Groups (" (count groups) "):")]
             (doctor.common/capped-lines (for [group (sort-by (complement :applies?) groups)]
                                           (str "- " (named-group group) ": " (:value group)))
-                                        max-groups
+                                        max-listed
                                         "groups")
             [collection-note])))
 
@@ -370,7 +351,7 @@
                                           (str "- " (named-group group) ": "
                                                (str/join " / " (for [[kind] kinds]
                                                                  (value-text (get-in group [:values kind table-id]))))))
-                                        max-groups
+                                        max-listed
                                         "groups")
             (policy-lines reasons true)
             [(str "Note: The SQL editor and saved SQL questions need access to every table of the database. Call again "
@@ -403,7 +384,7 @@
               (doctor.common/capped-lines (for [[table values] differing]
                                             (str "- " (table-name table) " (id " (:id table) "): "
                                                  (values-line values)))
-                                          max-tables
+                                          max-listed
                                           "tables")))))
 
 (defn- database-lines [database tables]
@@ -414,7 +395,7 @@
           (doctor.common/capped-lines
            (for [{:keys [values] :as group} groups]
              (str "- " (named-group group) ": " (counts-line values)))
-           max-groups
+           max-listed
            "groups")))
 
 (defn- native-text [native?]
@@ -527,11 +508,10 @@
   (let [target (target-of args)
         [kind {:keys [found candidates]}]
         (cond
-          user     [:user (find-subject :user user permission-debug/subject-user permission-debug/subject-users-named)]
+          user     [:user (find-subject :user user permission-debug/subject-users-named)]
           user_id  [:user {:found (or (permission-debug/subject-user user_id)
                                       (subject-not-found! {:kind :user}))}]
-          group    [:group (find-subject :group group permission-debug/subject-group
-                                         permission-debug/subject-groups-named)]
+          group    [:group (find-subject :group group permission-debug/subject-groups-named)]
           group_id [:group {:found (or (permission-debug/subject-group group_id)
                                        (subject-not-found! {:kind :group}))}])
         subject-line (fn [] (if (= :user kind) (user-line found) (group-line found)))]
@@ -575,18 +555,16 @@
      :args        [:map {:closed true}
                    [:user {:optional true}
                     [:maybe [:string {:min         1
-                                      :description (str "One person or API key: their user id, email or full name. "
+                                      :description (str "One person or API key by email or full name, not by id. "
                                                         "Give only one of user, user_id, group and group_id.")}]]]
                    [:user_id {:optional true}
                     [:maybe [:int {:min         1
-                                   :description (str "One person or API key by its user id only. Use it when user "
-                                                     "lists an account whose name is the id of another account.")}]]]
+                                   :description "One person or API key by its user id."}]]]
                    [:group {:optional true}
-                    [:maybe [:string {:min 1 :description "One permission group: its id or name."}]]]
+                    [:maybe [:string {:min 1 :description "One permission group by its name, not by id."}]]]
                    [:group_id {:optional true}
                     [:maybe [:int {:min         1
-                                   :description (str "One permission group by its id only. Use it when group lists "
-                                                     "a group whose name is the id of another group.")}]]]
+                                   :description "One permission group by its id."}]]]
                    [:database_id {:optional true}
                     [:maybe [:int {:min 1 :description "The id of a database."}]]]
                    [:table_id {:optional true}

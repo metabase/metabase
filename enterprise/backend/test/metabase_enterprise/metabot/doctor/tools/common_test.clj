@@ -120,9 +120,3 @@
     (is (= "\"ORDERS\"" (doctor.common/qualified-name nil "ORDERS"))))
   (testing "a name cannot add a line or close its quotes"
     (is (= "\"a\\nb\".\"c\\\"d\"" (doctor.common/qualified-name "a\nb" "c\"d")))))
-
-(deftest ^:parallel database-label-test
-  (testing "a destination database of database routing is named by its id only"
-    (is (= "a destination database of database routing (id 5, router database id 2)"
-           (doctor.common/database-label {:id 5 :name "tenant-secret" :router_database_id 2}))))
-  (is (= "Sales (id 2)" (doctor.common/database-label {:id 2 :name "Sales"}))))

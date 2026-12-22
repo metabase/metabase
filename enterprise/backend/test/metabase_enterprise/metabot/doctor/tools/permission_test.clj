@@ -146,7 +146,7 @@
                    :model/ConnectionImpersonation _ {:group_id group-id :db_id (mt/id) :attribute "db_role"}]
       (perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted)
       (perms/set-database-permission! group (mt/id) :perms/create-queries :query-builder-and-native)
-      (let [out (run-tool {:group (str group-id) :database_id (mt/id)})]
+      (let [out (run-tool {:group_id group-id :database_id (mt/id)})]
         (testing "the impersonation names its attribute, and the note says how to check one member"
           (is (line-with out (str "- \"Analysts\" (id " group-id "): the database role comes from the login "
                                   "attribute \"db_role\"")))
@@ -256,7 +256,7 @@
                                     :creator_id                     (mt/user->id :crowberto)
                                     :updated_by_id                  (mt/user->id :crowberto)}]
       (doseq [target [{:database_id (mt/id)} {:collection_id "root"}]]
-        (let [out (run-tool (assoc target :user (str user-id)))]
+        (let [out (run-tool (assoc target :user_id user-id))]
           (is (str/starts-with? out (str "API key: \"Workspaces\" (user id " user-id ")")))
           (is (line-with out "Scope: workspace-manager. Metabase accepts this API key only on the endpoints of that scope"))
           (is (not (line-with out "Admin: full access"))))))))
@@ -269,7 +269,7 @@
     (perms/revoke-collection-permissions! (perms/all-users-group) collection)
     (perms/grant-collection-read-permissions! group collection)
     (testing "a person gets the access of their group"
-      (let [out (run-tool {:user (str user-id) :collection_id collection-id})]
+      (let [out (run-tool {:user_id user-id :collection_id collection-id})]
         (is (line-with out (str "Collection: \"Reports\" (id " collection-id ")")))
         (is (= "Access: view" (line-with out "Access:")))
         (is (line-with out (str "- \"Finance\" (id " group-id "): view")))
@@ -312,7 +312,7 @@
             "Admin: full access to all data and collections of this instance."]
            (str/split-lines (run-tool {:user "crowberto@metabase.com" :database_id (mt/id)})))))
   (testing "and the Administrators group too"
-    (is (str/includes? (run-tool {:group (str (:id (perms/admin-group))) :table_id (mt/id :venues)})
+    (is (str/includes? (run-tool {:group_id (:id (perms/admin-group)) :table_id (mt/id :venues)})
                        "Admin: full access")))
   (testing "a target that does not exist is still the declared error"
     (is (=? {:code :metabase.metabot.tools.recoverable.common/not-found :data {:kind :database}}
@@ -338,7 +338,7 @@
       (is (str/ends-with? (run-tool {:user "root@example.com" :database_id (mt/id)})
                           "which sends this person's queries to the router database")))
     (testing "the Administrators group has no attributes, so no routing line"
-      (is (not (str/includes? (run-tool {:group (str (:id (perms/admin-group))) :database_id (mt/id)})
+      (is (not (str/includes? (run-tool {:group_id (:id (perms/admin-group)) :database_id (mt/id)})
                               "Database routing"))))))
 
 (deftest tenants-group-name-test
@@ -349,7 +349,14 @@
                               (str "Group: \"All internal users\" (id " (:id (perms/all-users-group)) ")"))))
       (testing "and by its stored name"
         (is (str/starts-with? (run-tool {:group "All Users" :table_id (mt/id :venues)})
-                              "Group: \"All internal users\""))))
+                              "Group: \"All internal users\"")))
+      (testing "a group with that name too: both are listed, with how to call again"
+        (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "All internal users"}]
+          (let [out (run-tool {:group "All internal users" :table_id (mt/id :venues)})]
+            (is (str/starts-with? out "Groups that match:"))
+            (is (line-with out (str "(id " group-id ")")))
+            (is (line-with out (str "(id " (:id (perms/all-users-group)) ")")))
+            (is (str/ends-with? out "Call again with group_id."))))))
     (testing "without Tenants the name is not a group"
       (is (=? {:code ::doctor.permission/subject-not-found :data {:kind :group}}
               (error-of {:group "All internal users" :table_id (mt/id :venues)}))))))
@@ -362,7 +369,7 @@
         (is (str/starts-with? out "People and API keys that match:"))
         (is (line-with out (str "(user id " id-1 ")")))
         (is (line-with out (str "(user id " id-2 ")")))
-        (is (str/ends-with? out "Call again with user_id, which is read only as an id."))
+        (is (str/ends-with? out "Call again with user_id."))
         (is (not (line-with out "View data")))))))
 
 (deftest destination-database-test
@@ -377,7 +384,7 @@
                (line-with out "Database:")))
         (is (not (str/includes? out "secret-destination")))))
     (testing "an admin and the Administrators group cannot query a destination database directly either"
-      (doseq [subject [{:user "crowberto@metabase.com"} {:group (str (:id (perms/admin-group)))}]]
+      (doseq [subject [{:user "crowberto@metabase.com"} {:group_id (:id (perms/admin-group))}]]
         (let [out (run-tool (assoc subject :database_id destination-id))]
           (is (not (line-with out "Admin: full access")))
           (is (line-with out "Nobody, an admin included, can query it directly")))))))
@@ -390,25 +397,6 @@
                             (str "Person: \"Zorblax\" (user id " first-only ")")))
       (is (str/starts-with? (run-tool {:user " quuxley " :table_id (mt/id :venues)})
                             (str "Person: \"Quuxley\" (user id " last-only ")"))))))
-
-(deftest group-named-with-digits-test
-  (mt/with-temp [:model/PermissionsGroup {other-id :id} {:name "Other"}
-                 :model/PermissionsGroup {digits-id :id} {:name (str other-id)}]
-    (testing "a text of only digits is the id of one group and the name of another: both are listed"
-      (let [out (run-tool {:group (str other-id) :table_id (mt/id :venues)})]
-        (is (str/starts-with? out "Groups that match:"))
-        (is (line-with out (str "(id " other-id ")")))
-        (is (line-with out (str "(id " digits-id ")")))
-        (is (str/ends-with? out "Call again with group_id, which is read only as an id."))))
-    (testing "group_id reads only the group with that id, so either group of the list can be checked"
-      (is (str/starts-with? (run-tool {:group_id other-id :table_id (mt/id :venues)})
-                            (str "Group: \"Other\" (id " other-id ")")))
-      (is (str/starts-with? (run-tool {:group_id digits-id :table_id (mt/id :venues)})
-                            (str "Group: \"" other-id "\" (id " digits-id ")"))))
-    (testing "a text of only digits that only a name matches finds that group"
-      (mt/with-temp [:model/PermissionsGroup {id :id} {:name "987654321"}]
-        (is (str/starts-with? (run-tool {:group "987654321" :table_id (mt/id :venues)})
-                              (str "Group: \"987654321\" (id " id ")")))))))
 
 (deftest group-on-database-without-tables-test
   (mt/with-temp [:model/Database {db-id :id} {:name "Empty" :engine :h2 :details {:db "mem:doctor-empty"}}
@@ -435,22 +423,6 @@
           (is (not (re-find #"[\u2028\u2029\u0085]" out)))
           (is (line-with out "Group: \"Sales\\u2028Admin: full access\\u0085x\\u2029y\""))
           (is (line-with out "Table: \"PUBLIC\\nAdmin: full access\".\"T\"")))))))
-
-(deftest api-key-named-as-a-user-id-test
-  (testing "an API key named with the user id of a person is listed with that person, and user_id reads only the id"
-    (let [rasta-id (mt/user->id :rasta)]
-      (mt/with-temp [:model/User {key-user-id :id} {:type       :api-key
-                                                    :first_name (str rasta-id)
-                                                    :last_name  ""
-                                                    :email      "digits-key@api-key.invalid"}]
-        (let [out (run-tool {:user (str rasta-id) :table_id (mt/id :venues)})]
-          (is (line-with out (str "- Person: \"Rasta Toucan\" (user id " rasta-id ")")))
-          (is (line-with out (str "- API key: \"" rasta-id "\" (user id " key-user-id ")")))
-          (is (str/ends-with? out "Call again with user_id, which is read only as an id.")))
-        (is (str/starts-with? (run-tool {:user_id rasta-id :table_id (mt/id :venues)})
-                              (str "Person: \"Rasta Toucan\" (user id " rasta-id ")")))
-        (is (str/starts-with? (run-tool {:user_id key-user-id :table_id (mt/id :venues)})
-                              (str "API key: \"" rasta-id "\" (user id " key-user-id ")")))))))
 
 (deftest sandbox-and-impersonation-conflict-test
   (testing "row and column security on one table and connection impersonation on its database refuse each query"
@@ -853,10 +825,6 @@
     (is (=? {:code ::doctor.permission/invalid-arguments :data {:missing :subject}}
             (error-of {:database_id (mt/id)})))
     (is (=? {:code ::doctor.permission/invalid-arguments :data {:missing :subject}}
-            (error-of {:user "a" :group "b" :database_id (mt/id)})))
-    (is (=? {:code ::doctor.permission/invalid-arguments :data {:missing :subject}}
-            (error-of {:group "b" :group_id 1 :database_id (mt/id)})))
-    (is (=? {:code ::doctor.permission/invalid-arguments :data {:missing :subject}}
             (error-of {:user "a" :user_id 1 :database_id (mt/id)}))))
   (testing "no target, or two"
     (is (=? {:code ::doctor.permission/invalid-arguments :data {:missing :target}}
@@ -874,9 +842,14 @@
             (error-of {:group "No such group" :database_id (mt/id)})))
     (is (=? {:code ::doctor.permission/subject-not-found :data {:kind :group}}
             (error-of {:group_id Integer/MAX_VALUE :database_id (mt/id)}))))
+  (testing "`user` and `group` do not read an id, and the message names the argument that does"
+    (is (=? {:code ::doctor.permission/subject-not-found :message #".*`user_id` takes a user id.*"}
+            (error-of {:user (str (mt/user->id :rasta)) :database_id (mt/id)})))
+    (is (=? {:code ::doctor.permission/subject-not-found :message #".*`group_id` takes an id.*"}
+            (error-of {:group (str (:id (perms/admin-group))) :database_id (mt/id)}))))
   (testing "the internal user is not a subject"
     (is (=? {:code ::doctor.permission/subject-not-found :data {:kind :user}}
-            (error-of {:user (str config/internal-mb-user-id) :database_id (mt/id)}))))
+            (error-of {:user_id config/internal-mb-user-id :database_id (mt/id)}))))
   (testing "a table that does not exist"
     (mt/with-temp [:model/PermissionsGroup _ {:name "Ops"}]
       (is (=? {:code :metabase.metabot.tools.recoverable.common/not-found :data {:kind :table}}
