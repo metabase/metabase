@@ -2,7 +2,7 @@ import { type JSX, useCallback, useEffect, useMemo, useState } from "react";
 import { usePrevious } from "react-use";
 import { c, msgid, t } from "ttag";
 
-import { skipToken, useListSubscriptionsQuery } from "metabase/api";
+import { skipToken, useListDashboardNotificationsQuery } from "metabase/api";
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { Sidebar } from "metabase/common/components/Sidebar";
 import { hasMapping } from "metabase/parameters/utils/dashboards";
@@ -79,8 +79,10 @@ export const ParameterSidebar = (): JSX.Element | null => {
   // Active dashboard subscriptions may bind values to this parameter. Deleting
   // the filter will archive any such subscription and email its recipients,
   // so we warn before letting that happen.
-  const { data: subscriptions } = useListSubscriptionsQuery(
-    dashboard ? { dashboard_id: dashboard.id, archived: false } : skipToken,
+  const { data: subscriptions } = useListDashboardNotificationsQuery(
+    typeof dashboard?.id === "number"
+      ? { dashboard_id: dashboard.id }
+      : skipToken,
   );
   const areSubscriptionsLoaded = subscriptions !== undefined;
   const affectedSubscriptions = useMemo(
@@ -88,8 +90,10 @@ export const ParameterSidebar = (): JSX.Element | null => {
       parameterId && subscriptions
         ? subscriptions.filter(
             (subscription) =>
-              !subscription.archived &&
-              subscription.parameters.some((p) => p.id === parameterId),
+              subscription.active &&
+              subscription.payload.parameters?.some(
+                (p) => p.id === parameterId,
+              ),
           )
         : [],
     [parameterId, subscriptions],

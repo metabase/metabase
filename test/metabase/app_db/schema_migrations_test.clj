@@ -44,6 +44,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
+   [metabase.util.cron :as u.cron]
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
    [metabase.util.json :as json]
@@ -3384,7 +3385,7 @@
   ;; app-db anyway. Skip the whole test there.
   (when (#{:postgres :mysql} (mdb/db-type))
     (testing "v62 backfills task_run.notification_id from the notification-send task_history child"
-      (impl/test-migrations ["v62.2026-06-06T00:00:00"] [migrate!]
+      (impl/test-migrations ["v62.2026-06-06T00:00:00" "v62.2026-06-06T00:00:03"] [migrate!]
         (let [recent    (t/offset-date-time)
               old       (t/minus (t/offset-date-time) (t/days 100))
               new-run!  (fn [started run-type status]
@@ -6434,6 +6435,220 @@
             (is (= 20 (:card_schema (stored (t2/insert-returning-pk! :report_card (card {})) [:card_schema]))))
             (is (thrown? Exception (t2/insert! :report_card (card {:card_schema nil}))))))))))
 
+(defn- subscriptions-view-fixtures!
+  "Insert a user and a dashboard, and return functions that insert subscriptions in the shapes v_subscriptions reads."
+  []
+  (let [user!   (fn [email]
+                  (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                       :last_name   "User"
+                                                       :email       email
+                                                       :entity_id   (u/generate-nano-id)
+                                                       :date_joined [:now]
+                                                       :password    "password"}))
+        user-id (user! "creator@example.com")
+        dash-id (t2/insert-returning-pk! :report_dashboard {:name       "A dashboard"
+                                                            :entity_id  (u/generate-nano-id)
+                                                            :creator_id user-id
+                                                            :parameters "[]"
+                                                            :created_at [:now]
+                                                            :updated_at [:now]})]
+    {:user-id user-id
+     :dash-id dash-id
+     :user!   user!
+     :pulse!  (fn [attrs]
+                (t2/insert-returning-pk! :pulse (merge {:name         "Subscription"
+                                                        :entity_id    (u/generate-nano-id)
+                                                        :creator_id   user-id
+                                                        :dashboard_id dash-id
+                                                        :parameters   "[]"
+                                                        :created_at   [:now]
+                                                        :updated_at   [:now]}
+                                                       attrs)))
+     :channel! (fn [pulse-id attrs]
+                 (t2/insert! :pulse_channel (merge {:pulse_id      pulse-id
+                                                    :entity_id     (u/generate-nano-id)
+                                                    :channel_type  "email"
+                                                    :details       (json/encode {:emails ["user@example.com"]})
+                                                    :schedule_type "daily"
+                                                    :schedule_hour 8
+                                                    :created_at    [:now]
+                                                    :updated_at    [:now]}
+                                                   attrs)))
+     :dashboard-notification!
+     (fn [{:keys [cron active legacy-pulse-id parameters created-at]
+           :or   {cron "0 0 8 * * ? *", active true, parameters "[]"}}]
+       (let [nd-id (t2/insert-returning-pk! :notification_dashboard {:dashboard_id     dash-id
+                                                                     :parameters       parameters
+                                                                     :legacy_pulse_id legacy-pulse-id})
+             n-id  (t2/insert-returning-pk! :notification {:payload_type "notification/dashboard"
+                                                           :payload_id   nd-id
+                                                           :creator_id   user-id
+                                                           :active       active
+                                                           :created_at   (or created-at [:now])
+                                                           :updated_at   (or created-at [:now])})]
+         (t2/insert! :notification_subscription {:notification_id n-id
+                                                 :type            "notification-subscription/cron"
+                                                 :cron_schedule   cron
+                                                 :created_at      [:now]})
+         n-id))
+     :handler! (fn [notification-id channel-type]
+                 (t2/insert-returning-pk! :notification_handler {:notification_id notification-id
+                                                                 :channel_type    channel-type}))}))
+
+(defn- subscription-rows
+  "The rows of v_subscriptions with the entity_qualified_id `qualified-id`."
+  [qualified-id]
+  (t2/select :v_subscriptions :entity_qualified_id qualified-id))
+
+(defn- view-bool
+  "A boolean column of a view as a boolean, since MySQL returns a computed one as a number."
+  [x]
+  (if (number? x) (pos? x) x))
+
+(deftest usage-analytics-subscriptions-read-notifications-test
+  (impl/test-migrations ["bmvtfl"] [migrate!]
+    (let [{:keys [user-id dash-id user! pulse! channel! dashboard-notification! handler!]}
+          (subscriptions-view-fixtures!)
+          ;; a pulse that was migrated, and its notification
+          twin-pulse    (pulse! {})
+          _             (channel! twin-pulse {})
+          twin-notif    (dashboard-notification! {:legacy-pulse-id twin-pulse})
+          _             (handler! twin-notif "channel/email")
+          ;; a pulse split in two by schedule, and its two notifications
+          split-pulse   (pulse! {})
+          _             (channel! split-pulse {})
+          _             (channel! split-pulse {:channel_type "slack" :schedule_type "weekly" :schedule_day "mon"})
+          split-notif-1 (dashboard-notification! {:legacy-pulse-id split-pulse})
+          _             (handler! split-notif-1 "channel/email")
+          split-notif-2 (dashboard-notification! {:legacy-pulse-id split-pulse, :cron "0 0 9 ? * 2 *"})
+          _             (handler! split-notif-2 "channel/slack")
+          ;; a pulse without a notification
+          lone-pulse    (pulse! {})
+          _             (channel! lone-pulse {})
+          ;; an alert pulse
+          alert-pulse   (pulse! {:alert_condition "rows" :dashboard_id nil})
+          _             (channel! alert-pulse {})
+          ;; a notification created as such, with an email and a Slack handler and two user recipients
+          other-user    (user! "other@example.com")
+          created-at    (java.sql.Timestamp/valueOf "2020-01-02 03:04:05")
+          native-notif  (dashboard-notification! {:active false, :created-at created-at
+                                                  :parameters (json/encode [{:id "p1" :value "x"}])})
+          email-handler (handler! native-notif "channel/email")
+          _             (handler! native-notif "channel/slack")
+          _             (t2/insert! :notification_recipient
+                                    [{:notification_handler_id email-handler
+                                      :type                    "notification-recipient/user"
+                                      :user_id                 user-id}
+                                     {:notification_handler_id email-handler
+                                      :type                    "notification-recipient/user"
+                                      :user_id                 other-user}
+                                     {:notification_handler_id email-handler
+                                      :type                    "notification-recipient/raw-value"
+                                      :details                 (json/encode {:value "raw@example.com"})}])
+          ;; a card notification
+          card-notif    (t2/insert-returning-pk! :notification
+                                                 {:payload_type "notification/card"
+                                                  :payload_id   (t2/insert-returning-pk! :notification_card
+                                                                                         {:send_condition "has_result"})
+                                                  :creator_id   user-id
+                                                  :active       true
+                                                  :created_at   [:now]
+                                                  :updated_at   [:now]})
+          _             (t2/insert! :notification_subscription {:notification_id card-notif
+                                                                :type            "notification-subscription/cron"
+                                                                :cron_schedule   "0 0 8 * * ? *"
+                                                                :created_at      [:now]})
+          _             (handler! card-notif "channel/email")
+          pulse-rows    #(subscription-rows (str "pulse_" %))
+          notif-rows    #(subscription-rows (str "notification_" %))]
+      (testing "before, the view lists pulses only, the migrated ones included"
+        (is (= 1 (count (pulse-rows twin-pulse))))
+        (is (= 2 (count (pulse-rows split-pulse))))
+        (is (empty? (notif-rows twin-notif)))
+        (is (empty? (notif-rows native-notif))))
+      (migrate!)
+      (testing "a pulse that has a notification is listed through the notification only"
+        (is (empty? (pulse-rows twin-pulse)))
+        (is (=? [{:entity_id twin-notif :recipient_type "email" :schedule_type "daily" :schedule_hour 8}]
+                (notif-rows twin-notif))))
+      (testing "a pulse split into several notifications is listed once per notification"
+        (is (empty? (pulse-rows split-pulse)))
+        (is (=? [{:schedule_type "daily" :schedule_hour 8 :recipient_type "email"}] (notif-rows split-notif-1)))
+        (is (=? [{:schedule_type "weekly" :schedule_day "mon" :schedule_hour 9 :recipient_type "slack"}]
+                (notif-rows split-notif-2))))
+      (testing "a pulse without a notification stays, and alert pulses and card notifications are not listed"
+        (is (= 1 (count (pulse-rows lone-pulse))))
+        (is (empty? (pulse-rows alert-pulse)))
+        (is (empty? (notif-rows card-notif))))
+      (testing "a notification created as such is listed with one row per handler"
+        (let [rows (notif-rows native-notif)]
+          (is (= #{"email" "slack"} (set (map :recipient_type rows))))
+          (is (= 2 (count rows)))))
+      (testing "the columns of a notification row"
+        (let [rows      (notif-rows native-notif)
+              email-row (m/find-first #(= "email" (:recipient_type %)) rows)
+              slack-row (m/find-first #(= "slack" (:recipient_type %)) rows)
+              stored    (t2/select-one :notification :id native-notif)]
+          (is (=? {:entity_id                native-notif
+                   :entity_qualified_id      (str "notification_" native-notif)
+                   :creator_id               user-id
+                   :dashboard_qualified_id   (str "dashboard_" dash-id)
+                   :recipient_external       nil
+                   :parameters               (json/encode [{:id "p1" :value "x"}])}
+                  email-row))
+          (is (true? (view-bool (:archived email-row))))
+          (is (= (:created_at stored) (:created_at email-row)))
+          (is (= (:updated_at stored) (:updated_at email-row)))
+          (is (= #{"creator@example.com" "other@example.com"}
+                 (set (str/split (:recipients email-row) #","))))
+          (is (nil? (:recipients slack-row)))))
+      (testing "the columns of both kinds of row are those of the view before"
+        (is (= #{:entity_id :entity_qualified_id :created_at :updated_at :creator_id :archived
+                 :dashboard_qualified_id :schedule_type :schedule_day :schedule_hour :recipient_type
+                 :recipients :recipient_external :parameters}
+               (set (keys (first (notif-rows twin-notif))))
+               (set (keys (first (pulse-rows lone-pulse)))))))
+      (testing "an active notification is not archived"
+        (is (false? (view-bool (:archived (first (notif-rows twin-notif)))))))
+      (testing "rolling back lists the pulses again and drops the notifications"
+        (migrate! :down 64)
+        (is (= 1 (count (pulse-rows twin-pulse))))
+        (is (= 2 (count (pulse-rows split-pulse))))
+        (is (empty? (notif-rows twin-notif)))
+        (is (empty? (notif-rows native-notif)))))))
+
+(deftest usage-analytics-subscriptions-schedule-parity-test
+  (impl/test-migrations ["bmvtfl"] [migrate!]
+    (let [{:keys [pulse! channel! dashboard-notification! handler!]} (subscriptions-view-fixtures!)
+          schedules [{:schedule_type "hourly" :schedule_hour nil}
+                     {:schedule_type "daily" :schedule_hour 0}
+                     {:schedule_type "daily" :schedule_hour 8}
+                     {:schedule_type "daily" :schedule_hour 23}
+                     {:schedule_type "weekly" :schedule_day "sun" :schedule_hour 9}
+                     {:schedule_type "weekly" :schedule_day "wed" :schedule_hour 9}
+                     {:schedule_type "weekly" :schedule_day "sat" :schedule_hour 9}
+                     {:schedule_type "monthly" :schedule_frame "first" :schedule_hour 10}
+                     {:schedule_type "monthly" :schedule_frame "mid" :schedule_hour 11}
+                     {:schedule_type "monthly" :schedule_frame "last" :schedule_hour 12}
+                     {:schedule_type "monthly" :schedule_frame "first" :schedule_day "mon" :schedule_hour 13}
+                     {:schedule_type "monthly" :schedule_frame "last" :schedule_day "fri" :schedule_hour 14}]
+          cases     (mapv (fn [schedule]
+                            (let [pulse-id (pulse! {})
+                                  _        (channel! pulse-id schedule)
+                                  cron     (u.cron/schedule-map->cron-string (assoc schedule :schedule_minute 0))
+                                  n-id     (dashboard-notification! {:cron cron})
+                                  _        (handler! n-id "channel/email")]
+                              {:schedule schedule :cron cron :pulse-id pulse-id :notification-id n-id}))
+                          schedules)
+          schedule-columns (fn [qualified-id]
+                             (-> (first (subscription-rows qualified-id))
+                                 (select-keys [:schedule_type :schedule_day :schedule_hour])))]
+      (migrate!)
+      (doseq [{:keys [schedule cron pulse-id notification-id]} cases]
+        (testing (str "the schedule of " (pr-str schedule) " as cron " cron)
+          (is (= (schedule-columns (str "pulse_" pulse-id))
+                 (schedule-columns (str "notification_" notification-id)))))))))
+
 (deftest rename-measure-dimension-columns-for-downgrade-test
   (testing "hv7qe3 and nd4xk9 rename dimensions and dimension_mappings with their values, and the rollback renames them
             back"
@@ -6475,6 +6690,37 @@
           (liquibase/with-liquibase [liquibase conn]
             (rollback/rollback-to-deployment! conn liquibase boundary)))
         (is (= {:dimensions "[1]", :dimension_mappings "[2]"} (stored)))))))
+
+(deftest clear-pulse-task-run-notification-ids-test
+  (testing "h4vxe8 clears the backfilled pulse ids of subscription runs, keeping notification runs and alert runs"
+    (impl/test-migrations ["h4vxe8"] [migrate!]
+      (let [run!     (fn [run-type notification-id]
+                       (t2/insert-returning-pk! :task_run {:run_type        run-type
+                                                           :entity_type     (if (= run-type "alert") "card" "dashboard")
+                                                           :entity_id       1
+                                                           :status          "success"
+                                                           :started_at      (t/offset-date-time)
+                                                           :notification_id notification-id}))
+            history! (fn [run-id task]
+                       (t2/insert! :task_history {:task       task
+                                                  :status     "success"
+                                                  :started_at (t/offset-date-time)
+                                                  :run_id     run-id}))
+            backfill (run! "subscription" 101)
+            notif    (run! "subscription" 102)
+            alert    (run! "alert" 103)
+            nid      #(t2/select-one-fn :notification_id :task_run :id %)]
+        (history! backfill "notification-send")
+        (history! notif "notification-trigger")
+        (history! notif "notification-send")
+        (history! alert "notification-send")
+        (migrate!)
+        (testing "a backfilled subscription run is cleared"
+          (is (nil? (nid backfill))))
+        (testing "a dashboard notification run, opened by notification-trigger, is kept"
+          (is (= 102 (nid notif))))
+        (testing "an alert run is untouched"
+          (is (= 103 (nid alert))))))))
 
 (deftest rename-remote-sync-object-for-downgrade-test
   (testing "idq4ap : rollback gives back the rows of remote_sync_object"

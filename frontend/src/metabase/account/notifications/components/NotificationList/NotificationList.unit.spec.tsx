@@ -2,7 +2,8 @@ import { screen } from "@testing-library/react";
 
 import { renderWithTheme } from "__support__/ui";
 import {
-  createMockDashboardSubscription,
+  createMockDashboardNotification,
+  createMockNotificationDashboardPayload,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -12,11 +13,15 @@ const mockUser = createMockUser({ common_name: "John Doe" });
 
 describe("NotificationList", () => {
   it("should render items", () => {
-    const pulse = createMockDashboardSubscription();
+    const subscription = createMockDashboardNotification({
+      payload: createMockNotificationDashboardPayload({
+        dashboard: { id: 1, name: "Sales overview", archived: false },
+      }),
+    });
 
     renderWithTheme(
       <NotificationList
-        listItems={[{ item: pulse, type: "pulse" }]}
+        listItems={[{ item: subscription, type: "dashboard-notification" }]}
         user={mockUser}
         canManageSubscriptions
         onArchive={jest.fn()}
@@ -25,7 +30,7 @@ describe("NotificationList", () => {
       />,
     );
 
-    expect(screen.getByText("Pulse")).toBeInTheDocument();
+    expect(screen.getByText("Sales overview")).toBeInTheDocument();
   });
 
   it("should render empty state when there are no items", () => {

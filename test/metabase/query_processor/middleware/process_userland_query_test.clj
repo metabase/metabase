@@ -103,7 +103,6 @@
                :executor_id     nil
                :json_query      (dissoc (mt/userland-query query) :info)
                :native          false
-               :pulse_id        nil
                :card_id         nil
                :action_id       nil
                :is_sandboxed    false
@@ -236,7 +235,6 @@
                :executor_id   nil
                :json_query    (dissoc (mt/userland-query query) :info)
                :native        false
-               :pulse_id      nil
                :action_id     nil
                :card_id       nil
                :context       nil

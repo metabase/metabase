@@ -1,7 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
 import {
-  setupAlertsEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
@@ -70,7 +69,6 @@ const setup = ({
     }),
   );
 
-  setupAlertsEndpoints(TEST_CARD, []);
   setupDatabaseEndpoints(TEST_DB);
 
   setupCardQueryEndpoints(TEST_CARD, TEST_DATASET);

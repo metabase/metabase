@@ -15,8 +15,8 @@
      accept back verbatim.
    - dashboard returns the editing skeleton (tabs, parameters with wired dashcard ids, one
      summary row per dashcard) — never the raw REST `dashcards` array.
-   - alert/subscription redact recipients for non-admin callers exactly as `/api/pulse` does;
-     subscription reads cover live Pulse rows and rows migrated to the notification API."
+   - alert/subscription read card and dashboard notifications by numeric id, with recipients redacted for the
+     caller as `/api/notification` redacts them."
   (:require
    [clojure.string :as str]
    [medley.core :as m]
@@ -37,7 +37,6 @@
    [metabase.metabot.scope :as metabot.scope]
    [metabase.metrics.core :as metrics]
    [metabase.models.interface :as mi]
-   [metabase.pulse.core :as pulse]
    [metabase.queries.core :as queries]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -404,7 +403,7 @@
     {:parameters (mapv #(m/assoc-some % :dashcard_ids (param-id->dashcard-ids (u/qualified-name (:id %))))
                        (:parameters dash))}))
 
-;;; ----------------------------------------------------- alert ----------------------------------------------------
+;;; ----------------------------------------------- alert, subscription -------------------------------------------
 
 (defn- fetch-notification
   "Fetch + read-check one notification row of `payload-type` by numeric id. Notifications have
@@ -418,38 +417,6 @@
       (common/throw-not-found (keyword tool-type) id-or-eid))
     (projections/notification-row
      (redaction/hydrate-and-redact-notification notification))))
-
-;;; ------------------------------------------------- subscription -------------------------------------------------
-
-(defn- subscription-pulse-id
-  "Resolve a subscription id argument against the Pulse id space; nil when an entity_id doesn't
-   resolve (the notification source is then tried)."
-  [id-or-eid]
-  (try
-    (v2.resolve/resolve-id-or-404 :model/Pulse id-or-eid)
-    (catch clojure.lang.ExceptionInfo e
-      (when-not (= 404 (:status-code (ex-data e)))
-        (throw e)))))
-
-(defn- fetch-subscription
-  "Dashboard subscriptions are a dual-source read: live Pulse rows (the only kind writes create
-   today) and rows already migrated to the notification API as `payload_type:
-   notification/dashboard`. A Pulse that exists in the pulse id space owns the id — including
-   when the caller cannot read it, which collapses to not-found rather than falling through to
-   an unrelated notification that happens to share the numeric id."
-  [id-or-eid]
-  (let [pulse-id (subscription-pulse-id id-or-eid)]
-    (if (and pulse-id (mcp.db/subscription-pulse-exists? pulse-id))
-      (let [pulse-row (pulse/retrieve-pulse pulse-id)]
-        (if (and pulse-row (mi/can-read? (t2/hydrate pulse-row :can_read)))
-          (projections/subscription-row (redaction/redact-pulse pulse-row))
-          (common/throw-not-found :subscription id-or-eid)))
-      (or (when (int? id-or-eid)
-            (let [notification (mcp.db/notification-by-payload-type id-or-eid :notification/dashboard)]
-              (when (and notification (mi/can-read? (t2/hydrate notification :can_read)))
-                (projections/notification-row
-                 (redaction/hydrate-and-redact-notification notification)))))
-          (common/throw-not-found :subscription id-or-eid)))))
 
 ;;; ------------------------------------------------ type dispatch -------------------------------------------------
 
@@ -526,7 +493,7 @@
    "collection"   {:fetch fetch-collection}
    "snippet"      {:fetch fetch-snippet}
    "alert"        {:fetch #(fetch-notification "alert" (message/raw "Alerts") :notification/card %)}
-   "subscription" {:fetch fetch-subscription}})
+   "subscription" {:fetch #(fetch-notification "subscription" (message/raw "Subscriptions") :notification/dashboard %)}})
 
 (def ^:private content-types
   (vec (sort (keys type->spec))))
@@ -610,7 +577,7 @@
                           content-types)]
              [:id [:or
                    [:int {:description "Numeric id."}]
-                   [:string {:min 1 :description "A 21-character entity_id (alerts and migrated subscriptions are numeric-only)."}]]]
+                   [:string {:min 1 :description "A 21-character entity_id (alerts and subscriptions are numeric-only)."}]]]
              [:fields {:optional true}
               [:maybe [:sequential [:string {:min 1 :description "Dot-paths picked from this type's detailed projection (see the catalog://metabase/fields resource), item-relative inside arrays; a named path with nothing stored comes back null. Mutually exclusive with response_format and include."}]]]]]]]
    [:include {:optional true}
@@ -621,7 +588,7 @@
              "concise" "detailed"]]]])
 
 (registry/deftool get-content
-  "Fetch content by {type, id} — the typed read for anything found via search or browse_collection. Batch up to 10 items of mixed types; each is permission-checked independently and a bad item returns {type, id, error} without failing the batch. Types: question, model, metric, measure, dashboard, document, collection, snippet, segment, alert, subscription. Ids: numeric or 21-char entity_id. Concise shapes are task-focused: a question carries its source (database id and name, table, source card), display, a one-line query summary — for a native question the head of its query text rather than a placeholder — raw template_tags (in the stored shape question_write accepts back verbatim), and materialized parameters (the same tags viewed as parameters); a dashboard returns the editing skeleton (tabs, parameters with wired dashcard ids, one summary row per dashcard with position/size/series/inline parameters), never the raw REST dashcards; a document returns its body text as content_markdown — the same field name document_write takes and returns, so a read-modify-write needs no renaming (a body holding a block with no Markdown form returns content_markdown_unavailable in its place instead: that document cannot be edited or rewritten as Markdown); alerts and subscriptions return condition, schedule, channels, recipients (redacted for non-admins). include adds sections on demand — definition returns the stored query (numeric ids) in the shape execute_query and question_write accept; visualization_settings returns a question's or model's stored chart settings, the same property question_write takes back, so a chart can be read back and patched; comments returns a document's threads, each anchored to the exact character range of its block in the returned markdown."
+  "Fetch content by {type, id} — the typed read for anything found via search or browse_collection. Batch up to 10 items of mixed types; each is permission-checked independently and a bad item returns {type, id, error} without failing the batch. Types: question, model, metric, measure, dashboard, document, collection, snippet, segment, alert, subscription. Ids: numeric or 21-char entity_id (alerts and subscriptions: numeric only). Concise shapes are task-focused: a question carries its source (database id and name, table, source card), display, a one-line query summary — for a native question the head of its query text rather than a placeholder — raw template_tags (in the stored shape question_write accepts back verbatim), and materialized parameters (the same tags viewed as parameters); a dashboard returns the editing skeleton (tabs, parameters with wired dashcard ids, one summary row per dashcard with position/size/series/inline parameters), never the raw REST dashcards; a document returns its body text as content_markdown — the same field name document_write takes and returns, so a read-modify-write needs no renaming (a body holding a block with no Markdown form returns content_markdown_unavailable in its place instead: that document cannot be edited or rewritten as Markdown); alerts and subscriptions return condition, schedule, channels, recipients (redacted for non-admins). include adds sections on demand — definition returns the stored query (numeric ids) in the shape execute_query and question_write accept; visualization_settings returns a question's or model's stored chart settings, the same property question_write takes back, so a chart can be read back and patched; comments returns a document's threads, each anchored to the exact character range of its block in the returned markdown."
   {:name           "get_content"
    :default-access :allowed
    :scope          metabot.scope/agent-content-read

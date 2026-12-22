@@ -21,14 +21,14 @@
                                 :equals-true                                                         1
                                 :metabase/disallow-hardcoded-driver-names-in-tests                   34
                                 :metabase/discourage-dynamic-vars                                    1
-                                :metabase/i-like-making-cams-eyes-bleed-with-horrifically-long-tests 10
+                                :metabase/i-like-making-cams-eyes-bleed-with-horrifically-long-tests 11
                                 :metabase/namespace-name                                             1
                                 :metabase/prefer-with-dynamic-fn-redefs                              :unlimited
                                 :metabase/test-helpers-use-non-thread-safe-functions                 17
                                 :metabase/validate-deftest                                           9
                                 :missing-protocol-method                                             3
                                 :uninitialized-var                                                   1
-                                :unresolved-symbol                                                   2
+                                :unresolved-symbol                                                   5
                                 :unused-binding                                                      6}
  :discouraged-namespace-counts {:clojure.tools.logging 2
                                 :toucan2.core          1}

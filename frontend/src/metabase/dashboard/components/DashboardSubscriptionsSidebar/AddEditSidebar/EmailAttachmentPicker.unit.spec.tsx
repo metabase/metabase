@@ -1,9 +1,28 @@
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { fireEvent, renderWithProviders, screen } from "__support__/ui";
-import type { DashboardSubscription } from "metabase-types/api";
+import type { DashboardNotificationDraft } from "metabase/notifications/dashboard-subscription";
+import type { SubscriptionSupportingCard } from "metabase-types/api";
+import {
+  createMockDashboardNotification,
+  createMockNotificationDashboardHandlerEmail,
+  createMockNotificationHandlerDetails,
+} from "metabase-types/api/mocks";
 
 import { EmailAttachmentPicker } from "./EmailAttachmentPicker";
+
+type PickerData = {
+  notification: DashboardNotificationDraft;
+  cards: SubscriptionSupportingCard[];
+};
+
+type SetupOpts = {
+  pulse?: PickerData;
+  allowDownload?: boolean;
+  hasAttachments?: boolean;
+  includePdf?: boolean;
+  attachmentOnly?: boolean;
+};
 
 function setup({
   pulse = createPulse(),
@@ -11,22 +30,26 @@ function setup({
   hasAttachments = false,
   includePdf = false,
   attachmentOnly = false,
-} = {}) {
-  const setPulse = jest.fn();
+}: SetupOpts = {}) {
+  const setNotification = jest.fn<
+    void,
+    [notification: DashboardNotificationDraft]
+  >();
 
   if (hasAttachments) {
     pulse.cards[0]["include_xls"] = true;
   }
 
   if (includePdf || attachmentOnly) {
-    pulse.channels = pulse.channels.map((channel) => ({
-      ...channel,
-      details: {
-        ...channel.details,
-        ...(includePdf ? { include_pdf: true } : {}),
-        ...(attachmentOnly ? { attachment_only: true } : {}),
-      },
-    }));
+    pulse.notification.handlers = pulse.notification.handlers.map(
+      (handler) => ({
+        ...handler,
+        details: createMockNotificationHandlerDetails({
+          ...(includePdf ? { include_pdf: true } : {}),
+          ...(attachmentOnly ? { attachment_only: true } : {}),
+        }),
+      }),
+    );
   }
 
   const state = createMockState({
@@ -38,14 +61,14 @@ function setup({
   renderWithProviders(
     <EmailAttachmentPicker
       cards={pulse.cards}
-      pulse={pulse}
-      setPulse={setPulse}
+      notification={pulse.notification}
+      setNotification={setNotification}
       allowDownload={allowDownload}
     />,
     { storeInitialState: state },
   );
 
-  return { setPulse };
+  return { setPulse: setNotification };
 }
 
 describe("EmailAttachmentPicker", () => {
@@ -199,20 +222,22 @@ describe("EmailAttachmentPicker", () => {
       // Check setPulse call
       expect(setPulse).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          cards: expect.arrayContaining([
-            expect.objectContaining({
-              id: 10,
-              dashboard_card_id: 20,
-              include_csv: true, // Default is csv
-              include_xls: false,
-            }),
-            expect.objectContaining({
-              id: 10,
-              dashboard_card_id: 21,
-              include_csv: false,
-              include_xls: false,
-            }),
-          ]),
+          payload: expect.objectContaining({
+            dashboard_subscription_dashcards: expect.arrayContaining([
+              expect.objectContaining({
+                card_id: 10,
+                dashboard_card_id: 20,
+                include_csv: true, // Default is csv
+                include_xls: false,
+              }),
+              expect.objectContaining({
+                card_id: 10,
+                dashboard_card_id: 21,
+                include_csv: false,
+                include_xls: false,
+              }),
+            ]),
+          }),
         }),
       );
 
@@ -226,20 +251,22 @@ describe("EmailAttachmentPicker", () => {
       // Check setPulse call again
       expect(setPulse).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          cards: expect.arrayContaining([
-            expect.objectContaining({
-              id: 10,
-              dashboard_card_id: 20,
-              include_csv: true,
-              include_xls: false,
-            }),
-            expect.objectContaining({
-              id: 10,
-              dashboard_card_id: 21,
-              include_csv: true,
-              include_xls: false,
-            }),
-          ]),
+          payload: expect.objectContaining({
+            dashboard_subscription_dashcards: expect.arrayContaining([
+              expect.objectContaining({
+                card_id: 10,
+                dashboard_card_id: 20,
+                include_csv: true,
+                include_xls: false,
+              }),
+              expect.objectContaining({
+                card_id: 10,
+                dashboard_card_id: 21,
+                include_csv: true,
+                include_xls: false,
+              }),
+            ]),
+          }),
         }),
       );
 
@@ -253,20 +280,22 @@ describe("EmailAttachmentPicker", () => {
       // Check setPulse call
       expect(setPulse).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          cards: expect.arrayContaining([
-            expect.objectContaining({
-              id: 10,
-              dashboard_card_id: 20,
-              include_csv: false,
-              include_xls: false,
-            }),
-            expect.objectContaining({
-              id: 10,
-              dashboard_card_id: 21,
-              include_csv: true,
-              include_xls: false,
-            }),
-          ]),
+          payload: expect.objectContaining({
+            dashboard_subscription_dashcards: expect.arrayContaining([
+              expect.objectContaining({
+                card_id: 10,
+                dashboard_card_id: 20,
+                include_csv: false,
+                include_xls: false,
+              }),
+              expect.objectContaining({
+                card_id: 10,
+                dashboard_card_id: 21,
+                include_csv: true,
+                include_xls: false,
+              }),
+            ]),
+          }),
         }),
       );
     });
@@ -326,7 +355,7 @@ describe("EmailAttachmentPicker", () => {
       );
       expect(setPulse).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          channels: expect.arrayContaining([
+          handlers: expect.arrayContaining([
             expect.objectContaining({
               details: expect.objectContaining({ include_pdf: true }),
             }),
@@ -370,7 +399,7 @@ describe("EmailAttachmentPicker", () => {
       fireEvent.click(screen.getByRole("switch", { name: SEND_ONLY }));
       expect(setPulse).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          channels: expect.arrayContaining([
+          handlers: expect.arrayContaining([
             expect.objectContaining({
               details: expect.objectContaining({
                 include_pdf: true,
@@ -392,12 +421,11 @@ describe("EmailAttachmentPicker", () => {
       fireEvent.click(screen.getByLabelText("Attach results"));
 
       const lastPulse = setPulse.mock.lastCall?.[0];
-      expect(lastPulse.channels[0].details.attachment_only).toBe(true);
-      expect(lastPulse.channels[0].details.include_pdf).toBe(true);
+      expect(lastPulse?.handlers[0].details?.attachment_only).toBe(true);
+      expect(lastPulse?.handlers[0].details?.include_pdf).toBe(true);
       expect(
-        lastPulse.cards.every(
-          (card: { include_csv: boolean; include_xls: boolean }) =>
-            !card.include_csv && !card.include_xls,
+        lastPulse?.payload.dashboard_subscription_dashcards?.every(
+          (dashcard) => !dashcard.include_csv && !dashcard.include_xls,
         ),
       ).toBe(true);
     });
@@ -410,15 +438,14 @@ describe("EmailAttachmentPicker", () => {
       );
 
       const lastPulse = setPulse.mock.lastCall?.[0];
-      expect(lastPulse.channels[0].details.include_pdf).toBe(false);
-      expect(lastPulse.channels[0].details.attachment_only).toBe(false);
+      expect(lastPulse?.handlers[0].details?.include_pdf).toBe(false);
+      expect(lastPulse?.handlers[0].details?.attachment_only).toBe(false);
     });
   });
 });
 
-function createPulse(): DashboardSubscription {
+function createPulse(): PickerData {
   return {
-    name: "Parameters",
     cards: [
       {
         id: 4,
@@ -445,50 +472,18 @@ function createPulse(): DashboardSubscription {
         parameter_mappings: [],
       },
     ],
-    channels: [
-      {
-        channel_type: "email",
-        enabled: true,
-        recipients: [],
-        details: {},
-        schedule_type: "hourly",
-        schedule_day: "mon",
-        schedule_hour: 8,
-        schedule_frame: "first",
-      },
-      {
-        channel_type: "email",
-        enabled: true,
-        recipients: [],
-        details: {},
-        schedule_type: "hourly",
-        schedule_day: "mon",
-        schedule_hour: 8,
-        schedule_frame: "first",
-      },
-    ],
-    skip_if_empty: false,
-    collection_id: null,
-    parameters: [],
-    dashboard_id: 1,
-    archived: false,
-    can_write: true,
-    collection_position: null,
-    created_at: "2024-01-01T00:00:00Z",
-    // Unjustified type cast. FIXME
-    creator: { id: 1, common_name: "Test", email: "test@test.com" } as any,
-    creator_id: 1,
-    disable_links: false,
-    // Unjustified type cast. FIXME
-    entity_id: "test-entity-id" as any,
-    id: 1,
-    updated_at: "2024-01-01T00:00:00Z",
+    notification: createMockDashboardNotification({
+      id: 1,
+      handlers: [
+        createMockNotificationDashboardHandlerEmail({ id: 1, recipients: [] }),
+        createMockNotificationDashboardHandlerEmail({ id: 2, recipients: [] }),
+      ],
+    }),
   };
 }
 
-function createPulseWithDuplicateCardId(): DashboardSubscription {
+function createPulseWithDuplicateCardId(): PickerData {
   return {
-    name: "Duplicate Card ID Pulse",
     cards: [
       {
         id: 10,
@@ -515,30 +510,11 @@ function createPulseWithDuplicateCardId(): DashboardSubscription {
         parameter_mappings: [],
       },
     ],
-    channels: [
-      {
-        channel_type: "email",
-        enabled: true,
-        recipients: [],
-        details: {},
-        schedule_type: "hourly",
-      },
-    ],
-    skip_if_empty: false,
-    collection_id: null,
-    parameters: [],
-    dashboard_id: 2,
-    archived: false,
-    can_write: true,
-    collection_position: null,
-    created_at: "2024-01-01T00:00:00Z",
-    // Unjustified type cast. FIXME
-    creator: { id: 1, common_name: "Test", email: "test@test.com" } as any,
-    creator_id: 1,
-    disable_links: false,
-    // Unjustified type cast. FIXME
-    entity_id: "test-entity-id" as any,
-    id: 2,
-    updated_at: "2024-01-01T00:00:00Z",
+    notification: createMockDashboardNotification({
+      id: 2,
+      handlers: [
+        createMockNotificationDashboardHandlerEmail({ recipients: [] }),
+      ],
+    }),
   };
 }

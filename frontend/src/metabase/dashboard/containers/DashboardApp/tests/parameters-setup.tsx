@@ -13,10 +13,8 @@ import {
   setupRecentViewsAndSelectionsEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
-import {
-  setupNotificationChannelsEndpoints,
-  setupSubscriptionsEndpoint,
-} from "__support__/server-mocks/pulse";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
+import { setupListDashboardNotificationsEndpoint } from "__support__/server-mocks/notification";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
@@ -456,7 +454,7 @@ export async function setup({ dashboard: dashboardOpts, settings }: SetupOpts) {
 
   mockTextWidthLayout();
   setupNotificationChannelsEndpoints({});
-  setupSubscriptionsEndpoint([]);
+  setupListDashboardNotificationsEndpoint({ dashboard_id: DASHBOARD_ID }, []);
   setupDatabasesEndpoints([database]);
   const getDashboard = setupPersistedDashboardEndpoints(dashboard);
   setupDashboardQueryMetadataEndpoint(

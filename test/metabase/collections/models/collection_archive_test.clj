@@ -45,8 +45,7 @@
                  :model/Card       document-q  {:collection_id (u/the-id parent) :document_id (u/the-id document)}
                  :model/Exploration exploration {:collection_id (u/the-id parent)}
                  :model/Timeline   timeline    {:collection_id (u/the-id parent)}
-                 :model/TimelineEvent event    {:timeline_id (u/the-id timeline)}
-                 :model/Pulse      pulse       {:collection_id (u/the-id parent)}]
+                 :model/TimelineEvent event    {:timeline_id (u/the-id timeline)}]
     (archive! :model/Card (u/the-id direct-card) true)
     (archive! :model/Collection (u/the-id direct-sub) true)
     (let [direct-op-id (:archive_operation_id (row :model/Collection (u/the-id direct-sub)))]
@@ -64,7 +63,7 @@
         (testing "each kind of item follows"
           (doseq [[model item] [[:model/Card card] [:model/Card child-card] [:model/Dashboard dashboard]
                                 [:model/Card dashboard-q] [:model/Document document] [:model/Card document-q]
-                                [:model/Exploration exploration] [:model/Timeline timeline] [:model/Pulse pulse]]]
+                                [:model/Exploration exploration] [:model/Timeline timeline]]]
             (is (=? {:archived true :archived_directly false} (row model (u/the-id item)))
                 (str model " " (u/the-id item)))))
         (testing "an item archived on its own keeps its cause"
@@ -79,7 +78,7 @@
                   (row :model/Collection (u/the-id child))))
           (doseq [[model item] [[:model/Card card] [:model/Card child-card] [:model/Dashboard dashboard]
                                 [:model/Card dashboard-q] [:model/Document document] [:model/Card document-q]
-                                [:model/Exploration exploration] [:model/Timeline timeline] [:model/Pulse pulse]]]
+                                [:model/Exploration exploration] [:model/Timeline timeline]]]
             (is (=? {:archived false :archived_directly false} (row model (u/the-id item)))
                 (str model " " (u/the-id item)))))
         (testing "restoring leaves what was archived on its own archived"
@@ -207,7 +206,7 @@
   "Puts one item of each kind a Collection archives, restores and deletes with it into the Collection with
   `collection-id`."
   [collection-id]
-  (doseq [model [:model/Card :model/Dashboard :model/Document :model/Timeline :model/Pulse :model/Exploration]]
+  (doseq [model [:model/Card :model/Dashboard :model/Document :model/Timeline :model/Exploration]]
     (t2/insert! model (assoc (mt/with-temp-defaults model) :collection_id collection-id))))
 
 (defn- subtree-statement-counts!
@@ -229,7 +228,7 @@
        :delete  (counted #(collection/delete-collections! [id]))})))
 
 (deftest collection-statements-do-not-grow-with-subtree-test
-  (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Document :model/Timeline :model/Pulse :model/Exploration
+  (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Document :model/Timeline :model/Exploration
                           :model/Collection]
     (subtree-statement-counts! 1)
     (let [small (subtree-statement-counts! 2)
@@ -331,7 +330,7 @@
     now))
 
 (deftest restore-one-of-two-roots-archived-together-test
-  (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Document :model/Timeline :model/Pulse :model/Exploration
+  (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Document :model/Timeline :model/Exploration
                           :model/Collection]
     (let [together   (fn []
                        (let [a (tree! nil), b (tree! nil)]
@@ -356,7 +355,7 @@
         (is (every? (fn [state] (every? :archived (mapcat val (:items state)))) (drop 2 result)))))))
 
 (deftest restore-parent-archived-with-unrelated-root-after-child-test
-  (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Document :model/Timeline :model/Pulse :model/Exploration
+  (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Document :model/Timeline :model/Exploration
                           :model/Collection]
     (let [result (same-as-before!
                   (fn []
@@ -375,7 +374,7 @@
         (is (= {:archived true :archived_directly false} (:collection (nth result 3))))))))
 
 (deftest restore-nested-roots-archived-together-test
-  (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Document :model/Timeline :model/Pulse :model/Exploration
+  (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Document :model/Timeline :model/Exploration
                           :model/Collection]
     (let [nested (fn []
                    (let [p (tree! nil)

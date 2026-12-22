@@ -10,23 +10,17 @@ const getQuestionDetails = () => ({
   },
 });
 
-const getPulseDetails = ({ card_id, dashboard_id }) => ({
-  name: "Subscription",
+const getSubscriptionDetails = ({ card_id, dashboard_id, dashcard_id }) => ({
   dashboard_id,
-  cards: [
+  dashcards: [
     {
-      id: card_id,
+      card_id,
+      dashboard_card_id: dashcard_id,
       include_csv: false,
       include_xls: false,
     },
   ],
-  channels: [
-    {
-      enabled: true,
-      channel_type: "slack",
-      schedule_type: "hourly",
-    },
-  ],
+  handler: { channel_type: "channel/slack", recipients: [] },
 });
 
 describe("scenarios > account > notifications", () => {
@@ -78,36 +72,42 @@ describe("scenarios > account > notifications", () => {
     });
 
     it("should be able to delete an alert when the user created it and he is a single recipient", () => {
+      // the alert from beforeEach also goes to the admin, so the creator needs
+      // an alert of their own to be its only recipient
+      cy.get("@user_id").then((user_id) =>
+        cy.get("@card_id").then((card_id) => {
+          H.createQuestionAlert({
+            user_id,
+            card_id,
+            cron_schedule: "0 0 4 * * ?",
+          });
+        }),
+      );
+
       openUserNotifications();
 
       cy.intercept("GET", "/api/notification/*").as("getAlert");
-      cy.intercept("POST", "/api/notification/*/unsubscribe").as(
-        "alertUnsubscribe",
-      );
       cy.intercept("PUT", "/api/notification/*").as("alertDelete");
 
       cy.findByTestId("notifications-list")
         .should("contain", "Question")
-        .and("contain", "Check daily at 9:00 AM")
+        .and("contain", "Check daily at 4:00 AM")
         .and("contain", "Created by you");
       checkNotificationHelp();
 
-      clickUnsubscribe();
+      cy.findByTestId("notifications-list").within(() => {
+        cy.findByText("Check daily at 4:00 AM")
+          .closest("[data-testid=notification-alert-item]")
+          .within(() => {
+            cy.findByLabelText("close icon").click();
+          });
+      });
 
       cy.wait("@getAlert");
 
-      cy.findByTestId("alert-unsubscribe").within(() => {
-        cy.findByText("Confirm you want to unsubscribe");
-        cy.findByText("Unsubscribe").click();
-      });
-
-      cy.wait("@alertUnsubscribe");
-      H.undoToastList()
-        .findByText("Successfully unsubscribed.")
-        .should("exist");
-
+      // a creator who is the only recipient is offered delete, not unsubscribe
       cy.findByTestId("alert-delete").within(() => {
-        cy.findByText("You’re unsubscribed. Delete this alert as well?");
+        cy.findByText("Delete this alert?");
         cy.findByText("Delete it").click();
       });
 
@@ -117,7 +117,9 @@ describe("scenarios > account > notifications", () => {
         .should("exist");
 
       H.modal().should("not.exist");
-      cy.findByTestId("notifications-list").should("not.exist");
+      cy.findByTestId("notifications-list")
+        .findByText("Check daily at 4:00 AM")
+        .should("not.exist");
     });
 
     it("should be able to unsubscribe from an alert when the user has not created it", () => {
@@ -204,33 +206,38 @@ describe("scenarios > account > notifications", () => {
     });
   });
 
-  describe("pulses", () => {
+  describe("dashboard subscriptions", () => {
     beforeEach(() => {
       cy.signInAsNormalUser().then(() => {
         H.createQuestionAndDashboard({
           questionDetails: getQuestionDetails(),
-        }).then(({ body: { card_id, dashboard_id } }) => {
-          H.createPulse(getPulseDetails({ card_id, dashboard_id }));
+          dashboardDetails: { name: "Subscription" },
+        }).then(({ body: { id: dashcard_id, card_id, dashboard_id } }) => {
+          H.createDashboardSubscription(
+            getSubscriptionDetails({ card_id, dashboard_id, dashcard_id }),
+          );
         });
       });
     });
 
-    it("should be able to unsubscribe and delete a pulse when the user has created it", () => {
+    it("should be able to unsubscribe and delete a subscription when the user has created it", () => {
       openUserNotifications();
 
       cy.findByTestId("notifications-list")
         .should("contain", "Subscription")
         .and("contain", "Slack’d hourly")
         .and("contain", "Created by you");
-      cy.intercept("PUT", "/api/pulse/*").as("archivePulse");
+      cy.intercept("PUT", "/api/notification/*").as("archiveSubscription");
       clickUnsubscribe();
 
       H.modal().within(() => {
         cy.findByText("Delete this subscription?");
-        cy.findByText("Yes, delete this subscription").click();
+        cy.findByText("Delete it").click();
       });
 
-      cy.wait("@archivePulse").its("response.body.archived").should("eq", true);
+      cy.wait("@archiveSubscription")
+        .its("response.body.active")
+        .should("eq", false);
       H.modal().should("not.exist");
       cy.findByTestId("notifications-list").should("not.exist");
     });
@@ -244,9 +251,10 @@ function clickUnsubscribe() {
 }
 
 function openUserNotifications() {
-  cy.intercept("GET", "/api/pulse?*").as("loadSubscriptions");
+  // one request for alerts and one for dashboard subscriptions
+  cy.intercept("GET", "/api/notification?*").as("loadNotifications");
   cy.visit("/account/notifications");
-  cy.wait("@loadSubscriptions");
+  cy.wait(["@loadNotifications", "@loadNotifications"]);
 }
 
 function checkNotificationHelp() {

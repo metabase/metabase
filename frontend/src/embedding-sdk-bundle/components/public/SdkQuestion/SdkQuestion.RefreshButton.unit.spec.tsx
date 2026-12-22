@@ -2,7 +2,6 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
-  setupAlertsEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCardQueryErrorEndpoint,
@@ -82,7 +81,6 @@ const setup = ({
       tables: [TEST_TABLE],
     }),
   );
-  setupAlertsEndpoints(card, []);
   setupDatabaseEndpoints(testDb);
   setupTableEndpoints(TEST_TABLE);
   if (cardQueryError) {

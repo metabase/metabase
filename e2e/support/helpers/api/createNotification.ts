@@ -1,9 +1,16 @@
 import type {
   CardId,
   CreateAlertNotificationRequest,
+  CreateDashboardNotificationRequest,
+  DashboardId,
+  DashboardNotification,
+  DashboardNotificationHandler,
   Notification,
   NotificationCardSendCondition,
+  NotificationDashboardCard,
   NotificationHandler,
+  NotificationHandlerDetails,
+  Parameter,
   UserId,
 } from "metabase-types/api";
 
@@ -45,4 +52,59 @@ export const createQuestionAlert = ({
   };
 
   return cy.request<Notification>("POST", "/api/notification", body);
+};
+
+const HOURLY_CRON_SCHEDULE = "0 0 * * * ? *";
+
+const DEFAULT_HANDLER_DETAILS: NotificationHandlerDetails = {
+  subject: null,
+  attachment_only: false,
+  include_pdf: false,
+};
+
+/**
+ * Creates a dashboard subscription through POST /api/notification.
+ * `cron_schedule` must be one of the legacy hourly, daily, weekly or monthly
+ * schedules, e.g. "0 0 8 * * ? *" (daily at 8) or "0 0 8 ? * 2#1 *" (first
+ * Monday of the month at 8). A handler without `details` gets the defaults.
+ */
+export const createDashboardSubscription = ({
+  dashboard_id,
+  handler,
+  dashcards = [],
+  parameters = [],
+  skip_if_empty = false,
+  cron_schedule = HOURLY_CRON_SCHEDULE,
+}: {
+  dashboard_id: DashboardId;
+  handler: DashboardNotificationHandler;
+  dashcards?: NotificationDashboardCard[];
+  parameters?: Parameter[];
+  skip_if_empty?: boolean;
+  cron_schedule?: string;
+}): Cypress.Chainable<Cypress.Response<DashboardNotification>> => {
+  cy.log("Create a dashboard subscription");
+
+  const body: CreateDashboardNotificationRequest = {
+    payload_type: "notification/dashboard",
+    payload: {
+      dashboard_id,
+      parameters,
+      skip_if_empty,
+      dashboard_subscription_dashcards: dashcards,
+    },
+    handlers: [
+      { ...handler, details: handler.details ?? DEFAULT_HANDLER_DETAILS },
+    ],
+    subscriptions: [
+      {
+        type: "notification-subscription/cron",
+        event_name: null,
+        cron_schedule,
+        ui_display_type: "cron/builder",
+      },
+    ],
+  };
+
+  return cy.request<DashboardNotification>("POST", "/api/notification", body);
 };

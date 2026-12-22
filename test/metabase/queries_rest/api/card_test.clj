@@ -2331,7 +2331,7 @@
                              "d" nil}}]]
           (testing (str "\n" message)
             (with-ordered-items collection [:model/Dashboard a
-                                            :model/Pulse     b
+                                            :model/Document  b
                                             :model/Card      c]
               (testing "Original collection, before adding the new card"
                 (is (= {"a" 1
@@ -2382,8 +2382,8 @@
                                             :model/Dashboard b
                                             :model/Card      c
                                             :model/Card      d
-                                            :model/Pulse     e
-                                            :model/Pulse     f]
+                                            :model/Document  e
+                                            :model/Document  f]
               (testing "Original collection, before moving the Card"
                 (is (= {"a" 1
                         "b" 2
@@ -2423,9 +2423,9 @@
                      :model/Collection collection-2] {}
         (with-ordered-items collection-1 [:model/Dashboard a
                                           :model/Card      b
-                                          :model/Pulse     c
+                                          :model/Document  c
                                           :model/Dashboard d]
-          (with-ordered-items collection-2 [:model/Pulse     e
+          (with-ordered-items collection-2 [:model/Document  e
                                             :model/Card      f
                                             :model/Card      g
                                             :model/Dashboard h]
@@ -2451,13 +2451,13 @@
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection collection-1 {}
                      :model/Collection collection-2] {}
-        (with-ordered-items collection-1 [:model/Pulse     a
-                                          :model/Pulse     b
+        (with-ordered-items collection-1 [:model/Document  a
+                                          :model/Document  b
                                           :model/Dashboard c
                                           :model/Dashboard d]
           (with-ordered-items collection-2 [:model/Dashboard e
                                             :model/Dashboard f
-                                            :model/Pulse     g
+                                            :model/Document  g
                                             :model/Card      h]
             (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-1)
             (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-2)
@@ -3913,11 +3913,11 @@
              (t2/select-fn->fn :name :collection_position :model/Card :collection_id from-id))))))
 
 (defn- position-by-name
-  "The `collection_position` by name of the Cards, Dashboards, Pulses and Documents in the Collection `collection-id`."
+  "The `collection_position` by name of the Cards, Dashboards and Documents in the Collection `collection-id`."
   [collection-id]
   (into {}
         (mapcat #(t2/select-fn->fn :name :collection_position % :collection_id collection-id))
-        [:model/Card :model/Dashboard :model/Pulse :model/Document]))
+        [:model/Card :model/Dashboard :model/Document]))
 
 (deftest bulk-move-pinned-cards-from-many-collections-test
   (testing "POST /api/card/collections closes the gaps of each old Collection and appends in the order of the positions"
@@ -3942,7 +3942,7 @@
   (testing "POST /api/card/collections takes no more statements for many pinned Cards than for few beyond those of giving each Card its position, permission checks included"
     (mt/with-temp [:model/Collection {to-id :id} {}]
       (perms/grant-collection-readwrite-permissions! (perms-group/all-users) to-id)
-      (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Pulse :model/Document :model/Collection]
+      (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Document :model/Collection]
         (let [pinned!   (fn [n]
                           (let [from-id (t2/insert-returning-pk! :model/Collection
                                                                  (merge (mt/with-temp-defaults :model/Collection)
@@ -3956,7 +3956,7 @@
                                             (range n))}))
               move!     (fn [n]
                           (let [{:keys [from-id ids]} (pinned! n)]
-                            (doseq [[offset model] (map-indexed vector [:model/Dashboard :model/Pulse :model/Document])]
+                            (doseq [[offset model] (map-indexed vector [:model/Dashboard :model/Document])]
                               (t2/insert! model (merge (mt/with-temp-defaults model)
                                                        {:collection_id from-id :collection_position (+ n offset 1)})))
                             (events.tu/real-statement-count!

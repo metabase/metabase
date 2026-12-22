@@ -50,7 +50,7 @@
     :comment-update
     :user-update
     :api-key-update :api-key-regenerate
-    :pulse-create :subscription-create})
+    :subscription-create :subscription-update})
 
 (def ^:private published-topics
   "The topics that the write functions of the models publish for a row the audit log stores under the same name."
@@ -97,7 +97,6 @@
     :glossary-create :glossary-delete :glossary-update
     :group-create :group-delete :group-membership-create :group-membership-delete :group-update
     :measure-create :measure-delete :measure-update
-    :pulse-create
     :segment-create :segment-delete :segment-update
     :subscription-create :subscription-update
     :table-publish :table-unpublish

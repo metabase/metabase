@@ -217,15 +217,16 @@ export const dashboardApi = Api.injectEndpoints({
           url: `/api/dashboard/${id}`,
           body,
         }),
-        // Subscriptions can be archived server-side when a referenced
-        // parameter is removed, so invalidate the subscription list too.
+        // Subscriptions and dashboard notifications can be archived or lose
+        // cards server-side when a parameter or dashcard is removed, so
+        // invalidate their lists too.
         invalidatesTags: (_, error, { id }) =>
           invalidateTags(error, [
             listTag("dashboard"),
             idTag("dashboard", id),
             tag("parameter-values"),
             listTag("revision"),
-            listTag("subscription"),
+            listTag("notification"),
             // Archiving the dashboard the user has as their homepage clears the homepage server-side.
             // getCurrentUser provides this tag, so invalidating it refetches the user.
             idTag("user-homepage-dashboard", id),
@@ -239,7 +240,11 @@ export const dashboardApi = Api.injectEndpoints({
           url: `/api/dashboard/${id}`,
         }),
         invalidatesTags: (_, error, id) =>
-          invalidateTags(error, [listTag("dashboard"), idTag("dashboard", id)]),
+          invalidateTags(error, [
+            listTag("dashboard"),
+            idTag("dashboard", id),
+            listTag("notification"),
+          ]),
       }),
       saveDashboard: builder.mutation<Dashboard, SaveDashboardRequest>({
         query: (body) => ({

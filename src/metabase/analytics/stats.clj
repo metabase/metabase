@@ -24,6 +24,7 @@
    [metabase.sso.core :as sso]
    [metabase.system.core :as system]
    [metabase.util :as u]
+   [metabase.util.cron :as u.cron]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -246,46 +247,55 @@
                                                 :with_locked_params   (contains? embedding-params-vals "locked")
                                                 :with_disabled_params (contains? embedding-params-vals "disabled")})))}))
 
-(defn- db-frequencies
-  "Fetch the frequencies of a given `column` of the notification `model` rows (Pulses, or rows joined to their Pulse)
-  belonging to alerts when `alerts?`, or to pulses otherwise, with a normal SQL `SELECT COUNT(*) ... GROUP BY` query.
-  This is way more efficient than fetching every single row and counting them in Clojure-land!
-
-    (db-frequencies :model/PulseChannel :channel_type false)
-    ;; -> {\"email\" 2, \"slack\" 1, ...}
-
-    ;; Generate a histogram:
-    (micro-histogram (vals (db-frequencies :model/PulseChannel :channel_type false)))
-    ;; -> {\"2\" 1, \"1\" 1, ...}"
-  [model column alerts?]
-  (into {} (for [{:keys [k count]} (case model
-                                     :model/PulseChannel (analytics.db/pulse-channel-frequencies-by-column column alerts?)
-                                     :model/Pulse         (analytics.db/pulse-frequencies-by-column column alerts?)
-                                     :model/PulseCard     (analytics.db/pulse-card-frequencies-by-column column alerts?))]
+(defn- alert-frequencies
+  "The frequencies of `column` among the active card alerts, see [[analytics.db/alert-frequencies-by-column]]."
+  [column]
+  (into {} (for [{:keys [k count]} (analytics.db/alert-frequencies-by-column column)]
              [k count])))
 
+(defn- dashboard-notification-frequencies
+  "The frequencies of `column` among the dashboard notifications, see
+  [[analytics.db/dashboard-notification-frequencies-by-column]]."
+  [column]
+  (into {} (for [{:keys [k count]} (analytics.db/dashboard-notification-frequencies-by-column column)]
+             [k count])))
+
+(defn- dashboard-notification-schedule-types
+  "The frequencies of the schedule types (`daily`, ...) of the dashboard notifications' handlers."
+  []
+  (reduce-kv (fn [acc cron-schedule n]
+               (update acc (:schedule_type (u.cron/cron-string->schedule-map cron-schedule)) (fnil + 0) n))
+             {}
+             (dashboard-notification-frequencies :s.cron_schedule)))
+
 (defn- pulse-metrics
-  "Get metrics based on pulses
+  "Get metrics based on the dashboard subscriptions, which are dashboard notifications.
   TODO: characterize by non-user account emails, # emails"
   []
-  {:pulses               (analytics.db/pulse-count)
+  {:pulses               (analytics.db/dashboard-notification-count)
    ;; "Table Cards" are Cards that include a Table you can download
-   :with_table_cards     (:count (analytics.db/notification-xls-or-csv-card-count false))
-   :pulse_types          (db-frequencies :model/PulseChannel :channel_type  false)
-   :pulse_schedules      (db-frequencies :model/PulseChannel :schedule_type false)
-   :num_pulses_per_user  (medium-histogram (vals (db-frequencies :model/Pulse     :creator_id false)))
-   :num_pulses_per_card  (medium-histogram (vals (db-frequencies :model/PulseCard :card_id    false)))
-   :num_cards_per_pulses (medium-histogram (vals (db-frequencies :model/PulseCard :pulse_id   false)))})
+   :with_table_cards     (analytics.db/dashboard-notification-xls-or-csv-card-count)
+   ;; `channel/email` -> `email`, the key the ping has always sent
+   :pulse_types          (update-keys (dashboard-notification-frequencies :h.channel_type) #(name (keyword %)))
+   :pulse_schedules      (dashboard-notification-schedule-types)
+   :num_pulses_per_user  (medium-histogram (vals (dashboard-notification-frequencies :n.creator_id)))
+   :num_pulses_per_card  (medium-histogram (vals (dashboard-notification-frequencies :ndc.card_id)))
+   :num_cards_per_pulses (medium-histogram (vals (dashboard-notification-frequencies :ndc.notification_dashboard_id)))})
 
-(defn- alert-metrics []
-  {:alerts               (analytics.db/alert-count)
-   :with_table_cards     (:count (analytics.db/notification-xls-or-csv-card-count true))
-   :first_time_only      (analytics.db/first-time-only-alert-count)
-   :above_goal           (analytics.db/above-goal-alert-count)
-   :alert_types          (db-frequencies :model/PulseChannel :channel_type true)
-   :num_alerts_per_user  (medium-histogram (vals (db-frequencies :model/Pulse     :creator_id true)))
-   :num_alerts_per_card  (medium-histogram (vals (db-frequencies :model/PulseCard :card_id    true)))
-   :num_cards_per_alerts (medium-histogram (vals (db-frequencies :model/PulseCard :pulse_id   true)))})
+(defn- alert-metrics
+  "Get metrics based on the active card alert Notifications."
+  []
+  (let [alert-count (analytics.db/alert-count)]
+    {:alerts               alert-count
+     ;; card alerts always attach a CSV
+     :with_table_cards     alert-count
+     :first_time_only      (analytics.db/first-time-only-alert-count)
+     :above_goal           (analytics.db/above-goal-alert-count)
+     ;; `channel/email` -> `email`, the key the ping has always sent
+     :alert_types          (update-keys (alert-frequencies :h.channel_type) #(name (keyword %)))
+     :num_alerts_per_user  (medium-histogram (vals (alert-frequencies :n.creator_id)))
+     :num_alerts_per_card  (medium-histogram (vals (alert-frequencies :nc.card_id)))
+     :num_cards_per_alerts (medium-histogram (vals (alert-frequencies :n.id)))}))
 
 (defn- collection-metrics
   "Get metrics on Collection usage."
@@ -1000,7 +1010,7 @@
     :enabled   (analytics.db/moderation-review-exists?)}
    {:name      :dashboard-subscription-filters
     :available (premium-features/enable-content-verification?)
-    :enabled   (analytics.db/filtered-pulse-exists?)}
+    :enabled   (analytics.db/filtered-dashboard-notification-exists?)}
    {:name      :disable-password-login
     :available (premium-features/can-disable-password-login?)
     :enabled   (not (session.settings/enable-password-login))}

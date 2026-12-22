@@ -118,6 +118,8 @@
     :model/OAuthRefreshToken                 metabase.oauth-server.models.oauth-refresh-token
     :model/OsiAiContext                      metabase.osi.models.osi-ai-context
     :model/NotificationCard                  metabase.notification.models
+    :model/NotificationDashboard             metabase.notification.models
+    :model/NotificationDashboardCard         metabase.notification.models
     :model/NotificationHandler               metabase.notification.models
     :model/NotificationRecipient             metabase.notification.models
     :model/NotificationSubscription          metabase.notification.models
@@ -130,10 +132,6 @@
     :model/PersistedInfo                     metabase.model-persistence.models.persisted-info
     :model/PremiumFeaturesCache              metabase.premium-features.models.premium-features-cache
     :model/PythonLibrary                     metabase-enterprise.transforms-python.models.python-library
-    :model/Pulse                             metabase.pulse.models.pulse
-    :model/PulseCard                         metabase.pulse.models.pulse-card
-    :model/PulseChannel                      metabase.pulse.models.pulse-channel
-    :model/PulseChannelRecipient             metabase.pulse.models.pulse-channel-recipient
     :model/Query                             metabase.queries.models.query
     :model/QueryAction                       metabase.actions.models
     :model/QueryCache                        metabase.cache.models.query-cache

@@ -2,7 +2,6 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
-  setupAlertsEndpoints,
   setupCardByEntityIdEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
@@ -164,7 +163,6 @@ const setup = async ({
   } else {
     setupUnauthorizedCardEndpoints(TEST_CARD);
   }
-  setupAlertsEndpoints(TEST_CARD, []);
   setupDatabaseEndpoints(TEST_DB);
 
   setupTableEndpoints(TEST_TABLE);

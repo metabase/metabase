@@ -59,9 +59,6 @@
     "dashboard-tab"
     "dimension"
     "permissions-group"
-    "pulse"
-    "pulse-card"
-    "pulse-channel"
     "snippet"
     "timeline"
     "user"})

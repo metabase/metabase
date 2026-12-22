@@ -8,9 +8,9 @@
    [metabase.channel.render.core :as channel.render]
    [metabase.channel.render.style :as style]
    [metabase.channel.render.table :as table]
+   [metabase.channel.render.test-util :as render.tu]
    [metabase.formatter.core :as formatter]
    [metabase.lib.core :as lib]
-   [metabase.pulse.render.test-util :as render.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.match :as match]))

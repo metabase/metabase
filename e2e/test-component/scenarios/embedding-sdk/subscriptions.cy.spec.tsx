@@ -66,7 +66,7 @@ describe("scenarios > embedding-sdk > subscriptions", () => {
     cy.signInAsAdmin();
     H.setupSMTP();
 
-    cy.intercept("POST", "/api/pulse").as("createPulse");
+    cy.intercept("POST", "/api/notification").as("createSubscription");
   });
 
   describe("adding a subscription", () => {
@@ -96,7 +96,7 @@ describe("scenarios > embedding-sdk > subscriptions", () => {
         }).should("be.visible");
 
         cy.findByRole("button", { name: "Done" }).click();
-        cy.wait("@createPulse");
+        cy.wait("@createSubscription");
 
         cy.findByText("Subscriptions").should("be.visible");
 
@@ -131,7 +131,7 @@ describe("scenarios > embedding-sdk > subscriptions", () => {
         }).should("be.visible");
 
         cy.findByRole("button", { name: "Done" }).click();
-        cy.wait("@createPulse");
+        cy.wait("@createSubscription");
 
         cy.findByText("Subscriptions").should("be.visible");
 
@@ -166,7 +166,7 @@ describe("scenarios > embedding-sdk > subscriptions", () => {
         }).should("be.visible");
 
         cy.findByRole("button", { name: "Done" }).click();
-        cy.wait("@createPulse");
+        cy.wait("@createSubscription");
 
         cy.findByText("Subscriptions").should("be.visible");
 

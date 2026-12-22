@@ -2,17 +2,17 @@
   "The v2 MCP `subscription_write` tool: scheduled delivery of a dashboard — \"send me this
    dashboard every Monday morning\".
 
-   Backed by the pulse API, which is deprecated but live and still what the product's
-   subscription sidebar uses; it is also the only option, since the notification API has no
-   dashboard payload wired up. A future move to `/api/notification` changes the backing, not this
-   tool's contract.
+   Backed by `notification/dashboard` notifications, written through the same create/update fns
+   `/api/notification` calls ([[metabase.notification.api/create-notification!]] and
+   [[metabase.notification.api/update-notification!]]), so its permission rules, recipient
+   restore, validation and audit events are inherited.
 
-   The tool speaks one delivery target at a time — a channel type, a schedule, and a recipient
-   list — while a Pulse is a list of channels. Writes therefore patch the one channel of the
-   named type and leave the others alone, so a subscription the app created with both email and
-   Slack survives an edit here. Permission enforcement, transactionality, and event publishing
-   are inherited from [[metabase.pulse.api/create-pulse-with-perm-checks!]] and
-   [[metabase.pulse.api/update-pulse-with-perm-checks!]] — the same fns the REST endpoints call."
+   The tool speaks one delivery target at a time — a channel type and a recipient list — while a
+   dashboard notification is a list of handlers sharing one schedule. Writes therefore patch the
+   one handler of the named type and leave the others alone, so a subscription the app created
+   with both email and Slack survives an edit here. The update spec deletes the subscription and
+   handler rows a body omits, so every update reads the stored notification first and writes its
+   rows back whole, with only the caller's fields replaced."
   (:require
    [clojure.string :as str]
    [medley.core :as m]
@@ -29,10 +29,11 @@
    [metabase.mcp.v2.resolve :as v2.resolve]
    [metabase.mcp.v2.write :as v2.write]
    [metabase.metabot.scope :as metabot.scope]
+   [metabase.models.interface :as mi]
+   [metabase.notification.api :as notification.api]
    [metabase.premium-features.core :as premium-features]
-   [metabase.pulse.api :as pulse.api]
-   [metabase.pulse.core :as pulse]
    [metabase.util :as u]
+   [metabase.util.cron :as u.cron]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -40,9 +41,9 @@
 ;;; ------------------------------------------------- Schedule -----------------------------------------------------
 
 (def ^:private schedule-fields-used
-  "The schedule fields the pulse channel writer reads, per schedule type. Anything outside its
-   type's set is dropped on the floor. Mirrors `alert_write`'s table over this tool's vocabulary,
-   which has no `:schedule_minute`."
+  "The schedule fields [[metabase.util.cron/schedule-map->cron-string]] reads, per schedule type.
+   Anything outside its type's set is dropped on the floor. Mirrors `alert_write`'s table over this
+   tool's vocabulary, which has no `:schedule_minute`."
   {"hourly"  #{}
    "daily"   #{:schedule_hour}
    "weekly"  #{:schedule_hour :schedule_day}
@@ -57,9 +58,9 @@
    :schedule_frame (message/raw "only a monthly schedule sends on a frame of the month")})
 
 (defn- check-ignored-schedule-fields!
-  "Reject a schedule field the caller's `schedule_type` doesn't read. `create-pulse-channels!`
-   nils such a field out silently, so the subscription would deliver on a schedule nobody asked
-   for while the call reports success — `{hourly, schedule_hour 9}` sends 24 times a day, not once
+  "Reject a schedule field the caller's `schedule_type` doesn't read. The cron compiler drops such
+   a field silently, so the subscription would deliver on a schedule nobody asked for while the
+   call reports success — `{hourly, schedule_hour 9}` sends 24 times a day, not once
    at nine. Only a non-nil value counts: the strict-client transform lists every property as
    required and spells \"no value\" as null, so a filled-in null is an omission, not a request."
   [{:keys [schedule_type] :as schedule}]
@@ -76,12 +77,11 @@
                     schedule_type (name ignored) (schedule-field-advice ignored))))))
 
 (defn- check-schedule!
-  "Reject a schedule the pulse channel would reject or mis-encode: one missing a field its type
-   needs, or one carrying a field its type doesn't read. `create-pulse-channels!`'s validation is an
-   assertion, so an incomplete schedule would otherwise surface as a generic internal error
-   instead of a sentence naming the missing field, and it drops a surplus field silently. Kept in
-   step with `alert_write`'s check of the same vocabulary, so an agent that has learned one tool's
-   schedule has learned the other's."
+  "Reject a schedule the cron compiler would mis-encode: one missing a field its type needs, or one
+   carrying a field its type doesn't read. The compiler would otherwise fill an omitted hour with
+   midnight and drop a surplus field, silently picking a send time the caller never asked for.
+   Kept in step with `alert_write`'s check of the same vocabulary, so an agent that has learned one
+   tool's schedule has learned the other's."
   [{:keys [schedule_type schedule_hour schedule_day schedule_frame] :as schedule}]
   (letfn [(require! [v field explanation]
             (when (nil? v)
@@ -103,23 +103,31 @@
                                           "to send on a particular weekday.")]))))))
   (check-ignored-schedule-fields! schedule))
 
-;;; ------------------------------------------------- Channels -----------------------------------------------------
+(defn- cron-subscriptions
+  "The one cron subscription a dashboard notification sends on, compiled from `schedule`. Every
+   schedule this tool accepts has minute 0, so it is one of the four kinds `/api/notification`
+   allows on a dashboard."
+  [schedule]
+  (check-schedule! schedule)
+  [{:type          :notification-subscription/cron
+    :cron_schedule (u.cron/schedule-map->cron-string schedule)}])
 
-(defn- recipient-maps
-  "Turn the tool's flat recipient list — user ids and raw email addresses — into the
-   `{:id user-id}` / `{:email address}` maps a pulse channel stores."
+;;; ------------------------------------------------- Handlers -----------------------------------------------------
+
+(defn- email-recipients
+  "The email-handler recipients of the tool's flat recipient list: an integer is a Metabase user,
+   a string is a bare email address."
   [recipients]
   (mapv (fn [[kind value]]
           (case kind
-            :user  {:id value}
-            :email {:email value}))
+            :user  {:type :notification-recipient/user :user_id value}
+            :email {:type :notification-recipient/raw-value :details {:value value}}))
         (mcp.recipients/classify-all recipients)))
 
-(defn- slack-details
-  "The `details` map for a Slack channel: the cached channel's display name, which is what the
-   sender reads, plus its `channel_id`. The sender prefers the id over the name, so that delivery
-   survives a channel rename; a details map carrying only the name is the legacy fallback shape.
-   An unknown name is rejected here rather than at send time, hours later."
+(defn- slack-recipient
+  "The single raw-value recipient a Slack handler carries: the cached channel's display name plus
+   its `channel_id`, which the sender prefers so that delivery survives a channel rename. An
+   unknown name is rejected here rather than at send time, hours later."
   [slack-channel]
   (when-not (channel.settings/slack-configured?)
     (common/throw-teaching-error
@@ -136,44 +144,21 @@
        (message/msg [(str "Metabase can't see a Slack channel or user named %s, so a subscription to it would "
                           "deliver nowhere — check the name, or invite the Metabase Slack app to the channel.")]
                     slack-channel)))
-    ;; Unconditional rather than `cond->`: the details map is merged onto the stored one, and the
-    ;; sender prefers `:channel_id` over the name. An entry without an id would otherwise leave the
-    ;; *previous* channel's id in place, so a repoint would show the new name and deliver to the old
-    ;; channel. Every cache entry the Slack API builds carries an id, so this only rules out a shape
-    ;; that cannot occur — cheaply.
-    {:channel display-name :channel_id (:id entry)}))
+    {:type    :notification-recipient/raw-value
+     :details {:value display-name :channel_id (:id entry)}}))
 
-(def ^:private schedule-keys
-  [:schedule_type :schedule_hour :schedule_day :schedule_frame])
+(defn- handler-channel-type
+  "The tool's name for `handler`'s channel type: `channel/email` is \"email\"."
+  [handler]
+  (some-> (:channel_type handler) u/qualified-name (str/replace #"^channel/" "")))
 
-(defn- effective-schedule
-  "The schedule the channel ends up on: the caller's when they sent one, otherwise the one
-   `existing` already carries (stored as keywords, restated as the strings this tool speaks).
-   Validated either way, so adding a channel to a subscription can't skip the check."
-  [existing schedule]
-  (let [s (if schedule
-            (select-keys schedule schedule-keys)
-            (-> (u/select-non-nil-keys existing schedule-keys)
-                (u/update-if-exists :schedule_type name)
-                (u/update-if-exists :schedule_frame name)))]
-    (when (str/blank? (:schedule_type s))
-      (common/throw-teaching-error
-       (message/msg [(str "\"schedule\" is required to add a delivery channel — pass "
-                          "{schedule_type: \"hourly\" | \"daily\" | \"weekly\" | \"monthly\", …}.")])))
-    (check-schedule! s)
-    (u/select-non-nil-keys s schedule-keys)))
-
-(defn- build-channel
-  "Merge the caller's delivery arguments onto `existing` (the subscription's current channel of
+(defn- build-handler
+  "Merge the caller's delivery arguments onto `existing` (the subscription's current handler of
    this type, or nil when there isn't one yet). Only the arguments actually present change, so a
-   caller who sends just a schedule keeps the channel's recipients — and its row, since the
-   preserved `:id` makes [[metabase.pulse.core/update-pulses!]] update rather than recreate it.
-
-   `enabled?` must be the negation of the subscription's resulting `archived` state. A Pulse
-   encodes \"archived\" by disabling every one of its channels, and the channel write lands after
-   the Pulse write, so an `:enabled` that disagrees resurrects a trashed subscription: its Quartz
-   send trigger is re-registered and it keeps delivering from the trash."
-  [existing channel-type enabled? {:keys [schedule recipients slack_channel] :as args}]
+   caller who sends just a Slack channel keeps the handler's `details` (subject, attach PDF,
+   attachment-only) that the app sets, and its row, since the preserved `:id` makes the update
+   patch rather than recreate it."
+  [existing channel-type {:keys [recipients slack_channel] :as args}]
   (when (and (= "slack" channel-type) (contains? args :recipients))
     (common/throw-teaching-error
      (message/msg [(str "A Slack subscription posts to a channel and has no recipient list "
@@ -186,57 +171,76 @@
     (common/throw-teaching-error
      (message/msg [(str "\"slack_channel\" only applies to a Slack subscription — pass channel "
                         "\"slack\" to post there, or drop slack_channel to keep delivering by email.")])))
-  (merge {:channel_type channel-type
-          :enabled      enabled?}
-         (select-keys existing [:id])
-         (effective-schedule existing schedule)
-         (case channel-type
-           ;; `:details` carries the channel's format choices (attach PDF, attachment-only) that the
-           ;; app sets; the pulse-channel update rewrites the column from what it is handed, so an edit
-           ;; that omits them would silently erase them.
-           "email" {:details    (or (:details existing) {})
-                    :recipients (if (contains? args :recipients)
-                                  (recipient-maps recipients)
-                                  (or (:recipients existing)
-                                      [{:id api/*current-user-id*}]))}
-           ;; Same hazard as the email branch: the pulse-channel update rewrites `:details`
-           ;; wholesale, so repointing a Slack channel has to merge onto what is already stored
-           ;; rather than replace it — otherwise `include_pdf`/`attachment_only` set in the app are
-           ;; erased. `slack-details` supplies a fresh `:channel_id`, which overwrites the stale one
-           ;; for the channel we just moved off.
-           "slack" {:details (if slack_channel
-                               (merge (:details existing) (slack-details slack_channel))
-                               (or (not-empty (:details existing))
-                                   (slack-details nil)))}
-           ;; `:http` (webhook) is a real PulseChannel type this tool doesn't build, and
-           ;; `target-channel-type` reaches it by reading an existing subscription's only channel.
-           ;; Without this the `case` throws an IllegalArgumentException that surfaces as a bare
-           ;; "Internal error", which tells the agent nothing about what to do instead.
-           (common/throw-teaching-error
-            (message/msg [(str "This subscription delivers over %s, which this tool cannot edit "
-                               "— it handles \"email\" and \"slack\". Edit it in Metabase, or "
-                               "create a separate email or Slack subscription for the dashboard.")]
-                         channel-type)))))
+  (case channel-type
+    "email" (assoc existing
+                   :channel_type :channel/email
+                   :recipients   (cond
+                                   (contains? args :recipients) (email-recipients recipients)
+                                   (seq (:recipients existing)) (:recipients existing)
+                                   :else [{:type    :notification-recipient/user
+                                           :user_id api/*current-user-id*}]))
+    "slack" (assoc existing
+                   :channel_type :channel/slack
+                   :recipients   (if (or slack_channel (empty? (:recipients existing)))
+                                   [(slack-recipient slack_channel)]
+                                   (:recipients existing)))
+    ;; A handler of another type (an http webhook, say) is one `target-channel-type` reaches by
+    ;; reading an existing subscription's only handler. Without this the `case` throws an
+    ;; IllegalArgumentException that surfaces as a bare "Internal error".
+    (common/throw-teaching-error
+     (message/msg [(str "This subscription delivers over %s, which this tool cannot edit "
+                        "— it handles \"email\" and \"slack\". Edit it in Metabase, or "
+                        "create a separate email or Slack subscription for the dashboard.")]
+                  channel-type))))
 
 (defn- target-channel-type
-  "Which of the subscription's channels this call edits. Explicit `channel` wins; otherwise a
-   subscription with exactly one channel is unambiguous. A subscription with several channels has
+  "Which of the subscription's handlers this call edits. Explicit `channel` wins; otherwise a
+   subscription with exactly one handler is unambiguous. A subscription with several handlers has
    to be told, rather than have one picked for it."
-  [channel existing-channels]
+  [channel existing-handlers]
   (or channel
-      (when (= 1 (count existing-channels))
-        (name (:channel_type (first existing-channels))))
+      (when (= 1 (count existing-handlers))
+        (handler-channel-type (first existing-handlers)))
       (common/throw-teaching-error
        (message/msg [(str "This subscription delivers to %d channels, so pass \"channel\" "
                           "(\"email\" or \"slack\") to say which one to change.")]
-                    (count existing-channels)))))
+                    (count existing-handlers)))))
 
 (defn- channel-affecting?
-  "Does `args` ask for a change to the delivery channel at all? An update that only touches
-   `archived` or `parameters` must leave the channel list out of the payload entirely — sending
-   it back would re-register the send trigger for no reason."
+  "Does `args` ask for a change to the delivery channel at all? An update that only touches the
+   schedule, `archived` or `parameters` writes the stored handlers back unchanged."
   [args]
-  (boolean (some #(contains? args %) [:schedule :channel :slack_channel :recipients])))
+  (boolean (some #(contains? args %) [:channel :slack_channel :recipients])))
+
+(defn- patched-handlers
+  "The subscription's full handler list with the targeted one replaced in place (or one appended). The
+   update treats `:handlers` as definitive — anything omitted is deleted — so the handlers this call
+   doesn't touch ride along unchanged. `handler-id` names the handler to edit; without it the only
+   handler of the channel type is edited, and several of that type are a teaching error."
+  [existing-handlers channel handler-id args]
+  (let [target       (if handler-id
+                       (or (m/find-first #(= handler-id (:id %)) existing-handlers)
+                           (common/throw-teaching-error
+                            (message/msg ["This subscription has no handler %s. Its handler ids are: %s."]
+                                         handler-id
+                                         (common/list-message (mapv :id existing-handlers)))))
+                       (let [channel-type (target-channel-type channel existing-handlers)
+                             of-type      (filterv #(= channel-type (handler-channel-type %)) existing-handlers)]
+                         (when (< 1 (count of-type))
+                           (common/throw-teaching-error
+                            (message/msg [(str "This subscription has %d %s handlers, so pass \"handler_id\" "
+                                               "to say which one to change. Their ids are: %s.")]
+                                         (count of-type) channel-type (common/list-message (mapv :id of-type)))))
+                         (or (first of-type) {:channel_type channel-type})))
+        channel-type (handler-channel-type target)]
+    (when (and channel (not= channel channel-type))
+      (common/throw-teaching-error
+       (message/msg ["Handler %s delivers over %s, not %s — drop \"channel\", or pass the id of a %s handler."]
+                    (:id target) channel-type channel channel)))
+    (let [patched (build-handler (when (:id target) target) channel-type args)]
+      (if (:id target)
+        (mapv #(if (= (:id target) (:id %)) patched %) existing-handlers)
+        (conj (vec existing-handlers) patched)))))
 
 ;;; ------------------------------------------------ Parameters ----------------------------------------------------
 
@@ -266,109 +270,99 @@
 
 ;;; -------------------------------------------------- Create ------------------------------------------------------
 
-(defn- subscription-cards
-  "The pulse's `cards` list, assembled from the dashboard's dashcards as the subscription sidebar
-   does: every card-backed dashcard, in layout order, tagged with the `dashboard_card_id` it came
-   from. Virtual dashcards (text, headings, links) have no card and are skipped. Each card is
-   read-checked, since subscribing to it delivers its results. A dashboard with no cards is a
-   teaching error.
-
-   This list does not decide what a send renders — the dashboard payload re-executes the whole
-   dashboard by id. It exists because [[metabase.pulse.models.pulse/create-pulses!]] requires at least one
-   card ref, and because `dashboard_card_id` is what the email channel matches per-card attachment
-   flags against for visualizer dashcards."
+(defn- subscription-dashcards
+  "The dashboard's card-backed dashcards, in layout order. Virtual dashcards (text, headings,
+   links) have no card and are skipped. Each card is read-checked, since subscribing to it
+   delivers its results. A dashboard with no cards is a teaching error."
   [dashboard]
   (let [dashcards (into []
                         (filter #(int? (:id (:card %))))
-                        (sort-by (juxt #(or (:row %) 0) #(or (:col %) 0)) (:dashcards dashboard)))
-        cards     (for [[{dashcard-id :id} card] (map vector dashcards (t2/hydrate (mapv :card dashcards) :can_read))]
-                    (-> (api/read-check card)
-                        (select-keys [:id :name :collection_id :description :display :parameter_mappings])
-                        (assoc :dashboard_card_id dashcard-id
-                               :dashboard_id      (:id dashboard)
-                               :include_csv       false
-                               :include_xls       false)))]
-    (when (empty? cards)
+                        (sort-by (juxt #(or (:row %) 0) #(or (:col %) 0)) (:dashcards dashboard)))]
+    (run! api/read-check (t2/hydrate (mapv :card dashcards) :can_read))
+    (when (empty? dashcards)
       (common/throw-teaching-error
        (message/msg [(str "This dashboard has no cards to send — a subscription needs at "
                           "least one saved question, model, or metric on the dashboard.")])))
-    (vec cards)))
+    dashcards))
+
+(defn- subscription-response
+  [notification]
+  (projections/project :subscription :concise
+                       (projections/notification-row
+                        (redaction/hydrate-and-redact-notification notification))))
 
 (defn- create!
-  [{:keys [dashboard_id channel parameters skip_if_empty] :as args}]
+  [{:keys [dashboard_id channel parameters skip_if_empty schedule] :as args}]
+  (when (contains? args :handler_id)
+    (common/throw-teaching-error
+     (message/msg ["\"handler_id\" applies to method \"update\" only — a new subscription has no handlers yet."])))
   (let [dashboard (-> (v2.resolve/resolve-and-read :model/Dashboard dashboard_id)
                       (t2/hydrate [:dashcards :card]))
-        cards     (subscription-cards dashboard)
-        channel   (build-channel nil (or channel "email") true args)
-        pulse     (pulse.api/create-pulse-with-perm-checks!
-                   cards
-                   [channel]
-                   {:name          (:name dashboard)
-                    :creator_id    api/*current-user-id*
-                    :dashboard_id  (:id dashboard)
-                    :skip_if_empty (boolean skip_if_empty)
-                    :parameters    (resolve-parameters parameters (:parameters dashboard))})]
-    (:id pulse)))
+        dashcards (subscription-dashcards dashboard)]
+    (subscription-response
+     (notification.api/create-notification!
+      {:payload_type  :notification/dashboard
+       :active        true
+       :creator_id    api/*current-user-id*
+       :payload       {:dashboard_id                     (:id dashboard)
+                       :skip_if_empty                    (boolean skip_if_empty)
+                       :parameters                       (resolve-parameters parameters (:parameters dashboard))
+                       :dashboard_subscription_dashcards (notification.api/dashboard-subscription-dashcards dashcards)}
+       :subscriptions (cron-subscriptions schedule)
+       :handlers      [(build-handler nil (or channel "email") args)]}))))
 
 ;;; -------------------------------------------------- Update ------------------------------------------------------
 
 (defn- fetch-subscription
-  "The subscription behind its *write* check, hydrated. Alerts share the Pulse id space but are a
-   different concept with their own tool, so one collapses to not-found here.
+  "The stored subscription as the whole hydrated notification an update writes back. Notifications
+   have no entity_id column, so a non-numeric id is a teaching error rather than a lookup.
 
-   The gate is `write-check` rather than `read-check` because everything [[update!]] does before
-   `update-pulse-with-perm-checks!` runs its own check — resolving parameter ids against the
-   dashboard, classifying recipients, naming the channel topology — would otherwise run for a
-   caller who only satisfies `can-read?`. For a subscription that is `(or superuser? creator?
-   recipient?)`, so merely being on the recipient list buys those answers about a dashboard in a
-   collection the caller cannot see. It also collapses the write check's 403 into the same
-   not-found everyone else gets, which is what keeps rejections from telling a recipient's
-   subscriptions apart from ids they know nothing about (the GHY-4217 pattern `alert_write`
-   carries). `update-pulse-with-perm-checks!` re-runs the check regardless, so this is additive."
-  [id-or-eid]
-  (v2.resolve/resolve-and-read-with
-   :model/Pulse id-or-eid
-   (fn [id]
-     (when (mcp.db/subscription-pulse-exists? id)
-       (api/write-check (pulse/retrieve-pulse id))))))
-
-(defn- patched-channels
-  "The subscription's full channel list with the targeted one replaced (or appended). The pulse
-   update path treats `:channels` as definitive — anything omitted is deleted — so the channels
-   this call doesn't touch have to ride along unchanged, apart from `:enabled`: that one tracks
-   the subscription's archived state for every channel, not just the edited one (see
-   [[build-channel]])."
-  [existing-channels channel enabled? args]
-  (let [channel-type (target-channel-type channel existing-channels)
-        same-type?   #(= channel-type (name (:channel_type %)))]
-    (conj (mapv #(assoc % :enabled enabled?) (remove same-type? existing-channels))
-          (build-channel (m/find-first same-type? existing-channels) channel-type enabled? args))))
+   GHY-4217: unreadable, unwritable, and nonexistent all collapse to the same not-found. A
+   recipient can read a subscription without being able to edit it, so answering that case with a
+   403 would tell targets apart from strangers — an existence oracle. Checking write here, before
+   [[update!]] resolves parameter ids against the dashboard, classifies recipients or names the
+   handler topology, keeps those answers from a caller who only satisfies `can-read?`. Card alerts
+   share the notification id space but have their own tool, so one collapses to not-found too."
+  [id]
+  (when-not (int? id)
+    (common/throw-teaching-error (message/msg ["Subscriptions take a numeric id — they have no entity_id."])))
+  (let [notification (some-> (mcp.db/notification-by-payload-type id :notification/dashboard) (t2/hydrate :payload))]
+    (when-not (and notification
+                   (mi/can-read? (t2/hydrate notification :can_read))
+                   (mi/can-write? (t2/hydrate notification :can_write)))
+      (common/throw-not-found :subscription id))
+    (notification.api/fetch-notification id)))
 
 (defn- update!
-  [id-or-eid {:keys [channel parameters skip_if_empty archived] :as args}]
-  (let [subscription (fetch-subscription id-or-eid)
-        archived?    (if (contains? args :archived)
-                       (boolean archived)
-                       (boolean (:archived subscription)))
-        updates      (cond-> {}
-                       (contains? args :skip_if_empty) (assoc :skip_if_empty (boolean skip_if_empty))
-                       (contains? args :archived)      (assoc :archived (boolean archived))
-
-                       (contains? args :parameters)
-                       (assoc :parameters
-                              (resolve-parameters
-                               parameters
-                               (mcp.db/dashboard-parameters (:dashboard_id subscription))))
-
-                       (channel-affecting? args)
-                       (assoc :channels (patched-channels (:channels subscription) channel
-                                                          (not archived?) args)))]
-    (when (empty? updates)
-      (common/throw-teaching-error
-       (message/msg [(str "Nothing to update — pass at least one of schedule, channel, "
-                          "slack_channel, recipients, parameters, skip_if_empty, or archived.")])))
-    (pulse.api/update-pulse-with-perm-checks! (:id subscription) updates)
-    (:id subscription)))
+  [id {:keys [channel handler_id parameters skip_if_empty archived schedule] :as args}]
+  (when (contains? args :dashboard_id)
+    (common/throw-teaching-error
+     (message/msg [(str "\"dashboard_id\" can't be changed on an existing subscription — "
+                        "create a new subscription to the other dashboard instead.")])))
+  (when-not (some #(contains? args %) [:schedule :channel :slack_channel :recipients
+                                       :parameters :skip_if_empty :archived])
+    (common/throw-teaching-error
+     (message/msg [(str "Nothing to update — pass at least one of schedule, channel, "
+                        "slack_channel, recipients, parameters, skip_if_empty, or archived.")])))
+  (let [existing     (fetch-subscription id)
+        dashboard-id (-> existing :payload :dashboard_id)]
+    ;; The permission rejection [[fetch-subscription]] has to hide is already spent; any 403 from
+    ;; here on is about the edit itself, and says so. Only the payload columns the caller changes
+    ;; are sent: the update leaves the others, and the payload's dashcards, as they are.
+    (subscription-response
+     (notification.api/update-notification!
+      id
+      (cond-> {:payload_type  :notification/dashboard
+               :payload       {:dashboard_id dashboard-id}
+               :subscriptions (:subscriptions existing)
+               :handlers      (:handlers existing)}
+        (contains? args :archived)      (assoc :active (not archived))
+        (contains? args :skip_if_empty) (assoc-in [:payload :skip_if_empty] (boolean skip_if_empty))
+        (contains? args :parameters)    (assoc-in [:payload :parameters]
+                                                  (resolve-parameters parameters
+                                                                      (mcp.db/dashboard-parameters dashboard-id)))
+        schedule                        (assoc :subscriptions (cron-subscriptions schedule))
+        (channel-affecting? args)       (assoc :handlers (patched-handlers (:handlers existing) channel handler_id args)))))))
 
 ;;; -------------------------------------------------- Schema ------------------------------------------------------
 
@@ -376,19 +370,19 @@
   [:map {:closed true
          :description "When to deliver. Metabase sends at the top of the hour, in the instance's report time zone."}
    [:schedule_type {:description "How often to send."}
-    :metabase.pulse.schema/pulse-channel.schedule-type-name]
+    [:enum "hourly" "daily" "weekly" "monthly"]]
    [:schedule_hour {:optional true
                     :description "Hour of the day to send, 0-23. Required for daily, weekly, and monthly."}
-    [:maybe :metabase.pulse.schema/pulse-channel.schedule-hour]]
+    [:maybe [:int {:min 0 :max 23}]]]
    [:schedule_day {:optional true
                    :description (str "Day of the week. Required for weekly; with a monthly "
                                      "schedule_frame of \"first\" or \"last\" it picks that weekday "
                                      "of the month.")}
-    [:maybe :metabase.pulse.schema/pulse-channel.schedule-day]]
+    [:maybe [:enum "sun" "mon" "tue" "wed" "thu" "fri" "sat"]]]
    [:schedule_frame {:optional true
                      :description (str "Which part of the month to send on. Required for monthly. "
                                        "\"mid\" is the 15th and takes no schedule_day.")}
-    [:maybe :metabase.pulse.schema/pulse-channel.schedule-frame-name]]])
+    [:maybe [:enum "first" "mid" "last"]]]])
 
 (def ^:private subscription-write-args-schema
   [:map {:closed true}
@@ -399,7 +393,7 @@
    [:id {:optional true}
     [:maybe [:or
              [:int {:description "Numeric id of the subscription to update."}]
-             [:string {:description "21-character entity_id of the subscription to update."}]]]]
+             [:string {:description "The same numeric id as a string. Subscriptions have no entity_id."}]]]]
    [:dashboard_id {:optional true}
     [:maybe [:or
              [:int {:description "Numeric id of the dashboard to deliver."}]
@@ -409,6 +403,10 @@
     [:maybe [:enum {:description (str "Where to deliver. Defaults to \"email\" on create; on update, "
                                       "to the subscription's channel when it has exactly one.")}
              "email" "slack"]]]
+   [:handler_id {:optional true}
+    [:maybe [:int {:description (str "Update only: numeric id of the handler (one delivery channel, from the "
+                                     "subscription's handlers) to edit. Required when the subscription has "
+                                     "more than one handler of that channel type.")}]]]
    [:slack_channel {:optional true}
     [:maybe [:string {:description "Slack channel or username to post to, e.g. \"data-team\". Required for channel \"slack\"."}]]]
    [:recipients {:optional true}
@@ -427,8 +425,8 @@
    [:skip_if_empty {:optional true}
     [:maybe [:boolean {:description "When true, no email is sent if every card comes back empty. Default false."}]]]
    [:archived {:optional true}
-    [:maybe [:boolean {:description (str "Update only: true pauses the subscription and moves it to "
-                                         "the trash, false restores it. This is the only removal path.")}]]]])
+    [:maybe [:boolean {:description (str "Update only: true pauses the subscription, false resumes it. "
+                                         "This is the only removal path.")}]]]])
 
 (def ^:private subscription-write-entry
   {:create-required [:dashboard_id :schedule]})
@@ -450,11 +448,11 @@
 (defn- execute-scope-trigger
   "The reason [[check-query-execute-scope!]] should refuse `updates` with, or nil when the update
    commits the subscription to nothing it wasn't already committed to. Every field that newly puts
-   the dashboard in front of the scheduler counts, not just the delivery target: restoring a trashed
-   subscription restarts the sends, and a new schedule changes how often they happen. Trashing
+   the dashboard in front of the scheduler counts, not just the delivery target: resuming a paused
+   subscription restarts the sends, and a new schedule changes how often they happen. Pausing
    (`archived: true`) is deliberately absent — a kill switch must never need more scope than the
    thing it kills. The subscription's stored state is not consulted, so `archived: false` on a live
-   subscription is refused too: telling that no-op from a real restore would take a read the token
+   subscription is refused too: telling that no-op from a real resume would take a read the token
    may not be entitled to. Mirrors alert_write's trigger set."
   [updates]
   (cond
@@ -462,7 +460,7 @@
     (message/raw "Changing where a subscription delivers")
 
     (false? (:archived updates))
-    (message/raw "Restoring a trashed subscription")
+    (message/raw "Resuming a paused subscription")
 
     (contains? updates :schedule)
     (message/raw "Changing a subscription's schedule")))
@@ -470,37 +468,34 @@
 (registry/deftool subscription-write
   "Create or update a dashboard subscription — scheduled delivery of a whole dashboard, e.g. \"send me this dashboard
   every Monday morning\". method: \"create\" requires dashboard_id and schedule; method: \"update\" requires id and
-  accepts archived (true pauses and trashes it, false restores — there is no hard delete). The server assembles what
+  accepts archived (true pauses it, false resumes it — there is no hard delete). The server assembles what
   gets sent from the dashboard's own cards, so you never list them. schedule is {schedule_type: \"hourly\" | \"daily\"
   | \"weekly\" | \"monthly\", schedule_hour?, schedule_day?, schedule_frame?} — daily and up need schedule_hour,
   weekly also needs schedule_day, monthly needs schedule_frame. channel is \"email\" (default) or \"slack\"; Slack
   needs slack_channel, email takes recipients (user ids or raw email addresses, defaulting to you). parameters
   ({id, value} pairs naming the dashboard's own filters) makes a filtered subscription. On update, only the fields
   you pass change: a schedule-only update keeps the recipients, and a recipients list replaces the current one.
-  A subscription that already delivers to both email and Slack needs channel to say which to edit. Creating a
-  subscription, changing its delivery or its schedule, or restoring a trashed one additionally requires the
-  agent:query:run scope — the subscription runs the dashboard's questions and delivers the results. Trashing one
+  A subscription that already delivers to both email and Slack needs channel to say which to edit, and one with
+  two handlers of the same channel needs handler_id; the other handlers are kept as they are. Creating a
+  subscription, changing its delivery or its schedule, or resuming a paused one additionally requires the
+  agent:query:run scope — the subscription runs the dashboard's questions and delivers the results. Pausing one
   never does. This is for dashboards on a schedule — use alert_write for a
   question that fires on a condition. Requires read permission on the dashboard; only its creator (or an admin) can
   update it."
   {:name           "subscription_write"
    :default-access :allowed
    :scope          metabot.scope/agent-delivery-write
-   ;; `destructiveHint`: `archived: true` trashes the subscription, and an update can replace the recipients.
+   ;; `destructiveHint`: `archived: true` pauses the subscription, and an update can replace the recipients.
    ;; `openWorldHint`: it sends to email addresses and Slack channels outside Metabase.
    :annotations    {:readOnlyHint false, :destructiveHint true, :openWorldHint true}
    :args           subscription-write-args-schema}
   [args {:keys [token-scopes]}]
   (let [[op a b] (v2.write/dispatch-write subscription-write-entry args)
-        id       (case op
+        row      (case op
                    :create (do (check-query-execute-scope! token-scopes (message/raw "Creating a subscription"))
                                (create! a))
                    :update (do (when-let [reason (execute-scope-trigger b)]
                                  (check-query-execute-scope! token-scopes reason))
                                (update! a b)))]
     (common/success-content
-     (v2.write/readback token-scopes [metabot.scope/agent-content-read]
-                        (projections/project :subscription :concise
-                                             (projections/subscription-row
-                                              (redaction/redact-pulse (pulse/retrieve-pulse id))))
-                        nil))))
+     (v2.write/readback token-scopes [metabot.scope/agent-content-read] row nil))))

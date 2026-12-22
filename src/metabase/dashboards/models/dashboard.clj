@@ -33,12 +33,12 @@
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as notification.models]
    [metabase.parameters.core :as parameters]
    [metabase.parameters.params :as params]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.core :as perms]
    [metabase.public-sharing.core :as public-sharing]
-   [metabase.pulse.models.pulse :as pulse]
    [metabase.queries.core :as queries]
    [metabase.queries.models.card :as card]
    [metabase.queries.models.parameter-card :as parameter-card]
@@ -698,7 +698,7 @@
    nil))
 
 (mu/defn remove-dashcards! :- :nil
-  "Delete the DashboardCards with `dashcard-ids`, with their PulseCards and series, and the inline parameters they held
+  "Delete the DashboardCards with `dashcard-ids`, with their series, and the inline parameters they held
   from the parameters of their Dashboards, publishing, for each Dashboard, the audit event of the dashcards removed and, as
   the last step, its update event."
   ([dashcard-ids :- [:sequential ::lib.schema.id/dashcard]]
@@ -727,7 +727,7 @@
   (parameter-card/delete-parameter-cards-for-objects! "dashboard" dashboard-ids [])
   (revision/delete-revisions-for-entities! "Dashboard" dashboard-ids)
   (cache-config/delete-cache-configs! (cache-config/cache-config-ids-for-targets "dashboard" dashboard-ids))
-  (pulse/delete-pulses! (dashboards.db/pulse-ids-for-dashboards dashboard-ids)))
+  (notification.models/delete-notifications-of-dashboards! dashboard-ids))
 
 (defn- publish-and-delete-dashboard-dependents!
   "Publish the delete event of the Dashboards `dashboards` with `opts`, then delete the rows that depend on them."
@@ -736,9 +736,8 @@
   (run! delete-dashboard-dependents! (map vec (partition-all app-db/delete-partition-size (map :id dashboards)))))
 
 (mu/defn delete-dashboards! :- :nil
-  "Delete the Dashboards with `dashboard-ids` along with their ParameterCards, Revisions, cache configs and Pulses,
-  which go through their model so that the triggers of their subscriptions are removed too, in one transaction,
-  publishing their delete event right before the first statement."
+  "Delete the Dashboards with `dashboard-ids` along with their ParameterCards, Revisions, cache configs and dashboard
+  Notifications, in one transaction, publishing their delete event right before the first statement."
   ([dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
    (delete-dashboards! dashboard-ids nil))
   ([dashboard-ids :- [:sequential ::lib.schema.id/dashboard]

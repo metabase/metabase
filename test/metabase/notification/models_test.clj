@@ -11,7 +11,9 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
+   [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
@@ -682,3 +684,493 @@
             (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                   #"Notifications can only be created in the default worktree"
                                   (models.notification/create-notifications! [notification])))))))))
+
+(deftest notification-dashboard-round-trip-test
+  (testing "NotificationDashboard and NotificationDashboardCard store a dashboard subscription and cascade from it"
+    (mt/with-temp [:model/Dashboard          {dashboard-id :id} {}
+                   :model/Card               {card-id :id}      {}
+                   :model/DashboardCard      {dashcard-id :id}  {:dashboard_id dashboard-id :card_id card-id}
+                   :model/NotificationDashboard {nd-id :id}     {:dashboard_id dashboard-id
+                                                                 :parameters   [{:id "p1" :type :category :value ["a"]}]
+                                                                 :legacy_pulse_id 42}
+                   :model/NotificationDashboardCard {ndc-id :id} {:notification_dashboard_id nd-id
+                                                                  :card_id                   card-id
+                                                                  :dashboard_card_id         dashcard-id
+                                                                  :position                  0}]
+      (testing "columns round trip, with the defaults of the table"
+        (is (=? {:id              nd-id
+                 :dashboard_id    dashboard-id
+                 :parameters      [{:id "p1" :type :category :value ["a"]}]
+                 :skip_if_empty   false
+                 :disable_links   false
+                 :legacy_pulse_id 42
+                 :created_at      some?
+                 :updated_at      some?}
+                (t2/select-one :model/NotificationDashboard :id nd-id)))
+        (is (=? {:id                        ndc-id
+                 :notification_dashboard_id nd-id
+                 :card_id                   card-id
+                 :dashboard_card_id         dashcard-id
+                 :position                  0
+                 :include_csv               false
+                 :include_xls               false
+                 :format_rows               true
+                 :pivot_results             false
+                 :created_at                some?
+                 :updated_at                some?}
+                (t2/select-one :model/NotificationDashboardCard :id ndc-id))))
+      (testing "worktree_id is written by the sandbox and never read"
+        (is (not (contains? (t2/select-one :model/NotificationDashboard :id nd-id) :worktree_id)))
+        (is (= mdb/default-worktree-id
+               (:worktree_id (t2/query-one {:select [:worktree_id] :from [:notification_dashboard] :where [:= :id nd-id]})))))
+      (testing "a parameter without a :type reads back without one, so it can't override the dashboard's type at send"
+        (mt/with-temp [:model/NotificationDashboard {id :id} {:dashboard_id dashboard-id
+                                                              :parameters   [{:id "p1" :value "a"}]}]
+          (is (= [{:id "p1" :value "a"}] (:parameters (t2/select-one :model/NotificationDashboard :id id))))))
+      (testing "parameters default to an empty vector"
+        (mt/with-temp [:model/NotificationDashboard {id :id} {:dashboard_id dashboard-id}]
+          (is (= [] (:parameters (t2/select-one :model/NotificationDashboard :id id))))))
+      (testing "deleting the notification_dashboard deletes its cards"
+        (mt/with-temp [:model/NotificationDashboard {id :id} {:dashboard_id dashboard-id}
+                       :model/NotificationDashboardCard {cid :id} {:notification_dashboard_id id :card_id card-id :position 0}]
+          (t2/delete! :model/NotificationDashboard :id id)
+          (is (nil? (t2/select-one :model/NotificationDashboardCard :id cid)))))
+      (testing "deleting the dashboard deletes its notification_dashboard and their cards"
+        (t2/delete! :model/Dashboard :id dashboard-id)
+        (is (nil? (t2/select-one :model/NotificationDashboard :id nd-id)))
+        (is (nil? (t2/select-one :model/NotificationDashboardCard :id ndc-id)))))))
+
+;; ------------------------------------------------------------------------------------------------;;
+;;                                    Dashboard notifications                                      ;;
+;; ------------------------------------------------------------------------------------------------;;
+
+(defn- do-with-dashboard-cards!
+  "Calls `f` with a Dashboard id and the ids of `n` Cards, each on its own DashboardCard, as [card-id dashcard-id]."
+  [n f]
+  (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
+    (let [pairs (doall (for [_ (range n)]
+                         (let [{card-id :id} (t2/insert-returning-instance! :model/Card (t2.with-temp/with-temp-defaults :model/Card))
+                               {dc-id :id}   (t2/insert-returning-instance! :model/DashboardCard
+                                                                            {:dashboard_id dashboard-id
+                                                                             :card_id      card-id
+                                                                             :row 0 :col 0 :size_x 4 :size_y 4})]
+                           [card-id dc-id])))]
+      (try
+        (f dashboard-id pairs)
+        (finally
+          (t2/delete! :model/Dashboard :id dashboard-id)
+          (t2/delete! :model/Card :id [:in (map first pairs)]))))))
+
+(defn- dashboard-notification
+  [dashboard-id payload]
+  {:payload_type  :notification/dashboard
+   :creator_id    (mt/user->id :crowberto)
+   :payload       (merge {:dashboard_id dashboard-id} payload)
+   :subscriptions []
+   :handlers      []})
+
+(defn- stored-dashcards [notification-dashboard-id]
+  (t2/select :model/NotificationDashboardCard
+             :notification_dashboard_id notification-dashboard-id
+             {:order-by [[:position :asc]]}))
+
+(deftest create-dashboard-notification-test
+  (do-with-dashboard-cards!
+   2
+   (fn [dashboard-id [[card-1 dc-1] [card-2 dc-2]]]
+     (notification.tu/with-notification-cleanup!
+       (let [[notification] (models.notification/create-notifications!
+                             [(dashboard-notification
+                               dashboard-id
+                               {:parameters                        [{:id "p1" :type :category :value ["a"]}]
+                                :skip_if_empty                     true
+                                ;; the order given is the order stored, whatever the order of the ids
+                                :dashboard_subscription_dashcards [{:card_id card-2 :dashboard_card_id dc-2 :include_csv true}
+                                                                   {:card_id card-1 :dashboard_card_id dc-1}]})])
+             nd-id (:payload_id notification)]
+         (testing "the notification points at its notification_dashboard row"
+           (is (=? {:payload_type :notification/dashboard :payload_id pos-int?} notification))
+           (is (=? {:id               nd-id
+                    :dashboard_id     dashboard-id
+                    :skip_if_empty    true
+                    :disable_links    false
+                    :parameters       [{:id "p1" :type :category :value ["a"]}]
+                    :legacy_pulse_id  nil}
+                   (t2/select-one :model/NotificationDashboard :id nd-id))))
+         (testing "the cards are stored in the order given, with positions 0..n-1 and the defaults"
+           (is (=? [{:card_id card-2 :dashboard_card_id dc-2 :position 0 :include_csv true  :include_xls false
+                     :format_rows true :pivot_results false}
+                    {:card_id card-1 :dashboard_card_id dc-1 :position 1 :include_csv false :include_xls false
+                     :format_rows true :pivot_results false}]
+                   (stored-dashcards nd-id))))
+         (testing "the notification hydrates to the payload the send path reads"
+           (let [hydrated (models.notification/hydrate-notification notification)]
+             (is (= #{:id :dashboard_id :parameters :skip_if_empty :disable_links :dashboard_subscription_dashcards}
+                    (set (keys (:payload hydrated)))))
+             (is (= [{:card_id card-2 :dashboard_card_id dc-2 :include_csv true  :include_xls false :format_rows true :pivot_results false}
+                     {:card_id card-1 :dashboard_card_id dc-1 :include_csv false :include_xls false :format_rows true :pivot_results false}]
+                    (:dashboard_subscription_dashcards (:payload hydrated))))
+             (is (mr/validate ::models.notification/FullyHydratedNotification hydrated))
+             (is (mr/validate ::notification.payload/Notification hydrated))))
+         (testing "a card is required"
+           (is (thrown? Exception
+                        (models.notification/create-notifications!
+                         [(dashboard-notification dashboard-id {:dashboard_subscription_dashcards [{:dashboard_card_id dc-1}]})]))))
+         (testing "a payload with no cards is stored with none"
+           (let [[empty-notification] (models.notification/create-notifications! [(dashboard-notification dashboard-id {})])]
+             (is (= [] (stored-dashcards (:payload_id empty-notification))))
+             (is (= [] (:dashboard_subscription_dashcards (:payload (models.notification/hydrate-notification empty-notification))))))))))))
+
+(deftest dashboard-notification-card-defaults-test
+  (do-with-dashboard-cards!
+   1
+   (fn [dashboard-id [[card-id _]]]
+     (mt/with-temp [:model/NotificationDashboard {nd-id :id} {:dashboard_id dashboard-id}]
+       (testing "absent options take format_rows true and the others false"
+         (let [{id :id} (t2/insert-returning-instance! :model/NotificationDashboardCard
+                                                       {:notification_dashboard_id nd-id :card_id card-id :position 0})]
+           (is (=? {:include_csv false :include_xls false :format_rows true :pivot_results false}
+                   (t2/select-one :model/NotificationDashboardCard :id id)))))
+       (testing "nil options are false, as for a PulseCard"
+         (let [{id :id} (t2/insert-returning-instance! :model/NotificationDashboardCard
+                                                       {:notification_dashboard_id nd-id :card_id card-id :position 1
+                                                        :include_csv nil :include_xls nil :format_rows nil :pivot_results nil})]
+           (is (=? {:include_csv false :include_xls false :format_rows false :pivot_results false}
+                   (t2/select-one :model/NotificationDashboardCard :id id)))))
+       (testing "set options are kept"
+         (let [{id :id} (t2/insert-returning-instance! :model/NotificationDashboardCard
+                                                       {:notification_dashboard_id nd-id :card_id card-id :position 2
+                                                        :include_csv true :include_xls true :format_rows false :pivot_results true})]
+           (is (=? {:include_csv true :include_xls true :format_rows false :pivot_results true}
+                   (t2/select-one :model/NotificationDashboardCard :id id)))))))))
+
+(deftest dashboard-notification-hydration-order-test
+  (do-with-dashboard-cards!
+   3
+   (fn [dashboard-id [[card-1 dc-1] [card-2 dc-2] [card-3 dc-3]]]
+     (notification.tu/with-notification-cleanup!
+       (let [[first-notification second-notification]
+             (models.notification/create-notifications!
+              [(dashboard-notification dashboard-id {})
+               (dashboard-notification dashboard-id {:dashboard_subscription_dashcards
+                                                     [{:card_id card-2 :dashboard_card_id dc-2}
+                                                      {:card_id card-3 :dashboard_card_id dc-3}]})])
+             nd-id (:payload_id first-notification)]
+         ;; inserted in the order of the ids, which is not the order of the positions
+         (doseq [[card-id dc-id position] [[card-1 dc-1 2] [card-2 dc-2 0] [card-3 dc-3 1]]]
+           (t2/insert! :model/NotificationDashboardCard {:notification_dashboard_id nd-id
+                                                         :card_id                   card-id
+                                                         :dashboard_card_id         dc-id
+                                                         :position                  position}))
+         (let [hydrated (models.notification/hydrate-notification [first-notification second-notification])]
+           (testing "each payload has only its own cards, in position order"
+             (is (= [[card-2 card-3 card-1] [card-2 card-3]]
+                    (mapv #(mapv :card_id (get-in % [:payload :dashboard_subscription_dashcards])) hydrated))))))))))
+
+(deftest update-dashboard-notification-test
+  (do-with-dashboard-cards!
+   3
+   (fn [dashboard-id [[card-1 dc-1] [card-2 dc-2] [card-3 dc-3]]]
+     (notification.tu/with-notification-cleanup!
+       (let [dashcard      (fn [card-id dc-id & [opts]] (merge {:card_id card-id :dashboard_card_id dc-id} opts))
+             [created]     (models.notification/create-notifications!
+                            [(dashboard-notification dashboard-id {:dashboard_subscription_dashcards
+                                                                   [(dashcard card-1 dc-1) (dashcard card-2 dc-2)]})])
+             notification-id (:id created)
+             nd-id         (:payload_id created)
+             existing      #(models.notification/hydrate-notification (t2/select-one :model/Notification :id notification-id))
+             update!       (fn [f] (models.notification/update-notification! notification-id (f (existing))))
+             card-row-ids  #(mapv :id (stored-dashcards nd-id))
+             original-ids  (card-row-ids)]
+         (testing "a change of the notification_dashboard columns, with the same cards, leaves the cards alone"
+           (update! #(update % :payload assoc :skip_if_empty true :disable_links true))
+           (is (=? {:skip_if_empty true :disable_links true} (t2/select-one :model/NotificationDashboard :id nd-id)))
+           (is (= original-ids (card-row-ids))))
+         (testing "the same cards in the same order are not rewritten"
+           (update! identity)
+           (is (= original-ids (card-row-ids))))
+         (testing "omitting the cards leaves them alone"
+           (update! #(update % :payload dissoc :dashboard_subscription_dashcards))
+           (is (= original-ids (card-row-ids))))
+         (testing "the payload keeps its row, and the notification its payload_id"
+           (is (= nd-id (t2/select-one-fn :payload_id :model/Notification :id notification-id)))
+           (is (= 1 (t2/count :model/NotificationDashboard :id nd-id))))
+         (testing "reordered cards are replaced, with positions from the new order"
+           (update! #(update-in % [:payload :dashboard_subscription_dashcards] (comp vec reverse)))
+           (is (=? [{:card_id card-2 :position 0} {:card_id card-1 :position 1}] (stored-dashcards nd-id)))
+           (is (empty? (filter (set original-ids) (card-row-ids)))))
+         (testing "a changed option replaces the cards"
+           (let [before (card-row-ids)]
+             (update! #(assoc-in % [:payload :dashboard_subscription_dashcards 0 :include_xls] true))
+             (is (=? [{:card_id card-2 :include_xls true :position 0} {:card_id card-1 :include_xls false :position 1}]
+                     (stored-dashcards nd-id)))
+             (is (empty? (filter (set before) (card-row-ids))))))
+         (testing "added and removed cards"
+           (update! #(update-in % [:payload :dashboard_subscription_dashcards] conj (dashcard card-3 dc-3)))
+           (is (= [card-2 card-1 card-3] (mapv :card_id (stored-dashcards nd-id))))
+           (update! #(assoc-in % [:payload :dashboard_subscription_dashcards] []))
+           (is (= [] (stored-dashcards nd-id))))
+         (testing "a card is required"
+           (is (thrown? Exception
+                        (update! #(assoc-in % [:payload :dashboard_subscription_dashcards] [{:dashboard_card_id dc-1}])))))
+         (testing "the hydrated notification still validates"
+           (is (mr/validate ::models.notification/FullyHydratedNotification (existing)))))))))
+
+(deftest update-dashboard-notification-change-log-test
+  ;; An OSS build writes no change log, even with the feature on, as in `metabase.change-log.events-test`.
+  (when config/ee-available?
+    (do-with-dashboard-cards!
+     2
+     (fn [dashboard-id [[card-1 dc-1] [card-2 dc-2]]]
+       (mt/with-premium-features #{:change-log}
+         (notification.tu/with-notification-cleanup!
+           (let [[created] (models.notification/create-notifications!
+                            [(dashboard-notification dashboard-id {:dashboard_subscription_dashcards
+                                                                   [{:card_id card-1 :dashboard_card_id dc-1}
+                                                                    {:card_id card-2 :dashboard_card_id dc-2}]})])
+                 nd-id     (:payload_id created)
+                 entries   (fn [table-name ids action]
+                             (t2/count :model/ChangeLog :table_name table-name :action action :row_id [:in ids]))
+                 old-ids   (mapv :id (stored-dashcards nd-id))]
+             (testing "creating logs the rows"
+               (is (= 1 (entries "notification_dashboard" [nd-id] "insert")))
+               (is (= 2 (entries "notification_dashboard_card" old-ids "insert"))))
+             (models.notification/update-notification!
+              (:id created)
+              (update-in (models.notification/hydrate-notification created) [:payload :dashboard_subscription_dashcards] (comp vec reverse)))
+             (testing "replacing the cards logs the deleted and the inserted rows"
+               (is (= 2 (entries "notification_dashboard_card" old-ids "delete")))
+               (is (= 2 (entries "notification_dashboard_card" (mapv :id (stored-dashcards nd-id)) "insert"))))
+             (let [card-ids (mapv :id (stored-dashcards nd-id))]
+               (models.notification/delete-notifications! [(:id created)])
+               (testing "deleting logs the payload row and the cards the database deletes with it"
+                 (is (= 1 (entries "notification_dashboard" [nd-id] "delete")))
+                 (is (= 2 (entries "notification_dashboard_card" card-ids "delete"))))))))))))
+
+(deftest delete-dashboard-notification-test
+  (notification.tu/with-dashboard-notification
+    [notification {}]
+    (let [nd-id (-> notification :payload :id)]
+      (is (t2/exists? :model/NotificationDashboard :id nd-id))
+      (is (pos? (t2/count :model/NotificationDashboardCard :notification_dashboard_id nd-id)))
+      (models.notification/delete-notifications! [(:id notification)])
+      (testing "the notification, its payload row and its cards are gone"
+        (is (not (t2/exists? :model/Notification :id (:id notification))))
+        (is (not (t2/exists? :model/NotificationDashboard :id nd-id)))
+        (is (zero? (t2/count :model/NotificationDashboardCard :notification_dashboard_id nd-id)))))))
+
+(deftest delete-card-notification-keeps-dashboard-payload-with-same-id-test
+  (testing "payload ids of different types can be equal: deleting a card notification leaves that dashboard payload"
+    (notification.tu/with-card-notification
+      [card-notification {}]
+      (do-with-dashboard-cards!
+       0
+       (fn [dashboard-id _]
+         (let [payload-id (-> card-notification :payload :id)]
+           (when-not (t2/exists? :model/NotificationDashboard :id payload-id)
+             (t2/insert! :model/NotificationDashboard {:id payload-id :dashboard_id dashboard-id})
+             (models.notification/delete-notifications! [(:id card-notification)])
+             (is (not (t2/exists? :model/NotificationCard :id payload-id)))
+             (is (t2/exists? :model/NotificationDashboard :id payload-id)))))))))
+
+(deftest dashboard-notification-with-archived-card-test
+  (testing "a dashboard notification with an archived card still hydrates, and sends"
+    (notification.tu/with-dashboard-notification
+      [notification {:card          {:archived true}
+                     :handlers      [{:channel_type :channel/email
+                                      :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]}]}]
+      (let [hydrated (models.notification/hydrate-notification (t2/select-one :model/Notification :id (:id notification)))]
+        (is (= 1 (count (get-in hydrated [:payload :dashboard_subscription_dashcards]))))
+        (let [messages (notification.tu/with-captured-channel-send!
+                         (notification/send-notification! hydrated :notification/sync? true))]
+          (is (= 1 (count (:channel/email messages)))))))))
+
+(deftest dashboard-notification-statement-counts-do-not-grow-with-rows-test
+  (do-with-dashboard-cards!
+   6
+   (fn [dashboard-id pairs]
+     (notification.tu/with-notification-cleanup!
+       (let [dashcards (fn [n] (mapv (fn [[card-id dc-id]] {:card_id card-id :dashboard_card_id dc-id}) (take n pairs)))
+             rows      (fn [n] (vec (repeatedly n #(dashboard-notification dashboard-id {:dashboard_subscription_dashcards (dashcards 2)}))))]
+         (testing "creating dashboard notifications"
+           (let [counted (fn [n] (events.tu/statement-count! #(models.notification/create-notifications! (rows n))))]
+             (counted 2)
+             (is (= (counted 2) (counted 6)))))
+         (testing "creating a dashboard notification with more cards"
+           (let [counted (fn [n] (events.tu/statement-count!
+                                  #(models.notification/create-notifications!
+                                    [(dashboard-notification dashboard-id {:dashboard_subscription_dashcards (dashcards n)})])))]
+             (counted 2)
+             (is (= (counted 2) (counted 6)))))
+         (testing "replacing the cards of a dashboard notification"
+           (let [counted (fn [n]
+                           (let [[created] (models.notification/create-notifications!
+                                            [(dashboard-notification dashboard-id {:dashboard_subscription_dashcards (dashcards n)})])
+                                 existing  (models.notification/hydrate-notification created)]
+                             (events.tu/statement-count!
+                              #(models.notification/update-notification!
+                                (:id existing)
+                                (update-in existing [:payload :dashboard_subscription_dashcards] (comp vec reverse))
+                                {:notifications [existing]}))))]
+             (counted 2)
+             (is (= (counted 2) (counted 6)))))
+         (testing "deleting dashboard notifications"
+           (let [counted (fn [n]
+                           (let [ids (mapv :id (models.notification/create-notifications! (rows n)))]
+                             (events.tu/statement-count! #(models.notification/delete-notifications! ids))))]
+             (counted 2)
+             (is (= (counted 2) (counted 6))))))))))
+
+(deftest notification-handler-details-test
+  (mt/with-model-cleanup [:model/Notification]
+    (let [create!  (fn [handler]
+                     (first (models.notification/create-notifications!
+                             [{:payload_type :notification/testing
+                               :active       true
+                               :subscriptions []
+                               :handlers     [(merge {:channel_type :channel/email :recipients []} handler)]}])))
+          stored   (fn [noti] (t2/select-one :model/NotificationHandler :notification_id (:id noti)))]
+      (testing "a handler created without details has none"
+        (is (nil? (:details (stored (create! {}))))))
+      (testing "a handler created with details stores them, and a notification hydrates them"
+        (let [details {:subject "Weekly KPIs" :attachment_only true :include_pdf true}
+              noti    (create! {:details details})]
+          (is (= details (:details (stored noti))))
+          (is (= [details] (map :details (:handlers (models.notification/hydrate-notification noti)))))))
+      (testing "each key can be set on its own"
+        (doseq [details [{:subject "S"} {:attachment_only true} {:include_pdf true}]]
+          (is (= details (:details (stored (create! {:details details})))))))
+      (testing "update-notification! replaces details as a whole"
+        (let [noti     (create! {:details {:subject "Weekly KPIs" :attachment_only true}})
+              update!  (fn [details]
+                         (let [existing (models.notification/hydrate-notification noti)]
+                           (models.notification/update-notification!
+                            (:id existing)
+                            (update existing :handlers (fn [[handler]] [(-> handler (dissoc :channel) (assoc :details details))])))
+                           (:details (stored noti))))]
+          (is (= {:include_pdf true} (update! {:include_pdf true})))
+          (is (= {:subject "Daily KPIs"} (update! {:subject "Daily KPIs"})))
+          (is (nil? (update! nil)))))
+      (testing "a subject must be one non-blank line of at most 255 characters"
+        (doseq [subject ["" "   " "a\nb" "a\rb" (apply str (repeat 256 "x"))]]
+          (is (thrown? Exception (create! {:details {:subject subject}}))
+              (pr-str subject)))
+        (is (= {:subject (apply str (repeat 255 "x"))}
+               (:details (stored (create! {:details {:subject (apply str (repeat 255 "x"))}}))))))
+      (testing "an unknown key or a non-boolean flag in details is rejected"
+        (is (thrown? Exception (create! {:details {:foo "bar"}})))
+        (is (thrown? Exception (create! {:details {:include_pdf "yes"}}))))
+      (testing "details are stored on a handler of any channel, and are not rejected"
+        (mt/with-temp [:model/Channel {chn-id :id} {:type :channel/slack :details {:channel "#general"}}]
+          (is (= {:subject "S" :include_pdf true}
+                 (:details (stored (create! {:channel_type :channel/slack :channel_id chn-id
+                                             :details {:subject "S" :include_pdf true}}))))))))))
+
+;;; ------------------------------------- permissions of dashboard notifications -------------------------------------
+
+(defmacro ^:private with-dashboard-notification-in-private-collection
+  "Binds `binding` to a dashboard notification of rasta, on a Dashboard and a Card in crowberto's personal Collection,
+  which rasta cannot read."
+  [[binding] & body]
+  `(let [coll-id# (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :crowberto))]
+     (notification.tu/with-dashboard-notification
+       [~binding {:dashboard    {:collection_id coll-id#}
+                  :card         {:collection_id coll-id#}
+                  :notification {:creator_id (mt/user->id :rasta)}}]
+       ~@body)))
+
+(defn- hydrated [notification]
+  (t2/hydrate (t2/select-one :model/Notification :id (:id notification)) :payload :can_write))
+
+(deftest dashboard-notification-payload-readable-test
+  (with-dashboard-notification-in-private-collection [notification]
+    (let [notification (hydrated notification)]
+      (testing "a user who cannot read the dashboard cannot read the payload"
+        (mt/with-test-user :rasta
+          (is (false? (models.notification/current-user-can-read-payload? notification)))))
+      (testing "a superuser can"
+        (mt/with-test-user :crowberto
+          (is (true? (models.notification/current-user-can-read-payload? notification)))))
+      (testing "a user who can read the dashboard can"
+        (mt/with-test-user :rasta
+          (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
+            (is (true? (models.notification/current-user-can-read-payload?
+                        (assoc-in notification [:payload :dashboard_id] dashboard-id))))))))))
+
+(deftest dashboard-notification-without-payload-row-test
+  (notification.tu/with-dashboard-notification [notification {}]
+    (let [notification (-> (hydrated notification) (assoc :payload nil))]
+      (testing "a missing notification_dashboard row is unreadable for a non-superuser and does not throw"
+        (mt/with-test-user :rasta
+          (is (false? (models.notification/current-user-can-read-payload? notification)))
+          (is (false? (mi/can-create? :model/Notification notification)))))
+      (testing "a superuser reads it"
+        (mt/with-test-user :crowberto
+          (is (true? (models.notification/current-user-can-read-payload? notification))))))))
+
+(deftest dashboard-notification-can-create-test
+  (notification.tu/with-dashboard-notification [notification {}]
+    (let [new-notification (-> (hydrated notification) (select-keys [:payload_type :payload]))]
+      (testing "a user who can read the dashboard and its cards can create"
+        (mt/with-test-user :rasta
+          (is (true? (mi/can-create? :model/Notification new-notification)))))
+      (testing "a user who cannot read a Card of the dashcards cannot, though they read the dashboard"
+        (mt/with-temp [:model/Card {private-card-id :id} {:collection_id (t2/select-one-pk :model/Collection
+                                                                                           :personal_owner_id (mt/user->id :crowberto))}]
+          (mt/with-test-user :rasta
+            (is (false? (mi/can-create? :model/Notification
+                                        (update-in new-notification [:payload :dashboard_subscription_dashcards]
+                                                   conj {:card_id private-card-id}))))))))))
+
+(deftest dashboard-notification-can-create-subscription-permission-test
+  (when config/ee-available?
+    (notification.tu/with-dashboard-notification [notification {}]
+      (let [new-notification (-> (hydrated notification) (select-keys [:payload_type :payload]))]
+        (mt/with-premium-features #{:advanced-permissions}
+          (mt/with-test-user :rasta
+            (testing "with :subscription a user who can read the dashboard can create"
+              (is (true? (mi/can-create? :model/Notification new-notification)))))
+          (try
+            (perms/revoke-application-permissions! (perms/all-users-group) :subscription)
+            (mt/with-test-user :rasta
+              (testing "advanced permissions without :subscription refuse them"
+                (is (false? (mi/can-create? :model/Notification new-notification)))))
+            (finally
+              (perms/grant-application-permissions! (perms/all-users-group) :subscription))))))))
+
+(deftest dashboard-notification-can-update-test
+  (notification.tu/with-dashboard-notification [notification {:notification {:creator_id (mt/user->id :rasta)}}]
+    (mt/with-test-user :rasta
+      (let [existing (hydrated notification)]
+        (testing "the creator updates a notification with no new dashcards"
+          (is (true? (mi/can-update? existing {:payload (:payload existing) :active false}))))
+        (testing "a new dashcard on a Card they cannot read is refused, a kept one is not checked"
+          (mt/with-temp [:model/Card {private-card-id :id} {:collection_id (t2/select-one-pk :model/Collection
+                                                                                             :personal_owner_id (mt/user->id :crowberto))}]
+            (is (false? (mi/can-update? existing
+                                        {:payload (update (:payload existing) :dashboard_subscription_dashcards
+                                                          conj {:card_id private-card-id})})))))
+        (testing "a dashboard the creator cannot read is refused"
+          (mt/with-temp [:model/Collection {coll-id :id} {}
+                         :model/Dashboard  {dash-id :id}  {:collection_id coll-id}]
+            (mt/with-non-admin-groups-no-collection-perms coll-id
+              (is (false? (mi/can-update? existing {:payload (assoc (:payload existing) :dashboard_id dash-id)}))))))))))
+
+(deftest dashboard-notification-payload-readable-statement-count-test
+  (let [make!   (fn [n] (mapv (fn [_] (t2/insert-returning-instance! :model/Dashboard (t2.with-temp/with-temp-defaults :model/Dashboard))) (range n)))
+        counted (fn [dashboards]
+                  (let [notifications (mapv (fn [{:keys [id]}] {:payload_type :notification/dashboard
+                                                                :payload      {:dashboard_id id}})
+                                            dashboards)]
+                    (events.tu/statement-count!
+                     (fn []
+                       (mt/with-test-user :rasta
+                         (let [readable? (models.notification/payload-readable-fn notifications)]
+                           (doseq [n notifications] (readable? n))))))))
+        two     (make! 2)
+        six     (make! 6)]
+    (try
+      (counted two)
+      (is (= (counted two) (counted six)))
+      (finally
+        (t2/delete! :model/Dashboard :id [:in (map :id (concat two six))])))))

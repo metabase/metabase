@@ -82,7 +82,7 @@ export const openEmailPage = (emailSubject) => {
 };
 
 export const clickSend = () => {
-  cy.intercept("POST", "/api/pulse/test").as("emailSent");
+  cy.intercept("POST", "/api/notification/send").as("emailSent");
 
   cy.findByText("Send email now").click();
   cy.wait("@emailSent");

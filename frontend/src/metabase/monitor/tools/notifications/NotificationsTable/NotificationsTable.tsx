@@ -30,6 +30,10 @@ import {
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 import { getUserLabel } from "metabase/utils/user";
 import type { AdminNotification, NotificationId } from "metabase-types/api";
+import {
+  isCardNotification,
+  isDashboardNotification,
+} from "metabase-types/guards";
 
 import { NotificationSummary } from "../NotificationSummary";
 import {
@@ -52,6 +56,11 @@ type Props = {
 };
 
 const getNodeId = (notification: AdminNotification) => String(notification.id);
+
+const getDashboardName = (notification: AdminNotification) =>
+  isDashboardNotification(notification)
+    ? (notification.payload.dashboard?.name ?? notification.dashboard_name)
+    : null;
 
 export const NotificationsTable = ({
   notifications,
@@ -98,11 +107,31 @@ export const NotificationsTable = ({
         header: t`Question`,
         minWidth: 200,
         enableSorting: true,
-        accessorFn: (notification) => notification.payload?.card?.name ?? "",
+        accessorFn: (notification) =>
+          isCardNotification(notification)
+            ? (notification.payload?.card?.name ?? "")
+            : "",
         cell: ({ row }) => {
+          if (!isCardNotification(row.original)) {
+            return EMPTY_CELL_PLACEHOLDER;
+          }
           const card = row.original.payload?.card;
           const cardId = row.original.payload?.card_id;
           const name = card?.name ?? (cardId ? `#${cardId}` : t`Unknown`);
+          return <Ellipsified tooltip={name}>{name}</Ellipsified>;
+        },
+      },
+      {
+        id: "dashboard_name",
+        header: t`Dashboard`,
+        minWidth: 200,
+        enableSorting: true,
+        accessorFn: (notification) => getDashboardName(notification) ?? "",
+        cell: ({ row }) => {
+          const name = getDashboardName(row.original);
+          if (name == null) {
+            return EMPTY_CELL_PLACEHOLDER;
+          }
           return <Ellipsified tooltip={name}>{name}</Ellipsified>;
         },
       },
@@ -254,7 +283,7 @@ export const NotificationsTable = ({
       {isLoading ? (
         <TreeTableSkeleton
           showCheckboxes
-          columnWidths={[0.06, 0.28, 0.18, 0.16, 0.16, 0.16]}
+          columnWidths={[0.06, 0.18, 0.18, 0.14, 0.14, 0.14, 0.16]}
         />
       ) : (
         <>
@@ -268,7 +297,7 @@ export const NotificationsTable = ({
             ariaLabel={t`Notifications`}
             onRowClick={handleRowActivate}
             getRowProps={getRowProps}
-            emptyState={<MonitorEmptyState label={t`No alerts`} />}
+            emptyState={<MonitorEmptyState label={t`No notifications`} />}
           />
         </>
       )}

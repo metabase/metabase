@@ -7,6 +7,82 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- `POST /api/notification`, `PUT /api/notification/:id` and `POST /api/notification/send` return `400 Bad Request`
+  for a handler whose `channel_id` names a channel that does not exist, or whose `channel_id` or inline `channel` is of
+  another type than its `channel_type` (for example an HTTP channel under an email or Slack handler). They also return
+  `400 Bad Request` for a new recipient its handler does not send to: an email handler takes users and email addresses
+  (a raw value without `channel_id`), and a Slack handler takes only raw values that are not blank. On `PUT` the
+  recipient rule applies only to recipients without an `id`, so stored recipients can be sent back unchanged.
+- `POST /api/notification`, `PUT /api/notification/:id`, `POST /api/notification/send` and
+  `POST /api/notification/:id/send` return `403 Forbidden` when a sandboxed, impersonated or tenant user would send
+  to Slack: a new Slack handler, a changed one (another channel, other recipients, or turned back on), an
+  archived notification with an active Slack handler turned back on, or a send that includes an active Slack handler.
+  Such a user can still send back unchanged, turn off or remove a Slack handler that someone else added.
+- `POST /api/notification/unsubscribe` takes either `notification-handler-id` or `pulse-id`, exactly one, together with `email` and `hash`. With `pulse-id` it accepts the `hash` of an old dashboard subscription email link, and removes the address from the email handlers of every dashboard notification migrated from that pulse. It returns `404 Not Found` when no notification was migrated from the pulse. The `undo_token` it returns restores only the handlers that lost the address.
+- New endpoint `GET /api/channel/form-input` returns the same body as `GET /api/pulse/form_input`: the channel types (email, Slack, HTTP), whether each is configured, and the Slack channels and users to post to. It needs the `subscription` application permission and omits Slack for sandboxed, impersonated and tenant users.
+- `GET /api/alert`, `GET /api/alert/:id` and `DELETE /api/alert/:id/subscription` have been removed. Use `GET /api/notification` (filter with `creator_or_recipient_id`, `payload_type=notification/card` and `include_inactive`), `GET /api/notification/:id` and `POST /api/notification/:id/unsubscribe`.
+- The pulse API, `/api/pulse`, has been removed. Dashboard subscriptions are dashboard notifications, with
+  `payload_type` `notification/dashboard`. A subscription migrated from a pulse has a new id; match it by
+  `payload.dashboard_id`. Use these endpoints instead:
+  - `GET /api/notification`, with `payload_type=notification/dashboard` and optionally `dashboard_id`,
+    `creator_or_recipient_id` and `include_inactive`, for `GET /api/pulse`
+  - `POST /api/notification` for `POST /api/pulse`
+  - `GET /api/notification/:id` for `GET /api/pulse/:id`
+  - `PUT /api/notification/:id` for `PUT /api/pulse/:id`; archive with `active` `false`
+  - `POST /api/notification/:id/unsubscribe` for `DELETE /api/pulse/:id/subscription`
+  - `POST /api/notification/send` for `POST /api/pulse/test`
+  - `GET /api/channel/form-input` for `GET /api/pulse/form_input`
+  - `POST /api/notification/unsubscribe`, with `pulse-id`, for `POST /api/pulse/unsubscribe`
+  - `POST /api/notification/unsubscribe/undo` for `POST /api/pulse/unsubscribe/undo`
+- `POST /api/eid-translation/translate` no longer accepts the models `pulse`, `pulse-card` and `pulse-channel`, and
+  returns `400 Bad Request` for them.
+- `GET /api/collection/:id/items` and `GET /api/collection/root/items` no longer accept `pulse` in `models`, and
+  return `400 Bad Request` for it. Their results no longer include pulses.
+- Notifications returned by `GET /api/notification`, `GET /api/notification/:id`, `POST /api/notification` and
+  `PUT /api/notification/:id` have two booleans: `caller_is_recipient`, whether the caller is a user recipient, and
+  `has_other_recipients`, whether any recipient (a user, a group, an email address or a Slack channel) is not the
+  caller. Both count the recipients hidden from the caller.
+- Notification handlers in the request bodies and responses of `/api/notification` have an optional `details` object,
+  or `null`, of options that depend on the handler's channel. Other keys are ignored, and an update replaces it whole.
+- `POST /api/notification`, `PUT /api/notification/:id`, `POST /api/notification/send` and `GET /api/notification`
+  accept or return dashboard notifications, with `payload_type` `notification/dashboard`. Their `payload` has
+  `dashboard_id`, which is required, and optional `parameters`, `skip_if_empty`, `disable_links` and
+  `dashboard_subscription_dashcards`: an ordered list of cards, each with a required `card_id` and optional
+  `dashboard_card_id`, `include_csv`, `include_xls`, `format_rows` and `pivot_results`. On `PUT`, a
+  `dashboard_subscription_dashcards` replaces the stored cards, in its order, and omitting it keeps them. Handler
+  `details` apply as for card notifications. `POST`, `PUT` and `POST /api/notification/send` return
+  `400 Bad Request` for a dashboard notification with a group recipient, without exactly one cron subscription, or
+  whose cron is not hourly, daily, weekly or monthly at second 0 and minute 0. `PUT` also returns `400 Bad Request`
+  for a change of `payload.dashboard_id`.
+  They also return `400 Bad Request` for a dashboard notification with an http handler, a template recipient, a
+  handler with `template_id` or `template`, or a subscription that is not a cron one, and for a card or dashboard
+  notification with a system-event subscription. `PUT` returns `400 Bad Request` for a change of `payload_type`, and
+  applies these checks to the stored `payload_type`. `POST /api/notification/send` returns `403 Forbidden` for a
+  handler with `template_id` or `template` unless the caller may write channel templates, as `POST` and `PUT` do.
+  `POST`, `PUT` and `POST /api/notification/send` return `403 Forbidden` for a caller who is not a superuser and sends
+  a `notification/testing` or `notification/system-event` notification. `PUT` ignores `payload.disable_links` and keeps
+  the stored value.
+- `GET /api/notification` takes an optional `dashboard_id`, and then returns only the dashboard notifications of that
+  dashboard. Without `payload_type` the list includes dashboard notifications; pass `payload_type=notification/card`
+  for alerts only.
+- `GET /api/notification/admin`, `GET /api/notification/admin/counts`, `GET /api/notification/admin/:id` and
+  `POST /api/notification/admin/bulk` include dashboard notifications as well as card notifications, never system-event
+  ones. `GET /api/notification/admin` and `GET /api/notification/admin/counts` take an optional `payload_type`
+  (`notification/card` or `notification/dashboard`) to return only one kind. `GET /api/notification/admin` also takes
+  `dashboard_id`, matches `query` against the dashboard name, and accepts `sort_column=dashboard_name`. List and
+  detail rows have `dashboard_name`, and the `payload` of a dashboard notification has `dashboard`, with `id`, `name`,
+  `collection_id` and `archived`. `last_check`, `last_send`, `check_history` and `send_history` cover the sends of
+  dashboard notifications. `POST /api/notification/admin/bulk` with `action=change-creator` returns
+  `400 Bad Request` when `creator_id` is not an active user.
+- For a caller who is not a superuser, `/api/notification` responses cut the creator and the user recipients to `id`,
+  `email`, `first_name`, `last_name` and `common_name`, and group recipients to `id` and `name`, without members.
+  They leave out user recipients outside the caller's tenant (internal users see only internal users), all user
+  recipients but the caller for a sandboxed or impersonated caller, and, for a sandboxed, impersonated or tenant
+  caller, the group recipients of groups it is not in.
+  A `PUT` keeps the recipients hidden from the caller.
+- In `GET /api/notification` and `GET /api/notification/:id`, the `payload` of a dashboard notification has
+  `dashboard`, with the `id`, `name` and `archived` of its dashboard, for every caller who can read the notification.
+
 - Users with Settings access who are not admins can no longer read or write the following settings through the
   settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
   these settings, and `GET /api/setting` no longer lists them. Only admins can write them. Clients that manage these

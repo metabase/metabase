@@ -15,11 +15,9 @@ import {
   setupFieldParameterValuesEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
 import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
-import {
-  setupNotificationChannelsEndpoints,
-  setupSubscriptionsEndpoint,
-} from "__support__/server-mocks/pulse";
+import { setupListDashboardNotificationsEndpoint } from "__support__/server-mocks/notification";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
@@ -211,7 +209,7 @@ async function renderDashboard({
       fields: SAMPLE_FIELDS,
     }),
   );
-  setupSubscriptionsEndpoint([]);
+  setupListDashboardNotificationsEndpoint({ dashboard_id: DASHBOARD_ID }, []);
   dashboard.dashcards.filter(isQuestionDashCard).forEach((dashcard) => {
     setupDashcardQueryEndpoints(dashboard.id, dashcard, ({ options }) =>
       createMockDataset({

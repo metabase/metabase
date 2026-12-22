@@ -12,10 +12,15 @@ import _ from "underscore";
 
 import { ExportSettingsWidget } from "metabase/common/components/ExportSettingsWidget";
 import CS from "metabase/css/core/index.css";
+import {
+  type DashboardNotificationDraft,
+  getHandlerDetails,
+  getNotificationDashcards,
+} from "metabase/notifications/dashboard-subscription";
 import { Box, Checkbox, Group, Icon, Switch, Text, Tooltip } from "metabase/ui";
 import type {
-  DraftDashboardSubscription,
   ExportFormat,
+  NotificationHandlerDetails,
   SubscriptionSupportingCard,
 } from "metabase-types/api";
 
@@ -57,17 +62,30 @@ function getInitialPivotingState(cards: SubscriptionSupportingCard[]): boolean {
 }
 
 function getInitialAttachmentOnlyState(
-  pulse: DraftDashboardSubscription,
+  notification: DashboardNotificationDraft,
 ): boolean {
-  if (pulse?.channels?.length > 0) {
-    return pulse.channels.some((channel) => !!channel.details?.attachment_only);
-  }
-  return false;
+  return notification.handlers.some(
+    (handler) => !!handler.details?.attachment_only,
+  );
+}
+
+/** The notification with `details` merged into the details of every handler. */
+function withHandlerDetails(
+  notification: DashboardNotificationDraft,
+  details: Partial<NotificationHandlerDetails>,
+): DashboardNotificationDraft {
+  return {
+    ...notification,
+    handlers: notification.handlers.map((handler) => ({
+      ...handler,
+      details: { ...getHandlerDetails(handler.details), ...details },
+    })),
+  };
 }
 
 function calculateStateFromCards(
   cards: SubscriptionSupportingCard[],
-  pulse: DraftDashboardSubscription,
+  notification: DashboardNotificationDraft,
 ) {
   const selectedCards = cards.filter(
     (card) => card.include_csv || card.include_xls,
@@ -79,7 +97,7 @@ function calculateStateFromCards(
     selectedCardIds: new Set(selectedCards.map(getCardIdPair)),
     isFormattingEnabled: getInitialFormattingState(selectedCards),
     isPivotingEnabled: getInitialPivotingState(selectedCards),
-    isAttachmentOnly: getInitialAttachmentOnlyState(pulse),
+    isAttachmentOnly: getInitialAttachmentOnlyState(notification),
   };
 }
 
@@ -123,15 +141,15 @@ const INITIAL_EXPORT_OPTIONS: ExportOptionsState = {
 };
 
 type EmailAttachmentPickerProps = {
-  pulse: DraftDashboardSubscription;
-  setPulse: (pulse: DraftDashboardSubscription) => void;
+  notification: DashboardNotificationDraft;
+  setNotification: (notification: DashboardNotificationDraft) => void;
   cards: SubscriptionSupportingCard[];
   allowDownload: boolean | undefined;
 };
 
 export function EmailAttachmentPicker({
-  pulse,
-  setPulse,
+  notification,
+  setNotification,
   cards,
   allowDownload,
 }: EmailAttachmentPickerProps) {
@@ -151,8 +169,8 @@ export function EmailAttachmentPicker({
 
   const updatePulseCards = useCallback(
     /*
-     * Reaches into the parent component (via setPulse) to update its pulsecard's include_{csv,xls} values
-     * based on this component's state.
+     * Reaches into the parent component (via setNotification) to update its dashcards'
+     * include_{csv,xls} values based on this component's state.
      */
     (
       attachmentType: AttachmentType,
@@ -164,35 +182,37 @@ export function EmailAttachmentPicker({
 
       setSelectedAttachmentType(attachmentType);
 
-      setPulse({
-        ...pulse,
-        cards: pulse.cards.map((card) => ({
-          ...card,
-          include_csv: cardIds.has(getCardIdPair(card)) && isCsv,
-          include_xls: cardIds.has(getCardIdPair(card)) && isXls,
-          format_rows: isCsv && options.isFormattingEnabled,
-          pivot_results: card.display === "pivot" && options.isPivotingEnabled,
-        })),
-        channels: pulse.channels.map((channel) => ({
-          ...channel,
-          details: {
-            ...channel.details,
-            attachment_only: options.isAttachmentOnly,
-          },
-        })),
+      const withDetails = withHandlerDetails(notification, {
+        attachment_only: options.isAttachmentOnly,
+      });
+      setNotification({
+        ...withDetails,
+        payload: {
+          ...withDetails.payload,
+          dashboard_subscription_dashcards: getNotificationDashcards(
+            cards.map((card) => ({
+              ...card,
+              include_csv: cardIds.has(getCardIdPair(card)) && isCsv,
+              include_xls: cardIds.has(getCardIdPair(card)) && isXls,
+              format_rows: isCsv && options.isFormattingEnabled,
+              pivot_results:
+                card.display === "pivot" && options.isPivotingEnabled,
+            })),
+          ),
+        },
       });
     },
-    [pulse, setPulse],
+    [cards, notification, setNotification],
   );
 
-  // Sync state from cards on mount and when cards/pulse change
+  // Sync state from cards on mount and when cards/notification change
   const isInitialMount = useRef(true);
   const prevComputedStateRef = useRef<ReturnType<
     typeof calculateStateFromCards
   > | null>(null);
 
   useEffect(() => {
-    const newState = calculateStateFromCards(cards, pulse);
+    const newState = calculateStateFromCards(cards, notification);
     const prev = prevComputedStateRef.current;
 
     const applyState = (isInitial: boolean) => {
@@ -249,15 +269,15 @@ export function EmailAttachmentPicker({
     }
 
     applyState(false);
-  }, [cards, pulse]);
+  }, [cards, notification]);
 
   const canAttachFiles = !!allowDownload;
 
-  // Whether to attach a server-rendered PDF of the whole dashboard, stored per-channel in
+  // Whether to attach a server-rendered PDF of the whole dashboard, stored per-handler in
   // `details.include_pdf` alongside `attachment_only`. The BE reads it on the email path.
   const includePdf =
     canAttachFiles &&
-    pulse.channels.some((channel) => !!channel.details?.include_pdf);
+    notification.handlers.some((handler) => !!handler.details?.include_pdf);
 
   const canConfigurePivoting = cards.some((card) => card.display === "pivot");
   const areAllSelected = cards.length === selectedCardIds.size;
@@ -272,8 +292,8 @@ export function EmailAttachmentPicker({
 
   const cardIdsToCards = useCallback(
     (cardIds: Set<string>) =>
-      pulse.cards.filter((card) => cardIds.has(getCardIdPair(card))),
-    [pulse.cards],
+      cards.filter((card) => cardIds.has(getCardIdPair(card))),
+    [cards],
   );
 
   const toggleAttach = useCallback(
@@ -303,22 +323,17 @@ export function EmailAttachmentPicker({
     (checked: boolean) => {
       // When no attachments remain (no PDF and no files), "send only" is meaningless — clear it.
       const noAttachmentsLeft = !checked && !isEnabled;
-      setPulse({
-        ...pulse,
-        channels: pulse.channels.map((channel) => ({
-          ...channel,
-          details: {
-            ...channel.details,
-            include_pdf: checked,
-            ...(noAttachmentsLeft ? { attachment_only: false } : {}),
-          },
-        })),
-      });
+      setNotification(
+        withHandlerDetails(notification, {
+          include_pdf: checked,
+          ...(noAttachmentsLeft ? { attachment_only: false } : {}),
+        }),
+      );
       if (noAttachmentsLeft) {
         dispatchExportOptions({ type: "DISABLE_ATTACHMENT_ONLY" });
       }
     },
-    [pulse, setPulse, isEnabled],
+    [notification, setNotification, isEnabled],
   );
 
   const setAttachmentType = useCallback(

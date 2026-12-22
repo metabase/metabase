@@ -2,7 +2,6 @@ import userEvent from "@testing-library/user-event";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
-  setupAlertsEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
@@ -87,7 +86,6 @@ function setup({
     createMockCardQueryMetadata({ databases: [TEST_DB], tables: [TEST_TABLE] }),
   );
   setupCardQueryEndpoints(card, TEST_DATASET);
-  setupAlertsEndpoints(card, []);
   setupDatabaseEndpoints(TEST_DB);
   setupTableEndpoints(TEST_TABLE);
   setupCollectionByIdEndpoint({ collections: [collection] });

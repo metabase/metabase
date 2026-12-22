@@ -217,66 +217,62 @@
           (is (str/includes? (setup-out (str (:id notification))) (str "- alert id " (:id notification) " "))))))))
 
 (deftest alerts-and-subscriptions-subscription-test
-  (mt/with-temp [:model/Channel               {hook-id :id}     {:name    "Puffin hook"
-                                                                 :type    :channel/http
-                                                                 :details hook-details}
-                 :model/Dashboard             {dash-id :id}     {:name "Puffin dashboard"}
-                 :model/Pulse                 {pulse-id :id}    {:name          "Puffin report"
-                                                                 :dashboard_id  dash-id
-                                                                 :skip_if_empty true}
-                 :model/PulseChannel          {email-id :id}    {:pulse_id      pulse-id
-                                                                 :channel_type  :email
-                                                                 :enabled       true
-                                                                 :schedule_type :daily
-                                                                 :schedule_hour 8
-                                                                 :details       {:emails ["ext@example.com"]}}
-                 :model/PulseChannel          _                 {:pulse_id      pulse-id
-                                                                 :channel_type  :slack
-                                                                 :enabled       false
-                                                                 :schedule_type :weekly
-                                                                 :schedule_day  "mon"
-                                                                 :schedule_hour 9
-                                                                 :details       {:channel    "#puffin-reports"
-                                                                                 :channel_id "C0PUFFIN"}}
-                 :model/PulseChannel          _                 {:pulse_id      pulse-id
-                                                                 :channel_type  :http
-                                                                 :channel_id    hook-id
-                                                                 :enabled       true
-                                                                 :schedule_type :hourly}
-                 :model/PulseChannelRecipient _                 {:pulse_channel_id email-id
-                                                                 :user_id          (mt/user->id :rasta)}
-                 :model/Pulse                 {archived-id :id} {:name         "Puffin report old"
-                                                                 :dashboard_id dash-id
-                                                                 :archived     true}]
-    (let [out (mt/with-temporary-setting-values [report-timezone "America/New_York"]
-                (setup-out "Puffin report"))]
-      (testing (str "it gives the subscription, its dashboard and each channel with its state, its schedule in the "
-                    "report time zone and its recipients")
-        (is (str/includes? out (str "- " (quoting/quoted "Puffin report") " (subscription id " pulse-id
-                                    ") on dashboard " (quoting/quoted "Puffin dashboard") " (id " dash-id
-                                    "), skips empty results: it leaves out the "
-                                    "questions with no results, and sends nothing when all of them have none\n"
-                                    "  - email, on, schedule: Run daily at 8 AM America/New_York "
-                                    "(cron `0 0 8 * * ? *`), "
-                                    "2 email addresses: " (quoting/quoted "ext@example.com") ", "
-                                    (quoting/quoted "rasta@metabase.com") "\n"
-                                    "  - Slack, turned off, schedule: Run weekly on Monday at 9 AM America/New_York "
-                                    "(cron `0 0 9 ? * 2 *`), Slack channel "
-                                    (quoting/quoted "#puffin-reports") " (channel id " (quoting/quoted "C0PUFFIN")
-                                    ", which the send uses)\n"))))
-      (testing "a webhook channel shows the webhook by its name and id"
-        (is (re-find (re-pattern (str "\\n  - webhook " (java.util.regex.Pattern/quote (quoting/quoted "Puffin hook"))
-                                      " \\(channel id " hook-id "\\), on, schedule: [^\\n]+\\n"))
-                     out))
-        (is (not (str/includes? out "0 email addresses"))))
-      (testing "the name of its dashboard finds a subscription"
-        (is (str/includes? (setup-out "puffin DASHBOARD") (str "(subscription id " pulse-id ")"))))
-      (testing "an archived subscription is listed last, as archived"
-        (is (str/includes? out (str "- " (quoting/quoted "Puffin report old") " (subscription id "
-                                    archived-id ") on dashboard " (quoting/quoted "Puffin dashboard") " (id " dash-id
-                                    "), archived\n  - no channels")))
-        (is (< (str/index-of out (str "(subscription id " pulse-id ")"))
-               (str/index-of out (str "(subscription id " archived-id ")"))))))))
+  (mt/with-temp [:model/User {inactive-id :id} {:is_active false}]
+    (notification.tu/with-dashboard-notification
+      [subscription {:dashboard              {:name "Puffin dashboard"}
+                     :notification-dashboard {:skip_if_empty true}
+                     :subscriptions          [{:type          :notification-subscription/cron
+                                               :cron_schedule "0 0 8 * * ? *"}]
+                     :handlers               [{:channel_type :channel/email
+                                               :recipients   [{:type    :notification-recipient/user
+                                                               :user_id (mt/user->id :rasta)}
+                                                              {:type :notification-recipient/user :user_id inactive-id}
+                                                              {:type    :notification-recipient/raw-value
+                                                               :details {:value "ext@example.com"}}]}
+                                              {:channel_type :channel/slack
+                                               :active       false
+                                               :recipients   [{:type    :notification-recipient/raw-value
+                                                               :details {:value      "#puffin-reports"
+                                                                         :channel_id "C0PUFFIN"}}]}]}]
+      (let [dash-id (-> subscription :payload :dashboard_id)]
+        (notification.tu/with-dashboard-notification
+          [archived {:dashboard-id dash-id
+                     :notification {:active false}}]
+          (let [out (mt/with-temporary-setting-values [report-timezone "America/New_York"]
+                      (setup-out "Puffin dashboard"))]
+            (testing (str "it gives the subscription, its dashboard, its schedule in the report time zone, and each "
+                          "channel with its recipients, and its state when it is turned off")
+              (is (str/includes? out (str "- subscription id " (:id subscription) " on dashboard "
+                                          (quoting/quoted "Puffin dashboard") " (id " dash-id
+                                          "), skips empty results: it leaves out the "
+                                          "questions with no results, and sends nothing when all of them have none, "
+                                          "schedule: Run daily at 8 AM America/New_York (cron `0 0 8 * * ? *`)\n"
+                                          "  - email, 2 email addresses: " (quoting/quoted "rasta@metabase.com") ", "
+                                          (quoting/quoted "ext@example.com")
+                                          "; 1 deactivated user, who gets nothing\n"
+                                          "  - Slack, turned off, Slack channel "
+                                          (quoting/quoted "#puffin-reports") " (channel id " (quoting/quoted "C0PUFFIN")
+                                          ", which the send uses)\n"))))
+            (testing "the id of the subscription or of its dashboard finds it, and so does a part of the dashboard name"
+              (doseq [query [(str (:id subscription)) (str dash-id) "puffin DASH"]]
+                (is (str/includes? (setup-out query) (str "- subscription id " (:id subscription) " ")) query)))
+            (testing "an archived subscription is listed last, as archived"
+              (is (str/includes? out (str "- subscription id " (:id archived) " on dashboard "
+                                          (quoting/quoted "Puffin dashboard") " (id " dash-id
+                                          "), archived, with no schedule\n  - no channels")))
+              (is (< (str/index-of out (str "- subscription id " (:id subscription) " "))
+                     (str/index-of out (str "- subscription id " (:id archived) " ")))))))))))
+
+(deftest alerts-and-subscriptions-trashed-dashboard-test
+  (testing "a subscription of a dashboard in the trash is listed, and the output says that it sends nothing"
+    (notification.tu/with-dashboard-notification
+      [subscription {:dashboard {:name "Gannet dashboard" :archived true}}]
+      (let [out (setup-out (str (:id subscription)))]
+        (is (str/includes? out (str "- subscription id " (:id subscription) " on dashboard "
+                                    (quoting/quoted "Gannet dashboard") " (id "
+                                    (-> subscription :payload :dashboard_id)
+                                    "), its dashboard is in the trash, so it sends nothing, ")))
+        (is (not (str/includes? out ", archived")))))))
 
 (deftest alerts-and-subscriptions-deleted-webhook-test
   (testing "an alert whose only webhook was deleted is turned off with no channels, and the output says why"
@@ -292,8 +288,7 @@
           (is (re-find (re-pattern (str "alert id " (:id notification)
                                         " [^\\n]*, turned off, [^\\n]*\\n  - no channels"))
                        out))
-          (is (str/includes? out (str "Deleting a webhook in Admin > Settings > Webhooks removes it from each alert "
-                                      "and subscription."))))))))
+          (is (str/includes? out "Deleting a webhook in Admin > Settings > Webhooks removes it from each alert.")))))))
 
 (deftest alerts-and-subscriptions-no-match-test
   (testing "a query that matches nothing says so in both lists"

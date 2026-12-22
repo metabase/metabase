@@ -8,11 +8,12 @@
    [metabase.api.macros :as api.macros]
    [metabase.channel.core :as channel]
    [metabase.channel.db :as channel.db]
+   [metabase.channel.form-input :as form-input]
    [metabase.channel.models.channel :as models.channel]
    [metabase.channel.schema :as channel.schema]
    [metabase.models.interface :as mi]
    [metabase.notification.models :as models.notification]
-   [metabase.pulse.core :as pulse]
+   [metabase.permissions.core :as perms]
    [metabase.util.api-error :as api-error]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
@@ -42,6 +43,29 @@
        (#(t2/hydrate % :can_write))
        mi/readable
        (map remove-details-if-needed)))
+
+(def ^:private FormInputChannel
+  [:map
+   [:type              :string]
+   [:name              :string]
+   [:allows_recipients :boolean]
+   [:schedules         [:sequential [:enum :hourly :daily :weekly :monthly]]]
+   [:configured        {:optional true} :boolean]
+   [:recipients        {:optional true} [:sequential :string]]
+   [:fields            {:optional true} [:sequential :map]]
+   [:error             {:optional true} :any]])
+
+(api.macros/defendpoint :get "/form-input"
+  :- [:map
+      [:channels [:map
+                  [:email {:optional true} FormInputChannel]
+                  [:slack {:optional true} FormInputChannel]
+                  [:http  {:optional true} FormInputChannel]]]]
+  "Which channel types exist and whether each is configured. Slack carries the cached channels and users as options,
+  and is left out for sandboxed, impersonated and tenant users."
+  []
+  (perms/check-has-application-permission :subscription false)
+  (form-input/form-input))
 
 (def ^:private ChannelType
   (mu/with-api-error-message
@@ -118,7 +142,7 @@
   (api/read-check (channel.db/channel id))
   (models.channel/check-default-worktree)
   (assoc (models.notification/channel-usage id)
-         :dashboard_subscriptions (pulse/dashboard-subscription-count-for-channel id)))
+         :dashboard_subscriptions (models.notification/dashboard-subscription-count-for-channel id)))
 
 (defn- test-channel-connection!
   "Test if a channel can be connected, throw an exception if it fails."

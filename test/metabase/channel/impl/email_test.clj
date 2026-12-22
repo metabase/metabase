@@ -11,6 +11,7 @@
    [metabase.channel.urls :as urls]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.notification.models :as models.notification]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
    [metabase.task-history.core :as task-history]
@@ -155,6 +156,33 @@
               (is (= 1 (count result)))
               (is (string? rendered-content))
               (is (str/includes? rendered-content "http://example.com/dashboard/42?state=CA&amp;state=NY&amp;state=NJ#scrollTo=456")))))))))
+
+(deftest dashboard-email-unsubscribe-link-needs-a-handler-test
+  (testing "an external recipient gets an unsubscribe link only when it names its notification handler"
+    (let [notification {:payload_type :notification/dashboard
+                        :payload      {:dashboard              {:id 1 :name "Test Dashboard"}
+                                       :parameters             []
+                                       :dashboard_parts        []
+                                       :dashboard_subscription {:id 9 :dashboard_subscription_dashcards []}}}
+          recipient    {:type    :notification-recipient/raw-value
+                        :details {:value "external@example.com"}}
+          content      (fn [recipient]
+                         (-> (render-email! notification {:recipients [recipient]}) first :message first :content))]
+      (mt/with-temporary-setting-values [site-url "http://example.com"]
+        (testing "with a handler: a notification unsubscribe link"
+          (let [body (content (assoc recipient :notification_handler_id 5))]
+            (is (str/includes? body "Unsubscribe"))
+            (is (str/includes? body "notification-handler-id"))))
+        (testing "without one: no link, and no pulse link from the subscription's id"
+          (let [body (content recipient)]
+            (is (not (str/includes? body "Unsubscribe")))
+            (is (not (str/includes? body "pulse-id")))))
+        (testing "on an unsaved notification: no link, even when the recipient names a handler"
+          (let [body (-> (render-email! (update-in notification [:payload :dashboard_subscription] dissoc :id)
+                                        {:recipients [(assoc recipient :notification_handler_id 5)]})
+                         first :message first :content)]
+            (is (not (str/includes? body "Unsubscribe")))
+            (is (not (str/includes? body "notification-handler-id")))))))))
 
 (deftest dashboard-subscription-part-error-isolation-test
   (testing "One card failing to render does not break the whole dashboard subscription; the failed
@@ -340,3 +368,43 @@
           [six six-attachments] (statements-of-dashboard-email! 6)]
       (is (< two-attachments six-attachments))
       (is (= two six)))))
+
+(deftest dashboard-email-reads-handler-options-test
+  (let [notification {:payload_type :notification/dashboard
+                      :creator_id   (mt/user->id :rasta)
+                      :payload      {:dashboard              {:id 1 :name "Test Dashboard"}
+                                     :parameters             []
+                                     :dashboard_parts        [{:type :card :card {:id 1 :name "Card"} :dashcard {:id 10 :dashboard_id 1}}]
+                                     :dashboard_subscription {:id 9 :dashboard_subscription_dashcards []}}}
+        recipients   [{:type :notification-recipient/user :user {:email "test@example.com"}}]
+        ;; handlers as a stored NotificationHandler hydrates, not hand-built maps
+        handler-of   (fn [details]
+                       (mt/with-model-cleanup [:model/Notification]
+                         (let [[noti] (models.notification/create-notifications!
+                                       [{:payload_type :notification/testing
+                                         :active       true
+                                         :subscriptions []
+                                         :handlers     [(cond-> {:channel_type :channel/email :recipients []}
+                                                          details (assoc :details details))]}])]
+                           (-> (t2/select-one :model/NotificationHandler :notification_id (:id noti))
+                               (assoc :recipients recipients)))))
+        render!      (fn [details]
+                       (mt/with-dynamic-fn-redefs [email.impl/render-part (fn [_timezone _part _options] {:content [:div "CARD-BODY"]})
+                                                   email.impl/dashboard-pdf-attachment (fn [& _] {:type :attachment :content-type "application/pdf"
+                                                                                                  :file-name "d.pdf" :content (java.net.URI. "file:///tmp/d.pdf")
+                                                                                                  :description "PDF"})]
+                         (mt/with-temporary-setting-values [site-url "http://example.com"]
+                           (first (render-email! notification (handler-of details))))))
+        pdf?         (fn [message] (boolean (some #(= "application/pdf" (:content-type %)) (:message message))))]
+    (testing "no options: the dashboard name is the subject, the content is inline, there is no PDF"
+      (let [message (render! nil)]
+        (is (= "Test Dashboard" (:subject message)))
+        (is (str/includes? (-> message :message first :content) "CARD-BODY"))
+        (is (not (pdf? message)))))
+    (testing "subject"
+      (is (= "Weekly KPIs" (:subject (render! {:subject "Weekly KPIs"})))))
+    (testing "attachment_only leaves the card content out of the body"
+      (let [message (render! {:attachment_only true})]
+        (is (not (str/includes? (-> message :message first :content) "CARD-BODY")))))
+    (testing "include_pdf attaches the dashboard PDF"
+      (is (pdf? (render! {:include_pdf true}))))))

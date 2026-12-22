@@ -22,6 +22,7 @@
   card-notifications
   notify-card-notifications-deleted!]
  [metabase.notification.models
+  assoc-payload-dashboards
   readable-notifications]
  [metabase.notification.payload.core
   notification-payload]

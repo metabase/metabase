@@ -4,7 +4,6 @@ import { type ReactElement, useState } from "react";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
-  setupAlertsEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCardQueryErrorEndpoint,
@@ -181,7 +180,6 @@ function setupQuestionEndpoints({
     card,
     createMockCardQueryMetadata({ databases: [TEST_DB] }),
   );
-  setupAlertsEndpoints(card, []);
   setupCardQueryEndpoints(card, cardQueryResponse);
 }
 

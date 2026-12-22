@@ -56,7 +56,6 @@
     "metric"
     "collection"
     "dashboard"
-    "pulse"                             ; I think the only kinds of Pulses we still have are Alerts?
     "snippet"
     "no_models"
     "timeline"

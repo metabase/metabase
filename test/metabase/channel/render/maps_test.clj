@@ -4,7 +4,7 @@
    [clojure.test :refer :all]
    [metabase.channel.render.body :as body]
    [metabase.channel.render.maps :as maps]
-   [metabase.pulse.render.test-util :as render.tu]
+   [metabase.channel.render.test-util :as render.tu]
    [metabase.test :as mt]
    [metabase.util.http :as u.http]
    [metabase.util.match :as match])

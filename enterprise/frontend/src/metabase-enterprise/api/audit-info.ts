@@ -18,11 +18,7 @@ export const auditInfoApi = EnterpriseApi.injectEndpoints({
         url: `/api/ee/audit-app/user/${id}/subscriptions`,
       }),
       invalidatesTags: (_, error) =>
-        invalidateTags(error, [
-          listTag("subscription"),
-          listTag("alert"),
-          listTag("notification"),
-        ]),
+        invalidateTags(error, [listTag("alert"), listTag("notification")]),
     }),
   }),
 });

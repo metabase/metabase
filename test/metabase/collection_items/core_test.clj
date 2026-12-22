@@ -34,8 +34,7 @@
 (deftest items-returning-nil-are-left-out-test
   (mt/with-temp [:model/Collection {collection-id :id} {}
                  :model/Card       {card-id :id}       {:collection_id collection-id}
-                 :model/Timeline   {timeline-id :id}   {:collection_id collection-id}
-                 :model/Pulse      {pulse-id :id}      {:collection_id collection-id}]
+                 :model/Timeline   {timeline-id :id}   {:collection_id collection-id}]
     (let [collection (t2/select-one :model/Collection :id collection-id)
           list-items (fn [options]
                        (mt/with-current-user (mt/user->id :crowberto)
@@ -44,20 +43,20 @@
           models-of  (fn [result]
                        (set (map (juxt :model :id) (:data result))))]
       (testing "every type that lists items in the Collection is listed"
-        (let [result (list-items (options :models #{:card :timeline :pulse}))]
-          (is (= #{["card" card-id] ["timeline" timeline-id] ["pulse" pulse-id]}
+        (let [result (list-items (options :models #{:card :timeline}))]
+          (is (= #{["card" card-id] ["timeline" timeline-id]}
                  (models-of result)))
-          (is (= [:card :pulse :timeline] (:models result)))))
+          (is (= [:card :timeline] (:models result)))))
       (testing "a type with no creator to restrict on is left out of the items created by a user"
-        (let [result (list-items (options :models #{:card :timeline :pulse}
+        (let [result (list-items (options :models #{:card :timeline}
                                           :created-by-id (mt/user->id :crowberto)))]
           (is (= #{} (models-of result)))
           (is (= [:card] (:models result)))))
       (testing "a type that is never pinned is listed, with no item, among the pinned items"
-        (let [result (list-items (options :models #{:card :timeline :pulse}
+        (let [result (list-items (options :models #{:card :timeline}
                                           :pinned-state :is_pinned))]
           (is (= #{} (models-of result)))
-          (is (= [:card :pulse :timeline] (:models result)))))
+          (is (= [:card :timeline] (:models result)))))
       (testing "no type left to list gives an empty page"
         (let [result (list-items (options :models #{:timeline}
                                           :created-by-id (mt/user->id :crowberto)))]
@@ -77,10 +76,10 @@
                         (request/with-limit-and-offset 50 0
                           (:models (collection-items/collection-children collection/root-collection options)))))]
     (testing "the plain listing of the Root Collection"
-      (is (= [:card :collection :dashboard :dataset :document :exploration :metric :pulse :timeline]
+      (is (= [:card :collection :dashboard :dataset :document :exploration :metric :timeline]
              (list-models (options)))))
     (testing "the pinned items of the Root Collection"
-      (is (= [:card :collection :dashboard :dataset :document :exploration :metric :pulse :timeline]
+      (is (= [:card :collection :dashboard :dataset :document :exploration :metric :timeline]
              (list-models (options :pinned-state :is_pinned)))))
     (testing "the items of the Root Collection created by a user"
       (is (= [:card :dashboard :dataset :document :metric]

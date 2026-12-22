@@ -29,6 +29,11 @@
   [id :- ms/PositiveInt]
   (t2/select-one :model/Channel :id id))
 
+(mu/defn active-http-channel-exists?
+  "Whether an active HTTP Channel exists."
+  []
+  (t2/exists? :model/Channel :type :channel/http :active true))
+
 (defn- text-type
   "The SQL type to cast a text parameter to, for the app DB."
   []

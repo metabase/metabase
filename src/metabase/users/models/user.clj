@@ -566,19 +566,6 @@
      (perms-group-membership/add-users-to-groups! (for [user-id promoted] {:user user-id :group admin-group-id}) opts)
      (perms-group-membership/remove-users-from-groups! demoted [admin-group-id] opts))))
 
-(defmulti delete-for-users!
-  "Deletes the rows of `model` that belong to the deactivated Users with `user-ids`, which a model that follows its
-  Users implements with its own write function, publishing its events with the `:context` of `opts`."
-  {:arglists '([model user-ids opts])}
-  (fn [model _user-ids _opts] model))
-
-(defn- delete-subscriptions!
-  "Delete the dashboard subscription recipients of the deactivated Users with `user-ids`."
-  [user-ids opts]
-  (binding [api/*current-user-id* nil]
-    (t2/resolve-model :model/PulseChannelRecipient)
-    (delete-for-users! :model/PulseChannelRecipient user-ids opts)))
-
 (def user-ids-of-type
   "The ids among a sequence of user ids of the Users of a type, see [[users.db/user-ids-of-type]]."
   users.db/user-ids-of-type)
@@ -596,8 +583,7 @@
   users.db/active-tenant-user-ids)
 
 (defn- admin-or-activity-change?
-  "Whether the update `row` sets the superuser flag or deactivates its User, which cascades to memberships and
-  subscriptions."
+  "Whether the update `row` sets the superuser flag or deactivates its User, which cascades to memberships."
   [row]
   (or (some? (:is_superuser row)) (false? (:is_active row))))
 
@@ -649,20 +635,18 @@
      :id->updated (users.db/users-by-ids (mapv :id updates))}))
 
 (defn- cascade-user-updates!
-  "Keep the Administrators memberships, worktree checkouts and subscriptions of the Users of `updates` in step with
-  them, one write per kind for the whole call, with `admin-ids` the Administrators members among them, publishing the
-  events of the writes with `opts`; a demoted User works in the default worktree again."
+  "Keep the Administrators memberships and worktree checkouts of the Users of `updates` in step with them, one write
+  per kind for the whole call, with `admin-ids` the Administrators members among them, publishing the events of the
+  writes with `opts`; a demoted User works in the default worktree again."
   [updates admin-ids opts]
   (set-admin-memberships! updates admin-ids opts)
   (when-let [demoted (not-empty (ids-of-rows #(false? (:is_superuser %)) updates))]
-    (remote-sync/delete-checkouts! demoted))
-  (when-let [deactivated (not-empty (ids-of-rows #(false? (:is_active %)) updates))]
-    (delete-subscriptions! deactivated opts)))
+    (remote-sync/delete-checkouts! demoted)))
 
 (mu/defn update-users! :- :nil
   "Apply `updates`, each the id of a User and the columns to set, in one transaction, publishing their update event
   with `opts`; deactivating or demoting the last admin throws, a change of `is_superuser` adds or removes the
-  Administrators membership, and deactivating a User deletes its subscriptions."
+  Administrators membership."
   ([updates :- [:sequential ::users.schema/user.update-row]]
    (update-users! updates nil))
   ([updates :- [:sequential ::users.schema/user.update-row]

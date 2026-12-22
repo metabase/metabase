@@ -4,22 +4,30 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { setupUserRecipientsEndpoint } from "__support__/server-mocks";
-import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
+import {
+  setupListDashboardNotificationsEndpoint,
+  setupSendUnsavedNotificationEndpoint,
+} from "__support__/server-mocks/notification";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState, createMockState } from "__support__/state";
 import type { Screen } from "__support__/ui";
 import { renderWithProviders, screen, within } from "__support__/ui";
 import { getNextId } from "__support__/utils";
+import { UndoListing } from "metabase/common/components/UndoListing";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
 import { isEmbeddingSdk as mockIsEmbeddingSdk } from "metabase/embedding-sdk/config";
 import type { SelectedTabId } from "metabase/redux/store";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
+  CreateDashboardNotificationRequest,
   Dashboard,
   DashboardCard,
-  DashboardSubscription,
+  DashboardNotification,
   DashboardTab,
+  SendNotificationResponse,
   TokenFeatures,
+  User,
   UserListResult,
 } from "metabase-types/api";
 import {
@@ -27,8 +35,10 @@ import {
   createMockCard,
   createMockDashboard,
   createMockDashboardCard,
+  createMockDashboardNotification,
   createMockTokenFeatures,
   createMockUser,
+  createMockUserInfo,
 } from "metabase-types/api/mocks";
 
 import DashboardSubscriptionsSidebar from "../DashboardSubscriptionsSidebar";
@@ -48,6 +58,40 @@ const linkDashcard = createMockActionDashboardCard({
 });
 
 export const user = createMockUser();
+
+export const CURRENT_USER_ID = 1;
+
+/** A dashboard notification that the current user of `setup` created. */
+export const createMockSubscriptionNotification = (
+  opts?: Partial<DashboardNotification>,
+): DashboardNotification =>
+  createMockDashboardNotification({
+    creator_id: CURRENT_USER_ID,
+    creator: createMockUserInfo({ id: CURRENT_USER_ID }),
+    ...opts,
+  });
+
+// the server hydrates the user of each user recipient
+const hydrateUserRecipients = (
+  request: CreateDashboardNotificationRequest,
+  users: User[],
+): DashboardNotification["handlers"] =>
+  request.handlers.map((handler) =>
+    handler.channel_type === "channel/email"
+      ? {
+          ...handler,
+          recipients: (handler.recipients ?? []).map((recipient) => {
+            const recipientUser =
+              recipient.type === "notification-recipient/user"
+                ? users.find(({ id }) => id === recipient.user_id)
+                : undefined;
+            return recipientUser
+              ? { ...recipient, user: createMockUserInfo(recipientUser) }
+              : recipient;
+          }),
+        }
+      : handler,
+  );
 
 const defaultDashcards = [dashcard, actionDashcard, linkDashcard];
 const defaultParameters = [
@@ -97,13 +141,14 @@ type SetupOpts = {
   selectedTabId?: SelectedTabId;
   isEmbeddingSdk?: boolean;
   setSharing?: (sharing: boolean) => void;
-  pulses?: (Partial<DashboardSubscription> & { id: number })[];
+  notifications?: DashboardNotification[];
   currentUser?: {
     firstName: string;
     lastName: string;
   };
-  pulseListDelay?: number;
+  notificationListDelay?: number;
   recipients?: UserListResult[];
+  sendResponse?: SendNotificationResponse;
 };
 
 export function setup({
@@ -118,10 +163,11 @@ export function setup({
   selectedTabId = null,
   isEmbeddingSdk = false,
   setSharing,
-  pulses = [],
+  notifications = [],
   currentUser,
-  pulseListDelay = 0,
+  notificationListDelay = 0,
   recipients = [user],
+  sendResponse,
 }: SetupOpts = {}) {
   const dashboard = createMockDashboard({
     dashcards,
@@ -179,25 +225,36 @@ export function setup({
     users: recipients,
   });
 
-  fetchMock.get({
-    url: `path:/api/pulse`,
-    query: { dashboard_id: dashboard.id },
-    response: () => pulses,
-    // Delay is crucial to reproduce (EMB-1060), otherwise, the state updates too fast which isn't realistic
-    delay: pulseListDelay,
+  const mockCurrentUser = createMockUser({
+    id: CURRENT_USER_ID,
+    first_name: currentUser?.firstName,
+    last_name: currentUser?.lastName,
+    is_superuser: isAdmin,
   });
+
+  setupListDashboardNotificationsEndpoint(
+    { dashboard_id: dashboard.id },
+    () => notifications,
+    // Delay is crucial to reproduce (EMB-1060), otherwise, the state updates too fast which isn't realistic
+    { delay: notificationListDelay },
+  );
 
   // Mock POST that updates the GET response
-  fetchMock.post("path:/api/pulse", ({ options }) => {
-    // Unjustified type cast. FIXME
-    const body = JSON.parse(options.body as string);
-    // Unjustified type cast. FIXME
-    const newPulse = { ...body, id: getNextId() } as DashboardSubscription;
-    pulses.push(newPulse);
-    return newPulse;
+  fetchMock.post("path:/api/notification", ({ options }) => {
+    // the body is the CreateDashboardNotificationRequest the sidebar sends
+    const request = JSON.parse(
+      String(options.body),
+    ) as CreateDashboardNotificationRequest;
+    const notification = createMockSubscriptionNotification({
+      ...request,
+      id: getNextId(),
+      handlers: hydrateUserRecipients(request, [mockCurrentUser]),
+    });
+    notifications.push(notification);
+    return notification;
   });
 
-  fetchMock.post("path:/api/pulse/test", 200);
+  setupSendUnsavedNotificationEndpoint(sendResponse);
 
   const features = createMockTokenFeatures(tokenFeatures);
   const storeSettings = mockSettings({ "token-features": features });
@@ -211,15 +268,12 @@ export function setup({
   renderWithProviders(
     <MockDashboardContext dashboard={dashboard} setSharing={setSharing}>
       <DashboardSubscriptionsSidebar />
+      <UndoListing />
     </MockDashboardContext>,
     {
       storeInitialState: createMockState({
         settings: storeSettings,
-        currentUser: createMockUser({
-          first_name: currentUser?.firstName,
-          last_name: currentUser?.lastName,
-          is_superuser: isAdmin,
-        }),
+        currentUser: mockCurrentUser,
         dashboard: createDashboardState(dashboard, dashcards, selectedTabId),
       }),
     },

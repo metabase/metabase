@@ -10,8 +10,12 @@
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.subscriptions :as agent-subscriptions]
+   [metabase.notification.api :as notification.api]
+   [metabase.notification.models :as models.notification]
+   [metabase.notification.task.send :as task.notification]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
-   [metabase.pulse.api :as pulse.api]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -28,6 +32,13 @@
                          :tool-names #{"create_dashboard_subscription" "search"}}
                         "create_dashboard_subscription"
                         args))
+
+(defn dashboard-notifications
+  "The hydrated dashboard notifications of the dashboard with `dashboard-id`."
+  [dashboard-id]
+  (when-let [payload-ids (seq (t2/select-pks-vec :model/NotificationDashboard :dashboard_id dashboard-id))]
+    (mapv models.notification/hydrate-notification
+          (t2/select :model/Notification :payload_type :notification/dashboard :payload_id [:in payload-ids]))))
 
 (defn- daily [dashboard-id slack-channel]
   {:dashboard_id dashboard-id :slack_channel slack-channel :schedule {:frequency "daily" :hour 9}})
@@ -47,31 +58,72 @@
                                           {:dashboard_id 1 :schedule {:frequency "daily" :hour 9}})))))
 
 (deftest subscribes-a-slack-channel-test
-  (mt/with-model-cleanup [:model/Pulse]
-    (mt/with-dynamic-fn-redefs [channel.settings/slack-configured?                  (constantly true)
-                                channel.settings/slack-cached-channels-and-usernames (constantly fake-channels)]
-      (mt/with-current-user (mt/user->id :crowberto)
-        (mt/with-temp [:model/Dashboard     {dash-id :id} {:name "Sales"}
-                       :model/Card          {card-id :id} {}
-                       :model/DashboardCard _             {:dashboard_id dash-id :card_id card-id}]
-          (let [{:keys [output error]} (subscribe (assoc (daily dash-id "#data-team")
-                                                         :schedule {:frequency    "monthly"
-                                                                    :day_of_month "last-sunday"
-                                                                    :hour         7}))
-                pulse                  (t2/select-one :model/Pulse :dashboard_id dash-id)]
-            (is (nil? error))
-            (testing "the model reads what it created"
-              (is (= (str "Created subscription " (:id pulse) " to dashboard \"Sales\" (ID " dash-id
-                          "), posting to #data-team.")
-                     output)))
-            (testing "and it posts to that channel on the requested schedule"
-              (is (=? [{:channel_type   :slack
-                        :details        {:channel "#data-team"}
-                        :schedule_type  :monthly
-                        :schedule_hour  7
-                        :schedule_day   "sun"
-                        :schedule_frame :last}]
-                      (t2/select :model/PulseChannel :pulse_id (:id pulse)))))))))))
+  (mt/with-temp-scheduler!
+    (task/init! ::task.notification/SendNotifications)
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-dynamic-fn-redefs [channel.settings/slack-configured?                  (constantly true)
+                                  channel.settings/slack-cached-channels-and-usernames (constantly fake-channels)]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (mt/with-temp [:model/Dashboard     {dash-id :id}  {:name "Sales"}
+                         :model/Card          {card-id :id}  {}
+                         :model/DashboardCard {first-id :id} {:dashboard_id dash-id :card_id card-id :row 0}
+                         :model/DashboardCard _              {:dashboard_id dash-id :card_id nil :row 1
+                                                              :visualization_settings {:virtual_card {:display "text"}
+                                                                                       :text         "hello"}}
+                         :model/DashboardCard {other-id :id} {:dashboard_id dash-id :card_id card-id :row 2}]
+            (let [{:keys [output error]} (subscribe (assoc (daily dash-id "#data-team")
+                                                           :schedule {:frequency    "monthly"
+                                                                      :day_of_month "last-sunday"
+                                                                      :hour         7}))
+                  [notification :as notifications] (dashboard-notifications dash-id)]
+              (is (nil? error))
+              (is (= 1 (count notifications)))
+              (testing "the model reads what it created"
+                (is (= (str "Created subscription " (:id notification) " to dashboard \"Sales\" (ID " dash-id
+                            "), posting to #data-team.")
+                       output)))
+              (testing "it sends the dashboard's questions, in dashcard order, to that channel on the requested schedule"
+                (is (=? {:payload_type  :notification/dashboard
+                         :active        true
+                         :creator_id    (mt/user->id :crowberto)
+                         :payload       {:dashboard_id                     dash-id
+                                         :skip_if_empty                    false
+                                         :dashboard_subscription_dashcards [{:card_id           card-id
+                                                                             :dashboard_card_id first-id
+                                                                             :include_csv       false
+                                                                             :include_xls       false}
+                                                                            {:card_id           card-id
+                                                                             :dashboard_card_id other-id
+                                                                             :include_csv       false
+                                                                             :include_xls       false}]}
+                         :subscriptions [{:type          :notification-subscription/cron
+                                          :cron_schedule "0 0 7 ? * 1L *"}]
+                         :handlers      [{:channel_type :channel/slack
+                                          :recipients   [{:type    :notification-recipient/raw-value
+                                                          :details {:value "#data-team" :channel_id "C123"}}]}]}
+                        notification))
+                (is (= 2 (count (get-in notification [:payload :dashboard_subscription_dashcards])))))
+              (testing "it is scheduled"
+                (is (= 1 (count (notification.tu/notification-triggers (:id notification)))))))))))))
+
+(deftest stores-no-filter-values-test
+  (testing "the subscription stores no filter values, so the dashboard's own filters and their defaults apply at send"
+    (doseq [features [#{} #{:dashboard-subscription-filters}]]
+      (testing (str "with features " features)
+        (mt/with-premium-features features
+          (mt/with-model-cleanup [:model/Notification]
+            (mt/with-dynamic-fn-redefs [channel.settings/slack-configured?                  (constantly true)
+                                        channel.settings/slack-cached-channels-and-usernames (constantly fake-channels)]
+              (mt/with-current-user (mt/user->id :crowberto)
+                (mt/with-temp [:model/Dashboard     {dash-id :id} {:parameters [{:id      "p1"
+                                                                                 :name    "Category"
+                                                                                 :slug    "category"
+                                                                                 :type    :string/=
+                                                                                 :default ["Widget"]}]}
+                               :model/Card          {card-id :id} {}
+                               :model/DashboardCard _             {:dashboard_id dash-id :card_id card-id}]
+                  (is (nil? (:error (subscribe (daily dash-id "#data-team")))))
+                  (is (= [[]] (mapv #(get-in % [:payload :parameters]) (dashboard-notifications dash-id)))))))))))))
 
 (deftest unknown-slack-channel-test
   (testing "a channel that Metabase has never seen is for the model to sort out with the user"
@@ -127,7 +179,7 @@
                                            "every question on it.")}
                        (:error (subscribe (daily dash-id channel)))))))))
         (testing "a 403 prevents the subscription"
-          (mt/with-dynamic-fn-redefs [pulse.api/create-pulse-with-perm-checks!
+          (mt/with-dynamic-fn-redefs [notification.api/create-notification!
                                       (fn [& _] (throw (ex-info "You don't have permissions to do that."
                                                                 {:status-code 403})))]
             (mt/with-current-user (mt/user->id :crowberto)
@@ -138,7 +190,7 @@
 
 (deftest view-only-collection-access-is-enough-test
   (testing "a user who can only view the dashboard's collection can subscribe to the dashboard"
-    (mt/with-model-cleanup [:model/Pulse]
+    (mt/with-model-cleanup [:model/Notification]
       (mt/with-dynamic-fn-redefs [channel.settings/slack-configured?                  (constantly true)
                                   channel.settings/slack-cached-channels-and-usernames (constantly fake-channels)]
         (mt/with-temp [:model/Collection    {coll-id :id :as coll} {}
@@ -149,28 +201,9 @@
             (perms/grant-collection-read-permissions! (perms/all-users-group) coll)
             (mt/with-current-user (mt/user->id :rasta)
               (let [{:keys [output error]} (subscribe (daily dash-id "#data-team"))
-                    pulse                  (t2/select-one :model/Pulse :dashboard_id dash-id)]
+                    [notification]         (dashboard-notifications dash-id)]
                 (is (nil? error))
-                (is (= (str "Created subscription " (:id pulse) " to dashboard \"Sales\" (ID " dash-id
+                (is (=? {:creator_id (mt/user->id :rasta)} notification))
+                (is (= (str "Created subscription " (:id notification) " to dashboard \"Sales\" (ID " dash-id
                             "), posting to #data-team.")
-                       output))
-                (testing "the subscription belongs to the dashboard's collection and has no pin position"
-                  (is (=? {:collection_id coll-id :collection_position nil} pulse)))))))))))
-
-(deftest subscription-keeps-dashboard-pins-test
-  (testing "a subscription to a pinned dashboard moves no pinned item in its collection"
-    (mt/with-model-cleanup [:model/Pulse]
-      (mt/with-dynamic-fn-redefs [channel.settings/slack-configured?                  (constantly true)
-                                  channel.settings/slack-cached-channels-and-usernames (constantly fake-channels)]
-        (mt/with-current-user (mt/user->id :crowberto)
-          (mt/with-temp [:model/Collection    {coll-id :id} {}
-                         :model/Card          {below :id}   {:collection_id coll-id :collection_position 1}
-                         :model/Dashboard     {dash-id :id} {:collection_id coll-id :collection_position 2}
-                         :model/Card          {above :id}   {:collection_id coll-id :collection_position 3}
-                         :model/DashboardCard _             {:dashboard_id dash-id :card_id below}]
-            (is (nil? (:error (subscribe (daily dash-id "#data-team")))))
-            (is (= {:below 1 :dashboard 2 :above 3 :pulse nil}
-                   {:below     (t2/select-one-fn :collection_position :model/Card :id below)
-                    :dashboard (t2/select-one-fn :collection_position :model/Dashboard :id dash-id)
-                    :above     (t2/select-one-fn :collection_position :model/Card :id above)
-                    :pulse     (t2/select-one-fn :collection_position :model/Pulse :dashboard_id dash-id)}))))))))
+                       output))))))))))

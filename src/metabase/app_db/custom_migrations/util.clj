@@ -45,9 +45,11 @@
       (System/clearProperty "org.quartz.jobStore.acquireTriggersWithinLock")
       (when (qs/started? scheduler)
         (throw (ex-info "Scheduler is already started, cannot start temporary one" {})))
-      (qs/start scheduler)
-      (f scheduler)
-      (qs/shutdown scheduler))))
+      (try
+        (qs/start scheduler)
+        (f scheduler)
+        (finally
+          (qs/shutdown scheduler))))))
 
 (defmacro with-temp-schedule!
   "Execute the body with a temporary Quartz scheduler.

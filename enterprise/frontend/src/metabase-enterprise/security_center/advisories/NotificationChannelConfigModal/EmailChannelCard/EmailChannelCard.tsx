@@ -62,7 +62,7 @@ export function EmailChannelCard({ isConfigured }: { isConfigured: boolean }) {
             onChange={updateEmailHandler}
           />
           {!config.email.sendToAllAdmins &&
-            config.email.handler.recipients.length === 0 && (
+            (config.email.handler.recipients ?? []).length === 0 && (
               <Text size="sm" c="feedback-negative" mt="xxs">
                 {t`At least one recipient is required.`}
               </Text>

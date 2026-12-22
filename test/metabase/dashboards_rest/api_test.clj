@@ -27,6 +27,9 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.models.interface :as mi]
+   [metabase.notification.broken-subscriptions :as notification.broken-subscriptions]
+   [metabase.notification.dashboard-test-util :as dashboard.tu]
+   [metabase.notification.models :as models.notification]
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.parameters.chain-filter-test :as chain-filter-test]
    [metabase.parameters.dashboard :as parameters.dashboard]
@@ -36,8 +39,6 @@
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.public-sharing.test-util :as public-sharing.test-util]
-   [metabase.pulse.broken-subscriptions :as pulse.broken-subscriptions]
-   [metabase.pulse.dashboard-subscription-test :as dashboard-subscription-test]
    [metabase.queries-rest.api.card-test :as api.card-test]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.streaming.test-util :as streaming.test-util]
@@ -591,12 +592,12 @@
                                            (get-in dashcard [:visualization_settings :link]))))))]
         (mt/with-temp
           [:model/Dashboard dashboard {:name "Test Dashboard"}]
-          (dashboard-subscription-test/with-link-card-fixture-for-dashboard dashboard [{:keys [collection-id
-                                                                                               database-id
-                                                                                               table-id
-                                                                                               dashboard-id
-                                                                                               card-id
-                                                                                               model-id]}]
+          (dashboard.tu/with-link-card-fixture-for-dashboard dashboard [{:keys [collection-id
+                                                                                database-id
+                                                                                table-id
+                                                                                dashboard-id
+                                                                                card-id
+                                                                                model-id]}]
             (is (= [{:id collection-id :model "collection" :name "Linked collection name"  :description "Linked collection desc"  :display nil
                      :db_id nil   :collection_id     nil}
                     {:id database-id   :model "database"  :name "Linked database name"  :description "Linked database desc"  :display nil
@@ -1140,7 +1141,7 @@
                    (items)))))
         (testing "Check that updating a dashboard at position 3 to position 1 will increment the positions before 3, not after"
           (api.card-test/with-ordered-items collection [:model/Card      a
-                                                        :model/Pulse     b
+                                                        :model/Document  b
                                                         :model/Dashboard c
                                                         :model/Dashboard d]
             (move-dashboard! c 1)
@@ -1149,7 +1150,7 @@
         (testing "Check that updating position 1 to 3 will cause b and c to be decremented"
           (api.card-test/with-ordered-items collection [:model/Dashboard a
                                                         :model/Card      b
-                                                        :model/Pulse     c
+                                                        :model/Document  c
                                                         :model/Dashboard d]
             (move-dashboard! a 3)
             (is (= {"b" 1, "c" 2, "a" 3, "d" 4}
@@ -1157,14 +1158,14 @@
         (testing "Check that updating position 1 to 4 will cause a through c to be decremented"
           (api.card-test/with-ordered-items collection [:model/Dashboard a
                                                         :model/Card      b
-                                                        :model/Pulse     c
-                                                        :model/Pulse     d]
+                                                        :model/Document  c
+                                                        :model/Document  d]
             (move-dashboard! a 4)
             (is (= {"b" 1, "c" 2, "d" 3, "a" 4}
                    (items)))))
         (testing "Check that updating position 4 to 1 will cause a through c to be incremented"
           (api.card-test/with-ordered-items collection [:model/Card      a
-                                                        :model/Pulse     b
+                                                        :model/Document  b
                                                         :model/Card      c
                                                         :model/Dashboard d]
             (move-dashboard! d 1)
@@ -1179,9 +1180,9 @@
         (api.card-test/with-ordered-items collection-1 [:model/Dashboard a
                                                         :model/Card      b
                                                         :model/Card      c
-                                                        :model/Pulse     d]
-          (api.card-test/with-ordered-items collection-2 [:model/Pulse     e
-                                                          :model/Pulse     f
+                                                        :model/Document  d]
+          (api.card-test/with-ordered-items collection-2 [:model/Document  e
+                                                          :model/Document  f
                                                           :model/Dashboard g
                                                           :model/Card      h]
             (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-1)
@@ -1210,9 +1211,9 @@
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp [:model/Collection collection]
           (mt/with-model-cleanup [:model/Dashboard]
-            (api.card-test/with-ordered-items collection [:model/Card  a
-                                                          :model/Pulse b
-                                                          :model/Card  d]
+            (api.card-test/with-ordered-items collection [:model/Card     a
+                                                          :model/Document b
+                                                          :model/Card     d]
               (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
               (is (= {"a" 1
                       "b" 2
@@ -1234,7 +1235,7 @@
         (mt/with-temp [:model/Collection collection]
           (api.card-test/with-ordered-items collection [:model/Dashboard a
                                                         :model/Card      b
-                                                        :model/Pulse     d]
+                                                        :model/Document  d]
             (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
             (is (= {"a" 1
                     "b" 2
@@ -4589,10 +4590,21 @@
 
 (defn- test-handle-broken-subscription-notification!
   [{:keys [disable-links? email-body-pattern match-email-body-pattern?]}]
-  (let [param {:name "Source"
-               :slug "source"
-               :id   "_SOURCE_PARAM_ID_"
-               :type :string/=}]
+  (let [param        {:name "Source"
+                      :slug "source"
+                      :id   "_SOURCE_PARAM_ID_"
+                      :type :string/=}
+        email-users  {:channel_type :channel/email
+                      :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}
+                                     {:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}
+        notification (fn [dash-id parameters handler]
+                       {:payload_type :notification/dashboard
+                        :creator_id   (mt/user->id :trashbird)
+                        :payload      {:dashboard_id                     dash-id
+                                       :parameters                       parameters
+                                       :disable_links                    disable-links?
+                                       :dashboard_subscription_dashcards []}
+                        :handlers     [handler]})]
     (mt/dataset test-data
       (mt/with-temp
         [:model/Card {card-id :id} {:name          "Native card"
@@ -4611,96 +4623,68 @@
          :model/Dashboard {dash-id        :id
                            dashboard-name :name} {:name       "My Awesome Dashboard"
                                                   :parameters [param]}
-         :model/DashboardCard {dash-card-id :id} {:dashboard_id       dash-id
-                                                  :card_id            card-id
-                                                  :parameter_mappings [{:parameter_id "_SOURCE_PARAM_ID_"
-                                                                        :card_id      card-id
-                                                                        :target       [:dimension
-                                                                                       [:field (mt/id :people :source)
-                                                                                        {:base-type :type/Text}]]}]}
-
-         :model/Pulse {bad-pulse-id :id} {:name          "Bad Pulse"
-                                          :dashboard_id  dash-id
-                                          :creator_id    (mt/user->id :trashbird)
-                                          :parameters    [(assoc param :value ["Twitter", "Facebook"])]
-                                          :disable_links disable-links?}
-         :model/PulseCard _ {:pulse_id          bad-pulse-id
-                             :card_id           card-id
-                             :dashboard_card_id dash-card-id}
-         :model/PulseChannel {pulse-channel-id :id} {:channel_type :email
-                                                     :pulse_id     bad-pulse-id
-                                                     :enabled      true}
-         :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
-                                         :user_id          (mt/user->id :rasta)}
-         :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
-                                         :user_id          (mt/user->id :crowberto)}
-         ;; Broken slack pulse
-         :model/Pulse {bad-slack-pulse-id :id} {:name          "Bad Slack Pulse"
-                                                :dashboard_id  dash-id
-                                                :creator_id    (mt/user->id :trashbird)
-                                                :parameters    [(assoc param :value ["LinkedIn"])]
-                                                :disable_links disable-links?}
-         :model/PulseCard _ {:pulse_id          bad-slack-pulse-id
-                             :card_id           card-id
-                             :dashboard_card_id dash-card-id}
-         :model/PulseChannel _ {:channel_type :slack
-                                :pulse_id     bad-slack-pulse-id
-                                :details      {:channel "#my-channel"}
-                                :enabled      true}
-         ;; Non broken pulse
-         :model/Pulse {good-pulse-id :id} {:name         "Good Pulse"
-                                           :dashboard_id dash-id
-                                           :creator_id   (mt/user->id :trashbird)}
-         :model/PulseCard _ {:pulse_id          good-pulse-id
-                             :card_id           card-id
-                             :dashboard_card_id dash-card-id}
-         :model/PulseChannel {good-pulse-channel-id :id} {:channel_type :email
-                                                          :pulse_id     good-pulse-id
-                                                          :enabled      true}
-         :model/PulseChannelRecipient _ {:pulse_channel_id good-pulse-channel-id
-                                         :user_id          (mt/user->id :rasta)}
-         :model/PulseChannelRecipient _ {:pulse_channel_id good-pulse-channel-id
-                                         :user_id          (mt/user->id :crowberto)}]
-        (testing "The pulses are active"
-          (is (false? (t2/select-one-fn :archived :model/Pulse :id bad-pulse-id)))
-          (is (false? (t2/select-one-fn :archived :model/Pulse :id good-pulse-id))))
-        (mt/with-fake-inbox
-          (let [{:keys [parameters]} (dashboard-response (mt/user-http-request
-                                                          :rasta :put 200 (str "dashboard/" dash-id)
-                                                          {:parameters []}))
-                title            (format "Subscription to %s removed" dashboard-name)
-                ;; Keep only the relevant messages. If not, you might get some other side-effecting email, such
-                ;; as "We've Noticed a New Metabase Login, Rasta".
-                inbox            (update-vals
-                                  @mt/inbox
-                                  (fn [messages]
-                                    (filterv (comp #{title} :subject) messages)))
-                emails-received? (fn [recipient-email]
-                                   (testing "The first email was received"
-                                     (is (true? (some-> (get-in inbox [recipient-email 0 :body 0 :content])
-                                                        (str/includes? title)))))
-                                   (testing "The second email (about the broken slack pulse) was received"
-                                     (is (= match-email-body-pattern? (some-> (get-in inbox [recipient-email 1 :body 0 :content])
-                                                                              (str/includes? email-body-pattern))))))]
-            (testing "The dashboard parameters were removed"
-              (is (empty? parameters)))
-            (testing "The broken pulse was archived"
-              (is (true? (t2/select-one-fn :archived :model/Pulse :id bad-pulse-id))))
-            (testing "The unbroken pulse is still active"
-              (is (false? (t2/select-one-fn :archived :model/Pulse :id good-pulse-id))))
-            (testing "The dashboard and pulse creators were emailed about the removed pulse"
-              (is (= #{"trashbird@metabase.com" "rasta@metabase.com"}
-                     (set (keys inbox)))))
-            (testing "Notification emails were sent to the dashboard and pulse creators"
-              (emails-received? "rasta@metabase.com")
-              (emails-received? "trashbird@metabase.com"))))))))
+         :model/DashboardCard _ {:dashboard_id       dash-id
+                                 :card_id            card-id
+                                 :parameter_mappings [{:parameter_id "_SOURCE_PARAM_ID_"
+                                                       :card_id      card-id
+                                                       :target       [:dimension
+                                                                      [:field (mt/id :people :source)
+                                                                       {:base-type :type/Text}]]}]}]
+        (let [[{bad-id :id} {bad-slack-id :id} {good-id :id}]
+              (models.notification/create-notifications!
+               [(notification dash-id [(assoc param :value ["Twitter", "Facebook"])] email-users)
+                ;; Broken slack notification
+                (notification dash-id [(assoc param :value ["LinkedIn"])]
+                              {:channel_type :channel/slack
+                               :recipients   [{:type    :notification-recipient/raw-value
+                                               :details {:value "#my-channel"}}]})
+                ;; Non broken notification
+                (notification dash-id [] email-users)])
+              active? #(t2/select-one-fn :active :model/Notification :id %)]
+          (try
+            (testing "The notifications are active"
+              (is (true? (active? bad-id)))
+              (is (true? (active? good-id))))
+            (mt/with-fake-inbox
+              (let [{:keys [parameters]} (dashboard-response (mt/user-http-request
+                                                              :rasta :put 200 (str "dashboard/" dash-id)
+                                                              {:parameters []}))
+                    title            (format "Subscription to %s removed" dashboard-name)
+                    ;; Keep only the relevant messages. If not, you might get some other side-effecting email, such
+                    ;; as "We've Noticed a New Metabase Login, Rasta".
+                    inbox            (update-vals
+                                      @mt/inbox
+                                      (fn [messages]
+                                        (filterv (comp #{title} :subject) messages)))
+                    emails-received? (fn [recipient-email]
+                                       (testing "The first email was received"
+                                         (is (true? (some-> (get-in inbox [recipient-email 0 :body 0 :content])
+                                                            (str/includes? title)))))
+                                       (testing "The second email (about the broken slack notification) was received"
+                                         (is (= match-email-body-pattern? (some-> (get-in inbox [recipient-email 1 :body 0 :content])
+                                                                                  (str/includes? email-body-pattern))))))]
+                (testing "The dashboard parameters were removed"
+                  (is (empty? parameters)))
+                (testing "The broken notifications were archived"
+                  (is (false? (active? bad-id)))
+                  (is (false? (active? bad-slack-id))))
+                (testing "The unbroken notification is still active"
+                  (is (true? (active? good-id))))
+                (testing "The dashboard and notification creators were emailed about the removed notifications"
+                  (is (= #{"trashbird@metabase.com" "rasta@metabase.com"}
+                         (set (keys inbox)))))
+                (testing "Notification emails were sent to the dashboard and notification creators"
+                  (emails-received? "rasta@metabase.com")
+                  (emails-received? "trashbird@metabase.com"))))
+            (finally
+              (models.notification/delete-notifications! [bad-id bad-slack-id good-id]))))))))
 
 (defmacro ^:private with-broken-subscription-emails-sent-at-once
   "Run `body` with the broken-subscription emails sent where they are scheduled, not on a background thread, and
   outside with-temp's transaction, which would never commit and so never send them."
   [& body]
   `(mt/test-helpers-set-global-values!
-     (mt/with-dynamic-fn-redefs [pulse.broken-subscriptions/send-in-background! (fn [f#] (f#))]
+     (mt/with-dynamic-fn-redefs [notification.broken-subscriptions/send-in-background! (fn [f#] (f#))]
        ~@body)))
 
 (deftest handle-broken-subscriptions-due-to-bad-parameters-test
@@ -4724,16 +4708,22 @@
 (deftest update-response-leaves-out-archived-subscriptions-test
   (testing "a REST save that archives a subscription doesn't return what the archive reports"
     (mt/with-fake-inbox
-      (mt/with-temp [:model/Dashboard {dash-id :id}  {:parameters [{:id   "gone"
-                                                                    :name "Gone"
-                                                                    :slug "gone"
-                                                                    :type "category"}]}
-                     :model/Pulse     {pulse-id :id} {:dashboard_id dash-id
-                                                      :creator_id   (mt/user->id :rasta)
-                                                      :parameters   [{:id "gone", :name "Gone", :value ["a"]}]}]
-        (let [response (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id) {:parameters []})]
-          (is (true? (t2/select-one-fn :archived :model/Pulse :id pulse-id)))
-          (is (not-any? #(re-find #"archived.subscriptions" (name %)) (keys response))))))))
+      (mt/with-temp [:model/Dashboard {dash-id :id} {:parameters [{:id   "gone"
+                                                                   :name "Gone"
+                                                                   :slug "gone"
+                                                                   :type "category"}]}]
+        (let [[{notification-id :id}] (models.notification/create-notifications!
+                                       [{:payload_type :notification/dashboard
+                                         :creator_id   (mt/user->id :rasta)
+                                         :payload      {:dashboard_id                     dash-id
+                                                        :parameters                       [{:id "gone", :name "Gone", :value ["a"]}]
+                                                        :dashboard_subscription_dashcards []}}])]
+          (try
+            (let [response (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id) {:parameters []})]
+              (is (false? (t2/select-one-fn :active :model/Notification :id notification-id)))
+              (is (not-any? #(re-find #"archived.subscriptions" (name %)) (keys response))))
+            (finally
+              (models.notification/delete-notifications! [notification-id]))))))))
 
 (deftest run-mbql5-dashcard-query-test
   (testing "POST /api/dashboard/:dashboard-id/dashcard/:dashcard-id/card/:card-id"
@@ -5594,40 +5584,6 @@
                 (:param_fields (mt/with-test-user :crowberto
                                  (#'api.dashboard/get-dashboard (:id dashboard))))))))))
 
-(deftest post-update-test
-  (mt/with-temp [:model/Collection    {collection-id-1 :id} {}
-                 :model/Collection    {collection-id-2 :id} {}
-                 :model/Dashboard     {dashboard-id :id}    {:name "Lucky the Pigeon's Lucky Stuff", :collection_id collection-id-1}
-                 :model/Card          {card-id :id}         {}
-                 :model/Pulse         {pulse-id :id}        {:dashboard_id dashboard-id, :collection_id collection-id-1}
-                 :model/DashboardCard {dashcard-id :id}     {:dashboard_id dashboard-id, :card_id card-id}
-                 :model/PulseCard     _                     {:pulse_id pulse-id, :card_id card-id, :dashboard_card_id dashcard-id}]
-    (testing "Pulse name and collection-id updates"
-      (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id)
-                            {:name "Lucky's Close Shaves" :collection_id collection-id-2})
-      (is (= "Lucky's Close Shaves"
-             (t2/select-one-fn :name :model/Pulse :id pulse-id)))
-      (is (= collection-id-2
-             (t2/select-one-fn :collection_id :model/Pulse :id pulse-id))))))
-
-(deftest post-update-card-sync-test
-  (mt/with-temp [:model/Collection    {collection-id-1 :id} {}
-                 :model/Dashboard     {dashboard-id :id}    {:name "Lucky the Pigeon's Lucky Stuff", :collection_id collection-id-1}
-                 :model/Card          {card-id :id}         {}
-                 :model/Card          {new-card-id :id}     {}
-                 :model/Pulse         {pulse-id :id}        {:dashboard_id dashboard-id, :collection_id collection-id-1}
-                 :model/DashboardCard {dashcard-id :id}     {:dashboard_id dashboard-id, :card_id card-id}
-                 :model/PulseCard     _                     {:pulse_id pulse-id, :card_id card-id, :dashboard_card_id dashcard-id}]
-    (testing "PulseCard syncing"
-      (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id)
-                            {:dashcards [{:id 100
-                                          :card_id new-card-id
-                                          :row     0
-                                          :col     0
-                                          :size_x  4
-                                          :size_y  4}]})
-      (is (not (nil? (t2/select-one :model/PulseCard :card_id new-card-id)))))))
-
 (deftest update-dashboard-embedding-type-to-nil-test
   (testing "PUT /api/dashboard/:id"
     (testing "Admin should be able to set embedding_type to nil to clear it"
@@ -6373,54 +6329,53 @@
       (is (=? {:archived false :collection_id collection-id}
               (t2/select-one :model/Dashboard :id dashboard-id))))))
 
-;; Subscription setup and listing go through these helpers, so the round trip below outlives a move of Dashboard
-;; subscriptions off Pulse: swap the helpers, keep the assertions.
 (defn- create-dashboard-subscription!
   [dashboard-id card-id dashcard-id recipient-id]
-  (mt/user-http-request :crowberto :post 200 "pulse"
-                        {:name         "Subscription"
-                         :dashboard_id dashboard-id
-                         :cards        [{:id card-id :include_csv false :include_xls false :dashboard_card_id dashcard-id}]
-                         :channels     [{:enabled       true
-                                         :channel_type  "email"
-                                         :schedule_type "daily"
-                                         :schedule_hour 12
-                                         :schedule_day  nil
-                                         :recipients    [{:id recipient-id}]}]}))
+  (mt/user-http-request :crowberto :post 200 "notification"
+                        {:payload_type  "notification/dashboard"
+                         :payload       {:dashboard_id                     dashboard-id
+                                         :dashboard_subscription_dashcards [{:card_id           card-id
+                                                                             :dashboard_card_id dashcard-id}]}
+                         :subscriptions [{:type            "notification-subscription/cron"
+                                          :cron_schedule   "0 0 12 * * ?"
+                                          :ui_display_type "cron/builder"}]
+                         :handlers      [{:channel_type "channel/email"
+                                          :recipients   [{:type "notification-recipient/user" :user_id recipient-id}]}]}))
 
 (defn- dashboard-subscriptions
-  "The Dashboard's subscriptions, each as its card ids and its channels' type, schedule and recipients."
+  "The Dashboard's subscriptions, each as whether its Dashboard is archived, its card ids, its schedules and its
+  handlers' type and recipients."
   [dashboard-id]
-  (for [subscription (mt/user-http-request :crowberto :get 200 "pulse" :dashboard_id dashboard-id)]
-    {:cards    (map :id (:cards subscription))
-     :channels (for [channel (:channels subscription)]
-                 {:channel_type  (:channel_type channel)
-                  :schedule_type (:schedule_type channel)
-                  :schedule_hour (:schedule_hour channel)
-                  :recipients    (map :id (:recipients channel))})}))
+  (for [subscription (mt/user-http-request :crowberto :get 200 "notification" :dashboard_id dashboard-id)]
+    {:archived  (-> subscription :payload :dashboard :archived)
+     :cards     (map :card_id (-> subscription :payload :dashboard_subscription_dashcards))
+     :schedules (map :cron_schedule (:subscriptions subscription))
+     :handlers  (for [handler (:handlers subscription)]
+                  {:channel_type (:channel_type handler)
+                   :recipients   (map :user_id (:recipients handler))})}))
 
 (deftest trash-and-restore-dashboard-keeps-subscriptions-test
   (testing "trashing then restoring a Dashboard brings its subscriptions back unchanged"
-    (mt/with-fake-inbox
-      (mt/with-temp [:model/Collection    {collection-id :id} {}
-                     :model/Card          {card-id :id}       {:collection_id collection-id}
-                     :model/Dashboard     {dashboard-id :id}  {:collection_id collection-id}
-                     :model/DashboardCard {dashcard-id :id}   {:dashboard_id dashboard-id :card_id card-id}]
-        (mt/with-model-cleanup [:model/Pulse]
-          (let [recipient-id          (mt/user->id :rasta)
-                {subscription-id :id} (create-dashboard-subscription! dashboard-id card-id dashcard-id recipient-id)
-                before                (dashboard-subscriptions dashboard-id)]
-            (is (=? [{:cards [card-id] :channels [{:recipients [recipient-id]}]}]
-                    before))
+    (mt/with-temp [:model/Collection    {collection-id :id} {}
+                   :model/Card          {card-id :id}       {:collection_id collection-id}
+                   :model/Dashboard     {dashboard-id :id}  {:collection_id collection-id}
+                   :model/DashboardCard {dashcard-id :id}   {:dashboard_id dashboard-id :card_id card-id}]
+      (mt/with-model-cleanup [:model/Notification]
+        (let [recipient-id          (mt/user->id :rasta)
+              {subscription-id :id} (create-dashboard-subscription! dashboard-id card-id dashcard-id recipient-id)
+              before                (dashboard-subscriptions dashboard-id)]
+          (is (=? [{:archived false :cards [card-id] :handlers [{:recipients [recipient-id]}]}]
+                  before))
+          (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
+          (testing "a trashed Dashboard's subscriptions are still listed, marked that their Dashboard is archived"
+            (is (= (map #(assoc % :archived true) before)
+                   (dashboard-subscriptions dashboard-id))))
+          (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived false})
+          (is (= before (dashboard-subscriptions dashboard-id)))
+          (testing "permanently deleting the Dashboard deletes its subscriptions"
             (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
-            (testing "a trashed Dashboard lists no subscriptions"
-              (is (empty? (dashboard-subscriptions dashboard-id))))
-            (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived false})
-            (is (= before (dashboard-subscriptions dashboard-id)))
-            (testing "permanently deleting the Dashboard deletes its subscriptions"
-              (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
-              (mt/user-http-request :crowberto :delete 204 (str "dashboard/" dashboard-id))
-              (mt/user-http-request :crowberto :get 404 (str "pulse/" subscription-id)))))))))
+            (mt/user-http-request :crowberto :delete 204 (str "dashboard/" dashboard-id))
+            (mt/user-http-request :crowberto :get 404 (str "notification/" subscription-id))))))))
 
 (deftest copy-dashboard-permission-model-test
   (testing "POST /api/dashboard/:id/copy needs only read-on-source + create-on-destination"

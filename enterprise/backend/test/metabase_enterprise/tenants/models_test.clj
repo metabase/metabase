@@ -7,6 +7,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.events.test-util :as events.tu]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
@@ -281,17 +282,16 @@
         (is (=? {:is_active true :deactivated_with_tenant nil} (state user-id)))
         (is (=? {:is_active false} (state inactive-id)))))))
 
-(deftest deactivating-tenant-deletes-subscriptions-of-its-users-test
-  (mt/with-temp [:model/Tenant                {tenant-id :id}        {}
-                 :model/User                  {user-id :id}          {:tenant_id tenant-id}
-                 :model/User                  {other-id :id}         {}
-                 :model/Pulse                 {pulse-id :id}         {}
-                 :model/PulseChannel          {pulse-channel-id :id} {:pulse_id pulse-id}
-                 :model/PulseChannelRecipient _                      {:pulse_channel_id pulse-channel-id :user_id user-id}
-                 :model/PulseChannelRecipient _                      {:pulse_channel_id pulse-channel-id :user_id other-id}]
-    (tenants.model/update-tenants! [{:id tenant-id :is_active false}])
-    (is (not (t2/exists? :model/PulseChannelRecipient :user_id user-id)))
-    (is (t2/exists? :model/PulseChannelRecipient :user_id other-id))))
+(deftest deactivating-tenant-keeps-dashboard-notification-recipients-of-its-users-test
+  (mt/with-temp [:model/Tenant {tenant-id :id} {}
+                 :model/User   {user-id :id}   {:tenant_id tenant-id}
+                 :model/User   {other-id :id}  {}]
+    (notification.tu/with-dashboard-notification
+      [_ {:handlers [(notification.tu/email-handler [user-id other-id])]}]
+      (tenants.model/update-tenants! [{:id tenant-id :is_active false}])
+      (is (false? (t2/select-one-fn :is_active :model/User :id user-id)))
+      (is (t2/exists? :model/NotificationRecipient :user_id user-id))
+      (is (t2/exists? :model/NotificationRecipient :user_id other-id)))))
 
 (deftest deactivating-all-tenants-deactivates-their-users-test
   (mt/with-temp [:model/Tenant {tenant-id :id} {}

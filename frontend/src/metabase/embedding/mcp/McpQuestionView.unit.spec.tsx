@@ -1,5 +1,4 @@
 import {
-  setupAlertsEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
@@ -110,7 +109,6 @@ function setup() {
     createMockCardQueryMetadata({ databases: [TEST_DATABASE] }),
   );
   setupDatabaseEndpoints(TEST_DATABASE);
-  setupAlertsEndpoints(TEST_CARD, []);
   setupCardQueryEndpoints(TEST_CARD, QUERY_RESULT);
 
   // Not `mockSettings`: it re-expands through `createMockSettings`, restoring the admin-only

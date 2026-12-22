@@ -6,56 +6,53 @@ import { jt, msgid, ngettext, t } from "ttag";
 
 import { getScheduleStrings } from "metabase/common/components/Schedule/strings";
 import CS from "metabase/css/core/index.css";
+import {
+  type DashboardSubscriptionDraft,
+  getShownHandlers,
+  isShownRecipient,
+} from "metabase/notifications/dashboard-subscription";
 import { Button, Checkbox, Flex, Modal } from "metabase/ui";
-import type { Channel, DraftDashboardSubscription } from "metabase-types/api";
 
-function getConfirmItems(pulse: DraftDashboardSubscription): ReactNode[] {
+function getConfirmItems({
+  notification,
+  schedule,
+}: DashboardSubscriptionDraft): ReactNode[] {
   const { scheduleOptionNames } = getScheduleStrings();
-  return pulse.channels.map((c: Channel, index: number) => {
-    const scheduleTypeLabel = c.schedule_type
-      ? scheduleOptionNames[c.schedule_type]
-      : "";
-
-    return c.channel_type === "email" ? (
+  const scheduleTypeLabel = scheduleOptionNames[schedule.schedule_type];
+  return getShownHandlers(notification.handlers).map((handler, index) =>
+    handler.channel_type === "channel/email" ? (
       <span key={index}>
         {jt`This dashboard will no longer be emailed to ${(
           <strong key="msg">
             {((n) => ngettext(msgid`${n} address`, `${n} addresses`, n))(
-              c.recipients?.length || 0,
+              (handler.recipients ?? []).filter(isShownRecipient).length,
             )}
           </strong>
         )} ${<strong key="type">{scheduleTypeLabel}</strong>}`}
         .
       </span>
-    ) : c.channel_type === "slack" ? (
+    ) : (
       <span key={index}>
         {jt`Slack channel ${(
-          <strong key="msg">{c.details && c.details.channel}</strong>
+          <strong key="msg">{handler.recipients?.[0]?.details.value}</strong>
         )} will no longer get this dashboard ${(
           <strong key="type">{scheduleTypeLabel}</strong>
         )}`}
         .
       </span>
-    ) : (
-      <span key={index}>
-        {jt`Channel ${(
-          <strong key="msg">{c.channel_type}</strong>
-        )} will no longer receive this dashboard ${(
-          <strong key="type">{scheduleTypeLabel}</strong>
-        )}`}
-        .
-      </span>
-    );
-  });
+    ),
+  );
 }
 
 interface DeleteSubscriptionActionProps {
-  pulse: DraftDashboardSubscription;
+  pulse: DashboardSubscriptionDraft;
+  dashboardName: string;
   handleArchive: () => void;
 }
 
 export function DeleteSubscriptionAction({
   pulse,
+  dashboardName,
   handleArchive,
 }: DeleteSubscriptionActionProps) {
   const [modalOpened, { open: openModal, close: closeModal }] =
@@ -73,7 +70,7 @@ export function DeleteSubscriptionAction({
     closeModal();
   };
 
-  if (!pulse.id || pulse.archived) {
+  if (pulse.notification.id == null || pulse.notification.active === false) {
     return null;
   }
 
@@ -87,7 +84,7 @@ export function DeleteSubscriptionAction({
       <Modal
         opened={modalOpened}
         onClose={closeModal}
-        title={t`Delete this subscription to ${pulse.name}?`}
+        title={t`Delete this subscription to ${dashboardName}?`}
         size="lg"
         data-testid="delete-confirmation-modal-pulse"
       >

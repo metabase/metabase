@@ -243,7 +243,6 @@
                                                                        :hash         (byte-array [5])
                                                                        :executor_id  500
                                                                        :dashboard_id 700
-                                                                       :pulse_id     800
                                                                        :native       true}}
                                                     (Exception. "Something went wrong"))))]
         (is (=? {:status     :failed

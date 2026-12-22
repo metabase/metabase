@@ -5,7 +5,11 @@ import type {
   SortDirection,
 } from "metabase-types/api";
 
-import type { NotificationsTab, TabFilters } from "./types";
+import type {
+  NotificationPayloadType,
+  NotificationsTab,
+  TabFilters,
+} from "./types";
 
 export const DEFAULT_TAB: NotificationsTab = "all";
 
@@ -18,6 +22,7 @@ export const SORT_COLUMN_VALUES: AdminNotificationSortColumn[] = [
   "last_send",
   "last_check",
   "card_name",
+  "dashboard_name",
   "creator_name",
   "updated_at",
 ];
@@ -34,6 +39,11 @@ export const CHANNEL_VALUES: NotificationChannelType[] = [
   "channel/email",
   "channel/slack",
   "channel/http",
+];
+
+export const PAYLOAD_TYPE_VALUES: NotificationPayloadType[] = [
+  "notification/card",
+  "notification/dashboard",
 ];
 
 export const TAB_VALUES: NotificationsTab[] = ["all", "failing", "ownerless"];

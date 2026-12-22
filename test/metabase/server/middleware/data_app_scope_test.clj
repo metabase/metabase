@@ -93,7 +93,7 @@
       ;; the probe the SDK buttons gate on nor the CRUD behind them is reachable. The buttons are
       ;; gated off in a data app too (`embedding-sdk-ee/notifications`), so nothing offers a
       ;; control that would 403 here.
-      (doseq [endpoint ["pulse/form_input" "pulse" "notification"]]
+      (doseq [endpoint ["channel/form-input" "notification"]]
         (is (= "scope_not_permitted"
                (:error (mt/user-http-request :crowberto :get 403 endpoint as-data-app)))
             endpoint)))

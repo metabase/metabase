@@ -28,7 +28,12 @@ import { addUndo } from "metabase/redux/undo";
 import { useLocation, useNavigate, useParams } from "metabase/router";
 import { Flex } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import type { NotificationId, UserId } from "metabase-types/api";
+import type {
+  AdminNotification,
+  NotificationId,
+  UserId,
+} from "metabase-types/api";
+import { isDashboardNotification } from "metabase-types/guards";
 
 import { ChangeOwnerModal } from "../ChangeOwnerModal";
 import { NotificationDetailSidebar } from "../NotificationDetailSidebar";
@@ -96,6 +101,8 @@ export const NotificationsAdminPage = () => {
     urlState.query,
     urlState.channel,
     urlState.recipient_email,
+    urlState.payload_type,
+    urlState.dashboard_id,
     urlState.sort_column,
     urlState.sort_direction,
   ]);
@@ -162,7 +169,9 @@ export const NotificationsAdminPage = () => {
         dispatch(
           addUndo({
             message:
-              count === 1 ? t`Deleted 1 alert` : t`Deleted ${count} alerts`,
+              count === 1
+                ? t`Deleted 1 notification`
+                : t`Deleted ${count} notifications`,
           }),
         );
         clearSelected();
@@ -177,7 +186,7 @@ export const NotificationsAdminPage = () => {
         dispatch(
           addUndo({
             variant: "negative",
-            message: t`Could not delete alerts.`,
+            message: t`Could not delete notifications.`,
           }),
         );
       }
@@ -188,8 +197,11 @@ export const NotificationsAdminPage = () => {
   const handleDeleteBulk = useCallback(() => {
     const count = selectedNotifications.length;
     showConfirm({
-      title: count === 1 ? t`Delete 1 alert?` : t`Delete ${count} alerts?`,
-      message: t`Recipients will stop receiving these alerts.`,
+      title:
+        count === 1
+          ? t`Delete 1 notification?`
+          : t`Delete ${count} notifications?`,
+      message: t`Recipients will stop receiving these notifications.`,
       confirmButtonText: t`Delete`,
       confirmButtonProps: { color: "negative" },
       size: "md",
@@ -202,13 +214,19 @@ export const NotificationsAdminPage = () => {
   }, [deleteNotifications, selectedNotifications, showConfirm]);
 
   const handleSidebarDelete = useCallback(
-    (id: NotificationId) => {
+    (notification: AdminNotification) => {
+      const isSubscription = isDashboardNotification(notification);
       showConfirm({
-        title: t`Delete this alert?`,
-        message: t`Recipients will stop receiving this alert.`,
+        title: isSubscription
+          ? t`Delete this subscription?`
+          : t`Delete this alert?`,
+        message: isSubscription
+          ? t`Recipients will stop receiving this subscription.`
+          : t`Recipients will stop receiving this alert.`,
         confirmButtonText: t`Delete`,
         confirmButtonProps: { color: "negative" },
-        onConfirm: () => deleteNotifications([id], "detail_sidebar"),
+        onConfirm: () =>
+          deleteNotifications([notification.id], "detail_sidebar"),
       });
     },
     [deleteNotifications, showConfirm],
@@ -228,8 +246,8 @@ export const NotificationsAdminPage = () => {
           addUndo({
             message:
               count === 1
-                ? t`Changed owner for 1 alert`
-                : t`Changed owner for ${count} alerts`,
+                ? t`Changed owner for 1 notification`
+                : t`Changed owner for ${count} notifications`,
           }),
         );
         clearSelected();
@@ -305,7 +323,7 @@ export const NotificationsAdminPage = () => {
           <Flex gap="lg" align="center">
             <DebouncedSearchInput
               value={urlState.query}
-              placeholder={t`Search by question or owner…`}
+              placeholder={t`Search by question, dashboard or owner…`}
               onChange={handleSearchChange}
             />
             <NotificationsFilters state={urlState} onChange={patchUrlState} />
@@ -359,7 +377,7 @@ export const NotificationsAdminPage = () => {
               prevNotificationId={prevNotificationId}
               nextNotificationId={nextNotificationId}
               onClose={handleSidebarClose}
-              onDelete={(notification) => handleSidebarDelete(notification.id)}
+              onDelete={handleSidebarDelete}
             />
           </Sidebar>
         )}
@@ -369,8 +387,8 @@ export const NotificationsAdminPage = () => {
         opened={selectedCount > 0}
         message={
           selectedCount === 1
-            ? t`1 alert selected`
-            : t`${selectedCount} alerts selected`
+            ? t`1 notification selected`
+            : t`${selectedCount} notifications selected`
         }
       >
         <BulkActionButton

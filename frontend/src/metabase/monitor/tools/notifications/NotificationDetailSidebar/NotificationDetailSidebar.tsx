@@ -11,6 +11,7 @@ import { CreateOrEditQuestionAlertModal } from "metabase/notifications/modals/Cr
 import { loadMetadataForCard } from "metabase/questions/actions";
 import { useDispatch } from "metabase/redux";
 import { Flex, Stack } from "metabase/ui";
+import { isCardNotification } from "metabase-types/guards";
 
 import { trackAlertsManagementEditClicked } from "../analytics";
 
@@ -42,7 +43,9 @@ export const NotificationDetailSidebar = ({
   }, [notificationId]);
 
   const dispatch = useDispatch();
-  const cardId = notification?.payload?.card_id;
+  const cardNotification =
+    notification && isCardNotification(notification) ? notification : undefined;
+  const cardId = cardNotification?.payload?.card_id;
   const { currentData: card, isFetching: isCardLoading } = useGetCardQuery(
     cardId != null ? { id: cardId } : skipToken,
   );
@@ -97,9 +100,9 @@ export const NotificationDetailSidebar = ({
           )}
         </Stack>
       </Flex>
-      {isEditModalOpen && notification && question && (
+      {isEditModalOpen && cardNotification && question && (
         <CreateOrEditQuestionAlertModal
-          editingNotification={notification}
+          editingNotification={cardNotification}
           question={question}
           onAlertUpdated={() => setIsEditModalOpen(false)}
           onClose={() => setIsEditModalOpen(false)}

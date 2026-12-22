@@ -95,6 +95,33 @@
                          "hi@metabase.com"        [email]}
                         @mt/inbox))))))))))
 
+(deftest deactivated-group-members-are-not-emailed-test
+  (testing "system event emails skip deactivated members of a group recipient (GDGT-3651)"
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-temp [:model/ChannelTemplate tmpl {:channel_type :channel/email
+                                                  :details      {:type    :email/handlebars-text
+                                                                 :subject "Welcome"
+                                                                 :body    "Hello!"}}
+                     :model/User                       {deactivated-id :id} {:email "deactivated@metabase.com" :is_active false}
+                     :model/User                       {active-id :id}      {:email "active@metabase.com" :is_active true}
+                     :model/PermissionsGroup           {group-id :id}       {}
+                     :model/PermissionsGroupMembership _                    {:group_id group-id :user_id deactivated-id}
+                     :model/PermissionsGroupMembership _                    {:group_id group-id :user_id active-id}]
+        (models.notification/create-notifications!
+         [{:payload_type :notification/system-event
+           :subscriptions [{:type :notification-subscription/system-event :event_name :event/user-invited}]
+           :handlers      [{:channel_type :channel/email
+                            :template_id  (:id tmpl)
+                            :recipients   [{:type :notification-recipient/group :permissions_group_id group-id}]}]}])
+        (let [sent      (notification.tu/with-captured-channel-send!
+                          (publish-user-invited-event! (t2/select-one :model/User)
+                                                       {:first_name "Ngoc" :email "ngoc@metabase.com"}
+                                                       false))
+              ;; the seeded user-invited notification also sends, so check these two addresses only
+              addresses (into #{} (mapcat :recipients) (:channel/email sent))]
+          (is (contains? addresses "active@metabase.com"))
+          (is (not (contains? addresses "deactivated@metabase.com"))))))))
+
 (deftest user-invited-event-send-email-test
   (testing "publish an :user-invited event will send an email"
     (doseq [from-setup? [true false]]
