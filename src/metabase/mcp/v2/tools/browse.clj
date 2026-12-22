@@ -391,7 +391,8 @@
   (for [{:keys [id]} db-tables
         :let  [table (lib.metadata/table mp id)
                rule  (when table
-                       (metabot.required-filter/table-rule-details (lib/query mp table) visible-field?))]
+                       (metabot.required-filter/table-rule-details (lib/query mp table) visible-field?
+                                                                   #(str "id " (:id %))))]
         :when rule]
     [id rule]))
 
