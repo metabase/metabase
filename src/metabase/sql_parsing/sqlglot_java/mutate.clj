@@ -166,8 +166,9 @@
 
 (defn- droppable-group-key?
   "Whether the key `group-key` of the `GROUP BY` of `select` is dropped: the select reads it in select-list items that
-  are the key itself, each a column or an alias, so that `MIN` of it keeps their names, and nowhere else that the grouping
-  feeds (see [[other-reads?]]). A key that an unaliased expression is, or that a select-list alias names, is not.
+  are the key itself, each a column or an alias, so that `MIN` of it keeps their names, and nowhere else that the
+  grouping feeds (see [[other-reads?]]). A key that an unaliased expression is, or that a select-list alias names, is
+  not.
   The database can still reject the mutant: when it has no `MIN` for the key's type, such as a boolean, uuid or jsonb
   in Postgres, or when the key is a primary key on which another select-list item depends."
   [select group-key dialect]
@@ -317,7 +318,7 @@
 
 (defn- round-robin
   "`mutations` taken round-robin across their `:operator`s, each operator's in order, and the operators in the order
-  of their first candidate."
+  of their first mutation."
   [mutations]
   (let [by-operator (group-by :operator mutations)
         queues      (map by-operator (distinct (map :operator mutations)))]

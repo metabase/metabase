@@ -235,7 +235,7 @@
              (#'data-testing.health/outcome! {} {} (atom {})))))))
 
 (deftest refused-control-run-reason-test
-  (testing "the reason of a control run that is not green says whether a test failed or the tests could not run"
+  (testing "the reason of a control run that is not green says whether a test failed or could not run"
     (mt/test-driver :postgres
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (testing "a test fails on the SQL as rendered"
@@ -245,7 +245,9 @@
                                                                     str/replace " AND name IS NOT NULL" ""))]
               (is (=? {:status :not_measured
                        :reason {:code    "control-not-green"
-                                :message #"A test fails before any bug is planted, because .*"}}
+                                :message (str "A test fails before any bug is planted. Either the SQL that Metabase "
+                                              "renders from the query does not behave like the original, or the test "
+                                              "does not give the same result on every run.")}}
                       (named-people-health!))))))
         (testing "the run is refused"
           (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
@@ -255,7 +257,13 @@
                                                                        {})))]
             (is (=? {:status :not_measured
                      :reason {:code    "control-not-green"
-                              :message "The tests could not run: Data tests require a writable connection."}}
+                              :message "A test could not run: Data tests require a writable connection."}}
+                    (named-people-health!)))))
+        (testing "the run throws an exception without a message"
+          (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test! (fn [& _] (throw (NullPointerException.)))]
+            (is (=? {:status :not_measured
+                     :reason {:code    "control-not-green"
+                              :message "A test could not run: java.lang.NullPointerException"}}
                     (named-people-health!)))))))))
 
 (defn- post-health

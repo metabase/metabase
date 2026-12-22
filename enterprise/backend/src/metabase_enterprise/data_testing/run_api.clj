@@ -183,8 +183,9 @@
   reason that has an `error_code` or for a missing permission, or when ad hoc runs do not run tests of that type. It is
   `missing` when neither the archive nor this instance has the test's subject, or when the archive has no test with an
   entity id of `tests`. It is `error` when the archive's subject does not import, or when the run failed for any other
-  reason. A result that is not `passed` or `failed` has `error`, with a `message`, and for most refusals an `error_code`. The response's
-  top-level `status` is `passed` iff every result is `passed`, so an archive with no tests gives `passed`.
+  reason. A result that is not `passed` or `failed` has `error`, with a `message`, and for most refusals an
+  `error_code`. The response's top-level `status` is `passed` iff every result is `passed`, so an archive with no tests
+  gives `passed`.
 
   Takes an archive for which `POST /api/ee/serialization/lint` reports no error, other than a `missing-entity` error
   for an entity that this instance has. Responds 400 when the archive holds no directory of serialization data, or more
