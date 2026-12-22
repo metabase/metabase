@@ -308,7 +308,6 @@ export const fetchCardDataAction = createAsyncThunk<
       const inFlight = cardDataCancelControllers[`${dashcard.id},${card.id}`];
       if (
         inFlight &&
-        inFlight.dispatch === dispatch && // is this the same redux/metabase provider
         _.isEqual(inFlight.queryParams, getDatasetQueryParams(datasetQuery))
       ) {
         return;
@@ -356,7 +355,6 @@ export const fetchCardDataAction = createAsyncThunk<
       dashcard.id,
       controller,
       getDatasetQueryParams(datasetQuery),
-      dispatch,
     );
 
     const buildQuestion = selectQuestionFromCardBuilder(getState());
@@ -642,7 +640,6 @@ export const cancelFetchDashboardCardData = createThunkAction(
 type InFlightEntry = {
   controller: AbortController;
   queryParams: ReturnType<typeof getDatasetQueryParams>;
-  dispatch: unknown;
 };
 
 const cardDataCancelControllers: Record<
@@ -655,10 +652,9 @@ function setFetchCardDataCancel(
   dashcard_id: DashCardId,
   controller: AbortController | null,
   queryParams?: ReturnType<typeof getDatasetQueryParams>,
-  dispatch?: unknown,
 ) {
   cardDataCancelControllers[`${dashcard_id},${card_id}`] = controller
-    ? { controller, queryParams: queryParams!, dispatch }
+    ? { controller, queryParams: queryParams! }
     : null;
 }
 
