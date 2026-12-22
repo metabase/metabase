@@ -73,8 +73,8 @@
 ;;; ------------------------------------------- Health against a warehouse -------------------------------------------
 
 (defn- subject-health!
-  "The health of a transform with the SQL `sql`, whose one test gives `people` the rows `rows` and has `expectation`."
-  [sql rows expectation]
+  "The health of a transform with the SQL `sql`, whose one test gives `people` the rows `rows` and has `expectations`."
+  [sql rows expectations]
   (let [table (data-testing.test-util/table-ref :people)]
     (mt/with-test-user :crowberto
       (data-testing.health/measure!
@@ -89,7 +89,7 @@
                                       :format  :rows
                                       :columns (data-testing.test-util/id+name)
                                       :rows    rows}]
-                      :expectations [expectation]}}]
+                      :expectations expectations}}]
        (atom {})
        (t/plus (t/instant) (t/hours 1))))))
 
@@ -98,21 +98,50 @@
   []
   (str "SELECT id, name FROM " (data-testing.test-util/qualified :people) " WHERE id > 1 AND name IS NOT NULL"))
 
+(defn- only-bob
+  "An expectation that the output is Bob's row alone."
+  []
+  {:type    :equals
+   :name    "only Bob"
+   :format  :rows
+   :columns (data-testing.test-util/id+name)
+   :rows    [{"id" 2 "name" "Bob"}]})
+
 (defn- named-people-health!
   "The health of a transform of [[named-people-sql]] whose one test passes, catches 5 mutants and misses 2."
   []
   (subject-health! (named-people-sql)
                    [{"id" 2 "name" "Bob"} {"id" 3 "name" nil}]
-                   {:type    :equals
-                    :name    "only Bob"
-                    :format  :rows
-                    :columns (data-testing.test-util/id+name)
-                    :rows    [{"id" 2 "name" "Bob"}]}))
+                   [(only-bob)]))
 
 (defn- mutant-with
   "The mutant of the `operator` in the health entry `health`."
   [health operator]
   (some #(when (= operator (:operator %)) %) (:results health)))
+
+(deftest invalid-mutant-left-out-of-catch-rate-test
+  (testing "an invalid mutant is left out of the catch rate"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [run-adhoc-test! (dynamic-redefs/original-fn #'data-testing.runner/run-adhoc-test!)]
+          (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
+                                      (fn [subject-type subject definition verdicts]
+                                        ;; Only the `drop-where` mutant has no WHERE.
+                                        (when-not (str/includes? (lib/raw-native-query (get-in subject [:source :query]))
+                                                                 "WHERE")
+                                          (throw (ex-info "refused" {})))
+                                        (run-adhoc-test! subject-type subject definition verdicts))]
+            (is (=? {:mutants 7 :killed 4 :survived 2 :invalid 1 :catch_rate (double 2/3)}
+                    (named-people-health!)))))))))
+
+(deftest enumerated-counts-edits-over-the-cap-test
+  (testing "`:enumerated` counts every edit of the SQL, also those over the cap"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [mutants (dynamic-redefs/original-fn #'sql-tools/mutants)]
+          (mt/with-dynamic-fn-redefs [sql-tools/mutants (fn [driver sql _n] (mutants driver sql 3))]
+            (is (=? {:enumerated 7 :mutants 3}
+                    (named-people-health!)))))))))
 
 (deftest expectation-query-warehouse-error-is-invalid-test
   (testing "a mutant whose expectation query the warehouse cancels is invalid, not killed"
@@ -156,18 +185,43 @@
                         (subject-health! (str "SELECT name, " aggregate " FROM "
                                               (data-testing.test-util/qualified :people) " GROUP BY name")
                                          [{"id" 1 "name" "Ann"} {"id" 2 "name" "Bob"}]
-                                         {:type    :equals
-                                          :name    "one id per name"
-                                          :format  :rows
-                                          :columns [{:name "name" :cast_type text-type}
-                                                    {:name "min" :cast_type int-type}]
-                                          :rows    [{"name" "Ann" "min" 1} {"name" "Bob" "min" 2}]}))]
+                                         [{:type    :equals
+                                           :name    "one id per name"
+                                           :format  :rows
+                                           :columns [{:name "name" :cast_type text-type}
+                                                     {:name "min" :cast_type int-type}]
+                                           :rows    [{"name" "Ann" "min" 1} {"name" "Bob" "min" 2}]}]))]
           (testing "control: with an alias, the mutant keeps the column's name and survives"
             (is (=? {:verdict :survived} (mutant-with (health! "MIN(id) AS min") "aggregate-swap"))))
           (testing "without an alias"
             (let [health (health! "MIN(id)")]
               (is (=? {:verdict :killed} (mutant-with health "drop-group-key")))
               (is (not= :killed (:verdict (mutant-with health "aggregate-swap")))))))))))
+
+(deftest failed-expectation-beside-an-errored-one-on-a-warehouse-test
+  (testing "on a warehouse, an expectation that errors does not stop the others, in either order"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [divides {:type :empty
+                       :name "divides by the row count"
+                       :sql  (str "SELECT 1 FROM "
+                                  (data-testing.test-util/qualified (:schema (data-testing.test-util/table-ref :people))
+                                                                    "health_people")
+                                  " HAVING 1 / COUNT(*) < 0")}
+              ;; Of its 3 mutants, `drop-where` still gives Bob's row, and the other two give no row.
+              health! (fn [expectations]
+                        (subject-health! (str "SELECT id, name FROM " (data-testing.test-util/qualified :people)
+                                              " WHERE id = 2")
+                                         [{"id" 2 "name" "Bob"}]
+                                         expectations))]
+          (testing "control: alone, the expectation that errors catches nothing"
+            (is (=? {:mutants 3 :killed 0 :survived 1 :invalid 2} (health! [divides]))))
+          (doseq [expectations [[(only-bob)] [(only-bob) divides] [divides (only-bob)]]]
+            (testing (mapv :name expectations)
+              (let [health (health! expectations)]
+                (is (=? {:mutants 3 :killed 2 :survived 1 :invalid 0 :catch_rate (double 2/3)} health))
+                (is (= [["only Bob"] ["only Bob"]]
+                       (into [] (comp (mapcat :caught_by) (map :expectations)) (:results health))))))))))))
 
 (deftest failed-expectation-beside-an-errored-one-is-a-catch-test
   (testing "a run in which one expectation fails and another errors caught the mutant: it is failed, naming the failed one"
