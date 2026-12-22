@@ -212,12 +212,34 @@
   [task-details]
   (str (or (:message task-details) (:exception task-details) (error-entries task-details) "no error message")))
 
+(defn- log-count-text
+  "The counts of the ERROR and WARN log lines of `logs`, the logs of a task history row, as text, or nil when it has
+  none. A count includes the older lines that the row did not keep, and the text tells how many of them there are,
+  because `read_task_logs` cannot show them for this row. A FATAL line counts as ERROR."
+  [logs]
+  (let [dropped  (:levels (some :trunc logs))
+        ;; the truncation entry is not a log line itself
+        kept     (frequencies (map (comp keyword :level) (remove :trunc logs)))
+        count-of (fn [counts levels] (reduce + (map #(get counts % 0) levels)))]
+    (not-empty
+     (str/join ", " (for [[label levels] [["ERROR" [:error :fatal]] ["WARN" [:warn]]]
+                          :let  [dropped-count (count-of dropped levels)
+                                 total         (+ dropped-count (count-of kept levels))]
+                          :when (pos? total)]
+                      (str total " " label
+                           (when (pos? dropped-count)
+                             (str " (" dropped-count " of them not kept)"))))))))
+
 (defn- task-line
-  "One task history row as text: the task, its status, its start and end, and the error of a failed row."
-  [{:keys [task status started_at ended_at task_details]}]
+  "One task history row as text: the task, its status, its start and end, its id and the counts of its ERROR and WARN
+  log lines, and the error of a failed row."
+  [{:keys [id task status started_at ended_at task_details logs]}]
   (str "- " task ": " (name status)
        ", started " (doctor.common/format-time started_at)
        ", ended " (doctor.common/format-time ended_at)
+       ", task " id
+       (when-let [counts (log-count-text logs)]
+         (str ", log lines: " counts))
        (when (= :failed status)
          (str ": " (doctor.common/error-text (task-error task_details))))))
 
@@ -246,6 +268,17 @@
                 (task-history/database-failed-task-histories id failed-task-count (failed-since)))
     (auto-sync-lines)
     ["Each sync step has its own row. A `sync` row can say success while one of its steps failed."
+     (str "A task keeps the log lines that Metabase code logged while it ran, and a sync operation also keeps those "
+          "of its steps. So the ERROR and WARN lines of a `sync` row that says success can show a step that failed "
+          "for one table or field. A sync also logs WARN lines when nothing failed, for example when it repairs the "
+          "metadata of a field or when a table has too many fields. To read them, call read_task_logs with the task "
+          "id. A task keeps only its newest lines. The row of a sync step can still have a line that its sync "
+          "operation counts as not kept: find the step with task_history, entity_type database and entity_id " id
+          ", since the start of the sync operation. If the task ran recently on this node, read_logs can still have "
+          "the line too.")
+     (str "A task does not keep the lines that Java libraries log directly, such as a JDBC driver or the connection "
+          "pool. So a row with no counts does not show that there was no error: read_logs can have such a line for a "
+          "recent run on this node.")
      "A scheduled sync that cannot connect writes no row at all. So no failed rows does not show that sync works."])))
 
 (defrecord DatabaseStatusTool []
