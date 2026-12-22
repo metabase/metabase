@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb timeline-event"
 summary: "Manage timeline events; list with `mb timeline events`."
 ---

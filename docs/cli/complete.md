@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb complete"
 summary: "Print the Tab completion script for a shell."
 ---
@@ -14,7 +15,7 @@ On every Tab the script runs `mb complete -- <words typed so far>`, which prints
 
 Tab completes command names, flag names in kebab case, the allowed values of some flags and arguments (`--format` offers `auto`, `json` and `text`), and saved profile names after `--profile` or `-p`. `eid --model`, and the flags that take a comma-separated list of allowed values, such as `collection items --models`, offer no values on Tab; their `--help` lists the values. Ids and names that live on the server aren\'t completed.
 
-Exits 0 on success. Exits 1 for `mb complete --` with no words after it (`Missing required positional argument: SHELL`), or for a completion request at a `--profile` value when the profiles file can\'t be read, for example without read permission. Exits 2 for a missing or unknown shell (`invalid shell: "pwsh" (expected one of: bash, zsh, fish, powershell)`), or for a completion request at a `--profile` value when the profiles file isn\'t valid JSON.
+Exits 0 on success. Exits 1 for `mb complete --` with no words after it (`Missing required positional argument: SHELL`). Exits 2 for a missing or unknown shell (`invalid shell: "pwsh" (expected one of: bash, zsh, fish, powershell)`), or for a completion request at a `--profile` value when the profiles file can\'t be read (for example, without read permission) or isn\'t valid JSON.
 
 The script asks `mb` for the candidates on every Tab, so completion follows every upgrade. `mb` never edits a startup file.
 
