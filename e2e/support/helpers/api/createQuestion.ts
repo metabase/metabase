@@ -127,7 +127,6 @@ export const question = (
     collection_position,
     embedding_params,
     enable_embedding = false,
-    embedding_type,
   }: QuestionDetails,
   {
     loadMetadata = false,
@@ -166,7 +165,6 @@ export const question = (
         cy.request("PUT", `/api/card/${body.id}`, {
           type,
           enable_embedding,
-          embedding_type,
           embedding_params,
         });
       }
