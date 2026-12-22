@@ -66,16 +66,21 @@ type SetupOpts = {
   rawSeries?: RawSeries | null;
   isRunning?: boolean;
   error?: string;
+  incompleteMessage?: string;
+  isSetupOpen?: boolean;
   isDisplayOpen?: boolean;
 };
 
 const setup = (opts: SetupOpts) => {
   const onToggleDisplay = jest.fn<void, []>();
+  const onOpenSetup = jest.fn<void, []>();
   const getResult = ({
     display = "bar",
     rawSeries = null,
     isRunning = false,
     error,
+    incompleteMessage,
+    isSetupOpen = false,
     isDisplayOpen = false,
   }: SetupOpts) => (
     <AnalysisResult
@@ -84,6 +89,9 @@ const setup = (opts: SetupOpts) => {
       rawSeries={rawSeries}
       isRunning={isRunning}
       error={error}
+      incompleteMessage={incompleteMessage}
+      isSetupOpen={isSetupOpen}
+      onOpenSetup={onOpenSetup}
       isDisplayOpen={isDisplayOpen}
       onToggleDisplay={onToggleDisplay}
     />
@@ -91,6 +99,7 @@ const setup = (opts: SetupOpts) => {
   const { rerender } = renderWithProviders(getResult(opts));
   return {
     onToggleDisplay,
+    onOpenSetup,
     rerender: (newOpts: SetupOpts) => rerender(getResult(newOpts)),
   };
 };
@@ -161,6 +170,47 @@ describe("AnalysisResult", () => {
 
     expect(screen.getByText("The table is gone")).toBeInTheDocument();
     expect(screen.queryByTestId("visualization-root")).not.toBeInTheDocument();
+  });
+
+  describe("with setup to do", () => {
+    const MESSAGE = "Pick at least one group to show.";
+
+    it("says what to do in place of the result, and opens the setup panel", async () => {
+      const { onOpenSetup } = setup({
+        rawSeries: FIRST_RESULT,
+        incompleteMessage: MESSAGE,
+      });
+
+      expect(
+        screen.getByRole("heading", {
+          name: "Finish setting up this analysis",
+        }),
+      ).toBeInTheDocument();
+      expect(screen.getByText(MESSAGE)).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("visualization-root"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Setup" }));
+
+      expect(onOpenSetup).toHaveBeenCalledTimes(1);
+    });
+
+    it("has no button while the setup panel is open", () => {
+      setup({ incompleteMessage: MESSAGE, isSetupOpen: true });
+
+      expect(screen.getByText(MESSAGE)).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Setup" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("doesn't show the error of an analysis that isn't set up", () => {
+      setup({ incompleteMessage: MESSAGE, error: "The table is gone" });
+
+      expect(screen.getByText(MESSAGE)).toBeInTheDocument();
+      expect(screen.queryByText("The table is gone")).not.toBeInTheDocument();
+    });
   });
 
   describe("cohort table", () => {

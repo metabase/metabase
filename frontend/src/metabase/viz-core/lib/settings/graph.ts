@@ -344,7 +344,7 @@ export const STACKABLE_SETTINGS: VisualizationSettingsDefinitions = {
       return t`Stacking`;
     },
     widget: "radio",
-    getProps: () => ({
+    getProps: (_series, settings) => ({
       options: [
         {
           get name() {
@@ -358,12 +358,17 @@ export const STACKABLE_SETTINGS: VisualizationSettingsDefinitions = {
           },
           value: "stacked",
         },
-        {
-          get name() {
-            return t`Stack - 100%`;
-          },
-          value: "normalized",
-        },
+        // Without a meaningful total, the values have no share of one either.
+        ...(settings["graph.tooltip_show_stack_totals"] !== false
+          ? [
+              {
+                get name() {
+                  return t`Stack - 100%`;
+                },
+                value: "normalized",
+              },
+            ]
+          : []),
       ],
     }),
     isValid: (series, settings) => {
@@ -463,6 +468,10 @@ export const TOOLTIP_SETTINGS: VisualizationSettingsDefinitions = {
       );
       return shouldShowComparisonTooltip ? "series_comparison" : "default";
     },
+    getHidden: () => true,
+  },
+  "graph.tooltip_show_stack_totals": {
+    getDefault: () => true,
     getHidden: () => true,
   },
   "graph.tooltip_columns": {

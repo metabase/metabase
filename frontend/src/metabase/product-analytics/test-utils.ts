@@ -174,6 +174,29 @@ export function getHabitInfo(
   return info;
 }
 
+/** A new Lifecycle analysis of an event table, with `changes`. */
+export function createLifecycleAnalysis(
+  tableId: TableId,
+  metadataProvider: Lib.MetadataProvider,
+  changes: LibAnalysis.AnalysisChanges<"lifecycle"> = {},
+): LibAnalysis.Analysis {
+  return LibAnalysis.updateAnalysis(
+    createNewAnalysis("lifecycle", tableId, metadataProvider),
+    changes,
+  );
+}
+
+/** The display info of a Lifecycle analysis. Throws for another kind. */
+export function getLifecycleInfo(
+  analysis: LibAnalysis.Analysis,
+): LibAnalysis.LifecycleAnalysisDisplayInfo {
+  const info = LibAnalysis.displayInfo(analysis);
+  if (info.kind !== "lifecycle") {
+    throw new Error(`Not a Lifecycle analysis: ${info.kind}`);
+  }
+  return info;
+}
+
 /** The display info of a Cohorts analysis. Throws for another kind. */
 export function getCohortsInfo(
   analysis: LibAnalysis.Analysis,

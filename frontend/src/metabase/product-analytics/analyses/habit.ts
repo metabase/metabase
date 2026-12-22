@@ -23,6 +23,7 @@ const PEOPLE_COLUMN = "people";
 const BREAKOUT_COLUMN = "breakout";
 
 const HABIT_OPTIONS: ToolbarOptions = {
+  counting: ["person"],
   granularity: ["day", "week"],
 };
 
@@ -48,6 +49,7 @@ const describePeriods = (
 export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
   options: HABIT_OPTIONS,
   SetupSettings: HabitSetupSettings,
+  getIncompleteMessage: () => null,
   getTitle: ({ granularity }) =>
     granularity === "week"
       ? t`How many weeks did people show up?`

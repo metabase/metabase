@@ -1002,6 +1002,110 @@ describe("NewAnalysisPage", () => {
     });
   });
 
+  describe("lifecycle", () => {
+    const LIFECYCLE_ROUTE = `/product-analysis/new?kind=lifecycle&table=${SET_UP_TABLE.id}`;
+
+    const SESSION_TABLE: Table = {
+      ...SET_UP_TABLE,
+      event_settings: {
+        ...SET_UP_TABLE.event_settings,
+        "columns.session": "user_id",
+      },
+    };
+
+    const findStateCheckbox = (name: RegExp) =>
+      screen.findByRole("checkbox", { name });
+
+    it("starts by week over the past 13 weeks, with every group shown and a breakout", async () => {
+      setup({ initialRoute: LIFECYCLE_ROUTE });
+
+      expect(
+        await screen.findByRole("heading", {
+          name: "Lifecycle analysis on Events",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "by week" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /Previous 13 weeks/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Break out" }),
+      ).toBeInTheDocument();
+      expect(
+        within(
+          screen.getByRole("group", {
+            name: "What event counts as being active?",
+          }),
+        ).getByText("Any event"),
+      ).toBeInTheDocument();
+      const states = within(
+        screen.getByRole("group", { name: "Groups to show" }),
+      ).getAllByRole("checkbox");
+      expect(states).toHaveLength(4);
+      states.forEach((state) => expect(state).toBeChecked());
+    });
+
+    it("counts people, sessions or events, and keeps the choice in the URL", async () => {
+      const { router } = setup({
+        initialRoute: LIFECYCLE_ROUTE,
+        tables: [SESSION_TABLE],
+      });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Count people" }),
+      );
+      expect(
+        (await screen.findAllByRole("menuitem")).map(
+          (item) => item.textContent,
+        ),
+      ).toEqual(["People", "Sessions", "Events"]);
+      await userEvent.click(screen.getByRole("menuitem", { name: "Sessions" }));
+
+      expect(
+        await screen.findByRole("button", { name: "Count sessions" }),
+      ).toBeInTheDocument();
+      expect(getHashAnalysisInfo(router).counting).toBe("session");
+    });
+
+    it("doesn't count sessions on a table without a session column", async () => {
+      setup({ initialRoute: LIFECYCLE_ROUTE });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Count people" }),
+      );
+
+      expect(
+        (await screen.findAllByRole("menuitem")).map(
+          (item) => item.textContent,
+        ),
+      ).toEqual(["People", "Events"]);
+    });
+
+    it("asks for at least one group, and can't be saved without one", async () => {
+      setup({ initialRoute: LIFECYCLE_ROUTE });
+
+      for (const name of [/^New/, /^Returning/, /^Came back/, /^Went quiet/]) {
+        expect(
+          screen.queryByText("Finish setting up this analysis"),
+        ).not.toBeInTheDocument();
+        await userEvent.click(await findStateCheckbox(name));
+      }
+
+      expect(
+        await screen.findByText("Pick at least one group to show."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+      await userEvent.click(await findStateCheckbox(/^Came back/));
+
+      expect(
+        screen.queryByText("Finish setting up this analysis"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe("cohorts", () => {
     const COHORTS_ROUTE = `/product-analysis/new?kind=cohorts&table=${SET_UP_TABLE.id}`;
 

@@ -17,6 +17,7 @@ import {
 } from "metabase/product-analytics-core";
 import { useLocation } from "metabase/router";
 import { Group, Paper, Stack } from "metabase/ui";
+import type { MetabaseAccentColorKey } from "metabase/ui/colors/types";
 import { is403Error } from "metabase/utils/errors";
 import * as Lib from "metabase-lib";
 import * as LibAnalysis from "metabase-lib/analysis";
@@ -140,8 +141,10 @@ export const AnalysisWorkspace = ({
   // A saved analysis opens on its result. A new one opens on its setup, and
   // keeps it and the display panel open through the first save, which opens
   // the saved analysis.
-  const [isSetupOpen, { close: closeSetup, toggle: toggleSetup }] =
-    useDisclosure(saved === undefined || isJustCreated(location.state));
+  const [
+    isSetupOpen,
+    { open: openSetup, close: closeSetup, toggle: toggleSetup },
+  ] = useDisclosure(saved === undefined || isJustCreated(location.state));
   const [isDisplayOpen, { close: closeDisplay, toggle: toggleDisplay }] =
     useDisclosure(isJustCreatedWithDisplay(location.state));
   const [isSegmentsOpen, { close: closeSegments, toggle: toggleSegments }] =
@@ -189,6 +192,7 @@ export const AnalysisWorkspace = ({
     dataset,
     isRunning,
     error: buildError,
+    incompleteMessage,
   } = useAnalysis({
     analysis,
     analysisInfo,
@@ -211,14 +215,10 @@ export const AnalysisWorkspace = ({
     () =>
       eventTable !== undefined &&
       eventQuery !== undefined &&
-      analysisInfo !== undefined
-        ? getRoleColumnChanges({
-            query: eventQuery,
-            table: eventTable,
-            analysisColumns: analysisInfo,
-          })
+      analysis !== undefined
+        ? getRoleColumnChanges({ analysis, eventQuery, table: eventTable })
         : [],
-    [eventTable, eventQuery, analysisInfo],
+    [eventTable, eventQuery, analysis],
   );
   // A saved analysis keeps its person column, which can differ from the
   // table's.
@@ -309,6 +309,7 @@ export const AnalysisWorkspace = ({
     savedCard: saved?.card,
     name: getNewAnalysisTitle(kind, eventTable?.display_name),
     analysis,
+    isIncomplete: incompleteMessage !== null,
     datasetQuery,
     display,
     vizSettings,
@@ -349,9 +350,9 @@ export const AnalysisWorkspace = ({
 
   const displayColors = analysisInfo?.["display.colors"];
   const handleDisplayColorChange = useCallback(
-    (key: string, color: string) =>
+    (key: string, colorName: MetabaseAccentColorKey) =>
       onChangeAnalysis({
-        "display.colors": { ...displayColors, [key]: color },
+        "display.colors": { ...displayColors, [key]: colorName },
       }),
     [displayColors, onChangeAnalysis],
   );
@@ -407,6 +408,7 @@ export const AnalysisWorkspace = ({
               query={query}
               filterQuery={filterQuery}
               breakoutQuery={breakoutQuery}
+              eventQuery={eventQuery}
               areFiltersExpanded={areFiltersExpanded}
               isSegmentsOpen={isSegmentsOpen}
               isSetupOpen={isSetupOpen}
@@ -468,6 +470,9 @@ export const AnalysisWorkspace = ({
                     rawSeries={shownRawSeries}
                     isRunning={isRunning}
                     error={analysisError}
+                    incompleteMessage={incompleteMessage}
+                    isSetupOpen={isSetupOpen}
+                    onOpenSetup={openSetup}
                     mode={mode}
                     isDisplayOpen={isDisplayOpen}
                     onToggleDisplay={toggleDisplay}

@@ -1,9 +1,11 @@
 import type { ComponentType } from "react";
 
+import type { MetabaseAccentColorKey } from "metabase/ui/colors/types";
 import type * as Lib from "metabase-lib";
 import type * as LibAnalysis from "metabase-lib/analysis";
 import type {
   CardDisplayType,
+  ProductAnalysisCounting,
   ProductAnalysisGranularity,
   ProductAnalyticsKind,
   VisualizationSettings,
@@ -13,6 +15,7 @@ import type { DrillValue } from "../drills/drill";
 
 /** What a kind of analysis offers in the toolbar. */
 export type ToolbarOptions = {
+  counting: readonly ProductAnalysisCounting[];
   granularity: readonly ProductAnalysisGranularity[];
 };
 
@@ -29,8 +32,8 @@ export type ColorSlot = {
   /** Its key in the `display.colors` setting. */
   key: string;
   label: string;
-  /** The picked color, or the chart's own. */
-  color: string;
+  /** The picked palette color, or the chart's own. */
+  colorName: MetabaseAccentColorKey;
 };
 
 /** The analysis's queries that the columns of a drill's result come from. */
@@ -42,6 +45,13 @@ export type DrillVizSettingsQueries = {
 export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   options: ToolbarOptions;
   SetupSettings: ComponentType<SetupSettingsProps<K>>;
+  /**
+   * What the user has to do in the setup panel before the analysis has a
+   * result to show. Null when it's set up.
+   */
+  getIncompleteMessage: (
+    info: LibAnalysis.AnalysisDisplayInfo<K>,
+  ) => string | null;
   getTitle: (info: LibAnalysis.AnalysisDisplayInfo<K>) => string;
   getDisplay: (info: LibAnalysis.AnalysisDisplayInfo<K>) => CardDisplayType;
   /** The chart settings the analysis derives, with the picked colors. */

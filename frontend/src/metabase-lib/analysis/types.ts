@@ -5,6 +5,8 @@ import type {
 import type {
   CohortsReturnRule,
   HabitAnalysisValues,
+  LifecycleState,
+  ProductAnalysisColorName,
   ProductAnalysisCounting,
   ProductAnalysisGranularity,
   ProductAnalyticsKind,
@@ -59,8 +61,11 @@ type CommonAnalysisDisplayInfo = {
    * itself aren't among them.
    */
   "display.settings": VisualizationSettings;
-  /** The colors the user picked, by the key of the analysis's color slot. */
-  "display.colors": Record<string, string>;
+  /**
+   * The names of the palette colors the user picked, by the key of the
+   * analysis's color slot.
+   */
+  "display.colors": Partial<Record<string, ProductAnalysisColorName>>;
 };
 
 export type HabitAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
@@ -68,6 +73,17 @@ export type HabitAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
   /** The event that counts as showing up. `null` when every event counts. */
   "habit.active": AnalysisEvent | null;
   "habit.values": HabitAnalysisValues;
+  breakout: BreakoutClause | null;
+};
+
+export type LifecycleAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
+  kind: "lifecycle";
+  /** `null` when the event table had no session column. */
+  "columns.session": ColumnUniqueKey | null;
+  /** The event that counts as being active. `null` when every event counts. */
+  "lifecycle.active": AnalysisEvent | null;
+  /** The states the chart shows. Empty when the user unchecked every one. */
+  "lifecycle.shown": LifecycleState[];
   breakout: BreakoutClause | null;
 };
 
@@ -82,6 +98,7 @@ export type CohortsAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
 
 type AnalysisDisplayInfoByKind = {
   habit: HabitAnalysisDisplayInfo;
+  lifecycle: LifecycleAnalysisDisplayInfo;
   cohorts: CohortsAnalysisDisplayInfo;
 };
 

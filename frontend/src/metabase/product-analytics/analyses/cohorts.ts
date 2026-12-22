@@ -21,6 +21,7 @@ const AVG_EVENTS_COLUMN = "avg_events";
 const EVENTS_COLUMN = "events";
 
 const COHORTS_OPTIONS: ToolbarOptions = {
+  counting: ["person"],
   granularity: ["day", "week", "month"],
 };
 
@@ -79,6 +80,7 @@ const describeReturn = (
 export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
   options: COHORTS_OPTIONS,
   SetupSettings: CohortsSetupSettings,
+  getIncompleteMessage: () => null,
   getTitle: () => t`Do people keep coming back?`,
   getDisplay: () => "cohort",
   getVizSettings: () => ({
