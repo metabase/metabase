@@ -9,7 +9,7 @@
   "Strip the namespace from permission keywords for a flatter JSON response.
   e.g. {:permission/metabot :yes} → {:metabot :yes}"
   [perms]
-  (into {} (map (fn [[k v]] [(keyword (name k)) v])) perms))
+  (update-keys perms (comp keyword name)))
 
 (def ^:private user-permissions-response-schema
   [:map

@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb dashboard"
-summary: "Manage Metabase dashboards."
+summary: "Manage dashboards."
 ---
 
 # mb dashboard
 
-Manage Metabase dashboards.
+Manage dashboards.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

@@ -52,7 +52,7 @@ export const HealthCheckCard = ({ check }: HealthCheckCardProps) => {
               <SeverityBadge
                 severity={check.severity}
                 isAffecting={isFailing}
-                size="xs"
+                size="sm"
               />
             </Group>
             <Text c="text-secondary">{check.description}</Text>
@@ -76,7 +76,7 @@ export const HealthCheckCard = ({ check }: HealthCheckCardProps) => {
                 {isAdmin ? t`How to fix` : t`How an admin can fix this`}
               </Text>
               {check.requires_restart && (
-                <Badge color="neutral" variant="light" size="xs">
+                <Badge color="neutral" variant="light" size="sm">
                   {t`Requires a restart`}
                 </Badge>
               )}

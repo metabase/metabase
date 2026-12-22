@@ -15,6 +15,7 @@ Every command on this page needs `remoteSync` (token remote_sync).
 Agent skills:
 
 - `mb skills get git-sync`: import/export round-trip and dirty checks
+- `mb skills get serialization`: lint a branch\'s files before an import
 
 Only admins can run these commands: the server refuses anyone else (exit 1). The tracked branch is a setting only admins see, so a command that needs it refuses first (exit 2) when it can\'t read one.
 

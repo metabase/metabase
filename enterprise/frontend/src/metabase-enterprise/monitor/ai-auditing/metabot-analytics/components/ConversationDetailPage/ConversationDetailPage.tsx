@@ -16,7 +16,7 @@ import {
 } from "metabase/metabot/components/MetabotChat/MetabotChatMessage";
 import { getIssueTypeLabel } from "metabase/metabot/components/MetabotChat/feedback-issue-types";
 import { useBranchableMessages } from "metabase/metabot/hooks";
-import { isTextPart } from "metabase/metabot/state";
+import { getMetabotName, isTextPart } from "metabase/metabot/state";
 import type {
   MetabotDebugToolCallMessage,
   MetabotMessage,
@@ -258,6 +258,7 @@ export function ConversationDetailPage() {
                       feedback={item}
                       messages={conversationMessages}
                       conversationId={convoId}
+                      profileId={conversation.profile_id}
                     />
                   ))}
                 </Stack>
@@ -288,6 +289,7 @@ export function ConversationDetailPage() {
                   debug
                   readonly
                   conversationId={convoId}
+                  profileId={conversation.profile_id}
                   onToolCallSelect={handleToolCallSelect}
                   renderPartAside={(message, part) => {
                     const rowKey = getTimelineRowKey(message.id, part?.id);
@@ -420,11 +422,16 @@ function FeedbackCard({
   feedback,
   messages,
   conversationId,
+  profileId,
 }: {
   feedback: ConversationFeedback;
   messages: MetabotMessage[];
   conversationId: string;
+  profileId: ConversationDetail["profile_id"];
 }) {
+  const metabotName = useSelector((state) =>
+    getMetabotName(state, conversationId, profileId),
+  );
   const agentResponse = useMemo(() => {
     const message = feedback.external_id
       ? messages.find(({ externalId }) => externalId === feedback.external_id)
@@ -449,7 +456,7 @@ function FeedbackCard({
           />
           <Text fw={700}>{feedback.positive ? t`Positive` : t`Negative`}</Text>
           {!feedback.positive && feedback.issue_type && (
-            <Badge color="negative" ml="xxs" size="sm">
+            <Badge color="negative" ml="xxs" size="lg">
               {getIssueTypeLabel(feedback.issue_type)}
             </Badge>
           )}
@@ -467,6 +474,7 @@ function FeedbackCard({
             readonly
             hideActions
             conversationId={conversationId}
+            metabotName={metabotName}
             submittedFeedback={undefined}
             bg="background_page-secondary"
             p="lg"

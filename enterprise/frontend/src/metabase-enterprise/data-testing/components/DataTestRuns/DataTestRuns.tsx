@@ -42,7 +42,7 @@ export function DataTestRuns<K extends DataTestType>({
 }: DataTestRunsProps<K>) {
   const definition = getDataTestTypeDefinition(testType);
   const {
-    data: test,
+    test,
     isLoading: isLoadingTest,
     error: testError,
   } = useDataTestWithPolling(definition, testId);

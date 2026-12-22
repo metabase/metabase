@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb snippet"
-summary: "Manage Metabase native query snippets."
+summary: "Manage native query snippets."
 ---
 
 # mb snippet
 
-Manage Metabase native query snippets.
+Manage native query snippets.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

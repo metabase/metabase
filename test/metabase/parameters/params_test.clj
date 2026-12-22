@@ -8,6 +8,8 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.parameters.params :as params]
    [metabase.public-sharing-rest.api-test :as public-test]
+   [metabase.query-processor :as qp]
+   [metabase.query-processor.card :as qp.card]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -351,3 +353,42 @@
                          (#'params/dashcards->param-id->field-ids (:dashcards (t2/hydrate % [:dashcards :card :series]))))
                        dashboards)
                  (:values (hydrate 6)))))))))
+
+(deftest dashcard-mapping-targets-expression-test
+  (testing "a custom column is an `:expression` only when a filter on it runs, else a `:column` with no Field"
+    (let [mp     (mt/metadata-provider)
+          price  (lib.metadata/field mp (mt/id :venues :price))
+          venues (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          up     (lib/expression venues "Up" (lib/+ price 1))
+          later  (-> venues
+                     (lib/breakout price)
+                     lib/append-stage
+                     (lib/expression "Up" (lib/+ 1 1)))]
+      (mt/with-temp [:model/Card {source :id}     {:dataset_query up}
+                     :model/Card {model :id}      {:dataset_query up :type :model}
+                     :model/Card {on-source :id}  {:dataset_query (lib/query mp (lib.metadata/card mp source))}
+                     :model/Card {two-stages :id} {:dataset_query later}]
+        (doseq [[message card-id column-name stage-number kind]
+                [["a custom column of the question"               source     "Up"     nil :expression]
+                 ["the same, with its stage"                      source     "Up"     0   :expression]
+                 ["a renamed or removed custom column"            source     "Old up" nil :column]
+                 ["a custom column of an earlier stage"           source     "Up"     1   :column]
+                 ["a custom column of the stage of the target"    two-stages "Up"     1   :expression]
+                 ["a custom column of a later stage"              two-stages "Up"     nil :column]
+                 ["a custom column of the source question"        on-source  "Up"     nil :column]
+                 ["a custom column of a model"                    model      "Up"     nil :expression]
+                 ["the results of a model"                        model      "Up"     0   :column]]]
+          (testing message
+            (let [card   (t2/select-one :model/Card :id card-id)
+                  target (cond-> [:dimension [:expression column-name]]
+                           stage-number (conj {:stage-number stage-number}))
+                  run    #(qp/process-query
+                           (qp.card/query-for-card card [{:id "p" :type :number/= :value [2] :target target}] nil nil))]
+              (is (=? [{:kind kind :field-id nil :column-name column-name}]
+                      (params/dashcard-mapping-targets
+                       [[{:id 1 :dashboard_id 1 :card_id card-id :card card :series []}
+                         {:parameter_id "p" :card_id card-id :target target}]])))
+              (testing "as the query processor finds it"
+                (if (= :expression kind)
+                  (is (=? {:status :completed} (run)))
+                  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"(?i)no expression named" (run))))))))))))
