@@ -152,6 +152,49 @@ describe("FilterStep", () => {
     expect(screen.getByText("Total is greater than 20")).toBeInTheDocument();
   });
 
+  it("should remove filters", async () => {
+    const { getRecentQuery, getRecentFilterName } = setupWithQueryUpdates({
+      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            filters: [
+              {
+                type: "operator",
+                operator: ">",
+                args: [
+                  { type: "column", name: "TOTAL" },
+                  { type: "literal", value: 20 },
+                ],
+              },
+              {
+                type: "operator",
+                operator: "<",
+                args: [
+                  { type: "column", name: "QUANTITY" },
+                  { type: "literal", value: 5 },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    await userEvent.click(screen.getAllByLabelText("close icon")[0]);
+    expect(
+      screen.queryByText("Total is greater than 20"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Quantity is less than 5")).toBeInTheDocument();
+    expect(getRecentFilterName()).toBe("Quantity is less than 5");
+
+    await userEvent.click(screen.getByLabelText("close icon"));
+    expect(
+      screen.getByText("Add filters to narrow your answer"),
+    ).toBeInTheDocument();
+    expect(Lib.filters(getRecentQuery(), 0)).toHaveLength(0);
+  });
+
   describe("custom columns", () => {
     it("should add a date range filter to a custom column", async () => {
       const { getRecentQuery, getRecentFilter } = setupWithQueryUpdates({

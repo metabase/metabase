@@ -34,20 +34,34 @@ import type { State } from "metabase/redux/store";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, columnFinder } from "metabase-lib/test-helpers";
-import type { Database, Dataset, FieldValuesType } from "metabase-types/api";
+import type {
+  Database,
+  Dataset,
+  Field,
+  FieldValuesType,
+} from "metabase-types/api";
 import {
+  createMockCard,
+  createMockColumn,
   createMockDataset,
   createMockFieldDimension,
   createMockFieldValues,
 } from "metabase-types/api/mocks";
 import {
   ORDERS,
+  ORDERS_ID,
   PEOPLE,
+  PEOPLE_ID,
   PRODUCTS,
+  PRODUCTS_ID,
   PRODUCT_CATEGORY_VALUES,
+  SAMPLE_DB_ID,
   createOrdersProductIdField,
+  createOrdersQuantityField,
   createOrdersTable,
+  createPeopleIdField,
   createPeopleTable,
+  createProductsCategoryField,
   createProductsTable,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
@@ -133,6 +147,156 @@ const getFilterNames = (query: Lib.Query, stageIndex: number) =>
   Lib.filters(query, stageIndex).map(
     (filter) => Lib.displayInfo(query, stageIndex, filter).displayName,
   );
+
+type ColumnSource = "table" | "model" | "native model";
+
+type ModelColumn = {
+  tableId: number;
+  fieldName: string;
+  fieldDisplayName: string;
+  createField: (opts: Partial<Field>) => Field;
+};
+
+type Remapping = ModelColumn & {
+  name: string;
+  fieldId: number;
+  displayFieldId: number;
+  value: number;
+  label: string;
+  searchText: string;
+};
+
+const REMAPPINGS: Remapping[] = [
+  {
+    name: "type/PK -> type/Name remapping",
+    tableId: PEOPLE_ID,
+    fieldId: PEOPLE.ID,
+    displayFieldId: PEOPLE.NAME,
+    fieldName: "ID",
+    fieldDisplayName: "ID",
+    createField: createPeopleIdField,
+    value: 1,
+    label: "Hudson Borer",
+    searchText: "hud",
+  },
+  {
+    name: "type/FK -> column remapping",
+    tableId: ORDERS_ID,
+    fieldId: ORDERS.PRODUCT_ID,
+    displayFieldId: PRODUCTS.TITLE,
+    fieldName: "PRODUCT_ID",
+    fieldDisplayName: "Product ID",
+    createField: (opts) =>
+      createOrdersProductIdField({
+        dimensions: [
+          createMockFieldDimension({
+            field_id: ORDERS.PRODUCT_ID,
+            type: "external",
+            human_readable_field_id: PRODUCTS.TITLE,
+          }),
+        ],
+        ...opts,
+      }),
+    value: 1,
+    label: "Rustic Paper Wallet",
+    searchText: "rus",
+  },
+];
+
+const CATEGORY_COLUMN: ModelColumn = {
+  tableId: PRODUCTS_ID,
+  fieldName: "CATEGORY",
+  fieldDisplayName: "Category",
+  createField: createProductsCategoryField,
+};
+
+const REMAPPED_CASES: {
+  source: ColumnSource;
+  hasFieldValues: FieldValuesType;
+}[] = [
+  { source: "table", hasFieldValues: "list" },
+  { source: "table", hasFieldValues: "search" },
+  { source: "model", hasFieldValues: "list" },
+  { source: "model", hasFieldValues: "search" },
+  { source: "native model", hasFieldValues: "list" },
+  { source: "native model", hasFieldValues: "search" },
+];
+
+const MODEL_ID = 10;
+
+const getColumnName = (column: ModelColumn, source: ColumnSource) =>
+  source === "native model" ? column.fieldName : column.fieldDisplayName;
+
+const createModelSetup = ({
+  column,
+  source,
+  hasFieldValues,
+}: {
+  column: ModelColumn;
+  source: ColumnSource;
+  hasFieldValues: FieldValuesType;
+}) => {
+  const field = column.createField({ has_field_values: hasFieldValues });
+  const tables = [
+    createOrdersTable(),
+    createPeopleTable(),
+    createProductsTable(),
+  ].map((table) => ({
+    ...table,
+    fields: table.fields?.map((tableField) =>
+      tableField.id === field.id ? field : tableField,
+    ),
+  }));
+  const database = createSampleDatabase({ tables });
+  const databaseState = createMockState({
+    entities: createMockEntitiesState({ databases: [database] }),
+  });
+  const databaseProvider = selectMetadataProvider(databaseState, database.id);
+  const isNative = source === "native model";
+  const columnName = getColumnName(column, source);
+  const model = createMockCard({
+    id: MODEL_ID,
+    type: "model",
+    dataset_query: isNative
+      ? Lib.createTestJsNativeQuery(databaseProvider, {
+          query: "select * from source",
+        })
+      : Lib.createTestJsQuery(databaseProvider, {
+          stages: [{ source: { type: "table", id: column.tableId } }],
+        }),
+    result_metadata: [
+      createMockColumn({
+        id: field.id,
+        table_id: column.tableId,
+        name: column.fieldName,
+        display_name: columnName,
+        base_type: field.base_type,
+        effective_type: field.effective_type,
+        semantic_type: field.semantic_type,
+        source: isNative ? "native" : "fields",
+        field_ref: isNative
+          ? ["field", column.fieldName, { "base-type": field.base_type }]
+          : ["field", field.id, null],
+      }),
+    ],
+  });
+  const state = createMockState({
+    entities: createMockEntitiesState({
+      databases: [database],
+      questions: [model],
+    }),
+  });
+  const provider = selectMetadataProvider(state, database.id);
+  const query =
+    source === "table"
+      ? Lib.createTestQuery(provider, {
+          stages: [{ source: { type: "table", id: column.tableId } }],
+        })
+      : Lib.createTestQuery(provider, {
+          stages: [{ source: { type: "card", id: MODEL_ID } }],
+        });
+  return { state, query };
+};
 
 describe("QueryFilterBar", () => {
   it("shows a number operator as a math symbol", async () => {
@@ -1160,6 +1324,420 @@ describe("QueryFilterBar", () => {
       expect(getFilterNames(getNewQuery(), 0)).toEqual([
         "Tax is greater than 5",
       ]);
+    });
+  });
+
+  describe("filter scenarios", () => {
+    const provider = selectMetadataProvider(storeInitialState, SAMPLE_DB_ID);
+
+    const typeColumn = async (text: string, column: RegExp) => {
+      await focusBar();
+      await typeText(text);
+      const [option] = screen.getAllByRole("option", { name: column });
+      await userEvent.click(option);
+    };
+
+    const pickOption = async (name: string) =>
+      userEvent.click(await screen.findByRole("option", { name }));
+
+    const getCheckedOptions = () =>
+      screen
+        .getAllByRole("option")
+        .filter((option) => option.getAttribute("aria-checked") === "true")
+        .map((option) => option.textContent);
+
+    const getStageFilterValues = (query: Lib.Query, stageIndex: number) =>
+      Lib.filters(query, stageIndex).map((filter) => {
+        const parts = Lib.filterParts(query, stageIndex, filter);
+        return parts && "values" in parts ? parts.values : null;
+      });
+
+    const removePill = (index: number) =>
+      userEvent.click(
+        within(screen.getAllByTestId("filter-pill")[index]).getByLabelText(
+          "Remove filter",
+        ),
+      );
+
+    beforeEach(() => {
+      setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
+    });
+
+    it("filters a joined, summarized question before and after the aggregation (metabase#13534, metabase#11957, metabase#24994)", async () => {
+      const joinedQuery = Lib.createTestQuery(provider, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            joins: [
+              {
+                source: { type: "table", id: PRODUCTS_ID },
+                strategy: "left-join",
+                conditions: [
+                  {
+                    operator: "=",
+                    left: { type: "column", name: "PRODUCT_ID" },
+                    right: { type: "column", name: "ID" },
+                  },
+                ],
+              },
+            ],
+            aggregations: [{ type: "operator", operator: "count", args: [] }],
+          },
+        ],
+      });
+      const category = checkNotNull(
+        Lib.breakoutableColumns(joinedQuery, 0).find(
+          (column) =>
+            Lib.displayInfo(joinedQuery, 0, column).longDisplayName ===
+            "Products → Category",
+        ),
+      );
+      const query = Lib.breakout(joinedQuery, 0, category);
+      const { getNewQuery } = await setup({ query });
+
+      await typeColumn("category", /Category$/);
+      await userEvent.click(
+        within(screen.getByRole("listbox")).getByText("is not", {
+          exact: true,
+        }),
+      );
+      await pickOption("Gizmo");
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Category is not Gizmo",
+      ]);
+      expect(getPillTexts()).toEqual(["Products → Categoryis notGizmo"]);
+
+      await typeColumn("count", /Count$/);
+      await typeText("greater than");
+      await userEvent.keyboard("{Enter}");
+      await typeText("4000");
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterNames(getNewQuery(), 1)).toEqual([
+        "Count is greater than 4000",
+      ]);
+
+      await editPill(0);
+      expect(
+        await screen.findByRole("option", { name: "Gizmo" }),
+      ).toBeChecked();
+      await pickOption("Widget");
+      await userEvent.keyboard("{Enter}");
+      expect(getStageFilterValues(getNewQuery(), 0)).toEqual([
+        ["Gizmo", "Widget"],
+      ]);
+      expect(getFilterNames(getNewQuery(), 1)).toEqual([
+        "Count is greater than 4000",
+      ]);
+
+      await removePill(0);
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([]);
+      expect(getFilterNames(getNewQuery(), 1)).toEqual([
+        "Count is greater than 4000",
+      ]);
+    });
+
+    it("adds a filter to the first stage of a question summarized twice (metabase#15620)", async () => {
+      const query = Lib.createTestQuery(provider, {
+        stages: [
+          {
+            source: { type: "table", id: PRODUCTS_ID },
+            aggregations: [{ type: "operator", operator: "count", args: [] }],
+            breakouts: [{ type: "column", name: "CREATED_AT", unit: "month" }],
+          },
+          {
+            aggregations: [
+              {
+                type: "operator",
+                operator: "avg",
+                args: [{ type: "column", name: "count" }],
+              },
+            ],
+          },
+        ],
+      });
+      const { getNewQuery } = await setup({ query });
+
+      await typeColumn("category", /Category$/);
+      await userEvent.click(
+        within(screen.getByRole("listbox")).getByText("is", { exact: true }),
+      );
+      await pickOption("Gizmo");
+      await userEvent.keyboard("{Enter}");
+
+      expect(getFilterNames(getNewQuery(), 0)).toEqual(["Category is Gizmo"]);
+      expect(getFilterNames(getNewQuery(), 1)).toEqual([]);
+    });
+
+    it("edits one of two filters on the same column (metabase#16621, metabase#24664)", async () => {
+      const emptyQuery = createQuery();
+      const category = findStringColumn(emptyQuery, "PRODUCTS", "CATEGORY");
+      const query = ["Gadget", "Doohickey"].reduce(
+        (query, value) =>
+          Lib.filter(
+            query,
+            0,
+            Lib.stringFilterClause({
+              operator: "=",
+              column: category,
+              values: [value],
+              options: {},
+            }),
+          ),
+        emptyQuery,
+      );
+      const { getNewQuery } = await setup({ query });
+
+      await editPill(0);
+      await screen.findByRole("option", { name: "Gizmo" });
+      expect(getCheckedOptions()).toEqual(["Gadget"]);
+      await pickOption("Gizmo");
+      await userEvent.keyboard("{Enter}");
+      expect(getStageFilterValues(getNewQuery(), 0)).toEqual([
+        ["Gadget", "Gizmo"],
+        ["Doohickey"],
+      ]);
+
+      await editPill(1);
+      await screen.findByRole("option", { name: "Widget" });
+      expect(getCheckedOptions()).toEqual(["Doohickey"]);
+      await pickOption("Widget");
+      await userEvent.keyboard("{Enter}");
+      expect(getStageFilterValues(getNewQuery(), 0)).toEqual([
+        ["Gadget", "Gizmo"],
+        ["Doohickey", "Widget"],
+      ]);
+
+      await editPill(0);
+      await screen.findByRole("option", { name: "Widget" });
+      expect(getCheckedOptions()).toEqual(["Gadget", "Gizmo"]);
+    });
+
+    it("edits an excluded days filter and keeps the current interval of a relative date filter (metabase#21979, metabase#12457)", async () => {
+      const { getNewQuery } = await setup();
+
+      await typeColumn("created at", /Created At$/);
+      await pickOption("Exclude…");
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Days of the week…" }),
+      );
+      await userEvent.click(screen.getByLabelText("Monday"));
+      await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Created At excludes Mondays",
+      ]);
+
+      await editPill(0);
+      expect(await screen.findByLabelText("Monday")).toBeChecked();
+      await userEvent.click(screen.getByLabelText("Monday"));
+      await userEvent.click(screen.getByLabelText("Thursday"));
+      await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Created At excludes Thursdays",
+      ]);
+
+      await typeColumn("created at", /Created At$/);
+      await pickOption("Relative date range…");
+      await userEvent.click(
+        await screen.findByRole("tab", { name: "Previous" }),
+      );
+      await userEvent.click(screen.getByLabelText(/^Include/));
+      await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+      expect(getPillTexts()).toEqual([
+        "Created AtinPrevious 30 days or today",
+        "Created AtexcludesThursday",
+      ]);
+
+      await editPill(0);
+      expect(
+        await screen.findByTestId("include-current-interval-option"),
+      ).toBeChecked();
+    });
+
+    it("filters by empty values and ignores the case (metabase#14959)", async () => {
+      const { getNewQuery } = await setup();
+
+      await typeColumn("vendor", /Vendor$/);
+      await typeText("empty");
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterNames(getNewQuery(), 0)).toEqual(["Vendor is empty"]);
+
+      await userEvent.click(
+        within(screen.getByTestId("filter-pill")).getByText("empty"),
+      );
+      await pickOption("not empty");
+      expect(getFilterNames(getNewQuery(), 0)).toEqual(["Vendor is not empty"]);
+
+      await removePill(0);
+      await typeColumn("rating", /Rating$/);
+      await typeText("empty");
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterNames(getNewQuery(), 0)).toEqual(["Rating is empty"]);
+
+      await removePill(0);
+      await typeColumn("vendor", /Vendor$/);
+      await typeText("contains");
+      await userEvent.keyboard("{Enter}");
+      await typeText("MULLER");
+      await userEvent.keyboard("{Enter}");
+      const query = getNewQuery();
+      const [filter] = Lib.filters(query, 0);
+      expect(Lib.stringFilterParts(query, 0, filter)).toMatchObject({
+        operator: "contains",
+        values: ["MULLER"],
+        options: { caseSensitive: false },
+      });
+    });
+
+    it("edits date filters on a coerced column and on custom expressions (metabase#13235, QUE-2567)", async () => {
+      const ordersFields = createOrdersTable().fields ?? [];
+      const database = createSampleDatabase({
+        tables: [
+          createOrdersTable({
+            fields: ordersFields.map((field) =>
+              field.id === ORDERS.QUANTITY
+                ? createOrdersQuantityField({
+                    coercion_strategy: "Coercion/UNIXSeconds->DateTime",
+                    effective_type: "type/DateTime",
+                    semantic_type: null,
+                  })
+                : field,
+            ),
+          }),
+          createPeopleTable(),
+          createProductsTable(),
+        ],
+      });
+      const state = createMockState({
+        entities: createMockEntitiesState({ databases: [database] }),
+      });
+      const emptyQuery = Lib.createTestQuery(
+        selectMetadataProvider(state, database.id),
+        DEFAULT_TEST_QUERY,
+      );
+      const createdAt = columnFinder(
+        emptyQuery,
+        Lib.expressionableColumns(emptyQuery, 0),
+      )("ORDERS", "CREATED_AT");
+      const query = Lib.expression(
+        Lib.expression(
+          emptyQuery,
+          0,
+          "Foo",
+          Lib.expressionClause("datetime-add", [createdAt, 5, "day"]),
+        ),
+        0,
+        "Bar",
+        Lib.expressionClause("datetime", ["2028-12-24"]),
+      );
+      const { getNewQuery } = await setup({ query, database, state });
+
+      const columns = ["Foo", "Bar", "Quantity"];
+      for (const column of columns) {
+        await typeColumn(column.toLowerCase(), new RegExp(`${column}$`));
+        await pickOption("Previous 12 months");
+      }
+      expect(getFilterNames(getNewQuery(), 0)).toHaveLength(3);
+
+      for (const column of columns) {
+        const pill = screen
+          .getAllByTestId("filter-pill")
+          .find((pill) => pill.textContent?.startsWith(column));
+        await userEvent.click(
+          within(checkNotNull(pill)).getByText("in previous 12 months"),
+        );
+        await pickOption("Previous 30 days");
+      }
+      expect(getPillTexts().toSorted()).toEqual([
+        "Barin previous 30 days",
+        "Fooin previous 30 days",
+        "Quantityin previous 30 days",
+      ]);
+      expect(getFilterNames(getNewQuery(), 0)).toHaveLength(3);
+    });
+
+    it("loads the values of a model column again after the filter is dropped (metabase#34414)", async () => {
+      const { state, query } = createModelSetup({
+        column: CATEGORY_COLUMN,
+        source: "model",
+        hasFieldValues: "list",
+      });
+      await setup({ query, state });
+
+      for (const attempt of [1, 2]) {
+        await typeColumn("category", /Category$/);
+        await userEvent.click(
+          within(screen.getByRole("listbox")).getByText("is", { exact: true }),
+        );
+        for (const name of ["Doohickey", "Gadget", "Gizmo", "Widget"]) {
+          expect(
+            await screen.findByRole("option", { name }),
+          ).toBeInTheDocument();
+        }
+        if (attempt === 1) {
+          await userEvent.keyboard("{Escape}");
+        }
+      }
+    });
+
+    describe.each(REMAPPINGS)("$name (metabase#45063)", (remapping) => {
+      it.each(REMAPPED_CASES)(
+        "picks a value by its display value in a $source with $hasFieldValues values",
+        async ({ source, hasFieldValues }) => {
+          const { state, query } = createModelSetup({
+            column: remapping,
+            source,
+            hasFieldValues,
+          });
+          const { fieldId, displayFieldId, value, label, searchText } =
+            remapping;
+          if (hasFieldValues === "list") {
+            setupFieldValuesEndpoint(
+              createMockFieldValues({
+                field_id: fieldId,
+                values: [[value, label]],
+              }),
+            );
+          } else {
+            setupFieldSearchValuesEndpoint(
+              fieldId,
+              displayFieldId,
+              searchText,
+              [[value, label]],
+            );
+          }
+          setupRemappedFieldValueEndpoint(
+            fieldId,
+            displayFieldId,
+            String(value),
+            [value, label],
+          );
+          const { getNewQuery } = await setup({ query, state });
+
+          const columnName = getColumnName(remapping, source);
+          await focusBar();
+          await typeText(columnName.toLowerCase());
+          await userEvent.keyboard("{Enter}");
+          await userEvent.click(
+            within(screen.getByRole("listbox")).getByText("is", {
+              exact: true,
+            }),
+          );
+          if (hasFieldValues === "search") {
+            await typeText(searchText);
+          }
+          await pickOption(label);
+          await userEvent.keyboard("{Enter}");
+
+          expect(getStageFilterValues(getNewQuery(), 0)).toEqual([[value]]);
+          expect(getPillTexts()).toEqual([`${columnName}=${value}`]);
+
+          await editPill(0);
+          expect(
+            await screen.findByRole("option", { name: label }),
+          ).toBeChecked();
+        },
+      );
     });
   });
 });

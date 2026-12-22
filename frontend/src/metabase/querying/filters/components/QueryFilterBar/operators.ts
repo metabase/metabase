@@ -129,8 +129,34 @@ export const getOperators = (
 export const findOperator = (column: Lib.ColumnMetadata, key: string) =>
   getColumnOperators(column).find(({ operator }) => operator === key);
 
-const parseValue = (column: Lib.ColumnMetadata, value: string) =>
-  Lib.isNumeric(column) ? parseNumber(value) : value;
+const BIG_INTEGER_TYPE = "type/BigInteger";
+
+const toBigIntegerClause = (value: bigint): Lib.ExpressionParts => ({
+  operator: "value",
+  options: {
+    "base-type": BIG_INTEGER_TYPE,
+    "effective-type": BIG_INTEGER_TYPE,
+  },
+  args: [String(value)],
+});
+
+const parseValue = (column: Lib.ColumnMetadata, value: string) => {
+  const parsedValue = Lib.isNumeric(column) ? parseNumber(value) : value;
+  return typeof parsedValue === "bigint"
+    ? toBigIntegerClause(parsedValue)
+    : parsedValue;
+};
+
+export const readValue = (arg: Lib.ExpressionArg | Lib.ExpressionParts) => {
+  if (typeof arg !== "object") {
+    return String(arg);
+  }
+  const isBigInteger =
+    Lib.isExpressionParts(arg) &&
+    arg.operator === "value" &&
+    arg.options["base-type"] === BIG_INTEGER_TYPE;
+  return isBigInteger ? String(arg.args[0]) : null;
+};
 
 export const buildFilterClause = (
   column: Lib.ColumnMetadata,

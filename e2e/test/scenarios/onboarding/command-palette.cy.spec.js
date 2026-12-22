@@ -533,11 +533,11 @@ describe("shortcuts", () => {
     // This is a bit strange, but we need to focus something or pressing f
     // will open expand the spec list in cypress
     // Filter
-    cy.findByTestId("question-filter-header").should("exist").focus();
-    cy.findByRole("dialog", { name: /filter/i }).should("not.exist");
+    cy.findByTestId("filters-visibility-control").should("exist").focus();
+    H.queryBuilderFiltersPanel().should("not.exist");
     cy.realPress("f");
-    cy.findByRole("dialog", { name: /filter/i }).should("exist");
-    cy.realPress("Escape");
+    H.queryBuilderFiltersPanel().find(".ProseMirror").should("be.focused");
+    H.blurFilterBar();
 
     // Summarize sidebar
     cy.realPress("s");

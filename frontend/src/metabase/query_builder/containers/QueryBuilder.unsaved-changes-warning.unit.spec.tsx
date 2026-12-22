@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import { setupJestCanvasMock } from "jest-canvas-mock";
 
+import { getPillTexts, pickColumnAndOperator } from "__support__/filter-bar";
 import {
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
@@ -71,6 +72,7 @@ describe("QueryBuilder - unsaved changes warning", () => {
 
   afterEach(() => {
     HTMLElement.prototype.scrollBy = scrollBy;
+    delete window.overrideIsWithinIframe;
 
     jest.resetAllMocks();
     setupJestCanvasMock();
@@ -993,18 +995,21 @@ describe("QueryBuilder - unsaved changes warning", () => {
 
     const removeFilterInNotebookAndVisualize = async (
       router: { location: { pathname: string } },
-      filterName: string,
+      pillText: string,
     ) => {
       await userEvent.click(screen.getByTestId("notebook-button"));
       const filterStep = await screen.findByTestId("step-filter-0-0");
-      expect(within(filterStep).getByText(filterName)).toBeInTheDocument();
-      await userEvent.click(within(filterStep).getByLabelText("close icon"));
-      await waitFor(() =>
-        expect(
-          within(filterStep).queryByText(filterName),
-        ).not.toBeInTheDocument(),
-      );
+      await waitFor(() => expect(getPillTexts()).toEqual([pillText]));
+      await userEvent.click(within(filterStep).getByLabelText("Remove filter"));
+      await waitFor(() => expect(getPillTexts()).toEqual([]));
 
+      await visualizeWithoutFilters(router);
+      expect(getPillTexts()).toEqual([]);
+    };
+
+    const visualizeWithoutFilters = async (router: {
+      location: { pathname: string };
+    }) => {
       const runCount = getDatasetRunCount();
       await userEvent.click(screen.getByRole("button", { name: "Visualize" }));
       await waitFor(() =>
@@ -1016,7 +1021,6 @@ describe("QueryBuilder - unsaved changes warning", () => {
         screen.queryByTestId("leave-confirmation"),
       ).not.toBeInTheDocument();
       expect(router.location.pathname).toBe("/question");
-      expect(screen.queryByTestId("qb-filters-panel")).not.toBeInTheDocument();
       expect(screen.getByText("Showing 3 rows")).toBeInTheDocument();
     };
 
@@ -1037,17 +1041,34 @@ describe("QueryBuilder - unsaved changes warning", () => {
       await userEvent.click(
         within(popover).getByRole("button", { name: "Add filter" }),
       );
-      expect(
-        await within(await screen.findByTestId("qb-filters-panel")).findByText(
-          "Category is Gadget",
-        ),
-      ).toBeInTheDocument();
+      await waitFor(() => expect(getPillTexts()).toEqual(["CategoryisGadget"]));
       await waitForFilteredRun(runCount, "Gadget");
 
-      await removeFilterInNotebookAndVisualize(router, "Category is Gadget");
+      await removeFilterInNotebookAndVisualize(router, "CategoryisGadget");
     });
 
-    it("does not show the warning after adding a filter with the filter picker", async () => {
+    it("does not show the warning after adding a filter with the filter bar", async () => {
+      const { router } = await setupProductsQuestion();
+
+      await userEvent.click(
+        within(screen.getByTestId("qb-header")).getByRole("button", {
+          name: /Filter/,
+        }),
+      );
+      await pickColumnAndOperator("Category", "is");
+      await userEvent.click(
+        await screen.findByRole("option", { name: "Gadget" }),
+      );
+      const runCount = getDatasetRunCount();
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => expect(getPillTexts()).toEqual(["CategoryisGadget"]));
+      await waitForFilteredRun(runCount, "Gadget");
+
+      await removeFilterInNotebookAndVisualize(router, "CategoryisGadget");
+    });
+
+    it("does not show the warning after adding a filter with the legacy filter picker in embedding", async () => {
+      window.overrideIsWithinIframe = true;
       const { router } = await setupProductsQuestion();
 
       await userEvent.click(
@@ -1069,7 +1090,20 @@ describe("QueryBuilder - unsaved changes warning", () => {
       ).toBeInTheDocument();
       await waitForFilteredRun(runCount, "Gadget");
 
-      await removeFilterInNotebookAndVisualize(router, "Category is Gadget");
+      await userEvent.click(screen.getByTestId("notebook-button"));
+      const filterStep = await screen.findByTestId("step-filter-0-0");
+      expect(
+        within(filterStep).getByText("Category is Gadget"),
+      ).toBeInTheDocument();
+      await userEvent.click(within(filterStep).getByLabelText("close icon"));
+      await waitFor(() =>
+        expect(
+          within(filterStep).queryByText("Category is Gadget"),
+        ).not.toBeInTheDocument(),
+      );
+
+      await visualizeWithoutFilters(router);
+      expect(screen.queryByTestId("qb-filters-panel")).not.toBeInTheDocument();
     });
 
     it("does not show the warning after opening the question filtered by a dashboard click", async () => {
@@ -1101,16 +1135,14 @@ describe("QueryBuilder - unsaved changes warning", () => {
       const url = `/question#${serializeCardForUrl(filteredCard)}`;
       const { router } = await setupProductsQuestion({ initialRoute: url });
 
-      expect(
-        await within(await screen.findByTestId("qb-filters-panel")).findByText(
-          "Title is Rustic Paper Wallet",
-        ),
-      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(getPillTexts()).toEqual(["TitleisRustic Paper Wallet"]),
+      );
       await waitForFilteredRun(0, "Rustic Paper Wallet");
 
       await removeFilterInNotebookAndVisualize(
         router,
-        "Title is Rustic Paper Wallet",
+        "TitleisRustic Paper Wallet",
       );
     });
   });

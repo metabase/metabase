@@ -11,6 +11,7 @@ import {
   getDateFilterValueLabel,
   isDatePickerValue,
 } from "metabase/querying/filters/utils/dates";
+import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type { DateFormattingSettings } from "metabase-types/api";
 
@@ -28,7 +29,12 @@ import {
   toFilterColumn,
 } from "./columns";
 import { buildDateFilterClause, readDateParts } from "./dates";
-import { buildFilterClause, findOperator, getOperators } from "./operators";
+import {
+  buildFilterClause,
+  findOperator,
+  getOperators,
+  readValue,
+} from "./operators";
 import { toFilterClause } from "./query-to-trees";
 import { StatsContextProvider } from "./stats/StatsContext";
 import { renderValuePicker } from "./value-pickers/value-pickers";
@@ -111,7 +117,7 @@ const toParts = (
   }
   const { column, filterColumn } = toPillColumn(query, stageIndex, columnArg);
   const columnOperator = findOperator(column, operator);
-  const values = valueArgs.filter((arg) => typeof arg !== "object");
+  const values = valueArgs.map(readValue).filter(isNotNull);
   const isSimple =
     columnOperator &&
     values.length === valueArgs.length &&
@@ -122,7 +128,7 @@ const toParts = (
   return {
     column: filterColumn,
     operator: columnOperator,
-    values: values.map(String),
+    values,
   };
 };
 
@@ -131,7 +137,11 @@ const toPill = (
   stageIndex: number,
   filter: Lib.FilterClause,
 ): PillContent => {
-  const { displayName } = Lib.displayInfo(query, stageIndex, filter);
+  const { longDisplayName: displayName } = Lib.displayInfo(
+    query,
+    stageIndex,
+    filter,
+  );
   if (Lib.isSegmentFilter(query, stageIndex, filter)) {
     return { type: "opaque", displayName, icon: "segment" };
   }
