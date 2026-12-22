@@ -46,7 +46,8 @@ export function getTreemapFormatters(
   const valueColumn = columns.value.column;
   // A fixed setting is used as-is, like Pie. Unset keeps the automatic precision.
   const fixedDecimals = settings["treemap.decimal_places"];
-  const autoDecimals = fixedDecimals == null ? getPercentDecimals(tree) : 0;
+  const autoDecimals =
+    fixedDecimals == null ? getPercentDecimals(tree) : undefined;
   return {
     value: getTreemapColumnFormatter(valueColumn, settings),
     percent: (ratio: number) =>

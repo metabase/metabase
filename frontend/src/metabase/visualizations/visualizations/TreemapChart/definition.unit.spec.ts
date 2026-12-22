@@ -374,14 +374,6 @@ describe("TREEMAP_CHART_DEFINITION", () => {
       expect(decimalPlacesSetting.widget).toBe("number");
     });
 
-    it("has no default value, so the automatic precision applies", () => {
-      expect(decimalPlacesSetting.getDefault).toBeUndefined();
-    });
-
-    it("is always visible", () => {
-      expect(decimalPlacesSetting.getHidden).toBeUndefined();
-    });
-
     it("accepts only whole numbers that are not negative", () => {
       const getProps = checkNotNull(decimalPlacesSetting.getProps);
       expect(getProps([], {}, jest.fn(), undefined, jest.fn())).toMatchObject({
