@@ -5,6 +5,7 @@ import {
   isQuestionDirty,
   isQuestionRunnable,
 } from "metabase/querying/common/utils/question";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
 import { Button } from "metabase/ui";
 
 import { useSdkQuestionContext } from "../../context";
@@ -22,7 +23,12 @@ export const VisualizationButton = () => {
 
   const isRunnable = useMemo(
     () =>
-      isQuestionRunnable(question, isQuestionDirty(question, originalQuestion)),
+      question !== undefined &&
+      isQuestionRunnable(
+        question,
+        isQuestionDirty(question, originalQuestion),
+      ) &&
+      getRequiredFilterState(question, originalQuestion).violation == null,
     [question, originalQuestion],
   );
 

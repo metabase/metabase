@@ -2,7 +2,9 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupAdhocQueryMetadataEndpoint,
   setupAlertsEndpoints,
+  setupCardDataset,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCardQueryErrorEndpoint,
@@ -15,7 +17,10 @@ import { screen, waitFor } from "__support__/ui";
 import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui";
 import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
 import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
+import type { MetabaseQuestion } from "embedding-sdk-bundle/types/question";
+import { createRequiredFilterFixture } from "metabase/querying/required-filter/test-utils";
 import { defer } from "metabase/utils/promise";
+import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type { Dataset } from "metabase-types/api";
@@ -28,8 +33,10 @@ import {
   createMockDataset,
   createMockDatasetData,
   createMockTable,
+  createMockUnsavedCard,
   createMockUser,
 } from "metabase-types/api/mocks";
+import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import { SdkQuestion } from "./SdkQuestion";
 
@@ -187,5 +194,55 @@ describe("SdkQuestion.RefreshButton", () => {
 
     await waitFor(() => expect(onRun).toHaveBeenCalledTimes(1));
     expect(onRun).toHaveBeenCalledWith(undefined);
+  });
+
+  it("should disable refresh and block running when a required filter is violated", async () => {
+    const onRun = jest.fn<void, [MetabaseQuestion | undefined]>();
+    const { database, tableQuery } = createRequiredFilterFixture();
+    const requiredFilterDb = { ...database, auto_run_queries: false };
+    const ordersTable = checkNotNull(
+      requiredFilterDb.tables?.find((table) => table.id === ORDERS_ID),
+    );
+    const violatedCard = createMockUnsavedCard({
+      dataset_query: Lib.toJsQuery(tableQuery),
+    });
+
+    const { state } = setupSdkState({ currentUser: TEST_USER });
+
+    setupAdhocQueryMetadataEndpoint(
+      createMockCardQueryMetadata({
+        databases: [requiredFilterDb],
+        tables: [ordersTable],
+      }),
+    );
+    setupDatabaseEndpoints(requiredFilterDb);
+    setupCardDataset({ dataset: TEST_DATASET });
+    setupCollectionByIdEndpoint({
+      collections: [createMockCollection({ id: 1, can_write: true })],
+    });
+
+    renderWithSDKProviders(
+      <SdkQuestion
+        questionId={null}
+        deserializedCard={violatedCard}
+        onRun={onRun}
+      >
+        <SdkQuestion.Title />
+        <SdkQuestion.RefreshButton />
+      </SdkQuestion>,
+      {
+        componentProviderProps: {
+          authConfig: createMockSdkConfig(),
+        },
+        storeInitialState: state,
+      },
+    );
+
+    const button = await screen.findByTestId("refresh-button");
+    expect(button).toBeDisabled();
+
+    await userEvent.click(button);
+    expect(onRun).not.toHaveBeenCalled();
+    expect(fetchMock.callHistory.calls("dataset-post")).toHaveLength(0);
   });
 });
