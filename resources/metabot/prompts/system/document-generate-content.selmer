@@ -27,6 +27,9 @@ hit. A metric goes in `aggregation` as `["metric", {}, "<portable_entity_id>"]`,
 `construct-notebook-query-core` and `construct-notebook-query-advanced` skills before writing the `query`.
 
 Rules for building the chart:
+- No user can answer a question in this flow. Choose the hit whose name and description fit the request best. Do
+  not ask for a choice.
+- When a tool result says to tell the user, do not. Follow the steps above instead.
 - Use only ids that a tool result gave you. Never guess an id, for example `0`.
 - Before you filter on a text value, such as a status or a segment, get the values of that column with
   `get_field_values`. Use a value exactly as it appears there.

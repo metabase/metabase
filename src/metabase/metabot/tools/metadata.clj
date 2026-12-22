@@ -141,11 +141,6 @@
 
 (def ^:private metadata-source-tool (->MetadataSourceTool))
 
-(defn- format-with-instructions
-  [data instruction-text]
-  (str "<result>\n" data "\n</result>\n"
-       "<instructions>\n" instruction-text "\n</instructions>"))
-
 (defn- format-field-metadata-output
   ;; NOTE: keep in sync with the :field-metadata branch of metabase.metabot.tools.resources/format-content
   [{:keys [field_id value_metadata portable_fk reference reference_name source_table table_reference]}]
