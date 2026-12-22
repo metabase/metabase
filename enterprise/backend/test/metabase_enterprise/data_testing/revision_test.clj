@@ -21,6 +21,7 @@
    [metabase.revisions.events]
    [metabase.revisions.models.revision :as revision]
    [metabase.revisions.models.revision.diff :as revision.diff]
+   [metabase.revisions.test-util :as revisions.tu]
    [metabase.segments.models.segment :as segment]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -212,6 +213,43 @@
                 (let [{:keys [status body]} (mt/user-http-request-full-response :crowberto :get revision-url)]
                   (is (= 402 status))
                   (is (not (re-find #"secret-sql" (pr-str body)))))))))))))
+
+(deftest revision-vs-current-requires-the-feature-for-every-data-test-entity-test
+  (testing "GET /api/revision/:entity/:id/:revision-id answers 402 for each data-test entity without :transforms-testing"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                        {:keys [action-id]} {}]
+        (let [saved-test {:name "Test" :inputs [] :expectations [{:type :empty :name "none" :sql "SELECT 1"}]}]
+          (mt/with-temp [:model/Transform     {transform-id :id}   {}
+                         :model/Card          {card-id :id}        {}
+                         :model/Segment       {segment-id :id}     (data-testing.test-util/from-google-segment)
+                         :model/Measure       {measure-id :id}     (data-testing.test-util/from-google-measure)
+                         :model/TransformTest {transform-test :id} (assoc saved-test :transform_id transform-id)
+                         :model/CardTest      {card-test :id}      (assoc saved-test :card_id card-id)
+                         :model/ActionTest    {action-test :id}    (assoc saved-test :action_id action-id)
+                         :model/SegmentTest   {segment-test :id}   (assoc saved-test :segment_id segment-id)
+                         :model/MeasureTest   {measure-test :id}   (assoc saved-test :measure_id measure-id)]
+            (doseq [[entity model test-id] [["transform-test" :model/TransformTest transform-test]
+                                            ["card-test"      :model/CardTest      card-test]
+                                            ["action-test"    :model/ActionTest    action-test]
+                                            ["segment-test"   :model/SegmentTest   segment-test]
+                                            ["measure-test"   :model/MeasureTest   measure-test]]]
+              (testing entity
+                (revisions.tu/push-revision! {:object       (t2/select-one model :id test-id)
+                                              :entity       model
+                                              :id           test-id
+                                              :user-id      (mt/user->id :crowberto)
+                                              :is-creation? true})
+                (let [revision-id (:id (first (revisions/revisions model test-id)))
+                      url         (format "revision/%s/%d/%d" entity test-id revision-id)]
+                  (testing "with the feature, the endpoint answers"
+                    (mt/with-premium-features #{:transforms-basic :transforms-testing}
+                      (is (=? {:revision {:id revision-id}} (mt/user-http-request :crowberto :get 200 url)))))
+                  (testing "without it, the endpoint refuses"
+                    (mt/with-premium-features #{:transforms-basic}
+                      (mt/assert-has-premium-feature-error
+                       "Transforms Testing"
+                       (mt/user-http-request :crowberto :get 402 url)))))))))))))
 
 (deftest transform-test-revision-history-without-display-name-api-test
   (testing "GET /api/revision/transform-test/:id loads when the model has no display name"
