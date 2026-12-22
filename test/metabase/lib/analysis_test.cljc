@@ -51,6 +51,7 @@
                   :granularity :day}]
     (testing "basic habit"
       (is (=? {:lib/type :mbql/query
+               :product-analysis :habit
                :stages [{:lib/type :mbql.stage/mbql
                          :source-table (:id table)
                          :aggregation
@@ -152,7 +153,8 @@
         drill        (fn [dimensions] (assoc analysis :drill {:type :actors, :dimensions dimensions}))]
     (testing "an actors drill lists the people active on that many periods, instead of counting them"
       (let [query (analysis/->mbql (drill [{:column periods-key, :value 6}]))]
-        (is (=? {:stages [{:aggregation [[:distinct {:name "periods"} some?]]}
+        (is (=? {:product-analysis (symbol "nil #_\"key is not present.\"")
+                 :stages [{:aggregation [[:distinct {:name "periods"} some?]]}
                           {:aggregation (symbol "nil #_\"key is not present.\"")
                            :breakout    (symbol "nil #_\"key is not present.\"")
                            :filters     [[:= {} [:field {} "periods"] 6]]}]}
@@ -330,6 +332,8 @@
         members                                     [[:not-null {} [:field {} "USER_ID"]]
                                                      [:not-null {} [:field {} "cohort"]]]]
     (is (mr/validate ::lib.schema/query query))
+    (testing "the query is marked as a Cohorts analysis"
+      (is (= :cohorts (:product-analysis query))))
     (testing "a CTE counts each person's events in each period, with their cohort and the last period of all"
       (is (= ["activity"] (map :cte-name (:ctes query))))
       (is (=? {:query {:stages [{:source-table (meta/id :orders)
@@ -412,6 +416,10 @@
                :breakout    [[:field {:temporal-unit :week} "cohort"]
                              [:field {} "offset"]]}
               cells))
+      (testing "with the newest cohort first, so a row limit leaves out the oldest cohorts"
+        (is (=? {:order-by [[:desc {} [:field {:temporal-unit :week} "cohort"]]
+                            [:asc {} [:field {} "offset"]]]}
+                cells)))
       (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
              (map :name (lib/returned-columns query)))))))
 
@@ -435,42 +443,62 @@
 
 (deftest ^:parallel cohorts-date-range-end-test
   (let [created-at (meta/field-metadata :orders :created-at)
-        plan       (fn [date-range]
-                     (let [query (analysis/->mbql (assoc (make-cohorts-analysis) :date-range date-range))]
+        plan       (fn [date-range & [show-empty-periods?]]
+                     (let [query (analysis/->mbql (cond-> (assoc (make-cohorts-analysis) :date-range date-range)
+                                                    show-empty-periods? (assoc :cohorts.show-empty-periods true)))]
                        {:valid?   (mr/validate ::lib.schema/query query)
                         :reads    (table-reads query)
                         :activity (-> query :ctes first :query :stages second :expressions)
                         :offsets  (first (:stages query))
                         :people   (-> query :stages second :joins first :stages)}))
-        ;; The range's last moment, but not one after now.
         until      (let [last-moment [:+ {}
                                       [:+ {} [:datetime {} "2024-03-31"] [:interval {} 1 :day]]
                                       [:interval {} -1 :second]]]
                      [:case {} [[[:> {} last-moment [:now {}]] [:now {}]]] last-moment])]
-    (testing "a range with bounds observes the cohorts to its end, and reads the events once less than without bounds"
-      (is (=? {:valid?   true
-               :reads    2
-               :activity [[:window {:lib/expression-name "cohort"} some? some?]]
-               :offsets  {:source-sequence {:column-name "offset"}
-                          :joins           absent
-                          :filters         [[:<= {}
-                                             [:field {} "offset"]
-                                             [:+ {} [:datetime-diff {} [:datetime {} "2024-01-01"] until :week] 1]]]}
-               :people   [{:aggregation [[:min {:name "cohort"} some?]]}
-                          {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
-                                          [:field {} "cohort"] until :week]]}
-                          some?]}
-              (plan (lib/between created-at "2024-01-01" "2024-03-31")))))
-    (testing "a range open at its end observes them up to the last event"
-      (is (=? {:valid?   true
-               :reads    3
-               :activity [some? [:window {:lib/expression-name "last"} some? {}]]
-               :offsets  {:joins [{:alias "bounds"}]}
-               :people   [{:aggregation [some? [:max {:name "last"} some?]]}
-                          {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
-                                          [:field {} "cohort"] [:field {} "last"] :week]]}
-                          some?]}
-              (plan (lib/> created-at "2024-01-01")))))))
+    (testing (str "a range with bounds observes the cohorts to its end, to now or to the last event, whichever is "
+                  "earliest, and reads the events once less than without bounds")
+      (let [to-until [:datetime-diff {} [:field {} "cohort"] until :week]
+            to-last  [:datetime-diff {} [:field {} "cohort"] [:field {} "last"] :week]]
+        (is (=? {:valid?   true
+                 :reads    2
+                 :activity [[:window {:lib/expression-name "cohort"} some? some?]
+                            [:window {:lib/expression-name "last"} some? {}]]
+                 :offsets  {:source-sequence {:column-name "offset"}
+                            :joins           absent
+                            :filters         [[:<= {}
+                                               [:field {} "offset"]
+                                               [:+ {} [:datetime-diff {} [:datetime {} "2024-01-01"] until :week] 1]]]}
+                 :people   [{:aggregation [[:min {:name "cohort"} some?] [:max {:name "last"} some?]]}
+                            {:expressions [[:case {:lib/expression-name "max_offset"}
+                                            [[[:< {} to-until to-last] to-until]]
+                                            to-last]]}
+                            some?]}
+                (plan (lib/between created-at "2024-01-01" "2024-03-31")))))
+      (testing "or, with the empty periods shown, to its end or to now"
+        (is (=? {:valid?   true
+                 :reads    2
+                 :activity [[:window {:lib/expression-name "cohort"} some? some?]]
+                 :offsets  {:source-sequence {:column-name "offset"}
+                            :joins           absent
+                            :filters         [[:<= {}
+                                               [:field {} "offset"]
+                                               [:+ {} [:datetime-diff {} [:datetime {} "2024-01-01"] until :week] 1]]]}
+                 :people   [{:aggregation [[:min {:name "cohort"} some?]]}
+                            {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
+                                            [:field {} "cohort"] until :week]]}
+                            some?]}
+                (plan (lib/between created-at "2024-01-01" "2024-03-31") true)))))
+    (testing "a range open at its end observes them up to the last event, also with the empty periods shown"
+      (doseq [show-empty-periods? [false true]]
+        (is (=? {:valid?   true
+                 :reads    3
+                 :activity [some? [:window {:lib/expression-name "last"} some? {}]]
+                 :offsets  {:joins [{:alias "bounds"}]}
+                 :people   [{:aggregation [some? [:max {:name "last"} some?]]}
+                            {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
+                                            [:field {} "cohort"] [:field {} "last"] :week]]}
+                            some?]}
+                (plan (lib/> created-at "2024-01-01") show-empty-periods?)))))))
 
 (deftest ^:parallel cohorts-unsupported-database-test
   (doseq [features (let [needed #{:stage-ctes :row-generators :window-functions :expressions/datetime :now}]
@@ -790,6 +818,7 @@
                                               :value  2}]))]
     (testing "an actors drill lists the people of the cell's cohort who came back at its offset"
       (is (mr/validate ::lib.schema/query query))
+      (is (=? {:product-analysis absent} query))
       (is (= ["activity"] (map :cte-name (:ctes query))))
       (is (=? {:aggregation absent
                :breakout    absent
@@ -1044,6 +1073,12 @@
     (testing "a setting of another kind is not accepted"
       (is (=? {:habit.values ["disallowed key"]} (error (assoc cohorts :habit.values "count"))))
       (is (=? {:cohorts.return-rule ["disallowed key"]} (error (assoc habit :cohorts.return-rule "exactly"))))
+      (testing "Cohorts can show the periods after the last event, and Habit can't"
+        (doseq [show? [true false]]
+          (is (nil? (error (assoc cohorts :cohorts.show-empty-periods show?)))))
+        (is (=? {:cohorts.show-empty-periods [some?]} (error (assoc cohorts :cohorts.show-empty-periods "yes"))))
+        (is (=? {:cohorts.show-empty-periods ["disallowed key"]}
+                (error (assoc habit :cohorts.show-empty-periods true)))))
       (testing "nor a granularity that the kind doesn't have"
         (is (=? {:granularity [some?]} (error (assoc habit :granularity "month"))))
         (is (=? {:granularity [some?]} (error (assoc cohorts :granularity "year"))))))

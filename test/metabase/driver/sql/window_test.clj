@@ -217,7 +217,7 @@
           (let [sql  (:query (qp.compile/compile query))
                 rows (mt/formatted-rows [identity identity int int int]
                                         (qp/process-query query))]
-            (is (re-find #"(?i)WITH\s+[\"`]?scoped_events[\"`]?\s+AS" sql))
+            (is (re-find #"(?i)WITH\s+[\"`]?__mb_cte_scoped_events[\"`]?\s+AS" sql))
             (is (re-find #"(?i)ROW_NUMBER\s*\(\s*\)\s*OVER" sql))
             (is (seq rows))
             (is (every? pos-int? (map last rows)))))))))
@@ -243,7 +243,7 @@
                            (lib/breakout (col-ref activity "activity" "Date"))
                            (lib/aggregate habit-pct))
             sql        (:query (qp.compile/compile query))]
-        (is (re-find #"(?i)WITH\s+[\"`]?activity[\"`]?\s+AS" sql))
+        (is (re-find #"(?i)WITH\s+[\"`]?__mb_cte_activity[\"`]?\s+AS" sql))
         (is (re-find #"(?i)COUNT\s*\(\s*\*?\s*\)\s*OVER" sql))
         (is (re-find #"(?i)ROWS\s+BETWEEN\s+6\s+PRECEDING\s+AND\s+CURRENT\s+ROW" sql))
         (is (re-find #"(?i)100\.0\s*\*" sql))

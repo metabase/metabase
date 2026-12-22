@@ -2998,14 +2998,15 @@
     :habit   #js {"habit.active" (event-display-info (:habit.active analysis))
                   "habit.values" (name (:habit.values analysis))
                   "breakout"     (:breakout analysis)} ; opaque
-    :cohorts #js {"cohorts.start"       (event-display-info (:cohorts.start analysis))
-                  "cohorts.return"      (event-display-info (:cohorts.return analysis))
-                  "cohorts.return_rule" (name (:cohorts.return-rule analysis))
-                  "cohorts.view"        (name (:cohorts.view analysis))
-                  "cohorts.lines"       (name (:cohorts.lines analysis))
-                  "cohorts.x_axis"      (name (:cohorts.x-axis analysis))
-                  "cohorts.values"      (name (:cohorts.values analysis))
-                  "breakout"            (:breakout analysis)})) ; opaque
+    :cohorts #js {"cohorts.start"              (event-display-info (:cohorts.start analysis))
+                  "cohorts.return"             (event-display-info (:cohorts.return analysis))
+                  "cohorts.return_rule"        (name (:cohorts.return-rule analysis))
+                  "cohorts.show_empty_periods" (boolean (:cohorts.show-empty-periods analysis))
+                  "cohorts.view"               (name (:cohorts.view analysis))
+                  "cohorts.lines"              (name (:cohorts.lines analysis))
+                  "cohorts.x_axis"             (name (:cohorts.x-axis analysis))
+                  "cohorts.values"             (name (:cohorts.values analysis))
+                  "breakout"                   (:breakout analysis)})) ; opaque
 
 (defn ^:export analysis-display-info
   "Return display info for analysis."

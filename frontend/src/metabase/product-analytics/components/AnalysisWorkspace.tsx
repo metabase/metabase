@@ -449,13 +449,14 @@ export const AnalysisWorkspace = ({
             {isSetupOpen &&
               analysisInfo !== undefined &&
               eventQuery !== undefined && (
-                <SetupPanel onClose={closeSetup}>
-                  <config.SetupSettings
-                    info={analysisInfo}
-                    eventQuery={eventQuery}
-                    onChange={onChangeAnalysis}
-                  />
-                </SetupPanel>
+                <SetupPanel
+                  SetupSettings={config.SetupSettings}
+                  AdvancedSettings={config.AdvancedSettings}
+                  info={analysisInfo}
+                  eventQuery={eventQuery}
+                  onChange={onChangeAnalysis}
+                  onClose={closeSetup}
+                />
               )}
             <ResultPanel>
               <LoadingAndErrorWrapper

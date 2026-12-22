@@ -13,6 +13,7 @@ import type {
 import { getBreakoutName } from "../breakout";
 import { findColumnByUniqueKey } from "../columns";
 import {
+  CohortsAdvancedSettings,
   CohortsSetupSettings,
   getOffsetTitle,
 } from "../components/CohortsSetupSettings";
@@ -265,6 +266,7 @@ const describeDateReturn = (
 export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
   options: COHORTS_OPTIONS,
   SetupSettings: CohortsSetupSettings,
+  AdvancedSettings: CohortsAdvancedSettings,
   getTitle: () => t`Do people keep coming back?`,
   getDisplay: (info) => {
     const { isCurves, isStackedArea } = getCohortsLayout(info);

@@ -1,8 +1,10 @@
 import userEvent from "@testing-library/user-event";
+import type { ComponentType } from "react";
 
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, screen } from "__support__/ui";
+import type { SpecificDatePickerOperator } from "metabase/date-filters";
 import * as LibAnalysis from "metabase-lib/analysis";
 import type { ProductAnalysisGranularity } from "metabase-types/api";
 import {
@@ -10,6 +12,7 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
+import type { SetupSettingsProps } from "../analyses/types";
 import {
   EVENTS_PROVIDER,
   createCohortsAnalysis,
@@ -17,21 +20,44 @@ import {
   getCohortsInfo,
 } from "../test-utils";
 
-import { CohortsSetupSettings } from "./CohortsSetupSettings";
+import {
+  CohortsAdvancedSettings,
+  CohortsSetupSettings,
+} from "./CohortsSetupSettings";
 
 type SetupOpts = {
+  Settings: ComponentType<SetupSettingsProps<"cohorts">>;
   granularity?: ProductAnalysisGranularity;
+  dateRange?: LibAnalysis.AnalysisDateRange;
   changes?: LibAnalysis.AnalysisChanges<"cohorts">;
 };
 
-const setup = ({ granularity = "week", changes = {} }: SetupOpts = {}) => {
+const SHOW_EMPTY_PERIODS = "Show periods after the last event";
+
+const getSpecificDateRange = (
+  operator: SpecificDatePickerOperator,
+  values: Date[],
+): LibAnalysis.AnalysisDateRange => ({
+  type: "specific",
+  operator,
+  values,
+  hasTime: false,
+});
+
+const setup = ({
+  Settings,
+  granularity = "week",
+  dateRange,
+  changes = {},
+}: SetupOpts) => {
   const analysis = createCohortsAnalysis(ORDERS_ID, EVENTS_PROVIDER, {
     ...changes,
     granularity,
+    ...(dateRange !== undefined && { date_range: dateRange }),
   });
   const onChange = jest.fn<void, [LibAnalysis.AnalysisChanges<"cohorts">]>();
   renderWithProviders(
-    <CohortsSetupSettings
+    <Settings
       info={getCohortsInfo(analysis)}
       eventQuery={LibAnalysis.eventQuery(analysis)}
       onChange={onChange}
@@ -47,11 +73,11 @@ const setup = ({ granularity = "week", changes = {} }: SetupOpts = {}) => {
   return { onChange };
 };
 
-describe("CohortsSetupSettings", () => {
+describe("CohortsAdvancedSettings", () => {
   it.each<ProductAnalysisGranularity>(["day", "week", "month"])(
     "names the return rules by the granularity: %s",
     (granularity) => {
-      setup({ granularity });
+      setup({ Settings: CohortsAdvancedSettings, granularity });
 
       expect(
         screen.getByRole("radio", { name: `In that ${granularity}` }),
@@ -63,7 +89,7 @@ describe("CohortsSetupSettings", () => {
   );
 
   it("changes the return rule", async () => {
-    const { onChange } = setup();
+    const { onChange } = setup({ Settings: CohortsAdvancedSettings });
 
     await userEvent.click(
       screen.getByRole("radio", { name: "In that week or later" }),
@@ -75,8 +101,74 @@ describe("CohortsSetupSettings", () => {
     });
   });
 
+  it("offers the periods after the last event, off, and says when to turn them on", async () => {
+    setup({ Settings: CohortsAdvancedSettings });
+
+    expect(
+      screen.getByRole("switch", { name: SHOW_EMPTY_PERIODS }),
+    ).not.toBeChecked();
+
+    await userEvent.hover(screen.getByRole("img", { name: "info icon" }));
+
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /Turn this on to show the periods up to the end of the date range/,
+    );
+  });
+
+  it("shows the periods after the last event", async () => {
+    const { onChange } = setup({ Settings: CohortsAdvancedSettings });
+
+    await userEvent.click(
+      screen.getByRole("switch", { name: SHOW_EMPTY_PERIODS }),
+    );
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith({
+      "cohorts.show_empty_periods": true,
+    });
+  });
+
+  it.each([
+    [
+      "between two dates",
+      getSpecificDateRange("between", [
+        new Date(2022, 2, 1),
+        new Date(2022, 11, 31),
+      ]),
+    ],
+    ["on one day", getSpecificDateRange("=", [new Date(2022, 2, 1)])],
+  ])(
+    "offers the periods after the last event for a date range %s",
+    (_name, dateRange) => {
+      setup({ Settings: CohortsAdvancedSettings, dateRange });
+
+      expect(
+        screen.getByRole("switch", { name: SHOW_EMPTY_PERIODS }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ["no end", getSpecificDateRange(">", [new Date(2022, 2, 1)])],
+    ["no start", getSpecificDateRange("<", [new Date(2022, 11, 31)])],
+  ])(
+    "doesn't offer the periods after the last event for a date range with %s, where the table always ends at the last event",
+    (_name, dateRange) => {
+      setup({ Settings: CohortsAdvancedSettings, dateRange });
+
+      expect(
+        screen.getByRole("radio", { name: "In that week" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("switch", { name: SHOW_EMPTY_PERIODS }),
+      ).not.toBeInTheDocument();
+    },
+  );
+});
+
+describe("CohortsSetupSettings", () => {
   it("shows the table by default, with its values, and no lines or x-axis to pick", () => {
-    setup();
+    setup({ Settings: CohortsSetupSettings });
 
     expect(screen.getByRole("radio", { name: "Table" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "Percentages" })).toBeChecked();
@@ -94,7 +186,7 @@ describe("CohortsSetupSettings", () => {
     ["the view", "Retention curves", { "cohorts.view": "curves" }],
     ["the values", "Counts", { "cohorts.values": "count" }],
   ])("changes %s", async (_name, label, change) => {
-    const { onChange } = setup();
+    const { onChange } = setup({ Settings: CohortsSetupSettings });
 
     await userEvent.click(screen.getByRole("radio", { name: label }));
 
@@ -103,7 +195,10 @@ describe("CohortsSetupSettings", () => {
   });
 
   it("lets the curves pick their lines and, for each cohort, the x-axis", async () => {
-    const { onChange } = setup({ changes: { "cohorts.view": "curves" } });
+    const { onChange } = setup({
+      Settings: CohortsSetupSettings,
+      changes: { "cohorts.view": "curves" },
+    });
 
     expect(screen.getByRole("radio", { name: "Each cohort" })).toBeChecked();
     expect(
@@ -121,7 +216,11 @@ describe("CohortsSetupSettings", () => {
   it.each<ProductAnalysisGranularity>(["day", "month"])(
     "names the x-axis by the granularity: %s",
     (granularity) => {
-      setup({ granularity, changes: { "cohorts.view": "curves" } });
+      setup({
+        Settings: CohortsSetupSettings,
+        granularity,
+        changes: { "cohorts.view": "curves" },
+      });
 
       expect(
         screen.getByRole("radio", {
@@ -137,6 +236,7 @@ describe("CohortsSetupSettings", () => {
     ['the "or later" rule', { "cohorts.return_rule": "or-later" }],
   ])("has no x-axis to pick for %s", (_name, changes) => {
     setup({
+      Settings: CohortsSetupSettings,
       changes: {
         ...changes,
         "cohorts.view": "curves",
@@ -156,6 +256,7 @@ describe("CohortsSetupSettings", () => {
 
   it("has no lines or x-axis to pick with a breakout", () => {
     setup({
+      Settings: CohortsSetupSettings,
       changes: {
         "cohorts.view": "curves",
         breakout: getBreakoutClause(

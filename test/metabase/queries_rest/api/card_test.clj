@@ -3,6 +3,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.queries-rest.api.card-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.queries-rest.api.card-test]}}}}}}
   (:require
+   [buddy.sign.jwt :as jwt]
    [clojure.data.csv :as csv]
    [clojure.set :as set]
    [clojure.string :as str]
@@ -56,6 +57,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.random :as u.random]
    [metabase.warehouses.models.database :as database]
    [ring.util.codec :as codec]
    [toucan2.core :as t2])
@@ -6948,9 +6950,9 @@
 
 (defn- expected-cohort-cells
   "The cells a Cohorts analysis by month has for `orders`, rows of user, timestamp and quantity, when it observes the
-  cohorts up to the month `last-period`, or up to the last order's month without one: rows of cohort, offset, people,
-  those who came back, their events per person and those who came back as a share of the people. This works them out
-  in memory, without the planner."
+  cohorts up to the month `last-period`, or up to the last order's month without one, the newest cohort first: rows
+  of cohort, offset, people, those who came back, their events per person and those who came back as a share of the
+  people. This works them out in memory, without the planner."
   [orders {:keys [start? return? return-rule last-period]}]
   (let [events      (for [[person timestamp quantity] orders]
                       {:person person, :period (month-number timestamp), :quantity quantity})
@@ -6963,7 +6965,7 @@
                             {}
                             (keys returns))
         people-of   (group-by cohort-of (keys cohort-of))]
-    (for [cohort (sort (keys people-of))
+    (for [cohort (sort > (keys people-of))
           period periods
           :when  (>= period cohort)
           :let   [people   (people-of cohort)
@@ -7031,53 +7033,58 @@
               ;; Nobody ordered anything from January to March 2018.
               gappy      (lib/filter base-query (lib/or (lib/< created-at "2018-01-01")
                                                         (lib/>= created-at "2018-04-01")))]
-          (testing "any event starts a cohort and counts as a return"
+          (testing "any event starts a cohort and counts as a return, up to the last order before the range's end"
             (is (= (comparable-cohort-cells
-                    (expected-cohort-cells orders {:start?      any?
-                                                   :return?     any?
-                                                   :return-rule :exactly
-                                                   :last-period range-end}))
-                   (cells-of (orders-cohorts-analysis)))))
+                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
+                   (cells-of (orders-cohorts-analysis))))
+            (testing "or up to the range's end, with the empty periods shown"
+              (is (= (comparable-cohort-cells
+                      (expected-cohort-cells orders {:start?      any?
+                                                     :return?     any?
+                                                     :return-rule :exactly
+                                                     :last-period range-end}))
+                     (cells-of (assoc (orders-cohorts-analysis) :cohorts.show_empty_periods true))))))
           (testing "\"or later\" counts a person in every period up to their last return"
             (is (= (comparable-cohort-cells
-                    (expected-cohort-cells orders {:start?      any?
-                                                   :return?     any?
-                                                   :return-rule :or-later
-                                                   :last-period range-end}))
+                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :or-later}))
                    (cells-of (assoc (orders-cohorts-analysis) :cohorts.return_rule "or-later")))))
           (testing "a start event and a return event"
             (doseq [return-rule [:exactly :or-later]]
               (is (= (comparable-cohort-cells
                       (expected-cohort-cells orders {:start?      #(> (:quantity %) 4)
                                                      :return?     #(< (:quantity %) 3)
-                                                     :return-rule return-rule
-                                                     :last-period range-end}))
+                                                     :return-rule return-rule}))
                      (cells-of (assoc (orders-cohorts-analysis)
                                       :cohorts.start       {:name "Big order", :conditions [(lib/> quantity 4)]}
                                       :cohorts.return      {:name nil, :conditions [(lib/< quantity 3)]}
                                       :cohorts.return_rule (name return-rule)))))))
-          (testing "a range that ends in the future observes the cohorts up to the current period"
+          (testing "a range that ends in the future observes the cohorts up to the last order"
             (is (= (comparable-cohort-cells
-                    (expected-cohort-cells orders {:start?      any?
-                                                   :return?     any?
-                                                   :return-rule :exactly
-                                                   :last-period (month-number
-                                                                 (str (java.time.LocalDate/now
-                                                                       java.time.ZoneOffset/UTC)))}))
-                   (cells-of (assoc (orders-cohorts-analysis) :date_range (lib/between created-at "2016-01-01" "2100-12-31"))))))
+                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
+                   (cells-of (assoc (orders-cohorts-analysis)
+                                    :date_range (lib/between created-at "2016-01-01" "2100-12-31")))))
+            (testing "or up to the current period, with the empty periods shown"
+              (is (= (comparable-cohort-cells
+                      (expected-cohort-cells orders {:start?      any?
+                                                     :return?     any?
+                                                     :return-rule :exactly
+                                                     :last-period (month-number
+                                                                   (str (java.time.LocalDate/now
+                                                                         java.time.ZoneOffset/UTC)))}))
+                     (cells-of (assoc (orders-cohorts-analysis)
+                                      :date_range                 (lib/between created-at "2016-01-01" "2100-12-31")
+                                      :cohorts.show_empty_periods true))))))
           (testing "a range open at its end observes them up to the last event"
             (is (= (comparable-cohort-cells
                     (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
                    (cells-of (assoc (orders-cohorts-analysis) :date_range (lib/> created-at "2016-01-01"))))))
           (testing "a period nobody did anything in has its cells too"
             (is (= (comparable-cohort-cells
-                    (expected-cohort-cells (orders-of gappy) {:start? any?, :return? any?, :return-rule :exactly
-                                                              :last-period range-end}))
+                    (expected-cohort-cells (orders-of gappy) {:start? any?, :return? any?, :return-rule :exactly}))
                    (cells-of (assoc (orders-cohorts-analysis) :base_query gappy)))))
           (testing "the average of the curves pools the people of the cohorts that can be observed at each offset"
             (let [expected (pooled-cohort-cells
-                            (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly
-                                                           :last-period range-end}))
+                            (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
                   average  (assoc (orders-cohorts-analysis) :cohorts.view "curves", :cohorts.lines "average")
                   rows     (rows-of average)]
               (is (= (for [[offset size retained avg-events] expected]
@@ -7088,8 +7095,7 @@
                 (is (= (for [[offset size retained] (pooled-cohort-cells
                                                      (expected-cohort-cells orders {:start?      any?
                                                                                     :return?     any?
-                                                                                    :return-rule :or-later
-                                                                                    :last-period range-end}))]
+                                                                                    :return-rule :or-later}))]
                          [offset size retained])
                        (for [[offset size retained] (rows-of (assoc average :cohorts.return_rule "or-later"))]
                          [offset (long size) (long retained)]))))
@@ -7102,8 +7108,7 @@
               (is (contains? periods (month-number "2017-12")))
               (is (not (contains? periods (month-number "2018-02"))))
               (is (= (for [[cohort offset size retained avg-events retention]
-                           (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly
-                                                          :last-period range-end})
+                           (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly})
                            :when (contains? periods (+ cohort offset))]
                        [cohort (+ cohort offset) offset size retained (rounded avg-events) (rounded retention)])
                      (for [[cohort date offset size retained avg-events retention]
@@ -7128,6 +7133,14 @@
               (is (=? {:product_analysis {:kind "cohorts", :cohorts.return_rule "exactly", :cohorts.view "curves"
                                           :cohorts.lines "average", :cohorts.x_axis "date", :cohorts.values "count"}}
                       (mt/user-http-request :crowberto :get 200 (str "card/" card-id))))))
+          (testing "the saved analysis keeps whether it shows the periods after the last event"
+            (doseq [show? [true false]
+                    :let  [card-id (create-analysis-card! (assoc (orders-cohorts-analysis)
+                                                                 :cohorts.show_empty_periods show?))]]
+              (is (=? {:cohorts.show-empty-periods show?}
+                      (t2/select-one-fn :product_analysis :model/Card :id card-id)))
+              (is (=? {:product_analysis {:cohorts.show_empty_periods show?}}
+                      (mt/user-http-request :crowberto :get 200 (str "card/" card-id))))))
           (testing "a setting Cohorts doesn't have isn't saved"
             (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis) :habit.values "count"))]
               (is (= #{:kind :base-query :date-range :columns.person :columns.timestamp :counting :granularity
@@ -7139,6 +7152,64 @@
                                       (dissoc :dataset_query)
                                       (assoc :type             "product-analysis"
                                              :product_analysis (assoc (orders-cohorts-analysis) :granularity "year"))))))))))
+
+(deftest product-analysis-cohorts-row-limit-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
+                                                   :expressions/datetime :now)
+    (mt/with-full-data-perms-for-all-users!
+      (mt/with-model-cleanup [:model/Card]
+        (let [card-id     (create-analysis-card! (orders-cohorts-analysis))
+              card-uuid   (str (random-uuid))
+              cells-query (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+          (t2/update! :model/Card :id card-id {:public_uuid card-uuid, :enable_embedding true})
+          (mt/with-temp [:model/Dashboard     {dashboard-id :id, dashboard-uuid :public_uuid}
+                         {:public_uuid (str (random-uuid)), :enable_embedding true}
+                         :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id, :card_id card-id}]
+            (let [secret-key (u.random/secure-hex 32)
+                  token      #(jwt/sign {:resource %, :params {}} secret-key)]
+              (mt/with-temporary-setting-values [enable-public-sharing    true
+                                                 enable-embedding-modular true
+                                                 embedding-secret-key     secret-key]
+                (let [runs      [["saved"
+                                  #(mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id))]
+                                 ["ad-hoc"
+                                  #(mt/user-http-request :crowberto :post 202 "dataset" cells-query)]
+                                 ["on a dashboard"
+                                  #(mt/user-http-request :crowberto :post 202
+                                                         (format "dashboard/%d/dashcard/%d/card/%d/query"
+                                                                 dashboard-id dashcard-id card-id))]
+                                 ["public"
+                                  #(client/client :get 202 (str "public/card/" card-uuid "/query"))]
+                                 ["public, on a dashboard"
+                                  #(client/client :get 202 (format "public/dashboard/%s/dashcard/%d/card/%d"
+                                                                   dashboard-uuid dashcard-id card-id))]
+                                 ["embedded"
+                                  #(client/client :get 202 (str "embed/card/" (token {:question card-id}) "/query"))]
+                                 ["embedded, on a dashboard"
+                                  #(client/client :get 202 (format "embed/dashboard/%s/dashcard/%d/card/%d"
+                                                                   (token {:dashboard dashboard-id})
+                                                                   dashcard-id card-id))]]
+                      all-cells (-> ((second (first runs))) :data :rows)]
+                  (doseq [[run response] runs
+                          :let [cells #(:data (response))]]
+                    (testing (str run ": an analysis isn't held to the row limit of other aggregated queries")
+                      (mt/with-temporary-setting-values [aggregated-query-row-limit   5
+                                                         unaggregated-query-row-limit 5]
+                        (is (=? {:rows           all-cells
+                                 :rows_truncated (symbol "nil #_\"key is not present.\"")}
+                                (cells)))))
+                    (testing (str run ": an analysis has a row limit of its own, which keeps the newest cohorts")
+                      (mt/with-temporary-setting-values [product-analysis-max-result-rows 5]
+                        (is (=? {:rows           (take 5 all-cells)
+                                 :rows_truncated 5}
+                                (cells)))))
+                    (testing (str run ": an analysis has its database's row limit")
+                      (mt/with-temp-vals-in-db :model/Database (mt/id) {:settings {:product-analysis-max-result-rows 5}}
+                        (is (=? {:rows           (take 5 all-cells)
+                                 :rows_truncated 5}
+                                (cells))))))
+                  (testing "the newest cohort comes first"
+                    (is (apply >= (map (comp month-number first) all-cells)))))))))))))
 
 (deftest product-analysis-cohorts-table-id-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
@@ -7291,7 +7362,6 @@
                                                    :expressions/datetime :now)
     (let [base-query  (:base_query (orders-cohorts-analysis))
           column      (fn [column-name] (returned-column base-query column-name))
-          last-period (month-number "2021-06")
           state       (fn [return-rule breakout drill]
                         (orders-cohorts-state {:cohorts.return-rule return-rule
                                                :date-range          (lib/between (column "CREATED_AT")
@@ -7303,6 +7373,8 @@
                                   (lib/with-fields base-query [(column "USER_ID")
                                                                (column "CREATED_AT")
                                                                (column column-name)]))))
+          ;; The last order's month, which is before the range's end.
+          last-period (apply max (map (comp month-number second) (orders-of "QUANTITY")))
           rows-of     (fn [breakout]
                         (mt/rows (qp/process-query (lib.analysis/->mbql (state :exactly breakout nil)))))
           ;; `long`, because some databases, like ClickHouse, return a sum as a decimal.
@@ -7343,8 +7415,7 @@
         (is (= (set (for [[cohort offset size retained] (expected-cohort-cells (orders-of "QUANTITY")
                                                                                {:start?      any?
                                                                                 :return?     any?
-                                                                                :return-rule :exactly
-                                                                                :last-period last-period})]
+                                                                                :return-rule :exactly})]
                       [cohort offset size retained]))
                (set (for [[group offset size retained]
                           (rows-of (lib/with-temporal-bucket (lib/ref (column "CREATED_AT")) :month))]

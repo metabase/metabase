@@ -11,6 +11,8 @@ const DEFAULT_WIDTH = 360;
 
 type SidePanelProps = {
   title: string;
+  /** Shown in place of the title, which still names the region. */
+  header?: ReactNode;
   /** The edge that faces the result, which drags to set the panel's width. */
   resizeEdge: "left" | "right";
   maxWidth: number;
@@ -24,6 +26,7 @@ type SidePanelProps = {
  */
 export const SidePanel = ({
   title,
+  header,
   resizeEdge,
   maxWidth,
   onClose,
@@ -50,7 +53,7 @@ export const SidePanel = ({
         onResize={setWidth}
       />
       <Group justify="space-between" wrap="nowrap" px="xl" pt="lg">
-        <Title order={4}>{title}</Title>
+        {header ?? <Title order={4}>{title}</Title>}
         <PanelCloseButton onClose={onClose} />
       </Group>
       {children}

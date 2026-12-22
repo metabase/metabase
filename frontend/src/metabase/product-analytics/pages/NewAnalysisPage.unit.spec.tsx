@@ -1151,9 +1151,37 @@ describe("NewAnalysisPage", () => {
           }),
         ).getByText("Any event"),
       ).toBeInTheDocument();
+    });
+
+    it("keeps the return rule and the periods after the last event on the Advanced tab", async () => {
+      setup({ initialRoute: COHORTS_ROUTE });
+      const panel = await screen.findByRole("region", { name: "Setup" });
+
+      expect(within(panel).getByRole("tab", { name: "Setup" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(
+        within(panel).queryByRole("radio", { name: "In that week" }),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(
+        within(panel).getByRole("tab", { name: "Advanced" }),
+      );
+
       expect(
         within(panel).getByRole("radio", { name: "In that week" }),
       ).toBeChecked();
+      expect(
+        within(panel).getByRole("switch", {
+          name: "Show periods after the last event",
+        }),
+      ).not.toBeChecked();
+      expect(
+        within(panel).queryByRole("group", {
+          name: "What marks the start of a cohort?",
+        }),
+      ).not.toBeInTheDocument();
     });
 
     it("reruns the analysis with a changed return rule, and keeps it in the URL", async () => {
@@ -1161,12 +1189,33 @@ describe("NewAnalysisPage", () => {
       await waitFor(() => expect(getRunRequests()).toHaveLength(1));
 
       await userEvent.click(
+        await screen.findByRole("tab", { name: "Advanced" }),
+      );
+      await userEvent.click(
         await screen.findByRole("radio", { name: "In that week or later" }),
       );
 
       await waitFor(() => expect(getRunRequests()).toHaveLength(2));
       expect(getHashAnalysisInfo(router)).toMatchObject({
         "cohorts.return_rule": "or-later",
+      });
+    });
+
+    it("ends the table at the last event unless told to go on, and keeps the choice in the URL", async () => {
+      const { router } = setup({ initialRoute: COHORTS_ROUTE });
+      const panel = await screen.findByRole("region", { name: "Setup" });
+      await userEvent.click(
+        within(panel).getByRole("tab", { name: "Advanced" }),
+      );
+      const showEmptyPeriods = within(panel).getByRole("switch", {
+        name: "Show periods after the last event",
+      });
+
+      await userEvent.click(showEmptyPeriods);
+
+      expect(showEmptyPeriods).toBeChecked();
+      expect(getHashAnalysisInfo(router)).toMatchObject({
+        "cohorts.show_empty_periods": true,
       });
     });
   });

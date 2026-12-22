@@ -2,6 +2,8 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import type { SegmentedControlItem } from "metabase/ui";
+import { ChartSettingToggle } from "metabase/visualizations/components/settings/ChartSettingToggle";
+import type * as LibAnalysis from "metabase-lib/analysis";
 import type {
   CohortsLines,
   CohortsReturnRule,
@@ -76,6 +78,13 @@ const getValuesItems = (): SegmentedControlItem<CohortsValues>[] => [
   { label: t`Counts`, value: "count" },
 ];
 
+// Without both ends, the planner always ends the table at the last period
+// that has an event, whatever the setting says.
+const hasDateRangeBounds = (dateRange: LibAnalysis.AnalysisDateRange) =>
+  dateRange.type === "relative" ||
+  dateRange.operator === "=" ||
+  dateRange.operator === "between";
+
 /** What the setup panel shows for a Cohorts analysis. */
 export const CohortsSetupSettings = ({
   info,
@@ -107,19 +116,6 @@ export const CohortsSetupSettings = ({
           eventQuery={eventQuery}
           emptyLabel={t`Any event`}
           onChange={(event) => onChange({ "cohorts.return": event })}
-        />
-      </SetupSetting>
-      <SetupSetting
-        id="cohorts.return_rule"
-        title={t`Counts as retained if they return…`}
-      >
-        <SegmentedControlWidget
-          id="cohorts.return_rule"
-          value={info["cohorts.return_rule"]}
-          data={getReturnRuleItems(info.granularity)}
-          onChange={(returnRule) =>
-            onChange({ "cohorts.return_rule": returnRule })
-          }
         />
       </SetupSetting>
       <SetupSetting id="cohorts.view" title={t`How to display the cohorts`}>
@@ -167,3 +163,41 @@ export const CohortsSetupSettings = ({
     </>
   );
 };
+
+/** What the setup panel's Advanced tab shows for a Cohorts analysis. */
+export const CohortsAdvancedSettings = ({
+  info,
+  onChange,
+}: SetupSettingsProps<"cohorts">) => (
+  <>
+    <SetupSetting
+      id="cohorts.return_rule"
+      title={t`Counts as retained if they return…`}
+    >
+      <SegmentedControlWidget
+        id="cohorts.return_rule"
+        value={info["cohorts.return_rule"]}
+        data={getReturnRuleItems(info.granularity)}
+        onChange={(returnRule) =>
+          onChange({ "cohorts.return_rule": returnRule })
+        }
+      />
+    </SetupSetting>
+    {hasDateRangeBounds(info.date_range) && (
+      <SetupSetting
+        id="cohorts.show_empty_periods"
+        title={t`Show periods after the last event`}
+        hint={t`The table ends at the last period that has any event. Turn this on to show the periods up to the end of the date range.`}
+        inline
+      >
+        <ChartSettingToggle
+          id="cohorts.show_empty_periods"
+          value={info["cohorts.show_empty_periods"]}
+          onChange={(showEmptyPeriods) =>
+            onChange({ "cohorts.show_empty_periods": showEmptyPeriods })
+          }
+        />
+      </SetupSetting>
+    )}
+  </>
+);
