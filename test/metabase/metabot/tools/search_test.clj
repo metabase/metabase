@@ -2189,23 +2189,43 @@
   []
   (lib/native-query (mt/metadata-provider) "SELECT 4242 AS QUOKKA"))
 
+(def ^:private quokka-metadata
+  "Stored result metadata with one column: a native model with it has known columns."
+  [{:name "QUOKKA" :display_name "QUOKKA" :base_type :type/Integer}])
+
+(defn- native-model
+  "Attributes of a native model named `model-name` in the collection `collection-id`, with `result-metadata`."
+  [model-name collection-id result-metadata]
+  {:type            :model
+   :name            model-name
+   :collection_id   collection-id
+   :database_id     (mt/id)
+   :dataset_query   (quokka-sql)
+   :result_metadata result-metadata})
+
+(defn- stored-result-metadata
+  "The `result_metadata` text stored for the Card `card-id`, read without the Card transforms."
+  [card-id]
+  (t2/select-one-fn :result_metadata (t2/table-name :model/Card) :id card-id))
+
+(defn- store-null-result-metadata!
+  "Store the JSON text `null` as the `result_metadata` of the Card `card-id`."
+  [card-id]
+  (t2/query {:update (t2/table-name :model/Card)
+             :set    {:result_metadata "null"}
+             :where  [:= :id card-id]}))
+
 (defn- do-with-verified-and-unverified-models
   "Call `f` with the collection id, the verified model id and the unverified model id of two native models in a new
-  collection. Each model's SQL holds the number 4242."
+  collection. Each model's SQL holds the number 4242, and each model has stored result metadata."
   [f]
   (search.tu/with-legacy-search
     (mt/with-premium-features #{:content-verification}
       (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
         (mt/with-test-user :crowberto
           (mt/with-temp [:model/Collection {c-id :id} {:name "Quokka scope"}
-                         :model/Card {verified-id :id} {:type          :model
-                                                        :name          "Quokka verified"
-                                                        :collection_id c-id
-                                                        :dataset_query (quokka-sql)}
-                         :model/Card {unverified-id :id} {:type          :model
-                                                          :name          "Quokka unverified"
-                                                          :collection_id c-id
-                                                          :dataset_query (quokka-sql)}
+                         :model/Card {verified-id :id} (native-model "Quokka verified" c-id quokka-metadata)
+                         :model/Card {unverified-id :id} (native-model "Quokka unverified" c-id quokka-metadata)
                          :model/ModerationReview _ {:moderated_item_id   verified-id
                                                     :moderated_item_type "card"
                                                     :moderator_id        (mt/user->id :crowberto)
@@ -2230,6 +2250,89 @@
          (is (= #{verified-id} (hit-ids result)))
          (is (not (str/includes? (str (:output result)) "4242")))
          (is (not (str/includes? (str (:output result)) "query_json"))))))))
+
+(deftest document-search-drops-native-models-without-metadata-test
+  (testing "the document search returns no native model without stored result metadata: its columns are unknown"
+    (search.tu/with-legacy-search
+      (mt/with-test-user :crowberto
+        (mt/with-temp [:model/Collection {c-id :id} {:name "Quokka scope"}
+                       :model/Card {nil-id :id} (native-model "Quokka no metadata" c-id nil)
+                       :model/Card {empty-id :id} (native-model "Quokka empty metadata" c-id [])
+                       :model/Card {null-id :id} (native-model "Quokka null metadata" c-id nil)
+                       :model/Card {live-id :id} (native-model "Quokka with metadata" c-id quokka-metadata)
+                       :model/Card {mbql-id :id} (temp-model "Quokka MBQL" c-id :venues)]
+          (store-null-result-metadata! null-id)
+          (testing "the stored forms are SQL NULL, the text [] and the text null"
+            (is (= [nil "[]" "null"] (map stored-result-metadata [nil-id empty-id null-id]))))
+          (let [found (hit-ids (invoke-document-search {:keyword_queries ["quokka"]} {:collection_id c-id}))]
+            (testing "a native model with metadata and an MBQL model come back"
+              (is (= #{live-id mbql-id} found)))
+            (testing "no native model without metadata comes back"
+              (is (not-any? found [nil-id empty-id null-id])))))))))
+
+(deftest document-search-page-fills-after-dropping-native-models-test
+  (testing "the document search drops native models without metadata before it pages and counts"
+    (search.tu/with-legacy-search
+      (mt/with-test-user :crowberto
+        (mt/with-temp [:model/Collection {c-id :id} {:name "Quokka scope"}
+                       :model/Card _ (native-model "Quokka dead one" c-id nil)
+                       :model/Card _ (native-model "Quokka dead two" c-id nil)
+                       :model/Card _ (native-model "Quokka dead three" c-id [])
+                       :model/Card {live-id :id} (native-model "Quokka live" c-id quokka-metadata)
+                       :model/Card {mbql-id :id} (temp-model "Quokka MBQL" c-id :venues)]
+          (testing "through the tool, the page fills with the live models and asks for no higher limit"
+            (let [result (invoke-document-search {:keyword_queries ["quokka"] :limit 2} {:collection_id c-id})]
+              (is (= #{live-id mbql-id} (hit-ids result)))
+              (is (not (str/includes? (str (:output result)) "Raise `limit`")))))
+          (testing "the counts in the result metadata hold only the live models"
+            (let [result (search/search {:term-queries                          ["quokka"]
+                                         :entity-types                          ["model"]
+                                         :limit                                 2
+                                         :profile-id                            "document-generate-content"
+                                         :metabot                               {:collection_id c-id}
+                                         :skip-native-models-without-metadata? true})]
+              (is (= 2 (:total (meta result))))
+              (is (= 2 (:strong-total (meta result)))))))))))
+
+(deftest document-search-drops-weak-native-models-without-metadata-test
+  (testing "the document search drops a weak native model without metadata, and does not count it"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-test-user :crowberto
+        (mt/with-temp [:model/Collection {c-id :id} {:name "Quokka scope"}
+                       :model/Card {strong-id :id} (native-model "Quokka strong" c-id quokka-metadata)
+                       :model/Card {dead-id :id} (native-model "Quokka weak dead" c-id nil)
+                       :model/Card {live-id :id} (native-model "Quokka weak live" c-id quokka-metadata)]
+          (do-with-search-stub!
+           [:search.engine/semantic]
+           {"quokka" [{:id strong-id :model "dataset" :name "Quokka strong"}
+                      {:id dead-id :model "dataset" :name "Quokka weak dead" :weak_match true}
+                      {:id live-id :model "dataset" :name "Quokka weak live" :weak_match true}]}
+           (fn []
+             (testing "through the tool, the weak live model stays and the weak dead model is dropped"
+               (let [result (invoke-document-search {:semantic_queries ["quokka"]} {:collection_id c-id})]
+                 (is (= #{strong-id live-id} (hit-ids result)))
+                 (is (= "Total results: 2" (first (result-notes (:output result)))))))
+             (testing "the total counts only the kept models"
+               (is (=? {:total 2 :strong-total 1}
+                       (meta (search/search {:semantic-queries                     ["quokka"]
+                                             :entity-types                         ["model"]
+                                             :profile-id                           "document-generate-content"
+                                             :metabot                              {:collection_id c-id}
+                                             :skip-native-models-without-metadata? true}))))))))))))
+
+(deftest general-and-sql-search-keep-native-models-without-metadata-test
+  (testing "only the document search drops native models without metadata"
+    (search.tu/with-legacy-search
+      (mt/with-test-user :crowberto
+        (mt/with-temp [:model/Collection {c-id :id} {:name "Quokka scope"}
+                       :model/Card {dead-id :id} (native-model "Quokka no metadata" c-id nil)]
+          (doseq [[label result] [["the general search tool"
+                                   (invoke-search [#'search/search-tool] {:keyword_queries ["quokka"]})]
+                                  ["the SQL search tool"
+                                   (invoke-search [#'search/sql-search-tool]
+                                                  {:keyword_queries ["quokka"] :database_id (mt/id)})]]]
+            (testing label
+              (is (contains? (hit-ids result) dead-id)))))))))
 
 (deftest document-search-respects-collection-read-test
   (testing "the document search returns only models in collections the user can read"
