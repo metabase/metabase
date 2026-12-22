@@ -336,12 +336,12 @@
   - Closes the input stream on completion or early termination
 
   Also implements Closeable for explicit cleanup if needed."
-  [^Closeable input]
+  [^InputStream input]
   (reify
     clojure.lang.IReduceInit
     (reduce [_ rf init]
-      ;; A gzip stream reports 1 from `available` until it ends, so the reader would block to fill its buffer before it
-      ;; returned a line. With 0, it returns each event as it arrives.
+      ;; Java's gzip stream always reports that more data is available, so the reader would block until its buffer
+      ;; is full. With 0, it returns each event as it arrives.
       (with-open [r (io/reader (proxy [FilterInputStream] [input] (available [] 0)))]
         (loop [acc init]
           (if (reduced? acc)
@@ -968,8 +968,8 @@
                         (rf (format-sse-event {:type "text-start" :id id}))
                         (rf (format-sse-event {:type "text-delta" :id id :delta (:text part)}))))))
 
-              ;; empty-text parts open no reasoning block; whitespace-only deltas (paragraph separators) flow.
-              ;; Claude Opus and Sonnet 5.6 stream only empty deltas until their thinking ends.
+              ;; Empty parts open no reasoning block. They send a keepalive, because Claude Opus and Sonnet 5.6 stream
+              ;; only these until their thinking ends. Whitespace-only deltas (paragraph separators) flow.
               :reasoning
               (if (empty? (:text part))
                 (rf result keepalive-sse-line)

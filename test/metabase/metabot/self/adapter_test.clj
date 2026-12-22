@@ -469,7 +469,7 @@
           (is (some? (disconnected-count srv))))))))
 
 (deftest stream-gzip-close-drops-upstream-connection-test
-  (testing "a gzip body, which clj-http decompresses, also drops the connection when it closes"
+  (testing "a gzip body returns events before the reader's buffer is full, and drops the connection when it closes"
     (with-chunked-server! {:total 2000 :interval-ms 10 :gzip? true}
       (fn [srv]
         (let [{:keys [result thrown elapsed-ms]} (timed-reduce #(reduce (take-events 3) [] (openrouter-stream srv)))]
