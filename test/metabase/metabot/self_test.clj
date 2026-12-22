@@ -515,8 +515,14 @@
           lines (into [] (self.core/aisdk-line-xf {:emit-usage? true}) parts)]
       (is (=? [#"f:.*"
                #"0:.*"
+               #"2:.*"
                #"d:.*"]
               lines))
+      (is (= {:type    "usage"
+              :version 1
+              :value   {:model "claude-sonnet-4-5-20250929"
+                        :usage {:promptTokens 10 :completionTokens 5}}}
+             (-> (nth lines 2) (subs 2) (json/decode+kw))))
       (is (=? {:usage {:promptTokens 10 :completionTokens 5}}
               (-> (last lines) (subs 2) (json/decode+kw))))))
   (testing ":external-id overrides the messageId on the start line"
