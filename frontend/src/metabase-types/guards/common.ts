@@ -24,3 +24,7 @@ export const isSet = (value: unknown): value is Set<unknown> => {
 export const isDate = (value: unknown): value is Date => {
   return Object.prototype.toString.call(value) === "[object Date]";
 };
+
+export const isUnknownArray = (value: unknown): value is unknown[] => {
+  return Array.isArray(value);
+};

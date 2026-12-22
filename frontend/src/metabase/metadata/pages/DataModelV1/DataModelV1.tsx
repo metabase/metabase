@@ -8,10 +8,14 @@ import {
   useListDatabasesQuery,
 } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { trackSegmentCreateStarted } from "metabase/common/data-studio/analytics";
+import { getUserCanWriteSegments } from "metabase/common/data-studio/selectors";
 import { PLUGIN_FEATURE_LEVEL_PERMISSIONS } from "metabase/plugins";
+import { useSelector } from "metabase/redux";
 import { Outlet, useLocation, useParams } from "metabase/router";
-import { Box, Flex, Stack, rem } from "metabase/ui";
+import { Box, Flex, Modal, Stack, rem } from "metabase/ui";
 import * as Urls from "metabase/urls";
+import type { Table } from "metabase-types/api";
 
 import {
   FieldEmptyState,
@@ -21,6 +25,7 @@ import {
   PreviewSection,
   type PreviewType,
   SyncOptionsModal,
+  TableRequiredFilterSettings,
   TableSection,
 } from "../../components";
 import { trackMetadataChange } from "../shared";
@@ -47,6 +52,10 @@ export const DataModelV1 = () => {
   const [isSyncModalOpen, { close: closeSyncModal, open: openSyncModal }] =
     useDisclosure();
   const [
+    isRequiredFilterModalOpen,
+    { close: closeRequiredFilterModal, open: openRequiredFilterModal },
+  ] = useDisclosure();
+  const [
     isFieldValuesModalOpen,
     { close: closeFieldValuesModal, open: openFieldValuesModal },
   ] = useDisclosure();
@@ -65,6 +74,9 @@ export const DataModelV1 = () => {
   const parentField = fieldsByName[parentName];
   const [previewType, setPreviewType] = useState<PreviewType>("table");
   const isLoading = isLoadingTables || isLoadingDatabases;
+  const canCreateSegment = useSelector((state) =>
+    getUserCanWriteSegments(state, table?.collection != null),
+  );
 
   useWindowEvent(
     "keydown",
@@ -74,7 +86,8 @@ export const DataModelV1 = () => {
         activeElement instanceof HTMLElement &&
         (["INPUT", "TEXTAREA", "SELECT"].includes(activeElement.tagName) ||
           activeElement.isContentEditable);
-      const isModalOpen = isSyncModalOpen || isFieldValuesModalOpen;
+      const isModalOpen =
+        isSyncModalOpen || isFieldValuesModalOpen || isRequiredFilterModalOpen;
 
       if (event.key === "Escape" && !isInputFocused && !isModalOpen) {
         event.stopPropagation();
@@ -155,6 +168,7 @@ export const DataModelV1 = () => {
                       Urls.dataModel({ ...parsedParams, fieldId })
                     }
                     onSyncOptionsClick={openSyncModal}
+                    onRequiredFilterClick={openRequiredFilterModal}
                   />
                 )}
               </LoadingAndErrorWrapper>
@@ -242,6 +256,21 @@ export const DataModelV1 = () => {
         />
       )}
 
+      {table && (
+        <TableRequiredFilterModal
+          isOpen={isRequiredFilterModalOpen}
+          table={table}
+          createSegmentHref={
+            canCreateSegment ? Urls.newDataModelSegment() : undefined
+          }
+          onCreateSegmentClick={() => {
+            trackSegmentCreateStarted("admin_datamodel_segments", table.id);
+            closeRequiredFilterModal();
+          }}
+          onClose={closeRequiredFilterModal}
+        />
+      )}
+
       {fieldId && (
         <FieldValuesModal
           fieldId={fieldId}
@@ -252,3 +281,36 @@ export const DataModelV1 = () => {
     </Flex>
   );
 };
+
+type TableRequiredFilterModalProps = {
+  isOpen: boolean;
+  table: Table;
+  createSegmentHref?: string;
+  onCreateSegmentClick?: () => void;
+  onClose: () => void;
+};
+
+function TableRequiredFilterModal({
+  isOpen,
+  table,
+  createSegmentHref,
+  onCreateSegmentClick,
+  onClose,
+}: TableRequiredFilterModalProps) {
+  return (
+    <Modal
+      density="relaxed"
+      opened={isOpen}
+      size={rem(512)}
+      title={t`Required filter and default segment`}
+      onClose={onClose}
+    >
+      <TableRequiredFilterSettings
+        table={table}
+        disabled={!table.can_write}
+        createSegmentHref={createSegmentHref}
+        onCreateSegmentClick={onCreateSegmentClick}
+      />
+    </Modal>
+  );
+}

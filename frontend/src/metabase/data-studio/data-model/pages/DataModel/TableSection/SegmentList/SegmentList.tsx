@@ -69,6 +69,7 @@ export function SegmentList({ table }: SegmentListProps) {
               key={segment.id}
               segment={segment}
               href={getSegmentHref(segment.id)}
+              isDefault={segment.id === table.default_segment_id}
             />
           ))}
         </Stack>

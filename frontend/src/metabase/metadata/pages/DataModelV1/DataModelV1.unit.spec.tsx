@@ -22,6 +22,7 @@ import {
   waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
+import * as Analytics from "metabase/analytics";
 import { Link } from "metabase/common/components/Link";
 import {
   dismissToasts,
@@ -44,6 +45,7 @@ import type {
   Database,
   Field,
   GetFieldValuesResponse,
+  User,
 } from "metabase-types/api";
 import {
   createMockDatabase,
@@ -183,6 +185,7 @@ const JSON_DB = createMockDatabase({
 });
 
 interface SetupOpts {
+  currentUser?: User;
   databases?: Database[];
   fieldValues?: GetFieldValuesResponse[];
   hasFieldValuesAccess?: boolean;
@@ -204,6 +207,7 @@ const OtherComponent = () => {
 };
 
 async function setup({
+  currentUser,
   databases = [SAMPLE_DB],
   fieldValues = SAMPLE_DB_FIELD_VALUES,
   hasFieldValuesAccess = true,
@@ -254,6 +258,9 @@ async function setup({
     {
       withRouter: true,
       initialRoute: initialRoute ?? Urls.dataModel(params),
+      ...(currentUser
+        ? { storeInitialState: createMockState({ currentUser }) }
+        : {}),
     },
   );
 
@@ -710,6 +717,107 @@ describe("DataModelV1", () => {
   });
 
   describe("table section", () => {
+    async function openRequiredFilterModal(opts?: SetupOpts) {
+      await setup(opts);
+
+      await userEvent.click(
+        await findTablePickerTable(ORDERS_TABLE.display_name),
+      );
+      await waitForLoaderToBeRemoved();
+
+      const requiredFilterButton = within(getTableSection()).getByRole(
+        "button",
+        { name: "Required filter" },
+      );
+      expect(requiredFilterButton).toBeEnabled();
+
+      await userEvent.click(requiredFilterButton);
+
+      return screen.findByRole("dialog", {
+        name: "Required filter and default segment",
+      });
+    }
+
+    it("opens the required filter modal, saves a required field, and tracks and closes on Create a segment", async () => {
+      const trackSimpleEvent = jest
+        .spyOn(Analytics, "trackSimpleEvent")
+        .mockImplementation(() => undefined);
+
+      try {
+        const dialog = await openRequiredFilterModal({
+          currentUser: createMockUser({ is_superuser: true }),
+        });
+
+        await userEvent.click(within(dialog).getByLabelText("Required field"));
+        await userEvent.click(
+          await within(await findShownListbox()).findByRole("option", {
+            name: ORDERS_DISCOUNT_FIELD.display_name,
+          }),
+        );
+
+        await waitFor(() => {
+          expect(
+            getLastRequestBody(`path:/api/table/${ORDERS_TABLE.id}`),
+          ).toEqual({
+            required_filter_field_id: ORDERS_DISCOUNT_FIELD.id,
+            required_filter_default: null,
+          });
+        });
+
+        const createLink = within(dialog).getByRole("link", {
+          name: "Create a segment",
+        });
+        expect(createLink).toHaveAttribute(
+          "href",
+          "/admin/datamodel/segment/create",
+        );
+
+        await userEvent.click(createLink);
+
+        expect(trackSimpleEvent).toHaveBeenCalledWith({
+          event: "segment_create_started",
+          triggered_from: "admin_datamodel_segments",
+          target_id: ORDERS_TABLE.id,
+        });
+        await waitFor(() => {
+          expect(
+            screen.queryByRole("dialog", {
+              name: "Required filter and default segment",
+            }),
+          ).not.toBeInTheDocument();
+        });
+      } finally {
+        trackSimpleEvent.mockRestore();
+      }
+    });
+
+    it("hides the Create a segment link for a non-admin metadata editor without segment write access", async () => {
+      const dialog = await openRequiredFilterModal({
+        currentUser: createMockUser({ is_superuser: false }),
+      });
+
+      expect(
+        within(dialog).queryByRole("link", { name: "Create a segment" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("opens the required filter modal read-only when the table cannot be written", async () => {
+      const dialog = await openRequiredFilterModal({
+        databases: [
+          createSampleDatabase({
+            tables: [
+              createOrdersTable({
+                can_write: false,
+                fields: [ORDERS_ID_FIELD, ORDERS_DISCOUNT_FIELD],
+              }),
+            ],
+          }),
+        ],
+      });
+
+      expect(within(dialog).getByLabelText("Required field")).toBeDisabled();
+    });
+
     it("should allow to rescan field values", async () => {
       await setup();
 

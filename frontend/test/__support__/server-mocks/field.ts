@@ -10,6 +10,7 @@ import type {
 import { createMockFieldValues } from "metabase-types/api/mocks";
 
 import { PERMISSION_ERROR } from "./constants";
+import type { MockResponse } from "./types";
 
 export function setupFieldEndpoints(field: Field) {
   fetchMock.get(`path:/api/field/${field.id}`, field);
@@ -42,6 +43,18 @@ export function setupFieldTableIdsEndpoint(
   { delay }: { delay?: number } = {},
 ) {
   fetchMock.post("path:/api/field/table-ids", response, { delay });
+}
+
+export function setupGetFieldEndpoint(
+  fieldId: FieldId,
+  response: MockResponse<Field>,
+  { once = false }: { once?: boolean } = {},
+) {
+  if (once) {
+    fetchMock.getOnce(`path:/api/field/${fieldId}`, response);
+  } else {
+    fetchMock.get(`path:/api/field/${fieldId}`, response);
+  }
 }
 
 export function setupGetFieldsEndpoint(fields: Field[]) {
