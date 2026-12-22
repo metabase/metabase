@@ -838,25 +838,25 @@
   [_model action-ids]
   (remove-dashcards! (mapv :id (dashboards.db/dashcards-of-actions action-ids))))
 
-(defn- action-parameter-id
-  "The id of the Action parameter that `mapping`, a parameter mapping of an action DashboardCard, targets, or nil when
-  it targets none."
-  [mapping]
-  (let [[kind [tag-kind tag]] (:target mapping)]
-    (when (and (= "variable" (name kind)) (= "template-tag" (name tag-kind)))
+(defn- template-tag-of
+  "The name of the template tag that `target`, the target of an Action parameter or of a parameter mapping to one,
+  points at, or nil when it points at none."
+  [target]
+  (let [[kind [tag-kind tag]] target]
+    (when (and kind tag-kind (= "variable" (name kind)) (= "template-tag" (name tag-kind)))
       tag)))
 
 (mu/defn convert-action-dashcards! :- :nil
   "Update the DashboardCards of `action`, which lost its model, to show it without the model and without the parameter
-  mappings of parameters it doesn't have."
+  mappings that target none of its parameters."
   [{action-id :id :keys [parameters]} :- ::actions.schema/action]
-  (let [parameter-ids (into #{} (map :id) parameters)]
+  (let [tags (into #{} (keep (comp template-tag-of :target)) parameters)]
     (update-dashcards!
      (for [dashcard (dashboards.db/dashcards-of-actions [action-id])]
        {:id                 (:id dashcard)
         :card_id            nil
-        :parameter_mappings (filterv #(let [parameter-id (action-parameter-id %)]
-                                        (or (nil? parameter-id) (contains? parameter-ids parameter-id)))
+        :parameter_mappings (filterv #(let [tag (template-tag-of (:target %))]
+                                        (or (nil? tag) (contains? tags tag)))
                                      (:parameter_mappings dashcard))}))))
 
 (defmethod collection/archive-in-collections! :model/Dashboard

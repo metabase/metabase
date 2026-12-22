@@ -240,7 +240,12 @@
                                 (action/update-action! action-id {:model_id nil} nil)))
           (action/update-action! action-id {:model_id nil :table_id (mt/id :categories)} nil)
           (is (=? {:model_id nil :table_id (mt/id :categories)}
-                  (action/select-action :id action-id))))))))
+                  (action/select-action :id action-id))))))
+    (testing "an import detaches an implicit action from its model before it writes the table"
+      (mt/with-actions-enabled
+        (mt/with-actions [{:keys [action-id]} {:type :implicit :kind "row/create"}]
+          (action/update-actions! [{:id action-id :model_id nil}] {:writer :import})
+          (is (nil? (t2/select-one-fn :model_id :model/Action :id action-id))))))))
 
 (deftest switching-to-implicit-checks-the-model-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions/custom)

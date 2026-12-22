@@ -15,6 +15,7 @@
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.search.core :as search]
+   [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -1001,6 +1002,44 @@
                   (testing "the button stays after the old model is deleted"
                     (mt/user-http-request :crowberto :delete 204 (str "card/" model-id))
                     (is (=? {:action {:id action-id}} (dashcard)))))))))))))
+
+(deftest convert-query-action-keeps-dashcard-mappings-test
+  (testing "the dashboard cards of a converted query action keep the mappings to its parameters, whose ids are not the
+            names of their template tags"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-actions [{model-id :id}         {:type :model :dataset_query (table-query :categories)}
+                          {action-id :action-id} {:type       :query
+                                                  :parameters [{:id     "8f7c2b1e-uuid"
+                                                                :slug   "id"
+                                                                :type   "number"
+                                                                :target [:variable [:template-tag "id"]]}]}]
+          (mt/with-temp [:model/Dashboard     {dash-id :id}     {}
+                         :model/DashboardCard {dashcard-id :id} {:dashboard_id       dash-id
+                                                                 :action_id          action-id
+                                                                 :card_id            model-id
+                                                                 :parameter_mappings [{:parameter_id "dash-id"
+                                                                                       :target       [:variable [:template-tag "id"]]}
+                                                                                      {:parameter_id "dash-gone"
+                                                                                       :target       [:variable [:template-tag "gone"]]}]}]
+            (convert! :crowberto 200 action-id nil)
+            (is (=? [{:parameter_id "dash-id"}]
+                    (t2/select-one-fn :parameter_mappings :model/DashboardCard :id dashcard-id)))))))))
+
+(deftest model-action-search-result-collection-name-test
+  (testing "an app DB search result for an action of a model names the action's collection"
+    (search.tu/with-appdb-search-if-available-without-fallback
+      (mt/with-actions-test-data-and-actions-enabled
+        (mt/with-temp [:model/Collection {coll-id :id} {:name "Model action collection"}]
+          (mt/with-actions [_ {:type          :model
+                               :collection_id coll-id
+                               :dataset_query (table-query :categories)}
+                            _ {:type :query :name "Collection name search action"}]
+            (is (=? [{:id coll-id :name "Model action collection"}]
+                    (->> (mt/user-http-request :crowberto :get 200 "search"
+                                               :q "Collection name search action" :models "action")
+                         :data
+                         (map :collection))))))))))
 
 (deftest archiving-directly-test
   (testing "archiving an action through the API marks it as archived directly, and unarchiving clears that"

@@ -946,10 +946,12 @@
 
 (defn- check-detached-implicit-tables
   "Throws a 400 for each of `rows`, updates of the `stored` Actions, that takes the model of an implicit Action away
-  without giving it a Table."
-  [stored rows]
-  (doseq [row  rows
-          :let [before (get stored (:id row))]]
+  without giving it a Table, unless `opts` has `:writer :import`, whose Table comes with the ImplicitAction row written
+  after the Action."
+  [stored rows opts]
+  (doseq [row   rows
+          :when (not= :import (:writer opts))
+          :let  [before (get stored (:id row))]]
     (when (and (implicit? (merge before row))
                (:model_id before)
                (contains? row :model_id)
@@ -1005,7 +1007,7 @@
                          (concat (actions.db/query-actions (mapv :id batch))
                                  (actions.db/implicit-actions (mapv :id batch)))))
         planned  (update-action-contexts stored details batch)]
-    (check-detached-implicit-tables stored batch)
+    (check-detached-implicit-tables stored batch opts)
     (check-action-updates (:contexts planned) opts)
     (write-action-updates! stored planned opts)))
 
@@ -1158,8 +1160,9 @@
                    :created-at     true
                    :updated-at     true}
     :search-terms [:name :description]
-    :render-terms {:model-id   :model.id
-                   :model-name :model.name}
+    :render-terms {:model-id        :model.id
+                   :model-name      :model.name
+                   :collection-name :collection.name}
     :where        [:and [:= :collection.namespace nil] [:not= :this.model_id nil]]
     :joins        {:model        [:model/Card [:= :model.id :this.model_id]]
                    :query_action [:model/QueryAction [:= :query_action.action_id :this.id]]
