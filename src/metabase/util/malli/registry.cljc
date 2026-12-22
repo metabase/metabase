@@ -23,6 +23,25 @@
   (match/replace-all x
     (re :guard (instance? #?(:clj java.util.regex.Pattern :cljs js/RegExp) re)) (str re)))
 
+(def ^:private regex-schema-cache-keys
+  "The [[schema-cache-key]] of each schema that contains a regex, so a constant such as `ms/PositiveInt` is walked once
+  instead of on every lookup. Keys are weak and compared by identity: an entry goes when its schema does. On the JVM,
+  reads take no lock, since every checked call on every request thread can come through here."
+  #?(:clj  (.build (.weakKeys (com.google.common.cache.CacheBuilder/newBuilder)))
+     :cljs (js/WeakMap.)))
+
+(defn- memoized-schema-cache-key [schema]
+  (or (when (coll? schema)
+        #?(:clj  (.getIfPresent ^com.google.common.cache.Cache regex-schema-cache-keys schema)
+           :cljs (.get regex-schema-cache-keys schema)))
+      (let [k (schema-cache-key schema)]
+        ;; Only a schema with a regex gets an entry. For any other, the key equals the schema, so the value would hold
+        ;; its own weak key and the entry would never go.
+        (when (and (coll? schema) (not= k schema))
+          #?(:clj  (.put ^com.google.common.cache.Cache regex-schema-cache-keys schema k)
+             :cljs (.set regex-schema-cache-keys schema k)))
+        k)))
+
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *cache-miss-hook*
   "A hook that is called whenever there is a cache miss, for side effects.
@@ -58,7 +77,7 @@
     ;; First, try looking up schema in the cache as is.
     (or (some-> (get cache-map schema) (deref-entry value-thunk))
         ;; If that fails, ensure that schema doesn't contain non-= elements and try again.
-        (let [schema-key (schema-cache-key schema)]
+        (let [schema-key (memoized-schema-cache-key schema)]
           (or (some-> (get cache-map schema-key) (deref-entry value-thunk))
               (let [v (value-thunk)]
                 (when *cache-miss-hook*
@@ -189,13 +208,23 @@
      (match/replace-all schema
        {:description _} (dissoc &match :description))))
 
+(defn definitions-state
+  "An object that is replaced when a registered schema gets a different definition. The first definition of a schema
+  does not replace it."
+  []
+  (cached ::definitions-state ::definitions-state #?(:clj #(Object.) :cljs #(js-obj))))
+
 (defn register!
   "Register a spec with our Malli spec registry."
   [schema definition]
-  (swap! registry* assoc schema #?(:clj definition
-                                   ;; Ignore descriptions for CLJS.
-                                   :cljs (remove-descriptions definition)))
-  (reset! cache {})
+  (let [definition #?(:clj definition
+                      ;; Ignore descriptions for CLJS.
+                      :cljs (remove-descriptions definition))
+        [before]   (swap-vals! registry* assoc schema definition)
+        previous   (get before schema ::none)]
+    (if (or (= previous ::none) (= previous definition))
+      (swap! cache select-keys [::definitions-state])
+      (reset! cache {})))
   nil)
 
 (defn registered-schema

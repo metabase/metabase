@@ -22,7 +22,11 @@ export function codeMirrorHelpers<T extends object>(testId: string, extra: T) {
          */
         force: true,
       });
-      helpers.get().get(".cm-editor").should("have.class", "cm-focused");
+      helpers.shouldBeFocused();
+      return helpers;
+    },
+    shouldBeFocused() {
+      helpers.get().closest(".cm-editor").should("have.class", "cm-focused");
       return helpers;
     },
     blur() {
@@ -49,7 +53,7 @@ export function codeMirrorHelpers<T extends object>(testId: string, extra: T) {
         // The editor can be a lazily loaded chunk, so it may still be mounting.
         // Wait for it to hold focus before typing, or the first keystroke goes
         // nowhere. Do not click it: that would move the caret.
-        helpers.get().get(".cm-editor").should("have.class", "cm-focused");
+        helpers.shouldBeFocused();
       }
 
       if (allowFastSet) {

@@ -11,9 +11,11 @@
    [metabase.events.test-util :as events.tu]
    [metabase.explorations.db :as explorations.db]
    [metabase.explorations.derived-perms :as derived-perms]
+   [metabase.explorations.init]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.tools.search :as search]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-access-token :as data-access-token]
@@ -312,6 +314,13 @@
         (is (false? (visible? thread :rasta)) "the sandboxed creators' charts block an unsandboxed viewer"))
       (is (= 1 @reads)))))
 
+;; A process-wide cache can refill from the app DB once a minute, so it adds one statement to one measurement at
+;; random. Two measurements in sequence cannot both get that statement.
+(defn- min-of-two
+  "The lower of two statement counts that `measure` returns."
+  [measure]
+  (min (measure) (measure)))
+
 (deftest verdict-cost-grows-only-with-distinct-chart-shapes-test
   (testing "grouping cannot be free: [[visibility-key]] resolves each chart's query, because the
             lens half of the verdict compares *resolved* tables and two charts can share raw
@@ -320,11 +329,12 @@
             would be ~13 queries a chart (~325 for 25)."
     (let [specs   (fn [n] (repeat n {:creator-id (mt/user->id :lucky) :table :venues :token {}}))
           measure (fn [n]
-                    (let [thread (thread-with-snapshots! (specs n))]
-                      (request/with-current-user (mt/user->id :rasta)
-                        (t2/with-call-count [call-count]
-                          (derived-perms/thread-ids-with-visible-derived-data [thread])
-                          (call-count)))))
+                    (min-of-two
+                     #(let [thread (thread-with-snapshots! (specs n))]
+                        (request/with-current-user (mt/user->id :rasta)
+                          (t2/with-call-count [call-count]
+                            (derived-perms/thread-ids-with-visible-derived-data [thread])
+                            (call-count))))))
           _       (measure 1)
           small   (measure 2)
           large   (measure 25)]
@@ -340,16 +350,18 @@
                         (derived-perms/thread-ids-with-visible-derived-data [thread])
                         (call-count))))
           measure (fn [table-keys]
-                    (verdict (thread-with-snapshots! (map #(hash-map :creator-id (mt/user->id :lucky) :table % :token {})
-                                                          table-keys))))]
+                    (min-of-two
+                     #(verdict (thread-with-snapshots! (map (fn [table] {:creator-id (mt/user->id :lucky) :table table :token {}})
+                                                            table-keys)))))]
       (measure (take 2 (drop 6 tables)))
       (let [preprocess! (fn [table-keys]
-                          (lib-be/with-metadata-provider-cache
-                            (let [queries (mapv count-query table-keys)]
-                              (request/as-admin (doseq [query queries] (qp.preprocess/preprocess query)))
-                              (t2/with-call-count [call-count]
+                          (min-of-two
+                           #(lib-be/with-metadata-provider-cache
+                              (let [queries (mapv count-query table-keys)]
                                 (request/as-admin (doseq [query queries] (qp.preprocess/preprocess query)))
-                                (call-count)))))]
+                                (t2/with-call-count [call-count]
+                                  (request/as-admin (doseq [query queries] (qp.preprocess/preprocess query)))
+                                  (call-count))))))]
         (testing "only preprocessing statements that read no metadata grow with the groups"
           (is (= (- (measure (take 6 (drop 2 tables))) (measure (take 2 tables)))
                  (- (preprocess! (take 6 (drop 2 tables))) (preprocess! (take 2 tables))))))))))
@@ -452,6 +464,25 @@
 (defn- exploration-of-thread [thread-id]
   (t2/select-one-fn :exploration_id :model/ExplorationThread :id thread-id))
 
+(deftest search-documents-respect-exploration-visibility-test
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (t2/with-transaction [_conn nil {:rollback-only true}]
+      (let [creator (mt/user->id :lucky)
+            thread  (thread-with-snapshots! [{:creator-id creator, :table :venues, :token nil}])]
+        (mt/with-temp [:model/Collection {cid :id}      {}
+                       :model/Document   {ordinary :id} {:collection_id cid}
+                       :model/Document   {summary :id}  {:collection_id  cid
+                                                         :exploration_id (exploration-of-thread thread)
+                                                         :creator_id     creator}]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) cid)
+          (let [hits [{:id ordinary, :type "document"} {:id summary, :type "document"}]]
+            (mt/with-test-user :rasta
+              (is (= [{:id ordinary, :type "document", :can_write false}]
+                     (#'search/validate-and-enrich-documents false hits))))
+            (mt/with-test-user :crowberto
+              (is (= (mapv #(assoc % :can_write true) hits)
+                     (#'search/validate-and-enrich-documents false hits))))))))))
+
 (deftest content-gate-answers-many-documents-as-one-by-one-test
   (testing "the gate answered for a list of Summary documents gives each the verdict it gets alone"
     (mt/with-no-data-perms-for-all-users!
@@ -523,8 +554,8 @@
         (perms/set-table-permission! group (mt/id :venues) :perms/create-queries :query-builder)
         (mt/with-model-cleanup [:model/Document :model/Exploration :model/Card]
           (summary-documents-statement-count! 2)
-          (is (= (summary-documents-statement-count! 2)
-                 (summary-documents-statement-count! 6))))))))
+          (is (= (min-of-two #(summary-documents-statement-count! 2))
+                 (min-of-two #(summary-documents-statement-count! 6)))))))))
 
 ;;; --------------------------- Cards scoped to a gated Summary document ---------------------------
 

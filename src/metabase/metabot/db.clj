@@ -1,4 +1,4 @@
-(ns metabase.metabot.db
+(ns ^{:instrument/args true} metabase.metabot.db
   "Application database queries for the metabot module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods,
   and transactions."
@@ -8,6 +8,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit-app]
+   [metabase.collections.curation :as curation]
    [metabase.collections.models.collection :as collection.model]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -60,10 +61,10 @@
 
 (defn- prompts-for-metabot-query
   "Honey SQL `:join`/`:where` restricting to MetabotPrompts of the Metabot with `metabot-id` whose Card is within
-  scope, optionally further restricted to Cards of `card-type` or the Card with `card-id`."
-  [metabot-id card-type card-id]
+  scope under the curation `gates`, optionally further restricted to Cards of `card-type` or the Card with `card-id`."
+  [metabot-id gates card-type card-id]
   (cond-> {:join  [[^:allow-subquery {:select [:id :name :type]
-                                      :from   [[(metabot-metrics-and-models-query metabot-id nil) :scope]]}
+                                      :from   [[(metabot-metrics-and-models-query metabot-id gates nil) :scope]]}
                     :card]
                    [:and
                     [:= :card.id (u/qualified-key (t2/table-name :model/MetabotPrompt) :card_id)]]]
@@ -82,8 +83,10 @@
 (mu/defn prompts
   "The prompt and Card columns of the MetabotPrompts of the Metabot with `metabot-id` whose Card is within scope, the
   model being the Card's current type, optionally restricted to Cards of `card-type` or the Card with `card-id`,
-  ordered randomly if `sample?` else by Card name, and limited/offset by `limit`/`offset`."
+  ordered randomly if `sample?` else by Card name, and limited/offset by `limit`/`offset`. `gates` says which curation
+  signals count."
   [metabot-id :- ms/PositiveInt
+   gates :- ::metabot.schema/curation-gates
    card-type :- [:maybe [:enum "metric" "model"]]
    card-id :- [:maybe ::lib.schema.id/card]
    sample? :- [:maybe :boolean]
@@ -98,7 +101,7 @@
               :created_at
               :updated_at]
              (h2x/assert-map-or-nil!
-              (cond-> (prompts-for-metabot-query metabot-id card-type card-id)
+              (cond-> (prompts-for-metabot-query metabot-id gates card-type card-id)
                 true   (assoc :order-by (if sample?
                                           (prompt-sample-order-by)
                                           [[:card.name :asc] [:id :asc]]))
@@ -107,11 +110,13 @@
 
 (mu/defn prompt-count
   "The number of MetabotPrompts of the Metabot with `metabot-id` whose Card is within scope, optionally restricted to
-  Cards of `card-type` or the Card with `card-id`."
+  Cards of `card-type` or the Card with `card-id`. `gates` says which curation signals count."
   [metabot-id :- ms/PositiveInt
+   gates :- ::metabot.schema/curation-gates
    card-type :- [:maybe [:enum "metric" "model"]]
    card-id :- [:maybe ::lib.schema.id/card]]
-  (t2/count :model/MetabotPrompt (h2x/assert-map-or-nil! (prompts-for-metabot-query metabot-id card-type card-id))))
+  (t2/count :model/MetabotPrompt
+            (h2x/assert-map-or-nil! (prompts-for-metabot-query metabot-id gates card-type card-id))))
 
 (mu/defn prompt-count-for-metabot
   "The number of MetabotPrompts of the Metabot with `metabot-id`."
@@ -371,6 +376,11 @@
 
 ;;; ------------------------------------------- LLM calls and tool calls -------------------------------------------
 
+(mu/defn app-db-now
+  "The app database's time now, as [[mdb/current-timestamp]] gives it: the clock of the `created_at` of a row."
+  []
+  (mdb/current-timestamp))
+
 (mu/defn abort-open-llm-calls! :- :int
   "Set the MetabotLlmCalls of the MetabotMessages with `message-ids` that have no end to `aborted`, ended at
   `finished-at`, one statement per partition of ids. Returns the number of rows updated."
@@ -520,7 +530,7 @@
   [table-id :- ::lib.schema.id/table]
   (t2/select-one-fn :db_id :model/Table :id table-id))
 
-(defn readable-active-table-database-id
+(mu/defn readable-active-table-database-id :- [:maybe ::lib.schema.id/database]
   "The Database ID of the active Table with `table-id`, or nil when there is no such table *or*
   the current user cannot read it.
 
@@ -531,7 +541,7 @@
 
   Selects the whole row rather than the two columns this fn returns, so `mi/can-read?` for a Table
   answers for the row as stored."
-  [table-id]
+  [table-id :- ::lib.schema.id/table]
   (when-let [table (t2/select-one :model/Table :id table-id :active true)]
     (when (mi/can-read? (t2/hydrate table :can_read))
       (:db_id table))))
@@ -648,31 +658,60 @@
              :data_layer [:not= :hidden]
              {:limit limit}))
 
-(mu/defn active-tables-for-database
-  "The presentable columns of the active Tables in the Database with `database-id`, ordered by schema and name."
-  [database-id :- ::lib.schema.id/database]
-  (t2/select [:model/Table :id :name :display_name :schema :db_id :description]
-             :db_id database-id
-             :active true
-             {:order-by [[[:lower :schema] :asc] [[:lower :name] :asc]]}))
+(defn- readable-table-query [database-id]
+  (let [user-info (api/current-user-info)
+        visible?  #(perms/visible-tables-filter-clause :t.id user-info %
+                                                       {:active-only? false, :include-published-via-collection? true})]
+    {:from  [[(t2/table-name :model/Table) :t]]
+     :where [:and
+             [:= :t.db_id database-id]
+             [:= :t.active true]
+             [:!= :t.data_layer "hidden"]
+             [:or
+              (visible? {:perms/view-data :unrestricted, :perms/create-queries :query-builder})
+              (visible? {:perms/manage-table-metadata :yes})]]}))
 
-(mu/defn active-tables-in-schema
-  "The presentable columns of the active Tables in `schema` of the Database with `database-id`, ordered by name."
+(mu/defn readable-tables
+  "Active, visible tables the current user can read in a database, optionally limited to one schema."
   [database-id :- ::lib.schema.id/database
-   schema :- [:maybe :string]]
-  (t2/select [:model/Table :id :name :display_name :schema :db_id :description]
-             :db_id database-id
-             :schema schema
-             :active true
-             {:order-by [[[:lower :name] :asc]]}))
+   schema      :- [:maybe :string]]
+  (t2/query (cond-> (assoc (readable-table-query database-id)
+                           :select [:t.id :t.name :t.display_name :t.schema :t.db_id :t.description]
+                           :order-by [[[:lower :t.schema] :asc] [[:lower :t.name] :asc]])
+              (some? schema) (update :where conj [:= :t.schema schema]))))
 
-(mu/defn active-schemas-for-database
-  "The distinct `:schema` rows of the active Tables in the Database with `database-id`, ordered by schema."
-  [database-id :- ::lib.schema.id/database]
-  (t2/query {:select-distinct [:schema]
-             :from            [(t2/table-name :model/Table)]
-             :where           [:and [:= :db_id database-id] [:= :active true]]
-             :order-by        [[:schema :asc]]}))
+(defn- named-schema-query [database-id curated-only?]
+  (let [query (update (readable-table-query database-id) :where conj [:> [:length :t.schema] 0])]
+    (if-not curated-only?
+      query
+      (-> query
+          (assoc :join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]])
+          (update :where conj
+                  (premium-features/has-feature? :library)
+                  [:!= :t.db_id audit-app/audit-db-id]
+                  (curation/curated-honeysql {:model        "table"
+                                              :is_published :s.is_published
+                                              :data_layer   :t.data_layer}
+                                             #{}))))))
+
+(mu/defn schema-count
+  "Number of distinct, nonempty schema names available to browse."
+  [database-id :- ::lib.schema.id/database
+   curated-only? :- :boolean]
+  (:total (t2/query-one (assoc (named-schema-query database-id curated-only?)
+                               :select [[[:count [:distinct :t.schema]] :total]]))))
+
+(mu/defn schema-page
+  "One ordered page of distinct schema names available to browse."
+  [database-id :- ::lib.schema.id/database
+   curated-only? :- :boolean
+   limit :- ms/PositiveInt
+   offset :- ms/IntGreaterThanOrEqualToZero]
+  (mapv :schema (t2/query (assoc (named-schema-query database-id curated-only?)
+                                 :select-distinct [:t.schema]
+                                 :order-by [:t.schema]
+                                 :limit limit
+                                 :offset offset))))
 
 (def ^:private quoted-identifier-chars
   "Characters that quote a SQL identifier, making its match against a Table name/schema case-sensitive."
@@ -795,26 +834,21 @@
 (defn- metabot-metrics-and-models-query
   "Honey SQL query selecting the metric and model Cards in scope of the Metabot with `metabot-id` that are visible to
   the current user, ignoring analytics content. If the Metabot has `:use_verified_content` enabled, restricts to
-  verified-or-curated content (verified, official-collection, or library-published). `limit`, if given, caps the
-  number of rows."
-  [metabot-id limit]
+  curated content, of the signals that the curation `gates` count. `limit`, if given, caps the number of rows."
+  [metabot-id {:keys [verified? official? remote-synced? library?]} limit]
   (let [metabot-instance       (metabot metabot-id)
         metabot-collection-id  (:collection_id metabot-instance)
         use-verified-content?  (:use_verified_content metabot-instance)
-        verified?              (premium-features/has-feature? :content-verification)
-        official?              (premium-features/has-feature? :official-collections)
-        library?               (premium-features/has-feature? :library)
         ;; ids of collections under a Library-type root; their metrics/models are library-published content
         library-coll-ids (when library?
                            (let [roots (root-collections-of-types (mapv name collection.model/library-collection-types))]
                              (into (set (map :id roots)) (mapcat collection.model/descendant-ids roots))))
-        ;; Mirror collections.curation/curated? for card scope: verified, official-collection, or
-        ;; library-published (under a Library root). Each disjunct is gated on its feature.
         curated-conds (cond-> []
-                        verified? (conj [:= :mr.status "verified"])
-                        official? (conj [:= :c.authority_level "official"])
+                        verified?      (conj [:= :mr.status "verified"])
+                        official?      (conj [:= :c.authority_level "official"])
+                        remote-synced? (conj [:= :c.is_remote_synced true])
                         (seq library-coll-ids) (conj [:in :card.collection_id (vec library-coll-ids)]))
-        ;; Columns are qualified with `card` because the official-collections branch joins
+        ;; Columns are qualified with `card` because the official and remote-synced branches join
         ;; `collection` as `c`, which shares column names (type, archived, id) — unqualified refs would be ambiguous.
         collection-filter (if metabot-collection-id
                             (let [metabot-collection (collection metabot-collection-id)
@@ -837,7 +871,7 @@
                                                                                         [:= :mr.moderated_item_type "card"]
                                                                                         [:= :mr.most_recent true]]])
 
-      official?
+      (or official? remote-synced?)
       (update :left-join (fnil into []) [[(t2/table-name :model/Collection) :c]
                                          [:= :c.id :card.collection_id]])
 
@@ -860,23 +894,25 @@
 (mu/defn metabot-metrics-and-models
   "The metric and model Cards in scope of the Metabot with `metabot-id` that are visible to the current user (see
   [[metabot-metrics-and-models-query]]), ordered to prioritize curated content and then by Card id. `limit`, if
-  given, caps the number of rows returned."
+  given, caps the number of rows returned. `gates` says which curation signals count."
   [metabot-id :- ms/PositiveInt
+   gates      :- ::metabot.schema/curation-gates
    limit      :- [:maybe ms/PositiveInt]]
   (t2/select :model/Card (h2x/assert-map-or-nil!
-                          (-> (metabot-metrics-and-models-query metabot-id limit)
+                          (-> (metabot-metrics-and-models-query metabot-id gates limit)
                               (update :order-by (fnil conj []) [:card.id])))))
 
 (mu/defn card-entity-ids
-  "A map of Card ID to entity ID for `card-ids`."
+  "A map of Card ID to entity ID for `card-ids`.
+  Selecting only the IDs skips saved-query and metric-dimension upgrades."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (mdb/select-batched-map #(t2/select-pk->fn :entity_id :model/Card :id [:in %]) card-ids))
+  (mdb/select-batched-map #(t2/select-pk->fn :entity_id [:model/Card :id :entity_id] :id [:in %]) card-ids))
 
 (mu/defn card-source-info
   "Return a map of Card IDs to stored metric definitions for `card-ids`.
 
   Each row contains the `:dataset_query` for [[metabase.metabot.tools.util/metric-required-source]].
-  Queries are returned with the model's output transform, without running card-schema upgrades."
+  Queries are returned with the model's output transform, without the rest of the Card model's after-select."
   ;; The first stage's `:source_card_id` cannot distinguish single-stage and multi-stage card metrics.
   [card-ids :- [:or [:set ::lib.schema.id/card] [:sequential ::lib.schema.id/card]]]
   (let [query-out (:out lib-be/transform-query)]
@@ -1006,12 +1042,6 @@
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (mdb/select-batched #(t2/select [:model/Collection :id :name :authority_level] :id [:in %]) collection-ids))
 
-(mu/defn collection-curation-info-by-id
-  "A map of ID to the ID, authority level, location, and type of the Collections with `collection-ids`."
-  [collection-ids :- [:set ::lib.schema.id/collection]]
-  (mdb/select-batched-map #(t2/select-pk->fn identity [:model/Collection :id :authority_level :location :type] :id [:in %])
-                          collection-ids))
-
 (mu/defn navigable-collections
   "The presentable columns of the non-trash Collections in the default namespace, ordered by location and name.
   Restricted to top-level Collections unless `include-nested?`."
@@ -1106,13 +1136,15 @@
              {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn documents-in-archived-state
-  "The Documents with `document-ids` whose archived flag matches `archived?`. The flag is the
-  caller's search state, not a constant: an archived search validates its hits against the
-  archived set, and hardcoding `false` here drops every archived hit while the caller's total
-  still counts it."
+  "Documents in `document-ids` whose live archived state matches `archived?`.
+  Select only the ID, collection ID and exploration ID used for permission checks."
   [document-ids :- [:set ms/PositiveInt]
    archived?    :- :boolean]
-  (mdb/select-batched #(t2/select :model/Document :id [:in %] :archived (boolean archived?)) document-ids))
+  ;; An archived search validates its hits against the archived set. A hardcoded `false` would drop every archived
+  ;; hit while the caller's total still counts it (GHY-4137).
+  (mdb/select-batched #(t2/select [:model/Document :id :collection_id :exploration_id]
+                                  :id [:in %] :archived (boolean archived?))
+                      document-ids))
 
 (mu/defn transforms
   "The Transforms with `transform-ids`."
@@ -1126,17 +1158,6 @@
   (t2/select [:model/Transform :id :name :description :source_database_id :source]
              :source_database_id database-id
              {:order-by [[[:lower :name] :asc]]}))
-
-(mu/defn verified-item-ids
-  "The subset of `item-ids` of `item-type` whose most recent moderation review is verified."
-  [item-ids :- [:sequential ms/PositiveInt]
-   item-type :- :string]
-  (mdb/select-batched-set #(t2/select-fn-set :moderated_item_id :model/ModerationReview
-                                             :moderated_item_id   [:in %]
-                                             :moderated_item_type item-type
-                                             :most_recent         true
-                                             :status              "verified")
-                          item-ids))
 
 (mu/defn latest-review-status-row
   "The `:status` row of the most recent moderation review of the item with `item-id` of `item-type`, or nil."
@@ -1197,11 +1218,6 @@
   [ids :- [:sequential ms/PositiveInt]]
   ;; select only the two columns: a full Card row runs its query-dependent after-select hooks
   (into {} (map (juxt :id :database_id)) (mdb/select-batched #(t2/select [:model/Card :id :database_id] :id [:in %]) ids)))
-
-(mu/defn card-curation-rows
-  "The ID, Collection ID, archived flag, and Document ID of the Cards with `ids`."
-  [ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select [:model/Card :id :collection_id :archived :document_id] :id [:in %]) ids))
 
 (mu/defn database-card-read-rows
   "The ID, Collection ID, and Document ID of the Cards of `database-id` with `ids`: the columns that the `:can_read`

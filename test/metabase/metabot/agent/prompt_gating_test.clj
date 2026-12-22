@@ -1,5 +1,6 @@
 (ns metabase.metabot.agent.prompt-gating-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [metabase.metabot.agent.prompts :as prompts]
    [metabase.metabot.scope :as scope]
@@ -334,7 +335,8 @@
     (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query"])]
       (is (re-find #"# You can see results only by running a query" rendered))
       (is (re-find #"To read a saved question or model, run it with `run_query`" rendered))
-      (is (re-find #"pass `show_chart: false` to `construct_notebook_query`, so the user" rendered))
+      (is (re-find #"Every call to `construct_notebook_query` takes `show_chart`" rendered))
+      (is (re-find #"Pass `show_chart: true` when the user asked to see the data" rendered))
       (is (not (re-find #"you cannot see query results" rendered)))
       (is (not (re-find #"run_dashboard_card" rendered)))))
   (testing "with run_query and the dashboard card runner, the model is told which one applies dashboard filters"
@@ -371,15 +373,15 @@
       (mt/with-temporary-setting-values [metabot-sql-execution-enabled? false]
         (let [rendered (render-internal-template all-yes-perms tools)]
           (is (re-find #"`run_query` runs notebook queries only" rendered))
-          (is (not (re-find #"pass `show_chart: false` to [^.]*`create_sql_query`" rendered)))
+          (is (not (re-find #"Every call to [^.]*`create_sql_query`" rendered)))
           (is (not (re-find #"write SQL with `create_sql_query` and run it" rendered))))))
     (testing "with SQL execution on the model is told to prefer the notebook and run SQL for shapes it can't express"
       (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
         (let [rendered (render-internal-template all-yes-perms tools)]
           (is (re-find #"Prefer a notebook query" rendered))
           (is (re-find #"write SQL with `create_sql_query` and run it with `run_query`" rendered))
-          (is (re-find (re-pattern (str "pass `show_chart: false` to `construct_notebook_query`, `create_sql_query`,"
-                                        " `edit_sql_query` or `replace_sql_query`, so the user"))
+          (is (re-find (re-pattern (str "Every call to `construct_notebook_query`, `create_sql_query`,"
+                                        " `edit_sql_query` or `replace_sql_query` takes `show_chart`"))
                        rendered))
           (is (not (re-find #"notebook queries only" rendered)))
           (is (re-find #"A count or total of 0 is a real answer" rendered)))))
@@ -462,3 +464,37 @@
             (is (re-find #"tell the user that you can't combine it in one query" rendered))
             (is (not (re-find #"construct_notebook_query" rendered)))
             (is (not (re-find #"run_query" rendered)))))))))
+
+(deftest ^:parallel sample-value-rule-test
+  (testing "grounding snippet: every query template includes it (see every-query-prompt-has-the-save-rule-test)"
+    (let [rendered (render-template "internal.selmer" all-yes-perms active-sql-tool-names)]
+      (testing "a group-by alone needs no read"
+        (is (str/includes? rendered "A group-by alone needs no samples"))
+        (is (not (str/includes? rendered "filter or group by a categorical field"))))
+      (testing "the several-columns limit covers a group-by alone, not a field that is also filtered"
+        (is (str/includes? rendered "For a group-by alone, read them only when several columns could match"))
+        (is (not (str/includes? rendered "For a group-by, read them only"))))
+      (testing "the read before a filter, a fixed value or a choice of similar columns stays"
+        (is (str/includes? rendered "Before you filter on a categorical field, or write one of its values"))
+        (is (str/includes? rendered "don't pick by name resemblance"))
+        (is (str/includes? rendered "a query that silently returns zero rows"))
+        (is (str/includes? rendered "For numeric, date, or free-text fields")))))
+  (doseq [template ["natural-language-querying-only.selmer"
+                    ;; https://github.com/metabase/metabase/pull/83372 deletes this template;
+                    ;; drop it from the list then.
+                    "natural-language-querying-fallback.selmer"]]
+    (testing template
+      (let [rendered (render-template template all-yes-perms active-sql-tool-names)]
+        (is (str/includes? rendered "read the sample values of a categorical field before you filter on it"))
+        (is (not (str/includes? rendered "confirm its fields and sample values before building"))))))
+  (testing "sql-querying-only.selmer"
+    (let [rendered (render-template "sql-querying-only.selmer" all-yes-perms active-sql-tool-names)]
+      (testing "the values, not the columns, are what the query writes, so a group-by column needs no samples"
+        (is (str/includes? rendered "or whose values you will write into the query"))
+        (is (not (str/includes? rendered "columns that you will filter on or write into the query"))))
+      (is (not (str/includes? rendered "- Sample data to see actual values")))))
+  (testing "slackbot.selmer"
+    (let [rendered (render-template "slackbot.selmer" all-yes-perms active-sql-tool-names)]
+      (is (str/includes? rendered "Before you filter on a categorical field, check its actual values"))
+      (is (not (str/includes? rendered "Before any filtering, check actual field values")))
+      (is (not (str/includes? rendered "relationships, and actual values"))))))

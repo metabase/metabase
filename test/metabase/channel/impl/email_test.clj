@@ -103,7 +103,7 @@
    :col                    0
    :parameter_mappings     []
    :visualization_settings {}
-   :entity_id              "test-dashcard-entity"
+   :entity_id              "test-dashcard-entityy"
    :action_id              nil
    :dashboard_tab_id       nil
    :inline_parameters      nil})

@@ -9,6 +9,7 @@
    [metabase.driver.ddl.interface :as ddl.i]
    [metabase.driver.sql.test-util.unique-prefix :as sql.tu.unique-prefix]
    [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.sync.util :as sync-util]
    [metabase.test.data.impl :as data.impl]
    [metabase.test.data.interface :as tx]
    [metabase.test.data.sql :as sql.tx]
@@ -371,7 +372,7 @@
       (destroy-dataset! name))
     {:server server :name name :status :deleted}
     (catch Exception e
-      {:server server :name name :status :error :error (ex-message e)})))
+      {:server server :name name :status :failed :error (ex-message e)})))
 
 (defn- gc-tracked-datasets!
   "Datasets created by CI runs from older versions still use the tracking table. Until
@@ -388,12 +389,18 @@
                            and creation_time < TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL -%d hour))")
                   (project-id) hours hours)))
 
+;; [[execute-params!]] returns each row as a vector, so the name is its first value.
+(defn- old-temp-dataset-names
+  "Dataset names from the `schema_name` rows of [[tx/gc-orphans!]] that are more than `hours` old."
+  [hours rows]
+  (into [] (comp (map first) (filter (partial sql.tu.unique-prefix/old-temp-dataset? hours))) rows))
+
 (defmethod tx/gc-orphans! :bigquery-cloud-sdk
   [_driver {:keys [hours tracked? dry-run?]}]
   (->> (execute-params!
         (format "select schema_name from `%s`.%s where schema_name like 'temp_%%'"
                 (project-id) "INFORMATION_SCHEMA.SCHEMATA") [])
-       (filter (partial sql.tu.unique-prefix/old-temp-dataset? hours))
+       (old-temp-dataset-names hours)
        (mapv (partial drop-orphan! (project-id) dry-run?))
        (concat (and tracked? (gc-tracked-datasets! hours dry-run?)))))
 
@@ -492,3 +499,59 @@
                                   (tx/default-dataset :bigquery-cloud-sdk)))))
 
 (defmethod sql.tx/session-schema :bigquery-cloud-sdk [_driver] (get-test-data-name))
+
+;;; --------------------------------------------------- Fake Sync ---------------------------------------------------
+
+;; Fake sync writes the Table and Field rows of a test dataset from its definition, without asking BigQuery. A real
+;; sync costs about three seconds for each dataset in each test JVM. Master and release branches keep the real sync,
+;; so a sync regression still fails there.
+(defmethod driver/database-supports? [:bigquery-cloud-sdk :test/use-fake-sync]
+  [_driver _feature _database]
+  (not (tx/on-master-or-release-branch?)))
+
+(defmethod tx/fake-sync-dataset? :bigquery-cloud-sdk
+  [_driver {:keys [table-definitions]}]
+  ;; A real sync writes a Field for each column nested in a RECORD, and types a repeated column as an array. Fake sync
+  ;; writes one row for each top-level field definition, typed by its base type. `geographical-tips` is the one
+  ;; dataset with such columns.
+  (not-any? (some-fn :nested-fields :collection-type)
+            (mapcat :field-definitions table-definitions)))
+
+(defmethod tx/fake-sync-table-name :bigquery-cloud-sdk
+  [_driver _database-name table-name]
+  ;; Each test dataset has a BigQuery dataset of its own, so table names carry no dataset prefix.
+  (normalize-name table-name))
+
+(defmethod tx/fake-sync-database-type :bigquery-cloud-sdk
+  [_driver base-type]
+  (name (base-type->bigquery-type base-type)))
+
+(defmethod tx/fake-sync-base-type :bigquery-cloud-sdk
+  [driver base-type]
+  ;; Sync derives the base type from the column's BigQuery type, which is coarser than the type in the definition:
+  ;; `:type/BigInteger` comes back as `:type/Integer`, and `:type/DateTimeWithTZ` as `:type/DateTimeWithLocalTZ`.
+  (#'bigquery/database-type->base-type (tx/fake-sync-database-type driver base-type)))
+
+(defmethod tx/fake-sync-native-base-type :bigquery-cloud-sdk
+  [_driver native-type]
+  (#'bigquery/database-type->base-type native-type))
+
+(defn- fake-sync-field-row
+  "`field-row` with the columns that a real sync of BigQuery fills in and a field definition does not have."
+  [{:keys [base_type], :as field-row}]
+  ;; Sync decides this from the semantic type that the driver reports, and BigQuery reports none.
+  (let [has-field-values (when (sync-util/can-be-list? base_type nil)
+                           :auto-list)]
+    (assoc field-row
+           ;; no test dataset has a partitioned table
+           :database_partitioned false
+           :has_field_values     has-field-values)))
+
+(defmethod tx/fake-sync-table-rows :bigquery-cloud-sdk
+  [_driver database-definition rows]
+  (-> rows
+      ;; The schema of a table is its BigQuery dataset, and only the whole definition says which that is. So this sets
+      ;; it, and there is no [[tx/fake-sync-schema]] method, which gets the name alone.
+      (assoc-in [:table-row :schema] (test-dataset-id database-definition))
+      (assoc-in [:table-row :database_require_filter] false)
+      (update :field-rows (partial mapv fake-sync-field-row))))

@@ -82,22 +82,24 @@ describe("DataStudioLayout", () => {
       expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
-    it("shows Data transformation for non-admins when setup is incomplete", async () => {
+    it("hides Data transformation from data analysts when setup is incomplete", async () => {
       setup({
         isAdmin: false,
+        isDataAnalyst: true,
+        tokenFeatures: { advanced_permissions: true },
         transformsSetupComplete: false,
         transformsEnabled: false,
       });
 
       expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
-      expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
-      expect(screen.queryByLabelText("Jobs")).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Data transformation"),
+      ).not.toBeInTheDocument();
     });
 
-    it("hides the transform nav tab for non-admins without access when setup is complete", async () => {
+    it("hides Data transformation from users who are neither admins nor data analysts", async () => {
       setup({
         isAdmin: false,
-        canAccessTransforms: false,
         transformsSetupComplete: true,
         transformsEnabled: true,
       });
@@ -108,10 +110,11 @@ describe("DataStudioLayout", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("shows Data transformation for non-admins with transform access when enabled", async () => {
+    it("shows Data transformation for data analysts when enabled", async () => {
       setup({
         isAdmin: false,
-        canAccessTransforms: true,
+        isDataAnalyst: true,
+        tokenFeatures: { advanced_permissions: true },
         transformsSetupComplete: true,
         transformsEnabled: true,
       });
@@ -160,7 +163,8 @@ describe("DataStudioLayout", () => {
     it("hides Settings for non-admins even after transform setup is complete", async () => {
       setup({
         isAdmin: false,
-        canAccessTransforms: true,
+        isDataAnalyst: true,
+        tokenFeatures: { advanced_permissions: true },
         transformsSetupComplete: true,
         transformsEnabled: true,
       });

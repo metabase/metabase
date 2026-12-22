@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { makeSandboxDistortionCallback } from "metabase/utils/scripts-sandbox";
 
+import { isWindow, makeAddEventListenerDistortion } from "./add-event-listener";
 import { makeSandboxFetch } from "./allowed-hosts";
 import { makeCreateElementDistortion } from "./create-element";
 import { hostRealmElementGuard } from "./host-element-guard";
@@ -9,6 +10,7 @@ import type {
   SandboxBlockedNetworkInfo,
   SandboxRealm,
 } from "./types";
+import { makeUnblockedApiDistortion } from "./unblocked-apis";
 
 const REALM_CREATING_CTOR_NAMES = [
   "HTMLIFrameElement",
@@ -31,20 +33,21 @@ export function makeDistortionCallback(
   allowedHosts: string[],
   onBlocked?: SandboxBlockedListener,
 ) {
-  const shared = makeSandboxDistortionCallback(
-    `data-app ${label}`,
-    (message) => {
-      if (onBlocked) {
-        onBlocked({ type: "api", message });
-        return;
-      }
-      // The thrown error usually reaches the developer only as an opaque
-      // cross-realm `#<Object>` (an unhandled async rejection), so log the real
-      // reason here — at the block point, where the console stack still points at
-      // the data-app code that called the blocked API.
-      console.error(message);
-    },
-  );
+  const errorPrefix = `data-app ${label}`;
+  const reportBlocked = (message: string) => {
+    if (onBlocked) {
+      onBlocked({ type: "api", message });
+      return;
+    }
+
+    // The thrown error usually reaches the developer only as an opaque
+    // cross-realm `#<Object>` (an unhandled async rejection), so log the real
+    // reason here — at the block point, where the console stack still points at
+    // the data-app code that called the blocked API.
+    console.error(message);
+  };
+
+  const shared = makeSandboxDistortionCallback(errorPrefix, reportBlocked);
   const onBlockedNetwork =
     onBlocked &&
     ((info: SandboxBlockedNetworkInfo) =>
@@ -153,23 +156,30 @@ export function makeDistortionCallback(
     throw new Error(`[data-app ${label}] blocked API call: export grant`);
   };
 
-  const isOtherWindow = (value: object) => {
-    if (value === realm) {
-      return false;
-    }
-
-    try {
-      return Reflect.get(value, "window") === value;
-    } catch {
-      return false;
-    }
-  };
+  const isOtherWindow = (value: object) => value !== realm && isWindow(value);
 
   return function distortionCallback(value: object): object {
     const createElementDistortion = makeCreateElementDistortion(value, shared);
 
     if (createElementDistortion) {
       return createElementDistortion;
+    }
+
+    const addEventListenerDistortion = makeAddEventListenerDistortion(value, {
+      realm,
+      shared,
+      reportBlocked,
+      errorPrefix,
+    });
+
+    if (addEventListenerDistortion) {
+      return addEventListenerDistortion;
+    }
+
+    const unblockedApiDistortion = makeUnblockedApiDistortion(value, shared);
+
+    if (unblockedApiDistortion) {
+      return unblockedApiDistortion;
     }
 
     if (value === hostRealmElementGuard.withIframeGrant) {

@@ -83,7 +83,9 @@
             (testing "instructions contain actual query ID link"
               (is (str/includes? output (str "metabase://query/" query-id))))
             (testing "instructions say that the query is not saved"
-              (is (str/includes? output instructions/not-saved-instruction)))))))))
+              (is (str/includes? output instructions/not-saved-instruction)))
+            (testing "instructions give no general advice on how to present results"
+              (is (not (str/includes? output "Present the results in a way"))))))))))
 
 (deftest create-sql-query-says-whether-its-results-can-be-read-test
   (mt/test-drivers #{:h2}
@@ -181,7 +183,10 @@
                 (is (str/includes? output instructions/not-saved-instruction)))
               (testing "instructions mention error-analysis flow"
                 (is (str/includes? output "If the returned SQL query is NOT correct"))
-                (is (str/includes? output "Make further refinements using this tool again"))))))))))
+                (is (str/includes? output "Make further refinements using this tool again")))
+              (testing "the link line stays and the general advice to analyse the query goes"
+                (is (str/includes? output "Always provide a direct link using"))
+                (is (not (str/includes? output "thorough analysis")))))))))))
 
 (deftest replace-sql-query-output-test
   (testing "replace_sql_query output includes replace-specific instructions with query ID"
@@ -209,7 +214,10 @@
               (testing "instructions say that the query is not saved"
                 (is (str/includes? output instructions/not-saved-instruction)))
               (testing "instructions mention edit_sql_query as alternative"
-                (is (str/includes? output "this tool or edit_sql_query again"))))))))))
+                (is (str/includes? output "this tool or edit_sql_query again")))
+              (testing "the link line stays and the general advice to analyse the query goes"
+                (is (str/includes? output "Always provide a direct link using"))
+                (is (not (str/includes? output "thorough analysis")))))))))))
 
 (deftest edit-and-replace-sql-query-viz-part-test
   (testing "edit_sql_query and replace_sql_query emit a generated_entity card unless a code-editor buffer is open"
@@ -291,7 +299,9 @@
                                   :shown-anyway? (str/includes? (:output result)
                                                                 instructions/client-query-shown-instruction)
                                   :variant?      (str/includes? (:output result)
-                                                                instructions/client-query-variant-instruction)})))
+                                                                instructions/client-query-variant-instruction)
+                                  :reveal?       (str/includes? (:output result)
+                                                                (str "call `create_chart` with `query_id` `" shown-id "`"))})))
                   readable #{"create_sql_query" "edit_sql_query" "replace_sql_query" "run_query"}
                   editor   {:user_is_viewing [{:type    "code_editor"
                                                :buffers [{:id     "buf-1"
@@ -300,8 +310,12 @@
               (doseq [tool-name ["create_sql_query" "edit_sql_query" "replace_sql_query"]]
                 (testing tool-name
                   (testing "with run_query offered, show_chart false shows the user nothing and points at run_query"
-                    (is (=? {:parts [], :run-it? true, :link? true, :unsaved? true, :shown-anyway? false}
+                    (is (=? {:parts [], :run-it? true, :link? true, :unsaved? true, :shown-anyway? false
+                             :reveal? false}
                             (run tool-name readable {} {:show_chart false}))))
+                  (testing "with create_chart offered too, a hidden query says how to show it without building it again"
+                    (is (=? {:parts [], :reveal? true}
+                            (run tool-name (conj readable "create_chart") {} {:show_chart false}))))
                   (testing "with run_query offered and the argument left out, the chart is shown"
                     (is (=? {:parts ["generated_entity"], :run-it? false}
                             (run tool-name readable {} {}))))
@@ -313,8 +327,11 @@
                       (is (=? {:parts [], :run-it? true}
                               (run tool-name readable editor {:show_chart false}))))
                     (testing "in an open SQL editor, a query left to show is proposed there"
-                      (is (=? {:parts ["code_edit"], :run-it? false}
+                      (is (=? {:parts ["code_edit"], :run-it? false, :reveal? false}
                               (run tool-name readable editor {}))))
+                    (testing "with create_chart offered, a proposal says how to show the chart asked for"
+                      (is (=? {:parts ["code_edit"], :reveal? true}
+                              (run tool-name (conj readable "create_chart") editor {}))))
                     (testing "the user's own query is shown even when show_chart is false, and the model is told why"
                       (testing "as a proposal in their open SQL editor"
                         (is (=? {:parts ["code_edit"], :run-it? false, :shown-anyway? true, :variant? true}

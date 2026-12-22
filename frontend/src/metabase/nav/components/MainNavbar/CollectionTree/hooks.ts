@@ -1,38 +1,18 @@
 import { useCallback, useMemo, useState } from "react";
 import { useDeepCompareEffect } from "react-use";
 
-import { skipToken, useGetCollectionQuery } from "metabase/api";
-import type { NavbarCollection } from "metabase/nav/types";
 import type { CollectionId } from "metabase-types/api";
 
-import { useSelectedItems } from "../hooks";
+import type { CollectionTreeSelection, NavbarCollection } from "../types";
 
-import type { CollectionTreeExpansion, CollectionTreeSelection } from "./types";
-import { getAncestorIds, getSelectedPathIds } from "./utils";
-
-export function useCollectionTreeSelection(): CollectionTreeSelection {
-  const selectedItems = useSelectedItems();
-  const selectedId = selectedItems.collection?.id;
-  const { effectiveLocation } = useGetCollectionQuery(
-    typeof selectedId === "number" ? { id: selectedId } : skipToken,
-    {
-      selectFromResult: ({ currentData }) => ({
-        effectiveLocation: currentData?.effective_location,
-      }),
-    },
-  );
-
-  return useMemo(
-    () => ({ selectedId, ancestorIds: getAncestorIds(effectiveLocation) }),
-    [selectedId, effectiveLocation],
-  );
-}
+import type { CollectionTreeExpansion } from "./types";
+import { getSelectedPathIds } from "./utils";
 
 export function useCollectionTreeExpansion(
   collections: NavbarCollection[],
-  selection: CollectionTreeSelection,
+  treeSelection: CollectionTreeSelection,
 ): CollectionTreeExpansion {
-  const selectedPathIds = getSelectedPathIds(collections, selection);
+  const selectedPathIds = getSelectedPathIds(collections, treeSelection);
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<CollectionId>>(
     () => new Set(selectedPathIds),
   );

@@ -114,7 +114,8 @@
                               :describe-default-expr                  true
                               :describe-is-nullable                   true
                               :describe-is-generated                  true
-                              :workspace                              true}]
+                              :workspace                              true
+                              :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:mysql feature] [_driver _feature _db] supported?))
 
 (defmethod driver/qualified-name-components :mysql
@@ -137,7 +138,8 @@
 
 (defmethod driver.sql/db-slot-value :mysql
   [_driver database]
-  (:db (:details database)))
+  ;; Details with both keys connect to `:dbname`, which is the one the admin form stores.
+  ((some-fn (comp not-empty :dbname) (comp not-empty :db)) (:details database)))
 
 (doseq [feature [:actions :actions/custom :actions/data-editing]]
   (defmethod driver/database-supports? [:mysql feature]
@@ -318,10 +320,11 @@
   [driver hsql-form amount unit]
   (h2x/add-interval-honeysql-form driver hsql-form amount unit))
 
+;; MySQL has CTEs from 8.0. MariaDB is always on. Unknown version means off.
 (defmethod driver/database-supports? [:mysql :stage-ctes]
   [_driver _feature db]
-  (not (and (mysql? db)
-            (some-> db :dbms-version :semantic-version first (< 8)))))
+  (boolean (or (mariadb? db)
+               (some-> db :dbms-version :semantic-version (driver.u/semantic-version-gte [8])))))
 
 ;; now() returns current timestamp in seconds resolution; now(6) returns it in nanosecond resolution
 (defmethod sql.qp/current-datetime-honeysql-form :mysql
@@ -481,15 +484,28 @@
       [:substring_index text div pos]
       div -1]]))
 
-(defmethod sql.qp/->honeysql [:mysql :text]
-  [driver [_ _opts value]]
-  (h2x/maybe-cast "CHAR" (sql.qp/->honeysql driver value)))
-
 ;; MySQL/MariaDB `CAST` does not accept `TEXT` as a target type — the string cast target is
 ;; `CHAR`.
+;;
+;; Cast to `CHAR`, a `BIT` value gives its raw bytes, not digits. Under some collations (`utf8mb4_0900_ai_ci`,
+;; `utf8mb4_unicode_ci`) the bytes 0x00 and 0x01 also compare equal, so `GROUP BY CAST(bit_col AS CHAR)` merges
+;; true and false. Adding 0 first makes the value a number, which casts to its decimal digits ("0", "1", "255").
+;; A Boolean on MySQL is a `BIT`, a `TINYINT(1)` or a comparison, and each of them gives the same digits with `+ 0`.
+(defn- boolean-expression?
+  "Whether `expr` is an MBQL expression of a Boolean type. A HoneySQL form or a driver's own clause is not one."
+  [expr]
+  (and (vector? expr)
+       (simple-keyword? (first expr))
+       (map? (second expr))
+       (driver-api/expression-type-of? expr :type/Boolean)))
+
 (defmethod sql.qp/->honeysql [:mysql ::sql.qp/cast-to-text]
-  [driver [_ _opts expr]]
-  (sql.qp/->honeysql driver [::sql.qp/cast {} expr "char"]))
+  [driver [_ {:keys [database-type]} expr]]
+  (let [compiled (sql.qp/->honeysql driver expr)]
+    (h2x/maybe-cast "char" (if (or (= "bit" (some-> database-type u/lower-case-en))
+                                   (boolean-expression? expr))
+                             [:+ compiled [:inline 0]]
+                             compiled))))
 
 (defmethod sql.qp/->honeysql [:mysql :regex-match-first]
   [driver [_ _opts arg pattern]]
@@ -856,8 +872,30 @@
            (sql-jdbc.common/handle-additional-options details)
            (set-local-infile false))))))
 
+(defn- bound-schema-name
+  "The schema name of the database that `conn` is bound to, as `information_schema` stores it. On a Vitess or
+  PlanetScale connection that targets a tablet type, such as `<db>@replica`, the bound name carries that routing suffix,
+  which no `TABLE_SCHEMA` has."
+  ^String [^java.sql.Connection conn]
+  (some-> (.getCatalog conn) (str/replace #"@(?:primary|master|replica|rdonly)$" "")))
+
+(defn- query-row-count-estimates
+  "The row count estimates of the tables of the database of `conn`, by table name."
+  [^java.sql.Connection conn]
+  (sql-jdbc.sync/row-count-estimates
+   :table_name :table_rows
+   ;; On MySQL 8, `TABLE_ROWS` can come from a cache that lasts up to `information_schema_stats_expiry` seconds, so a
+   ;; new table can show 0 and a changed table an old count. Only base tables: a view has no count, and on MariaDB the
+   ;; count of a `SYSTEM VERSIONED` table includes its history rows. The bound database is the schema that `getTables`
+   ;; reads for a nil catalog, as in `active-tables` below.
+   (jdbc/query {:connection conn}
+               [(str "SELECT TABLE_NAME AS table_name, TABLE_ROWS AS table_rows FROM information_schema.TABLES"
+                     " WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'")
+                (bound-schema-name conn)]
+               {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds})))
+
 (defmethod sql-jdbc.sync/active-tables :mysql
-  [& args]
+  [driver conn & args]
   ;; Pass `nil` for the catalog filter (the default). Our MySQL/MariaDB JDBC driver defaults to
   ;; `nullCatalogMeansCurrent=true`, so a `nil` catalog already scopes `getTables()` to the connection's
   ;; current (bound) database — it does NOT enumerate every DB the user can read.
@@ -872,7 +910,9 @@
   ;;
   ;; (If no database is bound, current-DB scoping resolves to nothing and `getTables` returns zero tables;
   ;; this fails safe and is unreachable in practice since a MySQL Database always has `:dbname`.)
-  (apply sql-jdbc.sync/post-filtered-active-tables args))
+  (sql-jdbc.sync/with-row-count-estimates driver (str "database " (.getCatalog ^java.sql.Connection conn))
+    #(query-row-count-estimates conn) :name
+    (apply sql-jdbc.sync/post-filtered-active-tables driver conn args)))
 
 (defmethod sql-jdbc.sync/excluded-schemas :mysql
   [_]

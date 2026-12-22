@@ -6,15 +6,21 @@ import {
   snippetApi,
   transformApi,
   useGetCollectionQuery,
+  useListCollectionItemsQuery,
 } from "metabase/api";
 import { listTag } from "metabase/api/tags";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { getUser, getUserPersonalCollectionId } from "metabase/current-user";
-import { PLUGIN_AUDIT } from "metabase/plugins";
+import { PLUGIN_AUDIT, PLUGIN_LIBRARY } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import type { Location } from "metabase/router";
 import * as Urls from "metabase/urls/collections";
-import type { Collection, CollectionId } from "metabase-types/api";
+import type {
+  Collection,
+  CollectionId,
+  CollectionItem,
+  CollectionType,
+} from "metabase-types/api";
 
 import { canonicalCollectionId, isRootTrashCollection } from "./utils";
 
@@ -144,4 +150,46 @@ export function useInvalidateCollectionItems() {
     },
     [dispatch],
   );
+}
+
+export type UseGetLibraryChildCollectionByTypeOptions = {
+  type: CollectionType;
+  skip?: boolean;
+};
+
+export type UseGetLibraryChildCollectionByTypeResult = {
+  data: CollectionItem | undefined;
+  isLoading: boolean;
+  error: unknown;
+};
+
+export function useGetLibraryChildCollectionByType({
+  type,
+  skip = false,
+}: UseGetLibraryChildCollectionByTypeOptions): UseGetLibraryChildCollectionByTypeResult {
+  const {
+    data: libraryCollection,
+    isLoading: isLoadingLibrary,
+    error: libraryError,
+  } = PLUGIN_LIBRARY.useGetLibraryQuery({
+    skip: skip || !PLUGIN_LIBRARY.isEnabled,
+  });
+  const {
+    data: libraryItems,
+    isLoading: isLoadingItems,
+    error: itemsError,
+  } = useListCollectionItemsQuery(
+    libraryCollection != null ? { id: libraryCollection.id } : skipToken,
+  );
+  const data = useMemo(
+    () => libraryItems?.data.find((collection) => collection.type === type),
+    [libraryItems, type],
+  );
+
+  return {
+    data,
+    isLoading:
+      isLoadingLibrary || (libraryCollection != null && isLoadingItems),
+    error: libraryError ?? itemsError,
+  };
 }

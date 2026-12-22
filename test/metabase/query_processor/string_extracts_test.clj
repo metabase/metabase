@@ -9,18 +9,19 @@
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]))
 
-(defn- test-string-extract
-  [expr & [filter]]
-  (->> {:expressions {"test" expr}
-        :fields      [[:expression "test"]]
-        ;; filter clause is optional
-        :filter      filter
-        ;; To ensure stable ordering
-        :order-by    [[:asc [:field (mt/id :venues :id) nil]]]
-        :limit       1}
-       (mt/run-mbql-query venues)
-       mt/rows
-       ffirst))
+(defn- string-results [expressions & [filter-clause]]
+  (let [aliases (mapv #(str "str_" %) (range (count expressions)))]
+    (->> (mt/run-mbql-query venues
+           {:expressions (zipmap aliases expressions)
+            :fields      (mapv (fn [alias] [:expression alias]) aliases)
+            :filter      filter-clause
+            :order-by    [[:asc [:field (mt/id :venues :id) nil]]]
+            :limit       1})
+         mt/rows
+         first)))
+
+(defn- test-string-extract [expr & [filter-clause]]
+  (first (string-results [expr] filter-clause)))
 
 (deftest ^:parallel test-length
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions)
@@ -48,23 +49,25 @@
 
 (deftest ^:parallel test-substring
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions)
-    (is (= "Red" (test-string-extract [:substring [:field (mt/id :venues :name) nil] 1 3])))
-    ;; 0 is normalized 1 to by the normalize/canonicalize processing
-    (is (= "Red" (test-string-extract [:substring [:field (mt/id :venues :name) nil] 0 3])))
-    (is (= "ed Medicine" (test-string-extract [:substring [:field (mt/id :venues :name) nil] 2])))
-    (is (= "Red Medicin" (test-string-extract [:substring [:field (mt/id :venues :name) nil]
-                                               1 [:- [:length [:field (mt/id :venues :name) nil]] 1]])))
-    (is (= "ne" (test-string-extract [:substring [:field (mt/id :venues :name) nil]
-                                      [:- [:length [:field (mt/id :venues :name) nil]] 1]])))))
+    (let [field [:field (mt/id :venues :name) nil]
+          end   [:- [:length field] 1]]
+      (is (= ["Red" "Red" "ed Medicine" "Red Medicin" "ne"]
+             (string-results [[:substring field 1 3]
+                              [:substring field 0 3] ; Zero is normalized to one.
+                              [:substring field 2]
+                              [:substring field 1 end]
+                              [:substring field end]]))))))
 
 (deftest ^:parallel test-replace
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions)
-    (is (= "Red Baloon" (test-string-extract [:replace [:field (mt/id :venues :name) nil] "Medicine" "Baloon"])))
-    (is (= "Rod Modicino" (test-string-extract [:replace [:field (mt/id :venues :name) nil] "e" "o"])))
-    (is (= "Red" (test-string-extract [:replace [:field (mt/id :venues :name) nil] " Medicine" ""])))
-    (is (= "Larry's The Prime Rib" (test-string-extract
-                                    [:replace [:field (mt/id :venues :name) nil] "Lawry's" "Larry's"]
-                                    [:= [:field (mt/id :venues :name) nil] "Lawry's The Prime Rib"])))))
+    (let [field [:field (mt/id :venues :name) nil]]
+      (is (= ["Red Baloon" "Rod Modicino" "Red"]
+             (string-results [[:replace field "Medicine" "Baloon"]
+                              [:replace field "e" "o"]
+                              [:replace field " Medicine" ""]])))
+      (is (= "Larry's The Prime Rib"
+             (test-string-extract [:replace field "Lawry's" "Larry's"]
+                                  [:= field "Lawry's The Prime Rib"]))))))
 
 (deftest ^:parallel test-coalesce
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions)
@@ -74,12 +77,10 @@
 
 (deftest ^:parallel test-concat
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions)
-    (testing "Does concat work with 2 strings"
-      (is (= "foobar" (test-string-extract [:concat "foo" "bar"]))))
-    (testing "Does concat work with >2 args"
-      (is (= "foobar" (test-string-extract [:concat "f" "o" "o" "b" "a" "r"]))))
-    (testing "Does concat work with nested concat expressions"
-      (is (= "foobar" (test-string-extract [:concat [:concat "f" "o" "o"] [:concat "b" "a" "r"]]))))))
+    (is (= ["foobar" "foobar" "foobar"]
+           (string-results [[:concat "foo" "bar"]
+                            [:concat "f" "o" "o" "b" "a" "r"]
+                            [:concat [:concat "f" "o" "o"] [:concat "b" "a" "r"]]])))))
 
 (defmethod driver/database-supports? [::driver/driver ::concat-non-string-args]
   [_driver _feature _database]

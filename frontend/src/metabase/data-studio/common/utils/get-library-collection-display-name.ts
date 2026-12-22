@@ -1,12 +1,12 @@
 import { t } from "ttag";
 
-import { PLUGIN_LIBRARY } from "metabase/plugins";
+import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
 import type { Collection } from "metabase-types/api";
 
 export function getLibraryCollectionDisplayName(
   collection: Pick<Collection, "name" | "type">,
 ): string {
-  return PLUGIN_LIBRARY.isLibraryCollectionType(collection.type) &&
+  return isLibraryRootOrSubCollection(collection) &&
     collection.type === "library"
     ? t`Semantic layer`
     : collection.name;

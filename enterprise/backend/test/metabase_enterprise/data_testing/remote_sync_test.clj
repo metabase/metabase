@@ -6,6 +6,7 @@
    [java-time.api :as t]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.card-test :as card-test]
+   [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.stats :as remote-sync.stats]
@@ -311,7 +312,7 @@
                      :model/CardTest   t      {:card_id (:id card) :name "Row count"}]
         (testing "a test of a card in a synced collection is synced"
           (is (contains? (synced-card-test-ids) (:id t))))
-        (remote-sync.settings/set-synced-collections! {(:id synced) false})
+        (remote-sync.settings/set-synced-content! {(:id synced) false} nil)
         (testing "after its card's collection stops syncing, a card test is not synced"
           (is (not (contains? (synced-card-test-ids) (:id t)))))))))
 
@@ -338,7 +339,7 @@
    :expectations [{:type "empty" :name "no other rows" :sql "SELECT * FROM {{output}} WHERE ID <> 1"}]})
 
 (deftest read-only-card-test-writes-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-model-cleanup [:model/CardTest]
       (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
                      :model/Collection unsynced {:name "Unsynced" :location "/"}

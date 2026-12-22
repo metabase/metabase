@@ -64,6 +64,7 @@
     :model/Setting
     :model/EmbeddingTheme
     :model/Table
+    :model/MetadataSyncMergedHash
     :model/Field
     :model/FieldValues
     :model/FieldUserSettings

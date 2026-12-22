@@ -38,8 +38,7 @@
     ExecutionException
     ExecutorService
     Executors
-    Future
-    ThreadFactory)))
+    Future)))
 
 (set! *warn-on-reflection* true)
 
@@ -49,12 +48,7 @@
   8)
 
 (defonce ^:private ^ExecutorService viz-prefetch-executor
-  (let [counter (atom 0)
-        factory (reify ThreadFactory
-                  (newThread [_ r]
-                    (doto (Thread. r (str "viz-prefetch-" (swap! counter inc)))
-                      (.setDaemon true))))]
-    (Executors/newFixedThreadPool viz-prefetch-pool-size factory)))
+  (Executors/newFixedThreadPool viz-prefetch-pool-size (u/thread-factory "viz-prefetch-%d")))
 
 (def ^:private slack-writer-await-timeout-ms
   "Maximum time to wait for the Slack writer agent to flush pending writes."

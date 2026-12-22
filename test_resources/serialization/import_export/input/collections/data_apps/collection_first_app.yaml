@@ -1,0 +1,6 @@
+name: Collection first app
+entity_id: dataapps_000000000000
+slug: collection_first_app
+namespace: data-apps
+serdes/meta:
+- model: Collection

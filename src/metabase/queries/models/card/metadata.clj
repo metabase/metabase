@@ -18,7 +18,8 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]))
 
 (mr/def ::future
   [:fn {:error/message "A future"} future?])
@@ -58,7 +59,7 @@ saved later when it is ready."
    [:metadata          {:optional true} analyze/ResultsMetadata]
    [:original-metadata {:optional true} analyze/ResultsMetadata]
    [:model?            {:optional true} [:maybe :boolean]]
-   [:entity-id         {:optional true} [:maybe :string]]
+   [:entity-id         {:optional true} [:maybe ms/NanoIdString]]
    [:valid-metadata?   {:optional true} [:maybe :boolean]]])
 
 (mu/defn- maybe-async-model-result-metadata :- ::maybe-async-result-metadata
@@ -105,13 +106,6 @@ saved later when it is ready."
       (= result ::recompute-failed) {:metadata original-metadata}
       :else                       {:metadata result})))
 
-(defn normalize-dataset-query
-  "Normalize the query `dataset-query` received via an HTTP call.
-  Handles both (legacy) MBQL and MBQL 5 queries."
-  {:deprecated "0.57.0"}
-  [dataset-query]
-  (lib-be/normalize-query dataset-query))
-
 (mu/defn maybe-async-result-metadata :- ::maybe-async-result-metadata
   "Return result metadata for the passed in `query`. If metadata needs to be recalculated, waits up to
   [[metadata-sync-wait-ms]] for it to be recalculated; if not recalculated by then, returns a map with
@@ -132,7 +126,7 @@ saved later when it is ready."
        [:metadata          {:optional true} analyze/ResultsMetadata]
        [:original-metadata {:optional true} analyze/ResultsMetadata]
        [:model?            {:optional true} [:maybe :boolean]]
-       [:entity-id         {:optional true} [:maybe :string]]]]
+       [:entity-id         {:optional true} [:maybe ms/NanoIdString]]]]
   (let [valid-metadata? (and metadata
                              (mr/validate analyze/ResultsMetadata metadata))]
     (cond

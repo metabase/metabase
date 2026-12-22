@@ -2,7 +2,6 @@ import { setupEnterprisePlugins } from "__support__/enterprise";
 import { mockSettings } from "__support__/settings";
 import {
   createMockCollection,
-  createMockSearchResult,
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
@@ -38,28 +37,28 @@ describe("Collections > utils (enterprise)", () => {
     it("returns 'true' if collection is missing an authority level", () => {
       const collection = COLLECTION.NO_AUTHORITY_LEVEL;
       expect(
-        isRegularCollection(collection, { isRemoteSyncEnabled: false }),
+        isRegularCollection(collection, { isSyncedContentOfficial: false }),
       ).toBe(true);
     });
 
     it("returns 'true' for regular collections", () => {
       const collection = COLLECTION.REGULAR;
       expect(
-        isRegularCollection(collection, { isRemoteSyncEnabled: false }),
+        isRegularCollection(collection, { isSyncedContentOfficial: false }),
       ).toBe(true);
     });
 
     it("returns 'false' for official collections", () => {
       const collection = COLLECTION.OFFICIAL;
       expect(
-        isRegularCollection(collection, { isRemoteSyncEnabled: false }),
+        isRegularCollection(collection, { isSyncedContentOfficial: false }),
       ).toBe(false);
     });
 
-    it("returns 'true' for official collections when remote sync is enabled", () => {
+    it("returns 'true' for official collections when synced content is official", () => {
       const collection = COLLECTION.OFFICIAL;
       expect(
-        isRegularCollection(collection, { isRemoteSyncEnabled: true }),
+        isRegularCollection(collection, { isSyncedContentOfficial: true }),
       ).toBe(true);
     });
   });
@@ -68,7 +67,7 @@ describe("Collections > utils (enterprise)", () => {
     it("regular collection", () => {
       const collection = createMockCollection();
       expect(
-        getCollectionTypeConfig(collection, { isRemoteSyncEnabled: false })
+        getCollectionTypeConfig(collection, { isSyncedContentOfficial: false })
           .icon,
       ).toBe("folder");
     });
@@ -76,29 +75,31 @@ describe("Collections > utils (enterprise)", () => {
     it("official collection", () => {
       const collection = createMockCollection({ authority_level: "official" });
       expect(
-        getCollectionTypeConfig(collection, { isRemoteSyncEnabled: false })
+        getCollectionTypeConfig(collection, { isSyncedContentOfficial: false })
           .icon,
       ).toBe("official_collection");
     });
 
-    it("official collection when remote sync is enabled", () => {
+    it("official collection when synced content is official", () => {
       const collection = createMockCollection({ authority_level: "official" });
       expect(
-        getCollectionTypeConfig(collection, { isRemoteSyncEnabled: true }).icon,
+        getCollectionTypeConfig(collection, { isSyncedContentOfficial: true })
+          .icon,
       ).toBe("folder");
     });
 
-    it("instance analytics collection when remote sync is enabled", () => {
+    it("instance analytics collection when synced content is official", () => {
       const collection = createMockCollection({ type: "instance-analytics" });
       expect(
-        getCollectionTypeConfig(collection, { isRemoteSyncEnabled: true }).icon,
+        getCollectionTypeConfig(collection, { isSyncedContentOfficial: true })
+          .icon,
       ).toBe("audit");
     });
 
     it("instance analytics collection", () => {
       const collection = createMockCollection({ type: "instance-analytics" });
       expect(
-        getCollectionTypeConfig(collection, { isRemoteSyncEnabled: false })
+        getCollectionTypeConfig(collection, { isSyncedContentOfficial: false })
           .icon,
       ).toBe("audit");
     });
@@ -106,27 +107,27 @@ describe("Collections > utils (enterprise)", () => {
     it("root collection", () => {
       const collection = createMockCollection();
       expect(
-        getCollectionTypeConfig(collection, { isRemoteSyncEnabled: false })
+        getCollectionTypeConfig(collection, { isSyncedContentOfficial: false })
           .type,
       ).toBe(null);
       expect(
-        getCollectionTypeConfig({}, { isRemoteSyncEnabled: false }).type,
+        getCollectionTypeConfig({}, { isSyncedContentOfficial: false }).type,
       ).toBe(null);
     });
   });
 
   describe("filterOutItemsFromInstanceAnalytics", () => {
-    it("should filter out items directly in an instance analytics collection", () => {
+    it("should filter out items in an instance analytics collection and its descendants", () => {
       const items = [
-        createMockSearchResult({
+        {
           id: 0,
           name: "filter this out",
           collection: createMockCollection({
             id: 1,
             type: "instance-analytics",
           }),
-        }),
-        createMockSearchResult({
+        },
+        {
           id: 2,
           name: "filter this out",
           collection: createMockCollection({
@@ -138,8 +139,8 @@ describe("Collections > utils (enterprise)", () => {
               }),
             ],
           }),
-        }),
-        createMockSearchResult({
+        },
+        {
           id: 5,
           name: "filter this out",
           collection: createMockCollection({
@@ -149,12 +150,12 @@ describe("Collections > utils (enterprise)", () => {
               createMockCollection({ id: 8, type: "instance-analytics" }),
             ],
           }),
-        }),
-        createMockSearchResult({
+        },
+        {
           id: 9,
           name: "keep this",
           collection: createMockCollection({ id: 10 }),
-        }),
+        },
       ];
 
       const result = filterOutItemsFromInstanceAnalytics(items);

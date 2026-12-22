@@ -400,6 +400,7 @@
   - `last_cursor` with value is the id of the last card from the previous page to fetch the next page.
   - `query` to search card by name.
   - `exclude_ids` to filter out a list of card ids"
+  {:paging [:limit]}
   [{:keys [id]} :- [:map {:closed true}
                     [:id int?]]
    {:keys [last_cursor query exclude_ids]}
@@ -467,8 +468,7 @@
    [:name                   ::queries.schema/card.name]
    [:type                   {:optional true} [:maybe ::queries.schema/card.type]]
    [:dataset_query          CardDatasetQuery]
-   ;; TODO: Make entity_id a NanoID regex schema?
-   [:entity_id              {:optional true} [:maybe ms/NonBlankString]]
+   [:entity_id              {:optional true} [:maybe ms/NanoIdString]]
    [:parameters             {:optional true} [:maybe ::parameters.schema/parameters]]
    [:parameter_mappings     {:optional true} [:maybe ::parameters.schema/parameter-mappings]]
    [:description            {:optional true} [:maybe ms/NonBlankString]]

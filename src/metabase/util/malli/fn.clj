@@ -205,34 +205,59 @@
   [lang parsed & [fn-name]]
   `(core/fn ~@(when fn-name [fn-name]) ~@(deparameterized-fn-tail lang parsed)))
 
+(def ^:private throw-args-only-failures?
+  "Whether a failed argument check in an `:instrument/args` namespace throws, outside dev and test, instead of logging a
+  warning. Set once at startup with `MB_ARG_CHECK_FAILURES=throw`. Any value but `warn` or `throw` logs an error and
+  warns."
+  (let [mode (config/config-kw :mb-arg-check-failures)]
+    (when-not (#{:warn :throw} mode)
+      (log/errorf "MB_ARG_CHECK_FAILURES must be warn or throw, got %s: failed argument checks will warn"
+                  (pr-str mode)))
+    (= :throw mode)))
+
+(defn- schema-paths
+  "Where `error` failed, as paths into the schema. They come from the schema, not the value, so unlike [[me/humanize]]
+  output they hold nothing a caller sent: no map keys of the value, no message an `:error/fn` built from it."
+  [error]
+  (mapv :path (:errors error)))
+
 (defn- validate [error-context schema value error-type]
   (when *enforce*
     (when-let [error (mr/explain schema value)]
-      (let [humanized (me/humanize error {:wrap (core/fn humanize-include-value
-                                                  [{:keys [value message]}]
-                                                  (str message ", got: " (pr-str value)))})
-            details   (merge
-                       {:type      error-type
-                        :error     error
-                        :humanized humanized
-                        :schema    schema
-                        :value     value}
-                       error-context)]
-        (if (or config/is-dev?
-                config/is-test?)
-          ;; In dev and test, throw an exception.
-          (throw (ex-info (case error-type
-                            ::invalid-input  (i18n/tru "Invalid input: {0}" (pr-str humanized))
-                            ::invalid-output (i18n/tru "Invalid output: {0}" (pr-str humanized)))
-                          details))
-          ;; In prod, log a warning.
+      (let [details (merge {:type   error-type
+                            :schema schema}
+                           error-context)]
+        (cond
+          (or config/is-dev?
+              config/is-test?)
+          ;; In dev and test, throw an exception that shows the value.
+          (let [humanized (me/humanize error {:wrap (core/fn humanize-include-value
+                                                      [{:keys [value message]}]
+                                                      (str message ", got: " (pr-str value)))})]
+            (throw (ex-info (case error-type
+                              ::invalid-input  (i18n/tru "Invalid input: {0}" (pr-str humanized))
+                              ::invalid-output (i18n/tru "Invalid output: {0}" (pr-str humanized)))
+                            (assoc details :error error :humanized humanized :value value))))
+
+          (::args-only error-context)
+          ;; An `:instrument/args` namespace reports where the schema failed, never the value or a message built from
+          ;; it: nothing a caller sent lands in a log line. Only arguments are checked here.
+          (let [message (str "Invalid input"
+                             (some->> (:fn-name error-context) (str " to "))
+                             " at schema paths " (pr-str (schema-paths error)))]
+            (if throw-args-only-failures?
+              (throw (ex-info message details))
+              (log/warn message details)))
+
+          :else
+          ;; Elsewhere outside dev and test (`:instrument/always`), log a warning.
           (log/warn
            (case error-type
              ::invalid-input  (format "Invalid input - Please report this as an issue on Github: %s"
                                       (pr-str (me/humanize error)))
              ::invalid-output (format "Invalid output - Please report this as an issue on Github: %s"
                                       (pr-str (me/humanize error))))
-           (dissoc details :value :error :humanized)))))))
+           details))))))
 
 (defn validate-input
   "Impl for [[metabase.util.malli.fn/fn]]; validates an input argument with `value` against `schema` using a cached
@@ -313,14 +338,15 @@
         (.setStackTrace cleaned)))
     e))
 
-(defn- instrumented-arity [error-context [_=> input-schema output-schema]]
+(defn- instrumented-arity [error-context check-output? [_=> input-schema output-schema]]
   (let [input-schema           (if (= input-schema :cat)
                                  [:cat]
                                  input-schema)
         arglist                (input-schema->arglist input-schema)
         input-validation-forms (input-schema->validation-forms error-context input-schema)
         result-form            (input-schema->application-form input-schema)
-        result-form            (if (and output-schema
+        result-form            (if (and check-output?
+                                        output-schema
                                         (not= output-schema :any))
                                  `(->> ~result-form
                                        (validate-output ~error-context ~output-schema))
@@ -332,15 +358,15 @@
         (catch Exception ~'error
           (throw (fixup-stacktrace ~'error)))))))
 
-(defn- instrumented-fn-tail [error-context [schema-type :as schema]]
+(defn- instrumented-fn-tail [error-context check-output? [schema-type :as schema]]
   (case schema-type
     :=>
-    [(instrumented-arity error-context schema)]
+    [(instrumented-arity error-context check-output? schema)]
 
     :function
     (let [[_function & schemas] schema]
       (for [schema schemas]
-        (instrumented-arity error-context schema)))))
+        (instrumented-arity error-context check-output? schema)))))
 
 (defn- should-capture-schema? [schema]
   (cond
@@ -405,8 +431,13 @@
     (mc/-instrument {:schema [:=> [:cat :int :any] :any]}
                     (fn [x y] (+ 1 2)))
 
-  With `checked-name`, the form also checks with [[mu.closed-schemas/check-args]] that no argument schema accepts a value of any shape."
-  [error-context lang parsed & [fn-name checked-name]]
+  `opts`:
+
+  * `:fn-name`: the name of the plain inner `fn`.
+  * `:checked-name`: also check with [[mu.closed-schemas/check-args]] that no argument schema accepts a value of any
+    shape.
+  * `:args-only?`: check the arguments and not the return value."
+  [error-context lang parsed {:keys [fn-name checked-name args-only?]}]
   (let [[fn-schema captured] (capture-schemas (fn-schema parsed))]
     `(let [~'&f ~(deparameterized-fn-form lang parsed fn-name)
            ~@(into [] cat captured)]
@@ -415,16 +446,36 @@
                                            ~(case (first fn-schema)
                                               :=>       [(second fn-schema)]
                                               :function (mapv second (rest fn-schema))))])
-       (core/fn ~'mufn ~@(instrumented-fn-tail error-context fn-schema)))))
+       (core/fn ~'mufn ~@(instrumented-fn-tail error-context (not args-only?) fn-schema)))))
 
 ;; ------------------------------ Skipping Namespace Enforcement in prod ------------------------------
 
 (defn instrument-ns?
-  "Returns true if mu.fn/fn and mu/defn in a namespace should be instrumented with malli schema validation."
+  "Whether `mu.fn/fn` and `mu/defn` in `namespace` check both their arguments and their return value: in dev and test,
+  and in a namespace with `:instrument/always` metadata. [[instrumentation]] also covers `:instrument/args`."
   [namespace]
   (or (true? (:instrument/always (meta namespace)))
       config/is-dev?
       config/is-test?))
+
+(defn instrumentation
+  "How `mu/defn`, `mu.fn/fn` and `mu/defmethod` in `namespace` check their schemas:
+
+  * `:full`: arguments and return value. In dev and test, and in a namespace with `:instrument/always` metadata.
+  * `:args-only`: arguments only, outside dev and test (prod, e2e), in a namespace with `:instrument/args` metadata. A
+    failed check logs a warning, or throws with `MB_ARG_CHECK_FAILURES=throw`.
+  * nil: not at all."
+  [namespace]
+  (cond
+    (instrument-ns? namespace)                  :full
+    (true? (:instrument/args (meta namespace))) :args-only))
+
+(defn instrumented-error-context
+  "`error-context` for a fn instrumented at `level`, an [[instrumentation]] value. An `:args-only` fn's context is
+  marked so that [[validate]] reports a failure without the value, and throws with `MB_ARG_CHECK_FAILURES=throw`."
+  [error-context level]
+  (cond-> error-context
+    (= level :args-only) (assoc ::args-only true)))
 
 (defmacro fn
   "Malli version of [[schema.core/fn]].
@@ -482,13 +533,14 @@
   [& fn-tail]
   (let [parsed (parse-fn-tail fn-tail)
         ;; Match mu/defn behavior:
-        instrument? (macros/case
-                      :cljs false
-                      :clj (instrument-ns? *ns*))
-        lang        (macros/case :cljs :cljs, :clj :clj)]
-    (if-not instrument?
+        level (macros/case
+                :cljs nil
+                :clj (instrumentation *ns*))
+        lang  (macros/case :cljs :cljs, :clj :clj)]
+    (if-not level
       (deparameterized-fn-form lang parsed)
-      (let [error-context (if (symbol? (first fn-tail))
-                            ;; We want the quoted symbol of first fn-tail:
-                            {:fn-name (list 'quote (first fn-tail))} {})]
-        (instrumented-fn-form error-context lang parsed)))))
+      (let [error-context (instrumented-error-context (if (symbol? (first fn-tail))
+                                                        ;; We want the quoted symbol of first fn-tail:
+                                                        {:fn-name (list 'quote (first fn-tail))} {})
+                                                      level)]
+        (instrumented-fn-form error-context lang parsed {:args-only? (= level :args-only)})))))

@@ -12,7 +12,12 @@ import { useToast } from "metabase/common/hooks";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { useUpdateMetabotMutation } from "metabase/metabot";
 import { FIXED_METABOT_ENTITY_IDS } from "metabase/metabot/constants";
-import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
+import {
+  PLUGIN_CONTENT_VERIFICATION,
+  PLUGIN_LIBRARY,
+  PLUGIN_OFFICIAL_COLLECTIONS,
+  PLUGIN_REMOTE_SYNC,
+} from "metabase/plugins";
 import { useAdminSetting, useSettingSwitch } from "metabase/settings";
 import { SettingHeader } from "metabase/settings-components";
 import {
@@ -33,8 +38,14 @@ import type {
 } from "metabase-types/api";
 
 import { MetabotPromptSuggestionPane } from "./MetabotAdminSuggestedPrompts";
+import { MetabotVerifiedContentConfigurationPane } from "./MetabotVerifiedContentConfigurationPane";
 
 export function MetabotSettingsPanel({ metabot }: { metabot: MetabotInfo }) {
+  const hasCurationFeature =
+    PLUGIN_CONTENT_VERIFICATION.isEnabled ||
+    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled ||
+    PLUGIN_REMOTE_SYNC.isEnabled ||
+    PLUGIN_LIBRARY.isEnabled;
   const isEmbedMetabot =
     metabot.entity_id === FIXED_METABOT_ENTITY_IDS.EMBEDDED;
 
@@ -58,9 +69,9 @@ export function MetabotSettingsPanel({ metabot }: { metabot: MetabotInfo }) {
       <MetabotSettingsBody settingKey={enabledSettingKey}>
         {!isEmbedMetabot && <MetabotQueryExecutionToggle />}
 
-        <PLUGIN_CONTENT_VERIFICATION.MetabotVerifiedContentConfigurationPane
-          metabot={metabot}
-        />
+        {hasCurationFeature && (
+          <MetabotVerifiedContentConfigurationPane metabot={metabot} />
+        )}
 
         <MetabotCollectionConfigurationPane
           metabot={metabot}

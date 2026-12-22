@@ -1,0 +1,11 @@
+entity_id: malformed_00000000065
+name: Transform every key
+source:
+  source-incremental-strategy:
+    lookback:
+      unexpected: true
+    type:
+      unexpected: true
+target: {}
+serdes/meta:
+- model: Transform

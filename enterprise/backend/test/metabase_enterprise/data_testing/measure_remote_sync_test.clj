@@ -110,7 +110,7 @@
                                (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")))))))))))))
 
 (deftest read-only-measure-test-writes-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (data-testing.test-util/do-with-synced-and-unsynced-tables
      (fn [{:keys [synced synced-field unsynced unsynced-field]}]
        (mt/with-temp [:model/Measure     on-synced   {:table_id   (:id synced)

@@ -12,7 +12,7 @@
    [metabase.util.http :as u.http]
    [metabase.util.json :as json])
   (:import
-   [java.util Properties]))
+   (java.util Properties)))
 
 (set! *warn-on-reflection* true)
 

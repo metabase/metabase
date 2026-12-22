@@ -378,7 +378,7 @@ describe("SettingsGroupMappingSection", () => {
     fireEvent.keyDown(nameInput, { key: "Escape", isComposing: true });
     expect(nameInput).toBeInTheDocument();
     const isGroupsEnterKept = fireEvent.keyDown(
-      screen.getByRole("textbox", { name: "Metabase groups" }),
+      screen.getByRole("combobox", { name: "Metabase groups" }),
       { key: "Enter", isComposing: true },
     );
     expect(isGroupsEnterKept).toBe(true);

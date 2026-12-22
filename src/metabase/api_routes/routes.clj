@@ -3,8 +3,6 @@
    [compojure.route :as route]
    [metabase.actions-rest.api]
    [metabase.activity-feed.api]
-   [metabase.agent-api.api]
-   [metabase.agent-api.query-guards :as agent-api.query-guards]
    [metabase.ai-tracing.api]
    [metabase.analytics.api]
    [metabase.analytics.api.metaplow-proxy]
@@ -43,6 +41,7 @@
    [metabase.login-history.api]
    [metabase.mcp.callback-api]
    [metabase.mcp.core :as mcp]
+   [metabase.mcp.query-guards :as mcp.query-guards]
    [metabase.mcp.v2.api]
    [metabase.measures.api]
    [metabase.metabot.api]
@@ -87,7 +86,6 @@
 
 (comment metabase.actions-rest.api/keep-me
          metabase.activity-feed.api/keep-me
-         metabase.agent-api.api/keep-me
          metabase.ai-tracing.api/keep-me
          metabase.analytics.api/keep-me
          metabase.analytics.api.metaplow-proxy/keep-me
@@ -208,7 +206,6 @@
 (def ^:private route-map
   {"/action"               (+auth 'metabase.actions-rest.api)
    "/activity"             (+auth 'metabase.activity-feed.api)
-   "/agent"                (metabase.agent-api.api/+agent-api-enabled metabase.agent-api.api/routes)
    "/alert"                (+auth metabase.pulse.api/alert-routes)
    "/analytics"            (+auth 'metabase.analytics.api)
    "/analytics-proxy"      (+public-exceptions metabase.analytics.api.proxy/routes)
@@ -236,7 +233,7 @@
    ;; The query of a chart in a Metabot reply names its conversation and message in request headers;
    ;; `+query-run-link` checks them for the run's QueryExecution.
    "/dataset"              (+auth ((routes.common/wrap-middleware-for-open-api-spec-generation
-                                    (comp (partial agent-api.query-guards/+refuse-unscoped-native-sql
+                                    (comp (partial mcp.query-guards/+refuse-unscoped-native-sql
                                                    #'mcp/check-execute-sql-allowed!)
                                           metabot/+query-run-link))
                                    (api.macros/ns-handler 'metabase.query-processor.api)))

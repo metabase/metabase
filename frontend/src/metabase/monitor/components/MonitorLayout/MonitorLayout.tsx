@@ -16,11 +16,9 @@ import {
   canAccessSessionManagement,
 } from "metabase/common/monitor/selectors";
 import { useUserKeyValue } from "metabase/current-user";
-import {
-  AreaLayout,
-  AreaTab,
-  AreaTabGroup,
-} from "metabase/nav/components/AreaLayout";
+import { AreaLayout } from "metabase/nav/components/AreaLayout";
+import { AreaLayoutTab } from "metabase/nav/components/AreaLayoutTab";
+import { AreaLayoutTabGroup } from "metabase/nav/components/AreaLayoutTabGroup";
 import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
@@ -125,13 +123,13 @@ export function MonitorLayout() {
   const upperNav = (
     <>
       {hasContentManagement && (
-        <AreaTabGroup
+        <AreaLayoutTabGroup
           label={t`Content management`}
           showLabel={isNavbarOpened}
           mb="lg"
         >
           {canAccessDependencyDiagnosticsPage && (
-            <AreaTab
+            <AreaLayoutTab
               label={t`Dependency diagnostics`}
               icon="search_check"
               to={Urls.dependencyDiagnostics()}
@@ -142,7 +140,7 @@ export function MonitorLayout() {
             />
           )}
           {canAccessContentDiagnosticsPage && (
-            <AreaTab
+            <AreaLayoutTab
               label={t`Content diagnostics`}
               icon="document"
               to={Urls.contentDiagnostics()}
@@ -153,7 +151,7 @@ export function MonitorLayout() {
             />
           )}
           {canAccessTools && (
-            <AreaTab
+            <AreaLayoutTab
               label={t`Erroring questions`}
               icon="warning_round"
               to={Urls.monitorErroringQuestions()}
@@ -164,7 +162,7 @@ export function MonitorLayout() {
             />
           )}
           {canAccessAlerts && (
-            <AreaTab
+            <AreaLayoutTab
               label={t`Alerts management`}
               icon="bell"
               to={Urls.monitorNotifications()}
@@ -173,15 +171,15 @@ export function MonitorLayout() {
               onClick={() => trackMonitorSectionClicked("alerts")}
             />
           )}
-        </AreaTabGroup>
+        </AreaLayoutTabGroup>
       )}
       {hasLogsAndActivity && (
-        <AreaTabGroup
+        <AreaLayoutTabGroup
           label={t`Logs and activity`}
           showLabel={isNavbarOpened}
           mb="lg"
         >
-          <AreaTab
+          <AreaLayoutTab
             label={t`Background tasks`}
             icon="clipboard"
             to={Urls.monitorTasks()}
@@ -189,7 +187,7 @@ export function MonitorLayout() {
             showLabel={isNavbarOpened}
             onClick={() => trackMonitorSectionClicked("tasks")}
           />
-          <AreaTab
+          <AreaLayoutTab
             label={t`Scheduled jobs`}
             icon="clock"
             to={Urls.monitorJobs()}
@@ -197,7 +195,7 @@ export function MonitorLayout() {
             showLabel={isNavbarOpened}
             onClick={() => trackMonitorSectionClicked("jobs")}
           />
-          <AreaTab
+          <AreaLayoutTab
             label={t`Application logs`}
             icon="audit"
             to={Urls.monitorLogs()}
@@ -205,7 +203,7 @@ export function MonitorLayout() {
             showLabel={isNavbarOpened}
             onClick={() => trackMonitorSectionClicked("logs")}
           />
-          <AreaTab
+          <AreaLayoutTab
             label={t`Model persistence log`}
             icon="bolt"
             to={Urls.monitorModelPersistenceLog()}
@@ -214,7 +212,7 @@ export function MonitorLayout() {
             onClick={() => trackMonitorSectionClicked("model-caching")}
           />
           {canAccessSessions && (
-            <AreaTab
+            <AreaLayoutTab
               label={t`Session management`}
               icon="group"
               to={Urls.monitorSessions()}
@@ -225,7 +223,7 @@ export function MonitorLayout() {
             />
           )}
           {canAccessApiKeyUsageTab && (
-            <AreaTab
+            <AreaLayoutTab
               label={t`API key usage`}
               icon="key"
               to={Urls.monitorApiKeyUsage()}
@@ -235,11 +233,11 @@ export function MonitorLayout() {
               onClick={() => trackMonitorSectionClicked("api-key-usage")}
             />
           )}
-        </AreaTabGroup>
+        </AreaLayoutTabGroup>
       )}
       {canAccessAiAuditingTab && hasAuditAppFeature && (
-        <AreaTabGroup label={t`AI Auditing`} showLabel={isNavbarOpened}>
-          <AreaTab
+        <AreaLayoutTabGroup label={t`AI Auditing`} showLabel={isNavbarOpened}>
+          <AreaLayoutTab
             label={t`Usage stats`}
             icon="lineandbar"
             to={Urls.monitorAiAuditingUsage()}
@@ -251,7 +249,7 @@ export function MonitorLayout() {
             }
           />
           {hasAiControlsFeature && (
-            <AreaTab
+            <AreaLayoutTab
               label={t`Conversations`}
               icon="comment"
               to={Urls.monitorAiAuditingConversations()}
@@ -262,7 +260,7 @@ export function MonitorLayout() {
               }
             />
           )}
-          <AreaTab
+          <AreaLayoutTab
             label={t`MCP analytics`}
             icon="mcp"
             to={Urls.monitorAiAuditingMcp()}
@@ -270,7 +268,7 @@ export function MonitorLayout() {
             showLabel={isNavbarOpened}
             onClick={() => trackMonitorSectionClicked("ai-auditing-mcp")}
           />
-          <AreaTab
+          <AreaLayoutTab
             label={t`CLI analytics`}
             icon="code_block"
             to={Urls.monitorAiAuditingCli()}
@@ -279,7 +277,7 @@ export function MonitorLayout() {
             onClick={() => trackMonitorSectionClicked("ai-auditing-cli")}
           />
           {PLUGIN_DATA_APPS.isEnabled && (
-            <AreaTab
+            <AreaLayoutTab
               label={t`Data app analytics`}
               icon="app"
               to={Urls.monitorAiAuditingDataApps()}
@@ -290,7 +288,7 @@ export function MonitorLayout() {
               }
             />
           )}
-        </AreaTabGroup>
+        </AreaLayoutTabGroup>
       )}
     </>
   );

@@ -1,0 +1,10 @@
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- FIELD_HAS_FIELD_VALUES_SEARCH
+has_field_values: search
+semantic_type: type/Category
+visibility_type: sensitive
+serdes/meta:
+- model: FieldUserSettings

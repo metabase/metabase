@@ -9,9 +9,9 @@
    agent gets a handle and a steering line, the iframe gets the rows. That's the v2 change from v1,
    which inlined the base64 query in `structuredContent`."
   (:require
-   [metabase.agent-api.query-guards :as query-guards]
    [metabase.api.common :as api]
    [metabase.lib.core :as lib]
+   [metabase.mcp.query-guards :as query-guards]
    [metabase.mcp.session :as mcp.session]
    [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]

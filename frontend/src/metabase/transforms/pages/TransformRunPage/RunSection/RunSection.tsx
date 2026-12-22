@@ -210,7 +210,7 @@ function RunButtonSection({ transform, onScheduled }: RunButtonSectionProps) {
   const [dagDirection, setDagDirection] =
     useState<TransformDagDirection | null>(null);
   const worktree = useSelector(getCurrentWorktree);
-  const isRunDisabled = transform.can_execute === false;
+  const isRunDisabled = transform.can_run === false;
   const disabledReason = getRunDisabledReason({ worktree });
 
   const handleRun = async () => {

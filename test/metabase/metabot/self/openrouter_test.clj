@@ -2,6 +2,7 @@
   (:require
    [clj-http.client :as http]
    [clojure.test :refer :all]
+   [clojure.walk :as walk]
    [medley.core :as m]
    [metabase.llm.settings :as llm.settings]
    [metabase.metabot.self.core :as self.core]
@@ -72,6 +73,188 @@
                 {:model "anthropic/claude-haiku-4.5"
                  :input [{:role :user :content "hi"}]})]
       (is (= ["user"] (map :role (:messages body)))))))
+
+(def ^:private history-ending-in-tool-result
+  [{:role :user :content "q1"}
+   {:type :tool-input :id "call-1" :function "get-time" :arguments {:tz "UTC"}}
+   {:type :tool-output :id "call-1" :result {:output "12:00"}}])
+
+(defn- cache-control-maps
+  "Every map in `x` that has a `:cache_control` key."
+  [x]
+  (filter #(and (map? %) (contains? % :cache_control)) (tree-seq coll? seq x)))
+
+(defn- without-cache-control
+  "`x` with every `:cache_control` key removed."
+  [x]
+  (walk/postwalk #(cond-> % (map? %) (dissoc :cache_control)) x))
+
+(def ^:private ephemeral {:type "ephemeral"})
+
+(defn- anthropic-body
+  "The OpenRouter body for Claude Haiku 4.5 with a system prompt and one tool, for `input`."
+  [input]
+  (openrouter/openrouter-request-body
+   {:model  "anthropic/claude-haiku-4.5"
+    :system "You are a helpful assistant."
+    :tools  [(metabot.tu/get-time-tool)]
+    :input  input}))
+
+(deftest ^:parallel request-body-anthropic-history-cache-breakpoint-test
+  (let [body                     (anthropic-body history-ending-in-tool-result)
+        [_system user call tool] (:messages body)]
+    (testing "the tool result is a text block that carries the history marker"
+      (is (= {:role         "tool"
+              :tool_call_id "call-1"
+              :content      [{:type "text" :text "12:00" :cache_control ephemeral}]}
+             (select-keys tool [:role :tool_call_id :content]))))
+    (testing "the user message is a text block with no marker"
+      (is (= [{:type "text" :text "q1"}] (:content user))))
+    (testing "the assistant tool-call message keeps nil content"
+      (is (=? {:role "assistant" :tool_calls [{:id "call-1"}]} call))
+      (is (nil? (:content call))))
+    (testing "the system block keeps its marker"
+      (is (= ephemeral (-> body :messages first :content first :cache_control))))
+    (testing "no top-level cache_control"
+      (is (not (contains? body :cache_control))))
+    (testing "two markers in all, none on the tools"
+      (is (= 2 (count (cache-control-maps body))))
+      (is (empty? (cache-control-maps (:tools body)))))))
+
+(deftest ^:parallel request-body-anthropic-no-system-cache-breakpoint-test
+  (testing "a Claude body with no system prompt marks the last block of the last message"
+    (doseq [[label extra] {"plain chat"        {}
+                           "structured output" {:schema {:type       "object"
+                                                         :properties {:answer {:type "string"}}}}}]
+      (testing label
+        (let [body (openrouter/openrouter-request-body
+                    (merge {:model "anthropic/claude-haiku-4.5"
+                            :input [{:role :user :content "hi"}]}
+                           extra))]
+          (is (= [{:type "text" :text "hi" :cache_control ephemeral}]
+                 (-> body :messages last :content)))
+          (is (not (contains? body :cache_control)))
+          (is (= 1 (count (cache-control-maps body)))))))))
+
+(deftest ^:parallel request-body-anthropic-shape-is-stable-across-calls-test
+  (testing "every message has the same shape in the next call, so call k is a prefix of call k+1 without markers"
+    (let [call-k       (:messages (anthropic-body history-ending-in-tool-result))
+          call-k+1     (:messages (anthropic-body
+                                   (into history-ending-in-tool-result
+                                         [{:type :text :text "Checking."}
+                                          {:type :tool-input :id "call-2" :function "get-time" :arguments {:tz "CET"}}
+                                          {:type :tool-output :id "call-2" :result {:output "13:00"}}])))
+          prefix-count (count call-k)]
+      (is (= (without-cache-control call-k)
+             (without-cache-control (subvec call-k+1 0 prefix-count))))
+      (testing "the merged assistant message sends its text as a block with its tool calls"
+        (is (=? {:role       "assistant"
+                 :content    [{:type "text" :text "Checking."}]
+                 :tool_calls [{:id "call-2"}]}
+                (get call-k+1 prefix-count))))
+      (testing "the marker moves to the last block of call k+1"
+        (is (= [{:type "text" :text "13:00" :cache_control ephemeral}]
+               (:content (last call-k+1))))
+        (is (= [{:type "text" :text "12:00"}]
+               (:content (get call-k+1 (dec prefix-count)))))))))
+
+(deftest ^:parallel request-body-anthropic-unmarkable-last-message-test
+  (testing "a last message with blank content keeps it and gets no history marker"
+    (doseq [content ["" "  "]]
+      (testing (pr-str content)
+        (let [body (anthropic-body [{:role :user :content "q1"}
+                                    {:role :assistant :content "a1"}
+                                    {:role :user :content content}])]
+          (is (= content (-> body :messages last :content)))
+          (is (not (contains? body :cache_control)))
+          (is (= ephemeral (-> body :messages first :content first :cache_control)))
+          (testing "the history before it keeps its turn-start marker"
+            (is (= [{:type "text" :text "a1" :cache_control ephemeral}]
+                   (-> body :messages (get 2) :content)))
+            (is (= 2 (count (cache-control-maps body))))))))))
+
+(defn- marked-message-indexes
+  "The indexes of the messages of `body`, after the system message, that have a block with a marker."
+  [body]
+  (keep-indexed (fn [i message] (when (and (pos? i) (seq (cache-control-maps (:content message)))) i))
+                (:messages body)))
+
+(defn- carried-over-indexes
+  "The indexes of the marked messages of `earlier`, after the system message, whose prefix `later` sends again
+  unchanged. A cache entry written at such a marker can serve `later`."
+  [earlier later]
+  (let [earlier-messages (without-cache-control (:messages earlier))
+        later-messages   (without-cache-control (:messages later))]
+    (filter #(and (< % (count later-messages))
+                  (= (subvec earlier-messages 0 (inc %)) (subvec later-messages 0 (inc %))))
+            (marked-message-indexes earlier))))
+
+(def ^:private slack-turn-1
+  "A first turn with one tool call, as Slack replays it: the `<context>` block of the user message is not replayed."
+  [{:role :user :content "q1"}
+   {:type :tool-input :id "call-1" :function "get-time" :arguments {:tz "UTC"}}
+   {:type :tool-output :id "call-1" :result {:output "12:00"}}
+   {:role :assistant :content "a1"}])
+
+(deftest ^:parallel request-body-anthropic-history-carries-over-without-context-replay-test
+  (testing "a later turn reads the history of an earlier turn, also when the history drops the `<context>` block"
+    (let [turn-2 (anthropic-body (conj slack-turn-1 {:role :user :content "<context>t2</context>q2"}))
+          turn-3 (anthropic-body (into slack-turn-1 [{:role :user :content "q2"}
+                                                     {:role :assistant :content "a2"}
+                                                     {:role :user :content "<context>t3</context>q3"}]))]
+      (testing "turn 3 has a marker after a carried-over entry, so that it can read the entry"
+        (is (some #(< % (last (marked-message-indexes turn-3)))
+                  (carried-over-indexes turn-2 turn-3)))))))
+
+(defn- sequential-tool-calls
+  "`n` tool calls one after another, each a call and its result."
+  [n]
+  (for [i    (range n)
+        part [{:type :tool-input :id (str "call-2-" i) :function "get-time" :arguments {:tz "UTC"}}
+              {:type :tool-output :id (str "call-2-" i) :result {:output "12:00"}}]]
+    part))
+
+(deftest ^:parallel request-body-anthropic-history-carries-over-after-many-tool-calls-test
+  (testing "turn 3 marks the exact position of the turn-2 entry, so the read does not depend on how many tool calls
+            turn 2 made (Anthropic looks back at most 20 blocks from a marker)"
+    (doseq [n [1 12]]
+      (testing (str n " sequential tool calls in turn 2")
+        (let [turn-2 (anthropic-body (conj slack-turn-1 {:role :user :content "<context>t2</context>q2"}))
+              turn-3 (anthropic-body (-> slack-turn-1
+                                         (conj {:role :user :content "q2"})
+                                         (into (sequential-tool-calls n))
+                                         (into [{:role :assistant :content "a2"}
+                                                {:role :user :content "<context>t3</context>q3"}])))]
+          (is (some (set (marked-message-indexes turn-3))
+                    (carried-over-indexes turn-2 turn-3))))))))
+
+(deftest ^:parallel request-body-anthropic-cache-marker-count-test
+  (testing "a long conversation sends 4 markers, the Anthropic limit: system, previous turn start, turn start, last block"
+    (let [turns (for [n (range 1 6)
+                      part [{:role :user :content (str "q" n)}
+                            {:type :tool-input :id (str "call-" n) :function "get-time" :arguments {:tz "UTC"}}
+                            {:type :tool-output :id (str "call-" n) :result {:output "12:00"}}
+                            {:role :assistant :content (str "a" n)}]]
+                  part)
+          body  (anthropic-body (conj (vec turns) {:role :user :content "q6"}))]
+      (is (= 4 (count (cache-control-maps body))))))
+  (testing "a first turn has no turn-start marker: only the system message and the last message have one"
+    (let [body (anthropic-body [{:role :user :content "q1"}])]
+      (is (= 2 (count (cache-control-maps body))))
+      (is (= [1] (marked-message-indexes body))))))
+
+(deftest ^:parallel request-body-non-anthropic-no-cache-control-test
+  (testing "other models get no cache_control anywhere in the body, and string content"
+    (doseq [model ["openai/gpt-5.4" "z-ai/glm-5.3" "some-vendor/anthropic-like"]]
+      (testing model
+        (let [body (openrouter/openrouter-request-body
+                    {:model  model
+                     :system "You are a helpful assistant."
+                     :tools  [(metabot.tu/get-time-tool)]
+                     :input  history-ending-in-tool-result})]
+          (is (not (contains? body :cache_control)))
+          (is (empty? (cache-control-maps body)))
+          (is (every? (some-fn string? nil?) (map :content (:messages body)))))))))
 
 ;;; ──────────────────────────────────────────────────────────────────
 ;;; Temperature gating
@@ -345,9 +528,10 @@
 (defn- padded-content
   "A user message text that makes the JSON of the `messages` and `tools` of the body for `opts` `n` characters long."
   [opts n]
+  ;; Calibrate on non-blank content: a Claude body sends it as a marked text block, and blank content as a string.
   (let [base (prompt-json-length (openrouter/openrouter-request-body
-                                  (assoc opts :input [{:role :user :content ""}])))]
-    (letters (- n base))))
+                                  (assoc opts :input [{:role :user :content "a"}])))]
+    (letters (inc (- n base)))))
 
 (defn- body-with-json-length
   "The request body for `opts`, with one user message padded so the JSON of its `messages` and `tools` is `n`

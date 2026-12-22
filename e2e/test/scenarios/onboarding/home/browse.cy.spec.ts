@@ -9,9 +9,9 @@ import {
 const { PRODUCTS_ID, ORDERS_ID } = SAMPLE_DATABASE;
 
 const verifiedFilterToggleButton = () =>
-  cy
-    .findByTestId("browse-models-header")
-    .findByRole("switch", { name: /show.*verified.*models/i });
+  cy.findByTestId("browse-models-header").findByRole("switch", {
+    name: /^(Only show verified or curated models|Show all models)$/,
+  });
 
 describe("browse > models", () => {
   beforeEach(() => {
@@ -268,7 +268,7 @@ describe("scenarios > browse (EE)", () => {
 
     cy.log("Filter on verified models is enabled by default");
     cy.findByTestId("browse-models-header").findByRole("switch", {
-      name: /Show unverified models, too/i,
+      name: "Show all models",
     });
 
     cy.log("Model 1 does not appear in the table, since it's not verified");

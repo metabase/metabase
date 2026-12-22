@@ -8,10 +8,11 @@
    [metabase.dashboards-rest.api-test :as api.dashboard-test]
    [metabase.driver.common :as driver.common]
    [metabase.lib-metric.core :as lib-metric]
+   [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.query-processor.card-test :as qp.card-test]
    [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.query-processor.test :as qp]
@@ -52,23 +53,19 @@
         (lib/breakout (lib/with-temporal-bucket created-at :month)))))
 
 (defn- set-default-metric-dimension! [metric-id display-name]
-  (metrics/sync-dimensions! :metadata/metric [metric-id])
-  (let [metric    (t2/select-one :model/Card :id metric-id)
-        dimension (some #(when (= display-name (:display-name %)) %) (:dimensions metric))
-        dimensions (mapv #(if (= (:id dimension) (:id %))
-                            (assoc % :default true)
-                            (dissoc % :default))
-                         (:dimensions metric))]
+  (let [dimension (some #(when (= display-name (:display-name %)) %)
+                        (:dimensions (metrics.tu/store-default-dimensions! metric-id)))]
     (is (some? dimension) (str "Missing metric dimension " display-name))
     (when dimension
-      (t2/update! :model/Card :id metric-id {:dimensions dimensions}))))
+      (metrics.tu/store-curated-dimensions!
+       metric-id
+       (mapv #(if (= (:id dimension) (:id %))
+                (assoc % :default true)
+                (dissoc % :default))
+             (metrics.tu/curated-dimensions metric-id))))))
 
 (defn- default-metric-dimension [metric]
-  (let [provider (lib-metric/metadata-provider)]
-    (#'qp.dashboard/default-metric-dimension
-     provider
-     (lib/query provider (:dataset_query metric))
-     metric)))
+  (#'qp.dashboard/default-metric-dimension (lib-metric/metadata-provider) metric))
 
 (deftest ^:parallel resolve-parameters-validation-test
   (api.dashboard-test/with-chain-filter-fixtures [{{dashboard-id :id} :dashboard
@@ -197,6 +194,41 @@
                             #"Not found"
                             (run-query-for-dashcard dashboard-id card-id-2 dashcard-id-3))))))
 
+(deftest dashboard-metric-without-stored-dimensions-test
+  (testing "A dashboard metric that stores no dimensions has no default dimension, and runs its saved breakout"
+    (mt/dataset test-data
+      (mt/with-temp [:model/Card {new-metric :id} {:name          "New orders metric"
+                                                   :type          :metric
+                                                   :database_id   (mt/id)
+                                                   :table_id      (mt/id :orders)
+                                                   :dataset_query (count-of-orders-by-created-at-query)}
+                     :model/Card {old-metric :id} {:name          "Old orders metric"
+                                                   :type          :metric
+                                                   :database_id   (mt/id)
+                                                   :table_id      (mt/id :orders)
+                                                   :dataset_query (count-of-orders-by-created-at-query)}]
+        ;; A metric created before v64.
+        (metrics.tu/make-old-metric! old-metric)
+        (doseq [[description metric-id] {"a metric created in v64 or later" new-metric
+                                         "a metric created before v64"      old-metric}]
+          (testing description
+            (let [metric (t2/select-one :model/Card :id metric-id)]
+              (testing "none of its dimensions is computed"
+                (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/default-dimensions
+                                            (fn [& _] (throw (ex-info "computed" {})))]
+                  (is (nil? (mt/as-admin (default-metric-dimension metric))))
+                  (is (= metric (mt/as-admin (qp.dashboard/card-with-default-metric-dimension metric))))))
+              (testing "its saved breakout is kept"
+                (is (=? [[:field {:temporal-unit :month} (mt/id :orders :created_at)]]
+                        (-> (mt/as-admin (qp.dashboard/card-with-default-metric-dimension metric))
+                            :dataset_query
+                            lib/breakouts))))
+              (testing "reading it stores nothing"
+                (is (= {:curated_dimensions               nil
+                        :dimensions_for_downgrade         nil
+                        :dimension_mappings_for_downgrade nil}
+                       (metrics.tu/stored-dimension-list metric-id)))))))))))
+
 (deftest dashboard-metric-uses-default-curated-dimension-test
   (testing "A dashboard metric uses its active curated default dimension (UXW-4769)"
     (mt/dataset test-data
@@ -216,67 +248,35 @@
             (is (= "CREATED_AT" (-> result mt/cols first :name)))))
         (let [stored-metadata (t2/select-one-fn :result_metadata :model/Card :id metric-id)]
           (set-default-metric-dimension! metric-id "Product ID")
-          (let [metric     (t2/select-one :model/Card :id metric-id)
-                dimensions (mapv #(cond-> %
-                                    (:default %) (dissoc :sources))
-                                 (:dimensions metric))]
-            (t2/update! :model/Card :id metric-id {:dimensions dimensions}))
-          (testing "missing dimension sources are derived from the mapping"
+          (testing "the default dimension comes with the Field of its column as its source"
             (let [metric    (t2/select-one :model/Card :id metric-id)
                   dimension (mt/as-admin (default-metric-dimension metric))]
-              (is (= [{:type :field, :field-id (mt/id :orders :product_id)}]
-                     (:sources dimension)))))
+              (is (=? {:default           true
+                       :sources           [{:type :field, :field-id (mt/id :orders :product_id)}]
+                       :dimension-mapping {:target [:field {} (mt/id :orders :product_id)]}}
+                      dimension))))
           (let [result (run-query-for-dashcard dashboard-id metric-id dashcard-id)]
             (is (= "PRODUCT_ID" (-> result mt/cols first :name)))
             (is (= 200 (count (mt/rows result)))))
           (testing "the rewritten query does not replace the metric's saved result metadata"
             (is (= stored-metadata
                    (t2/select-one-fn :result_metadata :model/Card :id metric-id))))
-          (let [metric     (t2/select-one :model/Card :id metric-id)
-                dimensions (mapv #(cond-> %
-                                    (:default %)
-                                    (assoc :sources [{:type :field, :field-id (mt/id :orders :tax)}]))
-                                 (:dimensions metric))]
-            (t2/update! :model/Card :id metric-id {:dimensions dimensions}))
           (testing "a curated default hidden from the current user is ignored"
             (mt/with-temp-vals-in-db :model/Field (mt/id :orders :product_id) {:visibility_type :sensitive}
               (mt/with-test-user :rasta
                 (let [metric (t2/select-one :model/Card :id metric-id)]
                   (is (nil? (default-metric-dimension metric)))))))
-          (testing "a curated default that is no longer projectable is ignored"
-            (let [metric     (t2/select-one :model/Card :id metric-id)
-                  default-id (some (fn [dimension]
-                                     (when (:default dimension)
-                                       (:id dimension)))
-                                   (:dimensions metric))
-                  mappings   (mapv #(cond-> %
-                                      (= (:dimension-id %) default-id)
-                                      (assoc-in [:target 1 :source-field] (mt/id :orders :tax)))
-                                   (:dimension_mappings metric))]
-              (mt/with-temp-vals-in-db :model/Card metric-id {:dimension_mappings mappings}
-                (let [metric (t2/select-one :model/Card :id metric-id)]
-                  (is (nil? (mt/as-admin (default-metric-dimension metric))))))))
-          (testing "a curated default with a missing mapped field is ignored"
-            (let [metric     (t2/select-one :model/Card :id metric-id)
-                  default-id (some (fn [dimension]
-                                     (when (:default dimension)
-                                       (:id dimension)))
-                                   (:dimensions metric))
-                  mappings   (mapv #(cond-> %
-                                      (= (:dimension-id %) default-id)
-                                      (assoc :target [:field {} Integer/MAX_VALUE]))
-                                   (:dimension_mappings metric))]
-              (mt/with-temp-vals-in-db :model/Card metric-id {:dimension_mappings mappings}
-                (let [metric (t2/select-one :model/Card :id metric-id)]
-                  (is (nil? (mt/as-admin (default-metric-dimension metric))))))))
-          (let [metric     (t2/select-one :model/Card :id metric-id)
-                dimensions (mapv #(cond-> %
-                                    (:default %) (assoc :status :status/orphaned))
-                                 (:dimensions metric))]
-            (t2/update! :model/Card :id metric-id {:dimensions dimensions}))
-          (testing "an orphaned curated default falls back to the saved breakout"
-            (let [result (run-query-for-dashcard dashboard-id metric-id dashcard-id)]
-              (is (= "CREATED_AT" (-> result mt/cols first :name))))))))))
+          (testing "a curated default whose column is gone is orphaned"
+            (metrics.tu/store-curated-dimensions!
+             metric-id
+             (mapv #(cond-> %
+                      (:default %) (assoc :column "NO_SUCH_COLUMN"))
+                   (metrics.tu/curated-dimensions metric-id)))
+            (testing "and is ignored"
+              (is (nil? (mt/as-admin (default-metric-dimension (t2/select-one :model/Card :id metric-id))))))
+            (testing "so the metric falls back to the saved breakout"
+              (let [result (run-query-for-dashcard dashboard-id metric-id dashcard-id)]
+                (is (= "CREATED_AT" (-> result mt/cols first :name)))))))))))
 
 (deftest native-dashboard-metric-keeps-saved-query-test
   (testing "A native dashboard metric keeps its saved query because it cannot be reprojected (UXW-4769)"
@@ -286,16 +286,11 @@
                       :type               :metric
                       :database_id        (mt/id)
                       :dataset_query      (mt/native-query {:query "SELECT COUNT(*) AS count FROM ORDERS"})
-                      :dimensions         [{:id             dimension-id
-                                            :display-name   "Count"
-                                            :effective-type :type/Integer
-                                            :status         :status/active
-                                            :default        true}]
-                      :dimension_mappings [{:type         :table
-                                            :dimension-id dimension-id
-                                            :target       [:field {:base-type :type/Integer
-                                                                   :lib/uuid  (str (random-uuid))}
-                                                           "count"]}]}]
+                      :curated_dimensions [{:id           dimension-id
+                                            :name         "count"
+                                            :column       "COUNT"
+                                            :display-name "Count"
+                                            :default      true}]}]
         (let [original (t2/select-one :model/Card :id metric-id)
               card     (mt/as-admin
                          (qp.dashboard/card-with-default-metric-dimension original))]

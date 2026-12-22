@@ -154,7 +154,8 @@
 
 (defmethod ->entity :transform
   [_entity-type transform-name]
-  (api/read-check (xrays.db/collection (transforms.materialize/get-collection transform-name)))
+  ;; An unknown transform has no collection: no id to look up, so read-check gets nil and answers 404.
+  (api/read-check (some-> (transforms.materialize/get-collection transform-name) xrays.db/collection))
   transform-name)
 
 (def ^:private entities

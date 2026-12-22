@@ -256,9 +256,7 @@
                 (let [catalogs (->> references (map :catalog) sort (m/distinct-by data-testing.u/fold-identifier))]
                   (when (next catalogs)
                     [(first (sort (map #(table-label (dissoc % :catalog)) references))) (vec catalogs)]))))
-        (vals (group-by (fn [{:keys [schema name]}]
-                          [(data-testing.u/fold-identifier (or schema default-schema))
-                           (data-testing.u/fold-identifier name)])
+        (vals (group-by #(data-testing.u/table-key default-schema %)
                         (data-testing.compile/referenced-catalogs driver sql)))))
 
 (mu/defn check-catalogs :- :nil
@@ -419,6 +417,37 @@
    [:name   :string]
    [:column :string]])
 
+(mr/def ::column-labels
+  [:sequential [:tuple :string [:sequential :string]]])
+
+(mu/defn missing-input-columns-message :- :string
+  "The refusal of a test whose inputs lack the columns `column-labels`, each a table's label and the labels of its
+  columns. With `max-length`, it names only as many columns as keep it within `max-length` characters, then the count
+  of the rest."
+  ([column-labels :- ::column-labels]
+   (missing-input-columns-message column-labels nil))
+  ([column-labels :- ::column-labels
+    max-length    :- [:maybe pos-int?]]
+   (let [render  (fn [listed]
+                   (str/join "; " (for [group (partition-by first listed)]
+                                    (str (ffirst group) ": " (str/join ", " (map second group))))))
+         message (fn [columns-text]
+                   (tru "Test input(s) lack column(s) that the query under test reads: {0}. Declare each in the input for its table, spelled as the table spells it."
+                        columns-text))
+         pairs   (vec (for [[table columns] column-labels, column columns] [table column]))
+         whole   (message (render pairs))]
+     (if (or (nil? max-length) (<= (count whole) max-length))
+       whole
+       (or (some (fn [n]
+                   (let [shown (message (if (pos? n)
+                                          (tru "{0}, and {1} more column(s)" (render (subvec pairs 0 n))
+                                               (- (count pairs) n))
+                                          (tru "{0} column(s)" (count pairs))))]
+                     (when (<= (count shown) max-length)
+                       shown)))
+                 (range (dec (count pairs)) -1 -1))
+           whole)))))
+
 (mu/defn- missing-input-columns :- [:sequential [:map
                                                  [:table    ::data-testing.schema/table]
                                                  [:columns  [:sequential :string]]
@@ -514,18 +543,19 @@
             {:expectation expectation-name})))
   (when-let [missing (seq (missing-input-columns inputs (or columns-read #{}) default-schema
                                                  (boolean ignore-case?)))]
-    (throw (data-testing.errors/ex
-            ::data-testing.errors/missing-input-columns
-            (tru "Test input(s) lack column(s) that the query under test reads: {0}. Declare each in the input for its table, spelled as the table spells it."
-                 (str/join "; " (for [{:keys [table columns declared]} missing]
-                                  (str (table-label table) ": "
-                                       (str/join ", " (for [column columns]
-                                                        (if-let [spelled (declared column)]
-                                                          (tru "{0} (declared as {1}, which differs in case)" column spelled)
-                                                          column)))))))
-            {:tables        (mapv (comp table-label :table) missing)
-             :columns       (into {} (map (juxt (comp table-label :table) :columns)) missing)
-             :response/keys #{:tables :columns}})))
+    (let [column-labels (vec (for [{:keys [table columns declared]} missing]
+                               [(table-label table)
+                                (vec (for [column columns]
+                                       (if-let [spelled (declared column)]
+                                         (tru "{0} (declared as {1}, which differs in case)" column spelled)
+                                         column)))]))]
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/missing-input-columns
+              (missing-input-columns-message column-labels)
+              {:tables        (mapv (comp table-label :table) missing)
+               :columns       (into {} (map (juxt (comp table-label :table) :columns)) missing)
+               :column-labels column-labels
+               :response/keys #{:tables :columns}}))))
   (let [temp-tables        (into #{} (map :table) (vals replacements))
         _                  (check-rewrite driver rewritten-query temp-tables nil)
         _                  (doseq [{:keys [table format sql]} inputs

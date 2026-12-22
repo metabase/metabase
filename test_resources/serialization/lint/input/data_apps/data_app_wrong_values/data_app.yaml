@@ -1,0 +1,20 @@
+allowed_actions:
+  unexpected: true
+allowed_hosts:
+  unexpected: true
+collection:
+  unexpected: true
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+name:
+  unexpected: true
+path:
+  unexpected: true
+slug:
+  unexpected: true
+version:
+  unexpected: true
+serdes/meta:
+- model: DataApp

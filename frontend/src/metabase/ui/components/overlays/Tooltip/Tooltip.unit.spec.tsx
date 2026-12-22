@@ -53,6 +53,20 @@ const NeighbouringTargets = ({
   </div>
 );
 
+const setupNestedTargets = () => {
+  const user = setupUser();
+  render(
+    <Tooltip label="Container tooltip" yieldToOthers>
+      <div data-testid="container">
+        <Tooltip label="Content tooltip">
+          <button>Content</button>
+        </Tooltip>
+      </div>
+    </Tooltip>,
+  );
+  return { user };
+};
+
 const setupNeighbouringTargets = () => {
   const user = setupUser();
   let props: NeighbouringTargetsProps = {
@@ -272,6 +286,38 @@ describe("Tooltip", () => {
     expect(pinnedTooltip).not.toHaveAttribute("data-replaced");
   });
 
+  it("shows a tooltip of the content instead of a yielding one on its container when both open at once", async () => {
+    const { user } = setupNestedTargets();
+
+    await user.hover(screen.getByRole("button", { name: "Content" }));
+
+    expect(
+      await screen.findByRole("tooltip", { name: "Content tooltip" }),
+    ).not.toHaveAttribute("data-replaced");
+    expect(
+      screen.getByRole("tooltip", { name: "Container tooltip" }),
+    ).toHaveAttribute("data-replaced");
+  });
+
+  it("shows a yielding tooltip while no other tooltip is open", async () => {
+    const { user } = setupNestedTargets();
+
+    await user.hover(screen.getByTestId("container"));
+    const containerTooltip = await screen.findByRole("tooltip", {
+      name: "Container tooltip",
+    });
+    expect(containerTooltip).not.toHaveAttribute("data-replaced");
+
+    await user.hover(screen.getByRole("button", { name: "Content" }));
+    await screen.findByRole("tooltip", { name: "Content tooltip" });
+    expect(containerTooltip).toHaveAttribute("data-replaced");
+
+    await user.hover(screen.getByTestId("container"));
+    await waitFor(() => {
+      expect(containerTooltip).not.toHaveAttribute("data-replaced");
+    });
+  });
+
   it("fades out a replacing tooltip that closes before it has finished appearing", async () => {
     const { user } = setupNeighbouringTargets();
 
@@ -333,23 +379,60 @@ describe("Tooltip", () => {
     expect(onParentDoubleClick).not.toHaveBeenCalled();
   });
 
-  it("closes straight away when disabled and the pointer leaves the target", async () => {
+  it("doesn't open when disabled", async () => {
     const user = setupUser();
     render(
-      <div>
-        <Tooltip label="Tooltip content" disabled>
-          <button>Target</button>
-        </Tooltip>
-        <span>Elsewhere</span>
-      </div>,
+      <Tooltip label="Tooltip content" disabled>
+        <button>Target</button>
+      </Tooltip>,
     );
     const target = screen.getByRole("button", { name: "Target" });
 
     await user.hover(target);
-    expect(target).toHaveAttribute("aria-describedby");
-
-    await user.hover(screen.getByText("Elsewhere"));
     expect(target).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("opens when it becomes enabled while the target is hovered", async () => {
+    const user = setupUser();
+    const { rerender } = render(
+      <Tooltip label="Tooltip content" disabled>
+        <button>Target</button>
+      </Tooltip>,
+    );
+
+    await user.hover(screen.getByRole("button", { name: "Target" }));
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    rerender(
+      <Tooltip label="Tooltip content" disabled={false}>
+        <button>Target</button>
+      </Tooltip>,
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Tooltip content",
+    );
+  });
+
+  it("opens again when it's re-enabled while the target is still hovered", async () => {
+    const user = setupUser();
+    const renderTooltip = (disabled: boolean) => (
+      <Tooltip label="Tooltip content" disabled={disabled}>
+        <button>Target</button>
+      </Tooltip>
+    );
+    const { rerender } = render(renderTooltip(false));
+
+    await user.hover(screen.getByRole("button", { name: "Target" }));
+    expect(await screen.findByRole("tooltip")).toBeInTheDocument();
+
+    rerender(renderTooltip(true));
+    await waitFor(() =>
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument(),
+    );
+
+    rerender(renderTooltip(false));
+    expect(await screen.findByRole("tooltip")).toBeInTheDocument();
   });
 
   it("doesn't catch the pointer when its owner controls whether it's open", async () => {

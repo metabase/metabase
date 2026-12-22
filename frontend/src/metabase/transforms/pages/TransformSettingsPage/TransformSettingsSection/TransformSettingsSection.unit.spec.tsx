@@ -61,8 +61,9 @@ function setup({
       path={Urls.transform(transform.id)}
       element={
         <TransformSettingsSection
-          transform={transform}
-          readOnly={remoteSyncReadOnly}
+          transform={
+            remoteSyncReadOnly ? { ...transform, can_write: false } : transform
+          }
           remoteSyncReadOnly={remoteSyncReadOnly}
         />
       }
@@ -180,7 +181,7 @@ describe("OwnerSection", () => {
     setupUpdateTransformEndpoint(transform.id, transform);
     setup({ transform });
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Owner" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Owner" }));
     await userEvent.click(
       await screen.findByRole("option", { name: /Another User/ }),
     );
@@ -200,7 +201,7 @@ describe("OwnerSection", () => {
     setup({ transform });
 
     await userEvent.type(
-      screen.getByRole("textbox", { name: "Owner" }),
+      screen.getByRole("combobox", { name: "Owner" }),
       "external@example.com",
     );
     await userEvent.click(await screen.findByText("external@example.com"));
@@ -222,7 +223,7 @@ describe("OwnerSection", () => {
     setupUpdateTransformEndpoint(transform.id, transform);
     setup({ transform });
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Owner" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Owner" }));
     await userEvent.click(
       await screen.findByRole("option", { name: /No owner/ }),
     );
@@ -241,7 +242,7 @@ describe("OwnerSection", () => {
     setupUpdateTransformEndpoint(transform.id, { status: 500 });
     setup({ transform });
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Owner" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Owner" }));
     await userEvent.click(
       await screen.findByRole("option", { name: /Another User/ }),
     );

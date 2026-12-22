@@ -126,7 +126,7 @@ describe("SecurityCenterPromoCard", () => {
     const { user } = setup();
 
     await screen.findByText(/Stay safe with security alerts/);
-    const close = screen.getByRole("button", { name: /close/i });
+    const close = screen.getByRole("button", { name: "Dismiss notification" });
     await user.click(close);
 
     await waitFor(() => {

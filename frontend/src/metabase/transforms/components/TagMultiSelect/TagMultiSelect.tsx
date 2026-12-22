@@ -7,6 +7,8 @@ import {
   useListTransformTagsQuery,
 } from "metabase/api/transform-tag";
 import { useMetadataToasts } from "metabase/common/hooks";
+import { useSelector } from "metabase/redux";
+import { canCreateTransformTags } from "metabase/transforms/selectors";
 import {
   ActionIcon,
   Icon,
@@ -41,6 +43,7 @@ export function TagMultiSelect({
   requireTransformWriteAccess,
 }: TagMultiSelectProps) {
   const { data: tags = [], isLoading } = useListTransformTagsQuery();
+  const canCreateTags = useSelector(canCreateTransformTags);
   const [createTag, { isLoading: isCreating }] =
     useCreateTransformTagMutation();
   const tagById = getTagById(tags);
@@ -102,7 +105,12 @@ export function TagMultiSelect({
     <>
       <MultiSelect
         value={tagIds.map(getValue)}
-        data={getOptions(tags, trimmedSearchValue, requireTransformWriteAccess)}
+        data={getOptions({
+          tags,
+          trimmedSearchValue,
+          canCreateTags,
+          requireTransformWriteAccess,
+        })}
         placeholder={readOnly ? t`Tags are read-only` : t`Add tags`}
         classNames={{
           empty:
@@ -113,11 +121,12 @@ export function TagMultiSelect({
         rightSection={
           isLoading || isCreating ? <Loader size="sm" /> : undefined
         }
-        nothingFoundMessage={getNotFoundMessage(
+        nothingFoundMessage={getNotFoundMessage({
           tags,
           tagIds,
           trimmedSearchValue,
-        )}
+          canCreateTags,
+        })}
         renderOption={(item) =>
           item.option.value === NEW_VALUE ? (
             <NewTagSelectItem
@@ -213,7 +222,7 @@ function ExistingTagSelectItem({
 
   return (
     <SelectItem
-      className={cx(S.selectItem, { [S.editable]: tag.can_run })}
+      className={cx(S.selectItem, { [S.editable]: tag.can_write })}
       selected={selected}
     >
       <Text c="inherit" lh="inherit" flex={1}>
@@ -267,11 +276,19 @@ function getTagId(value: string): TransformTagId {
   return parseInt(value, 10);
 }
 
-function getOptions(
-  tags: TransformTag[],
-  trimmedSearchValue: string,
-  requireTransformWriteAccess?: boolean,
-) {
+type GetOptionsOpts = {
+  tags: TransformTag[];
+  trimmedSearchValue: string;
+  canCreateTags: boolean;
+  requireTransformWriteAccess?: boolean;
+};
+
+function getOptions({
+  tags,
+  trimmedSearchValue,
+  canCreateTags,
+  requireTransformWriteAccess,
+}: GetOptionsOpts) {
   const options = tags.map((tag) => ({
     tag,
     value: getValue(tag.id),
@@ -280,6 +297,7 @@ function getOptions(
   }));
 
   if (
+    canCreateTags &&
     trimmedSearchValue.length > 0 &&
     tags.every((tag) => tag.name !== trimmedSearchValue)
   ) {
@@ -295,13 +313,21 @@ function getTagById(
   return Object.fromEntries(tags.map((tag) => [tag.id, tag]));
 }
 
-function getNotFoundMessage(
-  tags: TransformTag[],
-  tagIds: TransformTagId[],
-  trimmedSearchValue: string,
-) {
+type GetNotFoundMessageOpts = {
+  tags: TransformTag[];
+  tagIds: TransformTagId[];
+  trimmedSearchValue: string;
+  canCreateTags: boolean;
+};
+
+function getNotFoundMessage({
+  tags,
+  tagIds,
+  trimmedSearchValue,
+  canCreateTags,
+}: GetNotFoundMessageOpts) {
   if (tags.length === 0) {
-    return t`Start typing to create a tag`;
+    return canCreateTags ? t`Start typing to create a tag` : t`No tags yet`;
   }
   if (tags.some((tag) => tag.name === trimmedSearchValue)) {
     return t`A tag with that name already exists`;

@@ -128,6 +128,20 @@
 
 ;;; ------------------------------------------------ Arguments -----------------------------------------------------
 
+(def ^:private null-fields-transformer
+  "Runs the `:decode/llm-null-fields` decoder of each schema that declares one, and nothing else.
+
+  A model can send null for the fields it omits. A closed map refuses a key it does not know, even when its value is
+  null. A schema where null means \"omitted\" opts in with a decoder that removes those fields before the check.
+  Other schemas keep their nulls, because for some arguments null has a meaning of its own."
+  (mtx/transformer {:name :llm-null-fields}))
+
+(defn- remove-null-fields
+  "`arguments` with the null fields removed wherever `args-schema` declares a `:decode/llm-null-fields` decoder."
+  [args-schema arguments]
+  ;; Not caught as in `coerce-stringified-scalars`: a failing decoder must not let the raw arguments through.
+  (mc/decode args-schema arguments null-fields-transformer))
+
 (def ^:private stringified-scalar-transformer
   "Parses stringified numbers and booleans back into scalars, driven by the tool's own schema.
   Restricted to the types models get wrong — strings, keywords and enums are left alone."
@@ -477,14 +491,13 @@
                                                     tool-name)
                                  :data         {:tool-name tool-name :scope scope}})))
 
-(defn- validated-args
-  "`args` coerced and checked against the declaration's `:args` schema. Throws a validation error
-  otherwise."
+(defn- check-args
+  "Return the coerced arguments and any validation error."
   [{:keys [args]} arguments]
-  (let [coerced (coerce-stringified-scalars args arguments)]
-    (when-let [message (invalid-arguments-message args coerced)]
-      (throw (validation-ex :invalid-arguments message)))
-    coerced))
+  (let [coerced (->> arguments
+                     (remove-null-fields args)
+                     (coerce-stringified-scalars args))]
+    {:arguments coerced, :error (invalid-arguments-message args coerced)}))
 
 (defn- call-tool
   "Call `tool` with `args` and `ctx`, with the dynamic vars bound from `ctx` and one metadata provider cache for the
@@ -543,24 +556,33 @@
 
   In order:
   1. an unknown `tool-name` is a validation error listing what this profile does have;
-  2. stringified scalars are coerced, then the arguments are validated against `:args`;
+  2. null fields are removed where `:args` opts in, stringified scalars are coerced, then the arguments are
+     validated against `:args`;
   3. the scope is checked, and a denial is unrecoverable;
   4. the tool runs with the dynamic vars bound from `ctx`, through `tools.core/call`;
   5. its result is validated against `tools.core/result` and its `:output` rendered to a string;
   6. any exception is classified, logged in full, and rendered for its audience; a tool that writes
      has a failure no tool declared reported as an [[unconfirmed-write]]."
   [entries ctx tool-name args]
-  (let [tool-names (:tool-names ctx)]
+  ;; Keep the coerced arguments even when validation fails. Metadata lets the agent compare retries
+  ;; without changing the arguments in conversation history.
+  (let [tool-names (:tool-names ctx)
+        retry-args (volatile! args)]
     (try
       (let [{:keys [declaration tool]} (or (get entries tool-name)
                                            (throw (unknown-tool-ex tool-name entries)))
-            checked                     (validated-args declaration args)]
+            {:keys [arguments error]}  (check-args declaration args)
+            ;; The function may assume the schema's shape, such as a vector of IDs, so invalid arguments skip it.
+            retry-args-fn              (when-not error (:metabot/retry-args-fn declaration))]
+        (vreset! retry-args (cond-> arguments retry-args-fn retry-args-fn))
+        (when error
+          (throw (validation-ex :invalid-arguments error)))
         (check-scope! declaration (:user-scope ctx))
-        (-> (call-tool tool checked ctx)
+        (-> (call-tool tool arguments ctx)
             (->> (checked-result tool-name))
             rendered-output))
       (catch Throwable e
         (let [error (cond-> (tools.error/classify e)
                       (get-in entries [tool-name :declaration :metabot/writes?]) unconfirmed-write)]
           (log-failure! tool-name error e)
-          (render error tool-names))))))
+          (with-meta (render error tool-names) {::retry-args @retry-args}))))))

@@ -33,16 +33,6 @@
   (swap! pulled-branches conj branch)
   {:status :success :version (protocol/version repo branch) :outcome {:kind "pull-skipped"}})
 
-(defn- wait-for-end!
-  "Waits until the RemoteSyncTask with `task-id` ends, returning it."
-  [task-id]
-  (loop [attempts 300]
-    (let [task (t2/select-one :model/RemoteSyncTask :id task-id)]
-      (cond
-        (:ended_at task) task
-        (pos? attempts)  (do (Thread/sleep 100) (recur (dec attempts)))
-        :else            (throw (ex-info "The remote sync task did not end" {:task task}))))))
-
 (deftest startup-stops-syncing-collections-when-remote-sync-is-off-test
   (with-no-tasks
     (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}]
@@ -53,13 +43,13 @@
               (#'init/remote-sync-init!)
               (is (true? (synced?))))))
         (testing "without one, startup stops syncing it"
-          (mt/with-temporary-setting-values [remote-sync-url nil]
+          (mt/with-temporary-setting-values [git-sync-url nil]
             (#'init/remote-sync-init!)
             (is (false? (synced?)))))))))
 
 (deftest startup-ends-stale-tasks-test
   (with-no-tasks
-    (mt/with-temporary-setting-values [remote-sync-url nil]
+    (mt/with-temporary-setting-values [git-sync-url nil]
       (let [task (t2/insert-returning-instance! :model/RemoteSyncTask
                                                 {:sync_task_type          "import"
                                                  :progress                0.5
@@ -71,25 +61,20 @@
                    :cancelled true}
                   (t2/select-one :model/RemoteSyncTask :id (:id task)))))))))
 
-(deftest startup-pulls-into-read-only-instance-test
+(deftest startup-pulls-nothing-test
   (with-no-tasks
     (remote-sync.tu/with-repository [url]
       (remote-sync.tu/with-remote-sync [url :read-only]
         (mt/with-dynamic-fn-redefs [sync/pull! pull-to-tip]
-          (testing "startup on a read-only instance pulls the synced branch"
-            (reset! pulled-branches [])
-            (let [task (#'init/remote-sync-init!)]
-              (is (=? {:sync_task_type "import"
-                       :error_message  nil}
-                      (wait-for-end! (:id task))))
-              (is (= ["main"] @pulled-branches))
-              (is (= (remote-sync.tu/tip! url "main") (tasks/base-version))))))))))
+          (testing "startup on a read-only instance that never synced, with auto-import off, starts no pull"
+            (#'init/remote-sync-init!)
+            (is (zero? (t2/count :model/RemoteSyncTask :sync_task_type "import")))))))))
 
 (deftest auto-import-test
   (with-no-tasks
     (remote-sync.tu/with-repository [url]
       (remote-sync.tu/with-remote-sync [url :read-only]
-        (mt/with-temporary-setting-values [remote-sync-auto-import true]
+        (mt/with-temporary-setting-values [git-sync-auto-import true]
           (mt/with-dynamic-fn-redefs [sync/pull! pull-to-tip]
             (testing "auto-import pulls the branch when it moved on since the last sync"
               (reset! pulled-branches [])
@@ -106,17 +91,13 @@
   (with-no-tasks
     (remote-sync.tu/with-repository [url]
       (remote-sync.tu/with-remote-sync [url :read-write]
-        (mt/with-temporary-setting-values [remote-sync-branch-read-only true
-                                           remote-sync-auto-import      true]
+        (mt/with-temporary-setting-values [git-sync-branch-read-only true
+                                           git-sync-auto-import      true]
           (mt/with-dynamic-fn-redefs [sync/pull! pull-to-tip]
             (reset! pulled-branches [])
             (testing "auto-import pulls only into a read-only instance"
               (#'auto-import/auto-import!)
-              (is (= [] @pulled-branches)))
-            (testing "startup pulls only into a read-only instance, even when the synced branch is read-only"
-              (is (nil? (#'init/remote-sync-init!)))
-              (is (= [] @pulled-branches))
-              (is (zero? (t2/count :model/RemoteSyncTask :sync_task_type "import"))))))))))
+              (is (= [] @pulled-branches)))))))))
 
 (deftest table-cleanup-test
   (with-no-tasks
@@ -141,5 +122,5 @@
                  :remote-sync-content-count  pos-int?}
                 (stats/remote-sync-stats)))))
     (testing "with remote sync off, they're empty"
-      (mt/with-temporary-setting-values [remote-sync-url nil]
+      (mt/with-temporary-setting-values [git-sync-url nil]
         (is (= {} (stats/remote-sync-stats)))))))

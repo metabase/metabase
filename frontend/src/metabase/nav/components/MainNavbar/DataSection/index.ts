@@ -1,1 +1,1 @@
-export { DataSection } from "./DataSection";
+export * from "./DataSection";

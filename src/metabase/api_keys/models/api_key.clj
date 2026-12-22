@@ -3,7 +3,6 @@
   various Toucan CRUD methods for `:model/ApiKey`... see below."
   (:require
    [java-time.api :as t]
-   [malli.core :as mc]
    [malli.error :as me]
    [malli.util :as mut]
    [metabase.api-keys.audit :as api-keys.audit]
@@ -75,22 +74,11 @@
 (def ^:private insert-row-schema
   "A row as the before-insert hook leaves it: every column of `::api-keys.schema/api-key`, those the database fills
   optional."
-  (into [:map {:closed true}]
-        (map (fn [[k properties schema]]
-               (if properties
-                 [k
-                  (cond-> properties
-                    (::api-keys.schema/insert.optional properties) (assoc :optional true))
-                  schema]
-                 [k schema])))
-        (mc/children (mr/resolve-schema ::api-keys.schema/api-key))))
+  (mut/optional-keys ::api-keys.schema/api-key [:id :created_at :updated_at]))
 
 (def ^:private update-row-schema
   "A row as the before-update hook leaves it: every column of `::api-keys.schema/api-key`, all optional."
-  (into [:map {:closed true}]
-        (map (fn [[k properties schema]]
-               [k (assoc properties :optional true) schema]))
-        (mc/children (mr/resolve-schema ::api-keys.schema/api-key))))
+  (mut/optional-keys ::api-keys.schema/api-key))
 
 (def ^:private ApiKeyPipelineRow
   "The shape `add-prefix`/`add-key` receive: a before-insert or before-update `:model/ApiKey` instance, every column

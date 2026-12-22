@@ -13,15 +13,15 @@ With [some databases](#databases-that-support-json-unfolding), Metabase can unfo
 
 Here is a table with a column that contains JSON.
 
-![A table with a JSON column](../images/table-with-json-column.png)
+![A table with a JSON column](https://cdn.metabase.com/docs/63234e3ce204030046e61492c8574f29db92dc01ba6569c57c16f3b463cfa325/table-with-json-column.png)
 
 Metabase can unfold that JSON column so that each key in the JSON object gets its own column in the table. Here are the unfolded fields of the table with the JSON column pictured above:
 
-![Unfolded fields](../images/unfolded-fields.png)
+![Unfolded fields](https://cdn.metabase.com/docs/619f864b37a0605afa4415e69550147b8c05ba34557ccdc1450733c8fde2e6d4/unfolded-fields.png)
 
 And here are the values as seen in the table:
 
-![Unfolded values](../images/unfolded-values.png)
+![Unfolded values](https://cdn.metabase.com/docs/fffb983b81e5ef9eab3872257c2bec9f574b99785fc6344918b4582a5456bcdf/unfolded-values.png)
 
 This unfolding allows you to filter for values found in the original JSON object.
 
@@ -74,7 +74,7 @@ If performance degrades, or you'd rather keep the JSON contained in the original
 7. In the **Behavior** section, locate the **Unfold JSON** option and select **Yes** or **No**. If the column was unfolded, Metabase will have hidden this JSON column from view, so if you want the JSON column to be visible again, you'll need to change the column's visibility to **Everywhere**.
 8. Scroll to the top and click the **Filter values** button and select **Re-scan this field**.
 
-![Unfolded JSON setting](../images/unfold-json-setting.png)
+![Unfolded JSON setting](https://cdn.metabase.com/docs/1f100d57e41062cb01314d5d18b3425dde65f9470b2185529a097c9f0ef9cbe3/unfold-json-setting.png)
 
 ## For JSON unfolding to work, the column's data type must be JSON
 

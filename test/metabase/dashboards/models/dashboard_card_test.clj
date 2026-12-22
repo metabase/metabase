@@ -26,8 +26,7 @@
                (when-not (or (= :id k)
                              (.endsWith (name k) "_id")
                              (= :created_at k)
-                             (= :updated_at k)
-                             (= :card_schema k))
+                             (= :updated_at k))
                  [k (f v)])))))
 
 (deftest ^:parallel retrieve-dashboard-card-test

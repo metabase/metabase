@@ -20,12 +20,27 @@ describe("ModerationStatusIcon", () => {
     expect(queryIcon("verified")).not.toBeInTheDocument();
   });
 
-  it("should not show icon when remote sync is enabled", () => {
+  it("should not show icon when synced content is official", () => {
     renderWithProviders(<ModerationStatusIcon status="verified" />, {
       storeInitialState: createMockState({
-        settings: mockSettings({ "remote-sync-enabled": true }),
+        settings: mockSettings({
+          "git-sync-enabled": true,
+          "git-sync-mark-official": true,
+        }),
       }),
     });
     expect(queryIcon("verified")).not.toBeInTheDocument();
+  });
+
+  it("should show icon when remote sync is enabled and synced content is not official", () => {
+    renderWithProviders(<ModerationStatusIcon status="verified" />, {
+      storeInitialState: createMockState({
+        settings: mockSettings({
+          "git-sync-enabled": true,
+          "git-sync-mark-official": false,
+        }),
+      }),
+    });
+    expect(queryIcon("verified")).toBeInTheDocument();
   });
 });

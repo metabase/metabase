@@ -128,7 +128,10 @@
    ;; Set by a tool whose call changes state that other calls read, such as a stored query. In one model response,
    ;; `metabase.metabot.self.core/tool-executor-xf` starts its call once the calls before it have finished, and the
    ;; calls after it once it has finished.
-   [:metabot/runs-alone?    {:optional true} [:maybe :boolean]]])
+   [:metabot/runs-alone?    {:optional true} [:maybe :boolean]]
+   ;; Set by a tool whose arguments can name the same call in more than one form, such as a list whose order does not
+   ;; matter. The agent compares the retries of a failed call by this function of its validated arguments.
+   [:metabot/retry-args-fn  {:optional true} [:maybe fn?]]])
 
 (mr/def ::result
   "What [[handle]] returns. Success only — a failure is thrown.
@@ -236,7 +239,7 @@
 
   A declared recoverable error becomes a failed entry. Other errors are rethrown unless
   `on-item-fault` is supplied; it receives the item's args and the throwable and returns an entry.
-  `/v1/read-resource` and `list_available_fields` supply this callback (see [[with-batched-entries]])."
+  `list_available_fields` supplies this callback (see [[with-batched-entries]])."
   [tool item-args ctx on-item-fault]
   (try
     (let [result (handle tool item-args ctx)]
@@ -278,9 +281,8 @@
 
   An error other than a declared recoverable error fails the whole call unless `opts` includes
   `:on-item-fault`. This callback receives the item's args and the throwable and returns its [[::entry]].
-  `POST /v1/read-resource` and `list_available_fields` use it to keep successful results when another
-  item fails unexpectedly. [[run-batched]] fails the whole call on such an error and throws when every
-  item fails."
+  `list_available_fields` uses it to keep successful results when another item fails unexpectedly.
+  [[run-batched]] fails the whole call on such an error and throws when every item fails."
   [tool args ctx {:keys [on-item-fault]} f]
   (metabot.perms/with-cache
     (let [item-args (batched-args tool args)]

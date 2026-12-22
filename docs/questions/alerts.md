@@ -22,7 +22,7 @@ Only admins and people with [settings access](../permissions/application.md#sett
 
 ## Creating an alert
 
-![Get alerts](./images/get-alerts-about-this.png)
+![Get alerts](https://cdn.metabase.com/docs/e22cf9b9dcf949d2cbb405f727b38b0c443636831eb5c297fc0787f84152d007/get-alerts-about-this.png)
 
 To create an alert:
 

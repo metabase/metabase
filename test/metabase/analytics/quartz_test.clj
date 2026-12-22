@@ -5,7 +5,7 @@
    [metabase.task.core :as task]
    [metabase.test :as mt])
   (:import
-   [org.quartz JobDataMap JobDetail JobExecutionContext JobExecutionException JobKey Scheduler TriggerKey Trigger$TriggerState]))
+   (org.quartz JobDataMap JobDetail JobExecutionContext JobExecutionException JobKey Scheduler TriggerKey Trigger$TriggerState)))
 
 (set! *warn-on-reflection* true)
 

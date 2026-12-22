@@ -57,7 +57,7 @@ export function ToolCallDetailsSidebar({
         </Flex>
         <Flex align="center" gap="sm">
           <Text c="text-secondary">{message.name}</Text>
-          <Badge color="brand" size="sm" variant="light">
+          <Badge color="brand" size="lg" variant="light">
             {message.id}
           </Badge>
         </Flex>

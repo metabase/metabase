@@ -19,7 +19,7 @@ You can combine these methods. For example, you can use locked parameters for a 
 
 [Row and column security](./row-and-column-security.md) lets you control which rows and columns each group can see. You can define rules that filter data based on [user attributes](../people-and-groups/managing.md#adding-a-user-attribute). Metabase applies your rules to questions you build in the query builder.
 
-![Row and column security](./images/row-and-column-level-security.png)
+![Row and column security](https://cdn.metabase.com/docs/ca9ff3097fd58ff69cae5519403f3ac18abea20e97cac2cfa99cd1f6b0b7542c/row-and-column-level-security.png)
 
 Use row and column security when:
 
@@ -36,7 +36,7 @@ Don't use row and column security when:
 
 [Impersonation](./impersonation.md) lets your database control what each person can see. You define roles and row-level security policies in your database. Metabase connects using the role specified by each person's [user attribute](../people-and-groups/managing.md#adding-a-user-attribute), and your database enforces what that role can see.
 
-![Impersonation](./images/connection-impersonation.png)
+![Impersonation](https://cdn.metabase.com/docs/8f3fefd8278632c46d216ee64a7849c82c011aa7e210652e1f176c0cc6c39e55/connection-impersonation.png)
 
 Use impersonation when:
 
@@ -53,7 +53,7 @@ Don't use impersonation when:
 
 [Database routing](./database-routing.md) sends each person's queries to their own database. You build questions and dashboards once against a primary database, and Metabase routes queries to the right destination database based on each person's [user attribute](../people-and-groups/managing.md#adding-a-user-attribute). Database routing requires that each group's data lives in a separate database, and that all destination databases have identical schemas.
 
-![Database routing](./images/database-routing-diagram.png)
+![Database routing](https://cdn.metabase.com/docs/7c4e83c3fec1d2df9e22715b9841b03631cf83fbfa689edd7208a93ca369f2ef/database-routing-diagram.png)
 
 Use database routing when:
 
@@ -69,7 +69,7 @@ Don't use database routing when:
 
 [Locked parameters](../embedding/parameters.md#restrict-data-on-guest-embeds) filter an embedded dashboard or question before Metabase displays it. Your app passes the filter value in a signed JWT. The filter is invisible to the person viewing the embed, and they can't change it.
 
-![Locked parameters](../embedding/images/locked-parameters.png)
+![Locked parameters](https://cdn.metabase.com/docs/aac13f7b36498d27d5779b279dc6b7b3a780551d261d42bdeae171522edab513/locked-parameters.png)
 
 Use locked parameters when:
 

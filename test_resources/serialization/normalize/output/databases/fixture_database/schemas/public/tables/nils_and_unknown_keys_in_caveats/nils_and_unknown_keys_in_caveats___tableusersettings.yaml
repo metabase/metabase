@@ -1,0 +1,6 @@
+table_id:
+- Fixture Database
+- PUBLIC
+- DENORMALIZED_40
+serdes/meta:
+- model: TableUserSettings

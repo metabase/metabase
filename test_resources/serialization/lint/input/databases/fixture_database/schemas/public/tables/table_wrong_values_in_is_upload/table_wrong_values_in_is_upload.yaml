@@ -1,0 +1,9 @@
+name: MALFORMED_116
+db_id: Fixture Database
+active: true
+is_upload:
+  unexpected: true
+show_in_getting_started:
+  unexpected: true
+serdes/meta:
+- model: Table

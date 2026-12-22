@@ -41,10 +41,11 @@ jobs:
 
   fe-lint:
     needs: [gate, runners]
-    # Linting covers the e2e specs too.
+    # Linting covers the e2e specs and the CI scripts too.
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
-      || contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
+      || contains(fromJSON(needs.gate.outputs.matched), 'e2e_all')
+      || contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-lint'] }}
     timeout-minutes: 20
     steps:
@@ -70,9 +71,11 @@ jobs:
 
   fe-type-check:
     needs: [gate, runners]
+    # tsconfig.json includes .github/scripts.
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
-      || contains(fromJSON(needs.gate.outputs.matched), 'ui_package') }}
+      || contains(fromJSON(needs.gate.outputs.matched), 'ui_package')
+      || contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-type-check'] }}
     timeout-minutes: 10
     steps:

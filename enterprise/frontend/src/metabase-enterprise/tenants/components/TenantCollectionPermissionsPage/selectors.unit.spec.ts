@@ -1,22 +1,30 @@
-import { setupEnterprisePlugins } from "__support__/enterprise";
+import {
+  setupEnterpriseOnlyPlugin,
+  setupEnterprisePlugins,
+} from "__support__/enterprise";
 import { mockSettings } from "__support__/settings";
 import {
   createMockAdminState,
   createMockPermissionsState,
   createMockState,
+  seedApiQueryCache,
 } from "__support__/state";
 import type { State } from "metabase/redux/store";
 import type { CollectionPermissions } from "metabase-types/api";
-import { createMockTokenFeatures } from "metabase-types/api/mocks";
+import {
+  createMockCollection,
+  createMockTokenFeatures,
+} from "metabase-types/api/mocks";
 
 import {
   getCurrentTenantCollectionId,
   getIsTenantDirty,
+  getTenantCollectionsSidebar,
   tenantCollectionsQuery,
 } from "./selectors";
 
-// Note: The more complex selectors (getTenantCollectionsSidebar,
-// getTenantCollectionsPermissionEditor, getTenantCollectionEntity)
+// Note: The more complex selectors
+// (getTenantCollectionsPermissionEditor, getTenantCollectionEntity)
 // depend on entity framework state which requires full store setup.
 // These are better tested via integration tests.
 
@@ -43,6 +51,49 @@ const createMockStateWithPermissions = ({
   });
 
   return state;
+};
+
+const OFFICIAL_TENANT_COLLECTION = createMockCollection({
+  id: 100,
+  name: "Shared reports",
+  namespace: "shared-tenant-collection",
+  authority_level: "official",
+});
+
+type SetupSidebarItemOpts = {
+  isRemoteSyncMarkOfficial: boolean;
+};
+
+const setupSidebarItem = ({
+  isRemoteSyncMarkOfficial,
+}: SetupSidebarItemOpts) => {
+  const state = createMockState({
+    settings: mockSettings({
+      "token-features": createMockTokenFeatures({
+        tenants: true,
+        official_collections: true,
+      }),
+      "git-sync-enabled": true,
+      "git-sync-mark-official": isRemoteSyncMarkOfficial,
+    }),
+  });
+  setupEnterpriseOnlyPlugin("official_collections");
+  const sidebar = getTenantCollectionsSidebar(
+    {
+      ...state,
+      "metabase-api": seedApiQueryCache(state["metabase-api"], [
+        {
+          endpointName: "listCollectionsTree",
+          arg: tenantCollectionsQuery,
+          value: [OFFICIAL_TENANT_COLLECTION],
+        },
+      ]),
+    },
+    { params: {} },
+  );
+  return sidebar.entityGroups
+    .flat()
+    .find((item) => item.id === OFFICIAL_TENANT_COLLECTION.id);
 };
 
 describe("TenantCollectionPermissionsPage selectors", () => {
@@ -157,6 +208,20 @@ describe("TenantCollectionPermissionsPage selectors", () => {
       const props = { params: { collectionId: "999999" } };
 
       expect(getCurrentTenantCollectionId(state, props)).toBe(999999);
+    });
+  });
+
+  describe("getTenantCollectionsSidebar", () => {
+    it("shows official icon while synced content is not official", () => {
+      expect(
+        setupSidebarItem({ isRemoteSyncMarkOfficial: false }),
+      ).toMatchObject({ icon: { name: "official_collection" } });
+    });
+
+    it("shows folder icon while synced content is official", () => {
+      expect(
+        setupSidebarItem({ isRemoteSyncMarkOfficial: true }),
+      ).toMatchObject({ icon: { name: "folder" } });
     });
   });
 });

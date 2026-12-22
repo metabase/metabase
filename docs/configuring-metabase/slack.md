@@ -112,7 +112,7 @@ To check or edit your OAuth settings:
 
 > Natural language questions in Slack require [Metabot](../ai/metabot.md).
 
-![Natural language questions in Slack](../ai/images/metabot-slack.png)
+![Natural language questions in Slack](https://cdn.metabase.com/docs/30c02e3de9f5717f49354311ef71fc3c17432c5e1542f7e6ba5cbcebf58eff80/metabot-slack.png)
 
 Once you've connected Slack, you can let people chat with [Metabot](../ai/metabot.md) directly in Slack channels. For more on what Metabot can do in Slack, see [Metabot in Slack](../ai/metabot-slack.md).
 

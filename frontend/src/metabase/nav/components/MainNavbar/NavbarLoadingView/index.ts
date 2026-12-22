@@ -1,1 +1,1 @@
-export { NavbarLoadingView } from "./NavbarLoadingView";
+export * from "./NavbarLoadingView";

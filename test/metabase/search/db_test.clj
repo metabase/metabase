@@ -17,8 +17,8 @@
     (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
         (lib/aggregate (lib/count)))))
 
-(deftest card-result-metadata-does-not-run-the-card-schema-upgrade-test
-  (testing "reading result metadata for legacy metrics costs the same number of queries for 2 metrics and for 6"
+(deftest card-result-metadata-query-count-test
+  (testing "reading result metadata for metrics costs the same number of queries for 2 metrics and for 6"
     (mt/with-model-cleanup [:model/Card]
       (let [metric  (dissoc (mt/card-with-metadata
                              {:type          :metric
@@ -30,19 +30,13 @@
                       (let [card-ids (set (t2/insert-returning-pks!
                                            :model/Card
                                            (repeatedly n #(merge (mt/with-temp-defaults :model/Card) metric))))]
-                        (t2/query-one {:update (t2/table-name :model/Card)
-                                       :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
-                                       :where  [:in :id card-ids]})
                         (t2/with-call-count [call-count]
                           (let [metadata (search.db/card-result-metadata card-ids)]
                             (is (= (zipmap card-ids (repeat ["count"]))
                                    (update-vals metadata #(mapv :name %))))
                             (call-count)))))]
         (counted 1)
-        (is (= (counted 2) (counted 6))
-            (str "Going through `:model/Card` here would arm the `:card_schema` upgrade to 24, which "
-                 "recomputes each metric's whole dimension set from its query — several more queries "
-                 "per row, for columns search throws away."))))))
+        (is (= (counted 2) (counted 6)))))))
 
 (deftest ^:parallel card-result-metadata-no-cards-test
   (testing "no card ids means no query, and no `IN ()` for the app DB to choke on"

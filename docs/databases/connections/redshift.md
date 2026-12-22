@@ -62,6 +62,13 @@ Let's say you have three schemas: foo, bar, and baz.
 
 Note that only the `*` wildcard is supported; you can't use other special characters or regexes.
 
+### Authentication method
+
+- **Username & password** (default): Metabase connects with the username and password you enter.
+- **IAM instance profile**: for self-hosted Metabase on AWS. Metabase connects with the IAM role of the machine it runs on, like an EC2 instance profile, so you don't enter a username or password. See [IAM authentication](https://docs.aws.amazon.com/redshift/latest/mgmt/jdbc20-configure-authentication-ssl.html#jdbc20-configure-iam-authentication) in the AWS docs.
+
+If you paste a connection string that starts with `jdbc:redshift:iam://`, Metabase selects **IAM instance profile**.
+
 ### Username
 
 > In order for sync and scan to work, make sure this database user account has access to the `information_schema`.

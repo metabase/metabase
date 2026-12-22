@@ -1,3 +1,7 @@
+export function home() {
+  return "/";
+}
+
 export function accountSettings() {
   return "/account/profile";
 }

@@ -10,6 +10,10 @@ import type {
   TableId,
 } from "metabase-types/api";
 
+export function admin() {
+  return "/admin";
+}
+
 export const isInternalUser = (user: Pick<BaseUser, "tenant_id">) =>
   user.tenant_id == null;
 
@@ -173,7 +177,7 @@ export function uploadsSettings() {
 }
 
 export function remoteSyncSettings() {
-  return "/admin/settings/remote-sync";
+  return "/admin/settings/git-sync";
 }
 
 export function publicSharingSettings() {

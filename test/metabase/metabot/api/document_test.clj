@@ -61,10 +61,11 @@
                        (filter #(= "agent_turn_finished" (get % "event")))))))))))
 
 (deftest generate-content-permission-denied-body-test
-  (testing "the 403 body is the plain denial sentence, not a map carrying a stack trace"
+  (testing "the 403 body is the message and error code alone, not a map carrying a stack trace"
     (binding [scope/*current-user-metabot-permissions* {:permission/metabot             :yes
                                                         :permission/metabot-other-tools :no}]
-      (is (= "You do not have permission to use the document-generate-content assistant."
+      (is (= {:message    "You do not have permission to use the document-generate-content assistant."
+              :error-code "permission_denied"}
              (mt/user-http-request :rasta
                                    :post 403 "metabot/document/generate-content"
                                    {:instructions "Show me sales data"}))))))
@@ -251,10 +252,14 @@
                                       :viz_settings {:chart_type "bar"}}}])]
       (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
                                          llm-metabot-provider test-provider]
-        (doseq [[ending later-response error]
-                [["by reaching the step limit" failed-call
+        (doseq [[ending later-response expected-calls error]
+                [["by repeating the same failed call" (fn [_] (failed-call)) 3
+                  "I stopped because the same step failed repeatedly. Try rephrasing your request."]
+                 ["by reaching the step limit with different queries"
+                  (fn [n] (assoc-in (failed-call) [0 :arguments :sql] (str "SELECT " n " FROM")))
+                  21
                   "Metabot reached its step limit before it could finish. Try a more specific request."]
-                 ["by returning nothing" (constantly [])
+                 ["by returning nothing" (constantly []) 2
                   "Metabot could not complete this step."]]]
           (testing ending
             (let [calls (atom 0)]
@@ -265,16 +270,15 @@
                                                                  :error-message "syntax error near FROM"}})
                                           openrouter/openrouter
                                           (fn [_]
-                                            (mut/mock-llm-response
-                                             (if (= 1 (swap! calls inc))
-                                               (failed-call)
-                                               (later-response))))]
+                                            (let [n (swap! calls inc)]
+                                              (mut/mock-llm-response (if (= 1 n) (failed-call) (later-response n)))))]
                 (is (= {:draft_card  nil
                         :description nil
                         :error       error}
                        (mt/user-http-request :crowberto
                                              :post 200 "metabot/document/generate-content"
-                                             {:instructions "chart it"})))))))))))
+                                             {:instructions "chart it"})))
+                (is (= expected-calls @calls))))))))))
 
 (deftest generate-content-step-limit-reply-test
   (let [db-id       (mt/id)

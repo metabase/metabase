@@ -1,7 +1,9 @@
 (ns metabase.api.docs-test
   (:require
+   [clojure.java.io :as io]
    [clojure.test :refer :all]
    [metabase.api.docs :as api.docs]
+   [metabase.api.docs.regenerate :as docs.regenerate]
    [metabase.api.open-api :as open-api]
    [metabase.api.util.handlers :as handlers]
    [metabase.mcp.http-handler :as mcp.http-handler]
@@ -230,3 +232,47 @@
                                    :body   mock-spec}]}
                      {:builds    @calls
                       :responses responses})))))))))
+
+(deftest write-openapi-spec-to-file-propagates-errors-test
+  (mt/with-temp-dir [directory "openapi-output"]
+    (mt/with-dynamic-fn-redefs [docs.regenerate/openapi-spec (constantly {})]
+      (is (thrown? java.io.IOException
+                   (docs.regenerate/write-openapi-spec-to-file! identity directory))))))
+
+(deftest failed-regeneration-preserves-last-spec-test
+  (mt/with-temp-dir [directory "openapi-output"]
+    (let [file (io/file directory "openapi.json")]
+      (spit file "previous spec")
+      (mt/with-dynamic-fn-redefs [docs.regenerate/openapi-spec (fn [_] (throw (ex-info "Invalid schema" {})))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid schema"
+                              (docs.regenerate/write-openapi-spec-to-file! identity file)))
+        (is (= "previous spec" (slurp file)))))))
+
+(deftest ^:parallel preserve-input-paths-and-components-test
+  (let [spec {:paths      {"/api/dev" {} "/api/testing/restore/{name}" {} "/api/item" {}}
+              :components {:schemas {"Unused" {:type "string"}}}}]
+    (mt/with-dynamic-fn-redefs [open-api/root-open-api-object (constantly spec)]
+      (is (= (assoc spec :servers [{:url "" :description "Metabase API"}])
+             (docs.regenerate/openapi-spec identity))))))
+
+(deftest retry-queued-generation-after-failure-test
+  (let [started (promise)
+        resume  (promise)
+        retried (promise)
+        calls   (atom 0)]
+    (mt/with-dynamic-fn-redefs [docs.regenerate/write-openapi-spec-to-file!
+                                (fn [_]
+                                  (if (= 1 (swap! calls inc))
+                                    (do
+                                      (deliver started true)
+                                      (deref resume 5000 nil)
+                                      (throw (ex-info "Generation failed" {})))
+                                    (deliver retried true)))]
+      (let [worker (docs.regenerate/request-spec-regeneration! identity)]
+        (try
+          (is (true? (deref started 5000 false)))
+          (docs.regenerate/request-spec-regeneration! identity)
+          (finally
+            (deliver resume true)))
+        (is (true? (deref retried 5000 false)))
+        (is (nil? (deref worker 5000 :timeout)))))))

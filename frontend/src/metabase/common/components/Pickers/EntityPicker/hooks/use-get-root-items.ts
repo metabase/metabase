@@ -75,7 +75,7 @@ export const useRootItems = () => {
   const { data: personalCollection, isLoading: isLoadingPersonalCollection } =
     useGetPersonalCollection();
 
-  const { data: libraryCollection } = PLUGIN_LIBRARY.useGetLibraryCollection({
+  const { data: libraryCollection } = PLUGIN_LIBRARY.useGetLibraryQuery({
     skip: !options.hasLibrary,
   });
 

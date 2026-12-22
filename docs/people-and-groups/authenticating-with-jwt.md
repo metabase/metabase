@@ -52,7 +52,7 @@ Go to **Admin** > **Settings** > **Authentication** > **JWT**. Fill out the form
 
 Here's a breakdown of each of the settings:
 
-- **JWT Identity Provider URI**: This is where Metabase will redirect login requests. It's where your users go to log in through your identity provider. On self-hosted Metabases, you can also set it with the [`MB_JWT_IDENTITY_PROVIDER_URI`](../configuring-metabase/environment-variables.md#mb_jwt_identity_provider_uri) environment variable or, on Pro and Enterprise plans, in the [config file](../configuring-metabase/config-file.md).
+- **JWT Identity Provider URI**: This is where Metabase will redirect login requests. It's where your users go to log in through your identity provider. The URI must be an absolute URL that starts with `https://`. On self-hosted Metabases, you can also set the URI with the [`MB_JWT_IDENTITY_PROVIDER_URI`](../configuring-metabase/environment-variables.md#mb_jwt_identity_provider_uri) environment variable or, on Pro and Enterprise plans, in the [config file](../configuring-metabase/config-file.md).
 
 - **String used by the JWT signing key**: The string used to seed the private key used to validate JWT messages. Both Metabase and your authentication app must use the same key. Click **Set up key**, then click **Create** to generate a key. Copy the key and store it somewhere safe, because Metabase won't show it to you again.
 
@@ -103,7 +103,7 @@ To create manual mappings:
 
 Metabase saves each mapping as soon as you add, edit, or remove the mapping.
 
-![JWT group mappings](./images/jwt-groups.png)
+![JWT group mappings](https://cdn.metabase.com/docs/01c51f6ed6e11142ee13391ed27e29a21901e1aa29edfd6aa635285986a05a30/jwt-groups.png)
 
 To edit a mapping, hover over the mapping and click the pencil icon.
 
@@ -165,7 +165,7 @@ Metabase accounts created with an external identity provider login don't have pa
 
 To require people to log in with SSO, go to **Admin** > **Settings** > **Authentication** > **Overview** and disable the **Enable password authentication** toggle.
 
-![Password disable](images/password-disable.png)
+![Password disable](https://cdn.metabase.com/docs/5e0f3ee822c761b4b496e790b257c05c4b7ebf732eba3ac43889ba1073a3e927/password-disable.png)
 
 ## Assigning tenant users to tenants
 

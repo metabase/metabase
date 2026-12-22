@@ -139,6 +139,7 @@
     "metabase.metabot.task.metabot_conversation_trimmer.MetabotConversationTrimmer"
     "metabase.metabot.task.suggested_prompts_generator.SuggestedPromptsGenerator"
     "metabase.metabot.task.suggested_prompts_refresh.SuggestedPromptsRefresh"
+    "metabase.metrics.task.dimension_list_cleanup.MetricDimensionListCleanup"
     "metabase.model_persistence.task.persist_refresh.PersistencePrune"
     "metabase.model_persistence.task.persist_refresh.PersistenceRefresh"
     "metabase.mq.queue.quartz.ExclusiveQueueMessageJob"

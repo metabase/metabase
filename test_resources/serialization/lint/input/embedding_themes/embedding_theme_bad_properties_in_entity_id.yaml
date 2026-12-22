@@ -1,0 +1,6 @@
+entity_id:
+  unexpected: true
+name:
+  unexpected: true
+serdes/meta:
+- model: EmbeddingTheme

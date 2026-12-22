@@ -1,4 +1,4 @@
-(ns metabase-enterprise.remote-sync.db
+(ns ^{:instrument/args true} metabase-enterprise.remote-sync.db
   "Application database queries for the remote sync module, each a direct Toucan 2 call, so that no other namespace of
   the module runs a query itself."
   (:require
@@ -6,6 +6,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.remote-sync.schema :as remote-sync.oss-schema]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -23,19 +24,28 @@
   (t2/select-one :model/RemoteSyncWorktree :id worktree-id))
 
 (mu/defn synced-rows
-  "The rows of `model` remote sync syncs with the columns its export takes, ordered by primary key."
-  [model :- :keyword]
+  "The rows of `model` remote sync syncs, with `opts`, with the columns its export takes, ordered by primary key."
+  [model :- :keyword
+   opts  :- ::remote-sync.oss-schema/synced-filter-opts]
   (let [pk (first (t2/primary-keys model))]
     (t2/select (into [model] (map #(u/qualified-key :entity %)) (serialization/columns model))
                {:from     [[(t2/table-name model) :entity]]
-                :where    (remote-sync/synced-filter-clause model :entity nil)
+                :where    (remote-sync/synced-filter-clause model :entity opts)
                 :order-by [[(u/qualified-key :entity pk) :asc]]})))
 
+(mu/defn synced-rows-exist? :- :boolean
+  "Whether remote sync syncs any row of `model`, with `opts`."
+  [model :- :keyword
+   opts  :- ::remote-sync.oss-schema/synced-filter-opts]
+  (t2/exists? model {:from  [[(t2/table-name model) :entity]]
+                     :where (remote-sync/synced-filter-clause model :entity opts)}))
+
 (mu/defn synced-count :- :int
-  "The number of rows of `model` remote sync syncs."
-  [model :- :keyword]
+  "The number of rows of `model` remote sync syncs, with `opts`."
+  [model :- :keyword
+   opts  :- ::remote-sync.oss-schema/synced-filter-opts]
   (t2/count model {:from  [[(t2/table-name model) :entity]]
-                   :where (remote-sync/synced-filter-clause model :entity nil)}))
+                   :where (remote-sync/synced-filter-clause model :entity opts)}))
 
 (mu/defn built-in-entity-ids :- [:set :string]
   "Those of the `entity-ids` of rows of `model` that every instance has."
@@ -67,10 +77,10 @@
   (mdb/select-batched #(t2/select :model/Collection :id [:in %]) collection-ids))
 
 (mu/defn synced-card-counts-by-type :- [:map-of :keyword :int]
-  "The number of Cards remote sync syncs, by `:type`."
-  []
+  "The number of Cards remote sync syncs, with `opts`, by `:type`."
+  [opts :- ::remote-sync.oss-schema/synced-filter-opts]
   (t2/select-fn->fn :type :count [:model/Card :type [[:count :*] :count]]
-                    :id [:in (remote-sync/synced-ids-clause :model/Card nil)]
+                    :id [:in (remote-sync/synced-ids-clause :model/Card opts)]
                     {:group-by [:type]}))
 
 (mu/defn task

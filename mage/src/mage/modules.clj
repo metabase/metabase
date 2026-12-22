@@ -130,6 +130,7 @@
      batch-processing
      change-log
      channel
+     cli-usage
      collection-items
      collections
      content-verification
@@ -150,12 +151,12 @@
      lib.types
      measures
      metabot
-     mq
      notification
      permissions
      premium-features
      public-sharing
      pulse
+     queue-listener
      remote-sync
      request
      sample-data

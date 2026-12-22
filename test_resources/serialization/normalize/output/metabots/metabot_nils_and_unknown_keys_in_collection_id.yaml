@@ -1,0 +1,5 @@
+name: Metabot every key
+entity_id: denormalized_00000076
+serdes/meta:
+- model: Metabot
+prompts: []

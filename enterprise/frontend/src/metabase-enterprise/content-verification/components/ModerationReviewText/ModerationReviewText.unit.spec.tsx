@@ -1,5 +1,7 @@
 import { createMockMetadata } from "__support__/metadata";
 import { setupUserEndpoints } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
 import Question from "metabase-lib/v1/Question";
 import type { ModerationReview, User } from "metabase-types/api";
@@ -45,5 +47,32 @@ describe("ModerationReviewText", () => {
     );
     expect(await screen.findByText(/Foo verified this/)).toBeInTheDocument();
     expect(await screen.findByText(/years ago/)).toBeInTheDocument();
+  });
+
+  it("should not show text when synced content is official", async () => {
+    setupUserEndpoints(moderator);
+
+    renderWithProviders(
+      <ModerationReviewTextForQuestion
+        question={
+          new Question(
+            {
+              moderation_reviews: [moderationReview],
+            },
+            createMockMetadata(),
+          )
+        }
+      />,
+      {
+        storeInitialState: createMockState({
+          currentUser,
+          settings: mockSettings({
+            "git-sync-enabled": true,
+            "git-sync-mark-official": true,
+          }),
+        }),
+      },
+    );
+    expect(screen.queryByText(/verified this/)).not.toBeInTheDocument();
   });
 });

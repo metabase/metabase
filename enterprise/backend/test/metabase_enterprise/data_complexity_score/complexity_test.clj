@@ -427,6 +427,40 @@
               "curated Cards (verified / official / library) and published-final Tables are in; uncurated
                entities, a table's data authority, and hidden tables don't count"))))))
 
+(deftest ^:synchronized metabot-catalog-follows-mark-official-test
+  (testing "{:curated-only? true} counts the official content in effect: synced content while git sync marks it as
+           official, and verified content and Official collections otherwise"
+    (mt/with-premium-features #{:content-verification :official-collections :remote-sync}
+      (mt/with-temp
+        [:model/Database   {db-id :id}         {:name "Mark Official DB"}
+         :model/Collection {official :id}      {:name "Mark Official Official" :authority_level "official"}
+         :model/Collection {synced :id}        {:name "Mark Official Synced" :is_remote_synced true}
+         :model/Card       {verified-card :id} {:database_id db-id :type :model :name "mark_official_verified_card"}
+         :model/ModerationReview _             {:moderated_item_id   verified-card
+                                                :moderated_item_type "card"
+                                                :moderator_id        (mt/user->id :crowberto)
+                                                :status              "verified"
+                                                :most_recent         true}
+         :model/Card       {official-card :id} {:database_id db-id :type :model :collection_id official
+                                                :name "mark_official_official_card"}
+         :model/Card       {synced-card :id}   {:database_id db-id :type :model :collection_id synced
+                                                :name "mark_official_synced_card"}
+         :model/Card       {plain-card :id}    {:database_id db-id :type :model :name "mark_official_plain_card"}]
+        (let [label   {verified-card :verified-card
+                       official-card :official-card
+                       synced-card   :synced-card
+                       plain-card    :plain-card}
+              curated #(into #{}
+                             (keep (fn [{:keys [kind id]}] (when (= :model kind) (label id))))
+                             (:metabot (#'complexity/enumerate-catalogs {:curated-only? true :collection-id nil})))]
+          (testing "while git sync marks synced content as official, only the synced card is curated"
+            (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git" git-sync-mark-official true]
+              (is (= #{:synced-card} (curated)))))
+          (testing "while git sync doesn't mark synced content as official, the verified card and the card in an
+                   Official collection are curated"
+            (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git" git-sync-mark-official false]
+              (is (= #{:verified-card :official-card} (curated))))))))))
+
 (deftest ^:synchronized metabot-collection-scope-ids-test
   (testing "nil collection-id returns nil (no Metabot collection scope configured)"
     (is (nil? (#'complexity/metabot-collection-scope-ids nil))))

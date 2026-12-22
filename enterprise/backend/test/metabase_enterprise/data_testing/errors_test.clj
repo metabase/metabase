@@ -50,6 +50,7 @@
    ::errors/no-output                  400
    ::errors/invalid-parameters         400
    ::errors/parameters-not-taken       400
+   ::errors/duplicate-name             400
    ::errors/impersonated-user          403
    ::errors/unreadable-fixture         403
    ::errors/unsupported-transform      422
@@ -62,7 +63,10 @@
    ::errors/expectation-failed         422
    ::errors/unsupported-action         422
    ::errors/actions-disabled           422
+   ::errors/routing-database           422
    ::errors/shared-write-login         422
+   ::errors/writable-default-login     422
+   ::errors/privilege-check-failed     422
    ::errors/unsupported-format         501
    ::errors/now-on-native-sql          501})
 
@@ -98,7 +102,8 @@
              ::errors/missing-fixture
              ::errors/no-output
              ::errors/invalid-parameters
-             ::errors/parameters-not-taken}
+             ::errors/parameters-not-taken
+             ::errors/duplicate-name}
            (types-with-status 400))))
   (testing "permission refusals — the current user may not save or run the test, or read what it reads — are 403"
     (is (= #{::errors/impersonated-user
@@ -115,7 +120,10 @@
              ::errors/expectation-failed
              ::errors/unsupported-action
              ::errors/actions-disabled
-             ::errors/shared-write-login}
+             ::errors/routing-database
+             ::errors/shared-write-login
+             ::errors/writable-default-login
+             ::errors/privilege-check-failed}
            (types-with-status 422))))
   (testing "what is not built yet is 501"
     (is (= #{::errors/unsupported-format ::errors/now-on-native-sql}
@@ -156,10 +164,14 @@
    ::errors/unreadable-fixture         "transform-test.unreadable-fixture"
    ::errors/no-output                  "transform-test.no-output"
    ::errors/parameters-not-taken       "transform-test.parameters-not-taken"
+   ::errors/duplicate-name             "transform-test.duplicate-name"
    ::errors/invalid-parameters         "transform-test.invalid-parameters"
    ::errors/unsupported-action         "transform-test.unsupported-action"
    ::errors/actions-disabled           "transform-test.actions-disabled"
    ::errors/shared-write-login         "transform-test.shared-write-login"
+   ::errors/writable-default-login     "transform-test.writable-default-login"
+   ::errors/privilege-check-failed     "transform-test.privilege-check-failed"
+   ::errors/routing-database           "transform-test.routing-database"
    ::errors/impersonated-user          "transform-test.impersonated-user"
    ::errors/archived-subject           "transform-test.archived-subject"
    ::errors/unsupported-transform      "transform-test.unsupported-transform"

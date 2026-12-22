@@ -69,17 +69,21 @@ function useLocationMirror(
  * `createLocationMirror(store.dispatch)`, so the router itself stays unaware of
  * the store. The `isNavbarOpen` and `errorPage` reducers and trace-id rotation
  * all react to the LOCATION_CHANGE it emits.
+ *
+ * `notFoundFallback` is what shows for an address that no route matches.
  */
 export function RouterProvider({
   routes,
   onLocationChange,
   loadingFallback,
   chunkErrorFallback,
+  notFoundFallback,
 }: {
   routes: RouteObject[];
   onLocationChange?: LocationMirror;
   loadingFallback?: ReactNode;
   chunkErrorFallback?: ChunkErrorFallback;
+  notFoundFallback?: ReactNode;
 }): JSX.Element {
   const [router] = useState(() =>
     createAppRouter(
@@ -87,6 +91,7 @@ export function RouterProvider({
       getBasename() || undefined,
       loadingFallback,
       chunkErrorFallback,
+      notFoundFallback,
     ),
   );
   useLocationMirror(router, onLocationChange);
@@ -108,6 +113,7 @@ export function RouterProviderMemory({
   onLocationChange,
   loadingFallback,
   chunkErrorFallback,
+  notFoundFallback,
 }: {
   routes: RouteObject[];
   initialRoute: string;
@@ -116,6 +122,7 @@ export function RouterProviderMemory({
   onLocationChange?: LocationMirror;
   loadingFallback?: ReactNode;
   chunkErrorFallback?: ChunkErrorFallback;
+  notFoundFallback?: ReactNode;
 }): JSX.Element {
   const [router] = useState(() => {
     const created = createMemoryAppRouter(
@@ -124,6 +131,7 @@ export function RouterProviderMemory({
       basename,
       loadingFallback,
       chunkErrorFallback,
+      notFoundFallback,
     );
     if (routerHolder) {
       routerHolder.current = created;

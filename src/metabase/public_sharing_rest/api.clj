@@ -460,20 +460,21 @@
 
   Callers are responsible for 404-checking each entity before threading it here. Returns a `StreamingResponse`."
   {:arglists '([& {:keys [dashboard dashcard card export-format parameters] :as options}])}
-  [& {:keys [export-format parameters qp dashboard dashcard card]
+  [& {:keys [export-format parameters qp dashboard dashcard card preview]
       :or   {qp            qp.card/process-query-for-card-default-qp
              export-format :api}
       :as   options}]
   (let [options (merge
                  {:context     :public-dashboard
                   :constraints (qp.constraints/default-query-constraints)}
-                 options
+                 (dissoc options :preview)
                  {:dashboard     dashboard
                   :dashcard      dashcard
                   :card          card
                   :parameters    parameters
                   :export-format export-format
                   :qp            qp
+                  :executed-by   (when preview api/*current-user-id*)
                   :make-run      process-query-for-card-with-id-run-fn})]
     ;; Run this query with full superuser perms. We don't want the various perms checks failing because there are no
     ;; current user perms; if this Dashcard is public you're by definition allowed to run it without a perms check

@@ -8,15 +8,47 @@
    [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.collections.core :as collections]
+   [metabase.collections.models.collection :as collection]
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.settings.core :as setting]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(deftest has-synced-content-filter-test
+  (mt/with-dynamic-fn-redefs [remote-sync/synced-models (constantly [:model/Card])]
+    (mt/with-temp [:model/Collection collection {:is_remote_synced false}
+                   :model/Card       card       {:collection_id (:id collection)}]
+      (testing "content outside the synced scope does not count"
+        (is (false? (sync/has-synced-content?))))
+      (t2/update! :model/Collection :id (:id collection) {:is_remote_synced true})
+      (testing "content in the synced scope counts, even before Git sync is enabled"
+        (is (true? (sync/has-synced-content?))))
+      (t2/update! :model/Card :id (:id card) {:archived true})
+      (testing "archived content outside the synced filter does not count"
+        (is (false? (sync/has-synced-content?)))))))
+
+(deftest has-synced-content-default-filter-test
+  (mt/with-dynamic-fn-redefs [remote-sync/synced-models (constantly [:model/TransformTag :model/Glossary])]
+    (mt/with-temp [:model/Glossary _ {:term "Birds" :definition "Feathered friends"}]
+      (testing "models that sync every row count, including those after an empty model"
+        (is (true? (sync/has-synced-content?)))))))
+
+(deftest has-synced-content-built-ins-test
+  (mt/with-dynamic-fn-redefs [remote-sync/synced-models (constantly [:model/TransformTag])]
+    (testing "built-in tags do not count"
+      (is (false? (sync/has-synced-content?))))
+    (mt/with-temp [:model/TransformTag _ {:name "Birds"}]
+      (testing "custom tags count"
+        (is (true? (sync/has-synced-content?)))))))
 
 (deftest push-test
   (remote-sync.tu/with-repository [url]
@@ -215,9 +247,14 @@
       (fetch! [_] (protocol/fetch! repo))
       (branches [_] (protocol/branches repo))
       (default-branch [_] (protocol/default-branch repo))
+      (default-branch [_ settings] (protocol/default-branch repo settings))
       (version [_ branch] (protocol/version repo branch))
       (commit! [_ branch parent changes message] (protocol/commit! repo branch parent changes message))
-      (create-branch! [_ branch version] (protocol/create-branch! repo branch version)))))
+      (create-branch! [_ branch version] (protocol/create-branch! repo branch version))
+      (check-connection [_] (protocol/check-connection repo))
+      (check-connection [_ settings] (protocol/check-connection repo settings))
+      (writable? [_] (protocol/writable? repo))
+      (keeps-history? [_] (protocol/keeps-history? repo)))))
 
 (deftest state-reads-only-files-app-db-lacks-test
   (remote-sync.tu/with-repository [url]
@@ -234,8 +271,9 @@
               other-yaml    (remote-sync.tu/read-file! url "main" other-path)
               _             (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
               read          (atom [])
-              state         (with-open [repo (remote-sync.tu/repository! url)]
-                              (sync/state (instrumented-repository! repo {:read read}) "main" v1))]
+              state         (remote-sync.tu/with-repository-settings [url]
+                              (with-open [repo (remote-sync.tu/repository!)]
+                                (sync/state (instrumented-repository! repo {:read read}) "main" v1)))]
           (testing "only files app DB lacks are read: base file of locally changed card and remotely changed file"
             (is (= #{(serialization/blob-id card-yaml) (serialization/blob-id other-yaml)} (set @read))))
           (testing "no YAML of app DB is read"
@@ -250,14 +288,26 @@
                      :model/Card       changed {:name "Changed card" :collection_id (:id synced)}]
         (let [{v1 :version} (remote-sync.tu/push! url nil)
               push!         (fn [write!]
-                              (with-open [repo (remote-sync.tu/repository! url)]
-                                (sync/push! (instrumented-repository! repo {:before-file-ids #(do (write!) (task.remote-sync-object/drain!))})
-                                            "main" v1 {:message "Push" :force? true})))]
+                              (remote-sync.tu/with-repository-settings [url]
+                                (with-open [repo (remote-sync.tu/repository!)]
+                                  (sync/push! (instrumented-repository! repo {:before-file-ids #(do (write!) (task.remote-sync-object/drain!))})
+                                              "main" v1 {:message "Push" :force? true}))))]
           (card/update-cards! [{:id (:id changed) :name "Changed locally"}])
           (testing "row exported again between reading blob ids and content"
             (is (=? {:status :success} (push! #(card/update-cards! [{:id (:id renamed) :name "Renamed meanwhile"}])))))
           (testing "row deleted between reading blob ids and content"
             (is (=? {:status :success} (push! #(card/delete-cards! [(:id deleted)]))))))))))
+
+(deftest push-names-same-named-files-by-entity-id-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       older  {:name "Dup Name" :collection_id (:id synced) :entity_id "bbbbbbbbbbbbbbbbbbbbb"}
+                     :model/Card       newer  {:name "Dup Name" :collection_id (:id synced) :entity_id "aaaaaaaaaaaaaaaaaaaaa"}]
+        (remote-sync.tu/push! url nil)
+        (testing "same-named entities of one folder get their file names by entity id, whatever order they were created in"
+          (is (str/ends-with? (remote-sync.tu/entity-path! url "main" newer) "/dup_name.yaml"))
+          (is (str/ends-with? (remote-sync.tu/entity-path! url "main" older) "/dup_name_2.yaml")))))))
 
 (deftest pull-keeps-local-changes-test
   (remote-sync.tu/with-repository [url]
@@ -343,6 +393,30 @@
             (testing "a new entity is created and a changed one updated"
               (is (= #{["create" "New card"] ["update" "Renamed card"]} (changes))))))))))
 
+(deftest pull-of-normalized-action-leaves-no-local-changes-test
+  (testing "a pull of a file that normalization completed leaves nothing to push"
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-temp [:model/Collection synced {:name             "Synced"
+                                                 :namespace        collection/data-actions-ns
+                                                 :is_remote_synced true
+                                                 :location         "/"}]
+          (mt/with-model-cleanup [:model/Action]
+            (let [{v1 :version} (remote-sync.tu/push! url nil)
+                  entity        {:name          "Create venue"
+                                 :entity_id     (u/generate-nano-id)
+                                 :collection_id (:entity_id synced)
+                                 :type          "implicit"
+                                 :implicit      [{:kind     "row/create"
+                                                  :table_id [(:name (mt/db)) "PUBLIC" "VENUES"]}]
+                                 :serdes/meta   [{:model "Action"}]}
+                  [[_ action]]  (vec (serialization/normalize-all [(serialization/key-of entity)] (constantly [entity])))
+                  v2            (remote-sync.tu/commit! url "main" {"collections/synced/create_venue.yaml"
+                                                                    (serialization/entity-yaml action)})]
+              (is (=? {:status :success :version v2} (remote-sync.tu/pull! url v1)))
+              (is (t2/exists? :model/Action :entity_id (:entity_id entity)))
+              (is (= [] (remote-sync.tu/local-changes! url v2))))))))))
+
 (deftest push-refuses-unsynced-goal-sources-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
@@ -394,3 +468,42 @@
                               (tasks/error-message e)))]
               (is (re-find #"does not match this Metabase's query schema" message))
               (is (not (re-find #"continue_on_error|MB_SERIALIZATION_SKIP_SCHEMA_VALIDATION" message))))))))))
+
+(deftest pull-starts-syncing-transforms-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temporary-setting-values [git-sync-transforms true]
+        (mt/with-temp [:model/TransformTag tag {:name "Birds"}]
+          (let [{v1 :version} (remote-sync.tu/push! url nil)]
+            (testing "a push after transforms stop syncing deletes them from the repository, and no pull brings them back"
+              (setting/set! :git-sync-transforms false)
+              (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
+              (is (false? (setting/get :git-sync-transforms))))
+            (testing "a forced pull that would delete transforms which didn't sync stops, and they stay unsynced"
+              (mt/with-temp [:model/TransformTag local {:name "Only here"}]
+                (is (=? {:status :error :message #"The repository has a Library or transforms.*"}
+                        (remote-sync.tu/pull! url v1 {:force? true})))
+                (is (false? (setting/get :git-sync-transforms)))
+                (is (t2/exists? :model/TransformTag :id (:id local)))))
+            (testing "a forced pull that deletes none of them starts syncing transforms"
+              (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true})))
+              (is (true? (setting/get :git-sync-transforms)))
+              (is (t2/exists? :model/TransformTag :id (:id tag))))))))))
+
+(deftest pull-starts-syncing-library-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection         library {:name "Library" :type "library" :location "/" :is_remote_synced true
+                                                        :entity_id collections/library-entity-id}
+                     :model/NativeQuerySnippet _       {:name "Shared"}]
+        (let [{v1 :version} (remote-sync.tu/push! url nil)]
+          (t2/update! :model/Collection :id (:id library) {:is_remote_synced false})
+          (testing "a forced pull that would delete snippets which didn't sync stops, and the Library stays unsynced"
+            (mt/with-temp [:model/NativeQuerySnippet local {:name "Only here"}]
+              (is (=? {:status :error :message #"The repository has a Library or transforms.*"}
+                      (remote-sync.tu/pull! url v1 {:force? true})))
+              (is (false? (remote-sync/library-synced?)))
+              (is (t2/exists? :model/NativeQuerySnippet :id (:id local)))))
+          (testing "a forced pull that deletes none of them starts syncing the Library"
+            (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true})))
+            (is (true? (remote-sync/library-synced?)))))))))

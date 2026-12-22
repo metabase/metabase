@@ -38,7 +38,7 @@
 
 (deftest reported-type-is-the-output-tables-test
   (mt/test-drivers (set (keys cases))
-    (mt/with-premium-features #{:transforms-basic :transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
       (let [{:keys [input-sql declared produced]} (get cases driver/*driver*)
             mp                            (mt/metadata-provider)
             {schema :schema, table :name} (lib.metadata/table mp (mt/id :people))

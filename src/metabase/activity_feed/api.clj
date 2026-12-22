@@ -145,12 +145,12 @@
     api/generic-204-no-content))
 
 (defn- official?
-  "Returns true if the item belongs to an official collection. False otherwise. Assumes that `:authority_level` exists
-  if the item can be placed in a collection."
-  [{:keys [authority_level]}]
+  "Returns true if the item belongs to an official or remote-synced collection. False otherwise. Assumes that
+  `:authority_level` and `:collection_is_remote_synced` exist if the item can be placed in a collection."
+  [{:keys [authority_level collection_is_remote_synced]}]
   (boolean
-   (when authority_level
-     (#{"official"} authority_level))))
+   (or (#{"official"} authority_level)
+       (api/bit->boolean collection_is_remote_synced))))
 
 (defn- verified?
   "Return true if the item is verified, false otherwise. Assumes that `:moderated_status` is hydrated."
@@ -171,7 +171,7 @@
                scores (remove nil?
                               [;; cards and dashboards? can be 'verified' in enterprise
                                (when (verified? model_object) verified-wt)
-                               ;; items may exist in an 'official' collection in enterprise
+                               ;; items may exist in an 'official' or remote-synced collection in enterprise
                                (when (official? model_object) official-wt)
                                ;; most recent item = 1 * recency-wt, least recent item of 10 items = 1/10 * recency-wt
                                (when-not (zero? n-items)

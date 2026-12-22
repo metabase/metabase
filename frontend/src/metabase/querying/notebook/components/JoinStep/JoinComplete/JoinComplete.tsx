@@ -194,7 +194,7 @@ export function JoinComplete({
                 }
                 onRemove={() => handleRemoveCondition(index)}
               />
-              {!isLast && <Text color="text-primary">{t`and`}</Text>}
+              {!isLast && <Text c="text-primary">{t`and`}</Text>}
               {isLast && !isReadOnly && !isAddingNewCondition && (
                 <NotebookCellAdd
                   color={color}

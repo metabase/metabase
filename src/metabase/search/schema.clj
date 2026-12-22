@@ -1,33 +1,36 @@
 (ns metabase.search.schema
   "Malli schemas for the search module."
   (:require
-   [malli.util :as mut]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
+(def ^:private properties
+  "The schema of each property of a SearchIndexMetadata."
+  {:id         ms/PositiveInt
+   :engine     [:or :keyword :string]
+   :version    :string
+   :index_name :string
+   :status     [:or :keyword :string]
+   :created_at ms/TemporalInstant
+   :updated_at ms/TemporalInstant
+   :lang_code  :string})
+
 (mr/def ::search-index-metadata.update
   "A SearchIndexMetadata by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id         ms/PositiveInt]
-   [:engine     {:optional true} [:maybe [:or :keyword :string]]]
-   [:version    {:optional true} [:maybe :string]]
-   [:index_name {:optional true} [:maybe :string]]
-   [:status     {:optional true} [:maybe [:or :keyword :string]]]
-   [:created_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:lang_code  {:optional true} [:maybe :string]]])
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:engine :version :index_name :status :created_at :updated_at :lang_code]}))
 
 (mr/def ::search-index-metadata.create
   "What creating a SearchIndexMetadata takes: the columns of an update without the `:id` and the timestamps, and the
   engine, version, language and status of an index, and its name."
-  [:merge
-   (reduce mut/dissoc ::search-index-metadata.update [:id :created_at :updated_at])
-   [:map {:closed true}
-    [:engine     :keyword]
-    [:version    :string]
-    [:lang_code  :string]
-    [:status     [:enum :pending :active :retired]]
-    [:index_name :string]]])
+  (mu/map-of
+   (assoc properties
+          :engine :keyword
+          :status [:enum :pending :active :retired])
+   {:required [:engine :version :index_name :status :lang_code]}))
 
 (mr/def ::search-index-metadata
   "A SearchIndexMetadata as selected from the app DB: every column of `:search_index_metadata`."

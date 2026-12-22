@@ -14,8 +14,7 @@
 
   A code with no declaration is not converted and becomes unrecoverable, which is why
   `metabase.metabot.tools.recoverable.pipeline-test` scans the pipeline sources and fails when a
-  code here is missing. Recovery steps start from `metabase.metabot.tools.recovery-hints`, with
-  `tru` removed — these are model-facing, not user-facing. A code whose recovery would be guesswork
+  code here is missing. Recovery steps carry no `tru`: they are model-facing, not user-facing. A code whose recovery would be guesswork
   gets no steps at all: a missing step reads as terse, a wrong one sends the agent at the wrong
   tool."
   (:require
@@ -405,6 +404,10 @@
 
 (defpipeline-error unknown-stage-key!
   "A stage carried a key the representations format does not define."
+  [])
+
+(defpipeline-error conflicting-stage-keys!
+  "Two keys in a stage resolve to the same name after trimming whitespace."
   [])
 
 (defn- structural-recovery

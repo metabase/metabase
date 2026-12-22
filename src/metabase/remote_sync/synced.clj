@@ -25,9 +25,40 @@
   [model entity]
   ((:name (remote-sync.spec/spec model) :name) entity))
 
+(defn after-pull-synced-opts
+  "The `::metabase.remote-sync.schema/synced-filter-opts` that a pull loading the entities with the keys `loaded`, each
+  `[model ref]`, turns on, as a map."
+  [loaded]
+  (into {}
+        (keep (fn [[model ks]]
+                (when-let [model-opts (:after-pull-synced-opts (remote-sync.spec/spec model))]
+                  (model-opts (map second ks)))))
+        (group-by first loaded)))
+
 (defenterprise current-worktree-read-only?
   "Whether remote sync keeps the rows it syncs read-only in the worktree the current thread works in, which it never
   does without remote sync."
+  metabase-enterprise.remote-sync.settings
+  []
+  false)
+
+(defenterprise library-synced?
+  "Whether the Library syncs, and with it snippets, the glossary and the actions that belong to no model, which it does
+  without the `:remote-sync` feature. It reads the app DB, so call it once for a list of rows."
+  metabase-enterprise.remote-sync.settings
+  []
+  true)
+
+(defenterprise transforms-synced?
+  "Whether transforms sync, and with them their folders, tags and tests, and Python libraries, which they do without the
+  `:remote-sync` feature."
+  metabase-enterprise.remote-sync.settings
+  []
+  true)
+
+(defenterprise synced-content-official?
+  "Whether synced content is the official content, in place of Official collections and verified content.
+  Without the `:remote-sync` feature it is false."
   metabase-enterprise.remote-sync.settings
   []
   false)

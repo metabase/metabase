@@ -54,15 +54,18 @@
   execute-action!
   execute-dashcard!
   fetch-values
+  parameter-defaults
   parameter-values
   query-with-parameter-values
-  remap-parameter-keys]
+  remap-parameter-keys
+  visible-parameter-ids]
  [metabase.actions.models
-  adhoc-action
+  adhoc-actions
   check-action-databases-enabled
-  check-implicit-action-table-pk
+  check-implicit-actions-table-pk
   check-implicit-actions-supported
   dashcard->action
+  row-key-parameter?
   select-action
   select-actions
   select-actions-for-ids]

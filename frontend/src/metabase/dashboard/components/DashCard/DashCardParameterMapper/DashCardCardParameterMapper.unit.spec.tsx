@@ -16,6 +16,7 @@ import {
   queryIcon,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
 import type { ParameterMappingOption } from "metabase/parameters/utils/mapping-options";
@@ -30,6 +31,7 @@ import type {
   Card,
   Database,
   Parameter,
+  ParameterTarget,
   TestQuerySpec,
   TestStageWithSourceSpec,
   VirtualCard,
@@ -374,6 +376,91 @@ describe("DashCardCardParameterMapper", () => {
     expect(screen.queryByText("Product")).not.toBeInTheDocument();
     expect(screen.queryByText("User")).not.toBeInTheDocument();
     expect(screen.queryByText("Email")).not.toBeInTheDocument();
+  });
+
+  describe("a metric card mapped to a column that is not one of its dimensions", () => {
+    interface SetupMetricCardOpts {
+      target: ParameterTarget;
+    }
+
+    const setupMetricCard = ({ target }: SetupMetricCardOpts) => {
+      const card = createMockCard({
+        type: "metric",
+        dataset_query: Lib.createTestJsQuery(
+          SAMPLE_PROVIDER,
+          DEFAULT_TEST_QUERY,
+        ),
+      });
+      setupMetricDimensionsEndpoints(card.id, {
+        added: [
+          createMockMetricDimension({
+            id: "category",
+            display_name: "Product category",
+            sources: [{ type: "field", "field-id": 2 }],
+          }),
+        ],
+        addable: [],
+      });
+
+      setup({
+        card,
+        target,
+        mappingOptions: [
+          {
+            target: ["dimension", ["field", 2, null]],
+            icon: "string",
+            isForeign: true,
+            sectionName: "Product",
+            name: "Category",
+          },
+          {
+            target: ["dimension", ["field", 3, null]],
+            icon: "string",
+            isForeign: true,
+            sectionName: "User",
+            name: "Email",
+          },
+        ],
+      });
+    };
+
+    it("shows the mapped column, and offers it with the dimensions (metabase#89583)", async () => {
+      setupMetricCard({ target: ["dimension", ["field", 3, null]] });
+
+      await userEvent.click(await screen.findByText("User.Email"));
+
+      expect(
+        await screen.findByRole("option", { name: /Product category/ }),
+      ).toHaveAttribute("aria-selected", "false");
+      expect(screen.getAllByRole("option")).toHaveLength(2);
+      expect(screen.getByRole("option", { name: /Email/ })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(screen.queryByText(/unknown field/i)).not.toBeInTheDocument();
+    });
+
+    it("shows a mapped dimension by the name of the dimension", async () => {
+      setupMetricCard({ target: ["dimension", ["field", 2, null]] });
+
+      await userEvent.click(await screen.findByText("Product category"));
+
+      expect(screen.getAllByRole("option")).toHaveLength(1);
+      expect(
+        screen.getByRole("option", { name: /Product category/ }),
+      ).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("shows an error state when the mapped column is not a column of the card", async () => {
+      setupMetricCard({ target: ["dimension", ["field", 4, null]] });
+
+      // The mapping button is disabled until the dimensions of the metric have loaded.
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: /unknown field/i }),
+        ).toHaveAttribute("aria-disabled", "false"),
+      );
+    });
   });
 
   it("shows every mapping option under its table section for a question", async () => {

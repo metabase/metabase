@@ -6,10 +6,12 @@
    [metabase.sql-parsing.sqlglot-java.references :as references]
    [metabase.sql-parsing.sqlglot-java.statements :as statements])
   (:import
-   (com.metabase.sqlglot.expressions Expressions$Alias Expressions$Column Expressions$CTE Expressions$Dot
-                                     Expressions$Final Expressions$From Expressions$Identifier Expressions$Join
-                                     Expressions$Lock Expressions$Query Expressions$Select Expressions$SetOperation
-                                     Expressions$Subquery Expressions$Table Expressions$TableAlias)
+   (com.metabase.sqlglot.expressions Expressions$Alias Expressions$Column Expressions$CTE Expressions$Delete
+                                     Expressions$Dot Expressions$Final Expressions$From Expressions$Identifier
+                                     Expressions$Insert Expressions$Join Expressions$Lock Expressions$Merge
+                                     Expressions$Query Expressions$Select Expressions$SetOperation
+                                     Expressions$Subquery Expressions$Table Expressions$TableAlias Expressions$Unnest
+                                     Expressions$Update)
    (com.metabase.sqlglot.optimizer Scope)
    (java.util Collections IdentityHashMap Set)))
 
@@ -87,7 +89,7 @@
             :let  [replacements (vec (for [[source-alias source] (references/real-table-sources scope cte-names)
                                            ;; A temp table has no IDENTITY lineage worth breaking, and its
                                            ;; derived-table alias would lose the prefix qualified columns keep.
-                                           :when (and (empty? (references/temp-table-prefix source))
+                                           :when (and (empty? (references/temp-table-prefix source "this"))
                                                       (.add seen source))]
                                        [source source-alias]))]
             [table table-alias] replacements]
@@ -170,20 +172,34 @@
       (= key-part ref-part)
       (= (ast/lower key-part) (ast/lower ref-part)))))
 
+(defn- stored-name
+  "The name of the object that `written` refers to, in the case the database stores it. `unquoted-case` is how the
+  database reads an unquoted name: \"lower\" for one that folds its ASCII letters to lower case, \"exact\" for one
+  that takes it as written. Port of `_stored_name`."
+  [written quoted? unquoted-case]
+  (if (and (seq written) (= unquoted-case "lower") (not quoted?))
+    (str/replace written #"[A-Z]+" ast/lower)
+    written))
+
 (defn- find-table-replacement
   "The replacement for the table `[db schema table]`, most specific key shape first. Each shape is tried as written
   before it is tried part by part, so an exact key wins, and keys that differ only in the case of an unquoted part
-  answer nothing rather than one of them arbitrarily. Port of `find_table_replacement` in `replace_names`."
-  [table-map db schema table quoted]
-  (let [shapes [[db schema table] [nil schema table] [nil nil table]]]
-    (or (some #(not-empty (get table-map %)) shapes)
-        (some (fn [shape]
-                (let [matched (for [[map-key v] table-map
-                                    :when (every? true? (map part-matches? map-key shape quoted))]
-                                v)]
-                  (when (seq matched)
-                    (if (apply = matched) (first matched) ::ambiguous))))
-              shapes))))
+  answer nothing rather than one of them arbitrarily. With an `unquoted-case`, only a key that is the stored name of the
+  reference matches, see [[stored-name]]. Port of `_find_table_replacement`."
+  ([table-map db schema table quoted]
+   (find-table-replacement table-map db schema table quoted nil))
+  ([table-map db schema table quoted unquoted-case]
+   (let [[db schema table] (map #(stored-name %1 %2 unquoted-case) [db schema table] quoted)
+         shapes            [[db schema table] [nil schema table] [nil nil table]]]
+     (or (some #(not-empty (get table-map %)) shapes)
+         (when-not unquoted-case
+           (some (fn [shape]
+                   (let [matched (for [[map-key v] table-map
+                                       :when (every? true? (map part-matches? map-key shape quoted))]
+                                   v)]
+                     (when (seq matched)
+                       (if (apply = matched) (first matched) ::ambiguous))))
+                 shapes))))))
 
 (defn- quoted-parts
   "Which parts of a table reference the query quoted, in replacement-key order.
@@ -201,12 +217,14 @@
   [node arg ident-name dialect]
   (let [parsed      (parse-identifier ident-name dialect)
         was-quoted? (ast/quoted? parsed)
-        quoted?     (or (ast/quoted? (ast/arg node arg))
+        ;; The parser keeps the schema that T-SQL's `db..orders` leaves out as "", not as an identifier.
+        original    (when-not (string? (ast/arg node arg)) (ast/arg node arg))
+        quoted?     (or (ast/quoted? original)
                         (nil? parsed)
                         was-quoted?
-                        (needs-quoting? ident-name))]
-    (ast/set-arg! node arg (ast/copy-comments! (ast/arg node arg)
-                                               (ast/identifier (if was-quoted? (ast/node-name parsed) ident-name) quoted?)))))
+                        (needs-quoting? ident-name))
+        identifier  (ast/identifier (if was-quoted? (ast/node-name parsed) ident-name) quoted?)]
+    (ast/set-arg! node arg (cond->> identifier original (ast/copy-comments! original)))))
 
 (defn- replace-table!
   "Apply a table replacement to the name parts `node` keeps under `catalog`, `db` and `table-arg`. A string renames
@@ -232,16 +250,89 @@
   (when (and (not= replacement ::ambiguous) (seq replacement))
     replacement))
 
+;; The expressions whose tables a column inside them can name. Port of `_SCOPES`.
+(def ^:private scope-classes
+  [Expressions$Select Expressions$Insert Expressions$Update Expressions$Delete Expressions$Merge])
+
+(defn- scope? [node]
+  (ast/instance-of-any? scope-classes node))
+
+(defn- enclosing-scope
+  "The innermost of [[scope-classes]] around `node`, or nil."
+  [node]
+  (first (filter scope? (rest (take-while some? (iterate ast/parent node))))))
+
+(defn- derived-table?
+  "Whether `node` is a query in parentheses that its parent reads as a table. False for a lateral one, and for the
+  parentheses of `FROM (a JOIN b ON a.id = b.id)`."
+  [node]
+  (let [parent (ast/parent node)]
+    (and (instance? Expressions$Subquery node)
+         (ast/instance-of-any? [Expressions$From Expressions$Join] parent)
+         (identical? node (ast/this parent))
+         (instance? Expressions$Query (first (drop-while #(instance? Expressions$Subquery %)
+                                                         (iterate ast/this node)))))))
+
+(defn- visible-scopes
+  "Each of [[scope-classes]] around `node` whose tables a name at `node` can refer to, innermost first. A CTE, a
+  derived table that is not lateral, the query of an INSERT and the source of a MERGE do not see the tables of the
+  query they stand in. Port of `_visible_scopes`."
+  [node]
+  (loop [node node, hidden? false, scopes []]
+    (let [parent  (ast/parent node)
+          hidden? (or hidden?
+                      (instance? Expressions$CTE node)
+                      (derived-table? node)
+                      (and (instance? Expressions$Insert parent) (identical? node (ast/arg parent "expression")))
+                      (and (instance? Expressions$Merge parent) (identical? node (ast/arg parent "using"))))]
+      (cond
+        (nil? parent)   scopes
+        (scope? parent) (recur parent false (cond-> scopes (not hidden?) (conj parent)))
+        :else           (recur parent hidden? scopes)))))
+
 (defn- rewrite-statement
   "Port of `rewrite` and `rename_fn` in `replace_names`."
-  [stmt {:keys [schemas folded-schemas table-map column-map]} dialect]
-  ;; Names a bare column qualifier may refer to instead of a table: table and subquery aliases and CTE names.
-  (let [aliases (into #{}
-                      (keep #(ast/lower (not-empty (ast/node-alias %))))
-                      (ast/find-all stmt Expressions$Table Expressions$Subquery Expressions$CTE))]
+  [stmt {:keys [schemas folded-schemas table-map column-map unquoted-case]} dialect]
+  ;; `exposed` holds what a column qualifier without a schema can name in each scope: scope -> folded name -> the
+  ;; replacement, or nil, of each table or alias of that name.
+  (let [exposed             (IdentityHashMap.)
+        ;; The name under `arg` of `node`, equal for two names that refer to the same thing.
+        folded-name         (fn [node arg]
+                              (let [written (ast/text node arg)]
+                                (if unquoted-case
+                                  (stored-name written (ast/quoted? (ast/arg node arg)) unquoted-case)
+                                  (ast/lower written))))
+        expose!             (fn [node exposed-name replacement]
+                              (let [scope (enclosing-scope node)]
+                                (.put exposed scope (update (.get exposed scope) exposed-name
+                                                            (fnil conj []) replacement))))
+        ;; Make the name under `arg` of `node`, which has no schema, follow the table it refers to: that of the
+        ;; innermost query that has the name, unless it has it twice, with different replacements.
+        rename-unqualified! (fn [node arg]
+                              (let [written     (folded-name node arg)
+                                    named       (some #(get (.get exposed %) written) (visible-scopes node))
+                                    replacement (when (and (seq named) (apply = named))
+                                                  (first named))
+                                    new-name    (if (map? replacement) (get replacement "table") replacement)]
+                                (when (seq new-name)
+                                  (set-identifier! node arg new-name dialect))))
+        tables              (vec (ast/find-all stmt Expressions$Table))
+        ;; `FOR UPDATE OF o` names a table or an alias of the query's FROM, as a column qualifier does.
+        lock-target?        #(instance? Expressions$Lock (ast/parent %))]
+    (doseq [table-alias (ast/find-all stmt Expressions$TableAlias)
+            :let        [alias-name (ast/node-name table-alias)
+                         parent     (ast/parent table-alias)]
+            :let        [columns (ast/arg table-alias "columns")]]
+      (cond
+        (and (seq alias-name) (not (instance? Expressions$CTE parent)))
+        (expose! parent (folded-name table-alias "this") nil)
+
+        ;; BigQuery keeps the alias of `UNNEST(e.kpis) AS kpi` as its column.
+        (and (empty? alias-name) (instance? Expressions$Unnest parent) (seq columns))
+        (expose! parent (folded-name (first columns) "this") nil)))
     ;; Mutated in place, not through a transform whose copy detaches a node from its parents: a CTE only shadows a
     ;; table for the query that declares it, which is a question about ancestors.
-    (doseq [table (vec (ast/find-all stmt Expressions$Table))]
+    (doseq [table (remove lock-target? tables)]
       (let [db         (not-empty (ast/text table "catalog"))
             schema     (ast/text table "db")
             table-name (ast/node-name table)
@@ -249,27 +340,47 @@
                          (or (not-empty (get schemas schema)) (fold-lookup folded-schemas [schema])))]
         (when (seq new-schema)
           (set-identifier! table "db" new-schema dialect))
-        ;; A CTE name shadows a real table of the same name, so an unqualified reference to one declared in an
-        ;; enclosing query names the CTE and is left alone.
-        (when-not (and (nil? db) (empty? schema)
-                       (contains? (references/shadowing-cte-names table dialect)
-                                  (references/resolved-name table dialect)))
-          ;; The schema is "" when the reference has none, as in sqlglot, so it only matches a key without one
-          ;; through the bare-table shape.
-          (when-let [replacement (usable (find-table-replacement table-map db schema table-name
-                                                                 (quoted-parts table "this")))]
-            (replace-table! table replacement "this" dialect)))))
+        ;; The parser keeps the prefix of a T-SQL temp table out of its name, and `#orders` is not `orders`.
+        (when (empty? (references/temp-table-prefix table "this"))
+          ;; A CTE name shadows a real table of the same name, so an unqualified reference to one declared in an
+          ;; enclosing query names the CTE and is left alone.
+          ;; The schema is "" when the reference has none, as in sqlglot, so it only matches a key whose schema is ""
+          ;; or, through the bare-table shape, one without a schema.
+          (let [replacement (when-not (and (nil? db) (empty? schema)
+                                           (contains? (references/shadowing-cte-names table dialect)
+                                                      (references/resolved-name table dialect)))
+                              (usable (find-table-replacement table-map db schema table-name
+                                                              (quoted-parts table "this") unquoted-case)))]
+            (when (empty? (ast/node-alias table))
+              (expose! table (folded-name table "this") replacement))
+            (when replacement
+              (replace-table! table replacement "this" dialect))))))
+    (doseq [lock-target (filter lock-target? tables)]
+      (if (empty? (ast/text lock-target "db"))
+        (rename-unqualified! lock-target "this")
+        (when-let [replacement (usable (find-table-replacement table-map (not-empty (ast/text lock-target "catalog"))
+                                                               (ast/text lock-target "db") (ast/node-name lock-target)
+                                                               (quoted-parts lock-target "this") unquoted-case))]
+          (replace-table! lock-target replacement "this" dialect))))
     (doseq [column (vec (ast/find-all stmt Expressions$Column))]
       (let [column-name (ast/node-name column)
             table-ref   (ast/text column "table")
             column-db   (ast/text column "db")]
-        ;; A qualifier naming a replaced table follows the table. One without a schema may name an alias instead,
-        ;; which is left alone.
-        (when (and (seq table-ref) (or (seq column-db) (not (contains? aliases (ast/lower table-ref)))))
+        ;; A qualifier naming a replaced table follows the table. One without a schema follows the table it names in its
+        ;; own query, and stays without one: BigQuery takes no dataset there. It may name an alias, a nested column or a
+        ;; T-SQL temp table instead, which is left alone.
+        (cond
+          (empty? table-ref)
+          nil
+
+          (seq column-db)
           (when-let [replacement (usable (find-table-replacement table-map (not-empty (ast/text column "catalog"))
-                                                                 column-db table-ref
-                                                                 (quoted-parts column "table")))]
-            (replace-table! column replacement "table" dialect)))
+                                                                 column-db table-ref (quoted-parts column "table")
+                                                                 unquoted-case))]
+            (replace-table! column replacement "table" dialect))
+
+          (empty? (references/temp-table-prefix column "table"))
+          (rename-unqualified! column "table"))
         ;; A column key matches a column qualified by the key's table, or an unqualified column with any table. The
         ;; first matching key decides.
         (let [[_ new-column] (first (filter (fn [[[_ key-table key-column]]]
@@ -300,15 +411,19 @@
 
     {:schemas {old new}
      :tables  [[{:db? :schema? :table} new-name-or-parts] ...]
-     :columns [[{:schema? :table? :column} new-name] ...]}
+     :columns [[{:schema? :table? :column} new-name] ...]
+     :unquoted_case \"lower\" or \"exact\", how the database reads an unquoted table name}
 
-  with string keys, as `sql_tools.py` reads them. Replacement values become identifiers, and one that is not a
-  single identifier is quoted whole (see [[set-identifier!]]). Callers still pass system-generated names: the GraalPy
-  backend does not quote them. Port of `replace_names`."
+  with string keys, as `sql_tools.py` reads them. With an `:unquoted_case`, the keys of `:tables` are stored names, and
+  match only the references that name them (see [[stored-name]]). Without it, an unquoted name matches a key in any case.
+  Replacement values become identifiers, and one that is not a single identifier is quoted whole (see
+  [[set-identifier!]]). Callers still pass system-generated names: the GraalPy backend does not quote them.
+  Port of `replace_names`."
   [dialect sql replacements]
-  (let [{:strs [schemas columns]} replacements
+  (let [{:strs [schemas columns unquoted_case]} replacements
         schemas  (or schemas {})
         context  {:schemas        schemas
+                  :unquoted-case  unquoted_case
                   :folded-schemas (fold-keys (map (fn [[k v]] [[k] v]) schemas))
                   :table-map      (table-replacement-map replacements)
                   ;; (schema table column) -> new name, in the order the keys came: the first matching key wins
@@ -460,7 +575,7 @@
   `{:refusal result}`. `renamed` holds the table names whose references take no alias. `suffix-end` gives, for the
   offset after a table name, the offset after what follows the name and comes before an alias."
   [table replacement renamed ^String sql token-spans inserts dialect suffix-end]
-  (let [spans (when (empty? (references/temp-table-prefix table))
+  (let [spans (when (empty? (references/temp-table-prefix table "this"))
                 (located-parts table ["catalog" "db" "this"] sql token-spans inserts))]
     (if-not spans
       (not-located (str/join "." (remove nil? (references/table-parts table))))

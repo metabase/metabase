@@ -213,13 +213,13 @@ describe("MonitorFilters selects", () => {
       },
     });
 
-    expect(screen.getByRole("textbox", { name: "Tenant" })).toHaveValue(
+    expect(screen.getByRole("combobox", { name: "Tenant" })).toHaveValue(
       "All tenants",
     );
-    expect(screen.getByRole("textbox", { name: "Group" })).toHaveValue(
+    expect(screen.getByRole("combobox", { name: "Group" })).toHaveValue(
       "All groups",
     );
-    expect(screen.getByRole("textbox", { name: "User" })).toHaveValue(
+    expect(screen.getByRole("combobox", { name: "User" })).toHaveValue(
       "All users",
     );
   });

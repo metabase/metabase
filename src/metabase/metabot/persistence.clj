@@ -408,6 +408,18 @@
          :user-external-id      retry-message-external-id
          :assistant-created-at  (:created_at row)}))))
 
+(defn turn-finished-at
+  "The time a turn ends at when it ends now: the app database's time. The app database also stamps `created_at`,
+  so one clock gives both ends of the reply's duration, and a difference between that clock and the clock of
+  this server has no part in it.
+
+  The time is not rounded. It has the precision of the `finished_at` column, so the stored row gives the number
+  that [[elapsed-ms]] gave for the client. The LLM call and tool call records of the turn hold times of the same
+  clock at the same precision, so a rounded end could be before a record that was written earlier in the same
+  millisecond."
+  []
+  (metabot.db/app-db-now))
+
 ;;; ---------------------------------------- Conversation state ----------------------------------------
 
 (defn replayable-assistant-row?
@@ -458,9 +470,10 @@
   is captured into the `error` column via the `:error` kwarg; why the turn
   stopped early, if it did, is derived from those same parts into the
   `finish_reason` column, and whether a `length` stop filled the context window
-  into `context_window_full`. `finished_at` gets `:finished-at`, or else the time of this call, which
-  is when the agent loop ended, and the turn's LLM call and tool call records that are still open are
-  set to `aborted` (see [[metabase.metabot.call-records]]).
+  into `context_window_full`. `finished_at` gets `:finished-at`, or else the app database's time at this
+  call, which is when the agent loop ended, and the turn's LLM call and tool call records that are still
+  open are set to `aborted`, ended at the same time (see [[metabase.metabot.call-records]]). When the read
+  of the app database's time fails, `finished_at` gets the time of this server, so the reply is still stored.
 
   Keyword args:
   - `:profile-id` — same value passed to [[start-turn!]]; tags the
@@ -488,9 +501,9 @@
      the user's message. They are stored before the first `step-start`, after the
      `<context>` part, so that [[history]] replays them at the same position (see
      [[replayed-skill-preloads]]).
-  - `:finished-at` — when the agent loop ended. A caller that told the client how long the turn took
-     passes the time it measured to, so [[elapsed-ms]] of the stored row gives the client the same
-     number again.
+  - `:finished-at` — when the agent loop ended, from [[turn-finished-at]]. A caller that told the client
+     how long the turn took passes the time it measured to, so [[elapsed-ms]] of the stored row gives the
+     client the same number again.
   - `:prompt-fingerprint` — the turn's prompt fingerprint (see
      [[metabase.metabot.agent.prompt-fingerprint/fingerprint]]), or nil for a turn that
      failed before the agent built its prompt. Its template name and hashes are stored in
@@ -508,7 +521,15 @@
         usage          (extract-usage parts)
         context-tokens (extract-context-tokens parts)
         finish-reason  (self.core/parts->incomplete-finish-reason parts)
-        finished-at    (or finished-at (OffsetDateTime/now))
+        finished-at    (or finished-at
+                           ;; A failed read must not lose the reply. With this server's time the row still gets its
+                           ;; content, usage and status, and only this row has a duration from two clocks.
+                           (try
+                             (turn-finished-at)
+                             (catch Exception e
+                               (log/warn e (str "Failed to read the end time of a turn from the app database;"
+                                                " using the time of this server"))
+                               (OffsetDateTime/now))))
         ;; used-table extraction needs the raw internal parts before conversion trims
         ;; tool outputs, so it can see keys the stored format discards, e.g. `:transform`
         kept-parts     (->> parts
@@ -943,7 +964,8 @@
 (defn elapsed-ms
   "How long the server worked on a reply, in milliseconds: from `created-at`, the `created_at` of its
   MetabotMessage, which [[start-turn!]] stamps, to `finished-at`, its `finished_at`. Nil when either is
-  missing. Never negative: `created_at` is the app database's time and `finished_at` is this server's.
+  missing. Both are times of the app database's clock (see [[turn-finished-at]]). Never negative: on a row
+  from before that, `created_at` is the app database's time and `finished_at` is this server's.
 
   The live stream sends this number as `finish.messageMetadata.elapsedMs`, and a reply read back from the
   app database gets it as `elapsedMs`."

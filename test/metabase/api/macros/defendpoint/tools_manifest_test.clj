@@ -434,7 +434,6 @@
            (tools-manifest/endpoint->tool-definition "/api/agent" {:form form}))))))
 
 ;; This test verifies the full pipeline with actual defendpoint endpoints.
-;; It requires the agent API namespace to be loaded.
 
 ;; A registered schema to verify $defs collection in the manifest.
 (mr/def ::test-status [:enum "active" "inactive" "pending"])

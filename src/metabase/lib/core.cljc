@@ -89,6 +89,7 @@
    [metabase.lib.metric :as lib.metric]
    [metabase.lib.native :as lib.native]
    [metabase.lib.normalize :as lib.normalize]
+   [metabase.lib.notebook :as lib.notebook]
    [metabase.lib.options :as lib.options]
    [metabase.lib.order-by :as lib.order-by]
    [metabase.lib.page]
@@ -203,6 +204,7 @@
          metabase.lib.metadata.result-metadata/keep-me
          lib.metric/keep-me
          lib.native/keep-me
+         lib.notebook/keep-me
          lib.normalize/keep-me
          lib.options/keep-me
          lib.order-by/keep-me
@@ -558,6 +560,21 @@
     stage-number       :- :int
     aggregation-clause :- ::lib.schema.aggregation/aggregation]
    (lib.aggregation/aggregation-column a-query stage-number aggregation-clause)))
+
+(mu/defn percentile-type :- ::lib.schema.aggregation/percentile-options.percentile-type
+  "The percentile type of a `:percentile` or `:median` `clause`: `:discrete`, or `:continuous` when the option is
+  absent. It does not check whether the driver supports the type.
+
+  **Code Health:** Healthy."
+  [clause :- [:or :mbql.clause/percentile :mbql.clause/median]]
+  (lib.aggregation/percentile-type clause))
+
+(defn discrete-percentile?
+  "Whether `clause` is a `:percentile` or `:median` clause with the `:discrete` percentile type.
+
+  **Code Health:** Healthy."
+  [clause]
+  (lib.aggregation/discrete-percentile? clause))
 
 ;;; These functions all directly construct an aggregation clause suitable for passing to [[aggregate]], taking
 ;;; input column and/or filter clauses as arguments, depending on the operator.
@@ -1425,6 +1442,7 @@
   describe-query ; Tests only
   describe-top-level-key ; Used only by the Toucan models for segments and measures.
   display-info ; Tests and FE only, plus one use in lib-metric that could be replaced?
+  implicitly-joinable-columns ; lib-metric resolves a curated dimension through one foreign key with it.
   metadata ; Opened a thread about this one!
   suggested-name ; Single use in a metrics v1 upgrade thing, and some tests.
   type-of ; Unexport: Friends and tests only
@@ -1458,27 +1476,6 @@
 ;;;
 ;;; [[expression-clause]] is the reverse direction: turning an `ExpressionParts` AST into an MBQL clause suitable to
 ;;; pass to [[expression]] or [[aggregate]].
-
-;;; ## Filter Parts
-;;; In a similar vein to [[expression-parts]], [[filter-parts]] breaks down a filter expression to make it consumable
-;;; without exposing MBQL internals. Filters are simpler than expressions, since they are never nested and have at most
-;;; one column. See [[lib.filter/FilterParts]] for the output format.
-
-(mu/defn filter-parts :- ::lib.filter/filter-parts
-  "Exports an opaque MBQL filter clause as a transparent `::lib.filter/filter-parts` map.
-
-  `a-query` and the target stage are required for context, since the output contains complete column metadata.
-
-  See [[describe-filter-operator]] to get a human-readable, translated description of the filter operator keywords.
-
-  **Code Health:** Healthy. This is deliberately public, including the output format."
-  ([a-query         :- ::lib.schema/query
-    a-filter-clause :- ::lib.schema.expression/boolean]
-   (filter-parts a-query -1 a-filter-clause))
-  ([a-query         :- ::lib.schema/query
-    stage-number    :- :int
-    a-filter-clause :- ::lib.schema.expression/boolean]
-   (lib.filter/filter-parts a-query stage-number a-filter-clause)))
 
 (mu/defn describe-filter-operator :- :string
   "Returns a human-readable, translated display name for a filter operation based on the `operator` keyword.
@@ -1582,7 +1579,8 @@
   current-limit
   disable-default-limit
   limit
-  max-rows-limit]
+  max-rows-limit
+  with-table-sample]
  [metabase.lib.metadata
   ->metadata-provider
   general-cached-value]
@@ -1632,6 +1630,11 @@
   order-by-clause
   order-bys
   orderable-columns]
+ [lib.notebook
+  hidden-clauses
+  remove-redundant-clauses
+  single-row-summary?
+  step-restriction]
  [lib.normalize
   normalize
   ->normalized-stage-metadata]
@@ -1753,6 +1756,7 @@
   missing-table-alias-error
   missing-table-error
   syntax-error
+  test-refusal-error
   validation-exception-error]
  [metabase.lib.walk
   walk-clauses

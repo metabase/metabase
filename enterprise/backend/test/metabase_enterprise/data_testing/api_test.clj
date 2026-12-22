@@ -116,8 +116,17 @@
                                        :rows    [{:id 1 :name "abc"}]}]
                        :expectations expectations}
                       created)))
+            (testing "POST of another test of the transform with the name is refused with a 400 naming the test"
+              (is (= {:message    (format "This transform already has a test named \"My test\", with id %d." (:id created))
+                      :error-code "transform-test.duplicate-name"}
+                     (mt/user-http-request :crowberto :post 400 "ee/transform-test"
+                                           {:transform_id transform-id
+                                            :name         "My test"
+                                            :inputs       inputs
+                                            :expectations expectations}))))
             (testing "GET returns the test"
-              (is (= (assoc created :last_run nil) (mt/user-http-request :crowberto :get 200 path))))
+              (is (= (assoc created :last_run nil :database_refusal nil :can_run true)
+                     (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by transform"
               (is (= [(:id created)]
                      (map :id (mt/user-http-request :crowberto :get 200 "ee/transform-test" :transform-id transform-id))))
@@ -131,6 +140,22 @@
               (mt/user-http-request :crowberto :get 404 path))
             (finally
               (t2/delete! :model/TransformTest :id (:id created)))))))))
+
+(deftest put-of-a-name-another-test-of-the-transform-has-is-refused-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-temp [:model/Transform     {transform-id :id}       {}
+                   :model/TransformTest {a :id}                  {:transform_id transform-id :name "A"}
+                   :model/TransformTest {b :id b-eid :entity_id} {:transform_id transform-id :name "B"}]
+      (let [refused {:message    (format "This transform already has a test named \"A\", with id %d." a)
+                     :error-code "transform-test.duplicate-name"}]
+        (testing "a rename onto the name of another test of the transform is refused, by id and by entity id"
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/transform-test/" b) {:name "A"})))
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/transform-test/" b-eid) {:name "A"}))))
+        (testing "and the refused requests renamed nothing"
+          (is (= "B" (t2/select-one-fn :name :model/TransformTest :id b))))
+        (testing "control: a rename onto a free name is saved"
+          (is (=? {:id b :name "C"} (mt/user-http-request :crowberto :put 200 (str "ee/transform-test/" b) {:name "C"})))
+          (is (= "C" (t2/select-one-fn :name :model/TransformTest :id b))))))))
 
 (deftest rows-cells-keep-request-values-test
   (mt/test-driver :postgres
@@ -568,7 +593,7 @@
                                                                "SELECT id, name, email FROM public.people")}})
                 (testing "premise: an edit of the inputs is refused"
                   (is (=? {:error-code "transform-test.missing-input-columns"}
-                          (mt/user-http-request :crowberto :put 400 path {:inputs inputs}))))
+                          (mt/user-http-request :crowberto :put 400 path {:inputs (data-testing.test-util/changed-inputs inputs)}))))
                 (mt/user-http-request :crowberto :post 200 "revision/revert"
                                       {:entity "transform-test" :id test-id :revision_id revision-id})
                 (is (= "No inputs" (t2/select-one-fn :name :model/TransformTest :id test-id)))))

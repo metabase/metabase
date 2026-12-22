@@ -97,31 +97,6 @@
                (filter #(#{(:id collection) "root"} (:id %))
                        (mt/user-http-request :crowberto :get 200 "collection"))))))))
 
-(deftest list-collections-authority-level-test
-  (testing "GET /api/collection?authority-level=official"
-    (mt/with-temp [:model/Collection {official-id :id} {:authority_level "official"}
-                   :model/Collection {regular-id :id}  {}]
-      (let [collections (mt/user-http-request :crowberto :get 200 "collection" :authority-level "official")
-            ids         (set (map :id collections))]
-        (testing "returns the official collections"
-          (is (contains? ids official-id))
-          (is (every? #(= "official" (:authority_level %)) collections)))
-        (testing "leaves out the other collections and the root collection"
-          (is (not (contains? ids regular-id)))
-          (is (not (contains? ids "root"))))))))
-
-(deftest list-collections-authority-level-ancestors-test
-  (testing "GET /api/collection?authority-level=official returns the ancestors of each collection"
-    (mt/with-temp [:model/Collection parent {:name "Regular parent"}
-                   :model/Collection child  {:name            "Official child"
-                                             :authority_level "official"
-                                             :location        (collection/children-location parent)}]
-      (is (=? [{:id                  (:id child)
-                :effective_ancestors [{:id "root"}
-                                      {:id (:id parent) :name "Regular parent"}]}]
-              (filter #(= (:id child) (:id %))
-                      (mt/user-http-request :crowberto :get 200 "collection" :authority-level "official")))))))
-
 (deftest list-collections-only-personal-collections-should-be-visible-test
   (testing "GET /api/collection"
     (testing "We should only see our own Personal Collections!"
@@ -915,16 +890,17 @@
              (testing list-name
                (is (= (get small list-name) (get large list-name)))))))))))
 
-(deftest collection-items-based-on-upload-test
+(deftest ^:mb/driver-tests collection-items-based-on-upload-test
   (testing "GET /api/collection/:id/items"
     (testing "check that based_on_upload is returned for cards correctly"
-      (api.card-test/run-based-on-upload-test!
-       (fn [card]
-         (->> (mt/user-http-request :crowberto :get 200 (str "collection/" (:collection_id card) "/items?models=card&models=dataset"))
-              :data
-              (filter (fn [item]
-                        (= (:id item) (:id card))))
-              first))))))
+      (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+        (api.card-test/run-based-on-upload-test!
+         (fn [card]
+           (->> (mt/user-http-request :crowberto :get 200 (str "collection/" (:collection_id card) "/items?models=card&models=dataset"))
+                :data
+                (filter (fn [item]
+                          (= (:id item) (:id card))))
+                first)))))))
 
 (deftest collection-items-returns-collections-with-correct-collection-id-test
   (testing "GET /api/collection/:id/items?model=collection"
@@ -2187,6 +2163,17 @@
       (update :effective_ancestors (partial map #(update % :id integer?)))
       (update :effective_location collection-test/location-path-ids->names)))
 
+(defn- collection-ancestor
+  "A Collection named `collection-name` as [[format-ancestors]] returns it."
+  [collection-name]
+  {:name              collection-name
+   :type              nil
+   :id                true
+   :can_write         false
+   :personal_owner_id nil
+   :authority_level   nil
+   :is_remote_synced  false})
+
 (defn- api-get-collection-ancestors
   "Call the API with Rasta to fetch `collection-or-id` and put the `:effective_` results in a nice format for the tests
   below."
@@ -2232,7 +2219,7 @@
   (testing "does a second-level Collection have its parent and its children?"
     (with-collection-hierarchy! [a b c d g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "A", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "A")]
                 :effective_location  "/A/"}
                (api-get-collection-ancestors c))))
       (testing "children"
@@ -2243,8 +2230,8 @@
   (testing "Does a third-level Collection? have its parent and its children?"
     (with-collection-hierarchy! [a b c d g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "A", :type nil, :id true, :can_write false, :personal_owner_id nil}
-                                      {:name "C", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "A")
+                                      (collection-ancestor "C")]
                 :effective_location  "/A/C/"}
                (api-get-collection-ancestors d))))
       (testing "children"
@@ -2256,7 +2243,7 @@
                 "and say we are a child of A")
     (with-collection-hierarchy! [a b d g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "A", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "A")]
                 :effective_location  "/A/"}
                (api-get-collection-ancestors d))))
       (testing "children"
@@ -2265,7 +2252,7 @@
   (testing "for D: If, on the other hand, we remove A, we should see C as the only ancestor and as a root-level Collection."
     (with-collection-hierarchy! [b c d g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "C", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "C")]
                 :effective_location  "/C/"}
                (api-get-collection-ancestors d))))
       (testing "children"
@@ -2276,7 +2263,7 @@
   (testing "for C: if we remove D we should get E and F as effective children"
     (with-collection-hierarchy! [a b c e f g]
       (testing "ancestors"
-        (is (= {:effective_ancestors [{:name "A", :type nil, :id true, :can_write false, :personal_owner_id nil}]
+        (is (= {:effective_ancestors [(collection-ancestor "A")]
                 :effective_location  "/A/"}
                (api-get-collection-ancestors c))))
       (testing "children"
@@ -2324,7 +2311,9 @@
                  :id                true,
                  :type              nil
                  :personal_owner_id root-owner-id,
-                 :can_write         true}]
+                 :can_write         true
+                 :authority_level   nil
+                 :is_remote_synced  false}]
                (:effective_ancestors (api-get-collection-ancestors collection))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -2352,6 +2341,24 @@
   (testing "GET /api/collection/root?namespace=data-actions names the root after data actions"
     (is (=? {:id "root" :name "Data actions" :namespace "data-actions"}
             (mt/user-http-request :crowberto :get 200 "collection/root" :namespace "data-actions")))))
+
+(deftest data-apps-root-collection-name-test
+  (testing "the root of the data-apps namespace is named after data apps"
+    (mt/with-temp [:model/Collection {collection-id :id} {:namespace "data-apps" :location "/"}]
+      (testing "in GET /api/collection/root"
+        (is (=? {:id "root" :name "Data apps" :namespace "data-apps"}
+                (mt/user-http-request :crowberto :get 200 "collection/root" :namespace "data-apps"))))
+      (testing "in GET /api/collection"
+        (is (=? {:id "root" :name "Data apps"}
+                (first (mt/user-http-request :crowberto :get 200 "collection" :namespace "data-apps")))))
+      (testing "in the effective ancestors of a collection"
+        (is (=? [{:id "root" :name "Data apps"}]
+                (:effective_ancestors (mt/user-http-request :crowberto :get 200 (str "collection/" collection-id))))))
+      (testing "as the effective parent of a top-level collection"
+        (mt/with-test-user :crowberto
+          (is (=? {:id "root" :name "Data apps"}
+                  (:effective_parent (t2/hydrate (t2/select-one :model/Collection :id collection-id)
+                                                 :effective_parent)))))))))
 
 (deftest fetch-root-collection-permissions-test
   (testing "GET /api/collection/root"

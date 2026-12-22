@@ -102,6 +102,7 @@
   "The active users that can be previewed, sorted by first name, admins left out: with `tenancy` `internal` the users
   with no tenant, with `external` the users of an active tenant. Takes `query` to match a name or email, and `limit`
   and `offset` to page."
+  {:paging [:limit :offset]}
   [_route-params
    {:keys [tenancy query]} :- [:map {:closed true}
                                [:tenancy [:enum :internal :external]]

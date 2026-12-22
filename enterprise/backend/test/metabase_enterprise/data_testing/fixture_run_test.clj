@@ -55,11 +55,11 @@
 
 (defn- card-test-body
   [card-id inputs]
-  {:card_id card-id :name "Fixture test" :inputs inputs :expectations passing})
+  {:card_id card-id :name (mt/random-name) :inputs inputs :expectations passing})
 
 (deftest card-test-with-a-fixture-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card        {card-id :id}     (native-card)
                      :model/TestFixture {fixture-eid :entity_id} {:name         "people one row"
                                                                   :columns      (people-columns)
@@ -91,7 +91,7 @@
 
 (deftest missing-fixture-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [missing-eid (u/generate-nano-id)]
         (mt/with-temp [:model/Card     {card-id :id} (native-card)
                        :model/CardTest {test-id :id} (card-test-body card-id [(fixture-input missing-eid)])]
@@ -107,14 +107,14 @@
 
 (deftest segment-test-with-a-fixture-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [[{:keys [columns rows]}] (data-testing.test-util/google-segment-inputs-of-driver)]
         (mt/with-temp [:model/Segment     {segment-id :id}         (data-testing.test-util/from-google-segment)
                        :model/TestFixture {fixture-eid :entity_id} {:name "google and twitter" :columns columns :fixture_rows rows}]
           (mt/with-model-cleanup [:model/SegmentTest]
             (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/segment-test"
                                                       {:segment_id   segment-id
-                                                       :name         "Fixture test"
+                                                       :name         (mt/random-name)
                                                        :inputs       [(fixture-input fixture-eid)]
                                                        :expectations data-testing.test-util/google-segment-expectations})]
               (testing "a segment test whose input names a fixture passes"
@@ -123,7 +123,7 @@
 
 (deftest measure-test-with-a-fixture-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [[{:keys [columns rows]}] (data-testing.test-util/google-segment-inputs-of-driver)
             measure-expectations     data-testing.test-util/google-measure-expectations]
         (mt/with-temp [:model/Measure     {measure-id :id}         (data-testing.test-util/from-google-measure)
@@ -132,7 +132,7 @@
           (mt/with-model-cleanup [:model/MeasureTest]
             (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/measure-test"
                                                       {:measure_id   measure-id
-                                                       :name         "Fixture test"
+                                                       :name         (mt/random-name)
                                                        :inputs       [(fixture-input fixture-eid)]
                                                        :expectations measure-expectations})]
               (testing "a measure test whose input names a fixture passes"
@@ -141,7 +141,7 @@
 
 (deftest measure-test-fixture-read-access-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [inline-inputs            (data-testing.test-util/google-segment-inputs-of-driver)
             [{:keys [columns rows]}] inline-inputs]
         (mt/with-temp [:model/Measure     {measure-id :id}   (data-testing.test-util/from-google-measure)
@@ -151,7 +151,7 @@
             (let [create!               #(mt/user-http-request
                                           :crowberto :post 200 "ee/measure-test"
                                           {:measure_id   measure-id
-                                           :name         "Fixture test"
+                                           :name         (mt/random-name)
                                            :inputs       %
                                            :expectations data-testing.test-util/google-measure-expectations})
                   run-test!             #(mt/user-http-request %1 :post %2 (str "ee/measure-test/" %3 "/run"))
@@ -174,7 +174,7 @@
         (mt/with-model-cleanup [:model/TransformTest]
           (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/transform-test"
                                                     {:transform_id transform-id
-                                                     :name         "Fixture test"
+                                                     :name         (mt/random-name)
                                                      :inputs       [(fixture-input fixture-eid)]
                                                      :expectations [{:type "empty"
                                                                      :name "only the fixture's row"
@@ -185,7 +185,7 @@
 
 (deftest suite-member-with-a-fixture-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [missing-eid (u/generate-nano-id)]
         (mt/with-temp [:model/Card        {card-id :id}            (native-card)
                        :model/TestFixture {fixture-eid :entity_id} {:name         "people one row"
@@ -208,7 +208,7 @@
 
 (deftest fixture-read-access-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card        {card-id :id}                      (native-card)
                      :model/TestFixture {fixture-id :id fixture-eid :entity_id} {:name         "secret people"
                                                                                  :columns      (people-columns)
@@ -238,7 +238,7 @@
             (is (= "passed" (:status (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" saved-id "/run")))))))))))
 
 (deftest action-test-with-a-fixture-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/test-driver :postgres
       (data-testing.test-util/with-actions-test-data-and-a-writable-connection
         (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
@@ -255,7 +255,7 @@
               (let [categories (data-testing.test-util/table-ref :categories)
                     body       (fn [inputs]
                                  {:action_id    action-id
-                                  :name         "Fixture test"
+                                  :name         (mt/random-name)
                                   :parameters   {"id" 1 "name" "Wood"}
                                   :inputs       inputs
                                   ;; The action renames category 1 to `Wood Shop`; category 2 must still be `Food`.

@@ -263,6 +263,20 @@
     (testing "the expected rows are counted from the expected table"
       (is (re-find #"FROM \"tmp_expected\"" (get-in probes [:expected-count :query]))))))
 
+(deftest ^:parallel comparison-probe-reads-past-the-rows-a-result-reports-test
+  (let [limit (get-in (expectations.protocol/probes (equals-sql "SELECT name, id FROM orders") sql-context)
+                      [:comparison :max-rows])]
+    (testing "the comparison probe reads one more row than the most that a result reports"
+      (is (= (inc (* 2 expectations.report/row-cap)) limit)))
+    (testing "a comparison that fills the probe leaves rows out of the result, whichever side they are on"
+      (doseq [[side delta-of] {"mostly extra"   (fn [i] (if (< i 3) -1 1))
+                               "mostly missing" (fn [i] (if (< i 3) 1 -1))
+                               "evenly"         (fn [i] (if (even? i) 1 -1))}]
+        (let [result (interpret-comparison (mapv (fn [i] [i (str "n" i) (delta-of i)]) (range limit)))]
+          (testing side
+            (is (= :failed (:status result)))
+            (is (pos? (:truncated result)))))))))
+
 (deftest equals-sql-probes-resolve-against-the-output-test
   (testing "an expected column matches the output column that differs from it only in case"
     (let [context (assoc sql-context

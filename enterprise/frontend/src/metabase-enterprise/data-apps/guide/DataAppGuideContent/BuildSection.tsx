@@ -30,7 +30,7 @@ export function BuildSection() {
       <GuideStep step={6} title={t`Ship the app.`}>
         <GuideParagraph>
           {/* eslint-disable-next-line metabase/no-literal-metabase-strings -- Only admins see the guide. */}
-          {jt`Tell your agent "Ship the app to my Metabase." The agent pushes the app to your repository, then imports it into Metabase with remote sync. The agent gives you the app's URL: ${(
+          {jt`Tell your agent "Ship the app to my Metabase." The agent pushes the app to your repository, then imports it into Metabase with Git integration. The agent gives you the app's URL: ${(
             <Code key="url">{appUrl}</Code>
           )}.`}
         </GuideParagraph>

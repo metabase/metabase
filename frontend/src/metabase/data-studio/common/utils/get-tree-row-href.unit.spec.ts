@@ -44,7 +44,7 @@ describe("getTreeRowHref", () => {
 
   it("does not link empty state rows", () => {
     expect(
-      getTreeRowHref({ original: createEmptyStateItem("snippets") }),
+      getTreeRowHref({ original: createEmptyStateItem("data") }),
     ).toBeNull();
   });
 });

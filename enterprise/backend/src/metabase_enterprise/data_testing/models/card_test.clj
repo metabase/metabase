@@ -2,6 +2,7 @@
   "`:model/CardTest`: a saved test of one card."
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.dependencies :as data-testing.dependencies]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
@@ -11,6 +12,7 @@
    [metabase-enterprise.data-testing.util :as data-testing.util]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.audit-app.core :as audit]
+   [metabase.dependencies.core :as dependencies]
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -68,8 +70,11 @@
 (mu/defn create-card-tests! :- [:sequential ::data-testing.schema/card-test]
   "Insert the CardTests `rows`, returning the inserted tests, each row normalized and validated by the column
   transforms of the model."
-  [rows :- [:sequential ::data-testing.schema/card-test.create]]
-  (data-testing.models/create-saved-tests! :model/CardTest rows))
+  ([rows :- [:sequential ::data-testing.schema/card-test.create]]
+   (create-card-tests! rows nil))
+  ([rows :- [:sequential ::data-testing.schema/card-test.create]
+    opts :- :metabase.events.schema/write-opts]
+   (data-testing.models/create-saved-tests! :model/CardTest rows opts)))
 
 (mu/defn update-card-tests! :- :nil
   "Apply the changes in each of `rows`, the id of a CardTest and the columns to change, which the column transforms of
@@ -108,21 +113,23 @@
   (data-testing.models/query-database-id (:dataset_query card)))
 
 (defmethod data-testing.models/saved-test-spec :model/CardTest [_model]
-  {:test-type         :card
-   :subject-key       :card_id
-   :subject           data-testing.db/card
-   :subjects          data-testing.db/cards-by-ids
-   :database-id       card-database-id
-   :validate-test     validate-test
-   :check-testable    data-testing.subject.card/check-testable
-   :refuses-archived? true})
+  {:test-type                :card
+   :subject-key              :card_id
+   :subject                  data-testing.db/card
+   :subjects                 data-testing.db/cards-by-ids
+   :database-id              card-database-id
+   :database-columns         #{:dataset_query}
+   :subject-ids-of-databases data-testing.dependencies/card-ids-of-databases
+   :validate-test            validate-test
+   :check-testable           data-testing.subject.card/check-testable
+   :refuses-archived?        true})
 
 (defmethod app-db-copy/spec :model/CardTest [_model]
   {:skip? false})
 
 (defmethod serialization/spec :model/CardTest [_]
   {:schema              ::data-testing.schema/external-card-test
-   :insert!             create-card-tests!
+   :insert!             #(create-card-tests! % {:writer :import})
    :update!             #(do (update-card-tests! % {:writer :import}) %)
    :delete!             delete-card-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
@@ -153,3 +160,6 @@
   {:track          [:card_id :name :description :now]
    :track-redacted [:creator_id :expectations :inputs]
    :skip           [:entity_id]})
+
+(defmethod dependencies/spec :model/CardTest [model]
+  (data-testing.dependencies/saved-test-spec model (data-testing.models/saved-test-spec model)))

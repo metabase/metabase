@@ -77,7 +77,7 @@
   (u/delete-file-if-exists! uberjar/uberjar-filename)
   (u/step (format "Build uberjar with profile %s" edition)
     (if basis
-      (uberjar/package! basis)
+      (uberjar/package! edition basis)
       (uberjar/uberjar {:edition edition}))
     (u/assert-file-exists uberjar/uberjar-filename)
     (u/announce "Uberjar built successfully.")))

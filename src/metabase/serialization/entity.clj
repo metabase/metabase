@@ -7,8 +7,10 @@
   (:require
    [clojure.string :as str]
    [malli.util :as mut]
+   [medley.core :as m]
    [metabase.config.core :as config]
    [metabase.lib.core :as lib]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
@@ -47,7 +49,7 @@
   [model entity]
   (reduce-kv (fn [entity k child-model]
                (cond-> entity
-                 (sequential? (get entity k)) (update k (partial mapv #(external-entity child-model %)))))
+                 (sequential? (get entity k)) (update k (partial mapv #(cond->> % (map? %) (external-entity child-model))))))
              (select-keys entity (external-keys model))
              (serialization.spec/children model)))
 
@@ -67,10 +69,12 @@
        (lib/normalize schema entity {:throw? true})
        (catch Exception e
          (let [error (some-> (ex-data e) :error :explain mu.humanize/humanize)]
-           (throw (ex-info (format "Invalid %s %s: %s" (name model) (pr-str (entity-ref model entity))
-                                   (pr-str (or error (ex-message e))))
-                           {:model model :error error}
-                           e))))))))
+           (throw (serialization.error/schema-error
+                   (format "Invalid %s %s: %s" (name model) (pr-str (entity-ref model entity))
+                           (pr-str (or error (ex-message e))))
+                   error
+                   {:model model :id (entity-ref model entity)}
+                   e))))))))
 
 (defn validate-export
   "In dev and test, throws when `entity`, exported from a row of `model`, does not match the schema of its spec."
@@ -133,6 +137,16 @@
                            columns))]
     (vec (map-indexed exported rows))))
 
+(defn without-defaults
+  "`entity`, an entity of `model`, and its nested children without the keys that are nil or at their default, which an
+  export leaves out."
+  [model entity]
+  (let [defaults (serialization.spec/defaults model)]
+    (reduce-kv (fn [entity k child-model]
+                 (m/update-existing entity k (partial mapv (partial without-defaults child-model))))
+               (m/filter-kv (partial exported? defaults) entity)
+               (serialization.spec/children model))))
+
 (defn deserialize-entities
   "The `entities` of `model` as the rows to insert, each cut to its [[external-entity]] and passed through
   [[check-entity]], or only normalized by the `:schema` of its spec when `opts` has `:skip-schema-validation?` or
@@ -148,8 +162,8 @@
                    (let [entity (external-entity model entity)]
                      (if (or (:nested? opts) (:skip-schema-validation? opts))
                        (lib/normalize (serialization.spec/schema model) (apply dissoc entity raw-keys))
-                       (apply dissoc (check-entity model (apply dissoc entity query-keys) query-keys) raw-keys))))
-        entities (mapv #(merge (check %) (select-keys % raw-keys)) entities)
+                       (check-entity model (apply dissoc entity query-keys) query-keys))))
+        entities (mapv #(into (check %) (filter (comp some? val)) (select-keys % raw-keys)) entities)
         columns  (concat (for [k (serialization.spec/copy-columns model)]
                            [k true (mapv #(get % k) entities)])
                          (for [[k transform] transforms

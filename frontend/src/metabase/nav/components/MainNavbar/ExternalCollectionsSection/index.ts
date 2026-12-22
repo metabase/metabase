@@ -1,1 +1,1 @@
-export { ExternalCollectionsSection } from "./ExternalCollectionsSection";
+export * from "./ExternalCollectionsSection";

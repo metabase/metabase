@@ -296,8 +296,7 @@
         (m/assoc-some :settings (not-empty (without-duration-style (:settings base)))))))
 
 (lib.hierarchy/derive ::no-semantic-type ::aggregation)
-(doseq [tag [:percentile :var]]
-  (lib.hierarchy/derive tag ::no-semantic-type))
+(lib.hierarchy/derive :var ::no-semantic-type)
 
 ;; The default preserves the semantic type.
 ;; But for ::no-semantic-type we should drop
@@ -306,6 +305,24 @@
   [query stage-number clause]
   (dissoc ((get-method lib.metadata.calculation/metadata-method ::aggregation) query stage-number clause)
           :semantic-type))
+
+(mu/defn percentile-type :- ::lib.schema.aggregation/percentile-options.percentile-type
+  "The percentile type of a `:percentile` or `:median` `clause`: `:discrete`, or `:continuous` when the option is
+  absent. It does not check whether the driver supports the type."
+  [clause :- [:or :mbql.clause/percentile :mbql.clause/median]]
+  (get (lib.options/options clause) :percentile-type :continuous))
+
+(lib.hierarchy/derive :percentile ::aggregation)
+
+;; A continuous `:percentile` drops the semantic type, as it did before the `:percentile-type` option existed. A
+;; discrete `:percentile` returns an actual value of the column, so it keeps the semantic type, like `:min`. `:median`
+;; is not handled here: it keeps the semantic type whatever its percentile type.
+(defmethod lib.metadata.calculation/metadata-method :percentile
+  [query stage-number clause]
+  (let [parent (case (percentile-type clause)
+                 :discrete   ::aggregation
+                 :continuous ::no-semantic-type)]
+    ((get-method lib.metadata.calculation/metadata-method parent) query stage-number clause)))
 
 ;;; we don't currently have sophisticated logic for generating nice display names for filter clauses.
 ;;;
@@ -502,16 +519,28 @@
     column                :- :metabase.lib.common/op-arg]
    (lib.options/ensure-uuid [(:short aggregation-operator) {} (lib.common/->op-arg column)])))
 
+(defn discrete-percentile?
+  "Whether `clause` is a `:percentile` or `:median` clause with the `:discrete` percentile type."
+  [clause]
+  (boolean (and (lib.util/clause-of-type? clause #{:median :percentile})
+                (= (percentile-type clause) :discrete))))
+
 (mu/defn selected-aggregation-operators :- [:maybe [:sequential ::selected-operator-with-columns]]
-  "Mark the operator and the column (if any) in `agg-operators` selected by `agg-clause`."
+  "Mark the operator and the column (if any) in `agg-operators` selected by `agg-clause`. No operator is marked for a
+  discrete `:median`."
   [agg-operators :- [:maybe [:sequential ::operator-with-columns]]
    agg-clause    :- ::lib.schema.aggregation/aggregation]
   (when (seq agg-operators)
-    (let [[op _ agg-col] agg-clause
-          agg-temporal-unit (-> agg-col lib.options/options :temporal-unit)]
+    (let [[op _ agg-col]    agg-clause
+          agg-temporal-unit (-> agg-col lib.options/options :temporal-unit)
+          ;; [[aggregation-clause]] builds a clause with empty options, so picking a column for the `:median`
+          ;; operator would turn a discrete median into a continuous one. With no operator selected, the FE edits
+          ;; the clause as a custom expression instead.
+          selected-op       (when-not (discrete-percentile? agg-clause)
+                              op)]
       (mapv (fn [agg-op]
               (cond-> agg-op
-                (= (:short agg-op) op)
+                (= (:short agg-op) selected-op)
                 (-> (assoc :selected? true)
                     (m/update-existing
                      :columns

@@ -86,28 +86,12 @@
     (is (= [] (lib/normalize ::data-apps.schema/allowed-hosts nil))))
   (testing "values that normalize to valid ones are valid"
     (is (valid-as-decoded? ::data-apps.schema/external-data-app
-                           {:slug "a" :name " A " :path "./i.js" :allowed_hosts ["https://API.example.com/"]}))))
+                           {:entity_id     "aaaaaaaaaaaaaaaaaaaaa"
+                            :slug          "a"
+                            :name          " A "
+                            :path          "./i.js"
+                            :allowed_hosts ["https://API.example.com/"]}))))
 
 (deftest bundle-test
   (is (valid? ::data-apps.schema/bundle (byte-array 3)))
   (is (not (valid? ::data-apps.schema/bundle (byte-array (inc data-apps.schema/max-bundle-bytes))))))
-
-(deftest query-spec-test
-  (let [stage {:source {:type :table :id 1}}]
-    (testing "a query spec has one stage on a table"
-      (is (valid-as-decoded? ::data-apps.schema/query-spec {:stages [stage]})))
-    (testing "a query spec of several stages, or none, is rejected"
-      (doseq [stages [[] [stage stage]]]
-        (is (not (valid-as-decoded? ::data-apps.schema/query-spec {:stages stages})) (str "should reject: " (pr-str stages)))))
-    (testing "a stage on a card is rejected"
-      (is (not (valid-as-decoded? ::data-apps.schema/query-spec {:stages [{:source {:type :card :id 1}}]}))))
-    (testing "a stage holds no joins or custom expressions"
-      (doseq [k [:joins :expressions]]
-        (is (not (valid-as-decoded? ::data-apps.schema/query-spec {:stages [(assoc stage k [])]})) (str "should reject: " k))))))
-
-(deftest action-spec-test
-  (testing "an action spec is an implicit action of a known kind on a table"
-    (is (valid-as-decoded? ::data-apps.schema/action-spec {:kind "row/update" :table {:id 1}})))
-  (testing "an unknown kind, or a table without an ID, is rejected"
-    (doseq [bad [{:kind "row/upsert" :table {:id 1}} {:kind "row/update" :table {}}]]
-      (is (not (valid-as-decoded? ::data-apps.schema/action-spec bad)) (str "should reject: " (pr-str bad))))))

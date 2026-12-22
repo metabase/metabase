@@ -18,6 +18,7 @@ import type {
   RemoteSyncDocumentData,
   RemoteSyncFieldUserSettingsData,
   RemoteSyncGlossaryData,
+  RemoteSyncHasSyncedContentResponse,
   RemoteSyncIsDirtyResponse,
   RemoteSyncItem,
   RemoteSyncItemData,
@@ -345,6 +346,13 @@ export const createMockTestRemoteSyncConnectionResponse = (
   opts?: Partial<TestRemoteSyncConnectionResponse>,
 ): TestRemoteSyncConnectionResponse => ({
   status: "success",
+  ...opts,
+});
+
+export const createMockRemoteSyncHasSyncedContentResponse = (
+  opts?: Partial<RemoteSyncHasSyncedContentResponse>,
+): RemoteSyncHasSyncedContentResponse => ({
+  has_synced_content: false,
   ...opts,
 });
 

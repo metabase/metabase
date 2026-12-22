@@ -16,6 +16,7 @@ import {
   setupLibraryEndpoints,
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
+  setupTableListEndpoint,
   setupTablesBulkEndpoints,
   setupUserAcknowledgementEndpoints,
   setupUserMetabotPermissionsEndpoint,
@@ -244,6 +245,8 @@ function setupBackend({
     })),
   }));
 
+  setupTableListEndpoint(tables);
+
   return setupDataModelStoreEndpoints({
     database: createMockDatabase({
       id: SAMPLE_DB_ID,
@@ -310,8 +313,8 @@ async function setup({
         remote_sync: isRemoteSyncReadOnly,
       }),
       ...(isRemoteSyncReadOnly && {
-        "remote-sync-enabled": true,
-        "remote-sync-type": "read-only",
+        "git-sync-enabled": true,
+        "git-sync-type": "read-only",
       }),
     }),
   });
@@ -1036,7 +1039,7 @@ describe("data studio data model page", () => {
       });
 
       await selectOption(
-        within(getTableSection()).getByRole("textbox", {
+        within(getTableSection()).getByRole("combobox", {
           name: "Visibility layer",
         }),
         "Hidden",

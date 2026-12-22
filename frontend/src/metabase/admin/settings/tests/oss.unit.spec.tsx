@@ -71,6 +71,19 @@ describe("Admin Settings Routing - OSS", () => {
     );
   });
 
+  it("redirects old remote-sync route to git-sync route", async () => {
+    const { router: maybeRouter } = await setup({
+      isAdmin: true,
+      initialRoute: "/remote-sync",
+    });
+    const router = checkNotNull(maybeRouter);
+
+    expect(
+      await screen.findByText(/Manage your Metabase content in Git/i),
+    ).toBeInTheDocument();
+    expect(router.location.pathname).toBe("/admin/settings/git-sync");
+  });
+
   describe("should show an upsell on the $name route", () => {
     it.each(upsells)(
       "should show an upsell on the $name route",

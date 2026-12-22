@@ -3,6 +3,7 @@
    [metabase.comments.core :as comments]
    [metabase.documents.core :as documents]
    [metabase.explorations.derived-perms :as derived-perms]
+   [metabase.explorations.metric-dimensions]
    [metabase.explorations.models.exploration]
    [metabase.explorations.models.exploration-block]
    [metabase.explorations.models.exploration-page]

@@ -101,7 +101,7 @@
 
 (mu/defn member-rows :- [:sequential [:map {:closed true}
                                       [:test_type      ::data-testing.schema/test-type]
-                                      [:test_entity_id :string]]]
+                                      [:test_entity_id ms/NanoIdString]]]
   "The rows a suite stores for `requested`, the members a client sent, in order. A member by test id must name a test the
   current user can read. A member by entity id must name such a test, or be in `kept`, the members the suite has now as
   `[test-type entity-id]`, so that a user can keep a member they cannot read or that is missing. Throws a 400 for any

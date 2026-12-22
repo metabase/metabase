@@ -92,6 +92,14 @@
   ^String []
   (.. (t/system-clock) getZone getId))
 
+(defn schedule-timezone-id
+  "The timezone that the cron schedules of notifications and pulses run in: the report timezone, else the system
+  timezone."
+  ^String []
+  (or (driver/report-timezone)
+      (system-timezone-id)
+      "UTC"))
+
 (mu/defn same-zone-rules? :- :boolean
   "Whether two timezone IDs describe identical rules, e.g. `US/Pacific` and `America/Los_Angeles`, or `UTC` and
   `Etc/UTC`. Throws if either ID is not a valid timezone ID."

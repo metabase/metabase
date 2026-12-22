@@ -15,7 +15,7 @@
 
   Tests will check to make sure new models get included in this map."
   '{:model/Action                            metabase.actions.models
-    :model/AgentApiCallLog                   metabase.agent-api.models.agent-api-call-log
+    :model/AgentApiCallLog                   metabase.cli-usage.models.agent-api-call-log
     :model/AnalysisFinding                   metabase-enterprise.dependencies.models.analysis-finding
     :model/AnalysisFindingError              metabase-enterprise.dependencies.models.analysis-finding-error
     :model/AnalysisFindingStatus             metabase-enterprise.dependencies.models.analysis-finding-status
@@ -46,6 +46,7 @@
     :model/ContentTranslation                metabase.content-translation.models
     :model/CustomVizPlugin                   metabase-enterprise.custom-viz-plugin.models.custom-viz-plugin
     :model/DataApp                           metabase-enterprise.data-apps.models.data-app
+    :model/DataAppAction                     metabase-enterprise.data-apps.models.data-app-action
     :model/Dashboard                         metabase.dashboards.models.dashboard
     :model/DashboardBookmark                 metabase.bookmarks.models.bookmark
     :model/DashboardCard                     metabase.dashboards.models.dashboard-card
@@ -87,6 +88,8 @@
     :model/McpToolCallLog                    metabase.mcp.models.mcp-tool-call-log
     :model/Measure                           metabase.measures.models.measure
     :model/MeasureTest                       metabase-enterprise.data-testing.models.measure-test
+    :model/MetadataSyncHashCache             metabase.sync.models.metadata-sync-hash-cache
+    :model/MetadataSyncMergedHash            metabase.sync.models.metadata-sync-merged-hash
     :model/TableIndex                        metabase.indexes.models.table-index
     :model/Metabot                           metabase.metabot.models.metabot
     :model/MetabotConversation               metabase.metabot.models.metabot-conversation

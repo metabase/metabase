@@ -1,4 +1,3 @@
-import { skipToken, useGetDashboardQuery } from "metabase/api";
 import { QuestionLineage } from "metabase/app/nav/QuestionLineage";
 import {
   getCollectionId,
@@ -12,11 +11,11 @@ import {
   getIsSearchVisible,
 } from "metabase/app/nav/selectors";
 import { useInitialCollectionId } from "metabase/common/collections/hooks";
-import { getUser } from "metabase/current-user";
+import { getIsSyncUiVisible } from "metabase/common/remote-sync/selectors";
 import { getIsSidebarOpen } from "metabase/documents/selectors";
 import { getMetabotVisible } from "metabase/metabot/state";
 import { AppBar as AppBarView } from "metabase/nav/components/AppBar";
-import { CollectionBreadcrumbs } from "metabase/nav/containers/CollectionBreadcrumbs";
+import { CollectionBreadcrumbs } from "metabase/nav/components/CollectionBreadcrumbs";
 import { isQuestionPath } from "metabase/nav/utils";
 import { getOriginalQuestion, getQuestion } from "metabase/query_builder";
 import { useDispatch, useSelector } from "metabase/redux";
@@ -27,9 +26,19 @@ import { modelToUrl } from "metabase/urls";
 import { isWithinIframe } from "metabase/utils/iframe";
 import type { SearchResult } from "metabase-types/api";
 
+type ZoomSearchResultSelection = {
+  type: "zoom";
+  objectId: SearchResult["id"];
+};
+
+type NavigateSearchResultSelection = {
+  type: "navigate";
+  url: string;
+};
+
 type SearchResultSelection =
-  | { type: "zoom"; objectId: SearchResult["id"] }
-  | { type: "navigate"; url: string };
+  | ZoomSearchResultSelection
+  | NavigateSearchResultSelection;
 
 /**
  * Decides what should happen when a search result is selected from the app bar.
@@ -58,7 +67,7 @@ export function AppBarContainer() {
   const collectionId =
     useInitialCollectionId({ location, params }) ?? undefined;
 
-  const currentUser = useSelector(getUser);
+  const isGitSyncVisible = useSelector(getIsSyncUiVisible);
   const isNavBarOpen = useSelector(getIsNavbarOpen);
   const isNavBarEnabled = useSelector((state) =>
     getIsNavBarEnabled(state, routerProps),
@@ -94,14 +103,11 @@ export function AppBarContainer() {
   const { pathname } = location;
   const isOnQuestionPage = pathname && isQuestionPath(pathname);
   const dashboardId = isOnQuestionPage ? question?.dashboard()?.id : undefined;
-  const { data: dashboard } = useGetDashboardQuery(
-    dashboardId != null ? { id: dashboardId } : skipToken,
-  );
 
   // Unjustified type cast. FIXME
   const locationState = location.state as { cardId?: number } | undefined;
 
-  const onSearchItemSelect = async (result: SearchResult) => {
+  const handleSearchItemSelect = async (result: SearchResult) => {
     const selection = getSearchResultSelection(result, locationState?.cardId);
     if (selection.type === "zoom") {
       // Reached through an import so the app bar, which every page mounts, does
@@ -117,7 +123,21 @@ export function AppBarContainer() {
 
   return (
     <AppBarView
-      currentUser={currentUser}
+      detailView={detailView}
+      collectionId={collectionId}
+      collectionBreadcrumbs={
+        <CollectionBreadcrumbs
+          collectionId={breadcrumbCollectionId ?? undefined}
+          dashboardId={dashboardId}
+          truncateLongestFirst
+        />
+      }
+      questionLineage={
+        <QuestionLineage
+          question={question}
+          originalQuestion={originalQuestion}
+        />
+      }
       isNavBarOpen={isNavBarOpen}
       isNavBarEnabled={isNavBarEnabled}
       isMetabotVisible={isMetabotVisible}
@@ -129,26 +149,12 @@ export function AppBarContainer() {
       isAppSwitcherVisible={isAppSwitcherVisible}
       isCollectionPathVisible={isCollectionPathVisible}
       isQuestionLineageVisible={isQuestionLineageVisible}
-      detailView={detailView}
       isMetricsViewer={isMetricsViewer}
+      isGitSyncVisible={isGitSyncVisible}
+      onSearchItemSelect={handleSearchItemSelect}
       onToggleNavbar={() => dispatch(toggleNavbar())}
       onOpenNavbar={() => dispatch(openNavbar())}
       onCloseNavbar={() => dispatch(closeNavbar())}
-      collectionId={collectionId}
-      collectionBreadcrumbs={
-        <CollectionBreadcrumbs
-          dashboard={dashboardId != null ? dashboard : undefined}
-          collectionId={breadcrumbCollectionId ?? undefined}
-          truncateLongestFirst
-        />
-      }
-      questionLineage={
-        <QuestionLineage
-          question={question}
-          originalQuestion={originalQuestion}
-        />
-      }
-      onSearchItemSelect={onSearchItemSelect}
     />
   );
 }

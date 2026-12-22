@@ -26,6 +26,7 @@ import { AppThemeProvider } from "metabase/AppThemeProvider";
 import { createSnowplowTracker } from "metabase/analytics";
 import { DelayedLoadingSpinner } from "metabase/common/components/DelayedLoading/DelayedLoading";
 import { ChunkLoadFailed } from "metabase/common/components/ErrorPages";
+import { NotFoundFallbackPage } from "metabase/common/components/NotFoundFallbackPage";
 import { ModifiedBackend } from "metabase/common/components/dnd/ModifiedBackend";
 import { getUserId } from "metabase/current-user";
 import { registerDashboardVisualizations } from "metabase/dashboard/visualizations/register";
@@ -142,6 +143,7 @@ async function _init(
                 onLocationChange={mirrorLocation}
                 loadingFallback={<DelayedLoadingSpinner />}
                 chunkErrorFallback={ChunkLoadFailed}
+                notFoundFallback={<NotFoundFallbackPage />}
               />
             </MetabotProvider>
           </AppThemeProvider>

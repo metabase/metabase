@@ -9,7 +9,6 @@
    execute tool), the metric shape gate (`lib/can-save?`: one stage, exactly one aggregation, at
    most one breakout), and refusing to retype an existing question or model."
   (:require
-   [metabase.agent-api.query-guards :as query-guards]
    [metabase.api.common :as api]
    [metabase.channel.urls :as channel.urls]
    [metabase.collections.models.collection :as collection]
@@ -24,6 +23,7 @@
    [metabase.mcp.v2.resolve :as v2.resolve]
    [metabase.mcp.v2.write :as v2.write]
    [metabase.metabot.scope :as metabot.scope]
+   [metabase.metabot.toolkit.native-sql :as native-sql]
    [metabase.queries.core :as queries]
    [metabase.queries.models.card :as queries.card]
    [metabase.queries.schema :as queries.schema]
@@ -110,7 +110,7 @@
   ;; Whole-tree, not lib/native-only-query? (which sees only a single pure-native stage): a
   ;; definition with a native stage anywhere — e.g. native + an appended MBQL stage — is still SQL
   ;; a metric must refuse, and would otherwise fall through to the generic "can't be saved" message.
-  (when (query-guards/native-query? dataset-query)
+  (when (native-sql/native-query? dataset-query)
     (common/throw-teaching-error
      (message/msg [(str "A metric can't be built from a native (SQL) query — metrics are "
                         "MBQL so other queries can reuse them. Save it with question_write "

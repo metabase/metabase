@@ -158,7 +158,7 @@ describe("ScheduleSection", () => {
     setup({
       currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
       withRemoteSyncPlugin: true,
-      job: createMockTransformJob({ can_execute: false }),
+      job: createMockTransformJob({ can_run: false }),
     });
 
     const runButton = screen.getByRole("button", { name: "Run now" });
@@ -172,7 +172,7 @@ describe("ScheduleSection", () => {
   });
 
   it("should not allow to run job without tags", async () => {
-    setup({ job: createMockTransformJob({ tag_ids: [], can_execute: false }) });
+    setup({ job: createMockTransformJob({ tag_ids: [], can_run: false }) });
 
     const runButton = screen.getByRole("button", { name: "Run now" });
     expect(runButton).toBeDisabled();
@@ -186,7 +186,7 @@ describe("ScheduleSection", () => {
 
   it("should show no tooltip without reason for disabled run", async () => {
     setup({
-      job: createMockTransformJob({ tag_ids: [1], can_execute: false }),
+      job: createMockTransformJob({ tag_ids: [1], can_run: false }),
     });
 
     const runButton = screen.getByRole("button", { name: "Run now" });
@@ -199,7 +199,7 @@ describe("ScheduleSection", () => {
     setup({
       currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
       withRemoteSyncPlugin: true,
-      job: createMockTransformJob({ can_execute: true }),
+      job: createMockTransformJob({ can_run: true }),
     });
 
     const runButton = screen.getByRole("button", { name: "Run now" });

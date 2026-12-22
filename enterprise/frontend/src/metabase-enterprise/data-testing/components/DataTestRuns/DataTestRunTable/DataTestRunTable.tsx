@@ -1,13 +1,12 @@
 import { t } from "ttag";
 
+import { Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
+import { useNavigate } from "metabase/router";
 import { useSetting } from "metabase/settings";
 import { TimezoneIndicator } from "metabase/transforms/components/TimezoneIndicator";
-import {
-  getRunDurationMs,
-  parseTimestampWithTimezone,
-} from "metabase/transforms/utils";
-import type { TreeTableColumnDef } from "metabase/ui";
+import { getRunDurationMs } from "metabase/transforms/utils";
+import type { RenderRowLink, TreeTableColumnDef } from "metabase/ui";
 import {
   Box,
   Card,
@@ -23,26 +22,33 @@ import type { DataTestRunId, DataTestRunWithUser } from "metabase-types/api";
 
 import {
   formatDataTestRunStatus,
+  formatDataTestRunTime,
   isFailedDataTestRunStatus,
 } from "../../../utils";
 
 type DataTestRunTableProps = {
   runs: DataTestRunWithUser[];
   hasFilters: boolean;
-  onSelect: (runId: DataTestRunId) => void;
+  getRunUrl: (runId: DataTestRunId) => string;
 };
 
 export function DataTestRunTable({
   runs,
   hasFilters,
-  onSelect,
+  getRunUrl,
 }: DataTestRunTableProps) {
   const systemTimezone = useSetting("system-timezone");
+  const navigate = useNavigate();
+
+  const renderRowLink: RenderRowLink<DataTestRunWithUser> = (row, props) => (
+    <Link to={getRunUrl(row.original.id)} {...props} />
+  );
 
   const instance = useTreeTableInstance({
     data: runs,
     columns: getColumns(systemTimezone),
     getNodeId: (run) => String(run.id),
+    onRowActivate: (row) => navigate(getRunUrl(row.original.id)),
   });
 
   return (
@@ -55,7 +61,7 @@ export function DataTestRunTable({
           />
         }
         ariaLabel={t`Test runs`}
-        onRowClick={(row) => onSelect(row.original.id)}
+        renderRowLink={renderRowLink}
       />
     </Card>
   );
@@ -66,7 +72,7 @@ function getColumns(
 ): TreeTableColumnDef<DataTestRunWithUser>[] {
   const formatTime = (time: string | null) =>
     time != null
-      ? parseTimestampWithTimezone(time, systemTimezone).format("lll")
+      ? formatDataTestRunTime(time, systemTimezone)
       : EMPTY_CELL_PLACEHOLDER;
 
   return [

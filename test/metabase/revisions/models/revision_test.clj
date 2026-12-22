@@ -4,7 +4,6 @@
    [metabase.config.core :as config]
    [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
-   [metabase.queries.core :as queries]
    [metabase.revisions.models.revision :as revision]
    [metabase.revisions.models.revision.diff :as revision.diff]
    [metabase.revisions.spec :as revisions.spec]
@@ -78,8 +77,7 @@
                 "DB. This is especially important for things like Cards where we need to make sure query is "
                 "normalized")
     (is (=? {:model  "Card"
-             :object {:card_schema   queries/starting-card-schema-version
-                      :dataset_query {:database (mt/id)
+             :object {:dataset_query {:database (mt/id)
                                       :lib/type :mbql/query
                                       :stages   [{:source-table (mt/id :venues)}]}}}
             (mt/derecordize
@@ -286,18 +284,11 @@
 
 (deftest changed-ignores-what-revision-does-not-hold-test
   (testing "the update of a real :model/Card that changes nothing a revision holds is no change"
-    (mt/with-temp [:model/Card {card-id :id :as card} {:name "Tips Created by Day"}]
+    (mt/with-temp [:model/Card card {:name "Tips Created by Day"}]
       (testing "an identical card"
         (is (false? (revision/changed? :model/Card card card))))
       (testing "a change of the name"
-        (is (true? (revision/changed? :model/Card card (assoc card :name "Spots Created by Day")))))
-      (testing "`:card_schema` is stored in the snapshot, because revert reads it back"
-        ;; Excluding it from the snapshot would also equalize the comparison, but then
-        ;; a revert of a card would fall back to `starting-card-schema-version` and
-        ;; silently downgrade the card on every revert.
-        (let [card (t2/select-one :model/Card :id card-id)]
-          (is (= (:card_schema card)
-                 (:card_schema (revision/snapshot :model/Card card)))))))))
+        (is (true? (revision/changed? :model/Card card (assoc card :name "Spots Created by Day"))))))))
 
 (deftest add-revision-details-test
   (mt/with-model-cleanup [:model/Revision]

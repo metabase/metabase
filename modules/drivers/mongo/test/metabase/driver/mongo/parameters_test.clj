@@ -213,10 +213,21 @@
 (deftest field-filter-test-3
   (mt/with-temporary-setting-values [report-timezone "UTC"]
     (testing "single date"
-      (is (= (to-bson [{:$match {:$and [{"date" {:$gte (ISODate "2019-12-08")}}
-                                        {"date" {:$lt (ISODate "2019-12-09")}}]}}])
-             (substitute {"date" (field-filter "date" :date/single "2019-12-08")}
-                         ["[{$match: " (lib/parsed-param "date") "}]"]))))))
+      (testing "matches the whole day"
+        (is (= (to-bson [{:$match {:$and [{"date" {:$gte (ISODate "2019-12-08T00:00:00Z")}}
+                                          {"date" {:$lt (ISODate "2019-12-09T00:00:00Z")}}]}}])
+               (substitute {"date" (field-filter "date" :date/single "2019-12-08")}
+                           ["[{$match: " (lib/parsed-param "date") "}]"]))))
+      (testing "with a time of day matches that minute"
+        (is (= (to-bson [{:$match {:$and [{"date" {:$gte (ISODate "2019-12-08T07:20:00Z")}}
+                                          {"date" {:$lt (ISODate "2019-12-08T07:21:00Z")}}]}}])
+               (substitute {"date" (field-filter "date" :date/single "2019-12-08T07:20:00")}
+                           ["[{$match: " (lib/parsed-param "date") "}]"]))))
+      (testing "with a time of day and an offset keeps the offset"
+        (is (= (to-bson [{:$match {:$and [{"date" {:$gte (ISODate "2019-12-08T05:20:00Z")}}
+                                          {"date" {:$lt (ISODate "2019-12-08T05:21:00Z")}}]}}])
+               (substitute {"date" (field-filter "date" :date/single "2019-12-08T07:20:00+02:00")}
+                           ["[{$match: " (lib/parsed-param "date") "}]"])))))))
 
 (deftest ^:parallel field-filter-test-4
   (testing "parameter not supplied"
@@ -561,7 +572,7 @@
                     (into #{} (map second)
                           (run-query :string/!=)))))))))))
 
-(deftest e2e-snippet-test
+(deftest ^:parallel e2e-snippet-test
   (mt/test-driver :mongo
     (mt/with-temp [:model/NativeQuerySnippet snippet {:name    "first 3 checkins"
                                                       :content (to-bson {:_id {:$in [1 2 3]}})}]

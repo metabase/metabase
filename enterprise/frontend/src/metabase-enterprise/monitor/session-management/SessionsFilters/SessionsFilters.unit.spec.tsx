@@ -49,7 +49,7 @@ const apply = async () =>
 
 const choose = async (filter: string, option: string) => {
   await userEvent.click(
-    within(await getPopover()).getByRole("textbox", { name: filter }),
+    within(await getPopover()).getByRole("combobox", { name: filter }),
   );
   await userEvent.click(await screen.findByRole("option", { name: option }));
 };

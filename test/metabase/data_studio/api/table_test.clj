@@ -1,11 +1,13 @@
-(ns ^:mb/driver-tests metabase.data-studio.api.table-test
+(ns metabase.data-studio.api.table-test
   "Tests for /api/data-studio/table endpoints."
   (:require
    [clojure.test :refer :all]
    [metabase.collections.models.collection :as collection]
    [metabase.data-studio.db :as data-studio.db]
+   [metabase.driver :as driver]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
+   [metabase.logger.core :as logger]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
@@ -168,6 +170,17 @@
         (finally
           (.shutdownNow pool))))))
 
+(deftest bulk-sync-connection-error-log-context-test
+  (testing "POST /api/data-studio/table/sync-schema logs a failed connection test with the database in the log context"
+    (mt/with-temp [:model/Database {db-id :id}    {:name "Toucans", :engine "h2", :details {:db "mem:toucans"}}
+                   :model/Table    {table-id :id} {:db_id db-id}]
+      (with-redefs [driver/can-connect? (fn [& _] (throw (Exception. "connection refused")))]
+        (mt/user-http-request :crowberto :post 422 "data-studio/table/sync-schema" {:table_ids [table-id]}))
+      (is (= #{"metabase.driver.util" "metabase.data-studio.api.table"}
+             (into #{}
+                   (keep #(when (= (str db-id) (get-in % [:context "db-id"])) (:fqns %)))
+                   (logger/messages)))))))
+
 (deftest ^:parallel non-admins-cant-trigger-bulk-rescan-values-test
   (testing "Non-admins should not be allowed to trigger rescan values"
     (is (= "You don't have permissions to do that."
@@ -190,7 +203,7 @@
                        :model/Table    {t4 :id} {:db_id d2, :schema "PUBLIC"}
                        :model/Table    {t5 :id} {:db_id d2, :schema "FOO"}]
           (with-redefs [quick-task/executor (delay pool)]
-            (mt/with-dynamic-fn-redefs [sync/update-field-values-for-table! (fn [table]
+            (mt/with-dynamic-fn-redefs [sync/rescan-field-values-for-table! (fn [table]
                                                                               (swap! tables conj table)
                                                                               (.countDown latch)
                                                                               nil)]

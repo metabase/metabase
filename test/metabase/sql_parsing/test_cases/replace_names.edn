@@ -161,4 +161,198 @@
    :dialect      "snowflake"
    :sql          "SELECT \"Weird Name\".\"Col A\" FROM \"Weird Name\""
    :replacements {:tables [[{:table "Weird Name"} {:db nil :schema nil :table "TMP_T"}]]}
-   :expected     "SELECT \"TMP_T\".\"Col A\" FROM \"TMP_T\""}]}
+   :expected     "SELECT \"TMP_T\".\"Col A\" FROM \"TMP_T\""}
+
+  {:name         "with unquoted names in lower case, an unquoted name is not the table whose name has capitals"
+   :dialect      "postgres"
+   :sql          "SELECT * FROM orders, Orders AS o, public.ORDERS AS p"
+   :replacements {:unquoted_case "lower"
+                  :tables [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
+                           [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
+   :expected     "SELECT * FROM orders, Orders AS o, public.ORDERS AS p"}
+
+  {:name         "with unquoted names in lower case, a quoted name is the table whose name has capitals"
+   :dialect      "postgres"
+   :sql          "SELECT \"Orders\".v FROM \"Orders\", PUBLIC.\"Orders\" AS o"
+   :replacements {:unquoted_case "lower"
+                  :tables [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
+                           [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
+   :expected     "SELECT \"copy\".v FROM ws.\"copy\", ws.\"copy\" AS o"}
+
+  {:name         "with unquoted names in lower case, an unquoted name in any case is the table in lower case"
+   :dialect      "postgres"
+   :sql          "SELECT ORDERS.v FROM Orders, Public.ORDERS AS o, \"Orders\" AS p"
+   :replacements {:unquoted_case "lower"
+                  :tables [[{:schema "public" :table "orders"} {:schema "ws" :table "copy"}]
+                           [{:schema "" :table "orders"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT copy.v FROM ws.copy, ws.copy AS o, \"Orders\" AS p"}
+
+  {:name         "with unquoted names in lower case, two tables that differ only in case are told apart, and so are their qualifiers"
+   :dialect      "postgres"
+   :sql          "SELECT \"Orders\".v, orders.v FROM \"Orders\", ORDERS"
+   :replacements {:unquoted_case "lower"
+                  :tables [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
+                           [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
+   :expected     "SELECT \"copy\".v, orders.v FROM ws.\"copy\", ORDERS"}
+
+  {:name         "with unquoted names in lower case, only ASCII letters change"
+   :dialect      "postgres"
+   :sql          "SELECT * FROM École AS e, ÉCOLE AS f, éCOLE AS g"
+   :replacements {:unquoted_case "lower"
+                  :tables [[{:schema "" :table "École"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT * FROM ws.copy AS e, ws.copy AS f, éCOLE AS g"}
+
+  {:name         "with unquoted names exact, a name is only the table of the same case"
+   :dialect      "clickhouse"
+   :sql          "SELECT Orders.v FROM Orders, orders, public.ORDERS AS o, Public.Orders AS p"
+   :replacements {:unquoted_case "exact"
+                  :tables [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
+                           [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
+   :expected     "SELECT \"copy\".v FROM ws.\"copy\" CROSS JOIN orders CROSS JOIN public.ORDERS AS o CROSS JOIN Public.Orders AS p"}
+
+  {:name         "an UNNEST alias hides a replaced table of that name in the query that declares it"
+   :dialect      "bigquery"
+   :sql          "SELECT id FROM core.kpi WHERE EXISTS(SELECT 1 FROM events AS e, UNNEST(e.kpis) AS kpi WHERE kpi.v > 0)"
+   :replacements {:tables [[{:schema "core" :table "kpi"} {:schema "ws" :table "core__kpi"}]]}
+   :expected     "SELECT id FROM ws.core__kpi WHERE EXISTS(SELECT 1 FROM events AS e CROSS JOIN UNNEST(e.kpis) AS kpi WHERE kpi.v > 0)"}
+
+  {:name         "the query of an INSERT does not see the table that the INSERT writes"
+   :dialect      "postgres"
+   :sql          "INSERT INTO kpi (v) SELECT kpi.v FROM events"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "INSERT INTO ws.public__kpi (v) SELECT kpi.v FROM events"}
+
+  {:name         "the source of a MERGE does not see the table that the MERGE writes"
+   :dialect      "postgres"
+   :sql          "MERGE INTO kpi USING (SELECT kpi.v FROM events) AS s ON TRUE WHEN MATCHED THEN DELETE"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "MERGE INTO ws.public__kpi USING (SELECT kpi.v FROM events) AS s ON TRUE WHEN MATCHED THEN DELETE"}
+
+  {:name         "a qualified lock target follows the replaced table it names"
+   :dialect      "mysql"
+   :sql          "SELECT * FROM analytics.orders FOR UPDATE OF analytics.orders"
+   :replacements {:tables [[{:schema "analytics" :table "orders"} {:schema "ws" :table "analytics__orders"}]]}
+   :expected     "SELECT * FROM ws.analytics__orders FOR UPDATE OF ws.analytics__orders"}
+
+  {:name         "a key with an empty schema replaces only a reference without a schema"
+   :dialect      "postgres"
+   :sql          "SELECT kpi.v, s.v FROM kpi JOIN sales.kpi AS s ON kpi.id = s.id"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT public__kpi.v, s.v FROM ws.public__kpi JOIN sales.kpi AS s ON public__kpi.id = s.id"}
+
+  {:name         "a column qualifier without a schema follows the replaced table it names"
+   :dialect      "postgres"
+   :sql          "SELECT kpi.v FROM sales.kpi"
+   :replacements {:tables [[{:schema "sales" :table "kpi"} {:schema "ws" :table "sales__kpi"}]
+                           [{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT sales__kpi.v FROM ws.sales__kpi"}
+
+  {:name         "a column qualifier without a schema that names a table with no replacement is left alone"
+   :dialect      "mysql"
+   :sql          "SELECT kpi.v FROM sales.kpi"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "__kpi"}]]}
+   :expected     "SELECT kpi.v FROM sales.kpi"}
+
+  {:name         "a qualifier that names no table of the query, such as a nested column, is left alone"
+   :dialect      "clickhouse"
+   :sql          "SELECT kpi.v FROM events"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT kpi.v FROM events"}
+
+  {:name         "a T-SQL temp table is not the table of its name"
+   :dialect      "tsql"
+   :sql          "SELECT v FROM #kpi"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "dbo__kpi"}]]}
+   :expected     "SELECT v FROM #kpi"}
+
+  {:name         "a column qualifier follows the table of its own query, though another query of the statement names one of that name with no replacement"
+   :dialect      "postgres"
+   :sql          "SELECT kpi.v FROM kpi WHERE EXISTS(SELECT 1 FROM archive.kpi WHERE kpi.v = 1)"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT public__kpi.v FROM ws.public__kpi WHERE EXISTS(SELECT 1 FROM archive.kpi WHERE kpi.v = 1)"}
+
+  {:name         "a column qualifier in a subquery follows the table of the subquery, not the one of the outer query"
+   :dialect      "postgres"
+   :sql          "SELECT (SELECT MAX(kpi.v) FROM kpi) FROM archive.kpi"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT (SELECT MAX(public__kpi.v) FROM ws.public__kpi) FROM archive.kpi"}
+
+  {:name         "a column qualifier in a subquery follows the table of the outer query when the subquery reads none of that name"
+   :dialect      "postgres"
+   :sql          "SELECT 1 FROM kpi WHERE EXISTS(SELECT 1 FROM people AS p WHERE p.id = kpi.id)"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT 1 FROM ws.public__kpi WHERE EXISTS(SELECT 1 FROM people AS p WHERE p.id = public__kpi.id)"}
+
+  {:name         "a column qualifier in each arm of a union follows the table of its arm"
+   :dialect      "postgres"
+   :sql          "SELECT kpi.v FROM public.kpi UNION ALL SELECT kpi.v FROM sales.kpi"
+   :replacements {:tables [[{:schema "public" :table "kpi"} {:schema "ws" :table "public__kpi"}]
+                           [{:schema "sales" :table "kpi"} {:schema "ws" :table "sales__kpi"}]]}
+   :expected     "SELECT public__kpi.v FROM ws.public__kpi UNION ALL SELECT sales__kpi.v FROM ws.sales__kpi"}
+
+  {:name         "a table named with and without its schema, when only one of its two replacements is quoted"
+   :dialect      "postgres"
+   :sql          "SELECT kpi.v FROM public.kpi UNION ALL SELECT kpi.v FROM kpi"
+   :replacements {:tables [[{:schema "public" :table "kpi"} {:schema "ws" :table "public__kpi"}]
+                           [{:schema "" :table "kpi"} {:schema "\"ws\"" :table "\"public__kpi\""}]]}
+   :expected     "SELECT public__kpi.v FROM ws.public__kpi UNION ALL SELECT \"public__kpi\".v FROM \"ws\".\"public__kpi\""}
+
+  {:name         "an alias hides a replaced table only in the query that declares it"
+   :dialect      "postgres"
+   :sql          "SELECT kpi.v FROM kpi WHERE EXISTS(SELECT 1 FROM people AS kpi WHERE kpi.id = 1)"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT public__kpi.v FROM ws.public__kpi WHERE EXISTS(SELECT 1 FROM people AS kpi WHERE kpi.id = 1)"}
+
+  {:name         "a CTE of that name hides a replaced table only in the query that reads the CTE"
+   :dialect      "postgres"
+   :sql          "WITH kpi AS (SELECT kpi.v FROM kpi) SELECT kpi.v FROM kpi"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "WITH kpi AS (SELECT public__kpi.v FROM ws.public__kpi) SELECT kpi.v FROM kpi"}
+
+  {:name         "a nested column in a CTE or a derived table is not the table that the query around it reads"
+   :dialect      "bigquery"
+   :sql          "WITH c AS (SELECT kpi.v FROM events) SELECT kpi.v FROM kpi CROSS JOIN c CROSS JOIN (SELECT kpi.v FROM events) AS d"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "WITH c AS (SELECT kpi.v FROM events) SELECT public__kpi.v FROM ws.public__kpi CROSS JOIN c CROSS JOIN (SELECT kpi.v FROM events) AS d"}
+
+  {:name         "a lateral subquery reads the tables beside it"
+   :dialect      "postgres"
+   :sql          "SELECT 1 FROM kpi CROSS JOIN LATERAL (SELECT kpi.v AS w) AS d"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT 1 FROM ws.public__kpi CROSS JOIN LATERAL (SELECT public__kpi.v AS w) AS d"}
+
+  {:name         "the column qualifiers of an UPDATE, a DELETE and an INSERT follow the table they write"
+   :dialect      "postgres"
+   :sql          "UPDATE kpi SET v = 1 WHERE kpi.id = 1; DELETE FROM kpi WHERE kpi.id = 1; INSERT INTO kpi (id, v) VALUES (1, 2) ON CONFLICT(id) DO UPDATE SET v = kpi.v + 1"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "UPDATE ws.public__kpi SET v = 1 WHERE public__kpi.id = 1; DELETE FROM ws.public__kpi WHERE public__kpi.id = 1; INSERT INTO ws.public__kpi (id, v) VALUES (1, 2) ON CONFLICT(id) DO UPDATE SET v = public__kpi.v + 1"}
+
+  {:name         "a lock names the table as its query shows it, not the table of that name in the default schema"
+   :dialect      "postgres"
+   :sql          "SELECT * FROM sales.kpi FOR UPDATE OF kpi"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT * FROM sales.kpi FOR UPDATE OF kpi"}
+
+  {:name         "a lock of a replaced table names the replacement, without a schema"
+   :dialect      "postgres"
+   :sql          "SELECT * FROM kpi FOR UPDATE OF kpi"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT * FROM ws.public__kpi FOR UPDATE OF public__kpi"}
+
+  {:name         "a lock that names an alias is left alone"
+   :dialect      "postgres"
+   :sql          "SELECT * FROM people AS kpi FOR UPDATE OF kpi"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "public__kpi"}]]}
+   :expected     "SELECT * FROM people AS kpi FOR UPDATE OF kpi"}
+
+  {:name         "a T-SQL reference that leaves out its schema keeps its database"
+   :dialect      "tsql"
+   :sql          "SELECT v FROM appdata..kpi"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "dbo__kpi"}]]}
+   :expected     "SELECT v FROM appdata.ws.dbo__kpi"}
+
+  {:name         "a column qualifier does not name a T-SQL temp table of the same name"
+   :dialect      "tsql"
+   :sql          "SELECT kpi.v, #kpi.v FROM kpi CROSS JOIN #kpi"
+   :replacements {:tables [[{:schema "" :table "kpi"} {:schema "ws" :table "dbo__kpi"}]]}
+   :expected     "SELECT dbo__kpi.v, #kpi.v FROM ws.dbo__kpi CROSS JOIN #kpi"}]}

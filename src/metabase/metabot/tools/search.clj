@@ -3,10 +3,15 @@
   (:require
    [clojure.string :as str]
    [medley.core :as m]
+   [metabase.analytics-interface.core :as analytics]
+   [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
+   [metabase.collections.core :as collections]
+   [metabase.collections.curation :as collections.curation]
    [metabase.global-system.system :as system]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.config :as metabot.config]
+   [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.search-models :as metabot.search-models]
@@ -14,11 +19,11 @@
    [metabase.metabot.tmpl :as te]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.shared :as shared]
-   [metabase.metabot.tools.shared.instructions :as instructions]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.queries.core :as queries.core]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.transforms.core :as transforms]
@@ -44,22 +49,30 @@
               "transform"))
 
 (defn- postprocess-search-result
-  "Transform a single search result to match the appropriate entity-specific schema."
-  [{:keys [verified moderated_status collection curated data_layer can_write] :as result}]
+  "Transform a single search result to match the appropriate entity-specific schema, keeping `:curated` (from the
+  appdb and semantic engines) and `:data_layer` (tables only) where the result carries them."
+  [{:keys [verified moderated_status collection curated data_layer can_write scores] :as result}]
   (let [model (:model result)
-        verified? (or (boolean verified) (= moderated_status "verified"))
-        collection-info (select-keys collection [:id :name :authority_level])
-        ;; Curation signals beyond verified, so the LLM can see *why* content is curated. `:curated` is
-        ;; the precomputed rollup (present on the appdb/semantic engines); `:data_layer` is table-only.
-        ;; assoc-some keeps them off results that don't carry them (e.g. the in-place fallback).
-        official? (= "official" (:authority_level collection-info))
-        common-fields (cond-> {:id          (:id result)
-                               :type        (metabot.search-models/search-model->entity-type model)
-                               :name        (:name result)
-                               :description (:description result)
-                               :updated_at  (:updated_at result)
-                               :created_at  (:created_at result)}
-                        (:weak_match result) (assoc :weak_match true))]
+        counted (collections.curation/official-signals)
+        verified? (and (contains? counted :verified)
+                       (or (boolean verified) (= moderated_status "verified")))
+        collection-info (cond-> (select-keys collection [:id :name :authority_level])
+                          (not (contains? counted :official_collection))
+                          (m/update-existing :authority_level (constantly nil)))
+        official? (or (= "official" (:authority_level collection-info))
+                      (and (contains? counted :is_remote_synced)
+                           (true? (:is_remote_synced collection))))
+        ;; Only the indexed engines score :official-collection, so only their results carry `:in_library`.
+        indexed-engine? (u/seek #(= :official-collection (:name %)) scores)
+        common-fields (m/assoc-some {:id          (:id result)
+                                     :type        (metabot.search-models/search-model->entity-type model)
+                                     :name        (:name result)
+                                     :description (:description result)
+                                     :updated_at  (:updated_at result)
+                                     :created_at  (:created_at result)}
+                                    :weak_match (when (:weak_match result) true)
+                                    :in_library (when indexed-engine?
+                                                  (contains? collections/library-collection-types (:type collection))))]
     (case model
       "database"
       common-fields
@@ -116,7 +129,22 @@
                   :collection  collection-info})
           (m/assoc-some :curated curated
                         :display (:display result)
-                        :moderated_status moderated_status)))))
+                        :moderated_status (when (contains? counted :verified) moderated_status))))))
+
+(defn- mark-synced-collections
+  "While synced content is official, set `:is_remote_synced` to true on the `:collection` of each of `results` that is
+  in a synced Collection."
+  [results]
+  (let [coll-ids   (when (contains? (collections.curation/official-signals) :is_remote_synced)
+                     (into #{} (comp (keep #(get-in % [:collection :id])) (filter pos-int?)) results))
+        synced-ids (when (seq coll-ids)
+                     (into #{}
+                           (keep (fn [[id coll]] (when (:is_remote_synced coll) id)))
+                           (queries.core/collection-curation-info-by-id coll-ids)))]
+    (cond->> results
+      (seq synced-ids) (map #(cond-> %
+                               (synced-ids (get-in % [:collection :id]))
+                               (assoc-in [:collection :is_remote_synced] true))))))
 
 (defn- enrich-with-collection-descriptions
   "Fetch and merge collection descriptions for all search results that have collection IDs."
@@ -322,32 +350,59 @@
   5)
 
 (def ^:private search-turns
-  "Turns for running a search, as `{:permits semaphore, :wait-ms ms}`.
+  "Turns for running a search, as `{:permits semaphore, :limit n, :wait-ms ms}`.
   Each search holds an app-DB connection, so one limit shared by every call keeps concurrent Metabot searches from
   taking the whole pool. A search waits at most `:wait-ms` for a turn, the app-DB pool's checkout timeout."
   (system/mutable-component-handle ::search-turns
                                    (constantly {:permits (Semaphore. max-concurrent-searches true)
+                                                :limit   max-concurrent-searches
                                                 :wait-ms 30000})))
 
+(defmethod analytics.core/pull-collector ::search-turns [_]
+  ;; Reading the semaphore is cheap, so every scrape refreshes the gauges.
+  {:min-interval-s 0
+   :f (fn []
+        (let [{:keys [^Semaphore permits limit]} @search-turns]
+          (analytics/set-gauge! :metabase-search/permits-in-use (- limit (.availablePermits permits)))
+          (analytics/set-gauge! :metabase-search/permits-waiting (.getQueueLength permits))))})
+
 (defn- with-search-turn
-  "Call `thunk` while holding a turn from [[search-turns]], or throw if none frees up in time."
-  [thunk]
-  (let [{:keys [^Semaphore permits wait-ms]} @search-turns]
-    (if (.tryAcquire permits wait-ms TimeUnit/MILLISECONDS)
-      (try
-        (thunk)
-        (finally
-          (.release permits)))
-      (throw (ex-info "Too many searches are running; try again shortly." {:status-code 503})))))
+  "Call `thunk` while holding a turn from [[search-turns]], or throw if none frees up in time.
+  The wait is the `:queue` stage of `telemetry-caller`."
+  [telemetry-caller query models thunk]
+  (let [{:keys [^Semaphore permits wait-ms]} @search-turns
+        acquired? (volatile! false)]
+    (try
+      (search/with-stage {:telemetry-engine :shared
+                          :telemetry-caller telemetry-caller
+                          :search-string    query
+                          :models           models}
+        :queue
+        #(when-not (search/with-permit-attempt
+                     (fn [] (vreset! acquired? (.tryAcquire permits wait-ms TimeUnit/MILLISECONDS))))
+           (throw (ex-info "Too many searches are running; try again shortly." {:status-code 503}))))
+      (thunk)
+      (catch InterruptedException e
+        ;; Waiting on the semaphore clears the flag, so restore it for the caller.
+        (.interrupt (Thread/currentThread))
+        (throw e))
+      (finally
+        (when @acquired?
+          (.release permits))))))
 
 (defn- run-searches
   "Execute multiple search queries in parallel, at most [[max-concurrent-searches]] at a time across every call.
-  Returns one `{:ranked results}` per query, in order, or `{:error e}` for a query whose search threw or never got a
-  turn, so one failed query doesn't discard the others' results."
-  [search-fn search-engine all-queries]
+  `search-fn` returns `{:ranked results, :engine engine}`.
+  Return a vector with one outcome per query, in order.
+  The outcome of a query that fails or cannot get a turn is `{:error e}`.
+  An interrupt stops the search: it throws `InterruptedException` with the interrupt flag set, and cancels the
+  workers."
+  [telemetry-caller search-fn search-engine all-queries models]
   (let [attempt (fn [query]
                   (try
-                    {:ranked (with-search-turn #(search-fn query search-engine))}
+                    (with-search-turn telemetry-caller query models #(search-fn query search-engine))
+                    (catch InterruptedException e
+                      (throw e))
                     (catch Exception e
                       {:error e})))
         queries (vec all-queries)]
@@ -365,8 +420,14 @@
                           (when (< i (count queries))
                             (aset results i (attempt (nth queries i)))
                             (recur)))))]
-        (run! deref (mapv (fn [_] (future (work)))
-                          (range (min max-concurrent-searches (count queries)))))
+        (let [workers (mapv (fn [_] (future (work)))
+                            (range (min max-concurrent-searches (count queries))))]
+          (try
+            (run! deref workers)
+            (catch InterruptedException e
+              (run! future-cancel workers)
+              (.interrupt (Thread/currentThread))
+              (throw e))))
         (vec results)))))
 
 (defn- confined-collection-id
@@ -402,7 +463,8 @@
   Throws a 400 when `term-queries` or `semantic-queries` holds more than [[max-queries-per-list]] distinct queries."
   [{:keys [term-queries semantic-queries database-id created-at last-edited-at
            entity-types limit metabot profile-id weights
-           created-by archived collection-id offset filters-only? partial-results? vector-selection]}]
+           created-by archived collection-id offset filters-only? partial-results? vector-selection debug?
+           telemetry-caller]}]
   (log/infof "[METABOT-SEARCH] Starting search with params: %s"
              {:term-query-count     (count term-queries)
               :semantic-query-count (count semantic-queries)
@@ -420,7 +482,7 @@
   ;; A repeated query would only repeat a search, so each list is searched without repeats.
   (let [terms           (vec (distinct term-queries))
         phrases         (vec (distinct semantic-queries))
-        ;; The tool schema caps the lists too; this also covers callers that skip it, such as the Agent API.
+        ;; The tool schema caps the lists too; this also covers callers that skip it.
         _               (when (some #(> (count %) max-queries-per-list) [terms phrases])
                           (throw (ex-info (format (str "Pass at most %d keyword queries and %d semantic queries. "
                                                        "Combine related queries or drop some.")
@@ -432,7 +494,7 @@
                           (set (distinct (keep metabot.search-models/entity-type->search-model entity-types)))
                           metabot-search-models)
         _               (log/infof "[METABOT-SEARCH] Converted entity-types %s to search-models %s" entity-types search-models)
-        use-verified?   (:use_verified_content metabot)
+        use-curated?   (curation/curated-search? metabot profile-id)
         ;; The confined collection is a containment boundary, not a default, so a caller-supplied
         ;; collection-id — which the v2 search tool fills from a request filter — can never
         ;; replace it. Unconfined, the caller's collection-id applies.
@@ -442,53 +504,62 @@
         collection-id   (or confined-id collection-id)
         limit           (or limit 50)
         vector-rule     (or vector-selection (metabot.settings/metabot-search-vector-selection))
-        ;; the user's data lens, computed once for every context built below
-        lens            {:is-impersonated-user? (perms/impersonated-user?)
+        engines         (when debug? (atom (sorted-set)))
+        vector-k        (when (= :floor vector-rule) (metabot.settings/metabot-search-vector-k))
+        ;; Reuse the same user restrictions across the per-query and fused-result contexts.
+        restrictions    {:is-impersonated-user? (perms/impersonated-user?)
                          :is-sandboxed-user?    (perms/sandboxed-user?)
                          :is-routed-user?       (perms/routed-user?)}
         ranked-fn       (fn [search-string search-engine]
                           (let [search-context (search/search-context
                                                 (cond-> (merge
-                                                         lens
+                                                         restrictions
                                                          {:search-string                       search-string
                                                           :models                              search-models
-                                                          :table-db-id                         database-id
-                                                          :created-at                          created-at
-                                                          :last-edited-at                      last-edited-at
+                                                          :filters
+                                                          {:database-id    database-id
+                                                           :created-at     created-at
+                                                           :last-edited-at last-edited-at}
                                                           :current-user-id                     api/*current-user-id*
                                                           :is-superuser?                       api/*is-superuser?*
                                                           :filter-items-in-personal-collection "exclude-others"
                                                           :context                             :metabot
-                                                          :archived                            (boolean archived)})
+                                                          :archived?                           (boolean archived)})
                                                   (not= :cutoff vector-rule)
                                                   (assoc :vector-selection vector-rule
-                                                         :vector-k         (metabot.settings/metabot-search-vector-k))
-                                                  use-verified?
-                                                  (assoc :curated true)
+                                                         :vector-k         vector-k)
+                                                  use-curated?
+                                                  (assoc-in [:filters :curated] true)
                                                   weights
                                                   (assoc :weights weights)
                                                   search-engine
                                                   (assoc :search-engine (name search-engine))
                                                   (seq created-by)
-                                                  (assoc :created-by (set created-by))
+                                                  (assoc-in [:filters :creator-id] (set created-by))
                                                   collection-id
-                                                  (assoc :collection collection-id)))
+                                                  (assoc-in [:filters :collection-id] collection-id)))
+                                search-context (cond-> search-context
+                                                 telemetry-caller (assoc :telemetry-caller telemetry-caller))
                                 _              (log/infof "[METABOT-SEARCH] Search context models: %s"
                                                           (:models search-context))
                                 ;; No :limit/:offset in the per-query context — ranked-results returns the
                                 ;; full ranked pool; the fused ranking is paginated once, below. Applying
                                 ;; offset per query before fusion would page the offset-N tail of each
                                 ;; ranking, which is not the tail of the fused ranking.
-                                ranked         (search/ranked-results search-context)]
+                                ranked         (search/ranked-results
+                                                (cond-> search-context
+                                                  engines (assoc :on-engine #(swap! engines conj (name %)))))]
                             (log/infof "[METABOT-SEARCH] Query returned entity types: %s"
                                        (frequencies (map :model ranked)))
-                            ranked))
+                            {:ranked ranked, :engine (:search-engine search-context)}))
         ranked-fn*      (fn [search-engine queries]
                           (let [searches (search.engine/disjunction search-engine queries)
                                 ;; An engine may fold the queries into one search; a failure is then charged to
                                 ;; every query that search held.
                                 covered  (if (= 1 (count searches)) [queries] (map vector queries))]
-                            (mapv #(assoc %1 :queries %2) (run-searches ranked-fn search-engine searches) covered)))
+                            (mapv #(assoc %1 :queries %2)
+                                  (run-searches telemetry-caller ranked-fn search-engine searches search-models)
+                                  covered)))
         ;; NOTE: if we add more semantic engines, e.g. 3rd party vector dbs, we'll need to make this more maintainable
         semantic?       #{:search.engine/semantic}
         semantic-engine (u/seek semantic? (search.engine/active-engines))
@@ -499,7 +570,7 @@
                           (and filters-only?
                                (empty? terms)
                                (empty? phrases))
-                          [[{:ranked (with-search-turn #(ranked-fn nil nil))}]]
+                          [[(with-search-turn telemetry-caller nil search-models #(ranked-fn nil nil))]]
 
                           ;; Perform semantic and non-semantic search respectively, then fuse results.
                           semantic-engine
@@ -512,6 +583,7 @@
                           :else
                           [(ranked-fn* nil (distinct (concat terms phrases)))])
         outcomes        (apply concat engine-outcomes)
+        page-engines    (into #{} (keep :engine) outcomes)
         failed          (filter :error outcomes)
         _               (when (seq failed)
                           (when (or (not partial-results?) (every? :error outcomes))
@@ -533,33 +605,45 @@
         fused-ranked    (concat strong weak)
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit), so only the returned page is hydrated.
-        {:keys [data]}  (search/search-results
-                         (search/search-context (merge lens
-                                                       {:search-string      nil
-                                                        :models             search-models
-                                                        :current-user-id    api/*current-user-id*
-                                                        :is-superuser?      api/*is-superuser?*
-                                                        :offset             (or offset 0)
-                                                        :limit              limit}))
-                         search/model-set
-                         (vec fused-ranked))]
-    ;; validate-and-enrich-documents drops stale/unreadable document hits and attaches live write
-    ;; permission. Transforms need no such post-filter: they are :visibility :superuser in search, so
-    ;; a non-superuser never has one in results to begin with.
-    (-> (->> data
-             (map postprocess-search-result)
-             enrich-with-collection-descriptions
-             enrich-with-database-engines
-             enrich-with-portable-entity-ids
-             enrich-with-metric-sources
-             enrich-with-measure-segment-base-tables
-             (validate-and-enrich-documents (boolean archived)))
-        (vary-meta assoc
-                   ;; Every hit pages, weak ones included; only the strong ones count as matches, so a page of
-                   ;; weak hits doesn't promise more.
-                   :total (count fused-ranked)
-                   :strong-total (count strong)
-                   :failed-queries (into [] (comp (mapcat :queries) (distinct)) failed)))))
+        page-ctx        (assoc (search/search-context (merge restrictions {:search-string   nil
+                                                                           :models          search-models
+                                                                           :current-user-id api/*current-user-id*
+                                                                           :is-superuser?   api/*is-superuser?*
+                                                                           :offset-int      (or offset 0)
+                                                                           :limit-int       limit}))
+                               :telemetry-caller telemetry-caller
+                               :telemetry-query-length (reduce max 0 (map count (concat terms phrases)))
+                               :telemetry-engine (case (count page-engines)
+                                                   0 :unknown
+                                                   1 (first page-engines)
+                                                   :mixed))
+        {:keys [data total]}
+        (search/search-results page-ctx search/model-set (vec fused-ranked))
+        ;; Live document validation can remove stale and unreadable hits from the ranked page.
+        visible         (search/with-stage page-ctx :enrich
+                          #(->> data
+                                mark-synced-collections
+                                (map postprocess-search-result)
+                                enrich-with-collection-descriptions
+                                enrich-with-database-engines
+                                enrich-with-portable-entity-ids
+                                enrich-with-metric-sources
+                                enrich-with-measure-segment-base-tables
+                                (validate-and-enrich-documents (boolean archived))
+                                vec))
+        strong-total    (count strong)]
+    (vary-meta visible merge
+               (cond-> {:total          total
+                        :strong-total   strong-total
+                        :failed-queries (into [] (comp (mapcat :queries) (distinct)) failed)}
+                 debug? (assoc :search-debug {:engines          (vec @engines)
+                                              :vector_selection vector-rule
+                                              :vector_k         vector-k
+                                              :candidates       total
+                                              :close_candidates strong-total
+                                              :page_candidates  (count data)
+                                              :visible          (count visible)
+                                              :beyond_page      (max 0 (- total (or offset 0) (count data)))})))))
 
 (defn- table-refs->results
   [ids]
@@ -587,8 +671,8 @@
         id->coll  (when (seq coll-ids)
                     (u/index-by :id (metabot.db/collection-summaries coll-ids)))
         ;; verified is already a set (t2/select-fn-set), possibly nil when there were no ids
-        verified  (when (seq ids)
-                    (metabot.db/verified-item-ids ids "card"))]
+        verified  (when (and (seq ids) (contains? (collections.curation/official-signals) :verified))
+                    (queries.core/verified-item-ids ids "card"))]
     (for [id ids
           :let [c (id->card id)]
           :when c]
@@ -672,8 +756,8 @@
     (conj (str "Only these entity types were searched: " (str/join ", " (sort (set entity_types)))
                ". If other types could match, add them to `entity_types`."))
 
-    (:use_verified_content metabot)
-    (conj "This Metabot searches only curated content, such as verified items and items in official collections.")
+    (curation/curated-search? metabot profile-id)
+    (conj "This Metabot searches only curated content.")
 
     (confined-collection-id metabot profile-id)
     (conj "This Metabot searches only inside its own collection.")))
@@ -682,26 +766,49 @@
   "Format search results as an LLM-ready string. `limit` is the page size the search asked for, and `restrictions`
   are the [[search-restrictions]] that explain an empty result."
   [results limit restrictions]
-  (let [results-xml                    (llm-shape/search-results->xml results)
-        {:keys [strong-total failed-queries]} (meta results)
-        weak-count                     (count (filter :weak_match results))]
+  (let [{:keys [total strong-total failed-queries]} (meta results)
+        results-xml    (llm-shape/search-results->xml results)
+        shown          (count results)
+        weak-count     (count (filter :weak_match results))
+        ;; Live validation can drop rows after pagination. The ranked counts still include them.
+        shortened?     (and total (< shown (min limit total)))
+        more?          (and total (< limit total))
+        candidate-hint (cond
+                         (and strong-total (< limit strong-total))
+                         (if (< limit max-search-limit)
+                           (str "Raise `limit` (max " max-search-limit ") to check more close candidates.")
+                           "More close candidates were retrieved. Use a more specific query to narrow the search.")
+
+                         (and shortened? more?)
+                         (if (< limit max-search-limit)
+                           (str "Raise `limit` (max " max-search-limit ") to check the remaining candidates.")
+                           "More candidates were retrieved. Use a more specific query to narrow the search."))]
     (te/lines
      "<result>"
      results-xml
      ""
-     ;; Search caps each ranked pool, so the total is a lower bound.
-     (if (and strong-total (< limit strong-total))
-       (str "Showing " (count results) " of at least " strong-total " results. "
-            "To see more, raise `limit` (max " max-search-limit ") or make the queries more specific.")
-       (str "Total results: " (count results)))
+     (cond
+       (and more? shortened?)
+       (str "Showing " shown " of " total " retrieved candidates.")
+
+       candidate-hint
+       (str "Results on this page: " shown)
+
+       (and more? strong-total)
+       (str "Showing " shown " of " total " retrieved results ("
+            strong-total " " (u/format-plural strong-total "close match" "close matches") ").")
+
+       :else
+       (str "Total results: " shown))
+     (when (pos? shown) candidate-hint)
      (when (seq failed-queries)
        (str "The search failed for " (str/join ", " (map #(str "\"" (llm-shape/escape-xml %) "\"") failed-queries))
             ", so these results may be incomplete. "
             "If what you need isn't listed, tell the user the search was incomplete."))
-     (when (< 0 weak-count (count results))
+     (when (< 0 weak-count shown)
        (str "Results marked weak_match=\"true\" are only loosely related by meaning to the semantic queries. "
             "Check their names and descriptions before using one."))
-     (when (and (seq results) (= weak-count (count results)))
+     (when (and (pos? shown) (= weak-count shown))
        ["<no-close-matches>"
         restrictions
         (str "None of these results is close in meaning to the semantic queries. They are the nearest ones found. "
@@ -712,12 +819,11 @@
      (when (empty? results)
        ["<no-results>"
         restrictions
-        (str "Retry once with shorter `keyword_queries`: one or two words each, with synonyms as separate entries. "
-             "If that also finds nothing, tell the user instead of searching again.")
+        (or candidate-hint
+            (str "Retry once with shorter `keyword_queries`: one or two words each, with synonyms as separate entries. "
+                 "If that also finds nothing, tell the user instead of searching again."))
         "</no-results>"])
-     "</result>"
-     "<instructions>"
-     instructions/search-result-instructions "</instructions>")))
+     "</result>")))
 
 ;; Field-level descriptions surface to the model as JSON-Schema `description`s on the
 ;; tool's input parameters (via `malli.json-schema` in `metabase.metabot.self.claude`).
@@ -759,12 +865,12 @@
    :text (apply str "Find the data with `read_resource` instead: " uri-text)})
 
 (mr/def ::search-scope
-  "What a search reaches: the collection or database it is limited to, if any. `verified-only` is true when the
-  search is limited to verified content but `read_resource` is not, as in the profiles exempt from curation."
+  "What a search reaches: the collection or database it is limited to, if any. `curated-only` is true when the
+  search is limited to curated content but `read_resource` is not, as in the profiles exempt from curation."
   [:map {:closed true}
    [:collection-id [:maybe :int]]
    [:database-id   [:maybe :int]]
-   [:verified-only :boolean]])
+   [:curated-only :boolean]])
 
 (defn search-scope
   "The [[::search-scope]] of a search for the Metabot row `metabot`.
@@ -773,15 +879,15 @@
   [metabot profile-id database-id]
   {:collection-id (confined-collection-id metabot profile-id)
    :database-id   database-id
-   :verified-only (and (boolean (:use_verified_content metabot))
+   :curated-only  (and (curation/curated-search? metabot profile-id)
                        (not (shared/curated-only?)))})
 
 (defn browse-steps
   "The recovery steps that find with `read_resource` what a search over a [[::search-scope]] could have found.
-  They browse only what the search was limited to, so a `verified-only` scope gets none."
-  [{:keys [collection-id database-id verified-only]}]
+  They browse only what the search was limited to, so a `curated-only` scope gets none."
+  [{:keys [collection-id database-id curated-only]}]
   (cond
-    verified-only
+    curated-only
     []
 
     collection-id
@@ -805,7 +911,8 @@
   "No search index can serve the query: the search threw an error that `search/index-not-found?` accepts.
 
   Every failure gets [[no-retry-step]], because each retry uses an iteration and logs a stack trace."
-  {:payload ::search-scope}
+  {:payload     ::search-scope
+   :status-code 503}
   [scope]
   {:message  "Search failed."
    :recovery (conj (browse-steps scope) no-retry-step)})
@@ -817,7 +924,8 @@
                              :term-queries     keyword_queries
                              :entity-types     (or (seq entity_types) (vec default-types))
                              :limit            limit
-                             :partial-results? true}
+                             :partial-results? true
+                             :telemetry-caller :metabot}
                             search-opts)
         results      (try
                        (search opts)
@@ -830,18 +938,20 @@
                          ;; The runtime logs a recoverable error at debug level, without its cause.
                          (log/error e "Metabot search failed")
                          (search-failed! (search-scope (:metabot opts) (:profile-id opts) (:database-id opts)))))
-        restrictions (search-restrictions default-types search-opts args)]
-    {:output (format-search-output results limit restrictions)
-     :structured-output (cond-> {:result-type :search
-                                 :data results
-                                 :total_count (count results)}
-                          (empty? results) (assoc :empty_reason (cond
-                                                                  (seq (:failed-queries (meta results))) "incomplete"
-                                                                  (seq restrictions)                     "restricted"
-                                                                  :else                                  "no_match")))
-     :data-parts [(streaming/search-results-part
-                   {:total_count (count results)
-                    :results (mapv search-result->item results)})]}))
+        restrictions (search-restrictions default-types search-opts args)
+        failed-queries (:failed-queries (meta results))]
+    (with-meta {:output            (format-search-output results limit restrictions)
+                :structured-output (cond-> {:result-type :search
+                                            :data        results
+                                            :total_count (count results)}
+                                     (empty? results) (assoc :empty_reason (cond
+                                                                             (seq failed-queries) "incomplete"
+                                                                             (seq restrictions)  "restricted"
+                                                                             :else               "no_match")))
+                :data-parts        [(streaming/search-results-part
+                                     {:total_count (count results)
+                                      :results     (mapv search-result->item results)})]}
+               {:failed-queries failed-queries})))
 
 (def ^:private semantic-queries-schema
   [:sequential {:max           max-queries-per-list
@@ -928,20 +1038,31 @@
      :scope scope/agent-search
      :metabot/title-fn search-display})
   (handle [_ {:keys [database_id semantic_queries keyword_queries] :as args} {:keys [metabot]}]
-    (let [queries (concat semantic_queries keyword_queries)]
-      (when (or (empty? queries) (some str/blank? queries))
-        (missing-query! {})))
-    (when (contains? args :database_id)
-      (check-search-database! database_id))
-    (do-search default-types
-               (cond-> (assoc search-opts :metabot metabot)
-                 (contains? args :database_id) (assoc :database-id database_id))
-               args)))
+    (search/with-operation :metabot
+      (fn []
+        (let [queries (concat semantic_queries keyword_queries)]
+          (when (or (empty? queries) (some str/blank? queries))
+            (missing-query! {})))
+        (when (contains? args :database_id)
+          (check-search-database! database_id))
+        (do-search default-types
+                   (cond-> (assoc search-opts :metabot metabot)
+                     (contains? args :database_id) (assoc :database-id database_id))
+                   args)))))
+
+(def ^:private result-rules
+  "How to use search results."
+  (str "Results are ranked, best first. Check that a result fits the request (description, fields) before you use "
+       "it. Prefer verified or curated dashboards, questions and metrics; treat models as a fallback. Only a result "
+       "with `can_write=true` can be a place to save to."))
 
 (def search-tool
   "The general `search` tool."
   (->SearchTool
-   "Find tables, models, metrics, measures, segments, dashboards, documents, and saved questions by topic across the instance. Use it when you don't know where something lives; once you have a hit, drill into it with read_resource rather than searching the same concept again."
+   (str "Find tables, models, metrics, measures, segments, dashboards, documents, and saved questions by topic "
+        "across the instance. Use it when you don't know where something lives; once you have a hit, pass its `uri` "
+        "to read_resource rather than searching the same concept again.\n\n"
+        result-rules)
    search-schema general-entity-types {}))
 
 (def ^:private sql-search-schema
@@ -955,7 +1076,8 @@
 (def sql-search-tool
   "The SQL `search` tool."
   (->SearchTool
-   "Find SQL-queryable data sources (tables and models) within a specific database by topic."
+   (str "Find SQL-queryable data sources (tables and models) within a specific database by topic.\n\n"
+        "Results are ranked, best first. Check the fields of a result before you use it.")
    sql-search-schema (sorted-set "model" "table") {}))
 
 (def ^:private nlq-search-schema
@@ -968,5 +1090,6 @@
 (def nlq-search-tool
   "The NLQ `search` tool."
   (->SearchTool
-   "Find NLQ-queryable data sources by topic, or find dashboards and documents as save destinations."
+   (str "Find NLQ-queryable data sources by topic, or find dashboards and documents as save destinations.\n\n"
+        result-rules)
    nlq-search-schema ["metric" "measure" "segment" "model" "question" "table"] {:profile-id "nlq"}))

@@ -85,7 +85,7 @@ If you want an easier way to embed different views of data for different custome
 
 ### Guest embedding with JWT authorization
 
-![Guest embedding with JWT authorization.](./images/signed-embedding-jwt.png)
+![Guest embedding with JWT authorization.](https://cdn.metabase.com/docs/c2d2b81cc27eec8ec6783496942998d7d881b314d790bdb59854f0882fa087f7/signed-embedding-jwt.png)
 
 This diagram illustrates how an embed gets secured by a signed JWT:
 
@@ -157,7 +157,7 @@ The flow might look something like this:
 
 1. A customer logs into our web app.
 2. Our app backend looks up the customer's `account_id` based on the account email used during login.
-3. Our app backend uses Metabase's [secret key](./guest-embedding.md#regenerating-the-embedding-secret-key) to [generate the embedding URL](./guest-embedding.md#how-guest-embedding-works) with a signed JWT. The signed JWT encodes the query parameters to filter the Accounts dashboard on `Account ID = account_id`.
+3. Our app backend uses Metabase's [secret key](./guest-embedding.md#generating-the-embedding-secret-key) to [generate the embedding URL](./guest-embedding.md#how-guest-embedding-works) with a signed JWT. The signed JWT encodes the query parameters to filter the Accounts dashboard on `Account ID = account_id`.
 4. Metabase returns the filtered dashboard at the guest embedding URL.
 5. Our app frontend displays the filtered dashboard in an iframe.
 
@@ -172,7 +172,7 @@ Modular embedding (including using the [SDK](./sdk/introduction.md)), and [full-
 - [Columns](../permissions/row-and-column-security.md#custom-row-and-column-security-use-a-sql-question-to-create-a-custom-view-of-a-table)
 - [Other data permissions](../permissions/data.md), such as data download permissions or SQL access.
 
-![Full app embedding with SSO.](./images/full-app-embedding-sso.png)
+![Full app embedding with SSO.](https://cdn.metabase.com/docs/131d6f82f5f445d7a4b64fdbc63faa39db0c179afeb565fe1d67960bf9b44a61/full-app-embedding-sso.png)
 
 This diagram shows you how a full app embed gets secured with [SSO](../people-and-groups/start.md#sso-for-metabase-pro-and-enterprise-plans):
 

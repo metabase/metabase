@@ -1,1 +1,1 @@
-export { CollectionTreeNodeList } from "./CollectionTreeNodeList";
+export * from "./CollectionTreeNodeList";

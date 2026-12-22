@@ -569,7 +569,7 @@
        (is (nil? (provisioning #(driver/destroy-workspace-isolation! :postgres database workspace))))
        (is (not (role-exists? spec user)))))))
 
-(deftest destroy-maps-a-refused-drop-to-a-409-test
+(deftest ^:parallel destroy-maps-a-refused-drop-to-a-409-test
   (testing "a DROP OWNED or DROP USER this login may not run is a 409 saying what to grant"
     (let [e (#'postgres/drop-user-error "mb__isolation_abcde_1"
                                         (java.sql.SQLException. "ERROR: permission denied to drop objects" "42501"))]

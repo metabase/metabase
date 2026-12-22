@@ -1,0 +1,11 @@
+/* A class, so the transition and the visibility timing stay together */
+.fade {
+  transition: opacity 0.5s;
+
+  &.hidden {
+    visibility: hidden;
+    transition:
+      opacity 0.5s,
+      visibility 0s;
+  }
+}

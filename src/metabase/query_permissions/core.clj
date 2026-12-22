@@ -31,14 +31,3 @@
   ResolvedSourceIds
   stamped-resolved-source-ids
   verified-resolved-source-ids])
-
-(defmacro with-card-instances
-  "Provide a map of Card ID -> instance to use instead of hitting a metadata provider for more efficient perms
-  calculation.
-
-  TODO -- we should just rework the functions in question to take an explicit metadata provider that you can pre-warm
-  as needed. I guess the one thing stopping is us that 'transient dashboards' create Cards that don't even have
-  integer IDs yet. Maybe we can think of a way to decouple this stuff. -- Cam"
-  [card-id->instance & body]
-  `(binding [metabase.query-permissions.impl/*card-instances* ~card-id->instance]
-     ~@body))

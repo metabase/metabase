@@ -1,5 +1,6 @@
 (ns metabase-enterprise.permission-debug.reasons-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.permission-debug.impl :as permission-debug.impl]
    [metabase.audit-app.core :as audit]
@@ -8,9 +9,11 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
+   [metabase.query-processor :as qp]
    [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
@@ -40,6 +43,17 @@
   (let [response (mt/user-http-request user-id :post (format "card/%d/query" card-id))]
     (when-not (= "completed" (:status response))
       (str (or (:error response) response)))))
+
+(defn- run-failure
+  "The messages of what the server throws when the User with `user-id` runs the question with `card-id`. The response
+  to a person with row and column security leaves them out."
+  [user-id card-id]
+  (try
+    (request/with-current-user user-id
+      (qp/process-query (t2/select-one-fn :dataset_query :model/Card :id card-id)))
+    nil
+    (catch Throwable e
+      (str/join "\n" (keep ex-message (u/full-exception-chain e))))))
 
 (defn- table-query
   "A query of the test data Table `table-name`."
@@ -455,7 +469,10 @@
                            {:group_id second-id :db_id (mt/id) :attribute "role"})]
             (when (= :sandbox second-policy)
               (grant-venues! second-group))
-            (is (re-find refusal (str (run-error user-id card-id))))
+            (testing "the run fails for that reason"
+              (is (re-find refusal (str (run-failure user-id card-id)))))
+            (testing "and the person is told only that it failed"
+              (is (= "There was a problem running this query." (run-error user-id card-id))))
             (let [result (debug :card/query user-id card-id)]
               (is (= (if (= :sandbox second-policy) ["Analysts" "Sales"] ["Sales"])
                      (sort (map :group-name (:sandboxes (table-entry result "Venues"))))))

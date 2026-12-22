@@ -1,5 +1,7 @@
 import type {
+  ActionTestId,
   CardId,
+  CardTestId,
   CollectionId,
   DatabaseId,
   ErdParams,
@@ -9,8 +11,11 @@ import type {
   SchemaName,
   SegmentId,
   TableId,
+  TestFixtureId,
   WritebackActionId,
 } from "metabase-types/api";
+
+import { type DataTestRunListParams, dataTestRuns } from "./data-testing";
 
 const ROOT_URL = "/data-studio";
 
@@ -163,6 +168,13 @@ export function dataStudioPublishedTableSegmentDependencies(
   return `${dataStudioPublishedTableSegment(tableId, segmentId)}/dependencies`;
 }
 
+export function dataStudioPublishedTableSegmentTestList(
+  tableId: TableId,
+  segmentId: SegmentId,
+) {
+  return `${dataStudioPublishedTableSegment(tableId, segmentId)}/tests`;
+}
+
 type DataModelSegmentParams = {
   databaseId: DatabaseId;
   schemaName: SchemaName;
@@ -189,6 +201,12 @@ export function dataStudioDataModelSegmentDependencies(
   params: DataModelSegmentParams,
 ) {
   return `${dataStudioDataModelSegment(params)}/dependencies`;
+}
+
+export function dataStudioDataModelSegmentTestList(
+  params: DataModelSegmentParams,
+) {
+  return `${dataStudioDataModelSegment(params)}/tests`;
 }
 
 export function newDataStudioDataModelSegment({
@@ -296,6 +314,22 @@ export function dataStudioMetricHistory(cardId: CardId) {
   return `${dataStudioMetric(cardId)}/history`;
 }
 
+export function dataStudioMetricTestList(cardId: CardId) {
+  return `${dataStudioMetric(cardId)}/tests`;
+}
+
+export function dataStudioMetricTest(cardId: CardId, testId: CardTestId) {
+  return `${dataStudioMetricTestList(cardId)}/${testId}`;
+}
+
+export function dataStudioMetricTestRuns(
+  cardId: CardId,
+  testId: CardTestId,
+  params?: DataTestRunListParams,
+) {
+  return dataTestRuns(dataStudioMetricTest(cardId, testId), params);
+}
+
 type DataStudioSchemaViewerParams = {
   databaseId: DatabaseId;
   schema?: SchemaName;
@@ -339,6 +373,18 @@ export function dataStudioSchemaViewer(args?: DataStudioSchemaViewerParams) {
 
 export function dataStudioGlossary() {
   return `${dataStudio()}/glossary`;
+}
+
+export function dataStudioTestFixtures() {
+  return `${dataStudio()}/test-fixtures`;
+}
+
+export function dataStudioTestFixture(fixtureId: TestFixtureId) {
+  return `${dataStudioTestFixtures()}/${fixtureId}`;
+}
+
+export function dataStudioTestFixtureTests(fixtureId: TestFixtureId) {
+  return `${dataStudioTestFixture(fixtureId)}/tests`;
 }
 
 export function dataStudioGitSync() {
@@ -389,6 +435,25 @@ export function dataStudioActionRun(actionId: WritebackActionId) {
 
 export function dataStudioActionSettings(actionId: WritebackActionId) {
   return `${dataStudioAction(actionId)}/settings`;
+}
+
+export function dataStudioActionTestList(actionId: WritebackActionId) {
+  return `${dataStudioAction(actionId)}/tests`;
+}
+
+export function dataStudioActionTest(
+  actionId: WritebackActionId,
+  testId: ActionTestId,
+) {
+  return `${dataStudioActionTestList(actionId)}/${testId}`;
+}
+
+export function dataStudioActionTestRuns(
+  actionId: WritebackActionId,
+  testId: ActionTestId,
+  params?: DataTestRunListParams,
+) {
+  return dataTestRuns(dataStudioActionTest(actionId, testId), params);
 }
 
 export function newDataStudioAction() {

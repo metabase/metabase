@@ -38,6 +38,7 @@
    ::no-output                  400  ; An expectation compares the output of a subject that writes and has none.
    ::invalid-parameters         400  ; The test's parameter values do not fit the action: a hidden or unknown parameter.
    ::parameters-not-taken       400  ; A test sets parameter values for a subject type that takes none.
+   ::duplicate-name             400  ; A saved test would have the same name as another test of its subject.
 
    ;; 403 — the current user
    ::impersonated-user          403  ; The user's connection to the subject's database is impersonated.
@@ -54,7 +55,10 @@
    ::expectation-failed         422  ; An expectation's own query failed to execute.
    ::unsupported-action         422  ; Not a query action (an implicit action, say).
    ::actions-disabled           422  ; The action's database does not support actions, or has them turned off.
-   ::shared-write-login         422  ; The subject modifies tables, and its database has no writable connection.
+   ::routing-database           422  ; The subject's database is a router or a destination of database routing.
+   ::shared-write-login         422  ; The subject's database has no writable connection, or a copy of its default one.
+   ::writable-default-login     422  ; The database's default login may insert, update or delete on a table.
+   ::privilege-check-failed     422  ; The default login's table privileges could not be read.
 
    ;; 501 — not built yet
    ::unsupported-format         501  ; The expectation is of a type the schema knows and no `build` method handles.

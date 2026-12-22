@@ -1,4 +1,4 @@
-(ns metabase.actions-rest.db
+(ns ^{:instrument/args true} metabase.actions-rest.db
   "Application database queries for the actions REST module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
@@ -38,8 +38,3 @@
   "The name, id, public uuid, and model id of the unarchived Actions that are publicly shared."
   []
   (t2/select [:model/Action :name :id :public_uuid :model_id], :public_uuid [:not= nil], :archived false))
-
-(mu/defn database
-  "The Database with `database-id`, or nil."
-  [database-id :- ::lib.schema.id/database]
-  (t2/select-one :model/Database :id database-id))

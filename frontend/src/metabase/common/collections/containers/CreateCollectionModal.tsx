@@ -18,12 +18,14 @@ export interface CreateCollectionModalOwnProps extends Omit<
   onCreate?: (collection: Collection) => void;
   onClose: () => void;
   shouldNavigateOnCreate?: boolean;
+  isRemoteSynced?: boolean;
 }
 
 function CreateCollectionModal({
   onCreate,
   onClose,
   shouldNavigateOnCreate = true,
+  isRemoteSynced,
   ...props
 }: CreateCollectionModalOwnProps) {
   const navigate = useNavigate();
@@ -31,7 +33,10 @@ function CreateCollectionModal({
 
   const handleCreate = useCallback(
     async (values: CreateCollectionProperties) => {
-      const collection = await createCollection(values).unwrap();
+      const collection = await createCollection({
+        ...values,
+        is_remote_synced: isRemoteSynced,
+      }).unwrap();
 
       if (typeof onCreate === "function") {
         onCreate(collection);
@@ -46,7 +51,14 @@ function CreateCollectionModal({
         navigate(getCollectionLocationUrl(collection));
       }
     },
-    [createCollection, onCreate, onClose, shouldNavigateOnCreate, navigate],
+    [
+      createCollection,
+      isRemoteSynced,
+      onCreate,
+      onClose,
+      shouldNavigateOnCreate,
+      navigate,
+    ],
   );
 
   return (

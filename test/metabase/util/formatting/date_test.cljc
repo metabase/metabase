@@ -8,7 +8,7 @@
    [metabase.util.log.capture :as log.capture]
    [metabase.util.time :as u.time])
   #?(:clj (:import
-           java.util.Locale)))
+           (java.util Locale))))
 
 #?(:cljs (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me))
 

@@ -254,7 +254,7 @@ describe("ActionDefinitionPage", () => {
     fetchMock.modifyRoute("action-2-put", {
       response: {
         status: 400,
-        body: "An implicit action needs a table with exactly one primary key.",
+        body: "The action Create needs a table with exactly one primary key.",
       },
     });
 
@@ -262,7 +262,7 @@ describe("ActionDefinitionPage", () => {
 
     expect(
       await screen.findByText(
-        "Failed to update action: An implicit action needs a table with exactly one primary key.",
+        "Failed to update action: The action Create needs a table with exactly one primary key.",
       ),
     ).toBeInTheDocument();
   });

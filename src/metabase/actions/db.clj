@@ -1,4 +1,4 @@
-(ns metabase.actions.db
+(ns ^{:instrument/args true} metabase.actions.db
   "Application database queries for the actions module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -9,7 +9,6 @@
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.queries.card-schema :as queries.card-schema]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.util :as u]
@@ -33,7 +32,8 @@
   (remote-sync/synced-fk-clause alias :action_id :model/Action opts))
 
 (mu/defn synced-actions-clause :- [:fn vector?]
-  "The clause over the Action table aliased `alias` selecting the actions remote sync syncs."
+  "The clause over the Action table aliased `alias` selecting the actions remote sync syncs: those in synced
+  collections, and with the Library those in the root that belong to no model."
   [alias :- :keyword
    opts  :- ::remote-sync.schema/synced-filter-opts]
   [:and
@@ -41,9 +41,10 @@
      [:= (u/qualified-key alias :archived) false])
    [:or
     (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)
-    [:and
-     [:= (u/qualified-key alias :collection_id) nil]
-     [:= (u/qualified-key alias :model_id) nil]]]])
+    (when (:library-synced? opts)
+      [:and
+       [:= (u/qualified-key alias :collection_id) nil]
+       [:= (u/qualified-key alias :model_id) nil]])]])
 
 (mu/defn database-for-action
   "The Database the Action with `action-id` runs against: its query's, or its model's or table's for an implicit action,
@@ -94,21 +95,6 @@
   "The Collections with `collection-ids` that exist, by id."
   [collection-ids :- [:sequential {:min 1} ::lib.schema.id/collection]]
   (app-db/select-batched-map #(t2/select-pk->fn identity :model/Collection :id [:in %]) collection-ids))
-
-(mu/defn action
-  "The Action with `action-id`, or nil."
-  [action-id :- ::lib.schema.id/action]
-  (t2/select-one :model/Action :id action-id))
-
-(mu/defn action-collection-id
-  "The Collection id of the Action with `action-id`, or nil."
-  [action-id :- ::lib.schema.id/action]
-  (t2/select-one-fn :collection_id [:model/Action :collection_id] :id action-id))
-
-(mu/defn table
-  "The Table with `table-id`, or nil."
-  [table-id :- [:maybe ::lib.schema.id/table]]
-  (t2/select-one :model/Table :id table-id))
 
 (mu/defn tables
   "The Tables with `table-ids`."
@@ -228,6 +214,17 @@
                                                         :where [:in :table.db_id %]})
                                     database-ids))))
 
+(mu/defn model-implicit-action-ids-of-databases :- [:vector ::lib.schema.id/action]
+  "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (let [action (t2/table-name :model/Action)]
+    (app-db/select-batched #(t2/select-pks-vec :model/Action {:join  [[(t2/table-name :model/Card) :card]
+                                                                      [:= :card.id (u/qualified-key action :model_id)]]
+                                                              :where [:and
+                                                                      [:= (u/qualified-key action :type) "implicit"]
+                                                                      [:in :card.database_id %]]})
+                           database-ids)))
+
 (mu/defn implicit-action-ids-of-tables
   "The ids of the Actions whose ImplicitAction writes to one of the Tables with `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
@@ -263,11 +260,6 @@
   "The QueryActions of the Actions with `action-ids`."
   [action-ids :- [:sequential ::lib.schema.id/action]]
   (app-db/select-batched #(t2/select :model/QueryAction :action_id [:in %]) action-ids))
-
-(mu/defn query-action
-  "The QueryAction of the Action with `action-id`, or nil."
-  [action-id :- ::lib.schema.id/action]
-  (t2/select-one :model/QueryAction :action_id action-id))
 
 (mu/defn implicit-action-table-id
   "The Table id of the ImplicitAction of the Action with `action-id`, or nil."
@@ -322,9 +314,9 @@
   "The query-relevant columns of the Card with `card-id`, plus its Collection id and display, or nil."
   [card-id :- ::lib.schema.id/card]
   ;; Spelled out rather than calling `metabase.queries.core/card-query-info`: `queries` loads `actions` (via
-  ;; `driver-api`), so requiring its API namespace back from here is a cyclic load. `queries.card-schema` is the
-  ;; dependency-free namespace that exists for exactly this.
-  (t2/select-one (queries.card-schema/selection [:collection_id :database_id :display]) :id card-id))
+  ;; `driver-api`), so requiring its API namespace back from here is a cyclic load.
+  (t2/select-one [:model/Card :id :entity_id :type :dataset_query :result_metadata :collection_id :database_id :display]
+                 :id card-id))
 
 (mu/defn dashboard-collection-id
   "The Collection id of the Dashboard with `dashboard-id`, or nil."

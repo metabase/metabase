@@ -8,6 +8,7 @@ import {
   type CollectionFormValues,
 } from "metabase/common/collections/schemas";
 import type { EntityType } from "metabase/common/collections/utils";
+import { isLibrarySubCollection } from "metabase/common/collections/utils";
 import type {
   EntityPickerOptions,
   OmniPickerItem,
@@ -21,7 +22,6 @@ import {
   FormTextInput,
   FormTextarea,
 } from "metabase/forms";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
 import { Button, Modal, Stack } from "metabase/ui";
 import type { Collection, CollectionItem } from "metabase-types/api";
 
@@ -136,7 +136,7 @@ export function EditCollectionModal(props: EditCollectionModalProps) {
 function getPickerEntityType(
   collectionType: Collection["type"] | CollectionItem["type"],
 ): EntityType | undefined {
-  if (!PLUGIN_LIBRARY.isLibrarySubCollectionType(collectionType)) {
+  if (!isLibrarySubCollection({ type: collectionType })) {
     return undefined;
   }
 

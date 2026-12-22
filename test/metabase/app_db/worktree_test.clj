@@ -73,7 +73,9 @@
     :model/QueryExecution
     :model/RemoteSyncTask
     :model/TaskHistory
-    :model/TaskRun})
+    :model/TaskRun
+    ;; It records the search indexes of each worktree, whose tables hold that worktree's content.
+    :model/SearchIndexMetadata})
 
 (def ^:private unscoped-tables
   "The models of other tables, without `worktree_id` or the hook; leave instance-wide data unscoped."
@@ -93,7 +95,6 @@
     :model/ContentTranslation
     :model/Session
     :model/User
-    :model/CustomVizPlugin
     :model/DataComplexityScore
     :model/Undo
     :model/DataPermissions
@@ -111,6 +112,8 @@
     :model/Field
     :model/FieldValues
     :model/Table
+    :model/MetadataSyncHashCache
+    :model/MetadataSyncMergedHash
     :model/MetabotConversation
     :model/MetabotFeedback
     :model/MetabotGroupLimit
@@ -136,7 +139,6 @@
     :model/Query
     :model/QueryCache
     :model/RemoteSyncWorktree
-    :model/SearchIndexMetadata
     :model/Secret
     :model/SecurityAdvisory
     :model/SemanticSearchTokenTracking

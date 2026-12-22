@@ -5,39 +5,50 @@ import { useCreateCollectionMutation } from "metabase/api";
 import { CreateCollectionForm } from "metabase/common/collections/components/CreateCollectionForm";
 import type { CreateCollectionProperties } from "metabase/common/collections/components/CreateCollectionForm/CreateCollectionForm";
 import { getUserIsAdmin } from "metabase/current-user";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
-import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useSelector } from "metabase/redux";
 import { ActionIcon, Flex, Icon, Modal, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
+import type { CollectionItem } from "metabase-types/api";
 
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarLink } from "../../SidebarLink";
+import { SidebarSection } from "../../SidebarSection";
 import { CollectionTree } from "../CollectionTree";
-import {
-  useCanAccessTenantSpecificCollections,
-  useCanCreateSharedCollection,
-  useHasExternalCollections,
-  useSharedTenantCollections,
-} from "../hooks";
+import type { CollectionTreeSelection } from "../types";
 
-export function ExternalCollectionsSection() {
-  const hasExternalCollections = useHasExternalCollections();
+type ExternalCollectionsSectionProps = {
+  hasExternalCollections: boolean;
+  sharedTenantCollections: CollectionItem[];
+  canCreateSharedCollection: boolean;
+  canAccessTenantSpecificCollections: boolean;
+  treeSelection: CollectionTreeSelection;
+};
 
+export function ExternalCollectionsSection({
+  hasExternalCollections,
+  ...props
+}: ExternalCollectionsSectionProps) {
   if (!hasExternalCollections) {
     return null;
   }
 
-  return <ExternalCollectionsContent />;
+  return <ExternalCollectionsContent {...props} />;
 }
 
-function ExternalCollectionsContent() {
+type ExternalCollectionsContentProps = {
+  sharedTenantCollections: CollectionItem[];
+  canCreateSharedCollection: boolean;
+  canAccessTenantSpecificCollections: boolean;
+  treeSelection: CollectionTreeSelection;
+};
+
+function ExternalCollectionsContent({
+  sharedTenantCollections,
+  canCreateSharedCollection,
+  canAccessTenantSpecificCollections,
+  treeSelection,
+}: ExternalCollectionsContentProps) {
   const isAdmin = useSelector(getUserIsAdmin);
-  const sharedTenantCollections = useSharedTenantCollections();
-  const { canCreateSharedCollection } = useCanCreateSharedCollection();
-  const { canAccessTenantSpecificCollections } =
-    useCanAccessTenantSpecificCollections();
   const [createCollection] = useCreateCollectionMutation();
   const [isModalOpened, modal] = useDisclosure(false);
 
@@ -72,7 +83,8 @@ function ExternalCollectionsContent() {
           )}
         </Flex>
         <CollectionTree
-          collections={sharedTenantCollections ?? []}
+          collections={sharedTenantCollections}
+          treeSelection={treeSelection}
           aria-label="tenant-collection-tree"
         />
         {canAccessTenantSpecificCollections && (

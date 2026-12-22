@@ -26,11 +26,11 @@ If you're creating a new question, you can view the results as a multi-series vi
 
 For example, we might want to see sales by month and product category. In the **Sample Database** that ships with Metabase, you would count the number of rows, then group by the `Product -> Category` and `Created At`:
 
-![Orders by product category](./images/editor-orders-by-product-category.png)
+![Orders by product category](https://cdn.metabase.com/docs/5b5b1d4165b5d736caede94628329057fb291c089c7378451feeb942d387d41c/editor-orders-by-product-category.png)
 
 Metabase will automatically display a multi-series line chart, with each series representing a different category.
 
-![Multi-series in the query builder](./images/multi-series_query_builder.png)
+![Multi-series in the query builder](https://cdn.metabase.com/docs/53b36951bad168a5b3044d2f97b1d56aaa57ca386b81589e6901e868159ac74f/multi-series_query_builder.png)
 
 Metabase can visualize up to 100 distinct values of a dimension at once, so if you're selecting a field that contains many values, you might need to filter the values.
 
@@ -44,11 +44,11 @@ You can layer multiple questions on a single dashboard card. You can even layer 
 
 3. **Edit the card's visualization**. Still in dashboard edit mode, hover over the question's card and click the **Pencil** icon to edit the card's visualization.
 
-![Edit visualization](./images/edit-visualization.png)
+![Edit visualization](https://cdn.metabase.com/docs/201ab6c1727602d9440eee0d30eabd145ef174633956507ecf0c8b97ecc2f66d/edit-visualization.png)
 
 4. **Add more data**. In the Manage data sidebar on the left, click on **Add more data**.
 
-![Manage data sidebar](./images/add-data.png)
+![Manage data sidebar](https://cdn.metabase.com/docs/15f2f318068b90ae0c3961322cc67162c239c21e90ac4026d63c41c18a84c167/add-data.png)
 
 Metabase will list questions in the left sidebar. Valid questions that you can plot on the card will have a plus sign **+**. You can also swap out the card's current question for a different question, which may update the list of compatible questions.
 
@@ -68,13 +68,13 @@ If you need to compare single numbers to get a sense of how they differ, Metabas
 
 2. **Visualize as a funnel chart**. (Yes, we know you're going for a bar chart, bear with us, you're going to switch the funnel's type to a bar chart.) In dashboard edit mode, hover over the card and click on **Visualize another way**. Metabase will change the visualization to a funnel chart.
 
-![Visualize another way](./images/visualize-another-way.png)
+![Visualize another way](https://cdn.metabase.com/docs/f4d42b613fc8352c80fa778ec323efdfd2195bfb00be9f7de4a4be76bf425636/visualize-another-way.png)
 
 3. **Add more data**. Add another question that returns a single number to the chart.
 
 4. **Set the Funnel type to a bar chart**. Click **Settings** and change **Funnel type** to "Bar chart".
 
-![Set Funnel chart to Bar chart](./images/set-to-bar-chart.png)
+![Set Funnel chart to Bar chart](https://cdn.metabase.com/docs/6f054d6082a56490209ebb32d6f853c7f964f9fc1fced9ddc42fdb62b13da23f/set-to-bar-chart.png)
 
 ## Multi-series charts, values, and legibility
 
@@ -84,7 +84,7 @@ Metabase allows you to add values to multi-series charts, but use this feature s
 
 From the **Visualization > Display** options, you can toggle the option: **Show values on data points**. Metabase will do its best to fit as many values as can fit nicely. You can also force Metabase to show values for all data points by setting the **Values to show** to **All**.
 
-![Add values to multi-series chart](./images/add_values.png)
+![Add values to multi-series chart](https://cdn.metabase.com/docs/e69e5ff99dec505a6bf7fe85c35ecf0bc0a55ef6f3fd060e839b71a81f55a944/add_values.png)
 
 Additionally, you can configure the formatting of the values:
 

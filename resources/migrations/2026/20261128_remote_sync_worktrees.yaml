@@ -7427,9 +7427,15 @@ databaseChangeLog:
 
   - changeSet:
       id: b677rb
+      validCheckSum: ANY
       author: ranquild
       comment: Drop the unique index idx_dashboardcard_series_position_dashboardcard_id, to create it again ending with worktree_id
       dbms: postgresql
+      preConditions:
+        - onFail: MARK_RAN
+        - indexExists:
+            tableName: dashboardcard_series
+            indexName: idx_dashboardcard_series_position_dashboardcard_id
       changes:
         - sql:
             sql: >-
@@ -7749,13 +7755,14 @@ databaseChangeLog:
 
   - changeSet:
       id: u8tmbs
+      validCheckSum: ANY
       author: ranquild
       comment: Make the unique key idx_uniq_metabase_field_user_settings_field_id of metabase_field_user_settings unique per worktree, ending it with worktree_id
       dbms: postgresql
       changes:
         - sql:
             sql: >-
-              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id, worktree_id)
+              ALTER TABLE metabase_field_user_settings DROP CONSTRAINT IF EXISTS idx_uniq_metabase_field_user_settings_field_id, ADD CONSTRAINT idx_uniq_metabase_field_user_settings_field_id UNIQUE (field_id, worktree_id)
       rollback:
         - sql:
             sql: >-
@@ -7777,13 +7784,14 @@ databaseChangeLog:
 
   - changeSet:
       id: gum8dg
+      validCheckSum: ANY
       author: ranquild
       comment: Make the unique key idx_uniq_metabase_table_user_settings_table_id of metabase_table_user_settings unique per worktree, ending it with worktree_id
       dbms: postgresql
       changes:
         - sql:
             sql: >-
-              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id, worktree_id)
+              ALTER TABLE metabase_table_user_settings DROP CONSTRAINT IF EXISTS idx_uniq_metabase_table_user_settings_table_id, ADD CONSTRAINT idx_uniq_metabase_table_user_settings_table_id UNIQUE (table_id, worktree_id)
       rollback:
         - sql:
             sql: >-
@@ -8253,9 +8261,15 @@ databaseChangeLog:
 
   - changeSet:
       id: og176i
+      validCheckSum: ANY
       author: ranquild
       comment: Drop the unique index idx_transform_tag_name, to create it again ending with worktree_id
       dbms: postgresql
+      preConditions:
+        - onFail: MARK_RAN
+        - indexExists:
+            tableName: transform_tag
+            indexName: idx_transform_tag_name
       changes:
         - sql:
             sql: >-
@@ -8591,14 +8605,36 @@ databaseChangeLog:
               ALTER TABLE dashboard_tab DROP INDEX uq_dashboard_tab_entity_id_worktree_id, ADD CONSTRAINT entity_id UNIQUE (entity_id)
 
   - changeSet:
+      id: collapse_series_drop
+      author: ranquild
+      comment: Drop the earlier v66 key only if this database has not replaced it with the worktree key
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            changeSetExecuted:
+              id: zqadkk
+              author: ranquild
+              changeLogFile: migrations/2026/20261128_remote_sync_worktrees.yaml
+        - indexExists:
+            tableName: dashboardcard_series
+            indexName: idx_dashboardcard_series_position_dashboardcard_id
+      changes:
+        - dropIndex:
+            tableName: dashboardcard_series
+            indexName: idx_dashboardcard_series_position_dashboardcard_id
+      rollback:
+
+  - changeSet:
       id: zqadkk
+      validCheckSum: ANY
       author: ranquild
       comment: Make the unique key idx_dashboardcard_series_position_dashboardcard_id of dashboardcard_series unique per worktree, ending it with worktree_id
       dbms: mysql,mariadb
       changes:
         - sql:
             sql: >-
-              ALTER TABLE dashboardcard_series DROP INDEX idx_dashboardcard_series_position_dashboardcard_id, ADD UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id (`position`, dashboardcard_id, worktree_id)
+              ALTER TABLE dashboardcard_series ADD UNIQUE INDEX idx_dashboardcard_series_position_dashboardcard_id (`position`, dashboardcard_id, worktree_id)
       rollback:
         - sql:
             sql: >-
@@ -8885,10 +8921,37 @@ databaseChangeLog:
               ALTER TABLE measure DROP INDEX uq_measure_entity_id_worktree_id, ADD CONSTRAINT entity_id UNIQUE (entity_id)
 
   - changeSet:
+      id: collapse_field_settings_key
+      author: ranquild
+      comment: Create the final worktree key directly when the temporary global key was never created
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            indexExists:
+              tableName: metabase_field_user_settings
+              indexName: idx_uniq_metabase_field_user_settings_field_id
+      changes:
+        - addUniqueConstraint:
+            tableName: metabase_field_user_settings
+            columnNames: field_id, worktree_id
+            constraintName: idx_uniq_metabase_field_user_settings_field_id
+      rollback: # the original replacement below restores the global key before ll09w7/qbgtgr rolls it back
+
+  - changeSet:
       id: wf9dlm
+      validCheckSum: ANY
       author: ranquild
       comment: Make the unique key idx_uniq_metabase_field_user_settings_field_id of metabase_field_user_settings unique per worktree, ending it with worktree_id
       dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: >-
+              SELECT COUNT(*) FROM information_schema.statistics
+              WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'metabase_field_user_settings'
+                AND INDEX_NAME = 'idx_uniq_metabase_field_user_settings_field_id' AND COLUMN_NAME = 'worktree_id'
       changes:
         - sql:
             sql: >-
@@ -8913,10 +8976,37 @@ databaseChangeLog:
               ALTER TABLE metabase_table_indexes DROP INDEX uq_table_indexes_transform_id_index_name, ADD CONSTRAINT uq_table_indexes_transform_id_index_name UNIQUE (transform_id, index_name)
 
   - changeSet:
+      id: collapse_table_settings_key
+      author: ranquild
+      comment: Create the final worktree key directly when the temporary global key was never created
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            indexExists:
+              tableName: metabase_table_user_settings
+              indexName: idx_uniq_metabase_table_user_settings_table_id
+      changes:
+        - addUniqueConstraint:
+            tableName: metabase_table_user_settings
+            columnNames: table_id, worktree_id
+            constraintName: idx_uniq_metabase_table_user_settings_table_id
+      rollback: # the original replacement below restores the global key before ll09w7/qbgtgr rolls it back
+
+  - changeSet:
       id: h0n1na
+      validCheckSum: ANY
       author: ranquild
       comment: Make the unique key idx_uniq_metabase_table_user_settings_table_id of metabase_table_user_settings unique per worktree, ending it with worktree_id
       dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - sqlCheck:
+            expectedResult: 0
+            sql: >-
+              SELECT COUNT(*) FROM information_schema.statistics
+              WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'metabase_table_user_settings'
+                AND INDEX_NAME = 'idx_uniq_metabase_table_user_settings_table_id' AND COLUMN_NAME = 'worktree_id'
       changes:
         - sql:
             sql: >-
@@ -9389,14 +9479,36 @@ databaseChangeLog:
               ALTER TABLE transform_tag DROP INDEX uq_transform_tag_entity_id_worktree_id, ADD CONSTRAINT entity_id UNIQUE (entity_id)
 
   - changeSet:
+      id: collapse_tag_drop
+      author: ranquild
+      comment: Drop the earlier v66 key only if this database has not replaced it with the worktree key
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            changeSetExecuted:
+              id: ductgy
+              author: ranquild
+              changeLogFile: migrations/2026/20261128_remote_sync_worktrees.yaml
+        - indexExists:
+            tableName: transform_tag
+            indexName: idx_transform_tag_name
+      changes:
+        - dropIndex:
+            tableName: transform_tag
+            indexName: idx_transform_tag_name
+      rollback:
+
+  - changeSet:
       id: ductgy
+      validCheckSum: ANY
       author: ranquild
       comment: Make the unique key idx_transform_tag_name of transform_tag unique per worktree, ending it with worktree_id
       dbms: mysql,mariadb
       changes:
         - sql:
             sql: >-
-              ALTER TABLE transform_tag DROP INDEX idx_transform_tag_name, ADD UNIQUE INDEX idx_transform_tag_name (name, worktree_id)
+              ALTER TABLE transform_tag ADD UNIQUE INDEX idx_transform_tag_name (name, worktree_id)
       rollback:
         - sql:
             sql: >-
@@ -9981,9 +10093,15 @@ databaseChangeLog:
 
   - changeSet:
       id: reca0g
+      validCheckSum: ANY
       author: ranquild
       comment: Drop the unique index idx_dashboardcard_series_position_dashboardcard_id, to create it again ending with worktree_id
       dbms: h2
+      preConditions:
+        - onFail: MARK_RAN
+        - indexExists:
+            tableName: dashboardcard_series
+            indexName: idx_dashboardcard_series_position_dashboardcard_id
       changes:
         - sql:
             sql: >-
@@ -10611,9 +10729,15 @@ databaseChangeLog:
 
   - changeSet:
       id: hvaabp
+      validCheckSum: ANY
       author: ranquild
       comment: Drop the unique key idx_uniq_metabase_field_user_settings_field_id of metabase_field_user_settings, to add it again ending with worktree_id
       dbms: h2
+      preConditions:
+        - onFail: MARK_RAN
+        - uniqueConstraintExists:
+            tableName: metabase_field_user_settings
+            constraintName: idx_uniq_metabase_field_user_settings_field_id
       changes:
         - sql:
             sql: >-
@@ -10695,9 +10819,15 @@ databaseChangeLog:
 
   - changeSet:
       id: sznjlg
+      validCheckSum: ANY
       author: ranquild
       comment: Drop the unique key idx_uniq_metabase_table_user_settings_table_id of metabase_table_user_settings, to add it again ending with worktree_id
       dbms: h2
+      preConditions:
+        - onFail: MARK_RAN
+        - uniqueConstraintExists:
+            tableName: metabase_table_user_settings
+            constraintName: idx_uniq_metabase_table_user_settings_table_id
       changes:
         - sql:
             sql: >-
@@ -11689,9 +11819,15 @@ databaseChangeLog:
 
   - changeSet:
       id: f83yod
+      validCheckSum: ANY
       author: ranquild
       comment: Drop the unique index idx_transform_tag_name, to create it again ending with worktree_id
       dbms: h2
+      preConditions:
+        - onFail: MARK_RAN
+        - indexExists:
+            tableName: transform_tag
+            indexName: idx_transform_tag_name
       changes:
         - sql:
             sql: >-
@@ -12283,11 +12419,12 @@ databaseChangeLog:
 
   - changeSet:
       id: o134qi
+      validCheckSum: ANY
       author: ranquild
       comment: Add v_worktree_table, a row of metabase_table for each worktree with the values set in its metabase_table_user_settings, and its worktree_id
       changes:
         - sqlFile:
-            path: ../worktree_views/table/v1/worktree_table.sql
+            path: ../worktree_views/table/v2/worktree_table.sql
             relativeToChangelogFile: true
       rollback:
         - sql:
@@ -12295,16 +12432,12 @@ databaseChangeLog:
 
   - changeSet:
       id: tgq14z
+      validCheckSum: ANY
       author: ranquild
       comment: Add v_worktree_field, a row of metabase_field for each worktree with the values set in its metabase_field_user_settings, and its worktree_id; on Postgres and H2 a union of the rows whose fk_target_field_id is stored and those whose user set it, so that both use an index on it, which MySQL cannot since it materializes a view with a union
       changes:
         - sqlFile:
-            dbms: postgresql,h2
-            path: ../worktree_views/field/v1/worktree_field_postgres_h2.sql
-            relativeToChangelogFile: true
-        - sqlFile:
-            dbms: mysql,mariadb
-            path: ../worktree_views/field/v1/worktree_field.sql
+            path: ../worktree_views/field/v2/worktree_field.sql
             relativeToChangelogFile: true
       rollback:
         - sql:

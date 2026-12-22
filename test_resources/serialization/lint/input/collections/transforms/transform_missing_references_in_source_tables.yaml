@@ -1,0 +1,43 @@
+creator_id: user@example.com
+entity_id: dangling_000000000017
+indexes: []
+name: Transform python
+source:
+  body: text
+  source-database: Missing Database 323
+  source-incremental-strategy:
+    checkpoint-filter-field-id:
+    - Fixture Database
+    - null
+    - EVENTS
+    - PAYLOAD
+    - KIND
+    lookback:
+      unit: millisecond
+      value: 1
+    type: checkpoint
+  source-tables:
+  - alias: text
+    database_id: Missing Database 324
+    schema: text
+    table: text
+    table_id:
+    - Fixture Database
+    - PUBLIC
+    - MISSING_325
+  - alias: text
+    table_id:
+    - Fixture Database
+    - null
+    - EVENTS
+  - alias: text
+  type: python
+tags: []
+target:
+  name: text
+  target-incremental-strategy:
+    type: merge
+    unique-key: []
+  type: table-incremental
+serdes/meta:
+- model: Transform

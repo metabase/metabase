@@ -2,23 +2,28 @@ import { t } from "ttag";
 
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
 import { useUserSetting } from "metabase/settings";
+import type { CollectionItem } from "metabase-types/api";
 
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarSection } from "../../SidebarSection";
 import { CollectionTree } from "../CollectionTree";
+import type { CollectionTreeSelection } from "../types";
 
-import { useLibraryTree } from "./hooks";
+type LibrarySectionProps = {
+  libraryCollections: CollectionItem[];
+  treeSelection: CollectionTreeSelection;
+};
 
-export function LibrarySection() {
-  const libraryTree = useLibraryTree();
+export function LibrarySection({
+  libraryCollections,
+  treeSelection,
+}: LibrarySectionProps) {
   const [isExpanded = true, setIsExpanded] = useUserSetting(
     "expand-library-in-nav",
   );
 
-  if (libraryTree.length === 0) {
+  if (libraryCollections.length === 0) {
     return null;
   }
 
@@ -35,7 +40,8 @@ export function LibrarySection() {
           onToggle={setIsExpanded}
         >
           <CollectionTree
-            collections={libraryTree}
+            collections={libraryCollections}
+            treeSelection={treeSelection}
             aria-label="library-collection-tree"
           />
         </CollapseSection>

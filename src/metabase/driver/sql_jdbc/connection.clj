@@ -456,6 +456,8 @@
   [{:keys [id], driver :engine, :as database} :- ::lib.schema.metadata/database]
   (log/debug (u/format-color :cyan "Creating new connection pool for %s database %s (%s) ..."
                              driver id (driver.conn/connection-telemetry-info)))
+  ;; the row, not `database`, which a caller can have read before the Database became a stub
+  (some-> (driver.db/database-stub-flag id) driver.u/check-not-stub)
   (let [details             (driver.conn/effective-details database)
         ;; before the tunnel is set up, since incorporating it rewrites `:host` to the local tunnel entrance. Checking
         ;; here as well as at connection-test time narrows the DNS-rebinding window and covers databases that never
@@ -778,6 +780,7 @@
   [db :- ::lib.schema.metadata/database]
   (driver-api/check-allowed-access! db)
   (let [db           (driver.conn/connection-database db)
+        _            (driver.u/check-not-stub db)
         cache-key    (pool-cache-key db)
         ;; Check for workspace detail swaps (for pool routing: canonical pools state vs Guava TTL cache).
         ;; The actual swap is applied inside effective-details, not here.
@@ -813,7 +816,12 @@
           (get-canonical-pool cache-key details-hash false)
           ;; create a new pool and add it to our cache, then return it
           (u/prog1 (create-pool! db)
-            (set-canonical-pool! cache-key details-hash <> db))))))))
+            (set-canonical-pool! cache-key details-hash <> db)
+            ;; the row again, since the Database can have become a stub while the pool was being made
+            (when-let [row (driver.db/database-stub-flag (:id db))]
+              (when (driver.u/stub? row)
+                (invalidate-pool-for-db! (:id db))
+                (driver.u/check-not-stub row))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                             metabase.driver impls                                              |

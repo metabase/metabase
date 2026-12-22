@@ -1,1 +1,1 @@
-export { GettingStartedSection } from "./GettingStartedSection";
+export * from "./GettingStartedSection";

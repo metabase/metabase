@@ -37,6 +37,7 @@
                   :native-query         {:fn maybe-extract-native-query
                                          :fields [:dataset_query :query_type]}
                   :official-collection  [:= "official" :collection.authority_level]
+                  :is-remote-synced     :collection.is_remote_synced
                   :last-edited-at       :r.timestamp
                   :last-editor-id       :r.user_id
                   :pinned               [:> [:coalesce :collection_position [:inline 0]] [:inline 0]]

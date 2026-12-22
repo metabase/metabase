@@ -21,7 +21,7 @@ You can choose to group a metric by week of year in the query builder.
 
 The result will be summarized by week number (as opposed to week _dates_, like when you select the "by week" option):
 
-![Summarize by week of year](../../images/summarize-by-week-of-year.png)
+![Summarize by week of year](https://cdn.metabase.com/docs/218bbed18d6139bc21d82a26e3083a2f0f4f0d017312683ee2008ac5fff12c80/summarize-by-week-of-year.png)
 
 ## How Metabase numbers weeks of the year
 
@@ -67,19 +67,19 @@ Note that none of the three currently available modes match the first week algor
 
 - In the query builder when using **Group by Week of year**:
 
-  ![How the week numbers are calculated for Group by Week of year](../../images/group-by-week-of-year.png)
+  ![How the week numbers are calculated for Group by Week of year](https://cdn.metabase.com/docs/92e2ab0e695c32c435637051f1e45311574c19dcdc733c115439b0815c728a81/group-by-week-of-year.png)
 
 - `week(column)` or `week(column, "ISO")`:
 
-  ![How the week numbers are calculated by ISO](../../images/week-iso.png)
+  ![How the week numbers are calculated by ISO](https://cdn.metabase.com/docs/9b761fdfac1a3824039a9321d6d19861566eb6249e42db74fd3d6818decf9e78/week-iso.png)
 
 - `week(column, "US")`:
 
-  ![How the week numbers are calculated by US method](../../images/week-us.png)
+  ![How the week numbers are calculated by US method](https://cdn.metabase.com/docs/603b1430e1a32c3e77d85a3ad2a2198d42a78d165e78d9fb9d26fbb817b4d49e/week-us.png)
 
 - `week(column, "Instance")` if the instance's first day of the week is Monday:
 
-  ![How the week numbers are calculated by Instance method](../../images/week-instance.png)
+  ![How the week numbers are calculated by Instance method](https://cdn.metabase.com/docs/6ea760225913c9240102f6f3cab7957e28446160c701ee533d91f59630e4bb4c/week-instance.png)
 
 ## SQL
 

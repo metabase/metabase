@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 import { times } from "underscore";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
@@ -31,7 +32,7 @@ function createEnterpriseState({
   return createMockState({
     settings: mockSettings({
       "token-features": TOKEN_FEATURES,
-      "remote-sync-enabled": isRemoteSyncEnabled,
+      "git-sync-enabled": isRemoteSyncEnabled,
     }),
   });
 }
@@ -49,12 +50,18 @@ async function setup({
 }: SetupOpts) {
   setupStatefulBookmarksEndpoints(bookmarks);
 
-  renderWithProviders(<Route path="/" element={<BookmarksSection />} />, {
-    storeInitialState: hasEnterpriseFeatures
-      ? createEnterpriseState({ isRemoteSyncEnabled })
-      : undefined,
-    withRouter: true,
-  });
+  renderWithProviders(
+    <Route
+      path="/"
+      element={<BookmarksSection bookmarks={bookmarks} navbarSelection={{}} />}
+    />,
+    {
+      storeInitialState: hasEnterpriseFeatures
+        ? createEnterpriseState({ isRemoteSyncEnabled })
+        : undefined,
+      withRouter: true,
+    },
+  );
 
   await screen.findByRole("section", { name: "Bookmarks" });
 }
@@ -172,16 +179,14 @@ describe("BookmarkList", () => {
       await userEvent.tab();
       await userEvent.keyboard("{Enter}");
 
-      const nextLink = screen.getByRole("link", { name: /Bookmark 2/ });
-      expect(nextLink).toHaveFocus();
-
+      expect(screen.getByRole("link", { name: /Bookmark 2/ })).toHaveFocus();
       await waitFor(() =>
         expect(
-          screen.queryByRole("link", { name: /Bookmark 1/ }),
-        ).not.toBeInTheDocument(),
+          fetchMock.callHistory.called("path:/api/bookmark/collection/1", {
+            method: "DELETE",
+          }),
+        ).toBe(true),
       );
-
-      expect(nextLink).toHaveFocus();
     });
 
     it("moves focus to the previous bookmark when the last one is removed with the keyboard", async () => {

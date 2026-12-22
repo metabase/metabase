@@ -124,7 +124,7 @@
   (let [answer (boolean (api/entitled-data-analyst?))]
     (mapv #(vary-meta % assoc k answer) jobs)))
 
-(methodical/defmethod t2/batched-hydrate [:model/TransformJob :can_execute]
+(methodical/defmethod t2/batched-hydrate [:model/TransformJob :can_run]
   "Whether the current user can run each of `jobs`: the job has tags, the user can read it, and the request is in the
   default remote sync worktree."
   [_model k jobs]

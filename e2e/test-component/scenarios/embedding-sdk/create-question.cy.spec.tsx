@@ -347,6 +347,38 @@ describe("scenarios > embedding-sdk > interactive-question > creating a question
     });
   });
 
+  it('should keep a join in the staged picker to the Library when `entityTypes` = ["semantic-layer"]', () => {
+    // Publishes only Orders
+    createLibraryWithTable();
+    cy.signOut();
+    mockAuthProviderAndJwtSignIn();
+
+    mountSdkContent(
+      <div style={{ display: "flex", padding: "20px" }}>
+        <InteractiveQuestion
+          questionId="new"
+          dataPicker="staged"
+          entityTypes={["semantic-layer"]}
+        />
+      </div>,
+    );
+
+    getSdkRoot().findByText("Pick your starting data").should("be.visible");
+
+    H.popover().findByText("Orders").click();
+    getSdkRoot().within(() => {
+      cy.button("Join data").click();
+    });
+
+    cy.log("the join lists the table published in the Library");
+    H.popover().within(() => {
+      // the Library list's title, so the checks below don't pass while the picker loads
+      cy.findByTestId("saved-entity-title").should("have.text", "Data");
+      cy.findByText("Orders").should("be.visible");
+      cy.findByText("Reviews").should("not.exist");
+    });
+  });
+
   it("should open the staged picker's Models list on Our analytics when the root collection loads late", () => {
     cy.signOut();
     mockAuthProviderAndJwtSignIn();

@@ -1,0 +1,15 @@
+data_authority: computed
+data_layer: final
+data_layer_set: true
+data_source: ingested
+data_source_set: true
+description_set: true
+field_order: alphabetical
+is_published: true
+show_in_getting_started: true
+table_id:
+- Fixture Database
+- null
+- TABLE_ACTIVE
+serdes/meta:
+- model: TableUserSettings

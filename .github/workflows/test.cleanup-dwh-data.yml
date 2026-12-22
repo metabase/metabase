@@ -15,11 +15,17 @@ on:
         required: false
         default: '4'
         type: string
+      dry_run:
+        description: 'Report what the sweep would delete, and delete nothing'
+        required: false
+        default: false
+        type: boolean
 
 # `inputs.*` is empty on the scheduled run, so each falls back to the nightly value.
 env:
   GC_HOURS: ${{ inputs.hours || 4 }} # for temp data
   GC_DRIVERS: ${{ inputs.drivers || 'snowflake,bigquery-cloud-sdk,redshift,motherduck' }}
+  GC_DRY_RUN: ${{ inputs.dry_run || false }}
 
 concurrency:
   group: test-cleanup-dwh-data
@@ -63,6 +69,7 @@ jobs:
           clojure -X:dev:drivers:drivers-dev:test metabase.test.data.gc/gc-orphans! \
             :drivers "\"${{ env.GC_DRIVERS }}\"" \
             :hours "${{ env.GC_HOURS }}" \
+            :dry-run? "${{ env.GC_DRY_RUN }}" \
             :report-dir '"target/gc-report"'
 
       # The report is most wanted on the runs that fail, so upload it regardless of the sweep's outcome.

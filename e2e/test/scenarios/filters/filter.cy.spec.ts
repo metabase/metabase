@@ -848,29 +848,33 @@ describe("scenarios > filters", () => {
       H.tableHeaderClick("Name");
 
       H.popover().findByText("Filter by this column").click();
-      H.popover().findByText("Is").click();
-      H.popover()
-        .should("have.length", 2)
-        .last()
-        .findByText("Contains")
+      stringFilterPicker()
+        .findByLabelText("Filter operator")
+        .should("have.text", "Is")
         .click();
+      H.menu().findByText("Contains").click();
 
-      H.popover().findByText("Contains").click();
-      H.popover().should("have.length", 2).last().findByText("Is").click();
+      stringFilterPicker()
+        .findByLabelText("Filter operator")
+        .should("have.text", "Contains")
+        .click();
+      H.menu().findByText("Is").click();
+      stringFilterPicker()
+        .findByLabelText("Filter operator")
+        .should("have.text", "Is");
 
-      H.popover()
-        .first()
-        .within(() => {
-          cy.findByPlaceholderText("Search by Name").then((input) => {
-            cy.button("Add filter")
-              .parent()
-              .then((footer) => {
-                const { bottom } = input[0].getBoundingClientRect();
-                const { top } = footer[0].getBoundingClientRect();
+      stringFilterPicker()
+        .findByPlaceholderText("Search by Name")
+        .then((input) => {
+          stringFilterPicker()
+            .button("Add filter")
+            .parent()
+            .then((footer) => {
+              const { bottom } = input[0].getBoundingClientRect();
+              const { top } = footer[0].getBoundingClientRect();
 
-                cy.wrap(top - bottom).should("be.gt", 16);
-              });
-          });
+              cy.wrap(top - bottom).should("be.gt", 16);
+            });
         });
     });
 
@@ -1124,4 +1128,8 @@ function assertPillValues({
   });
   cy.realPress("Escape");
   cy.get(H.POPOVER_ELEMENT).should("not.exist");
+}
+
+function stringFilterPicker() {
+  return cy.findByTestId("string-filter-picker");
 }

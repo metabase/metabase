@@ -30,7 +30,7 @@ const BillingInfoValue = ({
 
   if (lineItem.display === "value") {
     return (
-      <Text fw="bold" color="currentColor" ta="right" {...props}>
+      <Text fw="bold" c="currentColor" ta="right" {...props}>
         {formattedValue}
       </Text>
     );
@@ -45,7 +45,7 @@ const BillingInfoValue = ({
         data-testid="test-link"
         {...props}
       >
-        <Text fw="bold" color="currentColor">
+        <Text fw="bold" c="currentColor">
           {formattedValue}
         </Text>
       </Link>
@@ -55,7 +55,7 @@ const BillingInfoValue = ({
   if (lineItem.display === "external-link") {
     return (
       <ExternalLink className={S.link} href={lineItem.link} {...props}>
-        <Text fw="bold" color="currentColor">
+        <Text fw="bold" c="currentColor">
           {formattedValue}
         </Text>
         <Icon ml="sm" size="16" name="external" />

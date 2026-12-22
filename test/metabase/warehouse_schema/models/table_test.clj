@@ -220,12 +220,20 @@
 ;;; --------------------------------------- visible-tables-filter-clause tests ---------------------------------------
 
 (defn- fetch-visible-table-ids
-  "Fetches visible table IDs using `perms/visible-tables-filter-clause`."
+  "Fetches visible table IDs using `perms/visible-tables-filter-clause`, checking that the grant-set form and the
+  EXISTS form agree."
   [db-id user-info permission-mapping table-id-field]
-  (t2/select-pks-set [:model/Table]
-                     {:where [:and [:= :db_id db-id]
-                              (perms/visible-tables-filter-clause table-id-field user-info permission-mapping
-                                                                  {:active-only? false, :include-published-via-collection? false})]}))
+  (let [fetch  (fn [use-grant-sets?]
+                 (t2/select-pks-set [:model/Table]
+                                    {:where [:and [:= :db_id db-id]
+                                             (perms/visible-tables-filter-clause
+                                              table-id-field user-info permission-mapping
+                                              {:active-only?                      false
+                                               :include-published-via-collection? false
+                                               :use-grant-sets?                   use-grant-sets?})]}))
+        exists (fetch false)]
+    (is (= exists (fetch true)) "the grant-set form keeps the same tables as the EXISTS form")
+    exists))
 
 (defn- superuser-info
   "Returns user-info map for a superuser."
@@ -833,19 +841,25 @@
                    :model/Table    {upload :id}  {:db_id db-id :is_upload true}
                    :model/Table    {regular :id} {:db_id db-id}
                    :model/Table    {other :id}   {:db_id db-id}
-                   :model/Table    {kept :id}    {:db_id db-id :data_authority :computed}]
+                   :model/Table    {kept :id}    {:db_id db-id :data_authority :computed}
+                   :model/Table    {none :id}    {:db_id db-id}
+                   :model/Table    {unnamed :id} {:db_id db-id :data_authority :computed}]
       (doseq [[table-id authority] [[upload  "authoritative"]
                                     [regular "authoritative"]
                                     [other   "computed"]
-                                    [kept    "authoritative"]]]
+                                    [kept    "authoritative"]
+                                    [none    nil]
+                                    [unnamed nil]]]
         (let [extracted (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))]
           (serialization/load :model/Table [(assoc extracted :data_authority authority)])))
-      (testing "imports any other value as it is, and keeps a Table's configured value over the retired one"
+      (testing "imports any other value as it is, and keeps a Table's configured value over the retired one and none"
         (is (= {upload  :ingested
                 regular :unconfigured
                 other   :computed
-                kept    :computed}
-               (t2/select-pk->fn :data_authority :model/Table :id [:in [upload regular other kept]]))))
+                kept    :computed
+                none    :unconfigured
+                unnamed :computed}
+               (t2/select-pk->fn :data_authority :model/Table :id [:in [upload regular other kept none unnamed]]))))
       (testing "and maps it for a Table the import creates, which has no value of its own to keep"
         (mt/with-model-cleanup [:model/Table]
           (let [extracted (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id upload)]))

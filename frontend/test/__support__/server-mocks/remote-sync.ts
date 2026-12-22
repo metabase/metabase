@@ -5,6 +5,7 @@ import type {
   GetBranchesResponse,
   HasRemoteChangesResponse,
   RemoteSyncDirtyItem,
+  RemoteSyncHasSyncedContentResponse,
   RemoteSyncIsDirtyResponse,
   RemoteSyncTask,
   RemoteSyncUnsyncedDependenciesErrorData,
@@ -18,6 +19,7 @@ import {
   createMockHasRemoteChangesResponse,
   createMockImportChangesResponse,
   createMockRemoteSyncChangesResponse,
+  createMockRemoteSyncHasSyncedContentResponse,
   createMockRemoteSyncIsDirtyResponse,
   createMockStashChangesResponse,
   createMockTestRemoteSyncConnectionResponse,
@@ -45,6 +47,16 @@ export function setupRemoteSyncDirtyEndpoint(
 
 export function setupRemoteSyncDirtyEndpointError() {
   fetchMock.get("path:/api/ee/remote-sync/dirty", 500);
+}
+
+export function setupRemoteSyncHasSyncedContentEndpoint(
+  response: RemoteSyncHasSyncedContentResponse = createMockRemoteSyncHasSyncedContentResponse(),
+) {
+  fetchMock.get("path:/api/ee/remote-sync/has-synced-content", response);
+}
+
+export function setupRemoteSyncHasSyncedContentEndpointError() {
+  fetchMock.get("path:/api/ee/remote-sync/has-synced-content", 500);
 }
 
 export function setupRemoteSyncIsDirtyEndpoint(

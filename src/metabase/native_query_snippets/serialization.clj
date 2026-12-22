@@ -20,7 +20,7 @@
   exporting instance's card id."
   [visit template-tags]
   (let [[visit' card-entity-id] (serialization/recording-card-entity-ids visit)]
-    (when-let [tags (some->> template-tags (serialization/walk-import visit'))]
+    (when-let [tags (some->> template-tags (serialization/walk-import-template-tags visit'))]
       (if (serialization/collecting? visit)
         {:tags tags :renames {}}
         (let [tags (lib/normalize :metabase.lib.schema.template-tag/template-tag-map tags)]
@@ -66,7 +66,7 @@
    store
    tag-maps
    (fn [visit tags]
-     (serialization/walk-export
+     (serialization/walk-export-template-tags
       visit
       (some-> tags
               (lib/rename-template-tags (walk-export-renames visit tags)))))))
@@ -99,7 +99,7 @@
   [entities]
   (mapv (fn [{:keys [collection_id template_tags]}]
           (set (concat (when collection_id [[:model/Collection collection_id]])
-                       (serialization/import-mbql-dependencies template_tags))))
+                       (serialization/walk-dependencies serialization/walk-import-template-tags template_tags))))
         entities))
 
 (defn export-dependencies
@@ -107,7 +107,7 @@
   [snippets]
   (mapv (fn [{:keys [collection_id template_tags]}]
           (set (concat (when collection_id [[:model/Collection collection_id]])
-                       (serialization/export-mbql-dependencies template_tags))))
+                       (serialization/walk-dependencies serialization/walk-export-template-tags template_tags))))
         snippets))
 
 (defn rename-to-free-names

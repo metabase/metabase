@@ -6,8 +6,15 @@
 databaseChangeLog:
   - changeSet:
       id: r5vf8m
+      validCheckSum: ANY
       author: ranquild
       comment: Replace v_worktree_field with one SELECT on every app DB, with the stored and the user-set FK target of each Field
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            columnExists:
+              tableName: v_worktree_field
+              columnName: field_fk_target_field_id
       changes:
         - sqlFile:
             path: ../worktree_views/field/v2/worktree_field.sql

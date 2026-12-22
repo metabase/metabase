@@ -1407,9 +1407,10 @@
             (is (= "You don't have permissions to do that."
                    (mt/user-http-request :rasta :post 403 "revision/revert" (revert-req embedded-id))))
             (is (empty? (t2/select :model/DashboardCard :dashboard_id embedded-id))))
-          (testing "is allowed on a dashboard that is not shared"
-            (mt/user-http-request :rasta :post 200 "revision/revert" (revert-req private-id))
-            (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id private-id)))))
+          (testing "is rejected on a dashboard that is not shared too"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :post 403 "revision/revert" (revert-req private-id))))
+            (is (empty? (t2/select :model/DashboardCard :dashboard_id private-id))))
           (testing "is allowed for a user who can read the goal source"
             (mt/user-http-request :crowberto :post 200 "revision/revert" (revert-req public-id))
             (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id public-id))))))))))

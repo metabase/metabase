@@ -18,6 +18,7 @@ For example, `substring` should work well on strings like SKU numbers, ISO codes
 
 - The first character in your string is at position 1.
 - The length of your substring should always be a positive number.
+- The length is optional. If you leave it out, `substring` returns the rest of the text, starting at the position. For example, `substring("user_id@email.com", 9)` returns "email.com".
 
 ## Getting a substring from the left
 

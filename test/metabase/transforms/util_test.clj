@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.transforms.util-test
+(ns metabase.transforms.util-test
   "Tests for transform utility functions."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.transforms.util-test]}}}}}}
   (:require
@@ -37,7 +37,7 @@
 (def ^:private base-transform
   {:name "t" :target {:type "table" :name "t"} :source {:type :python :source-tables [] :body "pass"}})
 
-(deftest temp-table-name-test
+(deftest ^:parallel ^:mb/driver-tests temp-table-name-test
   (testing "temp-table-name generates valid table names respecting driver limits"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (let [driver driver/*driver*]
@@ -52,7 +52,7 @@
             (is (= "schema" (namespace result)))
             (is (re-matches #"mb_transform_temp_table_[a-f0-9]{8}" (name result)))))))))
 
-(deftest temp-table-name-creates-table-test
+(deftest ^:mb/driver-tests temp-table-name-creates-table-test
   (testing "temp-table-name produces names that can actually create tables"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/python)
       (mt/dataset transforms-dataset/transforms-test
@@ -87,7 +87,7 @@
         (is (true? (transforms.u/is-temp-transform-table? table-with-schema)))
         (is (true? (transforms.u/is-temp-transform-table? table-without-schema)))))))
 
-(deftest create-table-from-schema!-test
+(deftest ^:mb/driver-tests create-table-from-schema!-test
   (testing "create-table-from-schema! preserves column order from schema definition"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table
                                                      :test/dynamic-dataset-loading)
@@ -260,7 +260,7 @@
           (is (= (:id t1) (:table_id (first result))))
           (is (= (:id t2) (:table_id (second result)))))))))
 
-(deftest source-tables-readable?-test
+(deftest ^:mb/driver-tests source-tables-readable?-test
   (testing "source-tables-readable? function"
     (mt/with-premium-features #{:transforms-basic :transforms-python}
       (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
@@ -283,7 +283,7 @@
                                                                                       :source-tables [{:alias "t1" :table_id table-id}]}}]
                   (is (true? (transforms.u/source-tables-readable? transform))))))))))))
 
-(deftest source-tables-readable-permissions-test
+(deftest ^:mb/driver-tests source-tables-readable-permissions-test
   (testing "source-tables-readable? with various permission levels"
     (mt/with-premium-features #{:transforms-basic :transforms-python}
       (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
@@ -468,7 +468,7 @@
             "target-table must find a Table row with schema=nil — otherwise schemas-less drivers (MySQL) would silently miss their targets")
         (is (= "some_nil_schema_table" (:name found)))))))
 
-(deftest execute-sets-target-table-id-on-transform-test
+(deftest ^:mb/driver-tests execute-sets-target-table-id-on-transform-test
   (testing "Executing a query transform sets target_table_id on the transform"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (mt/with-premium-features #{:transforms-basic}
@@ -504,9 +504,11 @@
                        :model/Transform {transform-id :id} {:target          target
                                                             :name            "Test Hydration Transform"
                                                             :target_table_id (:id table)}]
-          (let [hydrated (t2/hydrate table :transform)]
-            (is (some? (:transform hydrated)))
-            (is (= transform-id (-> hydrated :transform :id))))))))
+          (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+            (mt/with-current-user (mt/user->id :crowberto)
+              (let [hydrated (t2/hydrate table :transform)]
+                (is (some? (:transform hydrated)))
+                (is (= transform-id (-> hydrated :transform :id))))))))))
   (testing "hydrating :transform returns nil when no transform targets the table"
     (mt/with-premium-features #{:transforms-basic}
       (mt/with-temp [:model/Table table {}]
@@ -583,7 +585,7 @@
             (set-timeout! :sparksql mock-stmt)
             (is (= :not-called @captured-seconds))))))))
 
-(deftest statement-or-prepared-statement-round-trips-query-timeout-test
+(deftest ^:parallel ^:mb/driver-tests statement-or-prepared-statement-round-trips-query-timeout-test
   (testing "statement-or-prepared-statement creates a Statement whose .getQueryTimeout reflects the currently
             bound *query-timeout-ms*, for every SQL-JDBC driver in CI that supports `:jdbc/set-query-timeout`.
             Drivers that opt out (e.g. SparkSQL — Hive's Thrift transport breaks if setQueryTimeout is called) are
@@ -624,6 +626,61 @@
                (reset! driver-observed-timeout-ms driver.settings/*query-timeout-ms*)
                {:status :succeeded})))))
       (is (= (u/minutes->ms 90) @driver-observed-timeout-ms)))))
+
+(defn- run-with-real-canceling!
+  "Run `run-cancelable-transform!` for `run-id` with the real cancel registry and the lifecycle around it stubbed, and
+  `redefs` applied. `run-fn` gets the cancel channel. Swallows what the run throws."
+  [run-id transform-id redefs run-fn]
+  (with-redefs-fn (merge {#'driver/schema-exists?                            (constantly true)
+                          #'driver/create-schema-if-needed!                  (constantly nil)
+                          #'transforms-base.u/get-source-range-params        (constantly nil)
+                          #'transforms-base.u/save-run-checkpoint-range!     (constantly nil)
+                          #'transforms-base.u/save-watermark!                (constantly nil)
+                          #'transforms.canceling/chan-start-timeout-vthread! (constantly nil)}
+                         redefs)
+    (fn []
+      (mt/with-premium-features #{:transforms-basic}
+        (try
+          (transforms.u/run-cancelable-transform!
+           run-id (merge base-transform {:id transform-id}) :h2 {:db-id 1 :conn-spec {} :output-schema "x"}
+           (fn [cancel-chan _range-params] (run-fn cancel-chan)))
+          (catch Exception _))))))
+
+(deftest run-cancelable-transform!-deregisters-before-the-terminal-write-test
+  (testing "a heartbeat tick right after the terminal write does not signal cancel to the finished run"
+    (doseq [[outcome terminal-var run-fn]
+            [[:succeeded #'transform-run/succeed-started-run! (constantly {:status :succeeded})]
+             [:failed    #'transform-run/fail-started-run!    (fn [_] (throw (ex-info "boom" {})))]]]
+      (testing outcome
+        (mt/with-temp [:model/Transform    {transform-id :id} {}
+                       :model/TransformRun {run-id :id}       {:transform_id transform-id :status :started
+                                                               :is_active true :run_method :manual}]
+          (let [cancel-chan    (atom nil)
+                terminal-write @terminal-var]
+            (run-with-real-canceling! run-id transform-id
+                                      {terminal-var (fn [& args]
+                                                      (u/prog1 (apply terminal-write args)
+                                                        (transforms.canceling/heartbeat-and-reconcile-runs!)))}
+                                      (fn [chan]
+                                        (reset! cancel-chan chan)
+                                        (run-fn chan)))
+            (is (= outcome (t2/select-one-fn :status :model/TransformRun :id run-id)))
+            (is (nil? (a/poll! @cancel-chan)))))))))
+
+(deftest run-cancelable-transform!-cancel-during-the-run-test
+  (testing "a cancel that arrives while the run works reaches its channel"
+    (mt/with-temp [:model/Transform    {transform-id :id} {}
+                   :model/TransformRun {run-id :id}       {:transform_id transform-id :status :started
+                                                           :is_active true :run_method :manual}]
+      (let [signaled? (atom nil)
+            received  (atom nil)]
+        (run-with-real-canceling! run-id transform-id {}
+                                  (fn [chan]
+                                    (reset! signaled? (transforms.canceling/chan-signal-cancel! run-id))
+                                    (reset! received (a/poll! chan))
+                                    {:status :succeeded}))
+        (is (true? @signaled?))
+        (is (= :cancel! @received))))))
 
 ;;; -------------------------------------------------- `:metabase-transforms/incremental-rows` --------------------------------------------------
 
@@ -772,7 +829,7 @@
       (is (true? (get-in massaged [:middleware :disable-remaps?])))
       (is (true? (get-in massaged [:middleware :disable-max-results?]))))))
 
-(deftest compile-source-no-limit-test
+(deftest ^:parallel ^:mb/driver-tests compile-source-no-limit-test
   (testing "compile-source produces SQL without a LIMIT clause"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (mt/with-premium-features #{:transforms-basic}

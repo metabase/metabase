@@ -1,1 +1,1 @@
-export { OfficialCollectionsSection } from "./OfficialCollectionsSection";
+export * from "./OfficialCollectionsSection";

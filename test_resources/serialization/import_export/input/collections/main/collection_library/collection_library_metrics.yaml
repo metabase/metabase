@@ -1,0 +1,7 @@
+name: Collection library metrics
+entity_id: collection_0000000003
+slug: collection_library_metrics
+type: library-metrics
+parent_id: library_0000000000000
+serdes/meta:
+- model: Collection

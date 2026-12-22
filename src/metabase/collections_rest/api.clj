@@ -73,16 +73,12 @@
   By default, admin users will see all collections. To hide other user's collections pass in
   `?exclude-other-user-collections=true`.
 
-  If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`.
-
-  If `authority-level` is given, return only the Collections with that authority level, each with its
-  `effective_ancestors`; the list then leaves out the Root Collection."
+  If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`."
   {:scope api-scope/data-app}
   [_route-params
-   {:keys [archived authority-level exclude-other-user-collections namespace personal-only]}
+   {:keys [archived exclude-other-user-collections namespace personal-only]}
    :- [:map {:closed true}
        [:archived                       {:default false} [:maybe ms/BooleanValue]]
-       [:authority-level                {:optional true} [:maybe collection/AuthorityLevel]]
        [:exclude-other-user-collections {:default false} [:maybe ms/BooleanValue]]
        [:namespace                      {:optional true} [:maybe ms/NonBlankString]]
        [:personal-only                  {:default false} [:maybe ms/BooleanValue]]]]
@@ -96,12 +92,9 @@
                                                                                #{nil})
                                              :shallow                        false
                                              :personal-only                  personal-only
-                                             :authority-level                authority-level
                                              :include-library?               true}) collections
     (t2/hydrate collections :can_write :is_personal :can_delete :is_remote_synced :parent_id)
-    (cond-> collections
-      authority-level (t2/hydrate :effective_ancestors))
-    (if (or archived personal-only authority-level)
+    (if (or archived personal-only)
       collections
       (let [root (root-collection namespace)]
         (cond->> collections
@@ -316,6 +309,7 @@
 
   To be eligible, a card must only appear in one dashboard (which is also in this collection), and must not already be a
   dashboard question."
+  {:paging [:limit :offset]}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
   (api/read-check :model/Collection id)
   (present-dashboard-question-candidates
@@ -324,6 +318,7 @@
 (api.macros/defendpoint :get "/root/dashboard-question-candidates" :- ::DashboardQuestionCandidatesResponse
   "Find cards in the root collection that can be moved into dashboards in the root collection. (Same as the above
   endpoint, but for the root collection)"
+  {:paging [:limit :offset]}
   []
   (present-dashboard-question-candidates
    (dashboard-question-candidates nil)))
@@ -404,7 +399,8 @@
 
   Note that this endpoint should return results in a similar shape to `/api/dashboard/:id/items`, so if this is
   changed, that should too."
-  {:scope api-scope/data-app}
+  {:paging [:limit :offset]
+   :scope api-scope/data-app}
   [_route-params
    {:keys [models archived namespace pinned-state sort-column sort-direction official-collections-first
            include-library include-personal-collection collection-type show-dashboard-questions
@@ -488,15 +484,17 @@
 ;;; ----------------------------------------- Creating/Editing a Collection ------------------------------------------
 
 (api.macros/defendpoint :post "/" :- ::Collection
-  "Create a new Collection."
+  "Create a new Collection. Only an admin can set `is_remote_synced`, which a Collection otherwise takes from its
+  parent."
   [_route-params
    _query-params
    body :- [:map {:closed true}
-            [:name            ::collections.schema/collection.name]
-            [:description     {:optional true} [:maybe ms/NonBlankString]]
-            [:parent_id       {:optional true} [:maybe ms/PositiveInt]]
-            [:namespace       {:optional true} [:maybe ms/NonBlankString]]
-            [:authority_level {:optional true} [:maybe collection/AuthorityLevel]]]]
+            [:name             ::collections.schema/collection.name]
+            [:description      {:optional true} [:maybe ms/NonBlankString]]
+            [:parent_id        {:optional true} [:maybe ms/PositiveInt]]
+            [:namespace        {:optional true} [:maybe ms/NonBlankString]]
+            [:authority_level  {:optional true} [:maybe collection/AuthorityLevel]]
+            [:is_remote_synced {:optional true} [:maybe :boolean]]]]
   (collections/create-collection! body))
 
 ;; Update-collection business logic lives in `metabase.collections.update` so that non-REST
@@ -661,7 +659,8 @@
 
   Note that this endpoint should return results in a similar shape to `/api/dashboard/:id/items`, so if this is
   changed, that should too."
-  {:scope api-scope/data-app}
+  {:paging [:limit :offset]
+   :scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]
    {:keys [models archived pinned-state sort-column sort-direction official-collections-first

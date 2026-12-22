@@ -1,0 +1,11 @@
+archived:
+  unexpected: true
+archived_directly:
+  unexpected: true
+creator_id: user@example.com
+default:
+  unexpected: true
+entity_id: malformed_00000000035
+name: Timeline archived
+serdes/meta:
+- model: Timeline

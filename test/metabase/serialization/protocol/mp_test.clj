@@ -486,8 +486,8 @@
              (get-in exported [:stages 0 :aggregation 0 2])))))
   (testing "source-card map keys export through the Card entity_id path"
     (let [r (export-store mp-with-cards cards-content-store)]
-      (is (= {:source-card card-entity-id}
-             (first (serialization/export-mbql r [{:source-card 500}])))))))
+      (is (= {:stages [{:source-card card-entity-id}]}
+             (first (serialization/export-mbql r [{:stages [{:source-card 500}]}])))))))
 
 (deftest ^:parallel export-import-mbql-table-template-tag-test
   (let [query    (-> (lib/native-query mp-simple "SELECT * FROM {{orders}}")
@@ -846,16 +846,16 @@
   (let [store (map-content-store {"someEntityId12345678z" {:id 4242 :database_id 1}})
         ir    (import-store mp-simple store)]
     (testing "with :numeric-ids-allowed?, numeric source-card resolves through content store"
-      (is (=? {:source-card 4242}
-              (first (serialization/import-mbql ir [{:source-card 4242}] {:numeric-ids-allowed? true})))))
+      (is (=? {:stages [{:source-card 4242}]}
+              (first (serialization/import-mbql ir [{:stages [{:source-card 4242}]}] {:numeric-ids-allowed? true})))))
     (testing "with :numeric-ids-allowed?, numeric source-card store denies is rejected"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No saved question or model found with id"
-                            (serialization/import-mbql ir [{:source-card 1}] {:numeric-ids-allowed? true}))))
+                            (serialization/import-mbql ir [{:stages [{:source-card 1}]}] {:numeric-ids-allowed? true}))))
     (testing "without :numeric-ids-allowed?, numeric content refs are not references and stay unresolved"
-      (is (=? {:source-card 1, :stages [{:aggregation [[:metric {} 1]]}]}
+      (is (=? {:stages [{:source-card 1, :aggregation [[:metric {} 1]]}]}
               (first (serialization/import-mbql ir
-                                                [{:source-card 1
-                                                  :stages      [{:aggregation [[:metric {} 1]]}]}]
+                                                [{:stages [{:source-card 1
+                                                            :aggregation [[:metric {} 1]]}]}]
                                                 {})))))))
 
 (deftest served-reads-test

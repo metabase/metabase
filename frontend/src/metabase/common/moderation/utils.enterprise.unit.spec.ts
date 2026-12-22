@@ -10,19 +10,20 @@ import {
   getModerationTimelineEvents,
   getRemovedReviewStatusIcon,
   getStatusIcon,
+  getVisibleStatusIcon,
 } from "./utils";
 
 describe("moderation/utils (enterprise)", () => {
-  describe("getModerationTimelineEvents", () => {
-    beforeEach(() => {
-      mockSettings({
-        "token-features": createMockTokenFeatures({
-          content_verification: true,
-        }),
-      });
-      setupEnterpriseOnlyPlugin("content_verification");
+  beforeEach(() => {
+    mockSettings({
+      "token-features": createMockTokenFeatures({
+        content_verification: true,
+      }),
     });
+    setupEnterpriseOnlyPlugin("content_verification");
+  });
 
+  describe("getModerationTimelineEvents", () => {
     it("should return the moderation timeline events", () => {
       const FooUser = createMockUser({
         common_name: "Foo",
@@ -51,7 +52,7 @@ describe("moderation/utils (enterprise)", () => {
       // If no current user is supplied, expect names to be replaced
       expect(
         getModerationTimelineEvents(reviews, null, {
-          isRemoteSyncEnabled: false,
+          isSyncedContentOfficial: false,
         }),
       ).toEqual([
         {
@@ -71,7 +72,7 @@ describe("moderation/utils (enterprise)", () => {
         getModerationTimelineEvents(
           reviews,
           createMockUser({ is_superuser: true, id: 10 }),
-          { isRemoteSyncEnabled: false },
+          { isSyncedContentOfficial: false },
         ),
       ).toEqual([
         {
@@ -91,7 +92,7 @@ describe("moderation/utils (enterprise)", () => {
         getModerationTimelineEvents(
           reviews,
           createMockUser({ is_superuser: false, id: 10 }),
-          { isRemoteSyncEnabled: false },
+          { isSyncedContentOfficial: false },
         ),
       ).toEqual([
         {
@@ -107,7 +108,7 @@ describe("moderation/utils (enterprise)", () => {
       ]);
     });
 
-    it("should return no events when remote sync is enabled", () => {
+    it("should return no events when synced content is official", () => {
       const reviews: ModerationReview[] = [
         {
           status: "verified",
@@ -119,9 +120,23 @@ describe("moderation/utils (enterprise)", () => {
 
       expect(
         getModerationTimelineEvents(reviews, null, {
-          isRemoteSyncEnabled: true,
+          isSyncedContentOfficial: true,
         }),
       ).toEqual([]);
+    });
+  });
+
+  describe("getVisibleStatusIcon", () => {
+    it("returns verified icon while synced content is not official", () => {
+      expect(
+        getVisibleStatusIcon("verified", { isSyncedContentOfficial: false }),
+      ).toMatchObject({ name: "verified" });
+    });
+
+    it("returns no icon while synced content is official", () => {
+      expect(
+        getVisibleStatusIcon("verified", { isSyncedContentOfficial: true }),
+      ).toBeUndefined();
     });
   });
 });

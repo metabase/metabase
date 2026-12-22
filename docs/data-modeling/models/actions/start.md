@@ -7,7 +7,7 @@ redirect_from:
 
 # Model actions
 
-![An action updating a plan on a dashboard](./images/dashboard-action.gif)
+![An action updating a plan on a dashboard](https://cdn.metabase.com/docs/1a53e3bf487f25c5cad2f47a80cd54233ddf19d6fbc4f4021e9e30961ed26bf0/dashboard-action.gif)
 
 Model actions are actions that belong to a [model](../models.md).
 

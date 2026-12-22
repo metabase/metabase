@@ -1,5 +1,5 @@
-import { WRITABLE_DB_ID } from "e2e/support/cypress_data";
-import type { TransformTest } from "metabase-types/api";
+import { WRITABLE_DB_CONFIG, WRITABLE_DB_ID } from "e2e/support/cypress_data";
+import type { Database, TransformTest } from "metabase-types/api";
 
 const { H } = cy;
 
@@ -7,6 +7,7 @@ const SOURCE_TABLE = "Animals";
 const TARGET_TABLE = "transform_table";
 const TARGET_SCHEMA = "Schema A";
 const TEST_NAME = "Keeps high scores";
+const READ_ONLY_LOGIN = "data_tests_read_only";
 
 describe(
   "scenarios > data studio > transform tests",
@@ -20,6 +21,7 @@ describe(
       H.activateToken("bleeding-edge");
       H.updateSetting("transforms-enabled", true);
       H.resyncDatabase({ dbId: WRITABLE_DB_ID, tableName: SOURCE_TABLE });
+      useReadOnlyMainConnection();
 
       cy.intercept("POST", "/api/ee/transform-test/*/run").as("runTest");
       createTransformWithTest();
@@ -67,6 +69,35 @@ describe(
     });
   },
 );
+
+// Data tests run on the main connection, and refuse a database without a writable connection of its own or whose main
+// login may change tables.
+function useReadOnlyMainConnection() {
+  H.queryWritableDB(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${READ_ONLY_LOGIN}') THEN
+        CREATE ROLE ${READ_ONLY_LOGIN} LOGIN PASSWORD '${READ_ONLY_LOGIN}';
+      END IF;
+    END
+    $$;
+    GRANT USAGE ON SCHEMA "${TARGET_SCHEMA}" TO ${READ_ONLY_LOGIN};
+    GRANT SELECT ON ALL TABLES IN SCHEMA "${TARGET_SCHEMA}" TO ${READ_ONLY_LOGIN};
+  `);
+  cy.request<Database>("GET", `/api/database/${WRITABLE_DB_ID}`).then(
+    ({ body: database }) => {
+      const { user, password } = WRITABLE_DB_CONFIG.postgres.connection;
+      cy.request("PUT", `/api/database/${WRITABLE_DB_ID}`, {
+        details: {
+          ...database.details,
+          user: READ_ONLY_LOGIN,
+          password: READ_ONLY_LOGIN,
+        },
+        write_data_details: { "write-data-connection": true, user, password },
+      });
+    },
+  );
+}
 
 function createTransformWithTest() {
   H.createSqlTransform({

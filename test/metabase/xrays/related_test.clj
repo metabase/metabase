@@ -213,3 +213,11 @@
           (let [small (counts)]
             (add-cards! 6)
             (is (= small (counts)))))))))
+
+(deftest recommended-collections-skips-root-collection-cards-test
+  (testing "a card in the root collection has no collection to recommend, and is skipped rather than looked up"
+    (mt/with-temp [:model/Collection {coll-id :id} {:name "Recommended"}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (is (= [coll-id]
+               (map :id (related/recommended-collections [{:id 1 :collection_id nil}
+                                                          {:id 2 :collection_id coll-id}]))))))))

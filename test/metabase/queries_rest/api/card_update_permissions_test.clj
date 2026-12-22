@@ -114,3 +114,21 @@
             (if (= 200 expected-status)
               (is (= (:id target) (t2/select-one-fn :dashboard_id :model/Card :id (:id card))))
               (is (= "You don't have permissions to do that." response)))))))))
+
+(deftest move-card-onto-shared-dashboard-with-null-settings-timeline-test
+  (testing "a move that sends null settings or a null display checks the stored timelines, which the write keeps"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection collection          {}
+                     :model/Collection timeline-collection {}
+                     :model/Timeline   timeline            {:collection_id (:id timeline-collection)}
+                     :model/Dashboard  target              {:collection_id (:id collection)
+                                                            :public_uuid   (str (random-uuid))}
+                     :model/Card       card                {:collection_id (:id collection)
+                                                            :display       :line
+                                                            :visualization_settings
+                                                            {:timeline.selected_timeline_ids [(:id timeline)]}}]
+        (grant! :write collection)
+        (doseq [changes [{:visualization_settings nil} {:display nil}]]
+          (testing changes
+            (mt/user-http-request :rasta :put 403 (str "card/" (:id card)) (assoc changes :dashboard_id (:id target)))
+            (is (nil? (t2/select-one-fn :dashboard_id :model/Card :id (:id card))))))))))

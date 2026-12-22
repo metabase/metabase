@@ -62,14 +62,15 @@ The Conversations admin page only shows **Profile**. Source is visible in the **
 
 Each conversation is tagged with a source (where in Metabase the conversation took place). The **By source** chart in [Usage stats](#usage-stats) groups conversations by a human-readable `source_name`, and the [AI Usage Log](#building-custom-reports) model exposes both `source_name` and a raw `source` ID (like `metabot_agent`, `oss-sql-gen`, `document_generate_content`) for custom reports. Conversations Metabase couldn't classify show up as `(empty)` on the chart.
 
-| Source name         | Where it comes from                                                                                                     |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `Metabot`           | The Metabot chat sidebar inside Metabase.                                                                               |
-| `Documents`         | Content generation inside [Documents](../documents/start.md).                                                           |
-| `Suggested Prompts` | Background generation of suggested prompts.                                                                             |
-| `Slackbot`          | Conversations that started in [Slack](./metabot-slack.md).                                                              |
-| `SQL`               | [Inline SQL editing](./metabot.md#inline-sql-editing) in the native editor.                                             |
-| `Unknown`           | A conversation Metabase couldn't classify (distinct from no-source conversations, which appear as `(empty)` on charts). |
+| Source name          | Where it comes from                                                                                                     |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `Metabot`            | The Metabot chat sidebar inside Metabase.                                                                               |
+| `Documents`          | Content generation inside [Documents](../documents/start.md).                                                           |
+| `Custom Expressions` | [Formula generation](./metabot.md#generate-formulas-in-the-summarize-sidebar) in the summarize sidebar.                 |
+| `Suggested Prompts`  | Background generation of suggested prompts.                                                                             |
+| `Slackbot`           | Conversations that started in [Slack](./metabot-slack.md).                                                              |
+| `SQL`                | [Inline SQL editing](./metabot.md#inline-sql-editing) in the native editor.                                             |
+| `Unknown`            | A conversation Metabase couldn't classify (distinct from no-source conversations, which appear as `(empty)` on charts). |
 
 ### Profiles
 
@@ -120,6 +121,12 @@ The detail view is a full audit of a single conversation. It includes:
 - **Feedback** (if any): thumbs-up or thumbs-down and comments. The agent response that triggered the feedback is shown alongside.
 - **Conversation transcript**: the full message-by-message exchange. Tool calls (search calls, query construction, etc.) are inlined. You can click "View" to open a modal with the info.
 - **Queries generated**: every SQL or [query builder](../questions/query-builder/editor.md) (MBQL) query Metabot wrote during the conversation, with the referenced tables listed underneath. Hit **Visit** on a query to open the item in a new tab and run it yourself.
+
+### Download a conversation as JSON
+
+To save a conversation to a file, for example to debug it with support, click **Download JSON** at the top right of the detail view. Metabase saves the conversation detail as `metabot-conversation-<id>.json`.
+
+The file may contain personal data about the people in the conversation, and rows from your connected databases. Share it only with people who should see that data.
 
 ### The `/inspect` shortcut
 

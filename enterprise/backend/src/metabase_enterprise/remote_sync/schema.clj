@@ -1,6 +1,7 @@
 (ns metabase-enterprise.remote-sync.schema
   "Malli schemas for remote sync API request and response bodies."
   (:require
+   [metabase-enterprise.custom-viz-plugin.schema :as custom-viz-plugin.schema]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.transforms-python.schema :as transforms-python.schema]
    [metabase.actions.schema :as actions.schema]
@@ -59,6 +60,7 @@
    "card"               ::queries.schema/card
    "cardtest"           ::data-testing.schema/card-test
    "collection"         ::collections.schema/collection
+   "customvizplugin"    ::custom-viz-plugin.schema/custom-viz-plugin
    "dashboard"          ::dashboards.schema/dashboard
    "dataapp"            ::data-apps.schema/data-app
    "dimension"          ::warehouse-schema.schema/dimension
@@ -107,6 +109,11 @@
   [:map
    [:status [:= :success]]
    [:task_id [:maybe pos-int?]]])
+
+(mr/def ::has-synced-content-response
+  "Schema for GET /has-synced-content response."
+  [:map
+   [:has_synced_content :boolean]])
 
 (mr/def ::is-dirty-response
   "Schema for GET /is-dirty response."

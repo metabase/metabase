@@ -17,7 +17,7 @@ You need to set up your LDAP directory with these attributes:
 
 If your LDAP setup uses other attributes for these, you can change them in the **Attributes** section of the LDAP settings page. The section becomes available after you save your server settings.
 
-![Attributes](./images/ldap-attributes.png)
+![Attributes](https://cdn.metabase.com/docs/81ee326187a6189f065b305a2a5dbdec8d5a5b4101e3624d4be54e81eb682265/ldap-attributes.png)
 
 Your LDAP directory must have the email field populated for each entry that will become a Metabase user, otherwise Metabase won't be able to create the account, nor will that person be able to log in. If either name field is missing, Metabase will use a default of "Unknown," and the person can change their name in their [account settings](./account-settings.md).
 
@@ -94,7 +94,7 @@ Some LDAP directories list each person's groups on their own entry. If yours doe
 
 On self-hosted Metabases, you can also set the group mapping toggle, the mappings themselves, and the group search base with the environment variables [`MB_LDAP_GROUP_SYNC`](../configuring-metabase/environment-variables.md#mb_ldap_group_sync), [`MB_LDAP_GROUP_MAPPINGS`](../configuring-metabase/environment-variables.md#mb_ldap_group_mappings), and [`MB_LDAP_GROUP_BASE`](../configuring-metabase/environment-variables.md#mb_ldap_group_base).
 
-![Group Mapping](images/ldap-group-mapping.png)
+![Group Mapping](https://cdn.metabase.com/docs/8f1aaed9ec5acd64d7159f9c37d96a3cbc63e60416a21af64947bab01d13122e/ldap-group-mapping.png)
 
 Some things to keep in mind regarding group mapping:
 
