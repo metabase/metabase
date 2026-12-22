@@ -8,6 +8,7 @@
   https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html"
   (:require
    [clojure.string :as str]
+   [clojure.walk :as walk]
    [metabase.llm.settings :as llm]
    [metabase.metabot.self.adapter :as adapter]
    [metabase.metabot.self.core :as core]
@@ -135,11 +136,13 @@
 
 (defn- forced-calls-rejected?
   "Whether `model`, on the connection carrying `credentials`, rejects a forced tool call: `server` knows it by its ID,
-  or [[preflight!]] recorded it."
+  or [[preflight!]] recorded it. The record is about the model the connection names, not another one run on it, as a
+  pinned mini model can be."
   [{:keys [rejects-forced-calls?]} credentials model]
   (boolean (and rejects-forced-calls?
                 (or (rejects-forced-calls? model)
-                    (contains? #{false "false"} (get credentials forced-tool-calls-config-key))))))
+                    (and (= model (:model-id credentials))
+                         (contains? #{false "false"} (get credentials forced-tool-calls-config-key)))))))
 
 (mu/defn streams-reasoning? :- :boolean
   "Registry capability. vLLM answers from what its connect-time probe recorded on the connection: the flag
@@ -245,6 +248,19 @@
   catalog is cheap to serve, and the chat request waits for this lookup."
   5000)
 
+(def ^:private tool-result-messages
+  "A conversation that continues after a tool call, as the agent loop sends one: without the model's reasoning."
+  (conj adapter/probe-messages
+        {:role       "assistant"
+         :content    nil
+         :tool_calls [{:id       "call_1"
+                       :type     "function"
+                       :function {:name      "record_table_name"
+                                  :arguments "{\"table_name\": \"orders\"}"}}]}
+        {:role         "tool"
+         :tool_call_id "call_1"
+         :content      "Recorded."}))
+
 (def ^:private forced-tool-call-messages
   "The prompt of the forced tool call check.
 
@@ -336,11 +352,15 @@
 (defn- tool-choice-rejection?
   "Whether `e`, a translated provider error, says that the request's `tool_choice` was the problem.
 
-  For example, Anthropic's `tool_choice: type \"tool\" and \"any\" are not supported for this model.`"
+  For example, Anthropic's `tool_choice: type \"tool\" and \"any\" are not supported for this model.` A router can
+  answer 404 when none of its endpoints takes the parameter."
   [e]
-  (let [{:keys [status body]} (ex-data e)]
-    (and (contains? #{400 422} status)
-         (boolean (re-find #"(?i)tool[ _]choice" (if (string? body) body (json/encode body)))))))
+  (let [{:keys [status body]} (ex-data e)
+        ;; FastAPI's validation errors echo the request, which always has a `tool_choice`, under these keys:
+        ;; https://fastapi.tiangolo.com/tutorial/handling-errors/
+        body                  (walk/postwalk #(cond-> % (map? %) (dissoc :input :body)) body)]
+    (and (contains? #{400 404 422} status)
+         (boolean (re-find #"(?i)tool[ _]?choice" (if (string? body) body (json/encode body)))))))
 
 (defn- probe-forced-call!
   "The choice a forced tool call gets from `model`, or `::rejected` when the model rejects `tool_choice` and `server`
@@ -363,13 +383,25 @@
 
   Returns whether the model takes a forced tool call. One that rejects it is asked with `auto` instead, which
   [[check-tool-calling!]] checks."
-  [{:keys [copy] :as server} req model]
-  (let [{:keys [message finish_reason] :as choice} (if (forced-calls-rejected? server nil model)
-                                                     ::rejected
+  [{:keys [copy rejects-forced-calls?] :as server} req model]
+  (let [known-to-reject?                           (and rejects-forced-calls? (rejects-forced-calls? model))
+        {:keys [message finish_reason] :as choice} (when-not known-to-reject?
                                                      (probe-forced-call! server req model))]
     (cond
-      (= ::rejected choice)       false
-      (seq (:tool_calls message)) true
+      known-to-reject?
+      false
+
+      (= ::rejected choice)
+      (do
+        ;; Some models that reject a forced call also reject a tool result that comes back without their reasoning,
+        ;; which would fail every chat after its first tool call. DeepSeek's thinking mode does:
+        ;; https://api-docs.deepseek.com/guides/thinking_mode
+        (probe-chat! server req model "auto" tool-result-messages)
+        false)
+
+      (seq (:tool_calls message))
+      true
+
       :else
       (throw (preflight-ex
               (if (= "length" finish_reason)

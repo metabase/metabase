@@ -20,7 +20,8 @@
 
   Gateways prefix the ID, as in `anthropic/claude-opus-5-5` or `bedrock/global.anthropic.claude-opus-5-5`."
   [model]
-  (if-let [claude-id (re-find #"(?<![a-z0-9])claude-.*" (u/lower-case-en model))]
+  ;; greedy, so it finds the last `claude-`: a gateway's own name can start with one too
+  (if-let [[_ claude-id] (re-find #"^(?:.*[^a-z0-9])?(claude-.*)" (u/lower-case-en model))]
     (not (claude/model-supports-forced-tool-choice? claude-id))
     false))
 
