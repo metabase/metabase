@@ -213,7 +213,7 @@ export const DashCardCardParameterMapperContent = ({
           <Ellipsified>{headerContent}</Ellipsified>
         </Title>
       )}
-      <Flex align="center" justify="center" gap="xxs" pos="relative">
+      <Flex align="center" justify="center" gap="xxs" pos="relative" maw="100%">
         <DashCardCardParameterMapperButton
           key={editingParameter?.id}
           handleChangeTarget={handleChangeTarget}
