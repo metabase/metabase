@@ -258,7 +258,7 @@
 (defn- refused-tables
   "The Tables of the `two-sandboxes` refusals, by the names that `sandboxes` give them."
   [refusals sandboxes]
-  (let [id->table (into {} (map (juxt :table-id :table)) sandboxes)]
+  (let [id->table (u/index-by :table-id :table sandboxes)]
     (str/join ", " (doctor.common/capped-lines
                     (for [{:keys [table-id]} refusals :when table-id]
                       (str (table-name (id->table table-id)) " (id " table-id ")"))
@@ -335,20 +335,20 @@
   the most Tables where the person has it. So the limit does not cut the group that explains an access, or the one that
   blocks View data. `:no` is not looked for, because it is what a group without the permission gives."
   [groups effective]
-  (let [explaining (fn [kind value]
-                     (let [table-ids (for [[table-id v] (get effective kind) :when (= v value)] table-id)
-                           gives     (fn [group]
-                                       (count (filter #(= value (get-in group [:values kind %])) table-ids)))
-                           [n found] (first (sort-by (comp - first) (map (juxt gives identity) groups)))]
-                       (when (some-> n pos?)
-                         found)))]
-    (m/distinct-by :group-id (concat (for [[kind] kinds
-                                           value  (distinct (vals (get effective kind)))
-                                           :when  (not= :no value)
-                                           :let   [group (explaining kind value)]
-                                           :when  group]
-                                       group)
-                                     groups))))
+  (let [counted (for [group groups]
+                  [group (frequencies (for [[kind]           kinds
+                                            :let             [table-values (get-in group [:values kind])]
+                                            [table-id value] (get effective kind)
+                                            :when            (= value (get table-values table-id))]
+                                        [kind value]))])
+        firsts  (for [[kind] kinds
+                      value  (distinct (vals (get effective kind)))
+                      :when  (not= :no value)
+                      :let   [[group counts] (first (sort-by (fn [[_ counts]] (- (get counts [kind value] 0)))
+                                                             counted))]
+                      :when  (contains? counts [kind value])]
+                  group)]
+    (m/distinct-by :group-id (concat firsts groups))))
 
 (defn- on-table
   "The values of one Table, `{kind value}`, from `values`, `{kind {table-id value}}`."
@@ -442,17 +442,21 @@
             [(when (and (false? native?) (seq (filter :enforced? sandboxes)))
                "Note: Row and column security applies to this person. It closes the SQL editor on this database.")])))
 
+(defn- grants-line
+  "One line about SQL on a Database: what the grants of a group give, `value`, and what they give with those of its
+  `baseline` group, `with-baseline`. `text` writes each of the two."
+  [label text {:keys [value with-baseline]} baseline]
+  (str label ", from the grants of this group: " (text value)
+       (when baseline (str "; with " (named-group baseline) ": " (text with-baseline)))))
+
 (defn- group-database-lines [group database]
   (let [{:keys [tables effective with-baseline baseline native? saved-sql? sandboxes] :as reasons}
         (permission-debug/database-reasons {:group group} (:id database))]
     (concat (database-lines database tables)
             (kind-lines counts-text effective)
             [(baseline-line baseline effective with-baseline counts-line)
-             (str "SQL editor and new SQL questions, from the grants of this group: " (native-text (:value native?))
-                  (when baseline (str "; with " (named-group baseline) ": " (native-text (:with-baseline native?)))))
-             (str saved-sql-label ", from the grants of this group: " (saved-sql-text (:value saved-sql?))
-                  (when baseline
-                    (str "; with " (named-group baseline) ": " (saved-sql-text (:with-baseline saved-sql?)))))]
+             (grants-line "SQL editor and new SQL questions" native-text native? baseline)
+             (grants-line saved-sql-label saved-sql-text saved-sql? baseline)]
             (differing-table-lines tables effective)
             (policy-lines reasons false)
             [(when (some :enforced? sandboxes)

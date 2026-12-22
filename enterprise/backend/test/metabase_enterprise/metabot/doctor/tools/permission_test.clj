@@ -784,13 +784,8 @@
          12 user-id
          (fn [group-ids]
            (doseq [g group-ids]
-             (t2/delete! :model/DataPermissions :group_id g :db_id (mt/id) :perm_type :perms/view-data)
-             (t2/insert! :model/DataPermissions {:group_id   g
-                                                 :db_id      (mt/id)
-                                                 :perm_type  :perms/view-data
-                                                 :perm_value (if (= g (peek group-ids))
-                                                               :blocked
-                                                               :legacy-no-self-service)}))
+             (perms/set-database-permission! g (mt/id) :perms/view-data
+                                             (if (= g (peek group-ids)) :blocked :legacy-no-self-service)))
            (doseq [target [{:database_id (mt/id)} {:table_id (mt/id :venues)}]]
              (testing (str target)
                (let [out (run-tool (assoc target :user_id user-id))]

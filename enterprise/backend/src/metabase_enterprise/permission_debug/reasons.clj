@@ -328,13 +328,15 @@
   to no Database: some drivers read the role of the destination Database, and the error of a route that does not exist
   quotes the value of the login attribute."
   [{:keys [impersonations refusals] :as policies} routes]
-  (let [refused    (into #{} (keep :db-id) refusals)
-        unroutable (into #{} (comp (filter #(#{"missing-value" "no-destination"} (:status %))) (map :db-id)) routes)]
+  (let [skipped (into (into #{} (keep :db-id) refusals)
+                      (for [{:keys [db-id status]} routes
+                            :when (#{"missing-value" "no-destination"} status)]
+                        db-id))]
     (-> policies
         (assoc :routes routes)
         (update :refusals into
                 (for [db-id (distinct (map :db-id (filter :enforced? impersonations)))
-                      :when (not (or (refused db-id) (unroutable db-id)))
+                      :when (not (skipped db-id))
                       :let  [message (role-refusal db-id)]
                       :when message]
                   {:kind "impersonation-role" :db-id db-id :message message})))))
@@ -619,7 +621,7 @@
 
 (defn single-table-reasons
   "What a person or a group gets on the Table with `table-id`, in the shape of [[database-reasons]], with only that Table
-  in `:tables` and without `:native?`. `subject` is `{:user-id id}` or `{:group group}`."
+  in `:tables` and without `:native?` and `:saved-sql?`. `subject` is `{:user-id id}` or `{:group group}`."
   [{:keys [user-id group]} table-id]
   (let [[{database-id :db_id} :as tables] (permission-debug.db/tables-with-database #{table-id})]
     (assoc (if user-id
