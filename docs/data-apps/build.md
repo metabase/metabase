@@ -127,6 +127,12 @@ Your agent writes tests for the app while it builds the app, and runs them befor
 
 **Passing tests don't mean the numbers are right.** Your agent writes both the app and its tests, so if it misunderstands what you asked for, the tests can pass anyway. Before you ship, compare the app's key numbers with a metric or question that you trust, using the same filters and date range.
 
+To check the numbers that the app reads, [test the metrics, segments, and other entities](../data-modeling/tools/tests.md) that the app depends on. To list those entities with their tests, run [`mb test coverage`](../cli/test.md#mb-test-coverage) with the app's ID, which [`mb data-app list`](../cli/data-app.md#mb-data-app-list) shows:
+
+```sh
+mb test coverage --id data-app:YOUR_APP_ID
+```
+
 To get more useful end-to-end tests, tell your agent what to check. For example:
 
 ```text
