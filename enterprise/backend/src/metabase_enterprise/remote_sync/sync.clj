@@ -240,9 +240,9 @@
            (some #(not (or (contains? ours %) (contains? theirs %))) (content/synced-keys new-opts)))
       {:status  :error
        :message (if (= :read-only (remote-sync.settings/git-sync-type))
-                  (tru "The repository has a kind of content that doesn''t sync here yet, and pulling it would delete the content of that kind that is only on this instance. To keep that content, open the Git integration settings, switch to read-write, turn on {0}, and push. Pull only after the push."
+                  (tru "Pulling would delete content that is only on this instance and doesn''t sync yet. To keep it, open the Git integration settings, switch to read-write, turn on {0}, and push before you pull."
                        (switches-to-turn-on opts new-opts))
-                  (tru "The repository has a kind of content that doesn''t sync here yet, and pulling it would delete the content of that kind that is only on this instance. To keep that content, open the Git integration settings, unprotect the main branch if it is protected, turn on {0}, and push. Pull only after the push."
+                  (tru "Pulling would delete content that is only on this instance and doesn''t sync yet. To keep it, open the Git integration settings, unprotect the main branch if needed, turn on {0}, and push before you pull."
                        (switches-to-turn-on opts new-opts)))}
 
       (and force?

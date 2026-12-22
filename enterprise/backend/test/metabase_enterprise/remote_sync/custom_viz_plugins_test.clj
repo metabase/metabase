@@ -177,7 +177,7 @@
         (is (false? (setting/get :git-sync-custom-viz))))
       (testing "a forced pull that would delete plugins which didn't sync stops, and they stay unsynced"
         (let [{local-id :id} (upload! 200 (plugin-files "ops" "ops();"))]
-          (is (=? {:status :error :message #"The repository has a kind of content that doesn't sync here yet.*"}
+          (is (=? {:status :error :message #"Pulling would delete content that is only on this instance and doesn't sync yet\..*turn on \"Sync custom visualizations\".*"}
                   (remote-sync.tu/pull! url v1 {:force? true})))
           (is (false? (setting/get :git-sync-custom-viz)))
           (is (true? (t2/exists? :model/CustomVizPlugin :id local-id)))
@@ -193,8 +193,8 @@
 
 (deftest forced-pull-refusal-says-how-to-keep-plugins-test
   (doseq [[sync-type protected? remedy] [[:read-only  false #"switch to read-write, turn on \"Sync custom visualizations\""]
-                                         [:read-write true  #"unprotect the main branch if it is protected, turn on \"Sync custom visualizations\""]
-                                         [:read-write false #"unprotect the main branch if it is protected, turn on \"Sync custom visualizations\""]]]
+                                         [:read-write true  #"unprotect the main branch if needed, turn on \"Sync custom visualizations\""]
+                                         [:read-write false #"unprotect the main branch if needed, turn on \"Sync custom visualizations\""]]]
     (testing (str sync-type (when protected? ", main branch protected"))
       (with-plugin-sync [url sync-type]
         (mt/with-temporary-setting-values [git-sync-custom-viz       false
