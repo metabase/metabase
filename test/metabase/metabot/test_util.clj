@@ -377,7 +377,8 @@
       {:method        method
        :path          path
        :max-tokens?   (str/includes? body "\"max_tokens\"")
-       :accepts-gzip? (str/includes? (or (header-value header-lines "accept-encoding") "") "gzip")})))
+       ;; without the header, HTTP lets a server pick any encoding
+       :accepts-gzip? (not= "identity" (header-value header-lines "accept-encoding"))})))
 
 (defn- write-ascii!
   [^OutputStream out ^String s]
