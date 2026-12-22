@@ -738,11 +738,8 @@
                                {:card_id      card-id
                                 :inputs       [{:table {:schema "public" :name "people"} :format :sql :sql hidden-call}]
                                 :expectations [{:type :empty :name "none" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]}]
-                  ;; The run needs the read-only default login on this Database too, beside the test database's.
-                  (is (= :passed (:status (data-testing.test-util/do-with-writable-connection!
-                                           db-id
-                                           #(data-testing.test-util/run-as-admin!
-                                             :card (t2/select-one :model/Card :id card-id) card-test)))))
+                  (is (= :passed (:status (data-testing.test-util/run-as-admin!
+                                           :card (t2/select-one :model/Card :id card-id) card-test))))
                   (is (= 7 (last-value)))))
               (finally
                 (execute-on-test-data! (str "DROP SEQUENCE " sequence-name))))))))))

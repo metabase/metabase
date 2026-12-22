@@ -12,9 +12,10 @@ summary: Breaking changes to the Metabase API, listed by release.
   `POST /api/ee/<type>-test/:id/run`, where `<type>` is `transform`, `card`, `segment` or `measure`, no longer answer
   `422` with `<type>-test.shared-write-login`, `<type>-test.writable-default-login` or
   `<type>-test.privilege-check-failed`, and no longer query the warehouse for the default login's table privileges.
-  `database_refusal` on `GET /api/ee/<type>-test` and `GET /api/ee/<type>-test/:id` is no longer set for these
-  reasons, so `can_run` is no longer `false` for them. The refusal of a database that uses database routing stays.
-  Action tests keep all of these refusals.
+  `database_refusal` on `GET /api/ee/<type>-test` and `GET /api/ee/<type>-test/:id` is no longer set for a database
+  with no writable connection of its own, so `can_run` is no longer `false` for that reason. Neither key ever reported
+  the other two refusals. `POST /api/ee/test-suite/:id/run` no longer reports a member of these types as `refused` with
+  these codes. The refusal of a database that uses database routing stays. Action tests keep all of these refusals.
 
 - Users with Settings access who are not admins can no longer read or write the following settings through the
   settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for

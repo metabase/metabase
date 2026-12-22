@@ -630,7 +630,8 @@
   "An action test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
   for an action what `::card-test.response` says they mean for a card. `database_refusal` also gives the refusal of a
   database with actions turned off or with no writable connection of its own, and `can_run` is also false for an
-  action that is not a query action. A run can also be refused for a default login that may change a table."
+  action that is not a query action. Neither key accounts for the default login's table privileges: a run of a test
+  with `can_run` true can still be refused for a default login that may change a table."
   [:merge
    ::action-test
    [:map {:closed true}

@@ -163,7 +163,8 @@ describe("ActionTestOverviewPage", () => {
         action_id: 1,
         can_run: false,
         database_refusal: {
-          message: "Data tests on this database require a writable connection.",
+          message:
+            "Action tests on this database require a writable connection.",
           error_code: "action-test.shared-write-login",
           database_id: 1,
         },
@@ -174,7 +175,7 @@ describe("ActionTestOverviewPage", () => {
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
     expect(screen.getByTestId("data-test-database-refusal")).toHaveTextContent(
-      "Data tests on this database require a writable connection.",
+      "Action tests on this database require a writable connection.",
     );
   });
 

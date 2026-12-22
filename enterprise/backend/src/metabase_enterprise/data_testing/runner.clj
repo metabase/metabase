@@ -29,8 +29,8 @@
       → run (executor)          : one connection — create the temp tables, run the subject into its
                                   output table or, when it modifies tables, run its write statement; check; drop on exit
 
-  Before the run, the warehouse sees only the query of the default login's table privileges, for an action test; a bad
-  test is rejected before any temp table exists."
+  Before the run, the warehouse sees nothing, except that an action test sends the query of the default login's table
+  privileges. A bad test is rejected before any temp table exists."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
@@ -400,13 +400,13 @@
       (and (empty? write-details) (not (premium-features/enable-writable-connection?)))
       (throw (data-testing.errors/ex
               ::data-testing.errors/shared-write-login
-              (tru "Data tests require a writable connection, which your plan does not include.")
+              (tru "Action tests require a writable connection, which your plan does not include.")
               {}))
 
       (empty? write-details)
       (throw (data-testing.errors/ex
               ::data-testing.errors/shared-write-login
-              (tru "Data tests on this database require a writable connection.")
+              (tru "Action tests on this database require a writable connection.")
               {}))
 
       ;; A writable connection's details are merged over the default connection's. Every stored writable connection
@@ -414,7 +414,7 @@
       (= details (merge details (dissoc write-details :write-data-connection)))
       (throw (data-testing.errors/ex
               ::data-testing.errors/shared-write-login
-              (tru "Data tests on this database require a writable connection that differs from its default connection.")
+              (tru "Action tests on this database require a writable connection that differs from its default connection.")
               {})))))
 
 (def ^:private writable-tables-named
@@ -469,9 +469,9 @@
         (throw (data-testing.errors/ex
                 ::data-testing.errors/writable-default-login
                 (if (= 1 (count writable))
-                  (tru "Data tests on this database require a read-only default connection, apart from temporary tables. Its login may change {0}."
+                  (tru "Action tests on this database require a read-only default connection, apart from temporary tables. Its login may change {0}."
                        named)
-                  (tru "Data tests on this database require a read-only default connection, apart from temporary tables. Its login may change {0} tables or views, such as {1}."
+                  (tru "Action tests on this database require a read-only default connection, apart from temporary tables. Its login may change {0} tables or views, such as {1}."
                        (count writable)
                        named))
                 {}))))))
@@ -497,14 +497,14 @@
     (check-read-only-default-login* driver database)))
 
 (def ^:private connection-checked-subject-types
-  "The subject types whose tests are refused for how a Database's connections are set up: an action, which modifies
-  tables. A test of any other type runs whatever its Database's default login may do."
+  "The subject types whose tests need a writable connection and a default login that may change no table. Only an
+  action modifies tables."
   #{:action})
 
 (mu/defn- check-database-connections :- :boolean
-  "Throw the refusal of `database`'s connections for a test of `subject-type`, unless
-  [[connection-checked-subject-types]] lacks `subject-type` or `database` has a workspace schema. Return whether the
-  connections were checked, and so whether the default login's table privileges are to be."
+  "For a `subject-type` in [[connection-checked-subject-types]] and a `database` without a workspace schema, throw as
+  [[check-own-write-connection]] does. Return whether both hold: the caller must then also check the default login's
+  table privileges."
   [subject-type :- ::data-testing.subject/subject-type
    database     :- ::lib.schema.metadata/database]
   (let [checked? (and (contains? connection-checked-subject-types subject-type)
