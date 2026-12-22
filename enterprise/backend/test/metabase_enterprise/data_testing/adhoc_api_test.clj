@@ -2219,7 +2219,7 @@
                                                                  :target target)]
                           (check kind {})))
                       (testing "from the archive"
-                        (let [top-eid (t2/select-one-fn :entity_id :model/Card top-id)
+                        (let [top-eid (t2/select-one-fn :entity_id :model/Card :id top-id)
                               tag     (str "#" top-eid)]
                           (check kind
                                  {"collections/transforms/tag.yaml"
