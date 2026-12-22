@@ -216,9 +216,12 @@ export const DATE_COLUMN_SETTINGS: VisualizationSettingsDefinitions = {
         ],
       };
     },
-    getHidden: (_column, settings) =>
+    getHidden: ({ unit }, settings) =>
       hasCoarseDateGranularity(settings) ||
-      !/\//.test(String(settings.date_style ?? "")),
+      !getDateFormatFromStyle(
+        settings.date_style ?? undefined,
+        unit ?? "default",
+      )?.includes("/"),
     readDependencies: ["date_style", "date_granularity"],
   },
   date_abbreviate: {
