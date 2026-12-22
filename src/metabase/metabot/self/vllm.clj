@@ -141,7 +141,8 @@
   [{:keys [rejects-forced-calls?]} credentials model]
   (boolean (and rejects-forced-calls?
                 (or (rejects-forced-calls? model)
-                    (and (= model (:model-id credentials))
+                    ;; trimmed, as the model a connection runs on is
+                    (and (= model (u/trimmed-string (:model-id credentials)))
                          (contains? #{false "false"} (get credentials forced-tool-calls-config-key)))))))
 
 (mu/defn streams-reasoning? :- :boolean
@@ -356,6 +357,10 @@
   answer 404 when none of its endpoints takes the parameter."
   [e]
   (let [{:keys [status body]} (ex-data e)
+        ;; still a string when the server didn't label its JSON as such
+        body                  (if (string? body)
+                                (try (json/decode+kw body) (catch Exception _ body))
+                                body)
         ;; FastAPI's validation errors echo the request, which always has a `tool_choice`, under these keys:
         ;; https://fastapi.tiangolo.com/tutorial/handling-errors/
         body                  (walk/postwalk #(cond-> % (map? %) (dissoc :input :body)) body)]
@@ -396,7 +401,11 @@
         ;; Some models that reject a forced call also reject a tool result that comes back without their reasoning,
         ;; which would fail every chat after its first tool call. DeepSeek's thinking mode does:
         ;; https://api-docs.deepseek.com/guides/thinking_mode
-        (probe-chat! server req model "auto" tool-result-messages)
+        (let [{:keys [message finish_reason]} (probe-chat! server req model "auto" tool-result-messages)]
+          ;; a router can report an upstream's error in a 200
+          (when (or (nil? message) (= "error" finish_reason))
+            (throw (preflight-ex (tru "{0} didn''t answer after a tool call. Metabot can''t run on a model that doesn''t accept tool results."
+                                      (str model))))))
         false)
 
       (seq (:tool_calls message))

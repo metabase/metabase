@@ -134,7 +134,9 @@
   "The `:connection-info` and the `tool_choice` values sent when connecting `model` to a server that answers a forced
   tool call with an HTTP error of `status` and `error-body`. `on-tool-result` answers a request that carries a tool
   result."
-  [model status error-body & {:keys [on-tool-result] :or {on-tool-result (constantly tool-call)}}]
+  [model status error-body & {:keys [on-tool-result content-type]
+                              :or   {on-tool-result (constantly tool-call)
+                                     content-type   "application/json"}}]
   (let [sent (atom #{})]
     (mt/with-dynamic-fn-redefs
       [http/request (fn [{:keys [url body]}]
@@ -147,7 +149,7 @@
                             (= "required" tool_choice)
                             (throw (ex-info (str "clj-http: status " status)
                                             {:status  status
-                                             :headers {"content-type" "application/json"}
+                                             :headers {"content-type" content-type}
                                              :body    (json/encode error-body)}))
 
                             tool-result?
@@ -190,6 +192,14 @@
           :on-tool-result #(throw (ex-info "clj-http: status 400"
                                            {:status 400
                                             :body   "{\"error\":{\"message\":\"reasoning_content must be passed back\"}}"}))))))
+  (testing "a model that gives no answer to a tool result is refused"
+    (doseq [choice [nil {:message {:content ""}, :finish_reason "error"}]]
+      (testing (pr-str choice)
+        (is (thrown-with-msg?
+             clojure.lang.ExceptionInfo
+             #"prod-smart didn't answer after a tool call"
+             (connect-with-forced-call-rejected "prod-smart" 400 claude-rejection
+                                                :on-tool-result (constantly choice)))))))
   (testing "any other error still fails the connection with the server's reason"
     (doseq [[status error-body reason] [[400 {:error {:message "Unsupported schema"}} #"Unsupported schema"]
                                         [500 claude-rejection #"not supported for this model"]
@@ -199,11 +209,12 @@
                                                     :msg   "Input should be less than 1024"
                                                     :input {:tool_choice "required"}}]}
                                          #"less than 1024"]]]
-      (testing [status error-body]
-        (is (thrown-with-msg?
-             clojure.lang.ExceptionInfo
-             reason
-             (connect-with-forced-call-rejected "prod-smart" status error-body)))))))
+      (doseq [content-type ["application/json" "text/plain"]]
+        (testing [status error-body content-type]
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               reason
+               (connect-with-forced-call-rejected "prod-smart" status error-body :content-type content-type))))))))
 
 (defn- sent-tool-choice [model & {:as opts}]
   (:tool_choice (json/decode+kw (:body (sent-chat-request openai-compatible/openai-compatible
@@ -239,7 +250,7 @@
                (sent-tool-choice "prod-smart"
                                  :schema      answer-schema
                                  :credentials (assoc credentials
-                                                     :model-id "prod-smart"
+                                                     :model-id "prod-smart "
                                                      :forced-tool-calls recorded)))))))
   (testing "what the check found is about the connection's own model, not another one run on it"
     (is (= "required"
