@@ -494,6 +494,10 @@
   "Automatic binning was applied to a column that is not numeric, or that has no known min and max."
   [])
 
+(defpipeline-error sort-cannot-run!
+  "A sort contains a window function, or reads a column that its grouped stage does not group by."
+  [])
+
 (defpipeline-error unencodable-temporal-clause!
   "A temporal clause has no representations encoding."
   [])

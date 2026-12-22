@@ -4653,6 +4653,24 @@
             (testing label
               (is (= [nil ""] (sort-rejection stage-keys))))))))))
 
+(deftest sort-that-cannot-run-advice-reaches-the-agent-test
+  (with-mp-and-stubs!
+    (fn []
+      (let [query {"lib/type" "mbql/query"
+                   "database" "Sample"
+                   "stages"   [{"lib/type"     "mbql.stage/mbql"
+                                "source-table" ["Sample" "PUBLIC" "ORDERS"]
+                                "aggregation"  [["count" {}]]
+                                "breakout"     [["field" {} ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]]]
+                                "order-by"     [["desc" {} ["offset" {} ["count" {}] -1]]]}]}
+            error (try
+                    (tools/handle construct/construct-notebook-query-tool {:query (query-data query), :show_chart false} {})
+                    nil
+                    (catch Exception e
+                      (tools.error/classify e)))]
+        (is (= :recoverable (:class error)))
+        (is (str/includes? (tools.error/recoverable-text error #{}) "sort by a reference to it"))))))
+
 (deftest sort-gate-agrees-with-the-query-processor-test
   (testing "the gate refuses the sorts that fail on the sample database, and no sort that runs"
     (let [mp     (mt/metadata-provider)
