@@ -217,6 +217,20 @@
                                 (mi/perms-objects-set (card-instance card-id) :read)))
                       card-ids)})))
 
+;; Not `lib/any-native-stage?`: this query is legacy, and converting it to MBQL 5 can fail here.
+(defn- has-native-stage?
+  "True if `query`, a legacy MBQL query, has a native stage anywhere, such as in a source query or a join."
+  [query]
+  (boolean (lib.util.match/match-one query (m :guard (every-pred map? :native)) (:native m))))
+
+(defn- fallback-required-perms
+  "Permissions for `query` when calculating them failed: native perms if it has any SQL, else the table 0 placeholder."
+  [query]
+  (if (has-native-stage? query)
+    {:perms/create-queries :query-builder-and-native
+     :perms/view-data      :unrestricted}
+    {:perms/create-queries {0 :query-builder}}))
+
 (defn- legacy-mbql-required-perms
   ([query options]
    (legacy-mbql-required-perms nil query options))
@@ -248,15 +262,15 @@
               {:perms/create-queries (zipmap table-query-ids (repeat :query-builder))})
             (when native?
               (native-query-perms query))))))
-     ;; if for some reason we can't expand the Card (i.e. it's an invalid legacy card) just return a set of permissions
-     ;; that means no one will ever get to see it
+     ;; Keep the native permission requirement even when preprocessing fails.
      (catch Throwable e
-       (let [e (ex-info (format "Error calculating permissions for query: %s" (ex-message e))
-                        {:query (or (u/ignore-exceptions (mbql.normalize/normalize query))
-                                    query)}
-                        e)]
-         (if throw-exceptions? (throw e) (log/error e)))
-       {:perms/create-queries {0 :query-builder}})))) ; table 0 will never exist
+       (let [query (or (u/ignore-exceptions (mbql.normalize/normalize query))
+                       query)
+             e     (ex-info (format "Error calculating permissions for query: %s" (ex-message e))
+                            {:query query}
+                            e)]
+         (if throw-exceptions? (throw e) (log/error e))
+         (fallback-required-perms query))))))
 
 (defn- mbql5-required-perms
   "For MBQL 5 queries: for now, just convert it to legacy then hand off to the
