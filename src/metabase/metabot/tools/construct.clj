@@ -41,6 +41,7 @@
    [metabase.serialization.protocol.mp :as serialization.protocol.mp]
    [metabase.serialization.resolve :as serialization.resolve]
    [metabase.util :as u]
+   [metabase.util.cond :as util.cond]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -1273,12 +1274,28 @@
                     :status-code    400))))
 
 (defn- apply-visible-required-filter-default
-  "Adds the default of the starting Table's required filter to `query`, unless the current user's column sandbox
-  hides the required field, which the filter would show to them."
+  "Adds the default of the starting Table's required filter to `query`, or throws a recoverable agent error when the
+  query still lacks a required filter (because there is no fitting default or the current user's column sandbox hides
+  the required field)."
   [query]
-  (if (some-> (lib/required-filter-violation query) :field perms/sandbox-keeps-field? not)
+  (util.cond/cond
+    :let [violation (lib/required-filter-violation query)]
+    (nil? violation)
     query
-    (:query (lib/apply-required-filter-default query))))
+
+    :let [visible? (perms/sandbox-keeps-field? (:field violation))
+          result   (when visible?
+                     (lib/apply-required-filter-default query))]
+    (and result (not (:needs-value result)))
+    (:query result)
+
+    :let [e (lib/required-filter-violation-error violation visible?)]
+    :else
+    (throw (ex-info (ex-message e)
+                    (assoc (ex-data e)
+                           :agent-error? true
+                           :error        :missing-required-filter)
+                    e))))
 
 (defn- notebook-warning [repaired-query {:keys [path reason]}]
   (let [input-path (repr/original-query-path repaired-query path)]
@@ -1331,8 +1348,8 @@
        BOT-1442.
     6.6. With `:required-filter-default?`, add the default of the starting Table's required filter when the query
        has no filter on the required field ([[apply-visible-required-filter-default]]). With no default value that
-       fits, or a required field that the user's column sandbox hides, add nothing: running the query returns the
-       error of the required filter.
+       fits, or a required field that the user's column sandbox hides, reject with `:missing-required-filter` using
+       the curated, sandbox-safe violation error.
     7. Export that final numeric MBQL 5 back to the portable form for the LLM-facing
        `:query-json` / `query-content` output.
 

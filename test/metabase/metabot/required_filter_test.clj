@@ -21,7 +21,9 @@
    [metabase.metabot.test-util :as metabot.tu]
    [metabase.metabot.tools :as tools]
    [metabase.metabot.tools.construct :as construct]
+   [metabase.metabot.tools.recoverable.pipeline :as recoverable.pipeline]
    [metabase.metabot.tools.resources :as resources]
+   [metabase.metabot.tools.slackbot-query :as slackbot-query]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
@@ -121,12 +123,25 @@
   (do-with-orders-rule!
    nil
    (fn [_segment-id]
-     (testing "with no default value nothing is added, and run_query reports what is missing"
-       (let [{:keys [query]} (construct! (orders-query))]
-         (is (empty? (lib/filters query)))
-         (is (str/includes? (run-query! query) violation-message))))
-     (testing "a query with a filter on created_at runs"
-       (is (ran? (run-query! (:query (construct! (orders-query (created-at-filter)))))))))))
+     (testing "with no default value construct_notebook_query rejects with the curated violation message"
+       (is (= {:class :recoverable
+               :code  ::recoverable.pipeline/missing-required-filter
+               :text  violation-message}
+              (mt/with-current-user (mt/user->id :rasta)
+                (metabot.tu/tool-failure construct/construct-notebook-query-tool {:query (orders-query)})))))
+     (testing "with no default value slackbot_query rejects with the curated violation message"
+       (is (= {:class :recoverable
+               :code  ::recoverable.pipeline/missing-required-filter
+               :text  violation-message}
+              (mt/with-current-user (mt/user->id :rasta)
+                (metabot.tu/tool-failure slackbot-query/slackbot-construct-notebook-query-tool
+                                         {:reasoning "test" :query (orders-query)})))))
+     (testing "a query with a filter on created_at constructs and runs"
+       (is (ran? (run-query! (:query (construct! (orders-query (created-at-filter)))))))
+       (is (some? (:structured-output
+                   (mt/with-current-user (mt/user->id :rasta)
+                     (metabot.tu/call-tool slackbot-query/slackbot-construct-notebook-query-tool
+                                           {:reasoning "test" :query (orders-query (created-at-filter))})))))))))
 
 (deftest metabot-no-rule-test
   (testing "a Table with no rule gets no filter"
@@ -156,9 +171,13 @@
 
 ;;; ---------------------------------------------------- MCP tools -----------------------------------------------------
 
-(defn- call-mcp! [tool-name args]
-  (mt/with-current-user (mt/user->id :rasta)
-    (registry/call-tool v2.tu/all-scopes (str (random-uuid)) tool-name args)))
+(defn- call-mcp!
+  ([tool-name args]
+   (mt/with-current-user (mt/user->id :rasta)
+     (registry/call-tool v2.tu/all-scopes (str (random-uuid)) tool-name args)))
+  ([tool-name args opts]
+   (mt/with-current-user (mt/user->id :rasta)
+     (registry/call-tool v2.tu/all-scopes (str (random-uuid)) tool-name args opts))))
 
 (defn- mcp-text [outcome] (-> outcome :result :content first :text))
 
@@ -208,8 +227,20 @@
        (let [outcome (execute-query! (str (random-uuid)) (orders-query))]
          (is (mcp-error? outcome))
          (is (str/includes? (mcp-text outcome) violation-message))))
-     (testing "a query with a filter on created_at runs"
-       (is (not (mcp-error? (execute-query! (str (random-uuid)) (orders-query (created-at-filter))))))))))
+     (testing "with no default value execute_query(validate_only=true) rejects with the violation message"
+       (let [outcome (call-mcp! "execute_query" {:query (orders-query) :validate_only true})]
+         (is (mcp-error? outcome))
+         (is (str/includes? (mcp-text outcome) violation-message))))
+     (testing "with no default value visualize_query rejects with the violation message"
+       (let [outcome (call-mcp! "visualize_query" {:query (orders-query)} {:supports-mcp-ui? true})]
+         (is (mcp-error? outcome))
+         (is (str/includes? (mcp-text outcome) violation-message))))
+     (testing "a query with a filter on created_at succeeds on execute_query, validate_only, and visualize_query"
+       (is (not (mcp-error? (execute-query! (str (random-uuid)) (orders-query (created-at-filter))))))
+       (is (not (mcp-error? (call-mcp! "execute_query" {:query (orders-query (created-at-filter)) :validate_only true}))))
+       (is (not (mcp-error? (call-mcp! "visualize_query"
+                                       {:query (orders-query (created-at-filter))}
+                                       {:supports-mcp-ui? true}))))))))
 
 (deftest ^:synchronized mcp-pre-existing-question-test
   (testing "a question saved before the rule runs as stored, and a query built on it runs"
