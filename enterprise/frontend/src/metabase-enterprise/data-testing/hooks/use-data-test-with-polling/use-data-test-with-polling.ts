@@ -7,10 +7,20 @@ export function useDataTestWithPolling<T extends DataTest>(
   definition: DataTestTypeDefinition<T>,
   testId: DataTestId,
 ) {
-  const { data: test } = definition.useGetTestQuery(testId);
-  const isRunInProgress = test?.last_run?.status === "started";
+  const { currentData: cachedTest } = definition.useGetTestQuery(testId);
+  const isRunInProgress = cachedTest?.last_run?.status === "started";
 
-  return definition.useGetTestQuery(testId, {
+  const {
+    currentData: test,
+    isFetching,
+    error,
+  } = definition.useGetTestQuery(testId, {
     pollingInterval: isRunInProgress ? POLLING_INTERVAL : undefined,
   });
+
+  return {
+    test,
+    isLoading: isFetching && test === undefined,
+    error,
+  };
 }

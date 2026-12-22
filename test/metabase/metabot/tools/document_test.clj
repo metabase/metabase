@@ -118,6 +118,8 @@
     (mt/with-temp [:model/Database {db-id :id} {:engine :h2}]
       (mt/with-no-data-perms-for-all-users!
         (doseq [[user database-id] [[:crowberto Integer/MAX_VALUE]
+                                    ;; too big for an int, but still the ID of a database that doesn't exist
+                                    [:crowberto 2147483648]
                                     [:rasta db-id]]]
           (mt/with-current-user (mt/user->id user)
             (testing (str user " mentioned it, so the turn ends with one message for both")

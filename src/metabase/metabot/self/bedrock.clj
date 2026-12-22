@@ -134,9 +134,7 @@
                                            (.putProperty b AwsV4HttpSigner/SERVICE_SIGNING_NAME "bedrock")
                                            (.putProperty b AwsV4HttpSigner/REGION_NAME region)))))
         ^SdkHttpRequest req   (.request signed)]
-    (into {}
-          (map (fn [[k vs]] [k (first vs)]))
-          (.headers req))))
+    (update-vals (.headers req) first)))
 
 ;;; ------------------------------------------------ HTTP plumbing ----------------------------------------------
 

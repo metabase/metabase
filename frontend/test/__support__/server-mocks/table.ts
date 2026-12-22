@@ -1,4 +1,4 @@
-import fetchMock from "fetch-mock";
+import fetchMock, { type CallLog } from "fetch-mock";
 
 import type { ForeignKey, Table, TableId } from "metabase-types/api";
 
@@ -141,12 +141,31 @@ export function setupTablesEndpoints(tables: Table[]) {
   setupTablesBulkEndpoints();
 }
 
+const hasSearchTerm = (call: CallLog) =>
+  new URL(call.url).searchParams.has("term");
+
+/**
+ * `GET /api/table` without a search term, which the Data page's table tree
+ * requests to summarize the tables of rows that aren't expanded.
+ */
+export function setupTableListEndpoint(tables: Table[]) {
+  const name = "table-list";
+  fetchMock.removeRoute(name);
+  fetchMock.get({
+    url: "path:/api/table",
+    name,
+    matcherFunction: (call) => !hasSearchTerm(call),
+    response: tables,
+  });
+}
+
 export function setupTableSearchEndpoint(tables: Table[]) {
   const name = "table-search";
   fetchMock.removeRoute(name);
   fetchMock.get({
-    url: "path:/api/table?term*",
+    url: "path:/api/table",
     name,
+    matcherFunction: hasSearchTerm,
     response: (call) => {
       const url = new URL(call.url);
       const term = url.searchParams.get("term") ?? "";
