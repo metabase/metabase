@@ -12,6 +12,7 @@ import {
   getConditionsName,
   getQueryEventDefinition,
 } from "../../event-definition";
+import type { EventNames } from "../../event-names";
 import { useClickOutsideFirst } from "../../use-click-outside-first";
 import { FilterPills } from "../FilterPills";
 
@@ -22,6 +23,7 @@ type EventDefinitionEditorProps = {
   value: AnalysisEvent | null;
   /** The event table's query, which the conditions filter. */
   eventQuery: Lib.Query;
+  eventNames: EventNames | null;
   onCancel: () => void;
   onSubmit: (value: AnalysisEvent) => void;
 };
@@ -35,6 +37,7 @@ type EventDefinitionEditorProps = {
 export const EventDefinitionEditor = ({
   value,
   eventQuery,
+  eventNames,
   onCancel,
   onSubmit,
 }: EventDefinitionEditorProps) => {
@@ -46,7 +49,7 @@ export const EventDefinitionEditor = ({
   // handled before that commit renders, so it submits this instead.
   const [draftName, setDraftName] = useState<string | null>(null);
   const hasConditions = Lib.filters(query, STAGE_INDEX).length > 0;
-  const shownName = customName ?? getConditionsName(query);
+  const shownName = customName ?? getConditionsName(query, eventNames);
 
   const handleNameChange = (newName: string) => {
     const trimmedName = newName.trim();

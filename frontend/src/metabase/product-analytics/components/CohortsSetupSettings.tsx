@@ -46,6 +46,7 @@ const getReturnRuleItems = (
 export const CohortsSetupSettings = ({
   info,
   eventQuery,
+  eventNames,
   onChange,
 }: SetupSettingsProps<"cohorts">) => (
   <>
@@ -57,6 +58,7 @@ export const CohortsSetupSettings = ({
         id="cohorts.start"
         value={info["cohorts.start"]}
         eventQuery={eventQuery}
+        eventNames={eventNames}
         emptyLabel={t`Any event`}
         onChange={(event) => onChange({ "cohorts.start": event })}
       />
@@ -69,6 +71,7 @@ export const CohortsSetupSettings = ({
         id="cohorts.return"
         value={info["cohorts.return"]}
         eventQuery={eventQuery}
+        eventNames={eventNames}
         emptyLabel={t`Any event`}
         onChange={(event) => onChange({ "cohorts.return": event })}
       />

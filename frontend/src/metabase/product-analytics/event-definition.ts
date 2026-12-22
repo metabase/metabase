@@ -2,7 +2,9 @@ import { c } from "ttag";
 
 import * as Lib from "metabase-lib";
 import type { AnalysisEvent } from "metabase-lib/analysis";
-import type { SegmentId } from "metabase-types/api";
+
+import { type EventNames, describeQueryEventNames } from "./event-names";
+import { type SegmentItem, addSegmentItemFilter } from "./segments";
 
 const STAGE_INDEX = -1;
 
@@ -43,30 +45,37 @@ export const getQueryEventDefinition = (
 });
 
 /**
- * The event with the table's segment as one more condition, or, without an
- * event, an event of just the segment. Its name is kept. `null` when the
- * table's metadata doesn't have the segment.
+ * The event filtered by the item too, or, without an event, an event of just
+ * the item. Its name is kept. `null` for a segment that the table's metadata
+ * doesn't have.
  */
-export const addSegmentToEvent = (
+export const addSegmentItemToEvent = (
   eventQuery: Lib.Query,
   event: AnalysisEvent | null,
-  segmentId: SegmentId,
+  item: SegmentItem,
 ): AnalysisEvent | null => {
-  const segment = Lib.segmentMetadata(eventQuery, segmentId);
-  if (segment === null) {
-    return null;
-  }
-  const query = addEventConditions(eventQuery, {
-    conditions: event?.conditions ?? [],
-  });
-  return getQueryEventDefinition(
-    Lib.filter(query, STAGE_INDEX, segment),
-    event?.name ?? null,
+  const query = addSegmentItemFilter(
+    addEventConditions(eventQuery, { conditions: event?.conditions ?? [] }),
+    item,
   );
+  return query !== null
+    ? getQueryEventDefinition(query, event?.name ?? null)
+    : null;
 };
 
-/** The query's filters' names joined with "and", or "" without filters. */
-export const getConditionsName = (query: Lib.Query): string => {
+/**
+ * The query's filters' names joined with "and", or "" without filters. A query
+ * that only keeps one or two event names is named after them.
+ */
+export const getConditionsName = (
+  query: Lib.Query,
+  eventNames: EventNames | null,
+): string => {
+  const eventNamesDescription =
+    eventNames !== null ? describeQueryEventNames(query, eventNames) : null;
+  if (eventNamesDescription !== null) {
+    return eventNamesDescription;
+  }
   const [first, ...rest] = Lib.filters(query, STAGE_INDEX).map(
     (filter) => Lib.displayInfo(query, STAGE_INDEX, filter).displayName,
   );

@@ -2,7 +2,13 @@ import userEvent from "@testing-library/user-event";
 
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { renderWithProviders, screen } from "__support__/ui";
+import {
+  fireEvent,
+  mockGetBoundingClientRect,
+  renderWithProviders,
+  screen,
+  waitFor,
+} from "__support__/ui";
 import { selectMetadataProvider } from "metabase/metadata-store";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
@@ -10,14 +16,25 @@ import type { AnalysisEvent } from "metabase-lib/analysis";
 import type { TestFilterSpec } from "metabase-types/api";
 import {
   ORDERS_ID,
+  PRODUCTS_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
 import {
+  addEventConditions,
   areEventsEqual,
+  getConditionsName,
   getQueryEventDefinition,
 } from "../../event-definition";
-import { getTableQuery } from "../../test-utils";
+import { type EventNames, addEventNameFilter } from "../../event-names";
+import { SegmentDragProvider, useSegmentDraggable } from "../../segment-drag";
+import type { SegmentItem } from "../../segments";
+import {
+  createEventNameFilter,
+  createEventNames,
+  dragTo,
+  getTableQuery,
+} from "../../test-utils";
 
 import { EventDefinitionWidget } from "./EventDefinitionWidget";
 
@@ -55,15 +72,22 @@ const createEvent = (name: string | null): AnalysisEvent =>
 
 type SetupOpts = {
   value: AnalysisEvent | null;
+  eventQuery?: Lib.Query;
+  eventNames?: EventNames | null;
 };
 
-const setup = ({ value }: SetupOpts) => {
+const setup = ({
+  value,
+  eventQuery = EVENT_QUERY,
+  eventNames = null,
+}: SetupOpts) => {
   const onChange = jest.fn<void, [AnalysisEvent | null]>();
   const renderWidget = (value: AnalysisEvent | null) => (
     <EventDefinitionWidget
       id="habit.active"
       value={value}
-      eventQuery={EVENT_QUERY}
+      eventQuery={eventQuery}
+      eventNames={eventNames}
       emptyLabel="Any event"
       onChange={onChange}
     />
@@ -95,6 +119,34 @@ describe("EventDefinitionWidget", () => {
     setup({ value: createEvent(null) });
 
     expect(screen.getByText("Total is greater than 100")).toBeInTheDocument();
+  });
+
+  it("names an event of one event name after it, and shows that name in the editor", async () => {
+    const eventQuery = getTableQuery(PROVIDER, PRODUCTS_ID);
+    setup({
+      eventQuery,
+      eventNames: createEventNames(eventQuery, [["log_in"]]),
+      value: getQueryEventDefinition(
+        Lib.createTestQuery(PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: PRODUCTS_ID },
+              filters: [createEventNameFilter("log_in")],
+            },
+          ],
+        }),
+        null,
+      ),
+    });
+
+    await userEvent.click(screen.getByText("Log in"));
+
+    expect(screen.getByTestId("event-definition-name")).toHaveTextContent(
+      "Log in",
+    );
+    expect(screen.getByTestId("filter-pill")).toHaveTextContent(
+      "Category is log_in",
+    );
   });
 
   it("removes the event", async () => {
@@ -176,5 +228,85 @@ describe("EventDefinitionWidget", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByText("Big orders")).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+type DraggableProps = {
+  item: SegmentItem;
+};
+
+const Draggable = ({ item }: DraggableProps) => {
+  const { setNodeRef, listeners } = useSegmentDraggable(item);
+  return (
+    <div ref={setNodeRef} {...listeners}>
+      Draggable
+    </div>
+  );
+};
+
+describe("dragging onto EventDefinitionWidget", () => {
+  const eventQuery = getTableQuery(PROVIDER, PRODUCTS_ID);
+  const eventNames = createEventNames(eventQuery, [["log_in"], ["signup"]]);
+  const LOG_IN: AnalysisEvent = getQueryEventDefinition(
+    addEventNameFilter(eventQuery, eventNames.column, "log_in"),
+    null,
+  );
+  const SEGMENT_ITEM: SegmentItem = { type: "segment", segmentId: 7 };
+  const SIGNUP_ITEM: SegmentItem = {
+    type: "event-name",
+    column: eventNames.column,
+    value: "signup",
+  };
+
+  const setupDrag = (item: SegmentItem, value: AnalysisEvent | null) => {
+    mockGetBoundingClientRect({ right: 200, bottom: 200 });
+    const onChange = jest.fn<void, [AnalysisEvent | null]>();
+    renderWithProviders(
+      <SegmentDragProvider>
+        <Draggable item={item} />
+        <EventDefinitionWidget
+          id="habit.active"
+          value={value}
+          eventQuery={eventQuery}
+          eventNames={eventNames}
+          emptyLabel="Any event"
+          onChange={onChange}
+        />
+      </SegmentDragProvider>,
+      { storeInitialState: STATE },
+    );
+    dragTo(screen.getByText("Draggable"), 50, 50);
+    return { onChange };
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    ["a segment without an event", SEGMENT_ITEM, null, "use this segment"],
+    ["a segment onto an event", SEGMENT_ITEM, LOG_IN, "add a condition"],
+    ["an event name without an event", SIGNUP_ITEM, null, "use this event"],
+    ["an event name onto an event", SIGNUP_ITEM, LOG_IN, "add this event"],
+  ])(
+    "says what a drop would do for %s",
+    async (_description, item, value, action) => {
+      setupDrag(item, value);
+
+      expect(await screen.findByText(`Drop to ${action}`)).toBeInTheDocument();
+    },
+  );
+
+  it("adds a dropped event name to the event", async () => {
+    const { onChange } = setupDrag(SIGNUP_ITEM, LOG_IN);
+    await screen.findByText("Drop to add this event");
+
+    fireEvent.mouseUp(document);
+
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+    const event = checkNotNull(checkNotNull(onChange.mock.lastCall)[0]);
+    expect(
+      getConditionsName(addEventConditions(eventQuery, event), eventNames),
+    ).toBe("Log in or Signup");
   });
 });

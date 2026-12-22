@@ -74,6 +74,7 @@ const setup = ({ value }: SetupOpts) => {
     <EventDefinitionEditor
       value={value}
       eventQuery={TABLE_QUERY}
+      eventNames={null}
       onCancel={onCancel}
       onSubmit={onSubmit}
     />,

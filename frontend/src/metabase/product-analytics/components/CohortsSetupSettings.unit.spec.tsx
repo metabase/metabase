@@ -29,6 +29,7 @@ const setup = ({ granularity = "week" }: SetupOpts = {}) => {
     <CohortsSetupSettings
       info={getCohortsInfo(analysis)}
       eventQuery={LibAnalysis.eventQuery(analysis)}
+      eventNames={null}
       onChange={onChange}
     />,
     {

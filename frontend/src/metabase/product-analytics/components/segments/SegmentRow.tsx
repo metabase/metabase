@@ -4,22 +4,14 @@ import { t } from "ttag";
 
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { Link } from "metabase/common/components/Link";
-import {
-  ActionIcon,
-  Box,
-  Ellipsified,
-  Group,
-  Icon,
-  Menu,
-  UnstyledButton,
-} from "metabase/ui";
-import type * as Lib from "metabase-lib";
+import { Icon, Menu } from "metabase/ui";
+import * as Lib from "metabase-lib";
 import type { IconName, Segment } from "metabase-types/api";
 
-import { useSegmentDraggable } from "../../segment-drag";
+import type { SegmentItem } from "../../segments";
 
 import { SegmentConditions } from "./SegmentConditions";
-import S from "./SegmentRow.module.css";
+import { FilterMenuItem, SegmentItemRow } from "./SegmentItemRow";
 
 /** Opening a segment's pages in Data Studio, and removing it. */
 export type SegmentActions = {
@@ -32,111 +24,58 @@ type SegmentRowProps = {
   segment: Segment;
   metadataProvider: Lib.MetadataProvider;
   actions: SegmentActions | null;
-  onFilter: () => void;
+  onFilter: (item: SegmentItem) => void;
 };
 
-/**
- * A segment, dragged by its name. A click on the name shows its conditions,
- * and another hides them.
- */
+/** A saved segment. Its details are its description and conditions. */
 export const SegmentRow = ({
   segment,
   metadataProvider,
   actions,
   onFilter,
 }: SegmentRowProps) => {
-  const [isExpanded, { toggle }] = useDisclosure(false);
-  const drag = useSegmentDraggable(segment.id);
-
-  return (
-    <Box
-      className={S.row}
-      role="listitem"
-      aria-label={segment.name}
-      data-dragging={drag.isDragging}
-      bdrs="md"
-    >
-      <Group gap="xs" wrap="nowrap" pr="xs">
-        <Group
-          ref={drag.setNodeRef}
-          {...drag.listeners}
-          className={S.handle}
-          flex={1}
-          miw={0}
-          gap="sm"
-          wrap="nowrap"
-          p="xs"
-        >
-          <Icon name="grabber" size={12} c="icon-disabled" aria-hidden />
-          <Icon name="segment" c="core-filter" aria-hidden />
-          <UnstyledButton
-            flex={1}
-            miw={0}
-            aria-expanded={isExpanded}
-            onClick={toggle}
-          >
-            <Ellipsified lh="1.5rem">{segment.name}</Ellipsified>
-          </UnstyledButton>
-        </Group>
-        <SegmentMenu actions={actions} onFilter={onFilter} />
-      </Group>
-      {isExpanded && (
-        <Box px="sm" pb="sm" pt="xs">
-          <SegmentConditions
-            segment={segment}
-            metadataProvider={metadataProvider}
-          />
-        </Box>
-      )}
-    </Box>
-  );
-};
-
-type SegmentMenuProps = {
-  actions: SegmentActions | null;
-  onFilter: () => void;
-};
-
-const SegmentMenu = ({ actions, onFilter }: SegmentMenuProps) => {
   const [isConfirmOpen, { open: openConfirm, close: closeConfirm }] =
     useDisclosure(false);
+  const item: SegmentItem = { type: "segment", segmentId: segment.id };
 
   return (
     <>
-      <Menu position="bottom-end">
-        <Menu.Target>
-          <ActionIcon
-            size="sm"
-            variant="subtle"
-            aria-label={t`Segment actions`}
-          >
-            <Icon name="ellipsis" />
-          </ActionIcon>
-        </Menu.Target>
-        <Menu.Dropdown>
-          <Menu.Item leftSection={<Icon name="filter" />} onClick={onFilter}>
-            {t`Filter by this segment`}
-          </Menu.Item>
-          {actions !== null && (
-            <>
-              <Menu.Divider />
-              <NewTabMenuItem to={actions.editUrl} icon="pencil">
-                {t`Edit in Data Studio`}
-              </NewTabMenuItem>
-              <NewTabMenuItem to={actions.revisionsUrl} icon="history">
-                {t`Revision history`}
-              </NewTabMenuItem>
-              <Menu.Item
-                c="feedback-negative"
-                leftSection={<Icon name="trash" />}
-                onClick={openConfirm}
-              >
-                {t`Remove segment`}
-              </Menu.Item>
-            </>
-          )}
-        </Menu.Dropdown>
-      </Menu>
+      <SegmentItemRow
+        item={item}
+        name={segment.name}
+        menuLabel={t`Segment actions`}
+        menuItems={
+          <>
+            <FilterMenuItem onClick={() => onFilter(item)}>
+              {t`Filter by this segment`}
+            </FilterMenuItem>
+            {actions !== null && (
+              <>
+                <Menu.Divider />
+                <NewTabMenuItem to={actions.editUrl} icon="pencil">
+                  {t`Edit in Data Studio`}
+                </NewTabMenuItem>
+                <NewTabMenuItem to={actions.revisionsUrl} icon="history">
+                  {t`Revision history`}
+                </NewTabMenuItem>
+                <Menu.Item
+                  c="feedback-negative"
+                  leftSection={<Icon name="trash" />}
+                  onClick={openConfirm}
+                >
+                  {t`Remove segment`}
+                </Menu.Item>
+              </>
+            )}
+          </>
+        }
+        renderDetails={() => (
+          <SegmentConditions
+            description={segment.description}
+            query={Lib.fromJsQuery(metadataProvider, segment.definition)}
+          />
+        )}
+      />
       {actions !== null && (
         <ConfirmModal
           title={t`Remove this segment?`}
