@@ -17,12 +17,9 @@ Use transform tests to verify that your transforms work as expected, and to catc
 
 Transform tests are supported on a subset of [databases that support transforms](./transforms-overview.md#databases-that-support-transforms): ClickHouse, MotherDuck, MySQL/MariaDB, PostgreSQL, Redshift, and SQL Server. You can test [query-based transforms](query.md), but not currently [Python transforms](python.md).
 
-Tests run on the database's main connection. To keep tests from changing your real tables, an admin needs to set up the database's connections before anyone can save or run a test on it:
+Tests run on the database's main connection, so the main connection's login needs the [minimum database privileges](../../databases/users-roles-privileges.md#minimum-database-privileges), plus the privilege to create temporary tables. A test's inputs and checks can be SQL that runs as that login, so we recommend a login that can't insert, update, or delete rows in your tables.
 
-- **Add a [writable connection](../../databases/writable-connection.md)** that differs from the main connection, for example one that logs in as a different database user.
-- **Connect the main connection with a read-only login.** The login can create temporary tables, but can't insert, update, or delete rows in any other table. Metabase checks the login's table privileges on databases where it can read them, like PostgreSQL and SQL Server. On other databases, like MySQL and ClickHouse, Metabase can't check, so make sure the login is read-only yourself.
-
-If the database has no writable connection of its own, or Metabase finds that the main connection's login can change tables, Metabase refuses to save or run the test, and says why. You also can't test a transform on a database that uses [database routing](../../permissions/database-routing.md).
+You can't test a transform on a database that uses [database routing](../../permissions/database-routing.md).
 
 Transform tests are part of [Data Studio](../data-studio.md), so only admins and members of the [Data Analysts](../../people-and-groups/managing.md#data-analysts) group can see and run them. Transform tests also follow the permissions of the transform they belong to. To see a transform's tests, you need to be able to see the transform. See [Permissions for transforms](transforms-overview.md#permissions-for-transforms) for more.
 

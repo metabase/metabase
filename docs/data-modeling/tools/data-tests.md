@@ -7,18 +7,20 @@ summary: Check that metrics, segments, measures, and data actions return what yo
 
 {% include plans-blockquote.html feature="Data tests" is_plural=true %}
 
-A data test runs a metric, segment, measure, or data action on test data you provide, then checks the result against what you expected. Use data tests to catch a change that breaks a definition before people rely on the wrong numbers.
+A data test checks that a metric, segment, measure, or data action returns what you expect. Each test has inputs, a few rows of test data that stand in for your real tables, and checks, the result you expect from those rows.
 
-Data tests work like [transform tests](../transforms/tests.md). Each test has [inputs and checks](../transforms/tests.md#components-of-a-test): the inputs stand in for your real tables, and the checks describe the result you expect.
+For example, say your team's **Large orders** segment keeps orders with a total over 100. A test can give the segment four orders, with totals of 50, 100, 150, and none, and check that it keeps only the order with a total of 150. If someone later changes the filter to "100 or more," the test fails, and you find out before your dashboards start counting the wrong orders.
+
+You [create data tests with an AI coding agent](#create-data-tests-with-an-ai-coding-agent) and the Metabase CLI. In Metabase, you can see the tests, run them, and check their results.
 
 ## What you can test
 
-| Item                                                            | Where to find its tests                                                         | What a test checks                     |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------- |
-| [Metric](../semantic-layer/metrics.md)                          | _Data Studio > Semantic layer >_ the metric _> Tests_                           | The rows the metric's query returns.   |
-| [Segment](../semantic-layer/segments.md)                        | _Data Studio > Connected data >_ the table _> Segments >_ the segment _> Tests_ | The rows the segment matches.          |
-| [Measure](../semantic-layer/measures.md)                        | _Data Studio > Connected data >_ the table _> Measures >_ the measure _> Tests_ | The value the measure computes.        |
-| [Data action](../data-actions.md#create-a-data-action-with-sql) | _Data Studio > Data actions >_ the action _> Tests_                             | The test tables after the action runs. |
+| Item                                                            | Where to find its tests                                                         | What a test checks                                          |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| [Metric](../semantic-layer/metrics.md)                          | _Data Studio > Semantic layer >_ the metric _> Tests_                           | The rows the metric's query returns.                        |
+| [Segment](../semantic-layer/segments.md)                        | _Data Studio > Connected data >_ the table _> Segments >_ the segment _> Tests_ | The rows the segment matches.                               |
+| [Measure](../semantic-layer/measures.md)                        | _Data Studio > Connected data >_ the table _> Measures >_ the measure _> Tests_ | The value the measure computes, in a column named `result`. |
+| [Data action](../data-actions.md#create-a-data-action-with-sql) | _Data Studio > Data actions >_ the action _> Tests_                             | The test tables after the action runs.                      |
 
 You can also test questions and models with the [Metabase CLI](../../installation-and-operation/metabase-cli.md), but questions and models don't have a **Tests** tab.
 
@@ -51,6 +53,8 @@ Behind the scenes, a test is a JSON document that the CLI sends to Metabase. To 
 ```sh
 mb test get --id segment-test:YOUR_TEST_ID --full --json
 ```
+
+To find the IDs of an item's tests, run `mb test list --id segment:YOUR_SEGMENT_ID`.
 
 Here's a small test for the **Large orders** segment, on a PostgreSQL database:
 
@@ -85,7 +89,7 @@ Here's a small test for the **Large orders** segment, on a PostgreSQL database:
 }
 ```
 
-- **`inputs`**: One input for each table the item reads. `rows` is the test data, and `columns` lists the columns that the segment's filter reads, plus any column that a check reads. `cast_type` is the SQL type that Metabase casts each value to, so the names depend on your database: for example, `DOUBLE PRECISION` on PostgreSQL, but `DOUBLE` on MySQL.
+- **`inputs`**: One input for each table the item reads. `rows` is the test data, and `columns` lists the columns that the segment's filter reads, plus any column that a check reads. If the filter reads a column of another table through a foreign key, the test also needs an input for that table, with every one of its columns. `cast_type` is the SQL type that Metabase casts each value to, so the names depend on your database: for example, `DOUBLE PRECISION` on PostgreSQL, but `DOUBLE` on MySQL.
 - **`expectations`**: The checks. This one requires the segment's output to be exactly order 2, and compares only the `id` column. A check can also be a SQL query that must return no rows, like {% raw %}`SELECT * FROM {{output}} WHERE total <= 100`{% endraw %}, where {% raw %}`{{output}}`{% endraw %} stands for the item's output.
 
 When the test runs, Metabase loads the input rows into temporary tables, runs the segment's filter on them in place of the **Orders** table, and compares the result with each check. The work in a test is picking the rows and working out the expected result by hand. An agent does the same work, so check its expected rows against what the item should return.
@@ -104,11 +108,43 @@ mb test run --id segment-test:YOUR_TEST_ID
 
 If a test is missing an input or a column, Metabase refuses it and names the tables or columns. To see every field a test can have, run `mb schema test create`.
 
+## Test relative dates with a fixed current time
+
+If an item filters on relative dates, like "last 30 days," the rows it keeps change as time passes, so a test that passes today can fail next month. To keep the result the same on every run, a test can set the current time that the item reads, in its `now` field:
+
+```json
+"now": "2026-12-01T00:00:00Z"
+```
+
+With this `now`, "last 30 days" counts back from December 1, 2026, whenever the test runs. The test's **Overview** tab shows the time under **Current time**.
+
+`now` is a date and time with a timezone offset, between 1970 and 2038. It applies only to the item's own query. SQL in the test itself, in an input or a check, reads the database's real current time.
+
+A test can't set `now` on an item written in SQL, or built on a question written in SQL. Data action tests don't have a `now`.
+
+## Reuse test data with test fixtures
+
+A test fixture is a saved set of test data, with columns and rows, that many tests can use as an input. Use a fixture when several tests need the same rows, so you can change the rows in one place.
+
+To see your fixtures, go to _Data Studio > Test fixtures_. Click a fixture to see its **Rows**, and the tests that use it on the **Used by** tab. To download a fixture, click **Export** and select **CSV file** or **JSON file**.
+
+You can't create or edit fixtures in Metabase. To create a fixture, run `mb test-fixture create`, or add it to the Git repository that [Remote Sync](../semantic-layer/remote-sync.md) syncs with. To see the fields a fixture has, run `mb schema test-fixture create`.
+
+To use a fixture in a test, give the input the fixture's **Entity ID**, which the fixture's page shows, in place of its `columns` and `rows`:
+
+```json
+{
+  "table": { "schema": "public", "name": "orders" },
+  "format": "fixture",
+  "fixture_id": "YOUR_FIXTURE_ENTITY_ID"
+}
+```
+
 ## Data action tests can still change real data
 
 When a test runs a data action, the action's SQL runs on the database's main connection, and reads and writes the test data in place of the tables that it names. The checks then read the test tables, and Metabase rolls back the run.
 
-> **If the main connection's login can write to your tables, a test can change your real data.** A rollback doesn't undo everything that SQL can do. On databases where Metabase can't check the login's table privileges, like MySQL and ClickHouse, make sure the login is read-only before you run a test on a data action. See [Prerequisites and permissions for data tests](#prerequisites-and-permissions-for-data-tests).
+> **If the main connection's login can write to your tables, a test can change your real data.** Metabase points the action's SQL at the test tables by rewriting the table names in it. If the rewrite misses a table name, the SQL changes the real table, and a rollback doesn't undo everything that SQL can do. Before you run a test on a data action, make sure the main connection's login can't insert, update, or delete rows in your tables. See [Prerequisites and permissions for data tests](#prerequisites-and-permissions-for-data-tests).
 
 The test tables don't have the keys, constraints, defaults, or triggers of the tables they stand in for, so a test can pass for SQL that fails on your real tables, or fail for SQL that works there. A [persisted model](../models/model-persistence.md) that the action's SQL uses runs as its query, not from its cached table.
 
@@ -145,7 +181,7 @@ Everyone else sees the run, but not its result.
 
 ## Prerequisites and permissions for data tests
 
-Data tests are supported on the same databases as [transform tests](../transforms/tests.md#prerequisites-and-permissions), and need the same database setup: a writable connection, and a read-only main connection. To test a data action, the action's database also needs [data actions turned on](../data-actions.md#turn-on-data-actions-for-a-database).
+Data tests are supported on the same databases as [transform tests](../transforms/tests.md#prerequisites-and-permissions), and run the same way, on the database's main connection. The main connection's login needs the [minimum database privileges](../../databases/users-roles-privileges.md#minimum-database-privileges), plus the privilege to create temporary tables. A test's inputs and checks can be SQL that runs as that login, so we recommend a login that can't insert, update, or delete rows in your tables. To test a data action, the action's database also needs [data actions turned on](../data-actions.md#turn-on-data-actions-for-a-database).
 
 Data tests are part of [Data Studio](../data-studio.md), so only admins and members of the [Data Analysts](../../people-and-groups/managing.md#data-analysts) group can see and run them. A member of the Data Analysts group also needs to be able to see the item to see its tests.
 
