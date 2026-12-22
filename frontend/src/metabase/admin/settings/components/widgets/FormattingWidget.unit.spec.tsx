@@ -241,6 +241,38 @@ describe("FormattingWidget", () => {
     });
   });
 
+  it("should hide date separators for a text date style", async () => {
+    await setup();
+
+    expect(await screen.findByLabelText("Date style")).toBeInTheDocument();
+    expect(screen.queryByText("Date separators")).not.toBeInTheDocument();
+  });
+
+  it("should save a date separator for a numeric date style", async () => {
+    await setup({ "type/Temporal": { date_style: "YYYY/MM/DD" } });
+
+    expect(await screen.findByDisplayValue("2018/01/31")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "YYYY/MM/DD" })).toBeChecked();
+
+    await userEvent.click(screen.getByRole("radio", { name: "YYYY-MM-DD" }));
+
+    expect(await screen.findByDisplayValue("2018-01-31")).toBeInTheDocument();
+    await waitFor(async () => {
+      expect(await findRequests("PUT")).toEqual([
+        expect.objectContaining({
+          body: {
+            value: expect.objectContaining({
+              "type/Temporal": expect.objectContaining({
+                date_style: "YYYY/MM/DD",
+                date_separator: "-",
+              }),
+            }),
+          },
+        }),
+      ]);
+    });
+  });
+
   it("should provide expected number separators (#61854)", async () => {
     await setup();
 

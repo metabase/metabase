@@ -30,6 +30,8 @@ const DEFAULT_FORMATTING_SETTINGS: FormattingSettings = {
   },
 };
 
+const DATE_SEPARATORS = ["/", "-", "."];
+
 export function FormattingWidget() {
   const {
     value: initialValue,
@@ -50,6 +52,7 @@ export function FormattingWidget() {
 
   const {
     date_style: dateStyle,
+    date_separator: dateSeparator,
     date_abbreviate: dateAbreviate,
     time_style: timeStyle,
   } = localValue?.["type/Temporal"] || {};
@@ -57,7 +60,11 @@ export function FormattingWidget() {
   const { number_separators: numberSeparators } =
     localValue?.["type/Number"] || {};
 
-  const dateStyleOptions = getDateStyleOptionsForUnit("default", dateAbreviate);
+  const dateStyleOptions = getDateStyleOptionsForUnit(
+    "default",
+    dateAbreviate,
+    dateSeparator,
+  );
 
   const handleChange = (newValue: FormattingSettings) => {
     if (_.isEqual(newValue, localValue)) {
@@ -96,6 +103,27 @@ export function FormattingWidget() {
                 })) ?? []
               }
             />
+            {dateStyle?.includes("/") && (
+              <FormattingInput
+                id="date_separator"
+                label={t`Date separators`}
+                value={dateSeparator ?? "/"}
+                inputType="radio"
+                options={DATE_SEPARATORS.map((separator) => ({
+                  label: dateStyle.replace(/\//g, separator),
+                  value: separator,
+                }))}
+                onChange={(newValue) =>
+                  handleChange({
+                    ...localValue,
+                    "type/Temporal": {
+                      ...localValue?.["type/Temporal"],
+                      date_separator: String(newValue),
+                    },
+                  })
+                }
+              />
+            )}
             <FormattingInput
               id="date_abbreviate"
               label={t`Abbreviate days and months`}
