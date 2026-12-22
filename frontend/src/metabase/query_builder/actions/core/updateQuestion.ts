@@ -188,8 +188,10 @@ export const updateQuestion = (
       }
     }
 
-    // A change to the query of a native question is not an undo step: the SQL editor has its own undo.
-    // This includes the settings of SQL variables.
+    // A change to the query of a native question (SQL, variable settings, database) is not an undo step:
+    // the SQL editor has its own undo. The changes that come from it in this update, such as the switch
+    // to an ad-hoc question and the visualization settings synced to the new query, are also not steps.
+    // When the query stays the same, a change to the display or the visualization settings is a step.
     const isNativeQueryEdit =
       isCurrentQuestionNative &&
       isNewQuestionNative &&
