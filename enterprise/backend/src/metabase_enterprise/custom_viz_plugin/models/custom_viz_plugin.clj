@@ -221,9 +221,9 @@
   ;; pull must not remove it
   {:name                   :identifier
    :synced-items           custom-viz-plugin.db/synced-custom-viz-plugin-items
-   :synced-filter-clause   (fn [alias opts]
+   :synced-filter-clause   (fn [table-alias opts]
                              (if (:custom-viz-synced? opts)
-                               [:not= (u/qualified-key alias :bundle_hash) nil]
+                               [:not= (u/qualified-key table-alias :bundle_hash) nil]
                                [:= 1 0]))
    :after-pull-synced-opts (constantly {:custom-viz-synced? true})
    ;; only plugins opt in: an instance upgraded to v67 can hold plugins uploaded before they synced, which the
