@@ -8,6 +8,10 @@ nav: false
 
 ## Metabase 0.67.0
 
+- `metabase.driver/current-user-table-privileges`: data tests now read a database's default-login privileges only for
+  action tests. A method that takes no options, which gets an arity error, now gets only the action tests on its
+  databases refused.
+
 - `metabase.driver.sql/unqualified-names-only-in-default-schema?` `[driver details default-schema]` -- new multimethod
   that says whether a table name without a schema, in SQL that runs on a connection opened with `details`, can name only
   a table of `default-schema`. The default is `false`, and a workspace then refuses native SQL with a name that may be a

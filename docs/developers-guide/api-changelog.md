@@ -8,6 +8,23 @@ nav: false
 
 ## Metabase 0.67.0
 
+- Card, transform, segment and measure tests are no longer refused because of how a database's connections are set up.
+  `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/revision/revert` and
+  `POST /api/ee/<type>-test/:id/run`, where `<type>` is `transform`, `card`, `segment` or `measure`, no longer answer
+  `422` with `<type>-test.shared-write-login`, `<type>-test.writable-default-login` or
+  `<type>-test.privilege-check-failed`, and no longer query the warehouse for the default login's table privileges.
+  `database_refusal` on `GET /api/ee/<type>-test` and `GET /api/ee/<type>-test/:id` is no longer set for a database
+  with no writable connection of its own, so `can_run` is no longer `false` for that reason. Neither key ever reported
+  the other two refusals. `POST /api/ee/test-suite/:id/run` no longer reports a member of these types as `refused` with
+  these codes. The refusal of a database that uses database routing stays. Action tests keep all of these refusals.
+  The same endpoints refuse a card or transform test whose tested SQL holds a top-level statement that changes the
+  database, such as `CREATE`, `DROP`, `INSERT`, `UPDATE`, `DELETE`, `ALTER` or `TRUNCATE`, with `400` and
+  `<type>-test.modifying-statement`; the response names the statements under `statements`. Such a test was accepted
+  before. On a database where any group has a connection impersonation policy, they also refuse a test by a user who is
+  not an admin when the SQL of an input or an expectation is not one `SELECT` that Metabase can check, as that user's
+  native queries there must be, with `403` and `<type>-test.impersonation-statement`; `<type>` here includes `action`.
+  This change is backported to 0.66; see the 0.66.4 entry below.
+
 - Users with Settings access who are not admins can no longer read or write the following settings through the
   settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
   these settings, and `GET /api/setting` no longer lists them. Only admins can write them. Clients that manage these
@@ -200,6 +217,16 @@ nav: false
     fields it leaves out of the parameters and whose defaults make a parameter optional, as a run of the action does.
     It returns the text of `src/metabase.actions.ts` as `text/plain`. It no longer takes `collection` or
     `defineAction` definitions, and no longer returns the actions' YAML files.
+
+## Metabase 0.66.4
+
+- `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/ee/<type>-test/:id/run`,
+  `POST /api/revision/revert` and `POST /api/ee/test-suite/:id/run`: card, transform, segment and measure tests are no
+  longer refused because of how a database's connections are set up; action tests still are. A card or transform test
+  whose tested SQL holds a statement that changes the database is refused with `400` and
+  `<type>-test.modifying-statement`. On a database with a connection impersonation policy, a test by a user who is not
+  an admin is refused with `403` and `<type>-test.impersonation-statement` when the SQL of an input or an expectation is
+  not one `SELECT`. See the 0.67.0 entry.
 
 ## Metabase 0.66.2
 
