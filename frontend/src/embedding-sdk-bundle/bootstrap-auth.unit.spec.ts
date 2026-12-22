@@ -1,7 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import { setupSsoDiscoveryEndpointError } from "__support__/server-mocks/session";
-import { waitFor } from "__support__/ui";
+import { act, waitFor } from "__support__/ui";
 import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
 import { defer } from "metabase/utils/promise";
 
@@ -91,6 +91,49 @@ describe("waitForAuthConfigAndStartEarlyAuthFlow", () => {
       session_properties_end: USER_AND_SETTINGS_END_MS,
     });
   });
+
+  it.each([
+    { outcome: "succeeds", userResponse: { id: 1 } },
+    { outcome: "fails", userResponse: 500 },
+  ])(
+    "does not write its result when it $outcome after its state was cleared",
+    async ({ userResponse }) => {
+      jest.spyOn(console, "error").mockImplementation(() => {});
+
+      fetchMock.removeRoute("auth-sso");
+      fetchMock.get("path:/auth/sso", { method: "jwt", url: "/sso/metabase" });
+      fetchMock.post("path:/auth/sso", { id: "session-id", exp: 1 });
+      const userAndSettingsResponses = defer<void>();
+      fetchMock.get("path:/api/user/current", async () => {
+        await userAndSettingsResponses.promise;
+        return userResponse;
+      });
+      fetchMock.get("path:/api/session/properties", async () => {
+        await userAndSettingsResponses.promise;
+        return {};
+      });
+
+      ensureMetabaseProviderPropsStore().setProps({
+        authConfig: {
+          metabaseInstanceUrl: INSTANCE_URL,
+          fetchRequestToken: async () => ({ jwt: "signed-jwt" }),
+        },
+      });
+
+      waitForAuthConfigAndStartEarlyAuthFlow();
+      await waitFor(() => {
+        expect(
+          fetchMock.callHistory.called("path:/api/session/properties"),
+        ).toBe(true);
+      });
+
+      delete window.METABASE_EMBEDDING_SDK_AUTH_STATE;
+      userAndSettingsResponses.resolve();
+      await act(() => fetchMock.callHistory.flush(true));
+
+      expect(window.METABASE_EMBEDDING_SDK_AUTH_STATE).toBeUndefined();
+    },
+  );
 
   it("should skip SSO discovery for guest auth config", async () => {
     ensureMetabaseProviderPropsStore().setProps({
