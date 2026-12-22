@@ -150,7 +150,7 @@
       (catch InterruptedException e
         (throw e))
       (catch Exception e
-        {:from :archive :error (ex-message e)}))))
+        {:from :archive :error (or (ex-message e) (str e))}))))
 
 (mu/defn- databases-by-name :- [:map [:shared [:set :string]] [:databases [:map-of :string :map]]]
   "Of `db-rows`, this instance's Databases with the names the archive names: the names two or more of them share, and
@@ -164,24 +164,28 @@
 
 (mu/defn- subjects :- [:map-of :string ::subject]
   "The subject of each of the entity ids `eids`: the archive's Transform in `archived`, by entity id, its query
-  resolved against the archive's `content` first, or else this instance's, read in one batch. `db-rows` are this
-  instance's Databases with the names the archive's transforms and content name; `provider-and-store` gives the
-  provider and store of one of them."
+  resolved against the archive's `content` first, or else this instance's, read in one batch. A Transform in `skipped`,
+  by entity id, which the archive holds and an import does not load, has none, whatever this instance has. `db-rows`
+  are this instance's Databases with the names the archive's transforms and content name; `provider-and-store` gives
+  the provider and store of one of them."
   [eids               :- [:sequential :string]
    archived           :- [:map-of :string :map]
+   skipped            :- [:map-of :string :map]
    content            :- ::data-testing.archive-content/content
    db-rows            :- [:sequential :map]
    provider-and-store :- ifn?]
   (let [{:keys [shared databases]} (databases-by-name db-rows)
-        on-inst  (into [] (remove archived) eids)
+        on-inst  (into [] (remove (some-fn archived skipped)) eids)
         instance (u/index-by :entity_id (when (seq on-inst) (data-testing.db/transforms-by-entity-ids on-inst)))]
     (into {}
           (map (fn [eid]
-                 [eid (if-let [entity (archived eid)]
-                        (archive-subject entity shared content databases provider-and-store)
-                        (if-let [transform (instance eid)]
-                          {:from :instance :transform transform}
-                          {:from nil}))]))
+                 [eid (cond
+                        (archived eid) (archive-subject (archived eid) shared content databases provider-and-store)
+                        (skipped eid)  {:from  :archive
+                                        :error (tru (str "An import skips the archive''s transform, since its export left it "
+                                                     "without its deleted source database."))}
+                        (instance eid) {:from :instance :transform (instance eid)}
+                        :else          {:from nil})]))
           eids)))
 
 (mu/defn- checked-query-subject :- ::query-subject
@@ -227,7 +231,7 @@
         (catch InterruptedException e
           (throw e))
         (catch Exception e
-          {:from :archive :error (ex-message e)})))))
+          {:from :archive :error (or (ex-message e) (str e))})))))
 
 (mu/defn- query-subjects :- [:map-of :string ::query-subject]
   "The subject of each of the entity ids `eids` that tests of `test-model` name: the archive's card, segment or measure
@@ -457,7 +461,7 @@
     (into []
           (keep (fn [eid]
                   (let [{:keys [from transform error]} (subject-by-eid eid)
-                        subject (cond-> {:entity_id eid :name (:name (or transform (archived eid))) :from from}
+                        subject (cond-> {:entity_id eid :name (str (:name (or transform (archived eid)))) :from from}
                                   (= :archive from) (assoc :file (::file (archived eid))))
                         own     (filter #(= eid (:transform_id (first %))) pairs)]
                     (cond
@@ -509,11 +513,14 @@
         unknown  (if (= :all selection) [] (into [] (comp (remove held) (distinct)) selection))
         eids     (into [] (comp (keep :transform_id) (distinct)) tests)
         archived (u/index-by :entity_id (entities ingestion (of-model :model/Transform (set eids))))
+        ;; By the entity id of their keys, so that no transform the archive holds is looked up on this instance.
+        skipped  (u/index-by (comp second serialization/key-of)
+                             (unchecked-entities ingestion (of-model :model/Transform (into #{} (remove archived) eids))))
         fixtures (fixtures-by-entity-id ingestion tests)
         {:keys [content db-rows]} (archive-content ingestion all-keys archived (declared-columns tests fixtures))
         ;; One provider and store per Database for the request, so that its subjects share what they import.
         provider-and-store (memoize (partial data-testing.archive-content/provider-and-store content))
-        by-eid   (subjects eids archived content db-rows provider-and-store)
+        by-eid   (subjects eids archived skipped content db-rows provider-and-store)
         subject-eid (fn [test] (let [{:keys [subject-key]} (data-testing.models/saved-test-spec (::model test))]
                                  (subject-key test)))
         by-model (into {}
@@ -543,4 +550,4 @@
                      (into (map unknown-test-result) unknown))]
     (cond-> {:status  (if (every? #(= :passed (:status %)) results) :passed :failed)
              :results results}
-      health? (assoc :health (health! tests ran by-eid archived fixtures verdicts health-deadline)))))
+      health? (assoc :health (health! tests ran by-eid (merge skipped archived) fixtures verdicts health-deadline)))))

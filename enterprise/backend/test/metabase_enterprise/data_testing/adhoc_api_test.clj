@@ -7,6 +7,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.data-testing.adhoc :as data-testing.adhoc]
+   [metabase-enterprise.data-testing.archive-content :as data-testing.archive-content]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.health :as data-testing.health]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
@@ -1673,3 +1674,63 @@
                   (result-of "target")))
           (testing "filters that give the column a minimum and a maximum in the same stage let it bin"
             (is (=? {:status "passed"} (result-of "bounded")))))))))
+
+(deftest adhoc-run-import-exception-without-message-test
+  (testing "a test whose archive subject fails to import with an exception that has no message is `error`"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl   (:name (data-testing.test-util/table-ref :people))
+              archives     {"transform" (with-transform {})
+                            "card"      {"collections/c/question.yaml"
+                                         (card-entity "adhocNoMessageCard001" "question"
+                                                      (mbql-stage (named-people-stage people-tbl)))
+                                         "collections/tests/question.yaml"
+                                         (subject-test "CardTest" :card_id "adhocNoMessageTest001" "adhocNoMessageCard001"
+                                                       [(people-with-a-nameless)] [(only-ann)])}}
+              run-throwing (fn [archive ^Exception e]
+                             (mt/with-dynamic-fn-redefs [data-testing.archive-content/import-column
+                                                         (fn [& _] (throw e))]
+                               (mt/with-test-user :crowberto (run-below-endpoint! archive {}))))
+              error-of     (fn [message]
+                             {:results [{:subject {:from :archive} :status :error :error {:message message}}]})]
+          (doseq [[subject archive] archives]
+            (testing subject
+              (testing "control: an exception with a message"
+                (is (=? (error-of "boom") (run-throwing archive (RuntimeException. "boom")))))
+              (testing "with schemas enforced, as in development"
+                (is (=? (error-of "java.lang.NullPointerException")
+                        (run-throwing archive (NullPointerException.)))))
+              (testing "with schemas not enforced, as in production"
+                (is (=? (error-of "java.lang.NullPointerException")
+                        (mu/disable-enforcement (run-throwing archive (NullPointerException.)))))))))))))
+
+(deftest adhoc-run-unresolved-archive-transform-test
+  (testing (str "a test of an archive transform that an import skips, since an older export left it without its source "
+                "database, is `error`, and never runs against this instance's transform")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [file          "collections/transforms/people_summary.yaml"
+              test-file     {(str dir "a_passes.yaml")
+                             (test-entity "adhocTestPasses000001" transform-eid
+                                          [(people-input [{"id" 1 "name" "Ann"}])] [(no-null-names)])}
+              archive       (assoc test-file file (assoc (transform-entity)
+                                                         :source {:type "query" :serdes/unresolved true}))
+              message       #"An import skips the archive's transform, .*"
+              skipped       {:status  "failed"
+                             :results [{:subject {:entity_id transform-eid :from "archive"}
+                                        :status  "error"
+                                        :error   {:message message}}]}]
+          (testing "when this instance has no such transform"
+            (is (=? skipped (post-archive :crowberto 200 archive))))
+          (mt/with-temp [:model/Transform _ (instance-transform transform-eid)]
+            (testing "control: the test passes against this instance's transform when the archive has none"
+              (is (=? {:results [{:subject {:from "instance"} :status "passed"}]}
+                      (post-archive :crowberto 200 test-file))))
+            (testing "when this instance has one that the test passes against"
+              (is (=? skipped (post-archive :crowberto 200 archive))))
+            (testing "health gives the same reason"
+              (is (=? {:health [{:subject {:entity_id transform-eid :name "People summary" :from "archive" :file file}
+                                 :tests   ["adhocTestPasses000001"]
+                                 :status  "not_measured"
+                                 :reason  {:code "baseline-not-green" :message message}}]}
+                      (post-parts :crowberto 200 [[:file (archive-bytes archive)] [:health "true"]]))))))))))
