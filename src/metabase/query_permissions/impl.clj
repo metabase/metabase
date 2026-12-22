@@ -64,8 +64,14 @@
 ;;    native-query-perms              legacy-mbql-required-perms
 ;;                                                  |
 ;;                         no source card  <--------+------> has source card
-;;                                 ↓                            ↓
-;;           {:perms/view-data {table-id :unrestricted}}  source-card-read-perms
+;;                                 ↓                              |
+;;           {:perms/view-data {table-id :unrestricted}}          |
+;;                                                                |
+;;                                              reads only <------+------> reads more than
+;;                                         the source card                 the source card
+;;                                                ↓                              ↓
+;;                                      source-card-read-perms          preprocess, walk every
+;;                                                                          stage and join
 ;;
 
 (mr/def ::query
@@ -260,6 +266,37 @@
                                 (mi/perms-objects-set (card-instance card-id) :read)))
                       card-ids)})))
 
+;; Not `lib/any-native-stage?`: this query is legacy, and converting it to MBQL 5 can fail here.
+(defn- has-native-stage?
+  "True if `query`, a legacy MBQL query, has a native stage anywhere, such as in a source query or a join."
+  [query]
+  (boolean (match/match-one query {:native &truthy} true)))
+
+(defn- fallback-required-perms
+  "Permissions for `query` when calculating them failed: native perms if it has any SQL, else the table 0 placeholder."
+  [query]
+  (if (has-native-stage? query)
+    {:perms/create-queries :query-builder-and-native
+     :perms/view-data      :unrestricted}
+    {:perms/create-queries {0 :query-builder}}))
+
+(defn- source-card-only-card-id
+  "The ID of the source Card if it supplies all the data read by this MBQL 5 query. Returns nil if the query
+  references other data or cannot be inspected."
+  [query]
+  (try
+    (mu/disable-enforcement
+      (when-let [card-id (lib/primary-source-card-id query)]
+        (when (and (= #{card-id} (lib/all-source-card-ids query))
+                   (empty? (lib/all-source-table-ids query))
+                   (not (lib/any-native-stage? query))
+                   (empty? (lib/all-implicitly-joined-field-ids query))
+                   (empty? (lib/all-segment-ids query))
+                   (empty? (lib/all-measure-ids query)))
+          card-id)))
+    (catch Throwable _
+      nil)))
+
 (defn- legacy-mbql-required-perms
   ([query options]
    (legacy-mbql-required-perms nil query options))
@@ -272,13 +309,13 @@
                                  (when (qp.store/initialized?)
                                    (qp.store/metadata-provider)))
            query (mbql.normalize/normalize query)]
-       ;; if we are using a Card as our source, our perms are that Card's (i.e. that Card's Collection's) read perms
+       ;; Collection read permission suffices only when the source Card supplies all the data.
        (if-let [source-card-id (some-> query
                                        not-empty
                                        (->> (lib-be/normalize-query metadata-provider))
-                                       lib/primary-source-card-id)]
+                                       source-card-only-card-id)]
          {:paths (source-card-read-perms source-card-id)}
-         ;; otherwise if there's no source card then calculate perms based on the Tables referenced in the query
+         ;; Check everything the query adds alongside its source Card, including joins.
          (let [query                                                (cond-> query
                                                                       (not already-preprocessed?) preprocess-query)
                {:keys [table-ids table-query-ids card-ids native?]} (query->source-ids query)]
@@ -291,15 +328,15 @@
               {:perms/create-queries (zipmap table-query-ids (repeat :query-builder))})
             (when native?
               (native-query-perms query))))))
-     ;; if for some reason we can't expand the Card (i.e. it's an invalid legacy card) just return a set of permissions
-     ;; that means no one will ever get to see it
+     ;; Keep the native permission requirement even when preprocessing fails.
      (catch Throwable e
-       (let [e (ex-info (format "Error calculating permissions for query: %s" (ex-message e))
-                        {:query (or (u/ignore-exceptions (mbql.normalize/normalize query))
-                                    query)}
-                        e)]
-         (if throw-exceptions? (throw e) (log/error (ex-message e))))
-       {:perms/create-queries {0 :query-builder}})))) ; table 0 will never exist
+       (let [query (or (u/ignore-exceptions (mbql.normalize/normalize query))
+                       query)
+             e     (ex-info (format "Error calculating permissions for query: %s" (ex-message e))
+                            {:query query}
+                            e)]
+         (if throw-exceptions? (throw e) (log/error (ex-message e)))
+         (fallback-required-perms query))))))
 
 (defn- mbql5-required-perms
   "For MBQL 5 queries: for now, just convert it to legacy then hand off to the
