@@ -166,7 +166,7 @@ async function clickDone() {
 
 async function goBackToColumnList() {
   await userEvent.click(
-    screen.getByRole("button", { name: /Custom Expression/ }),
+    screen.getByRole("button", { name: "Back to the list of columns" }),
   );
 }
 
@@ -189,7 +189,6 @@ describe("FilterPanelPopover > custom filter formula", () => {
     const input = await openFilter(CUSTOM_FILTER_NAME);
 
     expect(input).toHaveValue("[Subtotal] + [Tax] > 100");
-    expect(screen.getByText("Custom Expression")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Run" }),
@@ -279,7 +278,7 @@ describe("FilterPanelPopover > custom filter formula", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("should go back to the column list from the header without changing the question", async () => {
+  it("should go back to the column list on Back without changing the question", async () => {
     const { onChange } = setup();
 
     await openFilter(CUSTOM_FILTER_NAME);
@@ -331,7 +330,9 @@ describe("FilterPanelPopover > custom filter formula", () => {
       "aria-selected",
       "false",
     );
-    await goBackToColumnList();
+    await userEvent.click(
+      screen.getByRole("button", { name: /Custom Expression/ }),
+    );
     expect(
       await screen.findByTestId("custom-expression-query-editor"),
     ).toHaveValue("[Subtotal] + [Tax] > 100");
