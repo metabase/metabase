@@ -286,11 +286,14 @@
       (api/check-404 (permission-debug/collection collection-id)))
     collection-id))
 
-(defn- collection-lines [{:keys [collection-id name personal?]}]
+(defn- collection-lines [{:keys [collection-id name personal? in-personal? tenant?]}]
   [(str "Collection: " (if collection-id
                          (named name collection-id)
                          "Our analytics (the root collection, collection_id \"root\")")
-        (when personal? ", a personal collection"))])
+        (cond
+          personal?    ", a personal collection"
+          in-personal? ", in a personal collection"
+          tenant?      ", a tenant collection"))])
 
 (def ^:private collection-note
   "Note: Collection access opens the saved content. Its data also needs View data on each table that it reads.")
@@ -298,7 +301,8 @@
 (defn- person-collection-lines [user collection-id]
   (let [{:keys [value by-rule groups] :as reasons} (permission-debug/collection-reasons (:id user) collection-id)]
     (concat (collection-lines reasons)
-            [(str "Access: " value (when by-rule ", from a rule and not from a group, as for a personal collection"))
+            [(str "Access: " value (when by-rule (str ", from a rule and not from a group, as for a personal or tenant "
+                                                      "collection")))
              (str "Groups (" (count groups) "):")]
             (doctor.common/capped-lines (for [group (sort-by (complement :applies?) groups)]
                                           (str "- " (named-group group) ": " (:value group)))
@@ -307,10 +311,15 @@
             [collection-note])))
 
 (defn- group-collection-lines [group collection-id]
-  (let [{:keys [value baseline with-baseline] :as reasons} (permission-debug/group-collection-reasons group collection-id)]
+  (let [{:keys [value baseline with-baseline personal? in-personal? tenant?] :as reasons}
+        (permission-debug/group-collection-reasons group collection-id)]
     (concat (collection-lines reasons)
             [(str "Access: " value)
              (baseline-line baseline value with-baseline identity)
+             (when (or personal? in-personal? tenant?)
+               (str "Note: Groups give no access to a personal or tenant collection, or to a collection in one. Its "
+                    "owner, or each member of its tenant, gets access by a rule. To check one person, call again with "
+                    "user."))
              collection-note])))
 
 ;;; -------------------------------------------------- Table ---------------------------------------------------

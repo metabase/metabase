@@ -84,12 +84,16 @@
   (get (collections-group-reads group-ids [collection-id]) collection-id))
 
 (defn- collection-summary
-  "The id, name and personal flag of the Collection with `collection-id` (nil: the root Collection)."
+  "The id and name of the Collection with `collection-id` (nil: the root Collection), and what gives access to it by a
+  rule and not by a group: `:personal?` when it is someone's personal Collection, `:in-personal?` when it is in one,
+  and `:tenant?` when it is a tenant Collection or in one."
   [collection-id]
   (let [collection (some-> collection-id permission-debug.db/collection)]
     {:collection-id collection-id
      :name          (if collection-id (:name collection) (tru "Our analytics"))
-     :personal?     (some? (:personal_owner_id collection))}))
+     :personal?     (some? (:personal_owner_id collection))
+     :in-personal?  (and (nil? (:personal_owner_id collection)) (boolean (:is_personal collection)))
+     :tenant?       (= "tenant-specific" (some-> collection :namespace name))}))
 
 (defn collection-reasons
   "What each group of the User with `user-id` gives on the Collection with `collection-id` (nil: the root Collection),

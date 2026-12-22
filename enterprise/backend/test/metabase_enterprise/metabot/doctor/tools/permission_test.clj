@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.tools.permission :as doctor.permission]
+   [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.error :as tools.error]
@@ -204,6 +205,29 @@
         (is (line-with out "which each member is also in: the same"))))
     (testing "the root collection"
       (is (line-with (run-tool {:group "Finance" :collection_id "root"}) "Our analytics (the root collection")))))
+
+(deftest rule-collections-test
+  (testing "groups give nothing on a tenant collection, and the group check says that its members get it by a rule"
+    (mt/with-premium-features #{:tenants}
+      (mt/with-temporary-setting-values [use-tenants true]
+        (mt/with-temp [:model/Tenant {tenant-collection-id :tenant_collection_id} {:name "Acme" :slug "acme"}
+                       :model/PermissionsGroup _ {:name "Acme analysts" :is_tenant_group true}]
+          (let [out (run-tool {:group "Acme analysts" :collection_id tenant-collection-id})]
+            (is (str/ends-with? (line-with out "Collection:") ", a tenant collection"))
+            (is (= "Access: none" (line-with out "Access:")))
+            (is (line-with out "Note: Groups give no access to a personal or tenant collection")))))))
+  (testing "a collection in a personal collection is marked, and the group check says the same"
+    (mt/with-temp [:model/User {owner-id :id} {}
+                   :model/PermissionsGroup _ {:name "Finance"}]
+      (let [personal (collection/user->personal-collection owner-id)]
+        (mt/with-temp [:model/Collection {child-id :id} {:name     "Drafts"
+                                                         :location (collection/children-location personal)}]
+          (let [out (run-tool {:group "Finance" :collection_id child-id})]
+            (is (str/ends-with? (line-with out "Collection:") ", in a personal collection"))
+            (is (line-with out "Note: Groups give no access to a personal or tenant collection")))
+          (testing "the owner gets it by the rule"
+            (is (= "Access: curate, from a rule and not from a group, as for a personal or tenant collection"
+                   (line-with (run-tool {:user_id owner-id :collection_id child-id}) "Access:")))))))))
 
 (deftest admin-test
   (testing "an admin has full access, and the tool says so without reading the grants"

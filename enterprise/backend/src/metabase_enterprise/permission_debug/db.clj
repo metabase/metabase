@@ -124,9 +124,9 @@
                       table-ids))
 
 (mu/defn collection
-  "The Collection with `collection-id`, or nil."
+  "The Collection with `collection-id`, or nil, with `:is_personal`: true when it is a personal Collection or in one."
   [collection-id :- ::lib.schema.id/collection]
-  (t2/select-one :model/Collection :id collection-id))
+  (some-> (t2/select-one :model/Collection :id collection-id) (t2/hydrate :is_personal)))
 
 (mu/defn user-groups
   "The `:id`, `:name` and `:magic_group_type` of the PermissionsGroups the User with `user-id` belongs to, in ID order."
