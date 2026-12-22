@@ -83,20 +83,23 @@
                          group-ids)))))
 
 (defn- collection-group-reads
-  "The access that each group of `group-ids` gives on the Collection with `collection-id` (nil: the root Collection),
-  as `{group-id access}`."
-  [group-ids collection-id]
-  (get (collections-group-reads group-ids [collection-id]) collection-id))
+  "The access that each group of `group-ids` gives on `collection`, a Collection row (nil: the root Collection), as
+  `{group-id access}`. The Data Analysts group has no Permissions row for a Collection of transforms: its members write
+  each of them, so the group gives `:read-and-write` there."
+  [group-ids {collection-id :id, collection-namespace :namespace}]
+  (let [analysts-id (when (= collection/transforms-ns (some-> collection-namespace keyword))
+                      (:id (perms/data-analyst-group)))]
+    (m/map-kv-vals (fn [group-id access] (if (= group-id analysts-id) :read-and-write access))
+                   (get (collections-group-reads group-ids [collection-id]) collection-id))))
 
 (defn- collection-summary
-  "The id and name of the Collection with `collection-id` (nil: the root Collection), and whether it is someone's
+  "The id and name of `collection`, a Collection row (nil: the root Collection), and whether it is someone's
   personal Collection. `:rule` names what gives access to it when that is a rule and not a group: `personal` for a
   personal Collection, `in-personal` for one in it, and `tenant` for a tenant Collection or one in it."
-  [collection-id]
-  (let [collection (some-> collection-id permission-debug.db/collection)
-        personal?  (some? (:personal_owner_id collection))]
-    (m/assoc-some {:collection-id collection-id
-                   :name          (if collection-id (:name collection) (tru "Our analytics"))
+  [collection]
+  (let [personal? (some? (:personal_owner_id collection))]
+    (m/assoc-some {:collection-id (:id collection)
+                   :name          (if collection (:name collection) (tru "Our analytics"))
                    :personal?     personal?}
                   :rule (cond
                           personal?                 "personal"
@@ -111,12 +114,13 @@
   [user-id collection-id]
   (let [groups     (permission-debug.db/user-groups user-id)
         names      (group-names groups)
-        group-read (collection-group-reads (map :id groups) collection-id)
+        collection (some-> collection-id permission-debug.db/collection)
+        group-read (collection-group-reads (map :id groups) collection)
         effective  (get (perms/collection-permissions-for-user (perms/user-info user-id) [collection-id]
                                                                {:root-namespace nil})
                         collection-id)
         value-of   (comp collection-values group-read)]
-    (assoc (collection-summary collection-id)
+    (assoc (collection-summary collection)
            :value         (name (collection-values effective))
            :by-rule       (and (not= :none effective)
                                (every? #(= :none (group-read (:id %))) groups))
@@ -531,9 +535,10 @@
   with its baseline group: `:value` and `:with-baseline` are `curate`, `view` or `none`."
   [group collection-id]
   (let [{:keys [baseline names]} (subject-groups group)
-        group-read (collection-group-reads (keep :id [group baseline]) collection-id)
+        collection (some-> collection-id permission-debug.db/collection)
+        group-read (collection-group-reads (keep :id [group baseline]) collection)
         value      (group-read (:id group))]
-    (assoc (collection-summary collection-id)
+    (assoc (collection-summary collection)
            :value         (name (collection-values value))
            :baseline      (some->> baseline :id (group-label names))
            :with-baseline (when baseline

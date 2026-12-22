@@ -178,15 +178,17 @@
   (str "rows filtered by " (doctor.common/quoted-name column) " with " (attribute-text sandbox-filter)))
 
 (defn- sandbox-lines
-  "The row and column security `sandboxes`, each with the group that opens its table when it is not in effect. For a
-  person, `person?` is true and each policy says if it applies."
+  "The row and column security `sandboxes`, each with the group that opens its table when it is not in effect. Those in
+  effect are first, and of these the ones with a missing login attribute, so the limit does not cut them. For a person,
+  `person?` is true and each policy says if it applies."
   [sandboxes person?]
   (if (empty? sandboxes)
     ["Row and column security: none"]
     (concat
      [(str "Row and column security (" (count sandboxes) "):")]
      (doctor.common/capped-lines
-      (for [{:keys [table card-id filters] :as sandbox} sandboxes]
+      (for [{:keys [table card-id filters] :as sandbox}
+            (sort-by (juxt (complement :enforced?) #(not-any? :missing? (:filters %))) sandboxes)]
         (str "- " (named-group sandbox) " on " (table-name table)
              (when-not (:active? table) " (not active in Metabase)")
              (effect-text sandbox person? ":" "the table")
@@ -266,12 +268,11 @@
 ;;; ------------------------------------------------ Collection ------------------------------------------------
 
 (defn- collection-target
-  "The Collection with `collection-id`, or the root Collection for `\"root\"`: `nil` for the root."
+  "The Collection with `collection-id`, or nil for the root Collection, `\"root\"`."
   [collection-id]
   (when-not (= "root" collection-id)
     (tools/with-entity {:kind :collection :id collection-id}
-      (api/check-404 (permission-debug/collection collection-id)))
-    collection-id))
+      (api/check-404 (permission-debug/collection collection-id)))))
 
 (defn- collection-lines [{:keys [collection-id name rule]}]
   [(str "Collection: " (if collection-id
@@ -316,6 +317,21 @@
   [(str "Table: " (table-name table) " (id " id "), database " (named (:name database) (:id database))
         (when-not active? ", not active in Metabase: the newest sync did not find it"))])
 
+(defn- explaining-groups-first
+  "`groups`, a person's groups with their `:values`, `{kind {table-id value}}`, with the first group that gives each
+  value of `effective`, the values of the person in the same shape, moved to the front. So the limit does not cut the
+  group that gives an access. A value of no access is not looked for, because no group gives it."
+  [groups effective]
+  (let [gives? (fn [kind value {:keys [values]}]
+                 (some (fn [[table-id effective-value]]
+                         (= value effective-value (get-in values [kind table-id])))
+                       (get effective kind)))
+        firsts (for [[kind] kinds
+                     value  (distinct (vals (get effective kind)))
+                     :when  (not (#{:blocked :no} value))]
+                 (u/seek #(gives? kind value %) groups))]
+    (m/distinct-by :group-id (concat (remove nil? firsts) groups))))
+
 (defn- on-table
   "The values of one Table, `{kind value}`, from `values`, `{kind {table-id value}}`."
   [values table-id]
@@ -325,16 +341,17 @@
   (let [{:keys [tables effective groups] :as reasons}
         (permission-debug/single-table-reasons {:user-id (:id user)} table-id)
         values   (on-table effective table-id)
-        applies? (fn [{:keys [view-data]}] (and (= view-data (:view-data values)) (not= :blocked view-data)))]
+        applies? (fn [group]
+                   (let [view-data (get-in group [:values :view-data table-id])]
+                     (and (= view-data (:view-data values)) (not= :blocked view-data))))]
     (concat (table-lines (first tables) database active?)
             (kind-lines value-text values)
             [(str "Groups (" (count groups) "), View data / Create queries / Download results:")]
-            (doctor.common/capped-lines (for [group (->> groups
-                                                         (map (fn [group] (update group :values on-table table-id)))
-                                                         (sort-by (comp not applies? :values)))]
+            (doctor.common/capped-lines (for [group (explaining-groups-first (sort-by (complement applies?) groups)
+                                                                             effective)]
                                           (str "- " (named-group group) ": "
                                                (str/join " / " (for [[kind] kinds]
-                                                                 (value-text (get-in group [:values kind]))))))
+                                                                 (value-text (get-in group [:values kind table-id]))))))
                                         max-groups
                                         "groups")
             (policy-lines reasons true)
@@ -391,7 +408,7 @@
     (concat (database-lines database tables)
             (kind-lines counts-text effective)
             [(str "SQL editor and new SQL questions on this database: " (native-text native?))]
-            (group-count-lines groups)
+            (group-count-lines (explaining-groups-first groups effective))
             (differing-table-lines tables effective)
             (policy-lines reasons true)
             [(when (and (false? native?) (seq (filter :enforced? sandboxes)))
@@ -413,6 +430,17 @@
 
 ;;; --------------------------------------------------- Tool ---------------------------------------------------
 
+(defn- unlisted-note
+  "Why the lists of Metabase leave out the target, as [[target-of]] gives it, whatever the permissions are. Nil for a
+  target that they show."
+  [{:keys [table collection]}]
+  (cond
+    (= :hidden (:data_layer table))
+    "Note: This table is hidden in Metabase, so people do not see it where they browse data or start a question."
+
+    (:archived collection)
+    "Note: This collection is in the trash, so people do not see it where they browse collections."))
+
 (defn- admin-lines
   "The lines for an admin: full access, and the database `routes` of a person, because routing sends the queries of an
   admin too."
@@ -422,7 +450,7 @@
             (route-lines routes))))
 
 (defn- target-of
-  "The one target that `args` names, read: `{:kind :collection :collection-id id}` (nil for the root),
+  "The one target that `args` names, read: `{:kind :collection :collection row}` (nil for the root),
   `{:kind :table :table row :database row}` or `{:kind :database :database row}`."
   [{:keys [database_id table_id collection_id]}]
   (let [targets (cond-> []
@@ -433,7 +461,7 @@
       (invalid-arguments! {:missing :target}))
     (let [[kind id] (first targets)]
       (case kind
-        :collection {:kind :collection :collection-id (collection-target id)}
+        :collection {:kind :collection :collection (collection-target id)}
         :table      (let [table (tools/with-entity {:kind :table :id id}
                                   (api/check-404 (warehouse-schema/table id)))]
                       {:kind :table :table table :database (doctor.common/database (:db_id table))})
@@ -441,8 +469,9 @@
 
 (defn- target-lines
   "The lines for `subject`, `[:user row]` or `[:group row]`, on `target`, as [[target-of]] gives it."
-  [[subject-kind subject] {:keys [kind collection-id table database]}]
-  (let [person? (= :user subject-kind)]
+  [[subject-kind subject] {:keys [kind collection table database]}]
+  (let [person?       (= :user subject-kind)
+        collection-id (:id collection)]
     (case kind
       :collection (if person?
                     (person-collection-lines subject collection-id)
@@ -490,14 +519,15 @@
                      "its groups give.")]
 
                (and (= :user kind) (:is_superuser found))
-               (admin-lines (subject-line)
-                            (some->> target :database :id (permission-debug/user-routes (:id found))))
+               (concat (admin-lines (subject-line)
+                                    (some->> target :database :id (permission-debug/user-routes (:id found))))
+                       [(unlisted-note target)])
 
                (and (= :group kind) (= "admin" (:magic_group_type found)))
-               (admin-lines (subject-line) nil)
+               (concat (admin-lines (subject-line) nil) [(unlisted-note target)])
 
                :else
-               (cons (subject-line) (target-lines [kind found] target)))))))
+               (concat [(subject-line)] (target-lines [kind found] target) [(unlisted-note target)]))))))
 
 (defrecord PermissionStatusTool []
   tools/Tool

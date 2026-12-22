@@ -8,6 +8,7 @@
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
@@ -584,6 +585,102 @@
             (t2/delete! :model/ConnectionImpersonation :group_id [:in group-ids])
             (t2/delete! :model/PermissionsGroupMembership :group_id [:in group-ids])
             (t2/delete! :model/PermissionsGroup :id [:in group-ids])))))))
+
+(defn- do-with-groups-of-user!
+  "Calls `(f group-ids)` with `n` groups that `user-id` is in, in id order, and deletes them after it."
+  [n user-id f]
+  (let [group-ids (sort (t2/insert-returning-pks! :model/PermissionsGroup (for [i (range n)] {:name (str "Many " i)})))]
+    (try
+      (t2/insert! :model/PermissionsGroupMembership (for [g group-ids] {:user_id user-id :group_id g}))
+      (f (vec group-ids))
+      (finally
+        (doseq [model [:model/Sandbox :model/DataPermissions :model/PermissionsGroupMembership]]
+          (t2/delete! model :group_id [:in group-ids]))
+        (t2/delete! :model/PermissionsGroup :id [:in group-ids])))))
+
+(deftest limit-keeps-the-policy-in-effect-test
+  (testing "with more policies than the limit, those in effect come first, and of these the ones with no attribute"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {open-id :id :as open} {:name "Open"}
+                     :model/User {user-id :id} {:login_attributes {"category" "1"}}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id open-id}]
+        (perms/set-table-permission! open (mt/id :venues) :perms/view-data :unrestricted)
+        (do-with-groups-of-user!
+         13 user-id
+         (fn [group-ids]
+           (let [set-id     (nth group-ids 11)
+                 missing-id (nth group-ids 12)]
+             (t2/insert! :model/Sandbox (map category-sandbox (take 11 group-ids)))
+             (t2/insert! :model/Sandbox (assoc (category-sandbox set-id) :table_id (mt/id :checkins)))
+             (t2/insert! :model/Sandbox (assoc (category-sandbox missing-id)
+                                               :table_id             (mt/id :users)
+                                               :attribute_remappings {"absent" [:dimension [:field (mt/id :users :id)
+                                                                                            nil]]}))
+             (let [out   (run-tool {:user_id user-id :database_id (mt/id)})
+                   lines (filter #(re-find #"^- .* on \"PUBLIC\"" %) (str/split-lines out))]
+               (is (= 10 (count lines)))
+               (is (str/includes? (first lines) (str "(id " missing-id ") on \"PUBLIC\".\"Users\": in effect")))
+               (is (str/includes? (second lines) (str "(id " set-id ") on \"PUBLIC\".\"Checkins\": in effect")))
+               (is (line-with out "(3 more policies)"))))))))))
+
+(deftest limit-keeps-the-group-that-gives-an-access-test
+  (testing "with more groups than the limit, the only group that gives an access is in the list"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/User {user-id :id} {}]
+        (do-with-groups-of-user!
+         12 user-id
+         (fn [group-ids]
+           (doseq [g group-ids]
+             (perms/set-database-permission! g (mt/id) :perms/view-data :unrestricted)
+             (perms/set-database-permission! g (mt/id) :perms/create-queries :no)
+             (perms/set-database-permission! g (mt/id) :perms/download-results :no))
+           (perms/set-database-permission! (nth group-ids 10) (mt/id) :perms/create-queries :query-builder)
+           (perms/set-table-permission! (nth group-ids 11) (mt/id :venues) :perms/download-results :one-million-rows)
+           (doseq [target [{:database_id (mt/id)} {:table_id (mt/id :venues)}]]
+             (testing (str target)
+               (let [out  (run-tool (assoc target :user_id user-id))
+                     line #(line-with out (str "- \"Many " % "\" (id " (nth group-ids %) "): "))]
+                 (is (str/includes? (str (line 10)) "query builder"))
+                 (is (str/includes? (str (line 11)) "one million rows"))
+                 (is (line-with out "(2 more groups)")))))))))))
+
+(deftest transforms-collection-test
+  (testing "Data Analysts gives curate access to a collection of transforms, which has no permission row for the group"
+    (mt/with-premium-features #{:advanced-permissions}
+      (let [{analysts-id :id} (perms/data-analyst-group)
+            analysts          (str "\"Data Analysts\" (id " analysts-id ")")]
+        (mt/with-temp [:model/Collection {collection-id :id} {:name "Models" :namespace "transforms"}
+                       :model/Collection {other-id :id :as other} {:name "Reports"}
+                       :model/PermissionsGroup {group-id :id} {:name "Sales"}
+                       :model/User {user-id :id} {}]
+          (perms/revoke-collection-permissions! (perms/all-users-group) other)
+          (testing "the group"
+            (is (= "Access: curate"
+                   (line-with (run-tool {:group_id analysts-id :collection_id collection-id}) "Access:"))))
+          (testing "a person in it: the group gives the access, not a rule"
+            (perms-group-membership/add-users-to-groups! [{:user user-id :group analysts-id}])
+            (let [out (run-tool {:user_id user-id :collection_id collection-id})]
+              (is (= "Access: curate" (line-with out "Access:")))
+              (is (= (str "- " analysts ": curate") (line-with out analysts)))))
+          (testing "another group, and another collection, get nothing by it"
+            (is (= "Access: none" (line-with (run-tool {:group_id group-id :collection_id collection-id}) "Access:")))
+            (is (= "Access: none"
+                   (line-with (run-tool {:group_id analysts-id :collection_id other-id}) "Access:")))))))))
+
+(deftest unlisted-target-test
+  (mt/with-temp [:model/Table {hidden-id :id} {:db_id (mt/id) :name "HIDDEN" :display_name "Hidden" :active true
+                                               :data_layer :hidden}
+                 :model/Collection {archived-id :id} {:name "Old" :archived true}
+                 :model/Collection {collection-id :id} {:name "Current"}]
+    (doseq [subject [{:user_id (mt/user->id :rasta)} {:user_id (mt/user->id :crowberto)}
+                     {:group_id (:id (perms/all-users-group))} {:group_id (:id (perms/admin-group))}]]
+      (testing (str subject)
+        (is (line-with (run-tool (assoc subject :table_id hidden-id)) "Note: This table is hidden in Metabase"))
+        (is (line-with (run-tool (assoc subject :collection_id archived-id)) "Note: This collection is in the trash"))
+        (testing "no note for a table and a collection that Metabase lists"
+          (doseq [target [{:table_id (mt/id :venues)} {:collection_id collection-id} {:collection_id "root"}
+                          {:database_id (mt/id)}]]
+            (is (not (re-find #"is hidden in Metabase|is in the trash" (run-tool (merge subject target)))))))))))
 
 (deftest errors-test
   (testing "no subject, or two"
