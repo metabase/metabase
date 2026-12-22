@@ -117,7 +117,8 @@
                        "gpt-5.4-mini"                omitted
                        "gpt-4o"                      omitted}
    ;; the managed proxy: resolve-model-ref hands the adapter the bare model
-   :managed           {"claude-sonnet-4-6"            32000}
+   :managed           {"claude-sonnet-5-5"            32000
+                       "claude-sonnet-4-6"            32000}
    ;; Bedrock: vendor-prefixed
    :bedrock-anthropic {"anthropic.claude-fable-5-1"   32000
                        "anthropic.claude-fable-5"     32000
