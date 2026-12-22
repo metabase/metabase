@@ -4712,8 +4712,7 @@
            util
            util.config
            warehouses
-           warehouses.schema
-           enterprise/sso}}
+           warehouses.schema}}
 
   enterprise/mfa
   {:team "Security"

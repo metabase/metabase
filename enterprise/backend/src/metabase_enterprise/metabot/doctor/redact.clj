@@ -39,7 +39,6 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.tools.setting-disclosure :as disclosure]
-   [metabase-enterprise.sso.settings :as sso.settings]
    [metabase.channel.core :as channel]
    [metabase.llm.provider :as llm.provider]
    [metabase.settings.core :as setting]
@@ -149,6 +148,13 @@
           []
           (sort spans)))
 
+(defn- replace-spans
+  "`text` with each of the `spans`, in order and with no overlap, replaced with [[marker]]."
+  [^String text spans]
+  (str/join marker (map (fn [[_ end] [start _]] (subs text end start))
+                        (cons [0 0] spans)
+                        (concat spans [[(count text) nil]]))))
+
 (mu/defn redactor :- ifn?
   "A function that gives a text with each match of the `values` and each token of [[token-patterns]] replaced with
   `[redacted]`. It compiles the patterns once, so one tool call builds it once. It trims each value, matches each of
@@ -180,9 +186,7 @@
             spans     (merge-spans (concat (mapcat (fn [[pattern group]] (match-spans pattern group text)) patterns)
                                            (when collapsed
                                              (mapcat #(cut-spans collapsed cut-ends %) cut-values))))]
-        (str/join marker (map (fn [[_ end] [start _]] (subs text end start))
-                              (cons [0 0] spans)
-                              (concat spans [[(count text) nil]])))))))
+        (replace-spans text spans)))))
 
 ;;; ------------------------------------------------- The secrets ----------------------------------------------------
 
@@ -198,7 +202,8 @@
   `[]`. A text can hold that document where it does not quote the setting, and an output does not quote the whole
   document, so only the secret fields inside it are redacted. A JSON setting that holds no secret gives none."
   {:llm-providers                    llm.provider/stored-secret-values
-   :oidc-providers                   sso.settings/oidc-client-secrets
+   ;; the getter of the setting gives nothing without the `:sso-oidc` feature, but the secrets stay stored then
+   :oidc-providers                   #(keep :client-secret (setting/get-value-of-type :json :oidc-providers))
    ;; it holds only the ID of the replication connection of each database
    :database-replication-connections (constantly nil)})
 
