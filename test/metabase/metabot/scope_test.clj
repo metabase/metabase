@@ -148,11 +148,15 @@
   (testing "returns nil for unregistered scope"
     (is (nil? (api-scope/scope-description "agent:nonexistent:scope")))))
 
-(deftest ^:parallel removed-agent-api-scopes-test
+(deftest ^:parallel retired-scopes-test
   (testing "A scope that only an endpoint of the removed Agent API declared is not registered"
     (doseq [scope ["agent:query" "agent:query:construct" "agent:query:execute" "agent:sql:construct"
                    "agent:sql:execute" "agent:question:update" "agent:question:execute" "agent:metric:create"
                    "agent:metric:update" "agent:dashboard:update" "agent:collection:create"]]
+      (testing scope
+        (is (not (api-scope/registered-scope? scope))))))
+  (testing "Nothing declares the scopes of MCP v1 any more, so they are not registered either"
+    (doseq [scope ["agent:viz:mcp-ui:drill-through" "agent:viz:mcp-ui:query" "agent:viz:navigate"]]
       (testing scope
         (is (not (api-scope/registered-scope? scope))))))
   (testing "A Metabot tool still declares these four, so they stay registered"

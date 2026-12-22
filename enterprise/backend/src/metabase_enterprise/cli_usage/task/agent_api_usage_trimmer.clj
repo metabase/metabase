@@ -1,7 +1,7 @@
-(ns metabase-enterprise.agent-api.task.agent-api-usage-trimmer
+(ns metabase-enterprise.cli-usage.task.agent-api-usage-trimmer
   "Scheduled task to delete `agent_api_call_log` rows older than the configured
   `ai-usage-max-retention-days`. Mirrors the Metabot `ai-usage-trimmer` and the MCP usage
-  trimmer: Agent API usage is collected on every EE instance, so its retention runs on every EE
+  trimmer: CLI usage is collected on every EE instance, so its retention runs on every EE
   instance too — deliberately *not* audit-app-gated (which would let data grow unbounded on
   instances that collect but can't view it)."
   (:require
@@ -9,7 +9,7 @@
    [clojurewerkz.quartzite.schedule.cron :as cron]
    [clojurewerkz.quartzite.triggers :as triggers]
    [java-time.api :as t]
-   [metabase.agent-api.models.agent-api-call-log :as agent-api-call-log]
+   [metabase.cli-usage.models.agent-api-call-log :as agent-api-call-log]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.task.core :as task]
    [metabase.util.log :as log]))
@@ -23,15 +23,15 @@
   []
   (let [retention-days (metabot.settings/ai-usage-max-retention-days)]
     (if (nil? retention-days)
-      (log/info "Skipping Agent API usage log cleanup; ai-usage-max-retention-days is 0 (infinite retention).")
+      (log/info "Skipping CLI usage log cleanup; ai-usage-max-retention-days is 0 (infinite retention).")
       (let [cutoff (t/minus (t/offset-date-time) (t/days (long retention-days)))]
-        (log/infof "Trimming Agent API usage log rows older than %d days." (long retention-days))
+        (log/infof "Trimming CLI usage log rows older than %d days." (long retention-days))
         (let [ids (agent-api-call-log/call-log-ids-created-before cutoff)]
           (agent-api-call-log/delete-agent-api-call-logs! ids)
-          (log/infof "Agent API usage log cleanup complete. Deleted %d call rows." (count ids)))))))
+          (log/infof "CLI usage log cleanup complete. Deleted %d call rows." (count ids)))))))
 
 (task/defjob AgentApiUsageTrimmer
-  "Delete old Agent API usage log rows"
+  "Delete old CLI usage log rows"
   {:saved-class "metabase_enterprise.agent_api.task.agent_api_usage_trimmer.AgentApiUsageTrimmer"
    :concurrent? false
    :worktree-scope :main}

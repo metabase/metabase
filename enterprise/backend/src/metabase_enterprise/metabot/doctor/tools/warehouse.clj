@@ -4,8 +4,8 @@
 
   Of the connection details, an output holds only those that [[connection-detail-keys]] names, which are not secret.
   It also holds the error text of failed tasks and connection tests as the driver writes it, which
-  [[doctor.common/error-text]] redacts and shortens; the redaction does not change the text yet. A driver error can
-  quote a connection detail that is not in that list, for example a JDBC URL.
+  [[doctor.common/error-text]] shortens. A driver error can quote a connection detail that is not in that list, for
+  example a JDBC URL; [[doctor.common/tool-output]] replaces each sensitive connection detail in it.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
@@ -425,7 +425,7 @@
     (str/join
      "\n"
      (concat
-      [(str "Databases of this instance" (when name-filter (str " whose name contains \"" name-filter "\""))
+      [(str "Databases of this instance" (when name-filter " whose name contains the `name` of the call")
             " (" (count dbs) "; destination databases of database routing are not listed),"
             " the databases with failed tasks first:")]
       (or (seq (for [db listed] (overview-line db (get summaries (:id db)))))

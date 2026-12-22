@@ -1386,6 +1386,15 @@
                     (or config' {})
                     (secret-or-unknown-field-keys type config)))))
 
+(defn connection-secret-values
+  "The value of each secret field of each of `connections`, a decoded value of the `llm-providers` setting: the fields
+  that [[redact]] masks."
+  [connections]
+  (into []
+        (mapcat (fn [{:keys [type config]}]
+                  (filter string? (map #(get config %) (secret-or-unknown-field-keys type config)))))
+        connections))
+
 (defn merge-config
   "Layer a client-supplied `config` over the `existing` one, keeping the stored secret whenever the client echoed
   back the mask [[redact]] handed it. Sending an explicitly blank value still clears the field."

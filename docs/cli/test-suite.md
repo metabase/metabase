@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb test-suite"
 summary: "Manage test suites — sets of data tests run together."
 ---

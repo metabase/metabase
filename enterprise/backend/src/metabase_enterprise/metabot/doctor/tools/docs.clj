@@ -169,6 +169,13 @@
   [k xs]
   (into [] (comp (map str/trim) (distinct) (map (fn [x] {k x}))) xs))
 
+(defn- docs-output
+  "The result of a docs tool, with `text` as its output. It does not redact `text`, unlike the other doctor tools: the
+  text is the public docs, which hold no secret of this instance. A redacted word of the public docs would tell the
+  model that the word is a secret of this instance."
+  [text]
+  {:output text})
+
 (defrecord SearchDocsTool []
   tools/Tool
   (declaration [_]
@@ -183,9 +190,9 @@
     (if (doctor.docs/available?)
       (let [hits (doctor.docs/search query)]
         ;; `compose` reads the hits of each query, to cut them and to mark the hits that an earlier query listed.
-        (assoc (doctor.common/tool-output (queries-text [{:item {:query query}, :structured-output hits}]))
+        (assoc (docs-output (queries-text [{:item {:query query}, :structured-output hits}]))
                :structured-output hits))
-      (doctor.common/tool-output no-docs)))
+      (docs-output no-docs)))
 
   tools/BatchedTool
   (batched-declaration [_ declared]
@@ -203,10 +210,10 @@
 
   (compose [_ entries _ctx]
     ;; The availability is the same for each query, so the call says once that the docs are not available.
-    (doctor.common/tool-output (if (doctor.docs/available?) (queries-text entries) no-docs))))
+    (docs-output (if (doctor.docs/available?) (queries-text entries) no-docs))))
 
 (def search-docs-tool
-  "`search_docs`: one query through [[tools/handle]], several through [[tools/run-batched]]."
+  "`search_docs`: each call runs through [[tools/run-batched]], which calls [[tools/handle]] for each query."
   (->SearchDocsTool))
 
 (defrecord ReadDocTool []
@@ -224,9 +231,9 @@
     (if (doctor.docs/available?)
       (if-let [doc (doctor.docs/read-doc path)]
         ;; `docs-text` reads the doc of each path, to share the length limit of the call among them.
-        (assoc (doctor.common/tool-output (doc-text doc max-read-length max-read-length)) :structured-output doc)
+        (assoc (docs-output (doc-text doc max-read-length max-read-length)) :structured-output doc)
         (doc-not-found! {:path path}))
-      (doctor.common/tool-output no-docs)))
+      (docs-output no-docs)))
 
   tools/BatchedTool
   (batched-declaration [_ declared]
@@ -245,8 +252,8 @@
 
   (compose [_ entries _ctx]
     ;; The availability is the same for each path, so the call says once that the docs are not available.
-    (doctor.common/tool-output (if (doctor.docs/available?) (docs-text entries) no-docs))))
+    (docs-output (if (doctor.docs/available?) (docs-text entries) no-docs))))
 
 (def read-doc-tool
-  "`read_doc`: one path through [[tools/handle]], several through [[tools/run-batched]]."
+  "`read_doc`: each call runs through [[tools/run-batched]], which calls [[tools/handle]] for each path."
   (->ReadDocTool))

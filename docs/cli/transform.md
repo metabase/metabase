@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb transform"
 summary: "Manage transforms."
 ---
@@ -15,7 +16,7 @@ Every command on this page needs `transforms` (v59+).
 Agent skills:
 
 - `mb skills get transform`: body shape, run-with-wait, iterate
-- `mb skills get data-test-plan`: make sure a transform is right: plan its tests, then write them with data-test
+- `mb skills get data-test`: make sure a transform is right: write and run its tests
 - `mb skills get mbql`: MBQL source.query bodies
 
 ## mb transform list
