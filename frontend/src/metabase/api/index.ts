@@ -18,6 +18,7 @@ export * from "./embed";
 export * from "./entity-id";
 export * from "./exploration";
 export * from "./field";
+export * from "./filter-bar";
 export * from "./frontend-errors";
 export * from "./glossary";
 export * from "./group-table-access-policy";

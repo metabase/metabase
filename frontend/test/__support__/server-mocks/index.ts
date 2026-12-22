@@ -32,6 +32,7 @@ export * from "./embed";
 export * from "./embedding-theme";
 export * from "./exploration";
 export * from "./field";
+export * from "./filter-bar";
 export * from "./gdrive";
 export * from "./geojson";
 export * from "./glossary";
