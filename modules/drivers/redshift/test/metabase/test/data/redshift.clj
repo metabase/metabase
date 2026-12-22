@@ -33,7 +33,9 @@
    [metabase.test.data.sql.ddl :as ddl]
    [metabase.util :as u]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu])
+  (:import
+   (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -857,6 +859,17 @@
                               (format "REVOKE ALL PRIVILEGES ON SCHEMA \"%s\" FROM %s;" session-schema role-name)
                               (format "DROP USER IF EXISTS %s" role-name)])]
          (doseq [statement statements]
-           (jdbc/execute! spec [statement] {:transaction? false})))))))
+           (let [execute-statement! #(jdbc/execute! spec [statement] {:transaction? false})]
+             (try
+               (execute-statement!)
+               (catch SQLException e
+                 (if (and (= "XX000" (.getSQLState e))
+                          (str/ends-with? (or (ex-message e) "")
+                                          "could not complete because of conflict with concurrent transaction"))
+                   (do
+                     ;; In autocommit mode, the retry runs in a fresh transaction on the same connection.
+                     (Thread/sleep 100)
+                     (execute-statement!))
+                   (throw e)))))))))))
 
 (defmethod sql.tx/generated-column-sql :redshift [_ _] nil)

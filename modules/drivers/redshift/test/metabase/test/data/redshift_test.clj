@@ -1,12 +1,15 @@
 (ns ^:mb/driver-tests metabase.test.data.redshift-test
-  "Tests for where the Redshift test extensions put a dataset. None of them queries Redshift."
+  "Tests for the Redshift test extensions. None of them queries Redshift."
   (:require
+   [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
    [metabase.test.data.redshift :as redshift.tx]
-   [metabase.test.data.sql :as sql.tx]))
+   [metabase.test.data.sql :as sql.tx])
+  (:import
+   (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -93,3 +96,50 @@
              (set (#'redshift.tx/table-perms-schemas {"\"sha_x\".\"test_data_venues\""   {}
                                                       "\"sha_x\".\"test_data_checkins\"" {}
                                                       "\"temp_y\".\"my_table\""          {}})))))))
+
+(defn- drop-roles-with-errors! [errors-by-attempt]
+  (let [connection      (Object.)
+        connections     (atom 0)
+        statements      (atom [])
+        with-connection (fn [_ _ f]
+                          (swap! connections inc)
+                          (f {:connection connection}))
+        execute         (fn [spec [statement] opts]
+                          (is (identical? connection (:connection spec)))
+                          (is (= {:transaction? false} opts))
+                          (let [attempt (count (swap! statements conj statement))]
+                            (when-let [error (get errors-by-attempt attempt)]
+                              (throw error))))]
+    (mt/with-dynamic-fn-redefs [redshift.tx/do-with-one-connection with-connection
+                               redshift.tx/unique-session-schema   (constantly "session")
+                               sql.tx/qualify-and-quote            (fn [_ role] (format "\"%s\"" role))
+                               jdbc/execute!                       execute]
+      (let [error (try
+                    ((get-method tx/drop-roles! :redshift) :redshift {} {"birder" {"\"shared\".\"birds\"" {}}} nil)
+                    nil
+                    (catch SQLException e e))]
+        (is (= 1 @connections))
+        [error @statements]))))
+
+(deftest drop-roles-conflict-test
+  (let [message       "could not complete because of conflict with concurrent transaction"
+        conflict      (SQLException. (str "ERROR: " message) "XX000")
+        table-revoke  "REVOKE ALL PRIVILEGES ON \"shared\".\"birds\" FROM \"birder\""
+        schema-revoke "REVOKE ALL PRIVILEGES ON SCHEMA \"shared\" FROM \"birder\""]
+    (testing "only the failed statement is retried, then cleanup continues in order"
+      (is (= [nil [table-revoke
+                   schema-revoke
+                   schema-revoke
+                   "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA \"session\" FROM \"birder\""
+                   "REVOKE ALL PRIVILEGES ON SCHEMA \"session\" FROM \"birder\";"
+                   "DROP USER IF EXISTS \"birder\""]]
+             (drop-roles-with-errors! {2 conflict}))))
+    (testing "a second conflict propagates without another retry"
+      (let [first-conflict (SQLException. message "XX000")]
+        (is (= [conflict [table-revoke schema-revoke schema-revoke]]
+               (drop-roles-with-errors! {2 first-conflict, 3 conflict})))))
+    (testing "both SQLState and message must match"
+      (doseq [error [(SQLException. "other internal error" "XX000")
+                     (SQLException. message "42000")]]
+        (is (= [error [table-revoke schema-revoke]]
+               (drop-roles-with-errors! {2 error})))))))
