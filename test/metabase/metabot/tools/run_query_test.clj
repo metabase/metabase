@@ -1512,11 +1512,9 @@
            (is (= last-rows (data-lines (:output (:run edit-turn)))) (:output (:run edit-turn))))
          (testing "a later turn runs the last edit's SQL even after another thread reloads settings"
            ;; A plain thread reloads committed settings without inheriting this conversation's transaction.
-           (let [reloaded? (promise)]
-             (.start (Thread. ^Runnable (fn []
-                                          (setting.cache/restore-cache!)
-                                          (deliver reloaded? true))))
-             (is (true? (deref reloaded? 10000 ::timed-out)) "The settings reload completed"))
+           (let [reload (java.util.concurrent.FutureTask. ^Callable setting.cache/restore-cache!)]
+             (.start (Thread. reload))
+             (.get reload 10 java.util.concurrent.TimeUnit/SECONDS))
            (let [later-turn (run-viewing-turn! conversation-id item (:state edit-turn) (fn [_] [(run-call @edited-id)]))]
              (is (= last-rows (data-lines (:output (:run later-turn)))) (:output (:run later-turn))))))))))
 
