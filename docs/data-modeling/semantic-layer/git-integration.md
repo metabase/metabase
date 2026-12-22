@@ -448,6 +448,14 @@ If you have changes you haven't pushed when you pull, Metabase asks what to do w
 
 When in doubt, keep your changes. That way you won't lose any work.
 
+### Switching to Read-only discards unpushed changes
+
+> **Switching your Metabase from Read-write to Read-only discards synced changes you haven't pushed.** To keep your changes, [push them](#pushing-changes-to-git) before you switch.
+
+When you save the switch to **Read-only**, Metabase pulls from your main branch and replaces your synced content with the content on the branch. Metabase warns you that existing content may be overwritten, but doesn't offer to keep your changes.
+
+If you have [worktrees](./worktrees.md), you need to [delete them](./worktrees.md#delete-a-worktree) before you can switch. Deleting a worktree also discards its unpushed changes.
+
 ### Pulling changes automatically
 
 When your Metabase is set to **Read-only**, Metabase checks your branch for changes every five minutes and pulls them. Automatic pulls are on by default.
