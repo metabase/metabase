@@ -214,6 +214,24 @@
         labels    (map #(str "\"" (synced-opt->switch %) "\"") turned-on)]
     (u/build-sentence labels :stop? false)))
 
+(defn- deletes-unsynced-message
+  "Why a forced pull that turns on the synced filter options `new-opts` has over `opts` stops, and how to keep the
+  content that it would delete."
+  [opts new-opts]
+  (let [switches (switches-to-turn-on opts new-opts)]
+    (if (= :read-only (remote-sync.settings/git-sync-type))
+      (tru "Pulling would delete content that is only on this instance and doesn''t sync yet. To keep it, open the Git integration settings, switch to read-write, turn on {0}, and push before you pull."
+           switches)
+      (tru "Pulling would delete content that is only on this instance and doesn''t sync yet. To keep it, open the Git integration settings, unprotect the main branch if needed, turn on {0}, and push before you pull."
+           switches))))
+
+(defn- deletes-unpushed-message
+  "Why a forced pull that would delete content [[unpushed-only-here?]] finds stops, and how to keep that content."
+  []
+  (if (= :read-only (remote-sync.settings/git-sync-type))
+    (tru "Pulling would delete content that is only on this instance. Switch to read-write and push it first, or stop syncing it.")
+    (tru "Pulling would delete content that is only on this instance. Unprotect the main branch in the Git integration settings and push it first, or stop syncing it.")))
+
 (defn- pull-tip!
   "Pulls the content of `tip`, the fetched version at the tip of the branch, into the app DB with the options of
   [[pull!]], reading the documents even when `tip` is `base-version`."
@@ -239,19 +257,13 @@
            (not= opts new-opts)
            (some #(not (or (contains? ours %) (contains? theirs %))) (content/synced-keys new-opts)))
       {:status  :error
-       :message (if (= :read-only (remote-sync.settings/git-sync-type))
-                  (tru "Pulling would delete content that is only on this instance and doesn''t sync yet. To keep it, open the Git integration settings, switch to read-write, turn on {0}, and push before you pull."
-                       (switches-to-turn-on opts new-opts))
-                  (tru "Pulling would delete content that is only on this instance and doesn''t sync yet. To keep it, open the Git integration settings, unprotect the main branch if needed, turn on {0}, and push before you pull."
-                       (switches-to-turn-on opts new-opts)))}
+       :message (deletes-unsynced-message opts new-opts)}
 
       (and force?
            (remote-sync.settings/current-worktree-read-only?)
            (unpushed-only-here? base ours theirs))
       {:status  :error
-       :message (if (= :read-only (remote-sync.settings/git-sync-type))
-                  (tru "Pulling would delete content that is only on this instance. Switch to read-write and push it first, or stop syncing it.")
-                  (tru "Pulling would delete content that is only on this instance. Unprotect the main branch in the Git integration settings and push it first, or stop syncing it."))}
+       :message (deletes-unpushed-message)}
 
       (seq missing)
       {:status  :error

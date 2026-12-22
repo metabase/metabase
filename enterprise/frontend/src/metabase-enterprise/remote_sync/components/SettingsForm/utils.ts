@@ -46,13 +46,7 @@ export function getInitialValues(
     syncTransforms: settings["git-sync-enabled"]
       ? Boolean(settings["git-sync-transforms"])
       : true,
-    // A new setup starts it off when plugins were uploaded here: syncing them
-    // before they're pushed would let a forced pull delete them.
-    syncCustomViz: settings["token-features"]["custom-viz-available"]
-      ? settings["git-sync-enabled"]
-        ? Boolean(settings["git-sync-custom-viz"])
-        : !hasBundledCustomViz
-      : undefined,
+    syncCustomViz: getInitialSyncCustomViz(settings, hasBundledCustomViz),
     collectionIds: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
@@ -68,6 +62,21 @@ function getInitialType(settings: EnterpriseSettings): RemoteSyncType {
     .returnType<RemoteSyncType>()
     .with("folder", () => "read-only")
     .otherwise(() => settings["git-sync-type"] ?? "read-only");
+}
+
+function getInitialSyncCustomViz(
+  settings: EnterpriseSettings,
+  hasBundledCustomViz: boolean,
+): boolean | undefined {
+  if (!settings["token-features"]["custom-viz-available"]) {
+    return undefined;
+  }
+  if (settings["git-sync-enabled"]) {
+    return Boolean(settings["git-sync-custom-viz"]);
+  }
+  // A new setup starts it off when plugins were uploaded here: syncing them
+  // before they're pushed would let a forced pull delete them.
+  return !hasBundledCustomViz;
 }
 
 export function canChangeSyncedCollections(
