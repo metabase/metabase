@@ -130,10 +130,15 @@
                               opts))))
     @captured))
 
+(defn- sent-body
+  "The decoded body of [[sent-chat-request]]."
+  [stream & {:as opts}]
+  (json/decode+kw (:body (sent-chat-request stream opts))))
+
 (defn- connect-with-forced-call-rejected
-  "The `:connection-info` and the `tool_choice` values sent when connecting `model` to a server that answers a forced
-  tool call with an HTTP error of `status` and `error-body`. `on-tool-result` answers a request that carries a tool
-  result."
+  "Connect `model` to a server that answers a forced tool call with an HTTP error of `status` and `error-body`.
+  Returns the `:connection-info`, and as `:sent` each `tool_choice` sent, or `:tool-result` for a tool result.
+  The `on-tool-result` option answers a request that carries a tool result."
   [model status error-body & {:keys [on-tool-result content-type]
                               :or   {on-tool-result (constantly tool-call)
                                      content-type   "application/json"}}]
@@ -167,29 +172,38 @@
 (def ^:private claude-rejection
   {:error {:message "tool_choice: type \"tool\" and \"any\" are not supported for this model."}})
 
-(deftest connect-to-a-model-that-rejects-forced-calls-test
-  (testing "a Claude model known to reject forced calls is never sent one"
-    (is (= {:connection-info {vllm/reasoning-config-key         "false"
-                              vllm/forced-tool-calls-config-key "false"}
-            :sent            #{"auto"}}
-           (connect-with-forced-call-rejected "anthropic/claude-opus-5-5" 400 claude-rejection))))
-  (testing "a model behind an alias connects once the server rejects its tool_choice, and the connection records it"
+(def ^:private unforced-connection-info
+  {vllm/reasoning-config-key         "false"
+   vllm/forced-tool-calls-config-key "false"})
+
+(deftest connect-never-forces-a-known-claude-model-test
+  (is (= {:connection-info unforced-connection-info
+          :sent            #{"auto"}}
+         (connect-with-forced-call-rejected "anthropic/claude-opus-5-5" 400 claude-rejection))))
+
+(deftest connect-accepts-a-rejected-tool-choice-test
+  (testing "a model behind an alias connects, and the connection records that it rejects forced calls"
     (doseq [[status error-body] [[400 claude-rejection]
                                  [422 claude-rejection]
+                                 ;; Bedrock's spelling
                                  [400 {:message "This model doesn't support the toolConfig.toolChoice.any field."}]
+                                 ;; OpenRouter, when no endpoint takes the value
                                  [404 {:error {:message "No endpoints found that support the provided 'tool_choice' value."}}]
-                                 [422 {:detail [{:loc ["body" "tool_choice"], :msg "Input should be 'auto'"}]}]]]
-      (testing [status error-body]
-        (is (= {:connection-info {vllm/reasoning-config-key         "false"
-                                  vllm/forced-tool-calls-config-key "false"}
+                                 ;; FastAPI
+                                 [422 {:detail [{:loc ["body" "tool_choice"], :msg "Input should be 'auto'"}]}]]
+            content-type        ["application/json" "text/plain"]]
+      (testing [status error-body content-type]
+        (is (= {:connection-info unforced-connection-info
                 :sent            #{"auto" "required" :tool-result}}
-               (connect-with-forced-call-rejected "prod-smart" status error-body))))))
-  (testing "a rejection in plain text counts too, even one that starts with a number"
-    (is (= "false"
-           (get-in (connect-with-forced-call-rejected "prod-smart" 400 "400 Bad Request: tool_choice is unsupported"
-                                                      :content-type "text/plain")
-                   [:connection-info vllm/forced-tool-calls-config-key]))))
-  (testing "a model that also needs its reasoning back after a tool call, as DeepSeek's does, is refused"
+               (connect-with-forced-call-rejected "prod-smart" status error-body :content-type content-type))))))
+  (testing "plain text counts too, even when it starts with a JSON value"
+    (is (= unforced-connection-info
+           (:connection-info (connect-with-forced-call-rejected
+                              "prod-smart" 400 "400 Bad Request: tool_choice is unsupported"
+                              :content-type "text/plain"))))))
+
+(deftest connect-refuses-a-model-that-rejects-tool-results-test
+  (testing "a model that needs its reasoning back after a tool call, as DeepSeek's does"
     (is (thrown-with-msg?
          clojure.lang.ExceptionInfo
          #"reasoning_content must be passed back"
@@ -197,51 +211,57 @@
           "deepseek-v4-pro" 400 claude-rejection
           :on-tool-result #(throw (ex-info "clj-http: status 400"
                                            {:status 400
-                                            :body   "{\"error\":{\"message\":\"reasoning_content must be passed back\"}}"}))))))
-  (testing "a model that gives no answer to a tool result is refused"
+                                            :body   (json/encode {:message "reasoning_content must be passed back"})}))))))
+  (testing "a model that gives no answer, or an error in a 200"
     (doseq [choice [nil {:message {:content ""}, :finish_reason "error"}]]
       (testing (pr-str choice)
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
              #"prod-smart didn't answer after a tool call"
              (connect-with-forced-call-rejected "prod-smart" 400 claude-rejection
-                                                :on-tool-result (constantly choice)))))))
-  (testing "any other error still fails the connection with the server's reason"
+                                                :on-tool-result (constantly choice))))))))
+
+(deftest connect-surfaces-an-unrelated-error-test
+  (testing "any other error to the forced call fails the connection with the server's reason"
     (doseq [[status error-body reason] [[400 {:error {:message "Unsupported schema"}} #"Unsupported schema"]
-                                        [500 claude-rejection #"not supported for this model"]
+                                        [500 claude-rejection                         #"not supported for this model"]
                                         ;; the error echoes the request, which has a `tool_choice`
                                         [422
                                          {:detail [{:loc   ["body" "max_tokens"]
                                                     :msg   "Input should be less than 1024"
                                                     :input {:tool_choice "required"}}]}
-                                         #"less than 1024"]]]
-      (doseq [content-type ["application/json" "text/plain"]]
-        (testing [status error-body content-type]
-          (is (thrown-with-msg?
-               clojure.lang.ExceptionInfo
-               reason
-               (connect-with-forced-call-rejected "prod-smart" status error-body :content-type content-type))))))))
+                                         #"less than 1024"]
+                                        [422
+                                         {:detail [{:loc ["body" "max_tokens"], :msg "Input should be less than 1024"}]
+                                          :body   {:tool_choice "required"}}
+                                         #"less than 1024"]]
+            content-type               ["application/json" "text/plain"]]
+      (testing [status error-body content-type]
+        (is (thrown-with-msg?
+             clojure.lang.ExceptionInfo
+             reason
+             (connect-with-forced-call-rejected "prod-smart" status error-body :content-type content-type)))))))
 
 (defn- sent-tool-choice [model & {:as opts}]
-  (:tool_choice (json/decode+kw (:body (sent-chat-request openai-compatible/openai-compatible
-                                                          (merge {:model model} opts))))))
+  (:tool_choice (sent-body openai-compatible/openai-compatible (assoc opts :model model))))
 
 (def ^:private answer-schema
   {:type "object", :properties {:title {:type "string"}}})
 
 (deftest forced-calls-by-model-id-test
   (testing "structured output asks for the tool with auto on the Claude models that reject a forced call"
-    (doseq [[model tool-choice] {"claude-opus-5-5"                            "auto"
-                                 "anthropic/claude-opus-5-5"                  "auto"
-                                 "Anthropic/Claude-Sonnet-5.5"                "auto"
-                                 "openrouter/anthropic/claude-opus-5.6"       "auto"
-                                 "bedrock/global.anthropic.claude-opus-5-5"   "auto"
-                                 "vertex_ai/claude-sonnet-5-5@20261005"       "auto"
-                                 "claude-gateway/anthropic/claude-opus-5-5"   "auto"
-                                 "anthropic/claude-opus-5"                    "required"
-                                 "anthropic/claude-opus-5-20260801"           "required"
-                                 "anthropic/claude-haiku-5-5"                 "required"
-                                 "gpt-oss-120b"                               "required"}]
+    (doseq [[model tool-choice] {"claude-opus-5-5"                          "auto"
+                                 "anthropic/claude-opus-5-5"                "auto"
+                                 "Anthropic/Claude-Sonnet-5.5"              "auto"
+                                 "openrouter/anthropic/claude-opus-5.6"     "auto"
+                                 "bedrock/global.anthropic.claude-opus-5-5" "auto"
+                                 "vertex_ai/claude-sonnet-5-5@20261005"     "auto"
+                                 "claude-gateway/anthropic/claude-opus-5-5" "auto"
+                                 "my-claude-gateway/claude-opus-5-5"        "auto"
+                                 "anthropic/claude-opus-5"                  "required"
+                                 "anthropic/claude-opus-5-20260801"         "required"
+                                 "anthropic/claude-haiku-5-5"               "required"
+                                 "gpt-oss-120b"                             "required"}]
       (testing model
         (is (= tool-choice (sent-tool-choice model :schema answer-schema)))))))
 
@@ -256,32 +276,30 @@
                (sent-tool-choice "prod-smart"
                                  :schema      answer-schema
                                  :credentials (assoc credentials
-                                                     :model-id "prod-smart "
+                                                     :model-id          "prod-smart "
                                                      :forced-tool-calls recorded)))))))
   (testing "what the check found is about the connection's own model, not another one run on it"
     (is (= "required"
            (sent-tool-choice "prod-mini"
                              :schema      answer-schema
                              :credentials (assoc credentials
-                                                 :model-id "prod-smart"
+                                                 :model-id          "prod-smart"
                                                  :forced-tool-calls "false")))))
   (testing "a profile that requires a tool call is asked with auto too, and `none` stays as it is"
     (let [tools [(metabot.tu/get-time-tool)]]
       (is (= "auto" (sent-tool-choice "claude-opus-5-5" :tools tools :tool_choice "required")))
       (is (= "none" (sent-tool-choice "claude-opus-5-5" :tools tools :tool_choice "none")))))
   (testing "vLLM still forces the call, whatever its model is called"
-    (is (= "required" (-> (sent-chat-request vllm/vllm :model "claude-opus-5-5" :schema answer-schema)
-                          :body
-                          json/decode+kw
-                          :tool_choice)))))
+    (is (= "required"
+           (:tool_choice (sent-body vllm/vllm :model "claude-opus-5-5" :schema answer-schema))))))
 
 (deftest unforced-structured-output-keeps-token-floor-test
   (testing "the model thinks before it answers, so a small cap is raised as it is for a forced call"
-    (is (= 2048 (-> (sent-chat-request openai-compatible/openai-compatible
-                                       :model "claude-opus-5-5" :schema answer-schema :max-tokens 512)
-                    :body
-                    json/decode+kw
-                    :max_tokens)))))
+    (is (= 2048
+           (:max_tokens (sent-body openai-compatible/openai-compatible
+                                   :model      "claude-opus-5-5"
+                                   :schema     answer-schema
+                                   :max-tokens 512))))))
 
 (deftest chat-request-test
   (testing "a chat turn goes to the connection's server, with its key and vLLM's timeout"
@@ -295,10 +313,8 @@
 
 (deftest requests-carry-no-temperature-test
   (testing "a chat turn sends no temperature, where vLLM's sends one"
-    (is (not (contains? (json/decode+kw (:body (sent-chat-request openai-compatible/openai-compatible)))
-                        :temperature)))
-    (is (contains? (json/decode+kw (:body (sent-chat-request vllm/vllm)))
-                   :temperature)))
+    (is (not (contains? (sent-body openai-compatible/openai-compatible) :temperature)))
+    (is (contains? (sent-body vllm/vllm) :temperature)))
   (testing "nor do the two calls of the connect check"
     (let [requests (atom [])]
       (connect! no-model-list (fn [request]

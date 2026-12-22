@@ -408,20 +408,26 @@
                                       :config {:base-url "http://vllm.internal:8000/v1"}})))
         (is (= [] (llm.provider/connections)))))))
 
+(defn- tool-calling-server
+  "A stub of `http/request` for a server with no model list, whose models call the tool they are asked to.
+  Each model it is asked for is added to the set in the atom `checked`."
+  [checked]
+  (fn [{:keys [url body]}]
+    (when (re-find #"/models$" (str url))
+      (throw (ex-info "clj-http: status 404" {:status 404, :body "Not Found"})))
+    (swap! checked conj (:model (json/decode+kw (str body))))
+    {:status 200
+     :body   {:choices [{:message       {:content    ""
+                                         :tool_calls [{:id       "call-1"
+                                                       :type     "function"
+                                                       :function {:name      "record_table_name"
+                                                                  :arguments "{\"table_name\": \"orders\"}"}}]}
+                         :finish_reason "tool_calls"}]}}))
+
 (deftest create-openai-compatible-connection-test
   (testing "connecting checks the model the connection names, which Metabot then runs on, on a server with no model list"
     (let [checked (atom #{})]
-      (mt/with-dynamic-fn-redefs [http/request (fn [{:keys [url body]}]
-                                                 (if (re-find #"/models$" (str url))
-                                                   (throw (ex-info "clj-http: status 404" {:status 404 :body "Not Found"}))
-                                                   (do (swap! checked conj (:model (json/decode+kw (str body))))
-                                                       {:status 200
-                                                        :body   {:choices [{:message       {:content    ""
-                                                                                            :tool_calls [{:id       "call-1"
-                                                                                                          :type     "function"
-                                                                                                          :function {:name      "record_table_name"
-                                                                                                                     :arguments "{\"table_name\": \"orders\"}"}}]}
-                                                                            :finish_reason "tool_calls"}]}})))]
+      (mt/with-dynamic-fn-redefs [http/request (tool-calling-server checked)]
         (mt/with-temporary-setting-values [llm-providers []]
           (mt/with-temporary-raw-setting-values [llm-metabot-provider nil]
             (mt/user-http-request :crowberto :post 200 "llm/providers"
@@ -507,6 +513,23 @@
                       :probed-model    "served-b"}
                      (stored-config "vllm")))
               (is (false? (metabot.settings/llm-metabot-supports-reasoning?))))))))))
+
+(deftest update-replaces-what-the-last-model-recorded-test
+  (testing "pointing a connection at a model that takes forced tool calls clears the last model's rejection"
+    (mt/with-dynamic-fn-redefs [http/request (tool-calling-server (atom #{}))]
+      (mt/with-temporary-setting-values [llm-providers [(connection "openai-compatible" "openai-compatible"
+                                                                    {:base-url          "https://inference.internal/v1"
+                                                                     :model-id          "prod-smart"
+                                                                     :model-reasoning   "true"
+                                                                     :forced-tool-calls "false"})]]
+        (mt/with-temporary-raw-setting-values [llm-metabot-provider "openai-compatible/prod-smart"]
+          (mt/user-http-request :crowberto :put 200 "llm/providers/openai-compatible"
+                                {:config {:model-id "gpt-oss-120b"}})
+          (is (= {:base-url          "https://inference.internal/v1"
+                  :model-id          "gpt-oss-120b"
+                  :model-reasoning   "false"
+                  :forced-tool-calls "true"}
+                 (stored-config "openai-compatible"))))))))
 
 (deftest update-adopts-the-model-a-vllm-server-is-serving-now-test
   (testing "vLLM still reports configured models even if no longer serving the previously :probed-model"

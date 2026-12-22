@@ -1320,6 +1320,27 @@
         (is (re-find #"vLLM rejected the request" (ex-message e)))
         (is (= :provider-api-error (:error-code (ex-data e))))))))
 
+(deftest preflight-rejects-a-server-that-rejects-tool-choice-test
+  (testing "vLLM has to take forced tool calls, so an error about `tool_choice` fails the connection"
+    (mt/with-dynamic-fn-redefs [http/request (fn [{:keys [url body]}]
+                                               (cond
+                                                 (re-find #"/models$" (str url))
+                                                 {:status 200, :body {:data [{:id "vllm-test", :max_model_len 32768}]}}
+
+                                                 (= "required" (:tool_choice (json/decode+kw (str body))))
+                                                 (throw (ex-info "clj-http: status 400"
+                                                                 {:status 400
+                                                                  :body   "{\"message\":\"tool_choice is not supported\"}"}))
+
+                                                 :else
+                                                 {:status 200
+                                                  :body   {:choices [{:message       tool-calling-message
+                                                                      :finish_reason "tool_calls"}]}}))]
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo
+           #"vLLM rejected the request.*tool_choice is not supported"
+           (vllm/list-models {:credentials credentials :probe? true}))))))
+
 (deftest preflight-accepts-a-catalog-without-a-context-window-test
   (testing "`max_model_len` is vLLM's own field: Ollama, LM Studio, and TGI omit it. The floor is
            best-effort, so a catalog without it connects rather than being rejected on a missing field"
