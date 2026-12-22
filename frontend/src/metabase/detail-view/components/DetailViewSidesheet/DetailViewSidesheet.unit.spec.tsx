@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 
 import {
   setupActionsEndpoints,
+  setupAdhocQueryEndpoint,
   setupDatabasesEndpoints,
   setupExecuteActionEndpoint,
   setupPrefetchActionValuesEndpoint,
@@ -17,15 +18,20 @@ import {
 } from "__support__/ui";
 import { getNextId, waitForRequestsToSettle } from "__support__/utils";
 import { UndoListing } from "metabase/common/components/UndoListing";
-import type { WritebackAction } from "metabase-types/api";
+import * as Lib from "metabase-lib";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import type { CardId, RowValues, WritebackAction } from "metabase-types/api";
 import {
   createMockActionParameter,
   createMockColumn,
   createMockDatabase,
+  createMockDataset,
+  createMockDatasetData,
   createMockField,
   createMockImplicitQueryAction,
   createMockTable,
 } from "metabase-types/api/mocks";
+import { PRODUCTS_ID } from "metabase-types/api/mocks/presets";
 
 import { DetailViewSidesheet } from "./DetailViewSidesheet";
 
@@ -86,9 +92,18 @@ const table = createMockTable({
 type SetupOpts = {
   showNav?: boolean;
   actions?: WritebackAction[];
+  query?: Lib.Query;
+  row?: RowValues | null;
+  editedQuestionId?: CardId;
 };
 
-function setup({ showNav = true, actions = [updateAction] }: SetupOpts = {}) {
+function setup({
+  showNav = true,
+  actions = [updateAction],
+  query,
+  row = [ROW_ID],
+  editedQuestionId,
+}: SetupOpts = {}) {
   const onNextClick = jest.fn();
   const onPreviousClick = jest.fn();
   const onActionSuccess = jest.fn();
@@ -103,8 +118,9 @@ function setup({ showNav = true, actions = [updateAction] }: SetupOpts = {}) {
         columnSettings={undefined}
         columns={[idColumn]}
         columnsSettings={[undefined]}
-        query={undefined}
-        row={[ROW_ID]}
+        editedQuestionId={editedQuestionId}
+        query={query}
+        row={row ?? undefined}
         rowId={ROW_ID}
         modelId={modelId}
         showImplicitActions
@@ -330,5 +346,34 @@ describe("DetailViewSidesheet", () => {
       expect(onActionSuccess).toHaveBeenCalledTimes(1);
       expect(onClose).toHaveBeenCalledTimes(1);
     });
+  });
+
+  describe("fetching a row when row prop is absent", () => {
+    it.each([77, undefined])(
+      "passes question-id only when editedQuestionId is defined (editedQuestionId=%s)",
+      async (editedQuestionId) => {
+        const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+        });
+        setupAdhocQueryEndpoint(
+          createMockDataset({
+            data: createMockDatasetData({
+              cols: [idColumn],
+              rows: [[ROW_ID]],
+            }),
+          }),
+        );
+
+        setup({ actions: [], query, row: null, editedQuestionId });
+
+        expect(
+          await screen.findByRole("heading", { name: String(ROW_ID) }),
+        ).toBeInTheDocument();
+        const [call] = fetchMock.callHistory.calls("path:/api/dataset");
+        expect(new URL(call.url).searchParams.get("question-id")).toBe(
+          editedQuestionId !== undefined ? String(editedQuestionId) : null,
+        );
+      },
+    );
   });
 });

@@ -1,13 +1,17 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock, { type CallLog } from "fetch-mock";
 
+import { createMockMetadata } from "__support__/metadata";
 import {
+  getCallFirstStageFilters,
   setupAdhocQueryEndpoint,
   setupDatabaseEndpoints,
   setupDatabaseListEndpoint,
   setupDescribeTableActionFormEndpoint,
   setupExecuteBulkTableActionEndpoint,
   setupExecuteBulkTableActionErrorEndpoint,
+  setupGetTableEndpoint,
+  setupTableQueryMetadataEndpointError,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
@@ -25,8 +29,10 @@ import {
   defaultFilterMatcher,
 } from "metabase/querying/required-filter/test-utils";
 import { Route } from "metabase/router";
+import { utf8_to_b64url } from "metabase/utils/encoding";
 import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
+import * as Lib from "metabase-lib";
 import type { RowValues, Table } from "metabase-types/api";
 import {
   createMockColumn,
@@ -221,14 +227,7 @@ function toServerRow(row: RowCellsWithPkValue): RowCellsWithPkValue {
   return "score" in row ? { ...row, score: Number(row.score) } : row;
 }
 
-function setup({
-  isAdmin = true,
-  isTableEditingEnabled = true,
-  isTableWritable = true,
-  initialRoute = EDIT_PATH,
-  tableOpts,
-  hasFieldsInStore = true,
-}: {
+type SetupOpts = {
   isAdmin?: boolean;
   isTableEditingEnabled?: boolean;
   isTableWritable?: boolean;
@@ -236,7 +235,16 @@ function setup({
   tableOpts?: Partial<Table>;
   /** False starts with the Table in the store but not its fields, as when the Table loads before them. */
   hasFieldsInStore?: boolean;
-} = {}) {
+};
+
+function setup({
+  isAdmin = true,
+  isTableEditingEnabled = true,
+  isTableWritable = true,
+  initialRoute = EDIT_PATH,
+  tableOpts,
+  hasFieldsInStore = true,
+}: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 1000 });
   // Edit mode builds its filter and sort URLs from `window.location`.
   window.history.pushState({}, "", EDIT_PATH);
@@ -708,6 +716,22 @@ describe("EditTableDataContainer", () => {
         ).not.toBeInTheDocument(),
       );
     });
+
+    it("loads table query metadata on cold load so the filter picker lists fields without a required filter", async () => {
+      setupGetTableEndpoint({ ...TABLE, fields: undefined });
+      await setupGrid({ hasFieldsInStore: false });
+
+      expect(
+        fetchMock.callHistory.called(
+          `path:/api/table/${TABLE_ID}/query_metadata`,
+        ),
+      ).toBe(true);
+
+      await userEvent.click(screen.getByText("Filter"));
+      expect(
+        await screen.findByRole("heading", { name: "Score" }),
+      ).toBeInTheDocument();
+    });
   });
 
   describe("on a Table with a required filter", () => {
@@ -722,10 +746,8 @@ describe("EditTableDataContainer", () => {
     it("adds the default filter, which can't be removed", async () => {
       await setupGrid({ tableOpts: RULE });
 
-      const query = JSON.parse(
-        String(fetchMock.callHistory.lastCall("dataset")?.options.body),
-      );
-      expect(query.stages[0].filters).toEqual([
+      const lastCall = checkNotNull(fetchMock.callHistory.lastCall("dataset"));
+      expect(getCallFirstStageFilters(lastCall)).toEqual([
         defaultFilterMatcher(UPDATED_AT_ID),
       ]);
       const filtersPanel = screen.getByTestId("qb-filters-panel");
@@ -762,10 +784,34 @@ describe("EditTableDataContainer", () => {
       await waitFor(() =>
         expect(fetchMock.callHistory.calls("dataset")).toHaveLength(1),
       );
-      const query = JSON.parse(
-        String(fetchMock.callHistory.lastCall("dataset")?.options.body),
+      const lastCall = checkNotNull(fetchMock.callHistory.lastCall("dataset"));
+      expect(getCallFirstStageFilters(lastCall)).toEqual([
+        defaultFilterMatcher(UPDATED_AT_ID),
+      ]);
+    });
+
+    it("shows a retryable error and withholds the query when table metadata fails to load", async () => {
+      const table = { ...TABLE, ...RULE };
+      setupGetTableEndpoint({ ...table, fields: undefined });
+      setupTableQueryMetadataEndpointError(TABLE_ID, "Metadata unavailable", {
+        once: true,
+      });
+      setup({ tableOpts: RULE, hasFieldsInStore: false });
+
+      expect(
+        await screen.findByText("Could not load table metadata"),
+      ).toBeInTheDocument();
+      expect(fetchMock.callHistory.calls("dataset")).toHaveLength(0);
+
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls("dataset")).toHaveLength(1),
       );
-      expect(query.stages[0].filters).toHaveLength(1);
+      const lastCall = checkNotNull(fetchMock.callHistory.lastCall("dataset"));
+      expect(getCallFirstStageFilters(lastCall)).toEqual([
+        defaultFilterMatcher(UPDATED_AT_ID),
+      ]);
     });
 
     it("shows that the table needs a filter and sends no query when the rule has no default value", async () => {
@@ -775,6 +821,45 @@ describe("EditTableDataContainer", () => {
         await screen.findByText("This table needs a filter"),
       ).toBeInTheDocument();
       expect(fetchMock.callHistory.calls("dataset")).toHaveLength(0);
+    });
+
+    it("clears stale rows when transitioning from a loaded table to a query missing the required filter", async () => {
+      const database = createMockDatabase({
+        id: DB_ID,
+        name: "Writable DB",
+        tables: [{ ...TABLE, ...RULE, default_segment_id: null }],
+      });
+      const provider = Lib.metadataProvider(
+        DB_ID,
+        createMockMetadata({ databases: [database] }),
+      );
+      const filteredQuery = Lib.applyNewQueryDefaults(
+        Lib.queryFromTableOrCardMetadata(
+          provider,
+          checkNotNull(Lib.tableOrCardMetadata(provider, TABLE_ID)),
+        ),
+      ).query;
+      const searchParams = new URLSearchParams({
+        query: utf8_to_b64url(JSON.stringify(Lib.toJsQuery(filteredQuery))),
+      });
+
+      const { router } = await setupGrid({
+        tableOpts: { ...RULE, required_filter_default: null },
+        initialRoute: `${EDIT_PATH}?${searchParams.toString()}`,
+      });
+      expect(screen.getByTestId("table-root")).toBeInTheDocument();
+      expect(screen.getByText("Bravo")).toBeInTheDocument();
+
+      await act(async () => {
+        await router?.navigate(EDIT_PATH);
+      });
+
+      expect(
+        await screen.findByText("This table needs a filter"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Bravo")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("table-root")).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.calls("dataset")).toHaveLength(1);
     });
   });
 

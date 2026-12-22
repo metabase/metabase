@@ -1,6 +1,7 @@
 import fetchMock, { type CallLog } from "fetch-mock";
 
 import {
+  getCallFirstStageFilters,
   setupAdhocQueryEndpoint,
   setupListDatabaseSchemasEndpoint,
   setupTableEndpoints,
@@ -16,10 +17,10 @@ import {
 } from "__support__/ui";
 import {
   DetailViewNav,
-  getFirstStageFilters,
   getPkFilterValue,
 } from "metabase/detail-view/test-utils";
 import {
+  RULE_SET_AT,
   createRequiredFilterRule,
   defaultFilterMatcher,
 } from "metabase/querying/required-filter/test-utils";
@@ -243,11 +244,9 @@ describe("TableDetailPage", () => {
     const [rowCall] = fetchMock.callHistory
       .calls("path:/api/dataset")
       .filter((call) => !String(call.options.body).includes("aggregation"));
-    expect(
-      getFirstStageFilters(JSON.parse(String(rowCall.options.body))),
-    ).toEqual([
-      defaultFilterMatcher(PRODUCTS.CREATED_AT),
+    expect(getCallFirstStageFilters(rowCall)).toEqual([
       ["=", expect.anything(), ["field", expect.anything(), PRODUCTS.ID], "1"],
+      defaultFilterMatcher(PRODUCTS.CREATED_AT),
     ]);
   });
 
@@ -263,4 +262,50 @@ describe("TableDetailPage", () => {
     expect(screen.getByRole("link", { name: "Products" })).toBeInTheDocument();
     expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(0);
   });
+
+  it.each<{
+    label: string;
+    required_filter_default: Table["required_filter_default"];
+  }>([
+    { label: "with no default", required_filter_default: null },
+    {
+      label: "with a default",
+      required_filter_default: { type: "filter", operator: "=", args: [999] },
+    },
+  ])(
+    "looks up the row without an empty state or duplicate default when the PK column is the required filter field $label",
+    async ({ required_filter_default }) => {
+      setup({
+        rowId: 1,
+        table: {
+          ...PRODUCTS_TABLE,
+          required_filter_field_id: PRODUCTS.ID,
+          required_filter_default,
+          required_filter_set_at: RULE_SET_AT,
+        },
+      });
+
+      expect(
+        await screen.findByRole("heading", {
+          name: "Rustic Paper Wallet",
+          level: 1,
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("This table needs a filter"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/default filter/)).not.toBeInTheDocument();
+      const [rowCall] = fetchMock.callHistory
+        .calls("path:/api/dataset")
+        .filter((call) => !String(call.options.body).includes("aggregation"));
+      expect(getCallFirstStageFilters(rowCall)).toEqual([
+        [
+          "=",
+          expect.anything(),
+          ["field", expect.anything(), PRODUCTS.ID],
+          "1",
+        ],
+      ]);
+    },
+  );
 });

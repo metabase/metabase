@@ -3,13 +3,14 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  getCallFirstStageFilters,
   setupCardDataset,
   setupTableQueryMetadataEndpoint,
+  setupTableQueryMetadataEndpointError,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, waitForLoaderToBeRemoved } from "__support__/ui";
-import { getFirstStageFilters } from "metabase/detail-view/test-utils";
 import {
   createRequiredFilterRule,
   defaultFilterMatcher,
@@ -199,9 +200,7 @@ describe("Relationship", () => {
       await waitForLoaderToBeRemoved();
 
       const [call] = fetchMock.callHistory.calls("dataset-post");
-      expect(
-        getFirstStageFilters(JSON.parse(String(call.options.body))),
-      ).toEqual([
+      expect(getCallFirstStageFilters(call)).toEqual([
         [
           "=",
           expect.anything(),
@@ -232,6 +231,33 @@ describe("Relationship", () => {
           "Queries on Orders need a filter on Created At, and it has no default value.",
         ),
       ).toBeInTheDocument();
+    });
+
+    it("skips the count query and shows an accessible retryable error when related table metadata fails to load", async () => {
+      const ordersTable = createOrdersTable(RULE);
+      setupTableQueryMetadataEndpointError(ORDERS_ID, "Metadata unavailable", {
+        once: true,
+      });
+
+      setup({ table: ordersTable });
+      await waitForLoaderToBeRemoved();
+
+      expect(screen.getByText("Unknown")).toBeInTheDocument();
+      expect(screen.queryByText("undefined")).not.toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Metadata unavailable",
+      );
+      expect(fetchMock.callHistory.calls("dataset-post")).toHaveLength(0);
+
+      const retryButton = screen.getByRole("button", {
+        name: "Retry loading Orders",
+      });
+      expect(retryButton).toHaveAccessibleDescription("Metadata unavailable");
+      await userEvent.click(retryButton);
+
+      expect(await screen.findByText("5")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.calls("dataset-post")).toHaveLength(1);
     });
   });
 });

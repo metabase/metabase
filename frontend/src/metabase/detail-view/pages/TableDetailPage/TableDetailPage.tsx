@@ -41,22 +41,22 @@ export function TableDetailPage() {
   const { data: tableForeignKeys } = useListTableForeignKeysQuery(tableId);
 
   const tableQuery = useSelector((state) => getTableQuery(state, table));
-  const tableQueryWithDefault = useMemo(
-    () => (tableQuery ? withRequiredFilterDefault(tableQuery) : undefined),
-    [tableQuery],
-  );
   const objectQuery = useMemo(() => {
-    return tableQueryWithDefault?.type === "query" && table
-      ? filterByPk(tableQueryWithDefault.query, table.fields ?? [], rowId)
-      : undefined;
-  }, [rowId, table, tableQueryWithDefault]);
+    if (!tableQuery || !table) {
+      return undefined;
+    }
+    const filteredQuery = filterByPk(tableQuery, table.fields ?? [], rowId);
+    return filteredQuery ? withRequiredFilterDefault(filteredQuery) : undefined;
+  }, [rowId, table, tableQuery]);
 
   const {
     data: dataset,
     error: queryError,
     isLoading: isQueryLoading,
   } = useGetAdhocQueryQuery(
-    objectQuery ? Lib.toJsQuery(objectQuery) : skipToken,
+    objectQuery?.type === "query"
+      ? Lib.toJsQuery(objectQuery.query)
+      : skipToken,
   );
 
   const error = tableError ?? queryError;
@@ -85,11 +85,11 @@ export function TableDetailPage() {
     dispatch(setDetailView(null));
   });
 
-  if (table && tableQueryWithDefault?.type === "needs-value") {
+  if (table && objectQuery?.type === "needs-value") {
     return (
       <RequiredFilterEmptyState
-        query={tableQueryWithDefault.query}
-        violation={tableQueryWithDefault.violation}
+        query={objectQuery.query}
+        violation={objectQuery.violation}
       />
     );
   }
@@ -111,9 +111,7 @@ export function TableDetailPage() {
       entityType={table.entity_type}
       tableForeignKeys={tableForeignKeys}
       defaultFilterName={
-        tableQueryWithDefault?.type === "query"
-          ? tableQueryWithDefault.defaultFilterName
-          : null
+        objectQuery?.type === "query" ? objectQuery.defaultFilterName : null
       }
     />
   );

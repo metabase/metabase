@@ -27,6 +27,7 @@ import { getIsObjectDetail } from "../store/mode-selectors";
 import {
   getCanZoomNextRow,
   getCanZoomPreviousRow,
+  getPreExistingQuestionId,
   getQuestion,
   getRawSeries,
   getSourceCardId,
@@ -55,6 +56,7 @@ function ObjectDetailSidesheetInner() {
   const zoomRow = useSelector(getZoomRow);
   const canZoomPreviousRow = useSelector(getCanZoomPreviousRow);
   const canZoomNextRow = useSelector(getCanZoomNextRow);
+  const editedQuestionId = useSelector(getPreExistingQuestionId);
 
   const { data: tableForeignKeys } = useListTableForeignKeysQuery(
     table && typeof table.id === "number" ? table.id : skipToken,
@@ -132,6 +134,7 @@ function ObjectDetailSidesheetInner() {
       columnSettings={settings?.["table.columns"]}
       columns={columns}
       columnsSettings={columnsSettings}
+      editedQuestionId={editedQuestionId}
       query={filteredQuery}
       row={zoomedRow}
       rowId={zoomedRowID}

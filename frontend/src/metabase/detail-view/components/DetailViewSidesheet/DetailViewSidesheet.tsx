@@ -59,6 +59,7 @@ interface Props {
   columnSettings: TableColumnOrderSetting[] | undefined;
   columns: DatasetColumn[];
   columnsSettings: (ColumnSettings | undefined)[];
+  editedQuestionId?: CardId;
   query: Lib.Query | undefined;
   row: RowValues | undefined;
   rowId: string | number;
@@ -78,6 +79,7 @@ export function DetailViewSidesheet({
   columns: columnsFromProp,
   columnSettings,
   columnsSettings,
+  editedQuestionId,
   query,
   row: rowFromProps,
   rowId,
@@ -98,7 +100,9 @@ export function DetailViewSidesheet({
     error,
     isLoading,
   } = useGetAdhocQueryQuery(
-    query != null && rowFromProps == null ? Lib.toJsQuery(query) : skipToken,
+    query !== undefined && rowFromProps === undefined
+      ? { ...Lib.toJsQuery(query), question_id: editedQuestionId }
+      : skipToken,
   );
   const { columns, row } = useMemo(
     () => extractData(dataset, columnsFromProp, columnSettings, rowFromProps),
