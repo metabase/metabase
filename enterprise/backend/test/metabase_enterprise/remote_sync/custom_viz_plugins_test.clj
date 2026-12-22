@@ -217,6 +217,18 @@
                 (is (re-find remedy (str message))))
               (is (true? (t2/exists? :model/CustomVizPlugin :identifier "ops"))))))))))
 
+(deftest pushing-plugins-only-here-lets-a-forced-pull-keep-them-test
+  (testing "unprotecting main, pushing and protecting it again is how a refused forced pull goes through"
+    (with-plugin-sync [url :read-write]
+      (upload! 200 (plugin-files "ops" "ops();"))
+      (mt/with-temporary-setting-values [git-sync-branch-read-only true]
+        (is (=? {:status :error} (remote-sync.tu/pull! url nil {:force? true})))
+        (setting/set! :git-sync-branch-read-only false)
+        (let [version (push-ok! url nil)]
+          (setting/set! :git-sync-branch-read-only true)
+          (is (=? {:status :success} (remote-sync.tu/pull! url version {:force? true})))
+          (is (true? (t2/exists? :model/CustomVizPlugin :identifier "ops"))))))))
+
 (deftest read-only-instance-refuses-a-bundle-for-a-dev-only-plugin-test
   (testing "once plugins sync, a read-only instance refuses a bundle for any plugin, dev-only ones included"
     (with-plugin-sync [url :read-only]
