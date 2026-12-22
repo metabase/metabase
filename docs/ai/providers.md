@@ -38,11 +38,14 @@ Supported models:
 | Claude Opus 4.8   | `claude-opus-4-8`            | 1,000,000               |
 | Claude Opus 5     | `claude-opus-5`              | 1,000,000               |
 | Claude Opus 5.5   | `claude-opus-5-5`            | 1,000,000               |
+| Claude Opus 5.6   | `claude-opus-5-6`            | 1,000,000               |
 | Claude Sonnet 4.5 | `claude-sonnet-4-5-20250929` | 200,000                 |
 | Claude Sonnet 4.6 | `claude-sonnet-4-6`          | 1,000,000               |
 | Claude Sonnet 5   | `claude-sonnet-5`            | 1,000,000               |
 | Claude Sonnet 5.5 | `claude-sonnet-5-5`          | 1,000,000               |
 | Claude Sonnet 5.6 | `claude-sonnet-5-6`          | 1,000,000               |
+
+Claude Opus 5.6 requires 30-day data retention. If your Anthropic organization uses zero data retention, requests to it fail unless Anthropic has approved your organization for it.
 
 Credentials:
 
@@ -229,6 +232,7 @@ Supported models:
 | Claude Opus 4.6   | `anthropic/claude-opus-4-6`   |
 | Claude Opus 5     | `anthropic/claude-opus-5`     |
 | Claude Opus 5.5   | `anthropic/claude-opus-5-5`   |
+| Claude Opus 5.6   | `anthropic/claude-opus-5-6`   |
 | Claude Sonnet 4.6 | `anthropic/claude-sonnet-4-6` |
 | Claude Sonnet 5   | `anthropic/claude-sonnet-5`   |
 | Claude Sonnet 5.5 | `anthropic/claude-sonnet-5-5` |
@@ -310,7 +314,7 @@ Credentials:
 - **Access key ID**. Only together with **Secret access key**. Leave the keys blank to authenticate with the AWS default credentials chain (IRSA, EKS Pod Identity, or instance profile). On Metabase Cloud, Bedrock always authenticates with your own AWS keys. [Where do I find this?](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html) You can also set it with the environment variable `MB_LLM_BEDROCK_ACCESS_KEY_ID`.
 - **Secret access key**. Only together with **Access key ID**. Required on Metabase Cloud. You can also set it with the environment variable `MB_LLM_BEDROCK_SECRET_ACCESS_KEY`.
 - **Region**. Pick one from the dropdown in **Admin > AI**. Defaults to `us-east-1`. You can also set it with the environment variable `MB_LLM_BEDROCK_REGION`.
-- **Model ID**. Optional. Use an inference profile, or a model that isn't listed for this region, by its ID or ARN. Claude Sonnet 5.6 is only available this way, for example as `global.anthropic.claude-sonnet-5-6`.
+- **Model ID**. Optional. Use an inference profile, or a model that isn't listed for this region, by its ID or ARN. Claude Opus 5.6 and Claude Sonnet 5.6 are only available this way, for example as `global.anthropic.claude-opus-5-6`.
 - **Session token** (advanced). Only together with **Access key ID** and **Secret access key**. Only needed for temporary credentials. You can also set it with the environment variable `MB_LLM_BEDROCK_SESSION_TOKEN`.
 
 ### IAM permissions for Bedrock

@@ -86,6 +86,7 @@
   {;; Anthropic Messages, direct: the catalog's own dated and undated spellings
    :anthropic         {"claude-fable-5-1"             32000
                        "claude-fable-5"               32000
+                       "claude-opus-5-6"              32000
                        "claude-opus-5-5"              32000
                        "claude-opus-5"                32000
                        "claude-opus-4-8"              32000
@@ -140,6 +141,7 @@
    ;; Azure: the bare deployment name, dateless, and cased however the admin named it
    :azure-anthropic   {"claude-fable-5-1"             32000
                        "claude-fable-5"               32000
+                       "claude-opus-5-6"              32000
                        "claude-opus-5-5"              32000
                        "claude-opus-5"                32000
                        "claude-opus-4-8"              32000
@@ -173,6 +175,7 @@
    ;; Vertex: partner ids; Haiku 4.5 also in the retired `@`-dated spelling a saved selection may still hold
    :vertex-claude     {"claude-fable-5-1"             32000
                        "claude-fable-5"               32000
+                       "claude-opus-5-6"              32000
                        "claude-opus-5-5"              32000
                        "claude-opus-5"                32000
                        "claude-opus-4-6"              32000

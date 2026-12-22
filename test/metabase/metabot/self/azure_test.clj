@@ -220,6 +220,7 @@
 
 (deftest ^:parallel reasoning-model?-test
   (are [model expected] (= expected (azure/reasoning-model? model))
+    "anthropic/claude-opus-5-6"   true
     "anthropic/claude-opus-5-5"   true
     "anthropic/claude-sonnet-5-6" true
     "anthropic/claude-sonnet-5-5" true

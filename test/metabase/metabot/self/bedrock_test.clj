@@ -634,6 +634,7 @@
   (are [model reasoning? context-window] (= [reasoning? context-window]
                                             [(bedrock/reasoning-model? model) (bedrock/context-window-tokens model)])
     "eu.anthropic.claude-sonnet-4-6"                  true  1000000
+    "global.anthropic.claude-opus-5-6"                true  1000000
     "global.anthropic.claude-sonnet-5-6"              true  1000000
     "global.anthropic.claude-sonnet-5-5"              true  1000000
     "global.anthropic.claude-haiku-5-5"               true  1000000

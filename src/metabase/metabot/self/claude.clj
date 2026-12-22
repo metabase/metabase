@@ -392,6 +392,7 @@
   `list-models` returns the intersection of this map with the account's `/v1/models` catalog."
   {"claude-fable-5-1"           {:display-name "Claude Fable 5.1"  :context-window 1000000}
    "claude-fable-5"             {:display-name "Claude Fable 5"    :context-window 1000000}
+   "claude-opus-5-6"            {:display-name "Claude Opus 5.6"   :context-window 1000000}
    "claude-opus-5-5"            {:display-name "Claude Opus 5.5"   :context-window 1000000}
    "claude-opus-5"              {:display-name "Claude Opus 5"     :context-window 1000000}
    "claude-opus-4-8"            {:display-name "Claude Opus 4.8"   :context-window 1000000}
