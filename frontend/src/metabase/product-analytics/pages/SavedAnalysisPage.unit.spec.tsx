@@ -37,6 +37,7 @@ import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
+import * as LibAnalysis from "metabase-lib/analysis";
 import {
   SAMPLE_PROVIDER,
   createMetadataProvider,
@@ -44,7 +45,6 @@ import {
 import type { Card, Dataset, Table, TokenFeatures } from "metabase-types/api";
 import {
   createMockCard,
-  createMockCohortsAnalysis,
   createMockCollection,
   createMockColumn,
   createMockDatabase,
@@ -53,7 +53,6 @@ import {
   createMockField,
   createMockHabitDatasetData,
   createMockModerationReview,
-  createMockProductAnalysis,
   createMockRevision,
   createMockSettings,
   createMockTable,
@@ -62,15 +61,16 @@ import {
 } from "metabase-types/api/mocks";
 import { PRODUCTS_ID } from "metabase-types/api/mocks/presets";
 
-import { getSavedSettings } from "../analysis-card";
-import { getTableQuery } from "../base-query";
+import { createNewAnalysis } from "../new-analysis";
 import { getRoutes } from "../routes";
 import {
+  createJsHabitAnalysis,
   getColumnUniqueKey,
   getHabitDrill,
   getHabitQuery,
+  getTableQuery,
 } from "../test-utils";
-import { decodeSettings, encodeSettings } from "../url-state";
+import { decodeAnalysis, encodeAnalysis } from "../url-state";
 import {
   JUST_CREATED_STATE,
   isJustCreated,
@@ -175,12 +175,29 @@ const getColumnKey = (columnName: string) =>
     ),
   );
 
-const ANALYSIS = createMockProductAnalysis({
-  base_query: Lib.toJsQuery(TABLE_QUERY),
-  granularity: "week",
-  "columns.person": getColumnKey("user_id"),
-  "columns.timestamp": getColumnKey("created_at"),
-});
+/** The saved analysis, a weekly Habit analysis, with `changes`. */
+const getAnalysis = (changes: LibAnalysis.AnalysisChanges = {}) =>
+  createJsHabitAnalysis(EVENT_TABLE.id, METADATA_PROVIDER, {
+    granularity: "week",
+    ...changes,
+  });
+
+const ANALYSIS = getAnalysis();
+
+const PAST_30_DAYS: LibAnalysis.AnalysisDateRange = {
+  type: "relative",
+  value: -30,
+  unit: "day",
+};
+
+/** The settings of the analysis in the URL hash. */
+const getHashAnalysisInfo = (hash: string) =>
+  LibAnalysis.displayInfo(
+    LibAnalysis.fromJsAnalysis(
+      METADATA_PROVIDER,
+      checkNotNull(decodeAnalysis(hash.replace(/^#/, ""))),
+    ),
+  );
 
 const ROOT_COLLECTION = createMockCollection({ id: "root", name: "Root" });
 
@@ -373,7 +390,7 @@ describe("SavedAnalysisPage", () => {
     fetchMock.modifyRoute(`card-${CARD.id}-get`, {
       response: {
         ...CARD,
-        product_analysis: { ...ANALYSIS, granularity: "day" },
+        product_analysis: getAnalysis({ granularity: "day" }),
       },
     });
     await userEvent.click(screen.getByTestId("save-question-button"));
@@ -386,7 +403,7 @@ describe("SavedAnalysisPage", () => {
         }),
       ).toEqual([
         expect.objectContaining({
-          product_analysis: { ...ANALYSIS, granularity: "day" },
+          product_analysis: getAnalysis({ granularity: "day" }),
         }),
       ]),
     );
@@ -400,6 +417,17 @@ describe("SavedAnalysisPage", () => {
     // The result on screen is already the saved card's.
     expect(getCardRuns()).toHaveLength(1);
     expect(getQueryRuns()).toHaveLength(1);
+  });
+
+  it("opens with unsaved changes from the URL, running only the changed analysis", async () => {
+    const hash = encodeAnalysis(getAnalysis({ granularity: "day" }));
+    setup({ initialRoute: `/product-analysis/${CARD.id}#${hash}` });
+
+    expect(
+      await screen.findByRole("button", { name: "by day" }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(getQueryRuns()).toHaveLength(1));
+    expect(getCardRuns()).toHaveLength(0);
   });
 
   it("saves a copy with unsaved changes without asking to discard them", async () => {
@@ -425,15 +453,12 @@ describe("SavedAnalysisPage", () => {
 
   it("shows a drill from the URL over the saved analysis, without unsaved changes", async () => {
     const drill = getHabitDrill(
-      getHabitQuery(EVENT_TABLE, METADATA_PROVIDER),
+      getHabitQuery(EVENT_TABLE.id, METADATA_PROVIDER),
       6,
     );
     const { router } = setup({
       dataset: HABIT_DATASET,
-      initialRoute: `/product-analysis/${CARD.id}#${encodeSettings({
-        ...getSavedSettings(ANALYSIS),
-        drill,
-      })}`,
+      initialRoute: `/product-analysis/${CARD.id}#${encodeAnalysis(getAnalysis({ drill }))}`,
     });
 
     const dialog = await screen.findByRole("dialog", {
@@ -451,22 +476,17 @@ describe("SavedAnalysisPage", () => {
   });
 
   it("asks for a people table on the saved person column, not the table's", async () => {
-    const analysis = {
-      ...ANALYSIS,
-      "columns.person": getColumnKey("device_id"),
-    };
+    const analysisChanges = { "columns.person": getColumnKey("device_id") };
+    const analysis = getAnalysis(analysisChanges);
     const drill = getHabitDrill(
-      getHabitQuery(EVENT_TABLE, METADATA_PROVIDER),
+      getHabitQuery(EVENT_TABLE.id, METADATA_PROVIDER),
       6,
     );
     setup({
       tables: [EVENT_TABLE_WITH_PEOPLE, PEOPLE_TABLE],
       card: { ...CARD, product_analysis: analysis },
       dataset: HABIT_DATASET,
-      initialRoute: `/product-analysis/${CARD.id}#${encodeSettings({
-        ...getSavedSettings(analysis),
-        drill,
-      })}`,
+      initialRoute: `/product-analysis/${CARD.id}#${encodeAnalysis(getAnalysis({ ...analysisChanges, drill }))}`,
     });
 
     const dialog = await screen.findByRole("dialog", {
@@ -493,10 +513,9 @@ describe("SavedAnalysisPage", () => {
       expect(getQueryRuns()).toHaveLength(0);
 
       const displaySettings = { "graph.show_values": true };
-      const productAnalysis = {
-        ...ANALYSIS,
+      const productAnalysis = getAnalysis({
         "display.settings": displaySettings,
-      };
+      });
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
       expect(
         await screen.findByRole("radio", {
@@ -537,11 +556,10 @@ describe("SavedAnalysisPage", () => {
         dataset: HABIT_DATASET,
         card: {
           ...CARD,
-          product_analysis: {
-            ...ANALYSIS,
+          product_analysis: getAnalysis({
             "display.settings": { "graph.show_values": true },
             "display.colors": { series: "#EF8C8C" },
-          },
+          }),
         },
       });
 
@@ -568,9 +586,9 @@ describe("SavedAnalysisPage", () => {
       expect(
         await within(panel).findByLabelText(color("accent1")),
       ).toBeInTheDocument();
-      expect(
-        decodeSettings(router.location.hash.replace(/^#/, "")),
-      ).toMatchObject({ "display.colors": { series: color("accent1") } });
+      expect(getHashAnalysisInfo(router.location.hash)).toMatchObject({
+        "display.colors": { series: color("accent1") },
+      });
       expect(getQueryRuns()).toHaveLength(0);
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     });
@@ -603,9 +621,7 @@ describe("SavedAnalysisPage", () => {
         expect(screen.queryByText("Doing science...")).not.toBeInTheDocument(),
       );
       expect(await findShowValuesToggle()).toBeChecked();
-      expect(
-        decodeSettings(router.location.hash.replace(/^#/, "")),
-      ).toMatchObject({
+      expect(getHashAnalysisInfo(router.location.hash)).toMatchObject({
         granularity: "day",
         "display.settings": { "graph.show_values": true },
       });
@@ -693,7 +709,7 @@ describe("SavedAnalysisPage", () => {
     fetchMock.modifyRoute(`card-${CARD.id}-get`, {
       response: {
         ...CARD,
-        product_analysis: { ...ANALYSIS, date_range: "past30days" },
+        product_analysis: getAnalysis({ date_range: PAST_30_DAYS }),
       },
     });
     act(() => {
@@ -725,7 +741,7 @@ describe("SavedAnalysisPage", () => {
     fetchMock.modifyRoute(`card-${CARD.id}-get`, {
       response: {
         ...CARD,
-        product_analysis: { ...ANALYSIS, date_range: "past30days" },
+        product_analysis: getAnalysis({ date_range: PAST_30_DAYS }),
       },
     });
 
@@ -763,11 +779,9 @@ describe("SavedAnalysisPage", () => {
       card: {
         ...CARD,
         display: "cohort",
-        product_analysis: createMockCohortsAnalysis({
-          base_query: ANALYSIS.base_query,
-          "columns.person": ANALYSIS["columns.person"],
-          "columns.timestamp": ANALYSIS["columns.timestamp"],
-        }),
+        product_analysis: LibAnalysis.toJsAnalysis(
+          createNewAnalysis("cohorts", EVENT_TABLE.id, METADATA_PROVIDER),
+        ),
       },
     });
 
@@ -881,10 +895,7 @@ describe("SavedAnalysisPage", () => {
         canQueryTable: false,
         card: VIEW_ONLY_CARD,
         dataset: VIEW_ONLY_DATASET,
-        initialRoute: `/product-analysis/${CARD.id}#${encodeSettings({
-          ...getSavedSettings(ANALYSIS),
-          granularity: "day",
-        })}`,
+        initialRoute: `/product-analysis/${CARD.id}#${encodeAnalysis(getAnalysis({ granularity: "day" }))}`,
       });
 
       expect(await screen.findByText("123")).toBeInTheDocument();
@@ -949,10 +960,9 @@ describe("SavedAnalysisPage", () => {
     setup({
       card: {
         ...CARD,
-        product_analysis: {
-          ...ANALYSIS,
+        product_analysis: getAnalysis({
           "columns.person": getColumnKey("device_id"),
-        },
+        }),
       },
     });
     await changeGranularity("week", "Day");
@@ -991,10 +1001,9 @@ describe("SavedAnalysisPage", () => {
     const { router } = setup({
       card: {
         ...CARD,
-        product_analysis: {
-          ...ANALYSIS,
+        product_analysis: getAnalysis({
           "columns.person": getColumnKey("device_id"),
-        },
+        }),
       },
     });
 
@@ -1029,7 +1038,7 @@ describe("SavedAnalysisPage", () => {
       }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    expect(decodeSettings(router.location.hash.slice(1))).toMatchObject({
+    expect(getHashAnalysisInfo(router.location.hash)).toMatchObject({
       "columns.person": getColumnKey("user_id"),
     });
     await waitFor(() => expect(getQueryRuns()).toHaveLength(1));
@@ -1051,14 +1060,13 @@ describe("SavedAnalysisPage", () => {
     setup({
       card: {
         ...CARD,
-        product_analysis: {
-          ...ANALYSIS,
+        product_analysis: getAnalysis({
           // A column of another table, which the event table doesn't have.
           "columns.person": getColumnUniqueKey(
             getTableQuery(SAMPLE_PROVIDER, PRODUCTS_ID),
             "CATEGORY",
           ),
-        },
+        }),
       },
     });
 
@@ -1072,6 +1080,33 @@ describe("SavedAnalysisPage", () => {
       await screen.findByText(
         "Person column changed from a deleted column to User ID",
       ),
+    ).toBeInTheDocument();
+  });
+
+  it("changes the date range of an analysis whose Event time column the table no longer has", async () => {
+    setup({
+      card: {
+        ...CARD,
+        product_analysis: getAnalysis({
+          // A column of another table, which the event table doesn't have.
+          "columns.timestamp": getColumnUniqueKey(
+            getTableQuery(SAMPLE_PROVIDER, PRODUCTS_ID),
+            "CREATED_AT",
+          ),
+        }),
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Previous 90 days/ }),
+    );
+    const interval = await screen.findByLabelText("Interval");
+    await userEvent.clear(interval);
+    await userEvent.type(interval, "30");
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(
+      await screen.findByRole("button", { name: /Previous 30 days/ }),
     ).toBeInTheDocument();
   });
 

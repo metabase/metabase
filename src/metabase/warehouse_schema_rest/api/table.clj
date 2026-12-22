@@ -14,6 +14,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -194,7 +195,7 @@
    [:owner_email             {:optional true} [:maybe :string]]
    [:owner_user_id           {:optional true} [:maybe :int]]
    [:collection_id           {:optional true} [:maybe ms/PositiveInt]]
-   [:event_settings          {:optional true} [:maybe :metabase.warehouse-schema.schema/event-settings]]])
+   [:event_settings          {:optional true} [:maybe ::lib.schema.metadata/event-settings]]])
 
 (def ^:private TableUpdateBodySingle
   "Body of `PUT /api/table/:id`."

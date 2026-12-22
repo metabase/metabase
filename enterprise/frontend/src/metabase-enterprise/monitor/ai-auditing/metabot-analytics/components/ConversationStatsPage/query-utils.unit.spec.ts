@@ -1,4 +1,4 @@
-import type { DateFilterValue } from "metabase/querying/common/types";
+import type { DateFilterValue } from "metabase/date-filters";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 

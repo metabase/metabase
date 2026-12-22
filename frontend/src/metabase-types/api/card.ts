@@ -32,7 +32,7 @@ import type {
   ParameterValueOrArray,
 } from "./parameters";
 import type { DownloadPermission } from "./permissions";
-import type { ProductAnalysis } from "./product-analytics";
+import type { JsProductAnalysis } from "./product-analytics";
 import type { DatasetQuery, FieldReference, PublicDatasetQuery } from "./query";
 import type { CollectionEssentials } from "./search";
 import type { Table, TableId } from "./table";
@@ -110,7 +110,7 @@ export interface Card<
   dashboard_count: number | null;
   parameter_usage_count?: number | null;
   /** Set when `type` is "product-analysis". */
-  product_analysis?: ProductAnalysis | null;
+  product_analysis?: JsProductAnalysis | null;
   parameter_mappings?: CardParameterMapping[] | null;
 
   result_metadata: DatasetColumn[] | null;
@@ -739,7 +739,7 @@ export interface CreateProductAnalysisCardRequest extends Omit<
   "dataset_query" | "type"
 > {
   type: "product-analysis";
-  product_analysis: ProductAnalysis;
+  product_analysis: JsProductAnalysis;
 }
 
 export interface CreateCardFromCsvRequest {
@@ -767,7 +767,7 @@ export interface UpdateCardRequest {
   result_metadata?: DatasetColumn[] | null;
   cache_ttl?: number;
   delete_old_dashcards?: boolean;
-  product_analysis?: ProductAnalysis;
+  product_analysis?: JsProductAnalysis;
 }
 
 export type UpdateCardKeyRequest<PropertyKey extends keyof UpdateCardRequest> =

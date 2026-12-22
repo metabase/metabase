@@ -25,18 +25,6 @@ export interface InternalDatasetQuery {
   offset?: number;
 }
 
-declare const JsFilterClauseSymbol: unique symbol;
-/** A filter clause as JSON, from `Lib.toJsFilterClause`. */
-export type JsFilterClause = unknown & {
-  _opaque: typeof JsFilterClauseSymbol;
-};
-
-declare const JsBreakoutClauseSymbol: unique symbol;
-/** A breakout clause as JSON, from `Lib.toJsBreakoutClause`. */
-export type JsBreakoutClause = unknown & {
-  _opaque: typeof JsBreakoutClauseSymbol;
-};
-
 declare const ColumnUniqueKeySymbol: unique symbol;
 /**
  * A column's `Lib.columnUniqueKey`. A string, so it can be stored, but only

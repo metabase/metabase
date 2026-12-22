@@ -1,4 +1,4 @@
-import type { DatePickerValue } from "metabase/querying/common/types";
+import type { DatePickerValue } from "metabase/date-filters";
 
 export type DatePickerSubmitButtonProps = {
   value: DatePickerValue;

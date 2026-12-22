@@ -5,7 +5,7 @@ import type {
   DatePickerUnit,
   RelativeDatePickerValue,
   RelativeIntervalDirection,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 import * as Lib from "metabase-lib";
 
 import { getAvailableTruncationUnits, getDirection } from "../utils";

@@ -6,18 +6,18 @@ import { renderWithProviders, screen, within } from "__support__/ui";
 import { selectMetadataProvider } from "metabase/metadata-store";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import type { AnalysisEvent } from "metabase-lib/analysis";
 import type { TestFilterSpec } from "metabase-types/api";
 import {
   ORDERS_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { getTableQuery } from "../../base-query";
 import {
-  type EventDefinition,
-  getEventQuery,
+  addEventConditions,
   getQueryEventDefinition,
 } from "../../event-definition";
+import { getTableQuery } from "../../test-utils";
 
 import { EventDefinitionEditor } from "./EventDefinitionEditor";
 
@@ -55,7 +55,7 @@ const DISCOUNT_BELOW_5: TestFilterSpec = {
 const createEvent = (
   name: string | null,
   filters: TestFilterSpec[] = [TOTAL_ABOVE_100, DISCOUNT_BELOW_5],
-): EventDefinition =>
+): AnalysisEvent =>
   getQueryEventDefinition(
     Lib.createTestQuery(PROVIDER, {
       stages: [{ source: { type: "table", id: ORDERS_ID }, filters }],
@@ -64,16 +64,16 @@ const createEvent = (
   );
 
 type SetupOpts = {
-  value: EventDefinition | null;
+  value: AnalysisEvent | null;
 };
 
 const setup = ({ value }: SetupOpts) => {
   const onCancel = jest.fn<void, []>();
-  const onSubmit = jest.fn<void, [EventDefinition]>();
+  const onSubmit = jest.fn<void, [AnalysisEvent]>();
   renderWithProviders(
     <EventDefinitionEditor
       value={value}
-      tableQuery={TABLE_QUERY}
+      eventQuery={TABLE_QUERY}
       onCancel={onCancel}
       onSubmit={onSubmit}
     />,
@@ -85,8 +85,8 @@ const setup = ({ value }: SetupOpts) => {
 
 const getName = () => screen.getByTestId("event-definition-name");
 
-const getConditionNames = ({ conditions }: EventDefinition) => {
-  const query = getEventQuery(TABLE_QUERY, { conditions });
+const getConditionNames = ({ conditions }: AnalysisEvent) => {
+  const query = addEventConditions(TABLE_QUERY, { conditions });
   return Lib.filters(query, -1).map(
     (filter) => Lib.displayInfo(query, -1, filter).displayName,
   );

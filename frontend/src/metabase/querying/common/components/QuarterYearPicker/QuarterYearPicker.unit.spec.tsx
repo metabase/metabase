@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { render, screen } from "__support__/ui";
-import type { QuarterYearPickerValue } from "metabase/querying/common/types";
+import type { QuarterYearPickerValue } from "metabase/date-filters";
 
 import { QuarterYearPicker } from "./QuarterYearPicker";
 

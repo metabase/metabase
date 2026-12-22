@@ -1,43 +1,19 @@
-import { registerVisualizations } from "metabase/visualizations/register";
-import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type { ProductAnalysisGranularity, RowValue } from "metabase-types/api";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
-import { getTableQuery } from "../base-query";
 import type { DrillValue } from "../drills/drill";
-import { ORDERS_EVENT_TABLE, getColumnUniqueKey } from "../test-utils";
+import { createNewAnalysis } from "../new-analysis";
+import { EVENTS_PROVIDER, getCohortsInfo, getTableQuery } from "../test-utils";
 
 import { COHORTS_CONFIG } from "./cohorts";
-import { getAnalysisSettingWidgets } from "./config";
-import type { CohortsSettings } from "./types";
-
-registerVisualizations();
 
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 
-const CONTEXT = {
-  table: ORDERS_EVENT_TABLE,
-  metadataProvider: SAMPLE_PROVIDER,
-};
-
-const SETTINGS: CohortsSettings = {
-  base_query: Lib.toJsQuery(TABLE_QUERY),
-  "columns.person": getColumnUniqueKey(TABLE_QUERY, "USER_ID"),
-  "columns.timestamp": getColumnUniqueKey(TABLE_QUERY, "CREATED_AT"),
-  date_range: "past90days",
-  counting: "person",
-  granularity: "week",
-  drill: null,
-  "display.settings": {},
-  "display.colors": {},
-  "cohorts.start": null,
-  "cohorts.return": null,
-  "cohorts.return_rule": "exactly",
-  "cohorts.show_empty_periods": false,
-  breakout: null,
-};
+const INFO = getCohortsInfo(
+  createNewAnalysis("cohorts", ORDERS_ID, EVENTS_PROVIDER),
+);
 
 const getDrillValues = (
   cohort: string | undefined,
@@ -56,7 +32,7 @@ const getDrillValues = (
 
 describe("COHORTS_CONFIG", () => {
   it("adds the events per returning person to a cell's tooltip", () => {
-    expect(COHORTS_CONFIG.getVizSettings(SETTINGS)).toEqual({
+    expect(COHORTS_CONFIG.getVizSettings(INFO)).toEqual({
       "cohort.tooltip_columns": ["avg_events"],
       column_settings: {
         [getColumnKey({ name: "avg_events" })]: {
@@ -65,74 +41,6 @@ describe("COHORTS_CONFIG", () => {
       },
     });
   });
-});
-
-describe("COHORTS_CONFIG return rule", () => {
-  const getReturnRuleOptions = (granularity: ProductAnalysisGranularity) => {
-    const settings = { ...SETTINGS, granularity };
-    const widget = getAnalysisSettingWidgets(
-      "cohorts",
-      CONTEXT,
-      settings,
-      settings,
-      jest.fn(),
-    ).find((widget) => widget.id === "cohorts.return_rule");
-    return widget?.props?.data;
-  };
-
-  it.each<[ProductAnalysisGranularity, string]>([
-    ["day", "day"],
-    ["week", "week"],
-    ["month", "month"],
-  ])("names its options by the granularity: %s", (granularity, unit) => {
-    expect(getReturnRuleOptions(granularity)).toEqual([
-      { label: `In that ${unit}`, value: "exactly" },
-      { label: `In that ${unit} or later`, value: "or-later" },
-    ]);
-  });
-});
-
-describe("COHORTS_CONFIG periods after the last event", () => {
-  const getWidget = (dateRange: string) => {
-    const settings = { ...SETTINGS, date_range: dateRange };
-    return getAnalysisSettingWidgets(
-      "cohorts",
-      CONTEXT,
-      settings,
-      settings,
-      jest.fn(),
-    ).find((widget) => widget.id === "cohorts.show_empty_periods");
-  };
-
-  it("is an inline setting with a hint that says when to turn it on", () => {
-    expect(getWidget("past90days")).toMatchObject({
-      title: "Show periods after the last event",
-      hint: "The table ends at the last period that has any event. Turn this on if the data really stops there, for example when a filter leaves out everyone after some date. The zeros after it are then real.",
-      inline: true,
-      value: false,
-      hidden: false,
-    });
-  });
-
-  it.each([
-    ["a relative range", "past90days"],
-    ["a relative range with the current period", "past3months~"],
-    ["a range between two dates", "2022-03-01~2022-12-31"],
-    ["one day", "2022-03-01"],
-  ])("is shown for %s", (_name, dateRange) => {
-    expect(getWidget(dateRange)).toMatchObject({ hidden: false });
-  });
-
-  it.each([
-    ["a range with no end", "2022-03-01~"],
-    ["a range with no start", "~2022-12-31"],
-    ["a range that leaves out some days", "exclude-days-Sat-Sun"],
-  ])(
-    "is hidden for %s, where the table always ends at the last event",
-    (_name, dateRange) => {
-      expect(getWidget(dateRange)).toMatchObject({ hidden: true });
-    },
-  );
 });
 
 describe("COHORTS_CONFIG.getDrillVizSettings", () => {
@@ -145,8 +53,8 @@ describe("COHORTS_CONFIG.getDrillVizSettings", () => {
     (granularity, title) => {
       expect(
         COHORTS_CONFIG.getDrillVizSettings(
-          { ...SETTINGS, granularity },
-          TABLE_QUERY,
+          { ...INFO, granularity },
+          { breakoutQuery: TABLE_QUERY, eventQuery: TABLE_QUERY },
         ),
       ).toEqual({
         column_settings: {
@@ -166,17 +74,14 @@ describe("COHORTS_CONFIG.getDrillVizSettings", () => {
 describe("COHORTS_CONFIG.describeDrill", () => {
   it("names the cohort and the period the people came back in", () => {
     expect(
-      COHORTS_CONFIG.describeDrill(
-        SETTINGS,
-        getDrillValues("January 4, 2026", 2),
-      ),
+      COHORTS_CONFIG.describeDrill(INFO, getDrillValues("January 4, 2026", 2)),
     ).toBe("Started January 4, 2026 and came back in week 2");
   });
 
   it("says so when the people came back in that period or later", () => {
     expect(
       COHORTS_CONFIG.describeDrill(
-        { ...SETTINGS, "cohorts.return_rule": "or-later" },
+        { ...INFO, "cohorts.return_rule": "or-later" },
         getDrillValues("January 4, 2026", 2),
       ),
     ).toBe("Started January 4, 2026 and came back in week 2 or later");
@@ -194,7 +99,7 @@ describe("COHORTS_CONFIG.describeDrill", () => {
     (granularity, cohort, title) => {
       expect(
         COHORTS_CONFIG.describeDrill(
-          { ...SETTINGS, granularity },
+          { ...INFO, granularity },
           getDrillValues(cohort, 3),
         ),
       ).toBe(title);
@@ -207,7 +112,7 @@ describe("COHORTS_CONFIG.describeDrill", () => {
     ["an offset that isn't a number", "January 4, 2026", "2"],
   ])("can't say for a drill with %s", (_case, cohort, offset) => {
     expect(
-      COHORTS_CONFIG.describeDrill(SETTINGS, getDrillValues(cohort, offset)),
+      COHORTS_CONFIG.describeDrill(INFO, getDrillValues(cohort, offset)),
     ).toBeNull();
   });
 });

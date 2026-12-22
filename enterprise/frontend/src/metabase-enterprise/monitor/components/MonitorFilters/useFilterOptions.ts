@@ -2,8 +2,10 @@ import { useMemo } from "react";
 import { t } from "ttag";
 
 import { useListPermissionsGroupsQuery, useListUsersQuery } from "metabase/api";
-import type { DateFilterValue } from "metabase/querying/common/types";
-import { deserializeDateParameterValue } from "metabase/querying/parameters/utils/parsing";
+import {
+  type DateFilterValue,
+  deserializeDateParameterValue,
+} from "metabase/date-filters";
 import { useSetting } from "metabase/settings";
 import { getUserName } from "metabase/utils/user";
 import { useListTenantsQuery } from "metabase-enterprise/api";

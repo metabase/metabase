@@ -26,7 +26,7 @@ import { waitForRequestsToSettle } from "__support__/utils";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { NewItemMenu } from "metabase/nav/components/NewItemMenu";
 import { Outlet, Route } from "metabase/router";
-import * as Lib from "metabase-lib";
+import * as LibAnalysis from "metabase-lib/analysis";
 import type {
   Collection,
   Database,
@@ -60,7 +60,7 @@ type SetupOpts = {
 const SAMPLE_DATABASE = createSampleDatabase();
 const COHORTS_DATABASE = createMockDatabase({
   id: 2,
-  features: Lib.productAnalyticsRequiredFeatures("cohorts"),
+  features: LibAnalysis.requiredFeatures("cohorts"),
 });
 const COLLECTION = createMockCollection();
 

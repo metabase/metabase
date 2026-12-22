@@ -1,21 +1,26 @@
 (ns metabase.lib.analysis
   (:require
+   [malli.error :as me]
    [medley.core :as m]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.column :as column]
    [metabase.lib.options :as lib.options]
+   [metabase.lib.query :as lib.query]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.expression :as lib.schema.expression]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.util.i18n :as i18n]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.performance :as perf]))
 
 (mr/def ::drill.dimension
   "A clicked cell's value in one of the analysis's result columns. `:column` is the column's unique key."
   [:map {:decode/normalize lib.schema.common/normalize-map}
    [:column [:ref ::lib.schema/column-unique-key]]
-   [:value  :any]])
+   [:value  [:ref ::mu/value]]])
 
 (mr/def ::drill
   "A clicked cell of an analysis's result, and what to show for it instead of the result. `:actors` lists the actors
@@ -25,27 +30,78 @@
    [:dimensions [:sequential [:ref ::drill.dimension]]]])
 
 (mr/def ::event
+  "The rows that match every one of `:conditions`. The planner doesn't read its name."
   [:map {:decode/normalize lib.schema.common/normalize-map}
-   [:conditions [:sequential [:ref ::lib.schema.expression/boolean]]]])
+   [:name [:maybe :string]]
+   [:conditions [:sequential {:min 1} ::lib.schema.expression/boolean]]])
 
-;; this looks like the same thing as lib.schema/product-analysis, but it's
-;; subtly different: an event's name is not used here while it needs to be
-;; persisted, and this map accepts :drill while the other does not because
-;; it's never persisted.
-(mr/def ::analysis-state
-  [:map {:decode/normalize lib.schema.common/normalize-map}
-   [:kind         [:ref ::lib.schema.common/keyword]]
-   [:granularity  [:ref ::lib.schema.common/keyword]]
-   ;; A condition on the timestamp column. The base query doesn't have it: the planner adds it, and reads the
-   ;; range's bounds from it.
-   [:date-range   {:optional true} [:maybe [:ref ::lib.schema.expression/boolean]]]
-   [:drill        {:optional true} [:maybe [:ref ::drill]]]
-   [:breakout     {:optional true} ::lib.schema/breakout]
-   [:habit.values {:optional true} [:ref ::lib.schema.common/keyword]]
-   [:habit.active {:optional true} [:maybe [:ref ::event]]]
-   [:cohorts.start       {:optional true} [:maybe [:ref ::event]]]
-   [:cohorts.return      {:optional true} [:maybe [:ref ::event]]]
-   [:cohorts.return-rule {:optional true} [:ref ::lib.schema.common/keyword]]])
+(mr/def ::analysis.common
+  "What every kind of analysis has."
+  [:map {:closed true}
+   [:base-query ::lib.schema/query]
+   ;; A condition on a column of the base query, which the planner moves to the `:columns.timestamp` column. Only one
+   ;; that Lib's date filter parts functions read is valid, which [[validate!]] checks.
+   [:date-range [:ref ::lib.schema.expression/boolean]]
+   [:columns.person :string]
+   [:columns.timestamp :string]
+   [:counting [:enum {:decode/normalize keyword} :person]]
+   [:drill {:optional true} [:maybe [:ref ::drill]]] ; never saved
+   ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
+   ;; analysis's color slot.
+   [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
+   [:display.colors {:optional true} [:map-of
+                                      ;; The keys are color slot names like "series", so they are strings. The
+                                      ;; Card model reads its JSON with keyword keys, so without this an analysis
+                                      ;; with a picked color wouldn't match its own schema once it's read.
+                                      {:decode/normalize #(cond-> % (map? %)
+                                                                  (perf/update-keys lib.schema.common/normalize-string-key))}
+                                      :string :string]]])
+
+(mr/def ::analysis
+  "An analysis. Each kind has its own settings, so a setting of one kind isn't accepted on another."
+  [:multi {;; Here rather than on each kind's map, because the dispatch reads `:kind`.
+           :decode/normalize lib.schema.common/normalize-map
+           :dispatch         (fn [analysis] (some-> (:kind analysis) keyword))
+           :error/message    "Invalid analysis :kind"}
+   [:habit   [:merge
+              ::analysis.common
+              [:map {:closed true}
+               [:kind [:= {:decode/normalize keyword} :habit]]
+               [:granularity [:enum {:decode/normalize keyword} :day :week]]
+               [:habit.active {:optional true} [:maybe [:ref ::event]]]
+               [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
+               [:breakout {:optional true} [:maybe ::lib.schema/breakout]]]]]
+   [:cohorts [:merge
+              ::analysis.common
+              [:map {:closed true}
+               [:kind [:= {:decode/normalize keyword} :cohorts]]
+               [:granularity [:enum {:decode/normalize keyword} :day :week :month]]
+               [:cohorts.start {:optional true} [:maybe [:ref ::event]]]
+               [:cohorts.return {:optional true} [:maybe [:ref ::event]]]
+               [:cohorts.return-rule [:enum {:decode/normalize keyword} :exactly :or-later]]
+               [:cohorts.show-empty-periods {:optional true} :boolean]]]]])
+
+(def ^:private common-defaults
+  {:counting         :person
+   :drill            nil
+   :display.settings {}
+   :display.colors   {}})
+
+(def ^:private defaults-by-kind
+  {:habit   {:granularity  :day
+             :habit.active nil
+             :habit.values :count
+             :breakout     nil}
+   :cohorts {:granularity                :week
+             :cohorts.start              nil
+             :cohorts.return             nil
+             :cohorts.return-rule        :exactly
+             :cohorts.show-empty-periods false}})
+
+(defn defaults
+  "The settings a new analysis of `kind` starts with, apart from the ones that depend on its event table."
+  [kind]
+  (merge {:kind kind} common-defaults (get defaults-by-kind kind)))
 
 (defn- named [clause column-name]
   (lib.options/update-options clause assoc :name column-name))
@@ -69,6 +125,49 @@
              base-query
              events))
 
+(defn with-typed-date-range
+  "Returns `analysis` with types added to the field refs in its date range that lack them. Lib's date filter parts
+  functions, like `lib/relative-date-filter-parts`, read a column's type from its ref, so they don't recognize a date
+  range on a ref without types."
+  [{:keys [base-query date-range] :as analysis}]
+  (cond-> analysis
+    ;; In place of the stage's own filters, one of which may equal it: `lib/filter` skips a duplicate.
+    date-range (assoc :date-range (-> (lib/query-stage base-query -1)
+                                      (assoc :filters [date-range])
+                                      (lib.query/add-types-to-fields (lib.metadata/->metadata-provider base-query))
+                                      :filters
+                                      first))))
+
+(defn- date-range?
+  "Whether `date-range`, a condition on a column of `base-query`, is a valid date range for an analysis."
+  [base-query date-range]
+  ;; A date range is one span of time, because some analyses look back from where it starts or ends: Cohorts reads
+  ;; them to know which periods it observes. An exclusion, like weekends, isn't one span, but it works as a filter.
+  (try
+    (let [date-range (:date-range (with-typed-date-range {:base-query base-query, :date-range date-range}))]
+      (boolean (or (lib/relative-date-filter-parts base-query -1 date-range)
+                   (lib/specific-date-filter-parts base-query -1 date-range))))
+    ;; Like a ref to an expression the base query doesn't have.
+    (catch #?(:clj Exception :cljs :default) _
+      false)))
+
+(defn- invalid-date-range [date-range]
+  (ex-info (i18n/tru "A date range must be relative dates or specific dates. Add other date conditions as filters.")
+           {:status-code 400, :date-range date-range}))
+
+(defn- replace-date-range-column
+  "Returns `date-range` with its column ref replaced using `new-column`. The planner passes the Event time column,
+  which may be different from the column the date range was set on. Throws when `date-range` isn't a [[date-range?]]."
+  [base-query date-range new-column]
+  (when-not (date-range? base-query date-range)
+    (throw (invalid-date-range date-range)))
+  ;; Every date range has its column right after its options. The operator, options, other arguments and the column's
+  ;; temporal unit stay as they are.
+  (let [[operator options old-column-ref & args] date-range
+        unit           (:temporal-unit (lib.options/options old-column-ref))
+        new-column-ref (lib/ref (lib/with-temporal-bucket new-column unit))]
+    (lib/fresh-uuids (into [operator options new-column-ref] args))))
+
 (defn- event-rows
   "The rows of `query` that match every condition of `event`, which `query` then has as the expression `event-name`.
   Every row when there is no `event`."
@@ -77,12 +176,6 @@
     (let [query (add-events query {event-name (:conditions event)})]
       (lib/filter query (lib/expression-ref query event-name)))
     query))
-
-(defn- in-date-range
-  "The rows of `base-query` that `date-range` keeps. Every row when there is none."
-  [base-query date-range]
-  (cond-> base-query
-    date-range (lib/filter date-range)))
 
 (defn- relative-bounds
   [{:keys [value unit offset-value offset-unit options]}]
@@ -225,16 +318,38 @@
     (throw (ex-info (i18n/tru "This database doesn''t support this kind of analysis.")
                     {:status-code 400, :missing-features (vec missing)}))))
 
+(defn- resolve-inputs
+  "What every planner needs from `analysis`: `:timestamp-column` and `:person-column`, its role columns, and its
+  `:date-range` on the Event time column. Throws when the database can't run the analysis, or the base query lacks a
+  role column."
+  [{:keys [kind base-query date-range]
+    person-column-key :columns.person, timestamp-column-key :columns.timestamp}]
+  (check-features base-query kind)
+  (let [timestamp-column (or (column/column-with-unique-key base-query timestamp-column-key)
+                             (throw (ex-info (i18n/tru "Couldn''t find the Event time column")
+                                             {:status-code 400, :column timestamp-column-key})))
+        person-column    (or (column/column-with-unique-key base-query person-column-key)
+                             (throw (ex-info (i18n/tru "Couldn''t find the Person column")
+                                             {:status-code 400, :column person-column-key})))]
+    {:timestamp-column timestamp-column
+     :person-column    person-column
+     :date-range       (when date-range
+                         (replace-date-range-column base-query date-range timestamp-column))}))
+
+(defn- in-date-range
+  "The rows of `base-query` that `date-range` keeps. Every row when there is none."
+  [base-query date-range]
+  (cond-> base-query
+    date-range (lib/filter date-range)))
+
 (defmethod ->mbql :habit
-  [{:keys [base-query date-range granularity drill breakout]
+  [{:keys [base-query granularity drill breakout]
     habit-values :habit.values
     habit-active :habit.active
-    person-column-key :columns.person timestamp-column-key :columns.timestamp}]
-  (check-features base-query :habit)
-  (let [base-query (in-date-range base-query date-range)
-        timestamp-column (column/column-with-unique-key base-query timestamp-column-key)
-        person-column (column/column-with-unique-key base-query person-column-key)
-        actors-query (-> (event-rows base-query "habit.active" habit-active)
+    :as          analysis}]
+  (let [{:keys [date-range timestamp-column person-column]} (resolve-inputs analysis)
+        actors-query (-> (in-date-range base-query date-range)
+                         (event-rows "habit.active" habit-active)
                          (cond-> breakout (add-breakout-window breakout person-column
                                                                timestamp-column))
                          (lib/aggregate (named (lib/distinct
@@ -582,18 +697,15 @@
         (lib/remove-field -1 returned))))
 
 (defmethod ->mbql :cohorts
-  [{:keys [base-query date-range granularity drill]
-    start                :cohorts.start
-    return               :cohorts.return
-    return-rule          :cohorts.return-rule
-    show-empty-periods?  :cohorts.show-empty-periods
-    person-column-key    :columns.person
-    timestamp-column-key :columns.timestamp}]
-  (check-features base-query :cohorts)
-  (let [base-query      (in-date-range base-query date-range)
-        person-column   (column/column-with-unique-key base-query person-column-key)
-        period          (-> (column/column-with-unique-key base-query timestamp-column-key)
-                            (lib/with-temporal-bucket granularity))
+  [{:keys [base-query granularity drill]
+    start               :cohorts.start
+    return              :cohorts.return
+    return-rule         :cohorts.return-rule
+    show-empty-periods? :cohorts.show-empty-periods
+    :as                 analysis}]
+  (let [{:keys [date-range timestamp-column person-column]} (resolve-inputs analysis)
+        base-query      (in-date-range base-query date-range)
+        period          (lib/with-temporal-bucket timestamp-column granularity)
         or-later?       (case return-rule
                           :exactly  false
                           :or-later true
@@ -620,3 +732,17 @@
       (cohort-cells (cohort-grid offsets (cohort-sizes people))
                     (cohort-returns offset-activity)
                     granularity))))
+
+(defn validate!
+  "Returns `analysis`, or throws when it doesn't match the schema or its date range isn't a [[date-range?]]. Its base
+  query needs a metadata provider. A column it names that the base query lacks isn't an error here, so such an
+  analysis can still be opened and changed: [[->mbql]] throws for it."
+  [{:keys [base-query date-range] :as analysis}]
+  ;; An explicit check, because `mu/defn` doesn't check its schemas in cljs.
+  (when-let [error (mr/explain ::analysis analysis)]
+    (let [humanized (me/humanize error)]
+      (throw (ex-info (i18n/tru "Invalid analysis: {0}" (pr-str humanized))
+                      {:status-code 400, :error humanized}))))
+  (when-not (date-range? base-query date-range)
+    (throw (invalid-date-range date-range)))
+  analysis)

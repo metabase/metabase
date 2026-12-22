@@ -1,12 +1,12 @@
-import { DATE_PICKER_OPERATORS } from "metabase/querying/common/constants";
-import type {
-  DatePickerTruncationUnit,
-  DatePickerValue,
-  ExcludeDatePickerValue,
-  RelativeDatePickerValue,
-  SpecificDatePickerOperator,
-  SpecificDatePickerValue,
-} from "metabase/querying/common/types";
+import {
+  DATE_PICKER_OPERATORS,
+  type DatePickerTruncationUnit,
+  type DatePickerValue,
+  type ExcludeDatePickerValue,
+  type RelativeDatePickerValue,
+  type SpecificDatePickerOperator,
+  type SpecificDatePickerValue,
+} from "metabase/date-filters";
 
 import { OPERATOR_OPTIONS } from "./constants";
 import type { OptionType } from "./types";

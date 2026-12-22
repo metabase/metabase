@@ -24,6 +24,7 @@
    [metabase.graph.core :as graph]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib-be.schema :as lib-be.schema]
+   [metabase.lib.analysis :as lib.analysis]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.normalize :as lib.normalize]
@@ -162,7 +163,7 @@
 
 (def ^:private decode-product-analysis
   {:in  mi/json-in
-   :out (comp #(lib.normalize/normalize ::lib.schema/product-analysis %)
+   :out (comp #(lib.normalize/normalize ::lib.analysis/analysis %)
               mi/json-out-with-keywordization)})
 
 (t2/deftransforms :model/Card

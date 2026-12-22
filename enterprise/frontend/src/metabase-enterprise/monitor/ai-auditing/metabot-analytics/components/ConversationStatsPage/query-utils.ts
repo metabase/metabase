@@ -1,7 +1,7 @@
 import { P, match } from "ts-pattern";
 import { t } from "ttag";
 
-import type { DateFilterValue } from "metabase/querying/common/types";
+import type { DateFilterValue } from "metabase/date-filters";
 import type { ColorName } from "metabase/ui/colors/types";
 import {
   applyDateFilter,

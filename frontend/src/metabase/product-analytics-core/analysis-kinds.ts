@@ -1,7 +1,7 @@
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import * as Lib from "metabase-lib";
+import * as LibAnalysis from "metabase-lib/analysis";
 import {
   type Database,
   type IconName,
@@ -36,7 +36,7 @@ export const canDatabaseRunAnalysisKind = (
   kind: ProductAnalyticsKind,
 ): boolean => {
   const features = database.features ?? [];
-  return Lib.productAnalyticsRequiredFeatures(kind).every((feature) =>
+  return LibAnalysis.requiredFeatures(kind).every((feature) =>
     features.includes(feature),
   );
 };

@@ -2,8 +2,8 @@
   "The SerDes of Cards."
   (:require
    [medley.core :as m]
+   [metabase.lib.analysis :as lib.analysis]
    [metabase.lib.core :as lib]
-   [metabase.lib.schema :as lib.schema]
    [metabase.metrics.core :as metrics]
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.queries.schema :as queries.schema]
@@ -170,11 +170,11 @@
 (defn- validate-imported-product-analysis
   "`analysis`, throwing when this instance's product analysis schema rejects it."
   [analysis]
-  (when-not (mr/validate ::lib.schema/product-analysis analysis)
+  (when-not (mr/validate ::lib.analysis/analysis analysis)
     (throw (ex-info (str "Refusing to import a product analysis that does not match this Metabase's product analysis "
                          "schema.")
                     {:type          :serialization/query-schema-error
-                     :schema-errors (mu.humanize/humanize (mr/explain ::lib.schema/product-analysis analysis))})))
+                     :schema-errors (mu.humanize/humanize (mr/explain ::lib.analysis/analysis analysis))})))
   analysis)
 
 (defn- walk-export-product-analysis
@@ -200,7 +200,7 @@
               validate?  (not (:skip-schema-validation? (serialization/options visit)))]
           (cond-> (->> (dissoc analysis :base-query)
                        (serialization/walk-import-refs visit)
-                       (lib/normalize ::lib.schema/product-analysis))
+                       (lib/normalize ::lib.analysis/analysis))
             base-query (assoc :base-query base-query)
             settings   (assoc :display.settings settings)
             validate?  validate-imported-product-analysis))))))

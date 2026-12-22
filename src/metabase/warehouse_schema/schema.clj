@@ -3,6 +3,7 @@
    [malli.util :as mut]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.metadata.fingerprint :as lib.schema.metadata.fingerprint]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.schema :as models.schema]
@@ -228,16 +229,6 @@
    [:map
     [:field_id ::lib.schema.id/field]]])
 
-(mr/def ::event-settings
-  "Product analytics settings for an event table, as a user sets them: each role names a column, or nil when the user
-  says no column plays it."
-  [:map {:closed true}
-   [:columns.timestamp  {:optional true} [:maybe :string]]
-   [:columns.person     {:optional true} [:maybe :string]]
-   [:columns.session    {:optional true} [:maybe :string]]
-   [:columns.event_name {:optional true} [:maybe :string]]
-   [:columns.url_path   {:optional true} [:maybe :string]]])
-
 (mr/def ::table-user-settings
   "A TableUserSettings as selected from the app DB: every column of `:metabase_table_user_settings`."
   [:merge
@@ -269,7 +260,7 @@
    [:data_authority          {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:is_published            {:optional true} [:maybe :boolean]]
    [:collection_id           {:optional true} [:maybe ::lib.schema.id/collection]]
-   [:event_settings          {:optional true} [:maybe ::event-settings]]
+   [:event_settings          {:optional true} [:maybe ::lib.schema.metadata/event-settings]]
    [:description_set         {:optional true} :boolean]
    [:caveats_set             {:optional true} :boolean]
    [:points_of_interest_set  {:optional true} :boolean]
@@ -335,7 +326,7 @@
    [:owner_email             {:optional true} [:maybe :string]]
    [:owner_user_id           {:optional true} [:maybe ::lib.schema.id/user-or-older-export-id]]
    [:transform_target        {:optional true} [:maybe :boolean]]
-   [:event_settings          {:optional true} [:maybe ::event-settings]]])
+   [:event_settings          {:optional true} [:maybe ::lib.schema.metadata/event-settings]]])
 
 (mr/def ::table.create
   "What a caller gives to create a Table: the columns of an update without the `:id`, and its Database and name."

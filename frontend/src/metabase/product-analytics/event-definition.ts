@@ -1,67 +1,43 @@
 import { c } from "ttag";
 
 import * as Lib from "metabase-lib";
-import type { ProductAnalysisEvent, SegmentId } from "metabase-types/api";
-import { isObject } from "metabase-types/guards";
+import type { AnalysisEvent } from "metabase-lib/analysis";
+import type { SegmentId } from "metabase-types/api";
 
 const STAGE_INDEX = -1;
 
-/**
- * An event: rows of the event table that match all of its conditions. When
- * name is `null`, it's auto-generated from the conditions.
- */
-export type EventDefinition = {
-  name: string | null;
-  conditions: Lib.FilterClause[];
-};
-
-const isName = (value: unknown): value is string | null =>
-  value === null || (typeof value === "string" && value.trim() !== "");
-
-export const readEventDefinition = (value: unknown): EventDefinition | null => {
-  if (
-    !isObject(value) ||
-    !isName(value.name) ||
-    !Array.isArray(value.conditions) ||
-    value.conditions.length === 0
-  ) {
-    return null;
-  }
-  const conditions = value.conditions.map((condition: unknown) =>
-    Lib.fromJsFilterClause(condition),
-  );
-  return conditions.every((condition) => condition !== null)
-    ? { name: value.name, conditions }
-    : null;
-};
-
-export const isJsEventDefinition = (
-  value: unknown,
-): value is ProductAnalysisEvent => readEventDefinition(value) !== null;
-
-export const toJsEventDefinition = ({
-  name,
-  conditions,
-}: EventDefinition): ProductAnalysisEvent => ({
-  name,
-  conditions: conditions.map(Lib.toJsFilterClause),
-});
-
-/** The table's query, filtered by the event's conditions. */
-export const getEventQuery = (
-  tableQuery: Lib.Query,
-  { conditions }: Pick<EventDefinition, "conditions">,
+/** The event table's query, filtered by the event's conditions. */
+export const addEventConditions = (
+  eventQuery: Lib.Query,
+  { conditions }: Pick<AnalysisEvent, "conditions">,
 ): Lib.Query =>
   conditions.reduce(
     (query, condition) => Lib.filter(query, STAGE_INDEX, condition),
-    tableQuery,
+    eventQuery,
   );
+
+/**
+ * Whether two events have the same name and conditions. An analysis gives a new
+ * object for its event whenever the table's metadata changes.
+ */
+export const areEventsEqual = (
+  eventQuery: Lib.Query,
+  event1: AnalysisEvent | null,
+  event2: AnalysisEvent | null,
+): boolean =>
+  event1 === null || event2 === null
+    ? event1 === event2
+    : event1.name === event2.name &&
+      Lib.areQueriesEqual(
+        Lib.toJsQuery(addEventConditions(eventQuery, event1)),
+        Lib.toJsQuery(addEventConditions(eventQuery, event2)),
+      );
 
 /** The event whose conditions are the query's filters. */
 export const getQueryEventDefinition = (
   query: Lib.Query,
   name: string | null,
-): EventDefinition => ({
+): AnalysisEvent => ({
   name,
   conditions: Lib.filters(query, STAGE_INDEX),
 });
@@ -72,19 +48,19 @@ export const getQueryEventDefinition = (
  * table's metadata doesn't have the segment.
  */
 export const addSegmentToEvent = (
-  tableQuery: Lib.Query,
-  event: EventDefinition | null,
+  eventQuery: Lib.Query,
+  event: AnalysisEvent | null,
   segmentId: SegmentId,
-): EventDefinition | null => {
-  const segment = Lib.segmentMetadata(tableQuery, segmentId);
+): AnalysisEvent | null => {
+  const segment = Lib.segmentMetadata(eventQuery, segmentId);
   if (segment === null) {
     return null;
   }
-  const eventQuery = getEventQuery(tableQuery, {
+  const query = addEventConditions(eventQuery, {
     conditions: event?.conditions ?? [],
   });
   return getQueryEventDefinition(
-    Lib.filter(eventQuery, STAGE_INDEX, segment),
+    Lib.filter(query, STAGE_INDEX, segment),
     event?.name ?? null,
   );
 };
