@@ -20,22 +20,57 @@ jobs:
   frontend-unit-test-stress-test-flake-fix:
     if: >-
       github.ref == 'refs/heads/experiment/openapi-jest-sigbus-30' &&
-      inputs.burn_in == '30' &&
+      inputs.burn_in == '3' &&
       inputs.spec == 'frontend/build/openapi/contracts.unit.spec.ts'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    name: OpenAPI Jest probe (${{ matrix.shard }})
+    name: OpenAPI Jest shard 1/3 (trial ${{ matrix.trial }})
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        trial: [1, 2, 3]
+    env:
+      JEST_JUNIT_OUTPUT_DIR: ./target/junit
+      JEST_JUNIT_OUTPUT_NAME: test-report-frontend-unit.xml
+      UNIT_TEST_RESULTS_FILE: unit-test-results.json
     steps:
       - uses: actions/checkout@v7
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
-      - name: Build cljs
-        run: bun run build:cljs
-      - name: Run 10 paired Jest trials
-        run: bash .github/scripts/openapi-jest-probe.sh "${{ matrix.shard }}"
+      - name: Run frontend unit tests
+        id: fe-tests
+        run: |
+          rm -f "$UNIT_TEST_RESULTS_FILE" "$JEST_JUNIT_OUTPUT_DIR/$JEST_JUNIT_OUTPUT_NAME"
+          bash .github/scripts/run-jest-with-diagnostics.sh bun run test-unit-jest --silent --shard=1/3 --maxWorkers=4 --json --outputFile="$UNIT_TEST_RESULTS_FILE"
+      - name: Summarize OpenAPI contracts result
+        if: ${{ !cancelled() && (steps.fe-tests.outcome == 'success' || steps.fe-tests.outcome == 'failure') }}
+        run: |
+          node <<'NODE'
+          const { readFileSync } = require('node:fs');
+          const { resolve } = require('node:path');
+          const { stripVTControlCharacters } = require('node:util');
+          const target = resolve('frontend/build/openapi/contracts.unit.spec.ts');
+          const isCount = value => Number.isSafeInteger(value) && value >= 0;
+          const workerSigbus = /A jest worker process \(pid=\d+\) was terminated by another process: signal=SIGBUS,/;
+          const hasSigbus = suite => suite?.status === 'failed' &&
+            typeof suite.message === 'string' && workerSigbus.test(stripVTControlCharacters(suite.message));
+
+          let report;
+          try {
+            report = JSON.parse(readFileSync(process.env.UNIT_TEST_RESULTS_FILE, 'utf8'));
+          } catch {
+            // Jest can exit before writing JSON.
+          }
+          if (!Array.isArray(report?.testResults) || !isCount(report.numTotalTestSuites) || !isCount(report.numTotalTests)) {
+            console.log('OpenAPI Jest: contracts=unverified report=unavailable');
+            process.exit(1);
+          }
+
+          const contracts = report.testResults.find(suite => typeof suite?.name === 'string' && resolve(suite.name) === target);
+          const status = !contracts ? 'missing' : ['passed', 'failed', 'skipped', 'focused'].includes(contracts.status) ? contracts.status : 'unknown';
+          const reportOk = report.success === true && report.wasInterrupted === false;
+          console.log(`OpenAPI Jest: contracts=${status} contracts_sigbus=${hasSigbus(contracts)} shard_sigbus=${report.testResults.some(hasSigbus)} suites=${report.numTotalTestSuites} tests=${report.numTotalTests} report=${reportOk ? 'ok' : 'failed'}`);
+          process.exitCode = status === 'passed' && reportOk ? 0 : 1;
+          NODE
