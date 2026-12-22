@@ -4,6 +4,7 @@ import { t } from "ttag";
 import { useCollectionData } from "embedding-sdk-bundle/hooks/private/use-collection-data";
 import type { ButtonProps } from "embedding-sdk-bundle/types/ui";
 import { isQuestionDirty } from "metabase/querying/common/utils/question";
+import { getSaveRequiredFilterViolation } from "metabase/querying/required-filter";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
@@ -31,7 +32,10 @@ export const shouldShowSaveButton = ({
   originalQuestion?: Question;
   canWriteToTargetCollection: boolean;
 }) => {
-  const canSave = question && Lib.canSave(question.query(), question.type());
+  const canSave =
+    question &&
+    Lib.canSave(question.query(), question.type()) &&
+    getSaveRequiredFilterViolation({ question, originalQuestion }) == null;
   const isQuestionChanged = originalQuestion
     ? isQuestionDirty(question, originalQuestion)
     : true;

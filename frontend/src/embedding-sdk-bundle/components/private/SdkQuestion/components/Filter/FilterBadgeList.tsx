@@ -27,6 +27,7 @@ export const FilterBadgeList = ({
       addButtonLabel={t`Add another filter`}
       items={filterItems.map((item) => ({
         item,
+        isRemovable: item.isRemovable,
         name: PLUGIN_CONTENT_TRANSLATION.translateColumnDisplayName({
           displayName: item.displayName,
           tc,
