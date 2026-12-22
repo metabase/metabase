@@ -20,7 +20,10 @@ nav: false
   The same endpoints refuse a card or transform test whose tested SQL holds a top-level statement that changes the
   database, such as `CREATE`, `DROP`, `INSERT`, `UPDATE`, `DELETE`, `ALTER` or `TRUNCATE`, with `400` and
   `<type>-test.modifying-statement`; the response names the statements under `statements`. Such a test was accepted
-  before. This change is backported to 0.66; see the 0.66.4 entry below.
+  before. On a database where any group has a connection impersonation policy, they also refuse a test by a user who is
+  not an admin when the SQL of an input or an expectation is not one `SELECT` that Metabase can check, as that user's
+  native queries there must be, with `403` and `<type>-test.impersonation-statement`; `<type>` here includes `action`.
+  This change is backported to 0.66; see the 0.66.4 entry below.
 
 - Users with Settings access who are not admins can no longer read or write the following settings through the
   settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
@@ -221,7 +224,9 @@ nav: false
   `POST /api/revision/revert` and `POST /api/ee/test-suite/:id/run`: card, transform, segment and measure tests are no
   longer refused because of how a database's connections are set up; action tests still are. A card or transform test
   whose tested SQL holds a statement that changes the database is refused with `400` and
-  `<type>-test.modifying-statement`. See the 0.67.0 entry.
+  `<type>-test.modifying-statement`. On a database with a connection impersonation policy, a test by a user who is not
+  an admin is refused with `403` and `<type>-test.impersonation-statement` when the SQL of an input or an expectation is
+  not one `SELECT`. See the 0.67.0 entry.
 
 ## Metabase 0.66.2
 

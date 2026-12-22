@@ -21,6 +21,13 @@
        (throw (ex-info (str (tru "No current user found"))
                        {:status-code 403}))))))
 
+(defenterprise impersonation-enabled-for-db?
+  "Whether any group has a connection impersonation policy on the Database `db-or-id`, with the `:advanced-permissions`
+  feature available: the condition on which the query processor holds every native query there to one statement."
+  :feature :none
+  [db-or-id]
+  (impersonation.driver/impersonation-enabled-for-db? db-or-id))
+
 (defenterprise enforced-impersonations-for-groups
   "Enterprise version. Those of `impersonations`, ConnectionImpersonations of the groups with `group-ids`, that are
   enforced for a user in exactly those groups, who is not an admin: on each Database, none when another of the groups,

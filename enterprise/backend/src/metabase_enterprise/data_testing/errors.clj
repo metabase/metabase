@@ -42,6 +42,7 @@
    ::duplicate-name             400  ; A saved test would have the same name as another test of its subject.
 
    ;; 403 — the current user
+   ::impersonation-statement    403  ; On a database with an impersonation policy, input or expectation SQL of a user who is not an admin is not one SELECT.
    ::impersonated-user          403  ; The user's connection to the subject's database is impersonated.
    ::unreadable-fixture         403  ; An input names a test fixture, and the user may not read test fixtures.
 

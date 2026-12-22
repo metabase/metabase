@@ -404,20 +404,21 @@
                      (mt/user-http-request :crowberto :post 200 "ee/action-test" body))))))))))))
 
 (deftest ^:synchronized a-database-with-a-workspace-schema-is-refused-when-it-uses-routing-test
-  (testing "the workspace exemption does not cover database routing"
-    (mt/test-driver :postgres
-      (data-testing.test-util/with-test-features (conj features :database-routing)
-        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-          (mt/with-temp [:model/Card           {card-id :id} (get-in (subjects) ["card" :subject])
-                         :model/DatabaseRouter _             {:database_id (mt/id) :user_attribute "db_name"}]
-            (let [{:keys [inputs expectations]} (get (subjects) "card")]
-              (ws.tu/with-workspace-db!
-                (mt/id) "ws_data_test"
-                (fn []
-                  (is (=? {:error-code "card-test.routing-database"}
-                          (mt/user-http-request :crowberto :post 422 "ee/card-test"
-                                                {:card_id card-id :name "My test"
-                                                 :inputs inputs :expectations expectations}))))))))))))
+  (testing "the workspace exemption from an action test's connection refusals does not cover database routing"
+    (do-with-action!
+     (fn [_action-id body]
+       (mt/with-premium-features (conj features :writable-connection :database-routing)
+         (testing "premise: the database has no writable connection"
+           (is (nil? (write-data-details))))
+         (ws.tu/with-workspace-db!
+           (mt/id) "ws_data_test"
+           (fn []
+             (testing "control: with the workspace schema and no routing, the test is saved"
+               (mt/with-model-cleanup [:model/ActionTest]
+                 (mt/user-http-request :crowberto :post 200 "ee/action-test" body)))
+             (mt/with-temp [:model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db_name"}]
+               (is (=? {:error-code "action-test.routing-database"}
+                       (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))))))))))
 
 (deftest ^:synchronized a-suite-run-reads-no-privileges-for-card-tests-test
   (testing "a suite of card tests passes without a writable connection, and sends no privilege query"

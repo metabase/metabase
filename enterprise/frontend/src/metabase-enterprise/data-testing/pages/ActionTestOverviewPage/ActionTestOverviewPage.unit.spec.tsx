@@ -367,7 +367,7 @@ describe("ActionTestOverviewPage", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(/The real tables aren't touched/),
+      screen.queryByText(/in place of the tables it reads/),
     ).not.toBeInTheDocument();
   });
 

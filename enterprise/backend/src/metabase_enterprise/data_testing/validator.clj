@@ -423,6 +423,20 @@
                 (sql-source-data [:input table])))
         (throw e)))))
 
+(mu/defn check-single-select :- :nil
+  "Throw `::data-testing.errors/impersonation-statement` unless `sql`, the SQL of `source`, is one SELECT, or one set
+  operation of SELECTs, that the parser can check: what the native SQL of a user who is not an admin must be on a
+  Database with a connection impersonation policy. Only the parser's verdict is read; the SQL runs as written."
+  [driver :- :keyword
+   source :- ::sql-source
+   sql    :- :string]
+  (when-not (= :allowed (:verdict (sql-tools/classify-stmt driver sql "read")))
+    (throw (data-testing.errors/ex
+            ::data-testing.errors/impersonation-statement
+            (tru "The SQL of {0} must be a single SELECT statement that Metabase can check, as a native query on this database must be: the database uses connection impersonation."
+                 (sql-source-label source))
+            (sql-source-data source)))))
+
 (def ^:private placeholder
   "A `{{...}}` placeholder, with the name inside its braces as the group, whitespace around it excluded."
   #"\{\{\s*([^{}]*?)\s*\}\}")

@@ -516,15 +516,40 @@
 
 (mr/def ::checks
   "The checks of the current user that [[validated-plan]] makes: `:check-user`, called with the id of a Database or
-  nil, and `:check-fixtures`, called with the test's inputs. Each throws when the current user may not go on."
+  nil; `:check-fixtures`, called with the test's inputs; and `:check-sql`, called with the driver, the Database, the
+  resolved inputs and the SQL that a run executes for each expectation, by name. Each throws when the current user may
+  not go on."
   [:map {:closed true}
    [:check-user     ifn?]
-   [:check-fixtures ifn?]])
+   [:check-fixtures ifn?]
+   [:check-sql      ifn?]])
 
 (def ^:private no-user-checks
   "The [[::checks]] of a validation that no user asked for: none."
   {:check-user     (constantly nil)
-   :check-fixtures (constantly nil)})
+   :check-fixtures (constantly nil)
+   :check-sql      (constantly nil)})
+
+(mu/defn- check-impersonation-policy-sql :- :nil
+  "On a `database` where any group has a connection impersonation policy, refuse a current user who is not an admin
+  unless the SQL of each input given as SQL, and `expectation->query`, the SQL that a run executes for each
+  expectation, pass [[data-testing.validator/check-single-select]], as that user's native queries there must."
+  [driver             :- :keyword
+   database           :- ::lib.schema.metadata/database
+   inputs             :- ::data-testing.schema/inputs
+   expectation->query :- [:map-of :string :string]]
+  (when (and (not api/*is-superuser?*) (perms/impersonation-enabled-for-db? database))
+    (doseq [{:keys [table format sql]} inputs
+            :when (= :sql (keyword format))]
+      (data-testing.validator/check-single-select driver [:input table] sql))
+    (doseq [[expectation-name sql] expectation->query]
+      (data-testing.validator/check-single-select driver [:expectation expectation-name] sql))))
+
+(def ^:private user-checks
+  "The [[::checks]] of a save, an edit or a revert by the current user. Vars, so that a redefinition takes effect."
+  {:check-user     #'data-testing.subject/check-not-impersonated
+   :check-fixtures #'data-testing.fixture/check-readable
+   :check-sql      #'check-impersonation-policy-sql})
 
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
@@ -532,7 +557,8 @@
   read them, and the labels a message renders them as. `check-fixtures` runs on the inputs before their fixtures are
   read. `check-user` runs on the Database that [[data-testing.subject/database-checked-before-compile]] names, before
   the subject's query is compiled, and on the compiled plan's Database, unless that is the same one, before its SQL
-  is parsed or checked. With `check-setup?`, the plan also checks how the Database is set up to run tests:
+  is parsed or checked. `check-sql` runs once the test is validated, before the warehouse is queried. With
+  `check-setup?`, the plan also checks how the Database is set up to run tests:
   [[data-testing.subject/check-database]] and [[check-database-connections]] after the subject's query is compiled,
   and, last, where the connections were checked, the default login's table privileges, the one check that queries the
   warehouse, keeping its results in `privilege-verdicts`, nil or an atom.
@@ -546,7 +572,7 @@
   [subject-type                          :- ::data-testing.subject/subject-type
    subject                               :- ::data-testing.subject/subject
    {:keys [expectations] :as definition} :- ::definition
-   {:keys [check-user check-fixtures]}   :- ::checks
+   {:keys [check-user check-fixtures check-sql]} :- ::checks
    {:keys [check-setup? privilege-verdicts]} :- [:map {:closed true}
                                                  [:check-setup? :boolean]
                                                  [:privilege-verdicts {:optional true}
@@ -592,6 +618,7 @@
           :columns-read        (columns-read driver (lib-be/application-database-metadata-provider (:id database))
                                              (:query compiled))
           :ignore-case?        (data-testing.u/column-names-ignore-case? driver)})]
+    (check-sql driver database inputs expectation->query)
     ;; Last, since it is the one check that queries the warehouse.
     (when connections?
       (check-read-only-default-login driver database privilege-verdicts))
@@ -614,17 +641,14 @@
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
    definition   :- ::definition]
-  (validated-plan subject-type subject definition
-                  {:check-user     data-testing.subject/check-not-impersonated
-                   :check-fixtures data-testing.fixture/check-readable}
-                  {:check-setup? true})
+  (validated-plan subject-type subject definition user-checks {:check-setup? true})
   nil)
 
 (mu/defn validate-test-for-no-user :- :nil
   "Refuse a test of `subject`, a `subject-type`, with `definition` unless it could run, as [[validate-test]] does, but
   without the checks of the current user (whether the user may read the fixtures it names, whether the user's
-  connection to the database is impersonated, and the user's sandboxes, which `validate-test` applies when it compiles
-  the subject) and without the checks of how the Database is set up to run tests, so that a refusal for the setup
+  connection to the database is impersonated, the user's sandboxes, which `validate-test` applies when it compiles
+  the subject, and the SQL that a database with an impersonation policy allows the user) and without the checks of how the Database is set up to run tests, so that a refusal for the setup
   hides no other refusal."
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
@@ -687,8 +711,7 @@
    (let [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
          (try
            (validated-plan subject-type subject (test-definition saved-test)
-                           {:check-user     check-runnable
-                            :check-fixtures data-testing.fixture/check-readable}
+                           (assoc user-checks :check-user check-runnable)
                            {:check-setup?       true
                             :privilege-verdicts privilege-verdicts})
            (catch clojure.lang.ExceptionInfo e

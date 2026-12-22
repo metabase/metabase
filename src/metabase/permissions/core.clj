@@ -137,6 +137,7 @@
   check-revision-numbers
   enforced-impersonations-for-groups
   impersonated-user?
+  impersonation-enabled-for-db?
   impersonation-enforced-for-db?
   log-permissions-changes
   routed-user?
