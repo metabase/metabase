@@ -1,18 +1,20 @@
-@keyframes fading {
-  0% {
-    opacity: 0.0625;
-  }
-
-  50% {
-    opacity: 0.125;
-  }
-
-  100% {
-    opacity: 0.0625;
-  }
+/* Matches the shared Skeleton's bone and shimmer. On the root, so axes drawn
+   as borders in currentColor match the shapes. */
+.image {
+  color: var(--mb-color-background_surface-disabled);
 }
 
-.animated {
-  opacity: 0.1;
-  animation: fading 1.5s infinite;
+/* Lets the shapes' coverage, not their color, decide where the shimmer shows */
+.mask {
+  mask-type: alpha;
+}
+
+.shimmerEdge {
+  stop-color: var(--mb-color-background_page-primary);
+  stop-opacity: 0;
+}
+
+.shimmerPeak {
+  stop-color: var(--mb-color-background_page-primary);
+  stop-opacity: 0.75;
 }
