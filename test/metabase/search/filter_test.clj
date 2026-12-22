@@ -12,6 +12,8 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.search.config :as search.config]
    [metabase.search.filter :as search.filter]
+   ;; tests the in-place engine's filters, until the engine is removed (BOT-2874)
+   ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.search.in-place.filter :as search.in-place.filter]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]

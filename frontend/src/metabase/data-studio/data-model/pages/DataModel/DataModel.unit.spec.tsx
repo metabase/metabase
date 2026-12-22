@@ -8,6 +8,7 @@ import {
   setupFieldsValuesEndpoints,
   setupLibraryEndpoints,
   setupTableEndpoints,
+  setupTableListEndpoint,
   setupTableSearchEndpoint,
   setupTablesBulkEndpoints,
   setupUnauthorizedFieldEndpoint,
@@ -239,6 +240,9 @@ async function setup({
   setupDatabasesEndpoints(databases);
   setupCardDataset();
   setupTablesBulkEndpoints();
+  setupTableListEndpoint(
+    databases.flatMap((database) => database.tables ?? []),
+  );
   setupUsersEndpoints([createMockUserListResult()]);
   setupUserAcknowledgementEndpoints({
     key: "seen-publish-tables-info",

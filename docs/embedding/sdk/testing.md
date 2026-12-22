@@ -7,9 +7,13 @@ summary: Unit test React components that use the modular embedding SDK without c
 
 {% include plans-blockquote.html feature="Modular embedding SDK" sdk=true convert_pro_link_to_embedding=true %}
 
-To unit test your React components without connecting to a Metabase, wrap them in `MetabaseTestProvider`. The provider swaps the SDK for a mock, so your tests check your own code: which question you show, what you pass to it, and what happens when someone interacts with it.
+To unit test your React components without connecting to a Metabase, wrap them in `MetabaseTestProvider`. `MetabaseTestProvider` replaces the SDK's components and hooks with stand-ins that you control. Your tests then check your own code: that your page asks for the right question, passes the right props, and responds when someone clicks.
 
-`MetabaseTestProvider` is in `@metabase/embedding-sdk-react/testing`, starting with version 0.65.3 of the SDK.
+Import `MetabaseTestProvider` from the SDK's `testing` entry. It's available in version 0.65.3 of the SDK and later.
+
+```ts
+import { MetabaseTestProvider } from "@metabase/embedding-sdk-react/testing";
+```
 
 ## Wrap your component in MetabaseTestProvider
 
@@ -80,9 +84,9 @@ import { afterEach } from "vitest";
 afterEach(cleanup);
 ```
 
-Use `MetabaseTestProvider` in place of `MetabaseProvider`, not around it. If the component that you're testing renders `MetabaseProvider` itself, the test fails with `No mock for useInitData`. Move `MetabaseProvider` up to a parent component, and test the component below it.
+You must call `cleanup` after each test because you can only render one `MetabaseTestProvider` at a time. If a test fails with `An SDK bundle is already installed`, either the test renders two providers, or the provider from an earlier test is still there because the setup file doesn't call `cleanup`.
 
-Render only one `MetabaseTestProvider` at a time. If a test fails with `An SDK bundle is already installed`, either the test renders two providers, or the provider from an earlier test is still there because the setup file doesn't call `cleanup`.
+`MetabaseTestProvider` takes the place of `MetabaseProvider`, so the component that you test must not render `MetabaseProvider` itself (otherwise the component will fail with `No mock for useInitData`). Keep `MetabaseProvider` in a parent component, like your app's root, and test the components below it.
 
 ## MetabaseTestProvider props
 
@@ -108,7 +112,7 @@ These functions return an object with made-up values. Pass an object to override
 
 ## What these tests don't cover
 
-The mock doesn't load your questions or dashboards, check permissions, or sign anyone in. To check those, test your app against a Metabase.
+`MetabaseTestProvider` doesn't load questions or dashboards, check permissions, or sign anyone in. To test those, run your app against a real Metabase, for example in end-to-end tests.
 
 `MetabaseTestProvider` also can't mock what these hooks return:
 

@@ -130,7 +130,7 @@ Text columns in uploaded tables have no length limit.
 
 ## Transforms
 
-Metabase supports query-based and Python [transforms](../../data-modeling/transforms/transforms-overview.md) on MotherDuck, and [transform tests](../../data-modeling/transforms/tests.md). Python transforms require the [Advanced transforms add-on](../../data-modeling/transforms/addons.md). Like uploads, transforms need a token that can write. Each run of a query-based transform replaces the target table in one step, so if a run fails, the previous table stays in place.
+Metabase supports query-based and Python [transforms](../../data-modeling/transforms/transforms-overview.md) on MotherDuck, and [transform tests](../../data-modeling/tools/tests.md). Python transforms require the [Advanced transforms add-on](../../data-modeling/transforms/addons.md). Like uploads, transforms need a token that can write. Each run of a query-based transform replaces the target table in one step, so if a run fails, the previous table stays in place.
 
 ## Database routing
 
