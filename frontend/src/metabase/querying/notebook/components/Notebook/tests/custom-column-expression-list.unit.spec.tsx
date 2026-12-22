@@ -47,11 +47,13 @@ registerVisualizations();
 type SetupOpts = {
   features?: DatabaseFeature[];
   hasDatabaseError?: boolean;
+  step?: "Custom column" | "Filter" | "Summarize";
 };
 
 async function setup({
   features = COMMON_DATABASE_FEATURES,
   hasDatabaseError = false,
+  step = "Custom column",
 }: SetupOpts = {}) {
   const updateQuestion = jest.fn(async (_question: Question) => undefined);
   const database = createSampleDatabase({ features });
@@ -89,7 +91,10 @@ async function setup({
   }
 
   renderWithProviders(<NotebookWithSidePanel />);
-  await userEvent.click(screen.getByRole("button", { name: "Custom column" }));
+  await userEvent.click(screen.getByRole("button", { name: step }));
+  if (step !== "Custom column") {
+    await userEvent.click(await screen.findByText("Custom Expression"));
+  }
   await waitFor(() => expect(getEditorView().contentDOM).toHaveFocus());
 
   return { updateQuestion };
@@ -115,10 +120,8 @@ function getSnippet(name: string) {
   });
 }
 
-async function openSnippetsTab() {
-  await userEvent.click(
-    within(getPanel()).getByRole("radio", { name: "Snippets" }),
-  );
+async function openSnippetsTab(name = "Snippets") {
+  await userEvent.click(within(getPanel()).getByRole("radio", { name }));
 }
 
 function getSelectedText() {
@@ -274,7 +277,7 @@ describe("Notebook > custom column editor > list of expressions", () => {
     expect(getEditorValue()).toContain(`"[0-9]+"`);
   });
 
-  it("moves through the column placeholders of a snippet with Tab", async () => {
+  it("moves through the column placeholders of a snippet with Tab and Shift+Tab, and then to its end", async () => {
     await setup();
 
     await userEvent.click(
@@ -290,6 +293,14 @@ describe("Notebook > custom column editor > list of expressions", () => {
     await pressKey("Tab");
     expect(getSelectedText()).toBe("[Text 2]");
     expect(await waitForCompletions()).toEqual(TEXT_COLUMN_OPTIONS);
+
+    expect(await pressKey("Tab", { shiftKey: true })).toBe(false);
+    expect(getSelectedText()).toBe("[Text 1]");
+
+    await pressKey("Tab", { times: 2 });
+    const { state } = getEditorView();
+    expect(state.selection.main.head).toBe(state.doc.length);
+    expect(getEditorValue()).toBe(`concat([Text 1], " ", [Text 2])`);
   });
 
   it("suggests the columns of the type that each placeholder of a snippet names", async () => {
@@ -456,5 +467,94 @@ describe("Notebook > custom column editor > list of expressions", () => {
       within(panel).getByRole("heading", { name: "concat" }),
     ).toBeInTheDocument();
     expect(getEditorValue()).toBe(formula);
+  });
+});
+
+describe("Notebook > custom filter and summary editors > list of expressions", () => {
+  it("opens a filter's list on Functions from the info button, and inserts a condition", async () => {
+    const { updateQuestion } = await setup({ step: "Filter" });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open list of expressions" }),
+    );
+    expect(
+      within(getPanel()).getByRole("radio", { name: "Functions" }),
+    ).toBeChecked();
+    await openSnippetsTab("Conditions");
+    await userEvent.click(getSnippet("Dates in a given year"));
+
+    expect(getEditorValue()).toBe("year([Date]) = 2026");
+    expect(getSelectedText()).toBe("[Date]");
+    expect(getPanel()).toBeInTheDocument();
+    expect(updateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("opens a summary's list from the suggestions, and inserts an aggregation", async () => {
+    await setup({ step: "Summarize" });
+
+    await waitForCompletions();
+    await clickCompletion("Open list of expressions");
+    await openSnippetsTab("Aggregations");
+    expect(
+      within(getPanel()).getByRole("link", { name: /^Sum\s/ }),
+    ).toBeInTheDocument();
+    await userEvent.click(getSnippet("Total of a column"));
+
+    expect(getEditorValue()).toBe("Sum([Number])");
+    expect(getSelectedText()).toBe("[Number]");
+  });
+
+  it("opens the details of the aggregation around the cursor from the suggestions, and goes back to Aggregations", async () => {
+    const { updateQuestion } = await setup({ step: "Summarize" });
+
+    await typeText("Sum(");
+    await waitForCompletions();
+    const formula = getEditorValue();
+    await clickCompletion("Open list of expressions");
+
+    const panel = await screen.findByRole("complementary", PANEL);
+    expect(within(panel).getByRole("heading", { name: "Sum" })).toBeVisible();
+    expect(
+      within(panel).getByRole("button", {
+        name: "Back to the list of expressions",
+      }),
+    ).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    expect(
+      within(panel).getByRole("radio", { name: "Aggregations" }),
+    ).toBeChecked();
+    expect(
+      within(panel).getByRole("textbox", {
+        name: "Search the list of expressions",
+      }),
+    ).toHaveFocus();
+    expect(within(panel).getByRole("link", { name: /^Sum\s/ })).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(queryPanel()).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Keep editing your custom expression?"),
+    ).not.toBeInTheDocument();
+    expect(getEditorView().contentDOM).toHaveFocus();
+    expect(getEditorValue()).toBe(formula);
+    expect(updateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("opens the list, not the details, around a function that a filter can't use", async () => {
+    await setup({ step: "Filter" });
+
+    await typeText("Offset([Ti");
+    await waitForCompletions();
+    await clickCompletion("Open list of expressions");
+
+    const panel = await screen.findByRole("complementary", PANEL);
+    expect(
+      within(panel).getByRole("heading", { name: "List of expressions" }),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).queryByRole("heading", { name: "Offset" }),
+    ).not.toBeInTheDocument();
   });
 });

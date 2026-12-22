@@ -1,4 +1,3 @@
-import type { Ref } from "react";
 import { t } from "ttag";
 
 import { ActionIcon, Flex, Icon } from "metabase/ui";
@@ -8,16 +7,10 @@ import S from "./PanelHeader.module.css";
 type PanelHeaderProps = {
   title: string;
   onBack?: () => void;
-  backButtonRef?: Ref<HTMLButtonElement>;
   onClose: () => void;
 };
 
-export function PanelHeader({
-  title,
-  onBack,
-  backButtonRef,
-  onClose,
-}: PanelHeaderProps) {
+export function PanelHeader({ title, onBack, onClose }: PanelHeaderProps) {
   return (
     <Flex align="center" justify="space-between" p="xl">
       <Flex align="center" gap="lg" miw={0}>
@@ -25,7 +18,7 @@ export function PanelHeader({
           <ActionIcon
             variant="default"
             size="sm"
-            ref={backButtonRef}
+            autoFocus
             aria-label={t`Back to the list of expressions`}
             onClick={onBack}
           >

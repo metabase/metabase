@@ -20,6 +20,16 @@ describe("hasReference", () => {
     expect(hasReference("sum", database, "expression")).toBe(false);
   });
 
+  it("should show the reference of Offset only in a summary", () => {
+    const offsetDatabase = createSampleDatabase({
+      features: [...COMMON_DATABASE_FEATURES, "window-functions/offset"],
+    });
+
+    expect(hasReference("offset", offsetDatabase, "aggregation")).toBe(true);
+    expect(hasReference("offset", offsetDatabase, "filter")).toBe(false);
+    expect(hasReference("offset", offsetDatabase, "expression")).toBe(false);
+  });
+
   it("should not show a reference before the database loads", () => {
     expect(hasReference("lower", undefined, "expression")).toBe(false);
   });
