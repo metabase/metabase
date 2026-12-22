@@ -314,8 +314,10 @@
   (mt/with-temp [:model/TaskHistory {started-id :id} {:task "sync" :db_id nil :status :started}
                  :model/TaskHistory {unknown-id :id} {:task "sync" :db_id nil :status :unknown}
                  :model/TaskHistory {success-id :id} {:task "sync" :db_id nil :status :success :logs []}]
-    (testing "a task that has not ended has no log lines yet"
-      (is (str/includes? (run-task-logs {:task_id started-id}) "This task has not ended, so it has no log lines yet.")))
+    (testing "a started task has no log lines, and it can be one whose node stopped"
+      (is (str/includes? (run-task-logs {:task_id started-id})
+                         (str "This task has no recorded end: it still runs, or the node that ran it stopped. So it "
+                              "has no log lines."))))
     (testing "an unknown task has no log lines, and its end time is the time of the cleanup"
       (let [out (run-task-logs {:task_id unknown-id})]
         (is (str/includes? out (str "This task has no recorded end: the node that ran it stopped, or its run took more "
@@ -324,9 +326,29 @@
         (is (not (str/includes? out ", ended ")))))
     (testing "a task that ended has no such line"
       (let [out (run-task-logs {:task_id success-id})]
-        (is (not (str/includes? out "has not ended")))
         (is (str/includes? out ", ended "))
         (is (not (str/includes? out "no recorded end")))))))
+
+(deftest read-task-logs-dropped-line-in-step-row-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-step-row"}}]
+    (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+      (task-history/with-task-run {:run_type :sync :entity_type :database :entity_id db-id}
+        (task-history/with-task-history {:task "sync" :db_id db-id}
+          (task-history/with-task-history {:task "sync-fields" :db_id db-id}
+            (log/warn "Error syncing Fields for orders"))
+          (task-history/with-task-history {:task "sync-fks" :db_id db-id}
+            (dotimes [n task-history/max-captured-log-lines]
+              (log/warn "a later warning" n)))))
+      (let [sync-id (t2/select-one-pk :model/TaskHistory :db_id db-id :task "sync")
+            step-id (t2/select-one-pk :model/TaskHistory :db_id db-id :task "sync-fields")
+            out     (run-task-logs {:task_id sync-id})]
+        (testing "the sync row dropped the line, and the output tells how to find the step row"
+          (is (not (str/includes? out "Error syncing Fields for orders")))
+          (is (str/includes? out (str "task_history, entity_type database and entity_id " db-id ","))))
+        (testing "these filters find the step row, and it still has the line"
+          (is (some #{step-id} (map :id (:rows (task-history/matching-rows
+                                                {:entity-type :database :entity-id db-id} 20)))))
+          (is (str/includes? (run-task-logs {:task_id step-id}) "Error syncing Fields for orders")))))))
 
 (deftest read-task-logs-no-stored-logs-test
   (let [no-logs-line "This row has no stored log lines"]
@@ -402,6 +424,8 @@
         (is (str/includes? out (str "Task " id ": send-pulse, success"))))
       (testing "it tells how many older lines the row does not keep, at each level"
         (is (str/includes? out "3 older log lines of this task are not kept (2 WARN, 1 INFO).")))
+      (testing "with no database it is not a sync operation, so there are no step rows to find"
+        (is (not (str/includes? out "task_history, entity_type database"))))
       (testing "the truncation entry is not a log line"
         (is (str/includes? out "1 event matches."))
         (is (re-find #"(?m)^2026-01-01T00:00:04Z ERROR metabase\.pulse: could not send$" out))))))

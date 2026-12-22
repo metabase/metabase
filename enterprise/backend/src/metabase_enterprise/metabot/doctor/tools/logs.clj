@@ -266,18 +266,23 @@
 
 (defn- dropped-lines-line
   "The line that tells how many older log lines the row with the truncation entry `trunc` does not keep, at each level,
-  or nil when it keeps all its lines."
-  [{:keys [levels]}]
+  or nil when it keeps all its lines. Each step of a sync operation keeps its own newest lines in its own row, so for a
+  task on the database `db-id` the line also tells how to find these rows."
+  [{:keys [levels]} db-id]
   (when (seq levels)
     (str (reduce + (vals levels)) " older log lines of this task are not kept ("
          (str/join ", " (for [[level n] (sort-by (comp - val) levels)]
                           (str n " " (u/upper-case-en (name level)))))
-         ").")))
+         ")."
+         (when db-id
+           (str " If this task is a sync operation, the row of one of its steps can still have them: find the steps "
+                "with task_history, entity_type database and entity_id " db-id ", since the start of this task.")))))
 
 (defn- no-logs-line
   "The line that tells why the task history row with `status` and `logs` has no log lines, or nil when it stored its
   lines, also when it stored none because the task logged nothing.
-  - A task stores its log lines only when it ends, so a `:started` row has none.
+  - A task stores its log lines only when it ends, so a `:started` row has none. The row stays `:started` when its node
+    stops: for about an hour when it has a run, and for good when it has none, as a `persist-refresh` row.
   - A cleanup job sets a row to `:unknown` when the node of its run stopped, and also when the run started more than 24
     hours ago and still goes on.
   - The `logs` of an ended row are nil when the row is older than the column, or when the code that ran the task does
@@ -285,7 +290,8 @@
   [status logs]
   (let [read-instead " Read the rows of its steps that ended, or call read_logs."]
     (case status
-      :started (str "This task has not ended, so it has no log lines yet." read-instead)
+      :started (str "This task has no recorded end: it still runs, or the node that ran it stopped. So it has no log "
+                    "lines." read-instead)
       :unknown (str "This task has no recorded end: the node that ran it stopped, or its run took more than 24 hours "
                     "and can still go on. So it has no log lines." read-instead)
       (when (nil? logs)
@@ -317,7 +323,7 @@
            "recent run on this node.")
       (log-context-line db_id)]
      (remove nil? [(no-logs-line status logs)
-                   (dropped-lines-line (some :trunc logs))]))))
+                   (dropped-lines-line (some :trunc logs) db_id)]))))
 
 (defn- task-logs-text
   "The log lines of the task history row `row` that match all filters of `args`, with what the row covers, as text for
@@ -344,8 +350,8 @@
                        "than read_logs. It does not keep the lines that Java libraries log directly, such as a JDBC "
                        "driver or the connection pool. A sync operation keeps the lines of its steps too, also of a "
                        "step that failed for one table while the sync says success. A task stores its lines when it "
-                       "ends, so a task that is still running (status started) or that has no recorded end (status "
-                       "unknown) has none. It returns the newest events that match all filters, oldest first: at "
+                       "ends, so a task with no recorded end (status started or unknown) has none: it still runs, or "
+                       "its node stopped. It returns the newest events that match all filters, oldest first: at "
                        "most " max-entries " events (a log line with its stack trace) and about " max-output-chars
                        " characters, in the format of read_logs but with no log context: the first line of the "
                        "output names the database of the task.")

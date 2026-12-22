@@ -204,7 +204,8 @@
         (is (re-find (re-pattern (str "(?m)^- analyze: success, .*, task " quiet-id "$")) out)))
       (testing "it tells how to read the lines"
         (is (str/includes? out "call read_task_logs with the task id"))
-        (is (str/includes? out "read_task_logs cannot show a line that is counted as not kept"))))))
+        (is (str/includes? out (str "find the step with task_history, entity_type database and entity_id " db-id
+                                    ",")))))))
 
 (deftest auto-sync-off-test
   (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-auto-sync"}}]

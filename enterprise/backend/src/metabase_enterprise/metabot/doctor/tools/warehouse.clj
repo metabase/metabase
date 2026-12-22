@@ -215,7 +215,7 @@
 (defn- log-count-text
   "The counts of the ERROR and WARN log lines of `logs`, the logs of a task history row, as text, or nil when it has
   none. A count includes the older lines that the row did not keep, and the text tells how many of them there are,
-  because `read_task_logs` cannot show them. A FATAL line counts as ERROR."
+  because `read_task_logs` cannot show them for this row. A FATAL line counts as ERROR."
   [logs]
   (let [dropped  (:levels (some :trunc logs))
         ;; the truncation entry is not a log line itself
@@ -272,8 +272,10 @@
           "of its steps. So the ERROR and WARN lines of a `sync` row that says success can show a step that failed "
           "for one table or field. A sync also logs WARN lines when nothing failed, for example when it repairs the "
           "metadata of a field or when a table has too many fields. To read them, call read_task_logs with the task "
-          "id. A task keeps only its newest lines, so read_task_logs cannot show a line that is counted as not "
-          "kept. If the task ran recently on this node, read_logs can still have it.")
+          "id. A task keeps only its newest lines. The row of a sync step can still have a line that its sync "
+          "operation counts as not kept: find the step with task_history, entity_type database and entity_id " id
+          ", since the start of the sync operation. If the task ran recently on this node, read_logs can still have "
+          "the line too.")
      (str "A task does not keep the lines that Java libraries log directly, such as a JDBC driver or the connection "
           "pool. So a row with no counts does not show that there was no error: read_logs can have such a line for a "
           "recent run on this node.")
