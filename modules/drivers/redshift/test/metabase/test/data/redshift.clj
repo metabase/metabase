@@ -814,6 +814,28 @@
               (distinct))
         (keys table-perms)))
 
+(defn- concurrent-transaction-conflict?
+  [^Throwable e]
+  (boolean (some #(some->> (ex-message %) (re-find #"conflict with concurrent transaction"))
+                 (take-while some? (iterate ex-cause e)))))
+
+(defn- execute-privilege-statement!
+  "Run an idempotent GRANT, REVOKE or DROP USER statement. Test runs grant and revoke on the tables of the shared
+  schemas at the same time, and Redshift aborts one of two transactions that change the privileges of the same object,
+  so run an aborted statement again."
+  [spec statement]
+  (loop [attempt 1]
+    (when-let [e (try
+                   (jdbc/execute! spec [statement] {:transaction? false})
+                   nil
+                   (catch Exception e
+                     (if (and (< attempt 5) (concurrent-transaction-conflict? e))
+                       e
+                       (throw e))))]
+      (log/warnf e "%s conflicted with a concurrent transaction; retrying (attempt %d)" statement attempt)
+      (Thread/sleep (long (+ (* 500 attempt) (rand-int 500))))
+      (recur (inc attempt)))))
+
 (defn grant-table-perms-to-roles!
   [driver details roles]
   (do-with-one-connection
@@ -822,13 +844,9 @@
      (doseq [[role-name table-perms] roles]
        (let [role-name (sql.tx/qualify-and-quote driver role-name)]
          (doseq [schema (table-perms-schemas table-perms)]
-           (jdbc/execute! spec
-                          [(format "GRANT USAGE ON SCHEMA \"%s\" TO %s" schema role-name)]
-                          {:transaction? false}))
+           (execute-privilege-statement! spec (format "GRANT USAGE ON SCHEMA \"%s\" TO %s" schema role-name)))
          (doseq [[table-name _perms] table-perms]
-           (jdbc/execute! spec
-                          [(format "GRANT SELECT ON %s TO %s" table-name role-name)]
-                          {:transaction? false})))))))
+           (execute-privilege-statement! spec (format "GRANT SELECT ON %s TO %s" table-name role-name))))))))
 
 (defmethod tx/create-and-grant-roles! :redshift
   [driver details roles _user-name _default-role]
@@ -857,6 +875,6 @@
                               (format "REVOKE ALL PRIVILEGES ON SCHEMA \"%s\" FROM %s;" session-schema role-name)
                               (format "DROP USER IF EXISTS %s" role-name)])]
          (doseq [statement statements]
-           (jdbc/execute! spec [statement] {:transaction? false})))))))
+           (execute-privilege-statement! spec statement)))))))
 
 (defmethod sql.tx/generated-column-sql :redshift [_ _] nil)
