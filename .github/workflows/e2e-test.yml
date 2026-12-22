@@ -164,12 +164,11 @@ jobs:
 
       # Metabase boots in the background while Cypress and the CLJS bundle are prepared. "Wait for
       # Metabase" blocks on it before anything talks to the backend.
-      - name: Start Metabase
-        run: |
-          mkdir -p target
-          rm -f target/metabase-start.exit
-          nohup bash -c 'node e2e/runner/run_cypress_ci.js start; echo $? > target/metabase-start.exit' \
-            > target/metabase-start.log 2>&1 < /dev/null &
+      - name: Start Metabase in background
+        id: metabase-start
+        background: true
+        timeout-minutes: 6
+        run: node e2e/runner/run_cypress_ci.js start
 
       - name: Prepare Cypress environment
         id: cypress-prep
@@ -224,12 +223,7 @@ jobs:
       - uses: ./.github/actions/resolve-job-id
 
       - name: Wait for Metabase
-        timeout-minutes: 6
-        run: |
-          # run_cypress_ci.js gives up after 5 minutes, so the exit file always appears first.
-          while [ ! -s target/metabase-start.exit ]; do sleep 1; done
-          cat target/metabase-start.log
-          exit "$(cat target/metabase-start.exit)"
+        wait: metabase-start
 
       # The snapshot job runs alongside this one rather than ahead of it, so its artifact is often
       # ready by the time this job gets here. Waiting is capped at a little more than generating the
@@ -260,13 +254,14 @@ jobs:
                 });
                 if (data.artifacts.some((artifact) => !artifact.expired)) {
                   console.log(`${name} is available`);
+                  core.setOutput("available", "true");
                   return;
                 }
               } catch (error) {
                 console.log(`Looking up ${name} failed, retrying: ${error.message}`);
               }
               if (Date.now() >= deadline) {
-                core.setFailed(`${name} is not available yet; generating the snapshots in this job instead`);
+                core.notice(`${name} is not available yet. Generating the snapshots in this job instead.`);
                 return;
               }
               await sleep(10_000);
@@ -274,7 +269,7 @@ jobs:
 
       - name: Download database snapshots
         id: snapshots
-        if: ${{ steps.wait-snapshots.outcome == 'success' }}
+        if: ${{ steps.wait-snapshots.outputs.available == 'true' }}
         uses: actions/download-artifact@v8
         continue-on-error: true
         with:
@@ -357,7 +352,7 @@ jobs:
       - name: Upload Cypress Artifacts upon failure
         uses: actions/upload-artifact@v7
         if: |
-          !cancelled() && (steps.split-e2e.outcome == 'failure' || steps.tagged-e2e.outcome == 'failure')
+          !cancelled() && (steps.metabase-start.outcome == 'failure' || steps.split-e2e.outcome == 'failure' || steps.tagged-e2e.outcome == 'failure')
         with:
           name: cypress-recording-${{ inputs.name }}-${{ inputs.edition }}-attempt-${{ github.run_attempt }}
           path: |
