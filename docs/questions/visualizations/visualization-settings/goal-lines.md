@@ -7,7 +7,7 @@ summary: Add a goal line to a chart to compare your data against a target, and g
 
 A goal line is a line across a chart at a value you set, like a sales target. It shows at a glance which data points are above or below the goal.
 
-![A line chart of orders per month with a goal line at 500, and a row chart of orders by product category with a vertical goal line at 1,400](https://cdn.metabase.com/docs/59495128f027c8f79b567e6f6b1654ca2fb5d42c1ba1e2c44291c723b9da7f60/goal-lines-line-and-row.png)
+![A line chart of orders per month with a goal line at 500, and a row chart of orders by product category with a vertical goal line at 1,400](https://cdn.metabase.com/docs/59495128f027c8f79b567e6f6b1654ca2fb5d42c1ba1e2c44291c723b9da7f60/goal-lines-line-and-row.png?w=1784&h=644)
 
 You can add a goal line to:
 
@@ -21,7 +21,7 @@ To compare a single number to a goal, use a [progress bar](../progress-bar.md) o
 
 ## Add a goal line
 
-![Goal line on chart](https://cdn.metabase.com/docs/4e5914ee3b8b3e25d996eb4be6723831fd9507c1d13e068e63dd4b5b7acae054/goal-line.png)
+![Goal line on chart](https://cdn.metabase.com/docs/4e5914ee3b8b3e25d996eb4be6723831fd9507c1d13e068e63dd4b5b7acae054/goal-line.png?w=2582&h=733)
 
 1. Click the **gear** icon in the bottom left of the chart.
 2. Go to the **Display** tab.
@@ -49,11 +49,11 @@ To use a value from another question as the goal:
 3. Pick a source that has your goal (for example, a question or metric). If your Metabase has any metrics or measures, the list shows only metrics and measures until you search. To find a saved question, type its name in the search box, or click "Browse all".
 4. If the source has more than one numeric column, pick the column with the goal value. Metabase lists the numeric columns of the source, with their current values. For a measure, or a source with a single numeric column, Metabase picks the column for you.
 
-![The Goal value menu for a saved question called Sales targets, which lists its columns Monthly orders target at 550 and Monthly revenue target at 48,000](https://cdn.metabase.com/docs/e26ee8eb9f9b166786416f1ceacd8be46a3681d93f6d85d7a4f73d5a8a8e94f3/goal-value-pick-column.png)
+![The Goal value menu for a saved question called Sales targets, which lists its columns Monthly orders target at 550 and Monthly revenue target at 48,000](https://cdn.metabase.com/docs/e26ee8eb9f9b166786416f1ceacd8be46a3681d93f6d85d7a4f73d5a8a8e94f3/goal-value-pick-column.png?w=756&h=448)
 
 Once you have a goal configured, you can see the source by hovering over the goal's value. To open the source in a new tab, Cmd/Ctrl + click the value. To go back to a fixed number, click the **Remove value source** icon.
 
-![The Goal value field showing 550, with a tooltip that names the source, Sales targets → Monthly orders target](https://cdn.metabase.com/docs/33a569ddcd5793bf1a526efed37cb3b25ead988c680a9a28aaf7296bea15baf9/goal-value-from-another-question.png)
+![The Goal value field showing 550, with a tooltip that names the source, Sales targets → Monthly orders target](https://cdn.metabase.com/docs/33a569ddcd5793bf1a526efed37cb3b25ead988c680a9a28aaf7296bea15baf9/goal-value-from-another-question.png?w=756&h=284)
 
 ### Sources that can be used for a goal
 

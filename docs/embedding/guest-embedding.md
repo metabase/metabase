@@ -28,7 +28,7 @@ To restrict data in guest embeds for specific people or groups, use [locked para
 
 ## Creating a guest embed
 
-![Share button to embed dashboard](https://cdn.metabase.com/docs/85a27cf3d18132bbab9845f661a287d1047badf575dd4040c247e633a92f9ee4/sharing-embed.png)
+![Share button to embed dashboard](https://cdn.metabase.com/docs/85a27cf3d18132bbab9845f661a287d1047badf575dd4040c247e633a92f9ee4/sharing-embed.png?w=1670&h=424)
 
 To create a guest embed:
 
@@ -41,7 +41,7 @@ To create a guest embed:
 7. Click **Publish**.
 8. Get the code snippet that the wizard generates and add it to your app. Replace `YOUR_EMBEDDING_SECRET` in the server code with your [embedding secret key](#generating-the-embedding-secret-key), and `YOUR_SIGNED_EMBED_TOKEN` in the HTML with a token that your server signs.
 
-![Guest embed settings](https://cdn.metabase.com/docs/0d43813e3a4ed8c42fac8e350dde2f2bd9173bca640c80b23677dcdfd0a11464/guest-embed-settings.png)
+![Guest embed settings](https://cdn.metabase.com/docs/0d43813e3a4ed8c42fac8e350dde2f2bd9173bca640c80b23677dcdfd0a11464/guest-embed-settings.png?w=3012&h=2154)
 
 ## Notes on the code the wizard generates
 
@@ -306,7 +306,7 @@ Admins can find a list of embedded items in **Embedding hub > Security** under *
 
 ## Removing the "Powered by Metabase" banner
 
-![Powered by Metabase](https://cdn.metabase.com/docs/05bb89073be9163495ff321b0ecd4e4fed6c8017c90c5e35da9268489f311b73/powered-by-metabase.png)
+![Powered by Metabase](https://cdn.metabase.com/docs/05bb89073be9163495ff321b0ecd4e4fed6c8017c90c5e35da9268489f311b73/powered-by-metabase.png?w=1155&h=92)
 
 Metabase adds the banner to guest embeds (both charts and dashboards) on the OSS and Starter plans. To remove the banner, upgrade to a [Pro](https://www.metabase.com/product/pro) or [Enterprise](https://www.metabase.com/product/enterprise) plan.
 

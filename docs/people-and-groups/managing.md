@@ -21,7 +21,7 @@ Or
 
 Click the **grid** icon > **Admin** > **People**. You'll see a list of all the people in your organization.
 
-![Admin menu](https://cdn.metabase.com/docs/cdb938699040d813dbbfea029c8769cc641e465ea115c5388dd1f570c5cb6468/AdminBar.png)
+![Admin menu](https://cdn.metabase.com/docs/cdb938699040d813dbbfea029c8769cc641e465ea115c5388dd1f570c5cb6468/AdminBar.png?w=2498&h=704)
 
 ## Creating an account
 
@@ -68,7 +68,7 @@ To deactivate someone's account, click on the three dots icon on the right of a 
 
 If you're using SSO, you should deactivate the account in Metabase as well as your IdP (that is, deactivation doesn't get applied from Metabase to your IdP, and vice versa).
 
-![Remove a user](https://cdn.metabase.com/docs/2c73215454d2de19e4db5080e9178d7f039d2426cc870390d679c696d558ff58/RemoveUser.png)
+![Remove a user](https://cdn.metabase.com/docs/2c73215454d2de19e4db5080e9178d7f039d2426cc870390d679c696d558ff58/RemoveUser.png?w=1754&h=686)
 
 To reactivate a deactivated account, click the **Deactivated** radio button at the top of the people list to see the list of deactivated accounts. Click on the icon on the far right to reactivate that account, allowing them to log in to Metabase again.
 
@@ -175,7 +175,7 @@ To determine [who has access to what](../permissions/start.md), you’ll need to
 
 To view and manage your groups, go to the **Admin Panel** > **People** tab, and then click on **Groups** from the side menu.
 
-![Groups](https://cdn.metabase.com/docs/e3377430b09623ad4dd29776b93872f55a2009a3a122e7b81fde4d309b50cc47/groups.png)
+![Groups](https://cdn.metabase.com/docs/e3377430b09623ad4dd29776b93872f55a2009a3a122e7b81fde4d309b50cc47/groups.png?w=1418&h=419)
 
 ### Special default groups
 

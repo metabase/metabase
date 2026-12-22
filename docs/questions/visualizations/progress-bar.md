@@ -9,7 +9,7 @@ redirect_from:
 
 **Progress bars** are for comparing a single number to a goal value that you set.
 
-![Progress bar](https://cdn.metabase.com/docs/2169ce180810e27c481b56f1083581adc6b80ef0d71560116cbbd3b1666302aa/progress.png)
+![Progress bar](https://cdn.metabase.com/docs/2169ce180810e27c481b56f1083581adc6b80ef0d71560116cbbd3b1666302aa/progress.png?w=1362&h=356)
 
 ## When to use a progress bar
 
@@ -31,7 +31,7 @@ To create a progress bar you'll need:
 
   The goal is set in the [chart options](#progress-bar-options).
 
-  ![Progress bar KPI](https://cdn.metabase.com/docs/ab5ba9b6520cff24aa23c027050fa5d7842a8e6369d4bbee0e9b6ae5ec2eb719/progress-bar-elements.png)
+  ![Progress bar KPI](https://cdn.metabase.com/docs/ab5ba9b6520cff24aa23c027050fa5d7842a8e6369d4bbee0e9b6ae5ec2eb719/progress-bar-elements.png?w=1868&h=742)
 
 ## Create a progress bar
 
@@ -71,7 +71,7 @@ If you're using the query builder, you might need to compute both the metric and
 
 For example, if you want to build a progress bar comparing count of orders this year (the metric) vs count of orders last year (the goal) you can make use of [`CountIf()`](../query-builder/expressions/countif.md) to build a query returning conditional counts based on years:
 
-![Conditional counts as metric and goal](https://cdn.metabase.com/docs/9ea9cb03f11e73804c09765bc4651409d5a1f08c603befa5eff648d86306525d/progress-conditional-count.png)
+![Conditional counts as metric and goal](https://cdn.metabase.com/docs/9ea9cb03f11e73804c09765bc4651409d5a1f08c603befa5eff648d86306525d/progress-conditional-count.png?w=2484&h=1340)
 
 Note that both columns are computed fields here, one for 2024 and one for the current year.
 
@@ -81,7 +81,7 @@ Once you have a column that you want to use, set it as a goal:
 2. On the **Display** tab, select the column you want to serve as the value.
 3. Hover over the **Goal** field, and click the **hexagon** icon (**Pick a dynamic value**). Then select **Value from this question** and the column you want to serve as the goal.
 
-![The Display tab of a progress bar's chart settings. The Goal field holds 250000, and a menu under it offers Value from this question and Value from another question](https://cdn.metabase.com/docs/9a3df78728e1cf64ab13c6133a39eb97c99087b0478b9329e1e4ea545710774b/progress-goal-dynamic-menu.png)
+![The Display tab of a progress bar's chart settings. The Goal field holds 250000, and a menu under it offers Value from this question and Value from another question](https://cdn.metabase.com/docs/9a3df78728e1cf64ab13c6133a39eb97c99087b0478b9329e1e4ea545710774b/progress-goal-dynamic-menu.png?w=1526&h=712)
 
 ### Use another query's result as the goal
 
@@ -101,7 +101,7 @@ To open the chart options, click on the gear icon at the bottom left of the scre
 
 [Format options](./visualization-settings/formatting.md) will apply to both the result of the query and the goal value:
 
-![Progress bar with format applied](https://cdn.metabase.com/docs/3751ee98a79532d9577292f108d40d8014ef3cb9701523c0c15b5248d13ccdc5/progress-with-format.png)
+![Progress bar with format applied](https://cdn.metabase.com/docs/3751ee98a79532d9577292f108d40d8014ef3cb9701523c0c15b5248d13ccdc5/progress-with-format.png?w=2096&h=1116)
 
 Formatting the result as a percentage doesn't show it as a percentage of the goal. To do that, calculate the percentage in your query first. See [percentage formatting](./visualization-settings/formatting.md#format).
 

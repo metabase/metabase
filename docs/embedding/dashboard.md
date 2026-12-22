@@ -7,7 +7,7 @@ redirect_from:
 
 # Embed a dashboard
 
-![Embedded dashboard from Shoppy, our SDK demo](https://cdn.metabase.com/docs/1cd960175c1fd6c7536dd021b19876211acdbb6c285738e4037e0500c8e8ba48/embedded-dashboard.png)
+![Embedded dashboard from Shoppy, our SDK demo](https://cdn.metabase.com/docs/1cd960175c1fd6c7536dd021b19876211acdbb6c285738e4037e0500c8e8ba48/embedded-dashboard.png?w=2766&h=1450)
 
 _Embedded dashboard from our SDK demo site, [Shoppy](https://embedded-analytics-sdk-demo.metabase.com)_
 
@@ -35,7 +35,7 @@ For view-only items, you'll almost always want to go with guest authentication (
 
 You can use the in-app wizard to set up a view-only dashboard using web components. These steps walk through a guest embed.
 
-![In-app embedding wizard](https://cdn.metabase.com/docs/04ef243543c43464a4cf44098937e74f42b8fc4428b05c14e8be6ddf2ca37603/in-app-embedding-wizard.png)
+![In-app embedding wizard](https://cdn.metabase.com/docs/04ef243543c43464a4cf44098937e74f42b8fc4428b05c14e8be6ddf2ca37603/in-app-embedding-wizard.png?w=3302&h=1922)
 
 Three things need to happen: you publish the dashboard embed in Metabase, you paste the dashboard code into your app (both frontend and backend), and your server signs a JWT. The in-app wizard writes most of the code for you.
 
@@ -171,7 +171,7 @@ For the full list of props, see [`StaticDashboard` props](./dashboard-reference.
 
 {% include plans-blockquote.html feature="Interactive dashboards" convert_pro_link_to_embedding=true is_plural=true %}
 
-![Interactive embedded dashboard, with tabs and filters](https://cdn.metabase.com/docs/f0d9b29b289fb2cba572b2e7084e12acf55ec668b9e946aba02884ddf315196c/embedded-example-dashboard.png)
+![Interactive embedded dashboard, with tabs and filters](https://cdn.metabase.com/docs/f0d9b29b289fb2cba572b2e7084e12acf55ec668b9e946aba02884ddf315196c/embedded-example-dashboard.png?w=2192&h=1562)
 
 An interactive dashboard lets people explore their data: they can drill through the charts on the dashboard, filter results, and open the questions behind the cards to summarize and group them.
 
@@ -236,7 +236,7 @@ To customize that layout, pass a `renderDrillThroughQuestion` prop to `Interacti
 
 ## Embed an editable dashboard
 
-![Editable embedded dashboard in edit mode](https://cdn.metabase.com/docs/ce72049bb80da3e2f995acd0f06bd2b16c1423ebf9e51ec48c3f90b3f4c6a403/editabledashboard.png)
+![Editable embedded dashboard in edit mode](https://cdn.metabase.com/docs/ce72049bb80da3e2f995acd0f06bd2b16c1423ebf9e51ec48c3f90b3f4c6a403/editabledashboard.png?w=2766&h=1898)
 
 An editable dashboard does everything an interactive dashboard does, and also lets people add and update questions and other cards, and rearrange the dashboard's layout.
 
