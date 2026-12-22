@@ -712,6 +712,7 @@
                   (body {:model model :tools tools :tool_choice "required"}))))))
     (testing "Opus/Sonnet >=5.5 and Fable/Mythos >=5.1 get auto tool choice and keep thinking"
       (doseq [model ["claude-opus-5-5" "claude-sonnet-5-5" "anthropic.claude-sonnet-5-5" "claude-opus-5.5"
+                     "claude-opus-5-6" "claude-sonnet-5-6"
                      "claude-opus-5-5-20261005" "claude-sonnet-5-5-2026-10-05"
                      "claude-fable-5-1" "anthropic.claude-fable-5-1" "claude-fable-5-1-prod" "claude-fable-5.1-prod"
                      "claude-mythos-5-1"]]
