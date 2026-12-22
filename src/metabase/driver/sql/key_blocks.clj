@@ -57,6 +57,12 @@
   [{:keys [rows row-count]} :- [:map [:rows pos-int?] [:row-count {:optional true} [:maybe :int]]]]
   (boolean (and row-count (>= row-count (* min-row-count-factor rows)))))
 
+(def ^:private max-read-sql-length
+  "The longest SQL, in characters, of the read of the rows, estimated as the compiled sample query times the number of
+  runs; above it the driver declines. The read repeats the sample query in each run, so it grows with the columns:
+  1 MB is about 200 to 300 columns at 200 runs."
+  1000000)
+
 (def ^:private key-alias "mb_sample_key")
 (def ^:private run-alias "mb_sample_run")
 
@@ -280,21 +286,27 @@
          :step (if (integral? lo) 1.0 (* 1e-9 (- hi-n lo-n)))}))))
 
 (defn- block-sample
-  "Read the key blocks of `plan` for `fields` of `table`, or decline when the key is too uneven."
+  "Read the key blocks of `plan` for `fields` of `table`, or decline when the read of the rows would be longer than
+  [[max-read-sql-length]] or the key is too uneven."
   [driver mp table-md fields key-col rff plan {:keys [rows row-count truncation-size]}]
   (let [database-id (:db-id table-md)
-        length      (long (Math/ceil (/ rows (double (count (:runs plan))))))
-        plan        (assoc plan :keys-compiled (compile-base-query (base-query mp table-md [key-col] key-col nil)))
-        {:keys [limits clipped]} (arm-limits (read-keys driver database-id plan length) length (:step plan) rows)]
-    (if (or (> clipped (* max-clipped rows)) (zero? (reduce + limits)))
+        runs        (count (:runs plan))
+        cols        (mapv #(lib.metadata/field mp (:id %)) fields)
+        compiled    (compile-base-query (base-query mp table-md cols key-col truncation-size))]
+    (if (> (* runs (count (:query compiled))) max-read-sql-length)
       {:method :first-rows}
-      (let [cols (mapv #(lib.metadata/field mp (:id %)) fields)
-            plan (assoc plan :compiled (compile-base-query (base-query mp table-md cols key-col truncation-size)))
-            {:keys [result kept]} (stream-rows driver database-id plan limits rff)]
-        {:method   :block
-         :runs     (count (filter pos? limits))
-         :fraction (/ kept (double row-count))
-         :result   result}))))
+      (let [length (long (Math/ceil (/ rows (double runs))))
+            plan   (assoc plan
+                          :keys-compiled (compile-base-query (base-query mp table-md [key-col] key-col nil))
+                          :compiled      compiled)
+            {:keys [limits clipped]} (arm-limits (read-keys driver database-id plan length) length (:step plan) rows)]
+        (if (or (> clipped (* max-clipped rows)) (zero? (reduce + limits)))
+          {:method :first-rows}
+          (let [{:keys [result kept]} (stream-rows driver database-id plan limits rff)]
+            {:method   :block
+             :runs     (count (filter pos? limits))
+             :fraction (/ kept (double row-count))
+             :result   result}))))))
 
 (mu/defn sample :- [:or ::driver/table-random-sample.result [:map {:closed true} [:method [:= :first-rows]]]]
   "The [[metabase.driver/table-random-sample]] of key blocks for `fields` of `table`, read on its column `key-name`,
@@ -302,7 +314,8 @@
   `(:runs opts 200)` runs. The sample sends three statements: the lowest and highest key, then the two reads.
 
   Declines, so that sync reads the first rows, when the table has no row count estimate or fewer than
-  [[min-row-count-factor]] times the sample size; when the key is not a number, a date, or a date and time, or has a
+  [[min-row-count-factor]] times the sample size; when the read of the rows would be longer than
+  [[max-read-sql-length]]; when the key is not a number, a date, or a date and time, or has a
   coercion; when the key has no range to place the runs in; or when the key is so uneven that the cap on the length
   of a run would cut more than [[max-clipped]] of the sample size. `:seed` in `opts` makes the start points
   repeatable."

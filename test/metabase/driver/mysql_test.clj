@@ -2092,3 +2092,33 @@
              (is (= :block method))
              (is (= 3 runs))
              (is (= (count ks) (count (distinct ks)))))))))))
+
+(deftest table-random-sample-declines-for-a-wide-table-test
+  (mt/test-driver :mysql
+    (mt/with-test-user :crowberto
+      (testing "a table whose read of the rows would be a very large statement keeps the first rows"
+        (let [spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+              sample-of
+              (fn [column-count]
+                (let [columns (mapv #(str "c" %) (range column-count))]
+                  (jdbc/execute! spec ["DROP TABLE IF EXISTS key_block_wide"])
+                  (jdbc/execute! spec [(format "CREATE TABLE key_block_wide (k BIGINT PRIMARY KEY, %s) ENGINE=InnoDB"
+                                               (str/join ", " (map #(str % " INT") columns)))])
+                  (try
+                    (jdbc/insert-multi! spec :key_block_wide [:k] (for [k (range 1 1001)] [k]))
+                    (mt/with-temp [:model/Table table {:db_id (mt/id) :name "key_block_wide" :schema nil}
+                                   :model/Field k     {:table_id (:id table) :name "k" :base_type :type/BigInteger
+                                                       :semantic_type :type/PK}]
+                      (let [fields (into [k] (t2/insert-returning-instances!
+                                              :model/Field
+                                              (for [column columns]
+                                                {:table_id (:id table) :name column :base_type :type/Integer
+                                                 :database_type "INT"})))]
+                        (:method (driver/table-random-sample :mysql table fields (constantly conj)
+                                                             {:rows 20 :row-count 1000 :seed 1}))))
+                    (finally
+                      (jdbc/execute! spec ["DROP TABLE IF EXISTS key_block_wide"])))))]
+          ;; 200 runs of the sample query of 300 columns: about 2 MB of SQL
+          (is (= :first-rows (sample-of 300)))
+          (testing "(control: a table of 10 columns gets key blocks)"
+            (is (= :block (sample-of 10)))))))))
