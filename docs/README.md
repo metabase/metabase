@@ -151,7 +151,6 @@ Metabase's reference documentation.
   - [Python runner](./data-modeling/transforms/python-runner.md)
   - [Jobs and runs](./data-modeling/transforms/jobs-and-runs.md)
   - [Transform inspector](./data-modeling/transforms/inspector.md)
-  - [Transform tests](./data-modeling/transforms/tests.md)
   - [Add-ons](./data-modeling/transforms/addons.md)
 - Metadata
   - [Managing tables](./data-modeling/metadata/managing-tables.md)
@@ -172,6 +171,7 @@ Metabase's reference documentation.
   - [Schema viewer](./data-modeling/tools/schema-viewer.md)
   - [Dependency graph](./data-modeling/tools/graph.md)
   - [Replace data sources](./data-modeling/tools/replace-data-sources.md)
+  - [Tests](./data-modeling/tools/tests.md)
 - [Data actions](./data-modeling/data-actions.md)
 
 ### [AI](./ai/start.md)
