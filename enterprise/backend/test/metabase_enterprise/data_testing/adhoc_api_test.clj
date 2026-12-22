@@ -224,8 +224,9 @@
                (selecting ["adhocTestFails0000001" "adhocNoSuchTest000001" "adhocTestFails0000001"])
                (selecting ["adhocTestPasses000001"])
                (snowplow-test/pop-event-data-and-user-id!)])]
-        (testing "each test file of the archive has a result, in file order"
+        (testing "each test file of the archive has a result, in file order; without `health`, no health"
           (is (=? {:status  "failed"
+                   :health  (symbol "nil #_\"key is not present.\"")
                    :results [{:test_type "transform"
                               :entity_id "adhocTestPasses000001"
                               :file      (str dir "a_passes.yaml")
@@ -260,8 +261,6 @@
           (is (=? {:status  "passed"
                    :results [{:entity_id "adhocTestPasses000001" :status "passed"}]}
                   passing)))
-        (testing "without `health`, no health"
-          (is (not (contains? response :health))))
         (testing "adds or removes no row of the models it must not write, and sends no event"
           (is (= before (row-counts)))
           (is (empty? events)))))))
@@ -513,7 +512,25 @@
       (testing "when it passes during the control's first run, its second does not start"
         (let [[health runs] (health-runs! (two-test-health-archive) false 3)]
           (is (=? [{:status :not_measured :reason {:code "time-budget"}}] health))
+          (is (= 3 runs))))
+      (testing "when it passes during the first mutant's run, no other mutant runs"
+        ;; The test's own run, the control's, then the first mutant's.
+        (let [[health runs] (health-runs! (health-archive) false 3)]
+          (is (=? [{:status :not_measured :reason {:code "time-budget"}}] health))
           (is (= 3 runs)))))))
+
+(deftest adhoc-run-health-deadline-of-the-endpoint-test
+  (testing "the endpoint gives health 240 seconds from the start of the request"
+    (mt/with-premium-features #{:transforms-testing}
+      (let [deadline (atom nil)
+            before   (t/instant)]
+        (mt/with-dynamic-fn-redefs [data-testing.adhoc/run-archive! (fn [_ingestion options]
+                                                                      (reset! deadline (:health-deadline options))
+                                                                      {:status :passed :results []})]
+          (post-archive :crowberto 200 {"collections/tests/card.yaml" card-test-entity}))
+        (is (<= 240000
+                (t/time-between before @deadline :millis)
+                (+ 240000 (t/time-between before (t/instant) :millis))))))))
 
 (deftest adhoc-run-health-without-mutants-test
   (testing "a transform whose SQL has no mutant is measured without a control run"
@@ -848,6 +865,29 @@
                                  (str dir "b_fails.yaml")
                                  (test-entity "adhocTestFails0000001" transform-eid
                                               [(people-input fixture-eid)] [(only-ann)])}))))))))
+
+(deftest adhoc-run-archive-fixture-wins-test
+  (testing "an input naming a fixture that the archive and this instance both have gets the archive's rows"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (mt/with-temp [:model/TestFixture _ {:entity_id    "adhocSharedFixture001"
+                                             :name         "people on the instance"
+                                             :columns      (data-testing.test-util/id+name)
+                                             :fixture_rows [{"id" 1 "name" "Ann"} {"id" 2 "name" "Bob"}]}]
+          (is (=? {:results [{:status "passed"}]}
+                  (post-archive :crowberto 200
+                                {"collections/transforms/people_summary.yaml" (transform-entity)
+                                 (str dir "only_ann.yaml")
+                                 (test-entity "adhocSharedFixTest001" transform-eid
+                                              [(people-input "adhocSharedFixture001")] [(only-ann)])
+                                 "data_test_fixtures/people.yaml"
+                                 {:name        "people in the archive"
+                                  :entity_id   "adhocSharedFixture001"
+                                  :creator_id  "someone@example.com"
+                                  :format      "rows"
+                                  :columns     (data-testing.test-util/id+name)
+                                  :rows        [{"id" 1 "name" "Ann"}]
+                                  :serdes/meta [{:model "TestFixture"}]}}))))))))
 
 (deftest adhoc-run-statements-do-not-grow-with-tests-test
   (testing "outside the runner, a run of three tests on instance transforms sends as many app-DB statements as one"
@@ -1249,6 +1289,15 @@
                        :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
                                                       :name   "adhoc_named_2"})]
                                [(only-ann)]]}
+     ;; The target of the transform that writes the table names another database than its query, whose database wins.
+     "target-other-db" {:files {"collections/transforms/writes_named_3.yaml"
+                                (assoc-in (query-transform "adhocArchiveWriter003" "adhoc_named_3"
+                                                           (:query (:source (transform-entity))))
+                                          [:target :database] "no such database")}
+                        :query (mbql-stage (named-people-stage "adhoc_named_3"))
+                        :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
+                                                       :name   "adhoc_named_3"})]
+                                [(only-ann)]]}
      ;; A segment whose definition is the MBQL 4 query of an older export.
      "legacy-segment" {:files {"databases/d/legacy_segment.yaml"
                                (definition-entity "Segment" "adhocLegacySegment001"
@@ -1466,6 +1515,93 @@
         (testing "saves nothing, and leaves the metadata as it was"
           (is (= before (counts)))
           (is (= meta (metadata-rows))))))))
+
+(deftest adhoc-run-now-is-the-current-time-test
+  (testing "a transform's relative date filter is relative to the `now` of the archive test"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              input      (assoc (people-input [{"id" 1 "name" "Ann" "created_at" "2020-06-15T12:00:00Z"}
+                                               {"id" 2 "name" "Bob" "created_at" "2020-08-15T12:00:00Z"}])
+                                :columns (conj (data-testing.test-util/id+name)
+                                               {:name "created_at" :cast_type "TIMESTAMP WITH TIME ZONE"}))
+              created-in-june (fn [eid] (test-entity eid "adhocNowTransform0001" [input] [(only-ann)]))
+              archive    {"collections/transforms/this_month.yaml"
+                          (query-transform "adhocNowTransform0001" "adhoc_this_month"
+                                           (mbql-stage (assoc (named-people-stage people-tbl)
+                                                              :filters [["time-interval" {}
+                                                                         (people-ref people-tbl "created_at")
+                                                                         "current" "month"]])))
+                          "collections/transforms/this_month/in_june.yaml"
+                          (assoc (created-in-june "adhocNowInJune0000001") :now "2020-06-20T12:00:00Z")
+                          "collections/transforms/this_month/no_now.yaml"
+                          (created-in-june "adhocNowUnset00000001")}
+              {:keys [results]} (post-archive :crowberto 200 archive)]
+          (is (=? {:status "passed"} (result-for results "collections/transforms/this_month/in_june.yaml")))
+          (testing "control: without `now`, no row is of the current month"
+            (is (=? {:status "failed"
+                     :result {:expectations [{:name "only Ann" :missing-rows [{:id 1 :name "Ann"}]}]}}
+                    (result-for results "collections/transforms/this_month/no_now.yaml")))))))))
+
+(deftest adhoc-run-archive-without-tests-test
+  (testing "an archive with no tests gives `passed`, with no results"
+    (mt/with-premium-features #{:transforms-testing}
+      (is (= {:status "passed" :results []}
+             (post-archive :crowberto 200 {"collections/c/question.yaml"
+                                           (card-entity "adhocNoTestsCard00001" "question"
+                                                        {:lib/type "mbql/query"})}))))))
+
+(deftest adhoc-run-missing-segment-and-measure-test
+  (testing "a test whose segment or measure neither the archive nor this instance has is `missing`, naming its type"
+    (mt/with-premium-features #{:transforms-testing}
+      (let [{:keys [results]}
+            (post-archive :crowberto 200
+                          {"collections/tests/segment.yaml"
+                           (subject-test "SegmentTest" :segment_id "adhocMissingSegTest01" "adhocMissingSegment01"
+                                         [] [(no-null-names)])
+                           "collections/tests/measure.yaml"
+                           (subject-test "MeasureTest" :measure_id "adhocMissingMeasTest1" "adhocMissingMeasure01"
+                                         [] [(no-null-names)])})]
+        (is (=? {:subject {:from nil}
+                 :status  "missing"
+                 :error   {:message "Neither the archive nor this instance has a segment with entity id adhocMissingSegment01."}}
+                (result-for results "collections/tests/segment.yaml")))
+        (is (=? {:subject {:from nil}
+                 :status  "missing"
+                 :error   {:message "Neither the archive nor this instance has a measure with entity id adhocMissingMeasure01."}}
+                (result-for results "collections/tests/measure.yaml")))))))
+
+(deftest adhoc-run-imports-shared-content-once-test
+  (testing "an archive card that a transform and a card under test both use is imported once per request"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl    (:name (data-testing.test-util/table-ref :people))
+              shared-eid    "adhocSharedModel00001"
+              on-shared     (mbql-stage {:source-card shared-eid})
+              archive       (merge (archive-content-archive
+                                    {"on-shared" {:files {"collections/c/shared.yaml"
+                                                          (card-entity shared-eid "model"
+                                                                       (mbql-stage (named-people-stage people-tbl)))}
+                                                  :query on-shared
+                                                  :test  [[(people-with-a-nameless)] [(only-ann)]]}})
+                                   {"collections/c/on_shared.yaml"
+                                    (card-entity "adhocOnSharedCard0001" "question" on-shared)
+                                    "collections/tests/on_shared.yaml"
+                                    (subject-test "CardTest" :card_id "adhocOnSharedTest0001" "adhocOnSharedCard0001"
+                                                  [(people-with-a-nameless)] [(only-ann)])})
+              import-column (dynamic-redefs/original-fn #'data-testing.archive-content/import-column)
+              imports       (atom 0)
+              response      (mt/with-dynamic-fn-redefs [data-testing.archive-content/import-column
+                                                        (fn [store model k entities]
+                                                          (when (and (= :dataset_query k)
+                                                                     (= [shared-eid] (map :entity_id entities)))
+                                                            (swap! imports inc))
+                                                          (import-column store model k entities))]
+                              (post-archive :crowberto 200 archive))]
+          (testing "premise: both tests ran, and passed"
+            (is (=? {:results [{:test_type "card" :status "passed"} {:test_type "transform" :status "passed"}]}
+                    response)))
+          (is (= 1 @imports)))))))
 
 (deftest adhoc-run-legacy-virtual-database-card-test
   (testing (str "a card whose query is the MBQL 4 of an older export over another card, with the database "
