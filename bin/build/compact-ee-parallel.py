@@ -66,6 +66,12 @@ def run(output):
     if output == target or target in output.parents or output.exists():
         raise ValueError("Output must not exist and must be outside target/")
 
+    stage_prefix = []
+    if sys.platform == "linux":
+        stage_prefix = ["nice", "-n", "10"]
+        print(f"Compact EE runner: {len(os.sched_getaffinity(0))} CPUs in affinity mask; "
+              "staging nice +10 (including tail)", flush=True)
+
     env = dict(os.environ, CI="true", MB_EDITION="ee", INTERACTIVE="false", SKIP_LICENSES="true",
                EMIT_BUNDLE_STATS="true", GITHUB_ACTIONS="true", MB_JAR_FILENAME="metabase.jar")
     with tempfile.TemporaryDirectory(prefix=".compact-ee-", dir=output.parent) as directory:
@@ -82,8 +88,10 @@ def run(output):
                     marker = ANSI_COLOR.sub("", line).strip()
                     if marker == "::group::frontend" and stage is None:
                         frontend_start = now_ms()
-                        stage = subprocess.Popen(["bash", "-c", PREPARE, "compact-ee-prepare", directory, str(stock)],
-                                                 env=env, start_new_session=True)
+                        stage = subprocess.Popen(
+                            stage_prefix + ["bash", "-c", PREPARE, "compact-ee-prepare", directory, str(stock)],
+                            env=env, start_new_session=True,
+                        )
                     elif marker == "Frontend built successfully.":
                         frontend_end = now_ms()
                     elif marker == "Uberjar built successfully.":
