@@ -18,12 +18,14 @@ import type {
   ParameterValueOrArray,
 } from "metabase-types/api";
 import {
+  createMockActionDashboardCard,
   createMockCard,
   createMockColumn,
   createMockDashboard,
   createMockDashboardCard,
   createMockField,
   createMockParameter,
+  createMockQueryAction,
 } from "metabase-types/api/mocks";
 import { PEOPLE, createSampleDatabase } from "metabase-types/api/mocks/presets";
 
@@ -37,6 +39,7 @@ import {
 import {
   REMOVE_PARAMETER,
   removeParameter,
+  setActionForDashcard,
   setOrUnsetParameterValues,
   setParameterIsMultiSelect,
   setParameterMapping,
@@ -765,3 +768,53 @@ function setupWithParameterValues({
     }),
   );
 }
+
+describe("setActionForDashcard", () => {
+  const MODEL_ID = 10;
+  const dashcard = createMockActionDashboardCard({
+    id: 1,
+    card_id: MODEL_ID,
+    action_id: 1,
+  });
+
+  const setupActionDashcard = () =>
+    setup(
+      createMockState({
+        dashboard: createMockDashboardState({
+          dashboardId: 1,
+          dashboards: {
+            "1": createMockStoreDashboard({ id: 1, dashcards: [1] }),
+          },
+          dashcards: { "1": dashcard },
+        }),
+      }),
+    );
+
+  it("drops the old model when a data action is chosen", async () => {
+    const store = setupActionDashcard();
+    await store.dispatch(
+      setActionForDashcard(
+        dashcard,
+        createMockQueryAction({ id: 2, model_id: null }),
+      ),
+    );
+    expect(store.getState().dashboard.dashcards[1]).toMatchObject({
+      action_id: 2,
+      card_id: null,
+    });
+  });
+
+  it("uses the model of a chosen model action", async () => {
+    const store = setupActionDashcard();
+    await store.dispatch(
+      setActionForDashcard(
+        dashcard,
+        createMockQueryAction({ id: 3, model_id: 20 }),
+      ),
+    );
+    expect(store.getState().dashboard.dashcards[1]).toMatchObject({
+      action_id: 3,
+      card_id: 20,
+    });
+  });
+});
