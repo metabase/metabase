@@ -161,13 +161,13 @@
   (boolean (some #(= ["segment" segment-id] [(first %) (last %)]) filters)))
 
 (def ^:private required-filter-default
-  {:type "relative-date" :value -30 :unit "day"})
+  {:type "filter" :operator "time-interval" :args [-30 "day"]})
 
 (defn- default-created-at-filter
   "The filter that `required-filter-default` adds on orders.created_at."
   []
-  ["time-interval" {} ["field" {} (mt/id :orders :created_at)]
-   (:value required-filter-default) (:unit required-filter-default)])
+  (let [[value unit] (:args required-filter-default)]
+    ["time-interval" {} ["field" {} (mt/id :orders :created_at)] value unit]))
 
 (defn- set-orders-rule!
   [rule]

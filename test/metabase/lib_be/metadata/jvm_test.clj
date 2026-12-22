@@ -282,7 +282,7 @@
                  :model/Segment           archived-segment {:table_id (:id archived-default) :archived true}
                  :model/TableUserSettings _            {:table_id           (:id archived-default)
                                                         :default_segment_id (:id archived-segment)}]
-    (let [default {:type "relative-date" :value -30 :unit "day"}]
+    (let [default {:type "filter" :operator "time-interval" :args [-30 "day"]}]
       (t2/update! :model/Table :id (:id with-rule) {:required_filter_field_id (:id date-field)
                                                     :required_filter_default  default
                                                     :required_filter_set_at   (t/offset-date-time)})

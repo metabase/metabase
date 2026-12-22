@@ -1,5 +1,5 @@
 (ns metabase.lib.schema.metadata
-  (:refer-clojure :exclude [empty? get-in])
+  (:refer-clojure :exclude [empty? every? get-in])
   (:require
    #?@(:clj
        ([metabase.util.regex :as u.regex]))
@@ -15,7 +15,7 @@
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.performance :refer [empty? get-in]]))
+   [metabase.util.performance :refer [empty? every? get-in]]))
 
 ;;; Column vs Field?
 ;;;
@@ -1077,27 +1077,74 @@
    [:collection-id {:optional true} [:maybe ::lib.schema.id/collection]]
    [:template-tags {:optional true} [:maybe [:ref ::lib.schema.template-tag/template-tag-map]]]])
 
-(def ^:private relative-date-unit
+(def ^:private relative-date-unit-set
   "The units of a relative date, as strings."
-  (into [:enum] (sort (map name lib.schema.temporal-bucketing/datetime-interval-units))))
+  (into #{} (map name) lib.schema.temporal-bucketing/datetime-interval-units))
+
+(def ^:private required-filter-default-operators
+  #{"=" "!=" "in" "not-in"
+    ">" ">=" "<" "<=" "between"
+    "contains" "does-not-contain" "starts-with" "ends-with"
+    "is-empty" "not-empty"
+    "is-null" "not-null"
+    "time-interval" "relative-time-interval"})
+
+(mr/def ::table.required-filter-default.operator
+  "Valid single-column filter operators for a Table's required filter default."
+  (into [:enum] (sort required-filter-default-operators)))
+
+(def ^:private string-match-operators
+  #{"contains" "does-not-contain" "starts-with" "ends-with"})
+
+(defn- valid-relative-args? [expected-count args]
+  (and (= expected-count (count args))
+       (every? (fn [[value unit]] (and (int? value) (contains? relative-date-unit-set unit)))
+               (partition 2 args))))
+
+(defn- valid-required-filter-default-args?
+  [{:keys [operator args]}]
+  (if-not (sequential? args)
+    ;; Missing/invalid args is already reported by the map schema.
+    true
+    (case operator
+      ("is-empty" "not-empty" "is-null" "not-null")             (empty? args)
+      ("=" "!=" "in" "not-in")                                  (boolean (seq args))
+      (">" ">=" "<" "<=")                                       (= 1 (count args))
+      "between"                                                 (= 2 (count args))
+      ("contains" "does-not-contain" "starts-with" "ends-with") (and (boolean (seq args)) (every? string? args))
+      "time-interval"                                           (valid-relative-args? 2 args)
+      "relative-time-interval"                                  (valid-relative-args? 4 args)
+      ;; Missing/invalid operator is already reported by the map schema.
+      true)))
+
+(defn- valid-required-filter-default-options?
+  [{:keys [operator options]}]
+  (or (not (map? options))
+      (every? (fn [k]
+                (case k
+                  :include-current (= "time-interval" operator)
+                  :case-sensitive  (contains? string-match-operators operator)
+                  true))
+              (keys options))))
 
 (mr/def ::table.required-filter-default
-  "The default value of a Table's required filter: a relative date, as the parts that Lib's relative date filter
-  builder takes. An offset has both its value and its unit, and cannot go with `include_current`."
+  "The default value of a Table's required filter: a single-column filter operator, scalar literal args, and optional
+  MBQL clause options. The target field is stored separately in `required_filter_field_id`."
   [:and
    [:map {:closed true}
-    [:type            [:= "relative-date"]]
-    [:value           :int]
-    [:unit            relative-date-unit]
-    [:offset_value    {:optional true} :int]
-    [:offset_unit     {:optional true} relative-date-unit]
-    [:include_current {:optional true} :boolean]]
+    [:type     [:= "filter"]]
+    [:operator ::table.required-filter-default.operator]
+    [:args     [:sequential [:or :string number? :boolean]]]
+    [:options  {:optional true}
+     [:map {:closed true}
+      [:include-current {:optional true} :boolean]
+      [:case-sensitive  {:optional true} :boolean]]]]
    [:fn
-    {:error/message "An offset needs both offset_value and offset_unit."}
-    #(= (contains? % :offset_value) (contains? % :offset_unit))]
+    {:error/message "Filter args do not match the operator."}
+    valid-required-filter-default-args?]
    [:fn
-    {:error/message "include_current cannot go with an offset."}
-    #(not (and (contains? % :include_current) (contains? % :offset_value)))]])
+    {:error/message "Filter options do not match the operator."}
+    valid-required-filter-default-options?]])
 
 (mr/def ::table
   "Schema for metadata about a specific [[metabase.warehouse-schema.models.table]]. More or less the same but with
