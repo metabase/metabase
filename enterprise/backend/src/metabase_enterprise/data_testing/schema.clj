@@ -576,9 +576,9 @@
   [:re #"^[0-9a-f]{64}$"])
 
 (mr/def ::tested-definition
-  "What a run tested, stored as the run starts. `:subject_id` is the id of the subject that the run tested. A revision id
-  names the latest Revision of the subject or of the test
-  when that Revision's snapshot is what the run read, and is nil otherwise, as after a write that records no Revision.
+  "What a run tested, stored as the run starts. `:subject_id` is the id of the subject that the run tested. A
+  revision id names the latest Revision of the subject or of the test when that Revision's snapshot is what the run
+  read, and is nil otherwise, as after a write that records no Revision.
   The subject's hash covers the keys of it that a run reads; the test's covers its definition, its subject and the
   contents of the fixtures it names."
   [:map {:closed true}

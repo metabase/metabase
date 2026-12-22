@@ -147,7 +147,7 @@
                                 (not= then (get now k))))
         readable-id         (fn [k]
                               (when-let [id (get run k)]
-                                (when (or api/*is-superuser?* (revisions/revision-readable? id))
+                                (when (or (mi/superuser?) (revisions/revision-readable? id))
                                   id)))
         subject-revision-id (readable-id :subject_revision_id)
         test-revision-id    (readable-id :test_revision_id)
@@ -155,7 +155,7 @@
         ;; the one the caller reads now.
         same-subject?       (= (:subject_id run) (get saved-test subject-key))
         flag?               (fn [recorded-id readable-id]
-                              (boolean (or api/*is-superuser?*
+                              (boolean (or (mi/superuser?)
                                            readable-id
                                            (and (nil? recorded-id) same-subject?))))]
     (-> run

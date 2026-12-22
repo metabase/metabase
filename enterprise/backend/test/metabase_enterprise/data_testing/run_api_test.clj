@@ -1064,8 +1064,8 @@
         (testing "once the Revision is pruned, as the server prunes it after a write"
           (revision/settle-revisions! [["Card" card-id]])
           (is (not (t2/exists? :model/Revision :id tested)))
-          (testing "an admin is still told that the subject changed"
-            (is (true? (:subject_changed (get-run))))))))))
+          (testing "an admin is still told the Revision that the run tested, and that the subject changed"
+            (is (=? {:subject_revision_id tested :subject_changed true} (get-run)))))))))
 
 (deftest run-does-not-compare-a-subject-the-user-may-not-read-when-it-recorded-no-revision-test
   (data-testing.test-util/with-test-features #{:transforms-testing}
