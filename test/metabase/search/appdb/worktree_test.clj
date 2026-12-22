@@ -23,6 +23,7 @@
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.lease :as search.lease]
    [metabase.search.spec :as search.spec]
    [metabase.search.test-util :as search.tu]
    [metabase.search.worktree :as search.worktree]
@@ -117,16 +118,23 @@
 
 (deftest ^:synchronized late-initialization-runs-in-the-default-worktree-test
   (testing "a late initialization from a thread working in every worktree builds main's index, and the call still throws"
-    (let [init-scope (promise)]
-      (with-redefs [config/is-prod?    true
-                    search.engine/init! (fn [_engine _opts] (deliver init-scope (mdb/worktree-scope)))]
-        (is (=? {:search/index-not-found? true}
-                (mdb/with-all-worktrees-scope
-                  (try
-                    (#'search.index/index-not-found! nil nil)
-                    (catch clojure.lang.ExceptionInfo e
-                      (ex-data e))))))
-        (is (= mdb/default-worktree-scope (deref init-scope 10000 ::timed-out)))))))
+    (doseq [[description call] {"outside a transaction" (fn [thunk] (thunk))
+                                "inside a transaction"  (fn [thunk] (t2/with-transaction [_conn] (thunk)))}]
+      (testing description
+        (let [init (promise)]
+          ;; A version of its own, so the lease that the other case may still be releasing does not refuse this one.
+          (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
+            (with-redefs [config/is-prod?     true
+                          search.engine/init! (fn [_engine _opts]
+                                                (deliver init {:scope (mdb/worktree-scope), :leased? (search.lease/leased?)}))]
+              (is (=? {:search/index-not-found? true}
+                      (mdb/with-all-worktrees-scope
+                        (call #(try
+                                 (#'search.index/index-not-found! nil nil)
+                                 (catch clojure.lang.ExceptionInfo e
+                                   (ex-data e)))))))
+              (is (= {:scope mdb/default-worktree-scope, :leased? true}
+                     (deref init 10000 ::timed-out))))))))))
 
 (deftest ^:synchronized worktree-index-not-found-reports-whether-a-build-started-test
   (when config/ee-available?

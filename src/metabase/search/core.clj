@@ -21,6 +21,7 @@
    [metabase.startup.core :as startup]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [potemkin :as p]))
 
@@ -132,6 +133,7 @@
   [[metabase.search.engine/results]]."
   [e]
   (boolean (:search/index-not-found? (u/all-ex-data e))))
+
 (defn- report-failure!
   "Log an `operation` failure and count it unless it is expected contention or a lease abort."
   [operation e]
@@ -229,7 +231,7 @@
                                  (let [outcome (with-engine-lease engine "initialization"
                                                  #(search.engine/init! engine opts))]
                                    (when (and (:force-reset? opts) (not (:acquired? outcome)))
-                                     (throw (ex-info "Search index reset is busy; retry after the current operation finishes"
+                                     (throw (ex-info (tru "Another search index rebuild is running. Retry the reset after it finishes.")
                                                      {:engine engine, :type ::index-busy})))
                                    outcome))
                                engines)

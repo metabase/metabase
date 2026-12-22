@@ -1,10 +1,12 @@
-(ns metabase.search.lease-test
+(ns ^:synchronized metabase.search.lease-test
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.schema-migrations-test.impl :as migrations.impl]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
@@ -32,7 +34,6 @@
       (f))))
 
 ;; These tests exercise a new table, so isolate them in an app DB migrated from the current changelog.
-#_{:clj-kondo/ignore [:metabase/validate-deftest]}
 (use-fixtures :once with-current-schema!)
 
 (defn- coordinate []
@@ -959,6 +960,17 @@
       (finally
         (lease/release! claim)
         (delete-coordinate! coordinate)))))
+
+(deftest coordination-pool-follows-the-app-db-test
+  (let [pool #(mc/with-slot-lock @#'lease/coordination-pool
+                (#'lease/coordination-data-source))
+        id   (mdb/unique-identifier)
+        ours (pool)]
+    (is (identical? ours (pool)) "the pool is reused while the app DB stays the same")
+    (mt/with-dynamic-fn-redefs [mdb/unique-identifier (constantly (inc id))]
+      (is (not (identical? ours (pool))) "another app DB gets a pool of its own"))
+    (is (thrown? SQLException (.getConnection ^javax.sql.DataSource ours)) "the replaced pool is closed")
+    (is (true? (system/stop! @#'lease/coordination-pool)) "the system can stop the current pool")))
 
 (deftest coordination-pool-honours-app-db-restore-gate-test
   (let [coordinate (coordinate)

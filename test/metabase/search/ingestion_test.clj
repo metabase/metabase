@@ -188,6 +188,9 @@
                                                               (throw (ex-info "bad document" {}))
                                                               m))]
     (binding [search.ingestion/*fail-on-error* true]
+      (testing "up to 10 documents may fail, however small the rebuild"
+        (is (= 5 (count (into [] (#'search.ingestion/query->documents
+                                  (for [id (range 5 20)] {:id id, :model "card"})))))))
       (testing "1% of a large rebuild may fail, beyond the floor of 10"
         (is (= 1485 (count (into [] (#'search.ingestion/query->documents
                                      (for [id (range 1500)] {:id id, :model "card"})))))))

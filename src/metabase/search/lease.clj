@@ -58,9 +58,8 @@
   (system/mutable-component-handle ::coordination-pool (constantly nil)))
 
 (defn- close-coordination-pool! [{:keys [^PoolBackedDataSource pool]}]
-  (when pool
-    (locking mdb/c3p0-pool-monitor
-      (DataSources/destroy pool))))
+  (locking mdb/c3p0-pool-monitor
+    (DataSources/destroy pool)))
 
 (defn- configured-site-locale []
   (binding [i18n/*site-locale-override* nil]
@@ -82,17 +81,23 @@
 (defn- coordination-data-source
   "Return the isolated one-slot pool for the current application database. The caller holds the slot lock."
   []
-  (let [app-db-id (mdb/unique-identifier)
-        cached    (system/ensure-started! coordination-pool (constantly {}) close-coordination-pool!)]
+  (let [app-db-id   (mdb/unique-identifier)
+        ;; Read here, since the start function sees no component bindings and so would read the root app DB.
+        db-type     (mdb/db-type)
+        data-source (mdb/data-source)
+        start!      #(system/ensure-started!
+                      coordination-pool
+                      (fn [] {:app-db-id app-db-id, :pool (mdb/single-connection-pool-data-source db-type data-source)})
+                      close-coordination-pool!)
+        cached      (start!)]
     (if (= (:app-db-id cached) app-db-id)
       (:pool cached)
-      (let [pool (mdb/single-connection-pool-data-source (mdb/db-type) (mdb/data-source))]
-        (mc/reset! coordination-pool {:app-db-id app-db-id, :pool pool})
+      (do
         (try
-          (close-coordination-pool! cached)
+          (system/stop! coordination-pool)
           (catch Throwable e
             (log/warnf "Failed to close the previous search lease connection pool: %s" (ex-message e))))
-        pool))))
+        (:pool (start!))))))
 
 (defn- with-autocommit-connection
   [source f]
@@ -349,15 +354,15 @@
   "Abort if the configured site locale changed after the current lease was acquired.
   A claim with a blank `:lang_code`, as the semantic engine's has, is not compared: its coordinate names no locale."
   []
-  (when-let [{:keys [claim]} *lease-context*]
-    (let [current-locale (configured-site-locale)]
-      (when (and (seq (:lang_code claim))
-                 (not= (:site-locale claim) current-locale))
-        (record-event! claim :coordinate-obsolete)
-        (throw (ex-info "Search reindex coordinate became obsolete after the site locale changed"
-                        {:type ::coordinate-obsolete
-                         :lease-site-locale (:site-locale claim)
-                         :site-locale current-locale}))))))
+  (when-let [claim (:claim *lease-context*)]
+    (when (seq (:lang_code claim))
+      (let [current-locale (configured-site-locale)]
+        (when (not= (:site-locale claim) current-locale)
+          (record-event! claim :coordinate-obsolete)
+          (throw (ex-info "Search reindex coordinate became obsolete after the site locale changed"
+                          {:type ::coordinate-obsolete
+                           :lease-site-locale (:site-locale claim)
+                           :site-locale current-locale})))))))
 
 (defn- assert-current-in-transaction!
   "Fence the caller's current mutation transaction by renewing and locking its lease row."
@@ -404,8 +409,8 @@
   caller owns; and because tables created this way are always durable, the metadata rows tracking them must
   be equally durable or the index's structure ends up straddling two lifetimes (a table without its
   metadata after a test rollback).
-  Index structure contends with nothing the ambient transaction holds, so the deadlock that makes
-  [[do-with-mutation-connection]] join the caller does not apply.
+  `thunk` must not drop or alter a table that the ambient transaction has read or written: it would wait for a lock
+  that this same thread holds.
   Index content is the opposite: it follows [[do-with-mutation-connection]] so test writes roll back with
   their fixtures."
   [thunk]

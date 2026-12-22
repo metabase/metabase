@@ -295,11 +295,6 @@
   [enabled? :- :boolean]
   (t2/query [(if enabled? "SET SESSION innodb_ft_enable_stopword = ON" "SET SESSION innodb_ft_enable_stopword = OFF")]))
 
-(mu/defn commit!
-  "Commit the current transaction."
-  []
-  (t2/query ["commit"]))
-
 (mu/defn user-exists?
   "Whether a User with `user-id` exists."
   [user-id :- ::lib.schema.id/user]
@@ -832,11 +827,6 @@
       (t2/delete! :conn conn :search_index_lease
                   :engine expired-engine :version expired-version :lang_code expired-locale
                   :owner owner :expires_at [:<= now]))))
-
-(mu/defn non-destination-database-ids
-  "The ids of the Databases that are not routing destinations, or nil."
-  []
-  (t2/select-pks-set :model/Database :router_database_id nil))
 
 (mu/defn user-common-names
   "A map of User id to common name for the Users with `user-ids`."

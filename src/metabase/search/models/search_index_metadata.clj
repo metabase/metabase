@@ -30,7 +30,7 @@
 
 (defn indexes
   "The current 'pending' and 'active' indexes for the given coordinates, where they exist.
-  Reads on `conn`, or on a fresh connection when it is nil."
+  Reads on `conn`, or on the current connection when it is nil."
   [conn engine version]
   (let [pending-cut-off (t/minus (t/offset-date-time) pending-table-cut-off)]
     (->> (search.db/index-metadata conn engine version (i18n/site-locale-string))
@@ -57,13 +57,18 @@
    index-name :- :string]
   (search.db/delete-index-metadata-by-name! conn index-name))
 
-(defn create-pending!
+(mu/defn create-pending! :- :boolean
   "Create a 'pending' entry, unless one already exists.
   Return whether it was created.
   Writes on `conn` when given, so index structure can outlive a caller's transaction."
-  ([engine version index-name]
+  ([engine     :- :keyword
+    version    :- :string
+    index-name :- [:or :string :keyword]]
    (create-pending! nil engine version index-name))
-  ([conn engine version index-name]
+  ([conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    engine     :- :keyword
+    version    :- :string
+    index-name :- [:or :string :keyword]]
    ;; Clear out any expired records
    (search.db/delete-expired-pending-index-metadata! conn
                                                      {:engine engine, :lang-code (i18n/site-locale-string), :version version}
@@ -95,9 +100,12 @@
     index-name :- [:or :string :keyword]]
    (search.db/delete-non-active-index-metadata! conn engine version (i18n/site-locale-string) (name index-name))))
 
-(defn replace-pending!
+(mu/defn replace-pending! :- :boolean
   "Replace any pending metadata for this coordinate with `index-name`, writing on `conn`."
-  [conn engine version index-name]
+  [conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine     :- :keyword
+   version    :- :string
+   index-name :- [:or :string :keyword]]
   (let [lang-code (i18n/site-locale-string)]
     (search.db/delete-pending-index-metadata! conn engine version lang-code)
     (search.db/insert-index-metadata! conn {:engine     engine
@@ -107,11 +115,14 @@
                                             :index_name (name index-name)})
     true))
 
-(defn activate-named-pending!
+(mu/defn activate-named-pending! :- [:maybe :string]
   "Make `index-name` the active index on `conn` and return the active index name.
   When its pending row is gone, the existing active name comes back unchanged.
   Compare the result with the name you expected to promote."
-  [conn engine version index-name]
+  [conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+   engine     :- :keyword
+   version    :- :string
+   index-name :- [:or :string :keyword]]
   ;; Naming the index is what stops an old worker promoting a replacement owner's pending table.
   (let [lang-code  (i18n/site-locale-string)
         index-name (name index-name)]

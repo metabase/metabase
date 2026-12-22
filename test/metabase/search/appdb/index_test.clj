@@ -28,7 +28,6 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.connection :as u.conn]
-   [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
@@ -124,13 +123,14 @@
               documents [(document "1" "small") (document "2" text) (document "3" "small")]
               pending   (search.index/maybe-create-pending!)
               rebuild   (search.index/rebuild-context pending)]
-          (binding [i18n/*site-locale-override*      "en"
-                    search.ingestion/*fail-on-error* true]
-            (testing "PostgreSQL rejects the document"
-              (is (thrown-with-msg? Exception #"too long for tsvector"
-                                    (#'search.index/batch-update! pending [(second documents)]))))
-            (is (= {"card" 2} (search.index/index-docs! :search/reindexing documents rebuild)))
-            (is (= #{"1" "3"} (t2/select-fn-set :model_id pending)))))))))
+          ;; The stemmed copy needs an English configuration, and the setting takes precedence over the locale.
+          (mt/with-temporary-setting-values [search-language "english"]
+            (binding [search.ingestion/*fail-on-error* true]
+              (testing "PostgreSQL rejects the document"
+                (is (thrown-with-msg? Exception #"too long for tsvector"
+                                      (#'search.index/batch-update! pending [(second documents)]))))
+              (is (= {"card" 2} (search.index/index-docs! :search/reindexing documents rebuild)))
+              (is (= #{"1" "3"} (t2/select-fn-set :model_id pending))))))))))
 
 (deftest activate-exact-populated-table-test
   (search.tu/with-temp-index-table
@@ -240,6 +240,81 @@
                                (search.lease/coordinates :search.engine/appdb)
                                #(search.engine/reindex! :search.engine/appdb {})))))
             (is (false? (deref at-population 0 ::not-populated)))))))))
+
+(deftest leased-batch-write-fails-after-takeover-test
+  (when (search/supports-index?)
+    (with-temp-index-version "batch-takeover-test"
+      (mc/with-bindings {(search.index/indexes-handle) nil}
+        (search.index/reset-index!)
+        (let [coordinate (search.lease/coordinates :search.engine/appdb)
+              version    (:version coordinate)
+              table      (search.index/active-table)
+              document   {:model "card", :id "1", :name "Stale", :display_data {}, :legacy_input {}, :archived false}]
+          (try
+            (is (= ::search.lease/lease-lost
+                   (try
+                     (search.lease/do-with-lease
+                      coordinate
+                      (fn []
+                        (t2/update! :search_index_lease {:version version} {:owner (str (random-uuid))})
+                        (search.index/index-docs! :search/reindexing [document] (search.index/rebuild-context table))))
+                     (catch Exception e
+                       (:type (ex-data e))))))
+            (is (zero? (t2/count table)) "the stale owner's batch is not written")
+            (finally
+              (t2/delete! :search_index_lease :version version))))))))
+
+(deftest forced-reset-reports-a-held-lease-test
+  (when (search/supports-index?)
+    (with-temp-index-version "held-lease-test"
+      (mc/with-bindings {(search.index/indexes-handle) nil}
+        (search.index/reset-index!)
+        (let [active  (search.index/active-table)
+              timings @#'search.lease/default-timings
+              claim   (search.lease/try-acquire! (search.lease/coordinates :search.engine/appdb))]
+          (is (some? claim))
+          (try
+            (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])]
+              (with-redefs [search.lease/default-timings (assoc timings :acquire-timeout-ms 200)]
+                (is (= {:engine :search.engine/appdb, :type ::search/index-busy}
+                       (try
+                         (search/init-index! {:force-reset? true})
+                         (catch Exception e
+                           (ex-data e)))))))
+            (is (= active (:active (search.index/sync-tracking-atoms!))) "the active index is kept")
+            (finally
+              (search.lease/release! claim))))))))
+
+(deftest population-failure-policy-test
+  (when (search/supports-index?)
+    (with-temp-index-version "failure-policy-test"
+      (mc/with-bindings {(search.index/indexes-handle) nil}
+        (let [policies (atom [])]
+          (mt/with-dynamic-fn-redefs [search.engine/active-engines         (constantly [:search.engine/appdb])
+                                      search.ingestion/searchable-documents (fn [& _]
+                                                                              (swap! policies conj search.ingestion/*fail-on-error*)
+                                                                              [])]
+            (testing "a first build fills the active table, so it skips batches it cannot write"
+              (search/init-index! {:force-reset? false})
+              (is (= [:except-writes] @policies)))
+            (testing "a rebuild aborts rather than activate an incomplete index"
+              (search/reindex! {:async? false})
+              (is (= [:except-writes true] @policies)))))))))
+
+(deftest obsolete-locale-does-not-sync-tracking-test
+  (when (search/supports-index?)
+    (with-temp-index-version "obsolete-locale-test"
+      (mc/with-bindings {(search.index/indexes-handle) nil}
+        (search.index/reset-index!)
+        (mc/with-bindings {(search.index/indexes-handle) nil}
+          (is (= ::search.lease/coordinate-obsolete
+                 (try
+                   (search.lease/do-with-lease
+                    (assoc (search.lease/coordinates :search.engine/appdb) :site-locale "obsolete")
+                    #(search.index/ensure-ready!))
+                   (catch Exception e
+                     (:type (ex-data e))))))
+          (is (nil? @(search.index/indexes-handle)) "the process keeps the state it tracked"))))))
 
 (deftest staged-activation-refuses-caller-transaction-test
   (t2/with-transaction [_conn]
@@ -1061,28 +1136,32 @@
     (search.tu/with-temp-index-table
       (let [active-tbl  (search.index/active-table)
             pending-tbl (search.index/gen-table-name)
+            attempts    (atom 0)
             real-upsert specialization/batch-upsert!
             document    {:model "card" :id "savepoint-regression" :name "Savepoint regression"
                          :display_data {} :legacy_input {} :archived false}]
         (try
           (search.index/create-table! pending-tbl)
-          (mc/swap! (search.index/indexes-handle) assoc :pending pending-tbl)
+          (mc/swap! (search.index/indexes-handle) assoc-in [mdb/default-worktree-id :pending] pending-tbl)
           (with-redefs [specialization/batch-upsert!
                         (fn [conn table entries]
                           (if (= table pending-tbl)
-                            ;; Cause a real PostgreSQL statement error, which leaves the transaction aborted unless
-                            ;; safe-batch-upsert! rolls this attempt back to a savepoint.
-                            (t2/query conn {:select [:*], :from [:search_index_intentionally_missing]})
+                            (do
+                              (swap! attempts inc)
+                              ;; Cause a real PostgreSQL statement error, which leaves the transaction aborted unless
+                              ;; safe-batch-upsert! rolls this attempt back to a savepoint.
+                              (t2/query conn {:select [:*], :from [:search_index_intentionally_missing]}))
                             (real-upsert conn table entries)))]
             (let [result (search.lease/do-with-lease
                           (search.lease/coordinates :search.engine/appdb)
                           #(search.engine/update! :search.engine/appdb [document])
                           {:wait? false})]
               (is (:acquired? result) "the test acquired the reindex lease")))
+          (is (= 1 @attempts) "the pending write ran and failed")
           (is (= 1 (t2/count active-tbl :model "card" :model_id "savepoint-regression"))
               "the successful active write commits despite the skipped pending write")
           (finally
-            (mc/swap! (search.index/indexes-handle) dissoc :pending)
+            (mc/swap! (search.index/indexes-handle) update mdb/default-worktree-id dissoc :pending)
             (#'search.index/drop-table! pending-tbl)))))))
 
 (deftest when-index-created

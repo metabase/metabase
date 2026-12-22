@@ -2469,7 +2469,7 @@
                                                                {:acquired? (not= busy engine)})]
           (is (= {:engine     (name busy)
                   :error-code "search-index-busy"
-                  :message    "Search index reset is busy; retry after the current operation finishes"}
+                  :message    "Another search index rebuild is running. Retry the reset after it finishes."}
                  (mt/user-http-request :crowberto :post 409 "search/re-init")))
           (is (not-any? (comp #{:metabase-api/unhandled-errors :metabase-search/index-error} first) @events)
               "expected contention is not counted as an initialization or unhandled API error"))))))

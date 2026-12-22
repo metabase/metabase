@@ -440,7 +440,7 @@
     :cast                    ::call.cast
     :composite               ::call.composite
     :current-timestamp       ::call.current-timestamp
-    :clock-timestamp ::call.clock-timestamp
+    :clock-timestamp         ::call.clock-timestamp
     :current-timestamp-plus-ms ::call.current-timestamp-plus-ms
     :date-add                ::call.date-add
     :exists                  ::call.exists

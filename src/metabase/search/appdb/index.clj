@@ -273,6 +273,23 @@
    (when table
      (search.db/table-exists? conn (table-name table)))))
 
+(defn- request-late-init!
+  "Start to build the default worktree's index in the background, unless another build holds its lease."
+  []
+  ;; A lease cannot be acquired inside a transaction, and a future inherits the caller's.
+  (mdb/do-after-commit
+   #(future
+      (try
+        ;; The future keeps this thread's scope, which may be every worktree. The indexes it builds
+        ;; hold only the default worktree's rows, as in [[metabase.search.core/init-index!]].
+        (mdb/with-default-worktree-scope
+          (search.lease/do-with-lease
+           (search.lease/coordinates :search.engine/appdb)
+           (fn [] (search.engine/init! :search.engine/appdb {:force-reset? false}))
+           {:wait? false}))
+        (catch Exception e
+          (log/error e "The late initialization of the appdb search index failed"))))))
+
 (defn- index-not-found!
   "Throw because no search index can serve queries. `index-state` is the tracking state before the last sync, and
   `cause` is the query failure that showed the index was gone, if any. In prod, also start to build the index."
@@ -284,14 +301,7 @@
                          (some? (search.worktree/request-index-build!))
                          (do
                            (log/warn "Triggering a late initialization of the appdb search index.")
-                           (future
-                             (try
-                               ;; The future keeps this thread's scope, which may be every worktree. The indexes it builds
-                               ;; hold only the default worktree's rows, as in [[metabase.search.core/init-index!]].
-                               (mdb/with-default-worktree-scope
-                                 (search.engine/init! :search.engine/appdb {:force-reset? false}))
-                               (catch Exception e
-                                 (log/error e "The late initialization of the appdb search index failed"))))
+                           (request-late-init!)
                            true)))]
     (throw (ex-info "Search Index not found."
                     {:search/index-not-found? true
@@ -403,14 +413,14 @@
   "Delete the metadata of index coordinates no node has used for a week, then drop index tables with no metadata.
   Best effort: failures are logged and never propagate.
   Does nothing while mocking tables, where the pending table lives in the tracked index state with no metadata row.
-  Skips the drops while the caller holds a transaction, leaving those tables to a later sweep."
+  Does neither while the caller holds a transaction, leaving both to a later sweep."
   []
   (when-not *mocking-tables*
     (try
-      ;; The drops run on their own DDL connection and commit there, so inside a caller's transaction they would
-      ;; outlive its rollback on every database. A sweep outside the caller's transaction gets the rest.
+      ;; Both steps run on their own DDL connection and commit there, so inside a caller's transaction they would
+      ;; outlive its rollback on every database.
       (if (mdb/in-transaction?)
-        (log/debug "Deferring orphan index drops while the caller holds a transaction")
+        (log/debug "Deferring the search index sweep while the caller holds a transaction")
         (do
           (search.lease/do-with-ddl-connection
            #(search.db/delete-unused-index-metadata! % (index-coordinate) unused-index-grace-millis))
@@ -925,6 +935,8 @@
   (with-index-worktree-scope
     (mc/with-slot-lock indexes-component
       (when-not *mocking-tables*
+        ;; Syncing under an obsolete locale would track the old locale's tables for the whole process.
+        (search.lease/assert-coordinate-current!)
         ;; A lease covers one locale and version, while the table cache is shared by the process.
         (when (or (search.lease/leased?) (nil? (active-table)))
           (sync-tracking-atoms!)))
