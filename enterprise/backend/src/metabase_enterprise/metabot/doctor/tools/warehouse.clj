@@ -268,12 +268,15 @@
                 (task-history/database-failed-task-histories id failed-task-count (failed-since)))
     (auto-sync-lines)
     ["Each sync step has its own row. A `sync` row can say success while one of its steps failed."
-     (str "A task keeps the log lines that it logged while it ran, and a sync operation also keeps those of its "
-          "steps. So the ERROR and WARN lines of a `sync` row that says success can show a step that failed for one "
-          "table or field. A sync also logs WARN lines when nothing failed, for example when it repairs the metadata "
-          "of a field or when a table has too many fields. To read them, call read_task_logs with the task id. A task "
-          "keeps only its newest lines, so read_task_logs cannot show a line that is counted as not kept. If the task "
-          "ran recently on this node, read_logs can still have it.")
+     (str "A task keeps the log lines that Metabase code logged while it ran, and a sync operation also keeps those "
+          "of its steps. So the ERROR and WARN lines of a `sync` row that says success can show a step that failed "
+          "for one table or field. A sync also logs WARN lines when nothing failed, for example when it repairs the "
+          "metadata of a field or when a table has too many fields. To read them, call read_task_logs with the task "
+          "id. A task keeps only its newest lines, so read_task_logs cannot show a line that is counted as not "
+          "kept. If the task ran recently on this node, read_logs can still have it.")
+     (str "A task does not keep the lines that Java libraries log directly, such as a JDBC driver or the connection "
+          "pool. So a row with no counts does not show that there was no error: read_logs can have such a line for a "
+          "recent run on this node.")
      "A scheduled sync that cannot connect writes no row at all. So no failed rows does not show that sync works."])))
 
 (defrecord DatabaseStatusTool []

@@ -96,7 +96,7 @@
          variant [(str value) (URLEncoder/encode (str value) StandardCharsets/UTF_8)]]
      variant)))
 
-(mu/defn- secret-values :- [:vector :string]
+(mu/defn secret-values :- [:vector :string]
   "The configured values that error texts can quote and that the doctor does not show: the SMTP user and password, also
   those of the custom SMTP server of Metabase Cloud, the Slack app token, and the [[url-secrets]] and the
   [[auth-info-values]] of each webhook. It keeps only strings."

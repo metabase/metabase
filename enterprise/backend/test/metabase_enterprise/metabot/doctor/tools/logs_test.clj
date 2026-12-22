@@ -316,13 +316,71 @@
                  :model/TaskHistory {success-id :id} {:task "sync" :db_id nil :status :success :logs []}]
     (testing "a task that has not ended has no log lines yet"
       (is (str/includes? (run-task-logs {:task_id started-id}) "This task has not ended, so it has no log lines yet.")))
-    (testing "a task whose node stopped has no log lines"
-      (is (str/includes? (run-task-logs {:task_id unknown-id})
-                         "This task did not end: the node that ran it stopped. So it has no log lines.")))
+    (testing "an unknown task has no log lines, and its end time is the time of the cleanup"
+      (let [out (run-task-logs {:task_id unknown-id})]
+        (is (str/includes? out (str "This task has no recorded end: the node that ran it stopped, or its run took more "
+                                    "than 24 hours and can still go on. So it has no log lines.")))
+        (is (str/includes? out ", marked unknown "))
+        (is (not (str/includes? out ", ended ")))))
     (testing "a task that ended has no such line"
       (let [out (run-task-logs {:task_id success-id})]
         (is (not (str/includes? out "has not ended")))
-        (is (not (str/includes? out "did not end")))))))
+        (is (str/includes? out ", ended "))
+        (is (not (str/includes? out "no recorded end")))))))
+
+(deftest read-task-logs-no-stored-logs-test
+  (let [no-logs-line "This row has no stored log lines"]
+    (mt/with-temp [:model/TaskHistory {no-logs-id :id} {:task "persist-refresh" :db_id nil :status :success :logs nil}
+                   :model/TaskHistory {empty-id :id}   {:task "sync" :db_id nil :status :success :logs []}
+                   :model/TaskHistory {started-id :id} {:task "sync" :db_id nil :status :started :logs nil}]
+      (testing "an ended row that stored no logs says so"
+        (is (str/includes? (run-task-logs {:task_id no-logs-id}) no-logs-line)))
+      (testing "a task that logged nothing, or that has not ended, has no such line"
+        (is (not (str/includes? (run-task-logs {:task_id empty-id}) no-logs-line)))
+        (is (not (str/includes? (run-task-logs {:task_id started-id}) no-logs-line)))))))
+
+(deftest read-task-logs-log-context-test
+  (mt/with-temp [:model/Database    {db-id :id}   {:engine :h2 :details {:db "mem:doctor-task-logs-context"}}
+                 :model/TaskHistory {sync-id :id} {:task "sync" :db_id db-id :status :success :logs []}
+                 :model/TaskHistory {send-id :id} {:task "channel-send" :db_id nil :status :success :logs []}]
+    (testing "the header names the database of the task, as the lines have no log context"
+      (is (str/includes? (run-task-logs {:task_id sync-id})
+                         (str "They all belong to this task, on database " db-id "."))))
+    (testing "a task with no database does not claim one"
+      (let [out (run-task-logs {:task_id send-id})]
+        (is (str/includes? out "This task has no database"))
+        (is (not (str/includes? out "They all belong to this task")))))))
+
+(deftest read-task-logs-redacts-secrets-test
+  (mt/with-temporary-setting-values [email-smtp-password "hunter2-smtp"]
+    (mt/with-temp [:model/Channel _ {:name    "Heron hook"
+                                     :type    :channel/http
+                                     :details {:url         "https://hooks.example.com/T0K3N"
+                                               :auth-method "header"
+                                               :auth-info   {"Authorization" "Bearer s3cret"}}}]
+      (mt/with-model-cleanup [:model/TaskHistory]
+        (task-history/with-task-history {:task "channel-send"}
+          (log/warn (ex-info "outer" {} (Exception. "refused Bearer s3cret"))
+                    "Failed to send, retrying: https://hooks.example.com/T0K3N gave 401")
+          ;; the stored message is cut inside the password
+          (log/warn (str (str/join (repeat 3990 "x")) " hunter2-smtp and more text")))
+        (let [task-id (t2/select-one-pk :model/TaskHistory :task "channel-send" {:order-by [[:id :desc]]})
+              stored  (pr-str (t2/select-one-fn :logs :model/TaskHistory :id task-id))
+              out     (run-task-logs {:task_id task-id})]
+          (testing "the stored row holds the secrets, and the last one is cut"
+            (is (str/includes? stored "T0K3N"))
+            (is (str/includes? stored "Bearer s3cret"))
+            (is (str/includes? stored "hunter"))
+            (is (not (str/includes? stored "hunter2-smtp"))))
+          (testing "the output hides them in the message, in the exception and at the cut"
+            (is (str/includes? out "Failed to send, retrying: [redacted] gave 401"))
+            (is (str/includes? out "java.lang.Exception: refused [redacted]"))
+            (is (str/includes? out "x [redacted]..."))
+            (doseq [secret ["T0K3N" "s3cret" "hunter"]]
+              (is (not (str/includes? out secret)) secret)))
+          (testing "a search for a secret finds no event, and a search for the text around it does"
+            (is (str/includes? (run-task-logs {:task_id task-id :text "s3cret"}) "No event matches."))
+            (is (str/includes? (run-task-logs {:task_id task-id :text "gave 401"}) "1 event matches."))))))))
 
 (deftest read-task-logs-truncated-test
   (mt/with-temp [:model/TaskHistory {id :id} {:task   "send-pulse"
