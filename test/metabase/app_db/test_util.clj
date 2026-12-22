@@ -218,21 +218,51 @@
 (defn split-legacy-majors-into-deployments!
   "Give every legacy `vNN.` major in the changelog its own deployment (`mjr0NN`) with an `x.NN.0.0` ran-version row, as
   if the database had been upgraded release by release: a single update run covers many majors but records only one
-  deployment and one version, while the deployment-based rollback needs a boundary at every major. Version-less ids
-  keep their deployment. Version rows of deployments left without any changelog row are removed. Idempotent."
+  deployment and one version, while the deployment-based rollback needs a boundary at every major. Version-less ids and
+  synthetic `legacy-version-tracking` marker rows keep their deployment. Any untracked deployment owning version-less
+  rows is recorded at the next release major above the highest legacy major (or the highest already-recorded release
+  major, if higher) so rollback targets stay accurate without recording `dev-version`. Version rows of deployments left
+  without any changelog row are removed. Idempotent."
   [conn changelog-table]
-  (let [ids      (map :id (jdbc/query {:connection conn} (format-sql {:select [:id] :from [(keyword changelog-table)]})))
-        major-of (fn [id] (some-> (re-find #"^v(\d+)\." id) second parse-long))]
-    (doseq [[major block-ids] (sort-by key (group-by major-of (filter major-of ids)))]
-      (let [deployment-id (format "mjr%03d" major)]
+  (let [rows         (jdbc/query {:connection conn} (format-sql {:select [:id :filename :deployment_id]
+                                                                 :from   [(keyword changelog-table)]}))
+        real-rows    (remove versions/legacy-version-tracking-marker? rows)
+        major-of     (fn [id] (some-> (re-find #"^v(\d+)\." id) second parse-long))
+        legacy-rows  (filter (comp major-of :id) real-rows)
+        legacy-by-mj (sort-by key (group-by (comp major-of :id) legacy-rows))]
+    (doseq [[major block-rows] legacy-by-mj]
+      (let [deployment-id (format "mjr%03d" major)
+            block-ids     (mapv :id block-rows)]
         (jdbc/execute! {:connection conn}
                        (format-sql {:update (keyword changelog-table)
                                     :set    {:deployment_id deployment-id}
-                                    :where  [:in :id block-ids]}))
+                                    :where  [:and
+                                             [:in :id block-ids]
+                                             [:not= :filename "legacy-version-tracking"]]}))
         (versions/record-deployment-version! conn deployment-id (versions/major->version major) true)))
     (jdbc/execute! {:connection conn}
                    (format-sql
                     {:delete-from (keyword (versions/versions-table-name))
                      :where       [:not-exists {:select [1]
                                                 :from   [[(keyword changelog-table) :c]]
-                                                :where  [:= :c.deployment_id (u/qualified-key (versions/versions-table-name) :deployment_id)]}]}))))
+                                                :where  [:= :c.deployment_id (u/qualified-key (versions/versions-table-name) :deployment_id)]}]}))
+    (let [version-less-deps (into #{}
+                                  (comp (remove (comp major-of :id))
+                                        (keep :deployment_id))
+                                  real-rows)]
+      (when (seq version-less-deps)
+        (let [existing-rows  (jdbc/query {:connection conn}
+                                         (format-sql {:select [:deployment_id :metabase_version :ran_migrations]
+                                                      :from   [(keyword (versions/versions-table-name))]}))
+              tracked-deps   (into #{}
+                                   (comp (filter #(or (true? (:ran_migrations %)) (= 1 (:ran_migrations %))))
+                                         (map :deployment_id))
+                                   existing-rows)
+              highest-legacy (or (some-> (last legacy-by-mj) key) 0)
+              highest-known  (->> existing-rows
+                                  (keep (comp versions/version->major :metabase_version))
+                                  (remove versions/synthetic-dev-major?)
+                                  (reduce max 0))
+              target-major   (max (inc highest-legacy) highest-known)]
+          (doseq [deployment-id (remove tracked-deps version-less-deps)]
+            (versions/record-deployment-version! conn deployment-id (versions/major->version target-major) true)))))))

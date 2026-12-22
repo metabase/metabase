@@ -157,12 +157,13 @@ response from the CDN, is logged as an error, and tests that need that file migr
 A new changeset runs after the snapshot loads. If the drift test fails for a new changeset, check that an existing
 installation can apply it late. Fix the changeset, not the snapshot.
 
-To add a version, choose the last changeset to include. It must have a `vNN.` id. Create
+To add a version, choose the last cross-DB changeset to include (no `dbms:` restriction; version-less ids are
+supported for the first version-less major and carry `databasechangelog_version` rows). Create
 `test_resources/app_db_snapshots/<version>/meta.edn` with that id and the date of that changeset, for example:
 
 ```edn
-{:through-changeset-id "v67.2027-01-15T00:00:00"
- :executed-at          "2027-01-15T00:00:00Z"}
+{:through-changeset-id "ks9hno"
+ :executed-at          "2026-11-28T00:00:00Z"}
 ```
 
 `:executed-at` is the `dateexecuted` of every changelog row in the snapshot. The workflow never changes it, so

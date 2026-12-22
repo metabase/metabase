@@ -172,7 +172,11 @@
                                                 accept?)
                                     (ChangeSetFilterResult. accept? "decision according to range" (class this)))))]]
       (when track-versions?
-        (versions/ensure-version-tracking! conn database))
+        (versions/ensure-version-tracking! conn database)
+        ;; Rewind existing changelog rows (including any legacy-version-tracking marker just written) so back-to-back
+        ;; test runs on MySQL/MariaDB's second-precision DATEEXECUTED always sort strictly after prior deployments.
+        (when (versions/table-exists? changelog-table conn)
+          (mdb.test-util/age-changelog-rows! {:connection conn} changelog-table)))
       (liquibase/with-scope-locked liquibase
         ;; Calling .listUnrunChangeSets has the side effect of creating the Liquibase tables
         ;; and initializing checksums so that they match the ones generated in production.
