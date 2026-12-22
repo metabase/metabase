@@ -4694,6 +4694,7 @@
            global-system
            logger
            metabot
+           metabot.llm
            notification
            parameters
            permissions
@@ -4710,7 +4711,8 @@
            util
            util.config
            warehouses
-           warehouses.schema}}
+           warehouses.schema
+           enterprise/workspaces}}
 
   enterprise/mfa
   {:team "Security"
