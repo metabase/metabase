@@ -139,11 +139,15 @@ seed data, runs your changeset(s) when you call `migrate!`, and you assert on th
 ```
 
 See the macro's docstring for asserting on the rollback too. Run them on H2 and Postgres, and add MySQL when the
-change touches DDL or JSON columns. On H2, in a fresh JVM:
+change touches DDL or JSON columns. Each run is a fresh JVM:
 
 ```sh
 MB_DB_TYPE=h2 ./bin/test-agent :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
+./bin/mage start-db postgres latest
+./bin/test-agent --app-db=postgres :only '[metabase.app-db.schema-migrations-test/glossary-entity-id-test]'
 ```
+
+`MB_DB_*` in a worktree's `mise.local.toml` beats `MB_DB_TYPE=h2` in the shell. `--app-db` beats both.
 
 ## The app DB snapshot
 

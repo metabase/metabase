@@ -24,9 +24,10 @@
 #                     This sets the drivers tests query, not the app DB.
 #   --app-db=NAME     Use the app DB of the deps.edn alias :db/NAME, such as postgres-oldest or
 #                     mysql-latest: a container started by `./bin/mage start-db`. A bare postgres,
-#                     mysql or mariadb means the -latest one. Without it, tests use an H2 app DB.
+#                     mysql or mariadb means the -latest one. Without it, the app DB comes from
+#                     MB_DB_* in the environment or the worktree's mise.local.toml, else H2.
 #
-# Any extra arguments are forwarded directly to the clojure test command.
+# Any other --option is an error. Remaining arguments are forwarded to the clojure test command.
 # The :test alias uses port 0 (OS-assigned random port) so parallel runs never collide.
 
 set -euo pipefail
@@ -49,6 +50,10 @@ for arg in "$@"; do
   elif [[ "$arg" == --app-db=* ]]; then
     APP_DB_GIVEN=true
     APP_DB="${arg#--app-db=}"
+  elif [[ "$arg" == --* ]]; then
+    # The test runner ignores keys it does not know, so forwarding this would drop it silently.
+    echo "test-agent: unknown option ${arg}. Use --oss, --drivers=LIST or --app-db=NAME." >&2
+    exit 2
   else
     args+=("$arg")
   fi
@@ -66,14 +71,19 @@ if $INCLUDE_DRIVERS; then
 fi
 
 if $APP_DB_GIVEN; then
-  case "$APP_DB" in
-    postgres|mysql|mariadb) APP_DB="${APP_DB}-latest" ;;
-  esac
   DEPS_EDN="$(dirname "$0")/../deps.edn"
   APP_DB_NAMES="$(grep -o '^  :db/[a-z0-9-]*' "$DEPS_EDN" | sed 's/^  :db\///')"
+  if [[ -n "$APP_DB" ]] && grep -Fxq -- "${APP_DB}-latest" <<<"$APP_DB_NAMES"; then
+    APP_DB="${APP_DB}-latest"
+  fi
   if [[ -z "$APP_DB" ]] || ! grep -Fxq -- "$APP_DB" <<<"$APP_DB_NAMES"; then
-    echo "test-agent: no :db/${APP_DB} alias in deps.edn. Choose one of:" >&2
+    if [[ -z "$APP_DB" ]]; then
+      echo "test-agent: --app-db needs a name. Choose one of:" >&2
+    else
+      echo "test-agent: no :db/${APP_DB} alias in deps.edn. Choose one of:" >&2
+    fi
     sed 's/^/  /' <<<"$APP_DB_NAMES" >&2
+    echo "A name without -latest, such as postgres, means the -latest one." >&2
     exit 2
   fi
   ALIASES="${ALIASES}:db/${APP_DB}"
