@@ -14,6 +14,7 @@
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -1957,3 +1958,269 @@
                                  :status  "not_measured"
                                  :reason  {:code "baseline-not-green" :message message}}]}
                       (post-parts :crowberto 200 [[:file (archive-bytes archive)] [:health "true"]]))))))))))
+
+;;; ------------------------------ content that both the archive and this instance hold ------------------------------
+
+(def ^:private shared-eids
+  "The entity ids of the content that the archive and this instance both hold, by the kind of content."
+  {"card"    "adhocSharedCard000001"
+   "metric"  "adhocSharedMetric0001"
+   "segment" "adhocSharedSegment001"
+   "measure" "adhocSharedMeasure001"
+   "snippet" "adhocSharedSnippet001"})
+
+(defn- shared-content-files
+  "The archive's version of the content of [[shared-eids]], by kind: this instance's without its condition that a person
+  has a name."
+  []
+  (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+        counted    (mbql-stage {:source-table (people-ref) :aggregation [["count" {}]]})]
+    {"card"    {"collections/c/shared.yaml"
+                (card-entity (shared-eids "card") "question"
+                             (mbql-stage {:source-table (people-ref)
+                                          :fields       [(people-ref people-tbl "id") (people-ref people-tbl "name")]}))}
+     "metric"  {"collections/c/shared_metric.yaml" (card-entity (shared-eids "metric") "metric" counted)}
+     "segment" {"databases/d/shared_segment.yaml"
+                (definition-entity "Segment" (shared-eids "segment")
+                  (mbql-stage {:source-table (people-ref) :filters [["not-null" {} (people-ref people-tbl "id")]]}))}
+     "measure" {"databases/d/shared_measure.yaml" (definition-entity "Measure" (shared-eids "measure") counted)}
+     "snippet" {"collections/snippets/shared.yaml" {:name          "shared"
+                                                    :entity_id     (shared-eids "snippet")
+                                                    :creator_id    "someone@example.com"
+                                                    :content       "1 = 1"
+                                                    :template_tags {}
+                                                    :serdes/meta   [{:model "NativeQuerySnippet"}]}}}))
+
+(defn- do-with-shared-content
+  "Call `f` with this instance's version of the content of [[shared-eids]], and, by its kind, a query of the people that
+  reads it."
+  [f]
+  (let [mp       (mt/metadata-provider)
+        people   (lib/query mp (lib.metadata/table mp (mt/id :people)))
+        column   (fn [column-name] (some #(when (= column-name (:name %)) %) (lib/visible-columns people)))
+        id+name  (lib/with-fields people [(column "id") (column "name")])
+        named    #(lib/filter % (lib/not-null (column "name")))
+        counted  (named (lib/aggregate people (lib/count)))]
+    (mt/with-temp [:model/Card {card-id :id} {:entity_id     (shared-eids "card")
+                                              :database_id   (mt/id)
+                                              :dataset_query (named id+name)}
+                   :model/Card {metric-id :id} {:entity_id     (shared-eids "metric")
+                                                :type          :metric
+                                                :database_id   (mt/id)
+                                                :dataset_query counted}
+                   :model/Segment {segment-id :id} {:entity_id  (shared-eids "segment")
+                                                    :table_id   (mt/id :people)
+                                                    :definition (named people)}
+                   :model/Measure {measure-id :id} {:entity_id  (shared-eids "measure")
+                                                    :table_id   (mt/id :people)
+                                                    :definition (lib/aggregate people (lib/count (column "name")))}
+                   :model/NativeQuerySnippet {snippet-id :id} {:entity_id (shared-eids "snippet")
+                                                               :name      "shared"
+                                                               :content   "name IS NOT NULL"}]
+      (let [mp     (mt/metadata-provider)
+            people (lib/query mp people)]
+        (f {"card"    (lib/query mp (lib.metadata/card mp card-id))
+            "metric"  (lib/aggregate people (lib.metadata/metric mp metric-id))
+            "segment" (lib/filter (lib/query mp id+name) (lib.metadata/segment mp segment-id))
+            "measure" (lib/aggregate people (lib.metadata/measure mp measure-id))
+            "snippet" (-> (lib/native-query mp (str "SELECT id, name FROM " (data-testing.test-util/qualified :people)
+                                                    " WHERE {{snippet: shared}}"))
+                          (lib/with-template-tags {"snippet: shared" {:type         :snippet
+                                                                      :name         "snippet: shared"
+                                                                      :display-name "Shared"
+                                                                      :snippet-name "shared"
+                                                                      :snippet-id   snippet-id}}))})))))
+
+(defn- only-named-people
+  "An expectation that holds of the output of the transform writing `target-name`, over a query of [[do-with-shared-content]]
+  that reads the content of `kind`, only when that content leaves out the person without a name."
+  [kind target-name]
+  (let [output (data-testing.test-util/qualified (:schema (data-testing.test-util/table-ref :people)) target-name)]
+    {:type "empty"
+     :name "only named people"
+     :sql  (if (#{"metric" "measure"} kind)
+             (str "SELECT * FROM " output " AS o(n) WHERE n <> 1")
+             (str "SELECT * FROM " output " WHERE name IS NULL"))}))
+
+(defn- shared-content-statuses
+  "The status by kind of a test of each of `subject-eids`, the entity id of a transform by kind of content, which writes
+  `<prefix>_<kind>`, in an archive of `files`."
+  [prefix subject-eids files]
+  (let [tests   (into {}
+                      (map (fn [[kind subject-eid]]
+                             [(str "collections/tests/" kind ".yaml")
+                              (test-entity (subs (str "adhocShared" kind "Test00000000000") 0 21) subject-eid
+                                           [(people-with-a-nameless)]
+                                           [(only-named-people kind (str prefix "_" kind))])]))
+                      subject-eids)
+        results (:results (post-archive :crowberto 200 (merge files tests)))]
+    (into {}
+          (map (fn [kind] [kind (:status (result-for results (str "collections/tests/" kind ".yaml")))]))
+          (keys subject-eids))))
+
+(defn- statuses
+  "Each kind of [[shared-eids]] with `status`."
+  [status]
+  (update-vals shared-eids (constantly status)))
+
+(deftest adhoc-run-instance-subject-reads-archive-content-test
+  (testing "a transform that only this instance has reads the archive's version of content that both hold"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (do-with-shared-content
+         (fn [kind->query]
+           (let [eid        (fn [kind] (subs (str "adhocInst" kind "Subject000000000") 0 21))
+                 transforms (for [[kind query] kind->query]
+                              (assoc (instance-transform (eid kind))
+                                     :source {:type :query :query query}
+                                     :target {:type     "table"
+                                              :schema   (:schema (data-testing.test-util/table-ref :people))
+                                              :name     (str "adhoc_inst_" kind)
+                                              :database (mt/id)}))
+                 run        (fn [files]
+                              (shared-content-statuses "adhoc_inst" (into {} (map (juxt identity eid)) (keys kind->query))
+                                                       files))]
+             ((reduce (fn [thunk transform] #(mt/with-temp [:model/Transform _ transform] (thunk)))
+                      (fn []
+                        (testing "control: the archive does not hold it"
+                          (is (= (statuses "passed") (run {}))))
+                        (let [files (apply merge (vals (shared-content-files)))]
+                          (is (= (statuses "failed") (run files)))
+                          (testing "also when it is archived, as a saved run reads archived content"
+                            (is (= (statuses "failed") (run (update-vals files #(assoc % :archived true))))))))
+                      transforms)))))))))
+
+(deftest adhoc-run-archive-content-below-instance-card-test
+  (testing (str "an archive transform that reads a card of this instance reads the archive's version of the content that "
+                "both hold below it, at any depth")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (do-with-shared-content
+         (fn [kind->query]
+           (doseq [depth [1 2]]
+             (testing (str "under " depth " card(s) of this instance")
+               (let [top-eid    (fn [kind] (subs (str "adhocTop" kind "Card0000000000000") 0 21))
+                     reader-eid (fn [kind] (subs (str "adhocRead" kind "Card000000000000") 0 21))
+                     readers    (into {}
+                                      (map (fn [kind]
+                                             [(str "collections/transforms/" kind ".yaml")
+                                              (query-transform (reader-eid kind) (str "adhoc_read_" kind)
+                                                               (mbql-stage {:source-card (top-eid kind)}))]))
+                                      (keys kind->query))
+                     run        (fn [files]
+                                  (shared-content-statuses "adhoc_read"
+                                                           (into {} (map (juxt identity reader-eid)) (keys kind->query))
+                                                           (merge readers files)))
+                     with-top   (fn with-top [kind query levels thunk]
+                                  (mt/with-temp [:model/Card {card-id :id} (cond-> {:database_id   (mt/id)
+                                                                                    :dataset_query query}
+                                                                             (= 1 levels) (assoc :entity_id (top-eid kind)))]
+                                    (if (= 1 levels)
+                                      (thunk)
+                                      (let [mp (mt/metadata-provider)]
+                                        (with-top kind (lib/query mp (lib.metadata/card mp card-id)) (dec levels) thunk)))))]
+                 ((reduce (fn [thunk [kind query]] #(with-top kind query depth thunk))
+                          (fn []
+                            (testing "control: the archive does not hold it"
+                              (is (= (statuses "passed") (run {}))))
+                            (is (= (statuses "failed") (run (apply merge (vals (shared-content-files)))))))
+                          kind->query)))))))))))
+
+(deftest adhoc-run-instance-query-subjects-read-archive-content-test
+  (testing "a card, segment or measure that only this instance has reads the archive's version of content that both hold"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (do-with-shared-content
+         (fn [kind->query]
+           (let [mp      (mt/metadata-provider)
+                 people  (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                 id-of   (fn [model kind] (t2/select-one-pk model :entity_id (shared-eids kind)))
+                 output  (fn [condition] [{:type "empty" :name "named" :sql (str "SELECT * FROM {{output}} WHERE " condition)}])
+                 tests   (into {}
+                               (map (fn [[model subject-key subject-eid condition]]
+                                      [(str "collections/tests/" model ".yaml")
+                                       (subject-test model subject-key (subs (str "adhoc" model "000000000000000") 0 21)
+                                                     subject-eid [(people-with-a-nameless)] (output condition))]))
+                               [["CardTest" :card_id "adhocInstanceCard0001" "name IS NULL"]
+                                ["SegmentTest" :segment_id "adhocInstanceSegment1" "name IS NULL"]
+                                ["MeasureTest" :measure_id "adhocInstanceMeasure1" "result <> 1"]])
+                 results (fn [files] (into #{} (map (juxt :test_type (comp :from :subject) :status))
+                                           (:results (post-archive :crowberto 200 (merge files tests)))))]
+             (mt/with-temp [:model/Card    _ {:entity_id     "adhocInstanceCard0001"
+                                              :database_id   (mt/id)
+                                              :dataset_query (kind->query "card")}
+                            :model/Segment _ {:entity_id  "adhocInstanceSegment1"
+                                              :table_id   (mt/id :people)
+                                              :definition (lib/filter people (lib.metadata/segment
+                                                                              mp (id-of :model/Segment "segment")))}
+                            :model/Measure _ {:entity_id  "adhocInstanceMeasure1"
+                                              :table_id   (mt/id :people)
+                                              :definition (lib/aggregate people (lib.metadata/measure
+                                                                                 mp (id-of :model/Measure "measure")))}]
+               (testing "control: the archive does not hold it"
+                 (is (= #{["card" "instance" "passed"] ["segment" "instance" "passed"] ["measure" "instance" "passed"]}
+                        (results {}))))
+               (is (= #{["card" "instance" "failed"] ["segment" "instance" "failed"] ["measure" "instance" "failed"]}
+                      (results (apply merge (vals (shared-content-files))))))))))))))
+
+(deftest adhoc-run-archive-content-never-falls-back-test
+  (testing "a query of this instance that cannot read the archive's version of its content never reads this instance's"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (do-with-shared-content
+         (fn [kind->query]
+           (let [card     (first (vals ((shared-content-files) "card")))
+                 file     (first (keys ((shared-content-files) "card")))
+                 reader   (fn [kind eid]
+                            (assoc (instance-transform eid)
+                                   :source {:type :query :query (kind->query kind)}
+                                   :target {:type     "table"
+                                            :schema   (:schema (data-testing.test-util/table-ref :people))
+                                            :name     (str "adhoc_never_" kind)
+                                            :database (mt/id)}))
+                 run      (fn [kind entity]
+                            (first (:results (post-archive
+                                              :crowberto 200
+                                              {file entity
+                                               "collections/tests/reader.yaml"
+                                               (test-entity "adhocNeverFallsBack01"
+                                                            ({"card" "adhocNeverReader00001" "metric" "adhocNeverReader00002"} kind)
+                                                            [(people-with-a-nameless)]
+                                                            [(only-named-people kind (str "adhoc_never_" kind))])}))))
+                 refused  (fn [message] {:status "refused" :error {:message message}})]
+             (mt/with-temp [:model/Transform _ (reader "card" "adhocNeverReader00001")
+                            :model/Transform _ (reader "metric" "adhocNeverReader00002")]
+               (testing "control: the archive's card is another one"
+                 (is (=? {:status "passed"} (run "card" (assoc card :entity_id "adhocUnrelatedCard001")))))
+               (testing "the archive's card does not import"
+                 (is (=? (refused #"(?s).*No table found matching portable FK.*no_such_table.*")
+                         (run "card" (assoc card :dataset_query (mbql-stage (named-people-stage "no_such_table")))))))
+               (testing "the archive makes the metric a question"
+                 (is (=? (refused #"(?s).*metric.*") (run "metric" (assoc card :entity_id (shared-eids "metric"))))))
+               (testing "the archive's card is archived: it is read, as a saved run reads an archived card"
+                 (is (=? {:status "failed"} (run "card" (assoc card :archived true)))))
+               (testing "two Databases share the name that the archive's card gives"
+                 (mt/with-temp [:model/Database _ {:name (:name (mt/db)) :engine :h2 :details {}}]
+                   (is (=? (refused #"(?s).*More than one database on this instance is named.*") (run "card" card)))
+                   (testing "control: a card that the query does not read"
+                     (is (=? {:status "passed"} (run "card" (assoc card :entity_id "adhocUnrelatedCard001")))))))))))))))
+
+(deftest archive-content-provider-does-not-share-a-cache-test
+  (testing "the archive's version of a card is read although this instance's provider has cached this instance's version"
+    (mt/test-driver :postgres
+      (do-with-shared-content
+       (fn [_kind->query]
+         (let [card-id  (t2/select-one-pk :model/Card :entity_id (shared-eids "card"))
+               database {:id (mt/id) :name (:name (mt/db)) :engine :postgres}
+               card     (first (vals ((shared-content-files) "card")))
+               content  (data-testing.archive-content/build {[:model/Card (shared-eids "card")] card}
+                                                            {[:model/Card (shared-eids "card")] card-id}
+                                                            [] {} {(:name database) (:id database)})
+               filters  (fn [provider] (count (lib/filters (:dataset-query (lib.metadata/card provider card-id)))))]
+           (lib-be/with-metadata-provider-cache
+             ;; Both before either reads the card, as a run resolves the subjects of all its tests before it runs one.
+             (let [instance (lib-be/application-database-metadata-provider (mt/id))
+                   archive  (:provider (data-testing.archive-content/provider-and-store content database))]
+               (testing "premise: this instance's version has a filter"
+                 (is (= 1 (filters instance))))
+               (is (= 0 (filters archive)))))))))))

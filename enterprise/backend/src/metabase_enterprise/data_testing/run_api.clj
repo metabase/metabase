@@ -152,11 +152,13 @@
   A test runs against the transform, card (question, model or metric), segment or measure it names: the archive's, or
   else this instance's with that entity id; it is refused as a saved test of it would be, for example when it is
   archived. A fixture that an input names is found the same way, and so are the cards, segments, measures and snippets
-  that a subject from the archive uses, by entity id. A subject that only this instance has uses this instance's. A
-  table that an archive transform writes is read from the archive when this instance has no table, active or not, with
-  that schema and name; its columns are those the tests declare for it in `rows` and `fixture` inputs, of the types
-  their `cast_type` maps to. Databases, and the other Tables and Fields, resolve on this instance only, by name, and
-  are never created. A test whose subject names a reference that neither the archive nor this instance has is `error`.
+  that a subject uses, by entity id and at any depth: when the archive holds one, every query reads the archive's
+  version, also a query saved on this instance, and also when that version is archived, as a saved run reads archived
+  content. A table that an archive transform writes is read from the archive when this instance has no table, active or
+  not, with that schema and name; its columns are those the tests declare for it in `rows` and `fixture` inputs, of the
+  types their `cast_type` maps to. Databases, and the other Tables and Fields, resolve on this instance only, by name,
+  and are never created. A test whose subject names a reference that neither the archive nor this instance has is
+  `error`.
 
   Limits:
   - A table that the archive serves gets no columns from an `sql` input, nor from an input whose `table` leaves out
@@ -165,8 +167,6 @@
     reads it.
   - An archive transform that an import skips, because an older export left it without its source database, supplies
     nothing: its tests are `error`, the table it writes is not served, and the columns its tests declare do not count.
-  - A subject that only this instance has reads this instance's cards, segments, measures and snippets, also when the
-    archive changes them. A test of it can therefore pass although the archive changes what its subject reads.
   - A table that the archive serves has no column statistics, so a test whose subject bins a numeric column of it is
     `refused`, unless filters in the same stage of the query give that column both a minimum and a maximum.
   - When this instance has a table that an archive transform writes, a subject reads that table with the columns it
@@ -175,8 +175,9 @@
   - Archive content of a Database other than the subject's is an `error`.
   - A card whose query is the MBQL 4 of an older export over another card, with the database
     `database/__virtual`, is an `error`: its Database is not resolved.
-  - A subject whose query uses archive content cannot read a column of this instance that is sensitive, retired or
-    inactive. One whose query uses none can, as its query then resolves on this instance alone.
+  - Archive content that a subject uses cannot read a column of this instance that is sensitive, retired or inactive,
+    and neither can a subject from the archive whose own query names archive content. One whose own query names none
+    can, as that query then resolves on this instance alone.
   - Archive content that a subject uses but that does not import makes its test `refused`, with the import's
     message. Archive content that no subject uses is not read.
   - A segment or measure on a table that neither this instance nor an archive transform has makes the test of a

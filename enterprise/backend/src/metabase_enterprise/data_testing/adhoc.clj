@@ -1,10 +1,10 @@
 (ns metabase-enterprise.data-testing.adhoc
   "Ad hoc runs: the transform, card, segment and measure tests in a serialization archive, each run against the entity
   it names and with the fixtures its inputs name. Each of those entities and each fixture is the archive's, or else
-  this instance's. So is each card, metric, measure, segment and snippet that the query of an archive's entity uses;
-  the query of an entity that only this instance has uses this instance's. A table that an archive transform writes is
-  the archive's only when this instance has no table, active or not, with its schema and name (see
-  [[data-testing.archive-content]]). A test in the archive of another type is refused. Nothing is saved."
+  this instance's. So is each card, metric, measure, segment and snippet that their queries use, at any depth, also
+  when the query that names it is saved on this instance. A table that an archive transform writes is the archive's
+  only when this instance has no table, active or not, with its schema and name (see [[data-testing.archive-content]]).
+  A test in the archive of another type is refused. Nothing is saved."
   (:require
    [java-time.api :as t]
    [malli.error :as me]
@@ -110,23 +110,22 @@
          (get-in entity [:target :database])]))
 
 (mu/defn- transform-definition :- ::data-testing.subject/transform
-  "The archive Transform `entity` as the runner takes an unsaved transform. When its source uses the archive
+  "The archive Transform `entity` as the runner takes an unsaved transform. When its source names the archive
   `content` and its source Database, of `databases` by name, is on this instance, the source is imported against the
-  archive, then this instance, and its query carries the metadata provider of both; else it is imported against this
-  instance alone."
+  archive, then this instance; else against this instance alone. Its query carries the metadata provider of both,
+  since what it names on this instance may read archive content."
   [{transform-name :name :keys [description] :as entity} :- :map
    content            :- ::data-testing.archive-content/content
    databases          :- [:map-of :string :map]
    provider-and-store :- ifn?]
   (let [database (databases (get-in entity [:source :query :database]))
-        ;; Only when it has to: the archive's store finds no sensitive, retired or inactive column, which an import
-        ;; against this instance alone does.
-        {:keys [provider store]} (when (and database
-                                            (data-testing.archive-content/uses-content?
-                                             content (get-in entity [:source :query])))
-                                   (provider-and-store database))
-        source   (first (data-testing.archive-content/import-column (or store serialization/app-db-store)
-                                                                    :model/Transform :source [entity]))]
+        {:keys [provider store]} (some-> database provider-and-store)
+        ;; The archive's store only when it has to be: it finds no sensitive, retired or inactive column, which an
+        ;; import against this instance alone does.
+        store    (if (and store (data-testing.archive-content/uses-content? content (get-in entity [:source :query])))
+                   store
+                   serialization/app-db-store)
+        source   (first (data-testing.archive-content/import-column store :model/Transform :source [entity]))]
     {:name        transform-name
      :description description
      :source      (cond-> source
@@ -188,7 +187,9 @@
                                                          "because that database was deleted before the "
                                                          "transform was exported. An import skips such a "
                                                          "transform, so its tests do not run."))}
-                        (instance eid) {:from :instance :transform (instance eid)}
+                        (instance eid) {:from      :instance
+                                        :transform (data-testing.archive-content/instance-subject
+                                                    :model/Transform content (instance eid) provider-and-store)}
                         :else          {:from nil})]))
           eids)))
 
@@ -257,7 +258,10 @@
                  [eid (if-let [entity (archived eid)]
                         (archive-query-subject test-model entity shared content databases provider-and-store)
                         (if-let [subject (instance eid)]
-                          (checked-query-subject test-model :instance subject data-testing.db/active-table-exists?)
+                          (checked-query-subject test-model :instance
+                                                 (data-testing.archive-content/instance-subject
+                                                  subject-model content subject provider-and-store)
+                                                 data-testing.db/active-table-exists?)
                           {:from nil}))]))
           eids)))
 
@@ -436,7 +440,8 @@
                      (when-let [db-id (db-ids database)] [db-id schema table-name]))
         present  (data-testing.db/existing-tables (into [] (keep target-ref) targets))
         targets  (into [] (remove (comp present target-ref)) targets)]
-    {:content (data-testing.archive-content/build in-archive targets columns-by-table db-ids)
+    {:content (data-testing.archive-content/build in-archive (data-testing.db/content-ids (keys in-archive)) targets
+                                                  columns-by-table db-ids)
      :db-rows db-rows}))
 
 (mu/defn- saved-test-model? :- :boolean

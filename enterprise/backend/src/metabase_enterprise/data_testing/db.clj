@@ -839,6 +839,15 @@
    entity-ids :- [:sequential :string]]
   (app-db/select-batched #(t2/select model :entity_id [:in %]) entity-ids))
 
+(mu/defn content-ids :- [:map-of [:tuple :keyword :string] ms/PositiveInt]
+  "The ids of the rows of this instance among `model+entity-ids`, `[model entity-id]` keys, by those keys."
+  [model+entity-ids :- [:maybe [:sequential [:tuple :keyword :string]]]]
+  (into {}
+        (mapcat (fn [[model entity-ids]]
+                  (map (juxt (juxt (constantly model) :entity_id) :id)
+                       (app-db/select-batched #(t2/select [model :id :entity_id] :entity_id [:in %]) entity-ids))))
+        (u/group-by first second model+entity-ids)))
+
 (mu/defn active-table-exists?
   "Whether a Table with `table-id` exists and is active. Sync marks a Table inactive when its table is dropped."
   [table-id :- ::lib.schema.id/table]

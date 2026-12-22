@@ -2,10 +2,12 @@
   "What an archive transform's query may use from the archive in an ad hoc run: its cards (questions, models and
   metrics), measures, segments and snippets, and the target table of each archive transform. Nothing is written.
 
-  Each of them gets an id that no row on this instance has: counting down from the largest int, per request. An import
-  of the transform's query resolves a reference against the archive first, then against this instance, through a
-  [[serialization.mp/import-store]]. The query then carries a metadata provider that serves the archive's content
-  before this instance's, so the QP compiles it as if the content were saved.
+  Content that this instance holds too, with the same entity id, gets this instance's id, since the queries saved here
+  refer to content by id. Everything else gets an id that no row on this instance has: counting down from the largest
+  int, per request. An import of the transform's query resolves a reference against the archive first, then against
+  this instance, through a [[serialization.mp/import-store]]. The query then carries a metadata provider that serves
+  the archive's content before this instance's, so the QP compiles it as if the content were saved, whichever query
+  reads it and at any depth.
 
   A target table is served only when this instance has no table with its schema and name, since the store finds
   tables in the app DB first. Its columns are the ones the tests of the run declare for it, with the base type their
@@ -15,11 +17,13 @@
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata.cached-provider :as lib.metadata.cached-provider]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.protocol.mp :as serialization.mp]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
@@ -67,9 +71,11 @@
 
 (mu/defn build :- ::content
   "The `::content` of one request. `entities` are the archive's content entities, raw, by `[model entity-id]`;
-  `targets` the `:target` of each archive transform; `columns-by-table` the columns that the tests declare for each
-  `[schema name]` table; `db-ids` the ids of the Databases the archive names, by name."
+  `instance-ids` the ids of those that this instance holds too, by the same key; `targets` the `:target` of each
+  archive transform; `columns-by-table` the columns that the tests declare for each `[schema name]` table; `db-ids` the
+  ids of the Databases the archive names, by name."
   [entities         :- [:map-of [:tuple :keyword :string] :map]
+   instance-ids     :- [:map-of [:tuple :keyword :string] ::content-id]
    targets          :- [:sequential :map]
    columns-by-table :- [:map-of [:tuple [:maybe :string] :string] [:sequential :map]]
    db-ids           :- [:map-of :string ::lib.schema.id/database]]
@@ -79,7 +85,7 @@
         table-ids  (drop (count entity-ks) ids)
         column-ids (drop (count targets) table-ids)
         columns    (mapv #(get columns-by-table [(:schema %) (:name %)] []) targets)]
-    {:entities (zipmap entity-ks (map (fn [k id] {:id id :entity (entities k)}) entity-ks ids))
+    {:entities (zipmap entity-ks (map (fn [k id] {:id (instance-ids k id) :entity (entities k)}) entity-ks ids))
      :tables   (mapv (fn [{:keys [database schema] table-name :name} id cols col-ids]
                        {:id       id
                         :database database
@@ -250,32 +256,40 @@
    :metadata/segment              :model/Segment
    :metadata/native-query-snippet :model/NativeQuerySnippet})
 
+(defn- check-one-database
+  "Throw when the archive's `entity` names the Database `database` by a name that another one on this instance shares."
+  [content {db-name :name} entity]
+  (when (and (= db-name (or (get-in entity [:dataset_query :database]) (get-in entity [:definition :database])))
+             (not (contains? (:db-ids content) db-name)))
+    (throw (ex-info (tru "More than one database on this instance is named {0}, so the archive could mean any of them."
+                         (pr-str db-name))
+                    {:database db-name}))))
+
 (defn- content-provider
-  "A metadata provider of the archive's content in `content`, each imported with `store` when first read."
-  [content store]
-  (let [stubs (into {}
-                    (map (fn [[[model entity-id] {:keys [id entity]}]]
-                           [[model entity-id]
+  "A metadata provider of the archive's content in `content` for queries of the Database `database`, each imported with
+  `store` when first read."
+  [content database store]
+  (let [stubs (u/group-by ffirst
+                          (fn [[[model] {:keys [id entity]}]]
                             {:stub (cond-> {:id id :name (:name entity) :archived false}
                                      (= :model/Card model) (assoc :type (card-type entity)))
-                             :full (delay (imported store model id entity))}]))
-                    (:entities content))]
+                             :full (delay
+                                     (check-one-database content database entity)
+                                     (imported store model id entity))})
+                          (:entities content))]
     (reify lib.metadata.protocols/MetadataProvider
       (database [_] nil)
       (metadatas [_ spec]
-        (let [metadata-type (:lib/type spec)
-              model         (metadata-type-models metadata-type)]
+        (let [metadata-type (:lib/type spec)]
           (into []
-                (comp (filter (fn [[[m]]] (= m model)))
-                      (map val)
-                      (filter #(seq (sequence (lib.metadata.protocols/default-spec-filter-xform spec) [(:stub %)])))
+                (comp (filter #(seq (sequence (lib.metadata.protocols/default-spec-filter-xform spec) [(:stub %)])))
                       (map #(assoc @(:full %) :lib/type metadata-type)))
-                stubs)))
+                (stubs (metadata-type-models metadata-type)))))
       (setting [_ _] nil))))
 
 (mu/defn uses-content? :- :boolean
-  "Whether the exported `query` names any of `content`: an archive card, metric, measure, segment or snippet, or a
-  table that an archive transform writes, or a column of one."
+  "Whether the exported `query` itself names any of `content`: an archive card, metric, measure, segment or snippet, or
+  a table that an archive transform writes, or a column of one."
   [content :- ::content
    query   :- [:maybe :map]]
   (let [targets (into #{} (map (juxt :database :schema :name)) (:tables content))]
@@ -298,7 +312,10 @@
         tables   (lib/composed-metadata-provider (targets-provider content database) instance)
         table-id #(first (serialization/column-ids (serialization.mp/import-store tables) :model/Table [%] {}))
         store    (serialization.mp/import-store tables (content-store content table-id))]
-    {:provider (lib/composed-metadata-provider (content-provider content store) tables)
+    ;; With a cache of its own: lib caches a card by id, so this instance's provider, which other reads of the request
+    ;; share, can hold this instance's version of one.
+    {:provider (lib.metadata.cached-provider/cached-metadata-provider
+                (lib/composed-metadata-provider (content-provider content database store) tables))
      :store    store}))
 
 ;;; ------------------------------------------- subjects -------------------------------------------
@@ -307,12 +324,28 @@
   "The column that holds the query of each model a test can run besides a transform."
   {:model/Card :dataset_query, :model/Segment :definition, :model/Measure :definition})
 
+(mu/defn instance-subject :- :map
+  "`subject`, this instance's row of `model`, with a query that reads the archive's version of the `content` that both
+  hold. `provider-and-store-of` gives the provider and store of a Database, as [[provider-and-store]] does."
+  [model                 :- [:enum :model/Transform :model/Card :model/Segment :model/Measure]
+   content               :- ::content
+   subject               :- :map
+   provider-and-store-of :- ifn?]
+  (let [path  (if (= :model/Transform model) [:source :query] [(query-keys model)])
+        db-id (get-in subject (conj path :database))]
+    (if (and db-id (seq (:entities content)))
+      (let [database (lib.metadata.protocols/database (lib-be/application-database-metadata-provider db-id))]
+        (assoc-in subject (conj path :lib/metadata)
+                  (:provider (provider-and-store-of (select-keys database [:id :name :engine])))))
+      subject)))
+
 (mu/defn query-subject :- [:map [:subject :map] [:active-table? ifn?]]
   "The archive's card, segment or measure `entity`, of `model`, as a test runs it, with the id `content` gives it; and
   `:active-table?`, whether a table its query may read is active, as its `check-testable` takes it. Its query is
-  imported against the archive, then this instance, when it uses archive content (see [[uses-content?]]), else against
-  this instance alone, and carries the metadata provider of what it was imported against. `database` is this
-  instance's Database that the query names, or nil when there is none, which fails the import;
+  imported against the archive, then this instance, when it names archive content (see [[uses-content?]]), else against
+  this instance alone. Either way it carries the metadata provider of both, since what it names on this instance may
+  read archive content. `database` is this instance's Database that the query names, or nil when there is none, which
+  fails the import;
   `provider-and-store-of` gives the provider and store of a Database, as [[provider-and-store]] does."
   [model                 :- [:enum :model/Card :model/Segment :model/Measure]
    content               :- ::content
@@ -321,11 +354,8 @@
    provider-and-store-of :- ifn?]
   (let [query-key   (query-keys model)
         read-entity (checked model entity)
-        {:keys [provider store]}
-        (if (and database (uses-content? content (get entity query-key)))
-          (provider-and-store-of database)
-          {:provider (some-> database :id lib-be/application-database-metadata-provider)
-           :store    serialization/app-db-store})
+        {:keys [provider store]} (some-> database provider-and-store-of)
+        store       (if (and store (uses-content? content (get entity query-key))) store serialization/app-db-store)
         query       (first (import-column store model query-key [read-entity]))
         query       (cond->> query provider (lib/query provider))]
     {:subject       (cond-> {:id        (get-in content [:entities [model (:entity_id entity)] :id])
