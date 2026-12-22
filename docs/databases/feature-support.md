@@ -83,7 +83,7 @@ Metabase supports these features on every database on this page:
 | [JSON unfolding](../data-modeling/metadata/json-unfolding.md)     | ❌             | ❌               | ✅        | ✅          | ❌          | ✅          | ❌       | ✅       | ✅          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ❌          | ❌      | ❌                 | ❌       |
 | [Query transforms](../data-modeling/transforms/query.md)          | ❌             | ✅               | ✅        | ✅          | ❌          | ❌          | ✅       | ❌       | ✅          | ✅     | ❌      | ✅          | ❌      | ✅         | ❌         | ✅          | ❌      | ❌                 | ❌       |
 | [Python transforms](../data-modeling/transforms/python.md)        | ❌             | ✅               | ✅        | ✅          | ❌          | ❌          | ✅       | ✅       | ✅          | ✅     | ❌      | ✅          | ❌      | ✅         | ❌         | ✅          | ❌      | ❌                 | ❌       |
-| [Transform tests](../data-modeling/transforms/tests.md)           | ❌             | ✅               | ❌        | ✅          | ❌          | ❌          | ✅       | ❌       | ✅          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ✅          | ❌      | ❌                 | ❌       |
+| [Transform tests](../data-modeling/tools/tests.md)           | ❌             | ✅               | ❌        | ✅          | ❌          | ❌          | ✅       | ❌       | ✅          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ✅          | ❌      | ❌                 | ❌       |
 
 ## Writing data
 
