@@ -1,0 +1,35 @@
+.scroll {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.actions {
+  flex-shrink: 0;
+}
+
+.summaryList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.avatar {
+  font-size: 11px;
+  width: 28px;
+  height: 28px;
+}
+
+.added,
+.create {
+  color: var(--mb-color-feedback-positive);
+}
+
+.removed,
+.delete {
+  color: var(--mb-color-feedback-negative);
+}
+
+.changed,
+.update {
+  color: var(--mb-color-core-blue-saturated);
+}

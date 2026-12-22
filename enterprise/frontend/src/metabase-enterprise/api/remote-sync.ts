@@ -8,15 +8,19 @@ import type {
   ExportChangesResponse,
   ExportPreflightResponse,
   GetBranchesResponse,
+  GetRemoteSyncChangeDiffRequest,
   HasRemoteChangesResponse,
   ImportChangesRequest,
   ImportChangesResponse,
+  RemoteSyncChangeDiff,
   RemoteSyncChangesResponse,
   RemoteSyncHasSyncedContentResponse,
   RemoteSyncIsDirtyResponse,
   RemoteSyncTask,
   RemoteSyncWorktree,
   RemoteSyncWorktreeId,
+  RevertRemoteSyncChangeRequest,
+  RevertRemoteSyncChangeResponse,
   StashChangesRequest,
   StashChangesResponse,
   TestRemoteSyncConnectionRequest,
@@ -44,6 +48,35 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
         tag("remote-sync-changes"),
         ...provideRemoteSyncContentTags(),
       ],
+    }),
+    getRemoteSyncChangeDiff: builder.query<
+      RemoteSyncChangeDiff,
+      GetRemoteSyncChangeDiffRequest
+    >({
+      query: (params) => ({
+        method: "GET",
+        url: "/api/ee/remote-sync/dirty/diff",
+        params,
+      }),
+      providesTags: () => [
+        tag("remote-sync-changes"),
+        ...provideRemoteSyncContentTags(),
+      ],
+    }),
+    revertRemoteSyncChange: builder.mutation<
+      RevertRemoteSyncChangeResponse,
+      RevertRemoteSyncChangeRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/ee/remote-sync/dirty/revert",
+        body,
+      }),
+      invalidatesTags: (_, error) =>
+        invalidateTags(error, [
+          tag("remote-sync-changes"),
+          ...invalidateEnterpriseRemoteSyncContentTags(),
+        ]),
     }),
     getRemoteSyncHasSyncedContent: builder.query<
       RemoteSyncHasSyncedContentResponse,
@@ -237,6 +270,8 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
 
 export const {
   useGetRemoteSyncChangesQuery,
+  useGetRemoteSyncChangeDiffQuery,
+  useRevertRemoteSyncChangeMutation,
   useGetRemoteSyncHasSyncedContentQuery,
   useGetRemoteSyncIsDirtyQuery,
   useLazyGetRemoteSyncIsDirtyQuery,

@@ -4,6 +4,7 @@ import type {
   ExportPreflightResponse,
   GetBranchesResponse,
   HasRemoteChangesResponse,
+  RemoteSyncChangeDiff,
   RemoteSyncDirtyItem,
   RemoteSyncHasSyncedContentResponse,
   RemoteSyncIsDirtyResponse,
@@ -18,6 +19,7 @@ import {
   createMockGetBranchesResponse,
   createMockHasRemoteChangesResponse,
   createMockImportChangesResponse,
+  createMockRemoteSyncChangeDiff,
   createMockRemoteSyncChangesResponse,
   createMockRemoteSyncHasSyncedContentResponse,
   createMockRemoteSyncIsDirtyResponse,
@@ -47,6 +49,12 @@ export function setupRemoteSyncDirtyEndpoint(
 
 export function setupRemoteSyncDirtyEndpointError() {
   fetchMock.get("path:/api/ee/remote-sync/dirty", 500);
+}
+
+export function setupRemoteSyncChangeDiffEndpoint(
+  diff: RemoteSyncChangeDiff = createMockRemoteSyncChangeDiff(),
+) {
+  fetchMock.get("path:/api/ee/remote-sync/dirty/diff", diff);
 }
 
 export function setupRemoteSyncHasSyncedContentEndpoint(

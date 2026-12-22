@@ -13,6 +13,7 @@
 (p/import-vars
  [metabase.revisions.models.revision
   describe-columns
+  editors-since
   revisions
   same-definition?
   snapshot]

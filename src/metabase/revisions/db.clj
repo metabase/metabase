@@ -201,6 +201,28 @@
                       (concat (map vector (repeat "Card") card-ids)
                               (map vector (repeat "Dashboard") dashboard-ids))))
 
+(mu/defn changes-since
+  "The `:model`, `:model_id` and `:timestamp` of the Revisions of the rows `refs`, `[model-name model-id]` pairs, made
+  after `since`, or of all of them for a nil `since`, each with the `:user_id`, `:email`, `:first_name` and
+  `:last_name` of the User who made it."
+  [refs  :- [:sequential [:tuple :string ms/PositiveInt]]
+   since :- [:maybe ms/TemporalInstant]]
+  (mdb/select-batched (fn [refs]
+                        (t2/query {:select [:r.model :r.model_id :r.timestamp
+                                            [:u.id :user_id] :u.email :u.first_name :u.last_name]
+                                   :from   [[(t2/table-name :model/Revision) :r]]
+                                   :join   [[(t2/table-name :model/User) :u] [:= :u.id :r.user_id]]
+                                   :where  [:and
+                                            (into [:or]
+                                                  (map (fn [[model-name pairs]]
+                                                         [:and
+                                                          [:= :r.model model-name]
+                                                          [:in :r.model_id (mapv second pairs)]]))
+                                                  (group-by first refs))
+                                            (when since
+                                              [:> :r.timestamp since])]}))
+                      refs))
+
 (mu/defn delete-revisions-for-entities!
   "Delete the Revisions of the rows of the model named `model-name` with `model-ids`, returning the number deleted."
   [model-name :- :string

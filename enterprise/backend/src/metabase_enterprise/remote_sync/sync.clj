@@ -66,15 +66,16 @@
 
 (defn- commit!
   "Commits the files of the loaded `merged` documents whose blob ids differ from those of the `theirs` documents of the
-  tip of `branch`, and deletes the files only `theirs` has, returning the new version, or nil when no file changes."
-  [repo branch tip theirs merged message]
+  tip of `branch`, and deletes the files only `theirs` has, as `author` (see [[protocol/commit!]]), returning the new
+  version, or nil when no file changes."
+  [repo branch tip theirs merged message author]
   (let [current (file-ids theirs)
         desired (file-ids merged)
         changed (filter #(some (fn [[path id]] (not= id (get current path))) (content/file-ids %)) (vals merged))
         changes (merge (into {} (mapcat content/files) changed)
                        (into {} (comp (remove desired) (map #(vector % nil))) (keys current)))]
     (when (seq changes)
-      (protocol/commit! repo branch tip changes message))))
+      (protocol/commit! repo branch tip changes message author))))
 
 (defn- delete-rows!
   "Deletes the rows the loaded documents `ours` with the keys `ks` are exported from, each after the rows that depend on
@@ -133,7 +134,7 @@
 
 (defn- push-once!
   "Pushes as [[push!]] does, once."
-  [repo branch base-version {:keys [force? merge? message report] :or {report no-report}}]
+  [repo branch base-version {:keys [force? merge? message author report] :or {report no-report}}]
   (let [{:keys [tip base ours theirs remote-changed?]} (state repo branch base-version)
         ours                       (content/assoc-paths (content/load-documents repo ours (keys ours)))
         {:keys [merged conflicts]} (if (and merge? (not force?))
@@ -159,7 +160,7 @@
             version (serialization/with-import-transaction
                       (when merge?
                         (apply! repo ours merged))
-                      (commit! repo branch tip theirs merged message))]
+                      (commit! repo branch tip theirs merged message author))]
         {:status  :success
          :version (or version tip)
          :outcome (if version
@@ -167,9 +168,9 @@
                     {:kind "push-skipped"})}))))
 
 (defn push!
-  "Pushes the synced content of the app DB to `branch` of `repo` with the commit `message`, overwriting a remote that
-  changed since `base-version` when `force?`, merging it in, also into the app DB, when `merge?`, and stopping
-  otherwise."
+  "Pushes the synced content of the app DB to `branch` of `repo` with the commit `message` by `author` (see
+  [[protocol/commit!]]), overwriting a remote that changed since `base-version` when `force?`, merging it in, also into
+  the app DB, when `merge?`, and stopping otherwise."
   [repo branch base-version options]
   (retry-when-changed #(push-once! repo branch base-version options)))
 
@@ -239,14 +240,72 @@
       (retry-when-changed #(pull-tip! repo tip base-version options)))))
 
 (defn local-changes
-  "The `{:key :status :doc}` of each synced entity of the app DB that changed since the `base` documents of the tree it
-  last synced with: `create`, `update`, or `delete` for one `ours` lacks, with the loaded document of the side that has
-  it, documents of `repo`."
+  "The `{:key :status :doc :before :after}` of each synced entity of the app DB that changed since the `base`
+  documents of the tree it last synced with: `create`, `update`, or `delete` for one `ours` lacks, with the loaded
+  document of the side that has it, and those of the last sync and now, nil on the side that lacks it, documents of
+  `repo`."
   [repo base ours]
   (let [changed (changed-keys ours base)
         ours    (content/load-documents repo ours changed)
         base    (content/load-documents repo base changed)]
-    (for [k changed]
-      (if-let [doc (get ours k)]
-        {:key k :status (if (contains? base k) "update" "create") :doc doc}
-        {:key k :status "delete" :doc (get base k)}))))
+    (for [k changed
+          :let [before (get base k)
+                after  (get ours k)]]
+      {:key    k
+       :status (cond (nil? after) "delete" before "update" :else "create")
+       :doc    (or after before)
+       :before before
+       :after  after})))
+
+(defn- revert-problems
+  "For people, how putting back the entities with the keys `ks` as the `base` documents of the last sync have them,
+  which makes the app DB, whose documents are `ours`, hold `merged`, would break a reference: an entity put back that
+  uses one the app DB no longer syncs, or an entity changed since the last sync that uses one the revert deletes, all
+  documents of `repo`."
+  [repo base ours merged ks]
+  (let [reverted (set ks)
+        restored (filterv #(contains? merged %) ks)
+        deleted  (into #{} (remove #(contains? merged %)) ks)
+        changed  (when (seq deleted)
+                   (filterv #(and (not (reverted %)) (not (content/same? (get merged %) (get base %)))) (keys merged)))
+        merged   (content/load-documents repo merged (concat restored changed))
+        gone     (remote-sync.dependencies/escaped-dependencies merged (set restored) (constantly true))
+        broken   (when (seq deleted)
+                   (remote-sync.dependencies/escaped-dependencies merged (set changed) deleted))
+        others   (into (set (keys gone)) (keys broken))
+        ours     (content/load-documents repo ours (filter #(contains? ours %) others))
+        base     (content/load-documents repo base (filter #(contains? base %) others))
+        label    #(str "\"" (apply remote-sync.merge/label % (filter :entity [(get merged %) (get ours %) (get base %)])) "\"")
+        names    #(str/join ", " (map label (sort-by str %)))]
+    (concat
+     (for [[k referrers] gone]
+       (tru "{0} uses {1}, which was deleted or stopped syncing since the last sync. Revert {2} first."
+            (names referrers) (label k) (label k)))
+     (for [[k referrers] broken]
+       (tru "{0} uses {1}, which reverting would delete. Revert {2} first, or remove {3} from it."
+            (names referrers) (label k) (names referrers) (label k))))))
+
+(defn- revert-once!
+  "Reverts as [[revert!]] does, once."
+  [repo base-version ks]
+  (let [ours    (content/local-documents)
+        base    (content/tree-documents repo base-version ours)
+        ks      (filterv #(not (content/same? (get ours %) (get base %))) (distinct ks))
+        merged  (reduce (fn [docs k]
+                          (if-let [doc (get base k)]
+                            (assoc docs k doc)
+                            (dissoc docs k)))
+                        ours
+                        ks)
+        problems (revert-problems repo base ours merged ks)]
+    (if (seq problems)
+      {:status :error :message (str/join " " problems)}
+      {:status :success :count (if (seq ks) (apply! repo ours merged) 0)})))
+
+(defn revert!
+  "Discards the changes since the last sync, at `base-version` of `repo`, of the synced entities with the keys `ks`:
+  loads their documents of that version into the app DB, and deletes those added since. Stops when that would leave a
+  synced entity using one that is gone, returning `{:status :error :message}`, and otherwise returns `{:status
+  :success :count}`, how many entities changed. Changes nothing else, and the app DB still syncs from `base-version`."
+  [repo base-version ks]
+  (retry-when-changed #(revert-once! repo base-version ks)))

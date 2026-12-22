@@ -21,9 +21,10 @@
     yet; nil for a repository without branches.")
   (version [repo branch]
     "The version at the tip of `branch` as last fetched, or nil when there is no such branch.")
-  (commit! [repo branch parent changes message]
+  (commit! [repo branch parent changes message] [repo branch parent changes message author]
     "Commits `changes`, a map from path to content, nil to delete the file, on top of `parent`, the version at the tip
-    of `branch`, and pushes it, returning the new version; throws when the remote branch moved on.")
+    of `branch`, and pushes it, returning the new version; throws when the remote branch moved on. `author`, a
+    `{:name :email}` map, is the author of the commit, which Metabase authors when it is nil.")
   (create-branch! [repo branch version]
     "Creates `branch` at `version` and pushes it.")
   (check-connection [repo] [repo settings]

@@ -259,6 +259,9 @@
   (commit! [_ _branch _parent _changes _message]
     (throw (read-only-error)))
 
+  (commit! [_ _branch _parent _changes _message _author]
+    (throw (read-only-error)))
+
   (create-branch! [_ _branch _version]
     (throw (read-only-error)))
 

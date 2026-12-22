@@ -183,17 +183,65 @@ export type RemoteSyncItem<
   };
 }[TModel];
 
+export type RemoteSyncDirtyItemKey = string;
+
+export type RemoteSyncEditor = {
+  id: UserId;
+  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  last_changed_at: string;
+  count: number;
+};
+
+export type RemoteSyncChangeAction = "add" | "remove" | "change";
+
+export type RemoteSyncChangeSummaryLine = {
+  action: RemoteSyncChangeAction;
+  text: string;
+};
+
 export type RemoteSyncDirtyItem<
   TModel extends RemoteSyncItemModel = RemoteSyncItemModel,
 > = {
   [M in TModel]: {
     id: RemoteSyncItemId;
+    key: RemoteSyncDirtyItemKey;
     model: M;
     name: string;
     sync_status: RemoteSyncDirtyItemStatus;
     data: RemoteSyncItemData<M> | null;
+    changed_by: RemoteSyncEditor[];
+    summary: RemoteSyncChangeSummaryLine[];
   };
 }[TModel];
+
+export type RemoteSyncFileDiff = {
+  name: string;
+  before: string | null;
+  after: string | null;
+};
+
+export type RemoteSyncChangeDiff = {
+  key: RemoteSyncDirtyItemKey;
+  path: string | null;
+  before: string | null;
+  after: string | null;
+  resources: RemoteSyncFileDiff[];
+};
+
+export type GetRemoteSyncChangeDiffRequest = {
+  key: RemoteSyncDirtyItemKey;
+};
+
+export type RevertRemoteSyncChangeRequest = {
+  key: RemoteSyncDirtyItemKey;
+};
+
+export type RevertRemoteSyncChangeResponse = {
+  status: "success";
+  count: number;
+};
 
 export type RemoteSyncUnsyncedDependenciesErrorData = {
   message: string;
@@ -207,6 +255,7 @@ export type RemoteSyncUnsyncedDependenciesError = {
 
 export type RemoteSyncChangesResponse = {
   dirty: RemoteSyncDirtyItem[];
+  last_synced_at: string | null;
 };
 
 export type RemoteSyncHasSyncedContentResponse = {

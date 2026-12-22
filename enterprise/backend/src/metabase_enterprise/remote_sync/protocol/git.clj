@@ -248,7 +248,10 @@
   (version [_ branch]
     (some-> (object-id (.getRepository ^Git @git) (branch-ref branch)) .name))
 
-  (commit! [_ branch parent changes message]
+  (commit! [this branch parent changes message]
+    (protocol/commit! this branch parent changes message nil))
+
+  (commit! [_ branch parent changes message author]
     (let [repo (.getRepository ^Git @git)]
       (with-open [inserter (.newObjectInserter repo)
                   reader   (.newObjectReader repo)
@@ -269,11 +272,13 @@
                                  (.setObjectId entry blob)))))
               (.add editor (DirCacheEditor$DeletePath. path))))
           (.finish editor)
-          (let [author    (PersonIdent. "Metabase Library" "library@metabase.com")
+          (let [committer (PersonIdent. "Metabase Library" "library@metabase.com")
                 commit-id (.insert inserter (cond-> (doto (CommitBuilder.)
                                                       (.setTreeId (.writeTree index inserter))
-                                                      (.setAuthor author)
-                                                      (.setCommitter author)
+                                                      (.setAuthor (if author
+                                                                    (PersonIdent. ^String (:name author) ^String (:email author))
+                                                                    committer))
+                                                      (.setCommitter committer)
                                                       (.setMessage ^String message))
                                               parent-id (doto (.setParentId parent-id))))]
             (.flush inserter)

@@ -1,7 +1,10 @@
+import { useState } from "react";
 import { t } from "ttag";
+import _ from "underscore";
 import * as Yup from "yup";
 
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
+import { getUserId } from "metabase/current-user";
 import {
   Form,
   FormErrorMessage,
@@ -13,12 +16,16 @@ import {
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import {
+  Box,
   Button,
   FocusTrap,
   Group,
+  Icon,
   List,
   Modal,
+  Paper,
   Radio,
+  SegmentedControl,
   Stack,
   Text,
 } from "metabase/ui";
@@ -27,13 +34,21 @@ import {
   useGetExportPreflightQuery,
   useGetRemoteSyncChangesQuery,
 } from "metabase-enterprise/api";
-import type { ExportPreflightResponse } from "metabase-types/api";
+import type {
+  ExportPreflightResponse,
+  RemoteSyncDirtyItem,
+  RemoteSyncDirtyItemKey,
+  RemoteSyncEditor,
+} from "metabase-types/api";
 
 import { trackPushChanges } from "../../../analytics";
 import type { SyncTask } from "../types";
 
+import { ChangeDetails } from "./ChangeDetails";
 import { ChangesList } from "./ChangesList";
-import { getDefaultCommitMessage } from "./utils";
+import S from "./PushModal.module.css";
+import type { ChangesGrouping } from "./types";
+import { getDefaultCommitMessage, getEditorName } from "./utils";
 
 type PushModalProps = {
   opened: boolean;
@@ -57,7 +72,12 @@ function getPushSchema() {
 
 export function PushModal({ opened, onTaskStarted, onClose }: PushModalProps) {
   return (
-    <Modal opened={opened} title={t`Push changes`} size="lg" onClose={onClose}>
+    <Modal
+      opened={opened}
+      title={t`Review and push changes`}
+      size="80rem"
+      onClose={onClose}
+    >
       <FocusTrap.InitialFocus />
       <PushModalBody onTaskStarted={onTaskStarted} onClose={onClose} />
     </Modal>
@@ -71,6 +91,7 @@ type PushModalBodyProps = {
 
 function PushModalBody({ onTaskStarted, onClose }: PushModalBodyProps) {
   const applicationName = useSelector(getApplicationName);
+  const currentUserId = useSelector(getUserId);
   const defaultMessage = getDefaultCommitMessage(applicationName);
   const {
     data: changes,
@@ -116,13 +137,19 @@ function PushModalBody({ onTaskStarted, onClose }: PushModalBodyProps) {
     >
       <Form>
         <Stack gap="lg">
-          <ChangesList entities={changes.dirty} />
+          <ReviewChanges items={changes.dirty} />
           {preflight.has_changes && <RemoteChanges preflight={preflight} />}
-          <FormTextarea
-            name="message"
-            label={t`Commit message`}
-            placeholder={defaultMessage}
-          />
+          <Stack gap="xs">
+            <FormTextarea
+              name="message"
+              label={t`Commit message`}
+              placeholder={defaultMessage}
+            />
+            <AttributionNote
+              items={changes.dirty}
+              currentUserId={currentUserId}
+            />
+          </Stack>
           <FormErrorMessage />
           <Group justify="flex-end" gap="sm">
             <Button variant="subtle" onClick={onClose}>{t`Cancel`}</Button>
@@ -131,6 +158,97 @@ function PushModalBody({ onTaskStarted, onClose }: PushModalBodyProps) {
         </Stack>
       </Form>
     </FormProvider>
+  );
+}
+
+type ReviewChangesProps = {
+  items: RemoteSyncDirtyItem[];
+};
+
+function ReviewChanges({ items }: ReviewChangesProps) {
+  const [grouping, setGrouping] = useState<ChangesGrouping>("location");
+  const [selectedKey, setSelectedKey] = useState<RemoteSyncDirtyItemKey | null>(
+    null,
+  );
+  const selectedItem =
+    items.find((item) => item.key === selectedKey) ?? items[0];
+  const editorCount = _.uniq(
+    items.flatMap((item) => item.changed_by.map((editor) => editor.id)),
+  ).length;
+
+  return (
+    <Paper withBorder radius="sm" className={S.review}>
+      <Stack gap={0} className={S.listPane}>
+        <Group
+          justify="space-between"
+          wrap="nowrap"
+          px="md"
+          py="sm"
+          className={S.listHeader}
+        >
+          <Stack gap={0}>
+            <Text fw="bold">{t`Changes`}</Text>
+            <Text fz="sm" c="text-secondary">
+              {editorCount > 0
+                ? t`${items.length} items · ${editorCount} people`
+                : t`${items.length} items`}
+            </Text>
+          </Stack>
+          <SegmentedControl
+            value={grouping}
+            onChange={(value) =>
+              setGrouping(value === "person" ? "person" : "location")
+            }
+            data={[
+              { value: "location", label: t`By location` },
+              { value: "person", label: t`By person` },
+            ]}
+          />
+        </Group>
+        <Box className={S.listBody}>
+          <ChangesList
+            entities={items}
+            grouping={grouping}
+            selectedKey={selectedItem?.key}
+            onSelect={setSelectedKey}
+          />
+        </Box>
+      </Stack>
+      <Box p="md" className={S.detailsPane}>
+        {selectedItem ? (
+          <ChangeDetails key={selectedItem.key} item={selectedItem} />
+        ) : (
+          <Text c="text-secondary">{t`There are no changes to push.`}</Text>
+        )}
+      </Box>
+    </Paper>
+  );
+}
+
+type AttributionNoteProps = {
+  items: RemoteSyncDirtyItem[];
+  currentUserId: number | undefined;
+};
+
+function AttributionNote({ items, currentUserId }: AttributionNoteProps) {
+  const coAuthors = _.uniq(
+    items
+      .flatMap((item) => item.changed_by)
+      .filter((editor) => editor.id !== currentUserId),
+    false,
+    (editor: RemoteSyncEditor) => editor.id,
+  );
+  const names = coAuthors.map(getEditorName).join(", ");
+
+  return (
+    <Group gap="xs" wrap="nowrap" align="flex-start">
+      <Icon name="info" c="text-secondary" size={14} mt={2} />
+      <Text fz="sm" c="text-secondary">
+        {coAuthors.length > 0
+          ? t`The commit is authored by you, lists who changed what, and credits ${names} as co-authors.`
+          : t`The commit is authored by you and lists who changed what.`}
+      </Text>
+    </Group>
   );
 }
 

@@ -3,6 +3,7 @@ import type {
   IconName,
   RemoteSyncDirtyItem,
   RemoteSyncDirtyItemStatus,
+  RemoteSyncEditor,
 } from "metabase-types/api";
 
 import {
@@ -126,4 +127,53 @@ export function groupChanges(changes: RemoteSyncDirtyItem[]): ChangesGroup[] {
   });
 
   return [...groups.values()];
+}
+
+export type EditorGroup = {
+  key: string;
+  editor: RemoteSyncEditor | null;
+  items: RemoteSyncDirtyItem[];
+};
+
+const UNATTRIBUTED_GROUP_KEY = "unattributed";
+
+/**
+ * The changes grouped by the people who made them, the person who changed something last first. A change that several
+ * people made is in each of their groups, and the changes nobody is known to have made are in a last group with a
+ * `null` editor.
+ */
+export function groupChangesByEditor(
+  changes: RemoteSyncDirtyItem[],
+): EditorGroup[] {
+  const groups = new Map<string, EditorGroup>();
+
+  changes.forEach((change) => {
+    if (change.changed_by.length === 0) {
+      const group = groups.get(UNATTRIBUTED_GROUP_KEY) ?? {
+        key: UNATTRIBUTED_GROUP_KEY,
+        editor: null,
+        items: [],
+      };
+      group.items.push(change);
+      groups.set(UNATTRIBUTED_GROUP_KEY, group);
+      return;
+    }
+
+    change.changed_by.forEach((editor) => {
+      const key = `user-${editor.id}`;
+      const group = groups.get(key) ?? { key, editor, items: [] };
+      if (editor.last_changed_at > (group.editor?.last_changed_at ?? "")) {
+        group.editor = editor;
+      }
+      group.items.push(change);
+      groups.set(key, group);
+    });
+  });
+
+  return [...groups.values()].sort((a, b) => {
+    if (a.editor == null || b.editor == null) {
+      return a.editor == null ? 1 : -1;
+    }
+    return b.editor.last_changed_at.localeCompare(a.editor.last_changed_at);
+  });
 }

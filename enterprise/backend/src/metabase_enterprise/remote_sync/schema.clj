@@ -92,17 +92,63 @@
                   [:data    data]
                   [:used_by {:optional true} [:sequential [:ref ::item]]]]])))
 
+(mr/def ::editor
+  "A user who changed a synced row since the last sync, with the time of their last change and how many changes they
+  made."
+  [:map {:closed true}
+   [:id              pos-int?]
+   [:email           :string]
+   [:first_name      [:maybe :string]]
+   [:last_name       [:maybe :string]]
+   [:last_changed_at ms/TemporalInstant]
+   [:count           pos-int?]])
+
+(mr/def ::change-summary
+  "A line of what a change of a synced entity since the last sync does, for people, and whether it adds, removes or
+  changes something."
+  [:map {:closed true}
+   [:action [:enum "add" "remove" "change"]]
+   [:text   :string]])
+
 (mr/def ::dirty-item
   "A synced row changed since the last sync, as the client lists it: an item (see `::item`) with the name the change
-  gives it and its status, with id 0 and no `:data` when its row no longer exists."
+  gives it and its status, with id 0 and no `:data` when its row no longer exists; its `:key`, which names the change to
+  `GET /dirty/diff` and `POST /dirty/revert`; the users who changed it since the last sync, the one who changed it last
+  first, none when its model keeps no revisions; and what the change does, in a few lines."
   (into [:multi {:dispatch :model}]
         (for [[model data] item-data]
           [model [:map {:closed true}
                   [:id          :int]
+                  [:key         :string]
                   [:model       [:= model]]
                   [:name        [:maybe :string]]
                   [:sync_status :string]
-                  [:data        [:maybe data]]]])))
+                  [:data        [:maybe data]]
+                  [:changed_by  [:sequential ::editor]]
+                  [:summary     [:sequential ::change-summary]]]])))
+
+(mr/def ::revert-response
+  "Schema for POST /dirty/revert response: how many synced entities the revert changed."
+  [:map {:closed true}
+   [:status [:= "success"]]
+   [:count  :int]])
+
+(mr/def ::file-diff
+  "A file of a synced entity, at the last sync (`:before`) and now (`:after`), nil on the side that lacks it."
+  [:map {:closed true}
+   [:name   :string]
+   [:before [:maybe :string]]
+   [:after  [:maybe :string]]])
+
+(mr/def ::diff-response
+  "Schema for GET /dirty/diff response: the YAML of a changed synced entity at the last sync and now, nil on the side
+  that lacks it, the path of its YAML file at the last sync, and its resource files that changed."
+  [:map {:closed true}
+   [:key       :string]
+   [:path      [:maybe :string]]
+   [:before    [:maybe :string]]
+   [:after     [:maybe :string]]
+   [:resources [:sequential ::file-diff]]])
 
 (mr/def ::import-response
   "Schema for POST /import response."
@@ -123,7 +169,8 @@
 (mr/def ::dirty-response
   "Schema for GET /dirty response."
   [:map
-   [:dirty [:sequential ::dirty-item]]])
+   [:dirty          [:sequential ::dirty-item]]
+   [:last_synced_at [:maybe ms/TemporalInstant]]])
 
 (mr/def ::export-response
   "Schema for POST /export response."

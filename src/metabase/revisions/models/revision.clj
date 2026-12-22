@@ -22,6 +22,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.humanize :as mu.humanize]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
    [toucan2.model :as t2.model]))
@@ -348,6 +349,34 @@
    id    :- pos-int?]
   (let [model-name (name model)]
     (revisions.db/revisions model-name id)))
+
+(defn- editor
+  "The User who made `changes`, Revisions of one row by one User, with the `:timestamp` of the latest of them and their
+  `:count`."
+  [changes]
+  (let [latest (first (sort-by :timestamp #(compare %2 %1) changes))]
+    {:id              (:user_id latest)
+     :email           (:email latest)
+     :first_name      (:first_name latest)
+     :last_name       (:last_name latest)
+     :last_changed_at (:timestamp latest)
+     :count           (count changes)}))
+
+(mu/defn editors-since :- [:map-of [:tuple :string pos-int?] [:sequential [:map [:id pos-int?]]]]
+  "The Users who changed each of the rows `refs`, `[model-name model-id]` pairs such as `[\"Card\" 1]`, after `since`,
+  or ever for a nil `since`, by ref, the one who changed it last first; each with the `:last_changed_at` time of their
+  last change and the `:count` of their changes. A row that nobody changed, or of a model without Revisions, has none."
+  [refs  :- [:sequential [:tuple :string pos-int?]]
+   since :- [:maybe ms/TemporalInstant]]
+  (if (empty? refs)
+    {}
+    (into {}
+          (map (fn [[ref changes]]
+                 [ref (->> (vals (group-by :user_id changes))
+                           (map editor)
+                           (sort-by :last_changed_at #(compare %2 %1))
+                           vec)]))
+          (group-by (juxt :model :model_id) (revisions.db/changes-since refs since)))))
 
 (mu/defn revisions+details
   "Fetch `revisions` for `model` with `id` that the current user may see, and add details. Diffs and descriptions

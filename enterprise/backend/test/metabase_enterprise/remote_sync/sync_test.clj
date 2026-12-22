@@ -250,6 +250,7 @@
       (default-branch [_ settings] (protocol/default-branch repo settings))
       (version [_ branch] (protocol/version repo branch))
       (commit! [_ branch parent changes message] (protocol/commit! repo branch parent changes message))
+      (commit! [_ branch parent changes message author] (protocol/commit! repo branch parent changes message author))
       (create-branch! [_ branch version] (protocol/create-branch! repo branch version))
       (check-connection [_] (protocol/check-connection repo))
       (check-connection [_ settings] (protocol/check-connection repo settings))

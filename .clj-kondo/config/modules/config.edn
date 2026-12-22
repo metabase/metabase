@@ -4901,6 +4901,7 @@
            premium-features
            queries
            remote-sync
+           revisions
            segments.schema
            serialization
            settings

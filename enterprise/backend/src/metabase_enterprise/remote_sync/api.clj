@@ -1,9 +1,14 @@
 (ns metabase-enterprise.remote-sync.api
   "`/api/ee/remote-sync` endpoints."
   (:require
+   [clojure.edn :as edn]
    [clojure.set :as set]
+   [clojure.string :as str]
+   [java-time.api :as t]
+   [medley.core :as m]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
+   [metabase-enterprise.remote-sync.describe :as describe]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
    [metabase-enterprise.remote-sync.models.remote-sync-task :as remote-sync.task]
    [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
@@ -18,11 +23,16 @@
    [metabase.api.routes.common :refer [+auth]]
    [metabase.events.core :as events]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.revisions.core :as revisions]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.time ZoneOffset)
+   (java.time.format DateTimeFormatter)))
 
 (set! *warn-on-reflection* true)
 
@@ -114,23 +124,228 @@
               row   (synced-items (vec pks))]
           [(row-ref model row) row])))
 
-(defn- dirty-items
-  "The `changes` as the client lists them (see `::remote-sync.schema/change`)."
+(defn- change-key
+  "The `key` under which the client names the change of the entity with the key `k`, which [[parse-change-key]] reads
+  back."
+  [k]
+  (pr-str k))
+
+(defn- parse-change-key
+  "The key of the entity whose change the client names `s` (see [[change-key]]), throwing a 400 unless it names one."
+  [s]
+  (let [k (try (edn/read-string s) (catch Exception _ nil))]
+    (api/check-400 (and (vector? k) (= 2 (count k)) (qualified-keyword? (first k)))
+                   (tru "Not the key of a change: {0}" s))
+    k))
+
+(defn- last-synced-at
+  "When the app DB last synced, or nil when it never did."
+  []
+  (:ended_at (remote-sync.db/last-synced-task)))
+
+(defn- editors
+  "The users who changed each of the rows `refs`, `[model pk]` pairs, since `since`, by ref (see
+  [[revisions/editors-since]])."
+  [refs since]
+  (let [by-name (revisions/editors-since (into []
+                                               (comp (filter (comp pos-int? second))
+                                                     (map (fn [[model pk]] [(name model) pk]))
+                                                     (distinct))
+                                               refs)
+                                         since)]
+    (into {}
+          (keep (fn [[model pk :as ref]]
+                  (when-let [ref-editors (get by-name [(name model) pk])]
+                    [ref ref-editors])))
+          refs)))
+
+(defn- entity-names
+  "A function of a model and an entity id to the name of the row of that model with that entity id, or nil: the name
+  its entity has now among the loaded documents of `changes` (see [[sync/local-changes]]), or else had at the last
+  sync, or else that of its row of the app DB."
   [changes]
+  (let [known  (into {}
+                     (for [{:keys [key before after]} changes
+                           doc   [before after]
+                           :let  [entity-name (some-> doc content/entity :name)]
+                           :when entity-name]
+                       [key entity-name]))
+        stored (memoize (fn [model eid] (t2/select-one-fn :name model :entity_id eid)))]
+    (fn [model eid]
+      (when (string? eid)
+        (or (get known [model eid]) (stored model eid))))))
+
+(defn- removal-state
+  "What [[describe/removal]] needs of `row`, the row of `model` that a synced entity no longer synced is exported from,
+  nil when it was deleted."
+  [model row]
+  (when row
+    (cond
+      (:archived row)
+      {:archived? true}
+
+      (and (contains? row :collection_id) (not= :model/Collection model))
+      {:collection (if-let [id (:collection_id row)]
+                     (or (t2/select-one-fn :name :model/Collection :id id) (tru "another collection"))
+                     (tru "Our analytics"))}
+
+      :else
+      {})))
+
+(defn- change-summary
+  "What the change `change` (see [[sync/local-changes]]) of the entity of `model` does, for people (see
+  [[describe/changes]]), `row` being the row of the app DB a deleted entity is still exported from, if any; none when
+  it can't tell."
+  [model {:keys [status before after]} row name-of]
+  (try
+    (case status
+      "create" (describe/creation model (content/entity after) name-of)
+      "update" (describe/changes model (content/entity before) (content/entity after) name-of)
+      "delete" (describe/removal (content/entity before) (removal-state model row) name-of))
+    (catch Exception e
+      ;; the summary is a courtesy, and the YAML of the change still tells what it is
+      (log/warn e "Couldn't summarize a synced change")
+      [])))
+
+(defn- dirty-items
+  "The `changes` as the client lists them (see `::remote-sync.schema/dirty-item`), with the users who changed them
+  since `since`, and what they did."
+  [changes since]
   (let [removed (removed-rows changes)
         refs    (into {}
                       (keep (fn [{[model] :key k :key :keys [doc]}]
                               (when-let [ref (or (:row doc) (some->> (get removed k) (row-ref model)))]
                                 [k ref])))
                       changes)
-        items   (items (vals refs))]
-    (vec (for [{[model] :key k :key :keys [status doc]} changes
+        items   (items (vals refs))
+        by-ref  (editors (vals refs) since)
+        name-of (entity-names changes)]
+    (vec (for [{[model] :key k :key :keys [status doc] :as change} changes
                :let [[_ id :as ref] (get refs k)]]
            {:id          (or id 0)
+            :key         (change-key k)
             :model       (model-name model)
             :name        (remote-sync.merge/label k doc)
             :sync_status (if (and (= "delete" status) (contains? removed k)) "removed" status)
-            :data        (get items ref)}))))
+            :data        (get items ref)
+            :changed_by  (get by-ref ref [])
+            :summary     (change-summary model change (get removed k) name-of)}))))
+
+(defn- change-diff
+  "The YAML of the synced entity with the key `k` at the last sync and now, nil on the side that lacks it, and its
+  resource files that changed (see `::remote-sync.schema/diff-response`), or nil when neither side has it."
+  [k]
+  (with-open [repo (remote-sync.settings/repository)]
+    (compare-local-documents
+     repo
+     (fn [repo base ours]
+       (when (or (contains? base k) (contains? ours k))
+         (let [before (get (content/load-documents repo base [k]) k)
+               after  (get (content/load-documents repo ours [k]) k)]
+           {:key       (change-key k)
+            :path      (:path before)
+            :before    (:yaml before)
+            :after     (:yaml after)
+            :resources (vec (for [resource (sort-by str (distinct (concat (keys (:resources before))
+                                                                          (keys (:resources after)))))
+                                  :let [b (get-in before [:resources resource])
+                                        a (get-in after [:resources resource])]
+                                  :when (not= b a)]
+                              {:name (u/qualified-name resource) :before b :after a}))}))))))
+
+;;; ------------------------------------------------ Commit messages -------------------------------------------------
+
+(def ^:private model-labels
+  "The names of the synced models for people, by the name the client gives them, for those whose name differs."
+  {"card"              "question"
+   "cardtest"          "question test"
+   "actiontest"        "action test"
+   "customvizplugin"   "visualization plugin"
+   "dataapp"           "data app"
+   "fieldusersettings" "field metadata"
+   "measuretest"       "measure test"
+   "nativequerysnippet" "snippet"
+   "pythonlibrary"     "Python library"
+   "segmenttest"       "segment test"
+   "tableusersettings" "table metadata"
+   "transformtag"      "transform tag"
+   "transformtest"     "transform test"})
+
+(def ^:private status-verbs
+  {"create"  "Added"
+   "update"  "Changed"
+   "delete"  "Deleted"
+   "removed" "Stopped syncing"})
+
+(def ^:private ^DateTimeFormatter commit-time-formatter
+  (.withZone (DateTimeFormatter/ofPattern "yyyy-MM-dd HH:mm 'UTC'") ZoneOffset/UTC))
+
+(defn- person-name
+  "The name of the user `user`, a map with their `:first_name`, `:last_name` and `:email`, for people."
+  [{:keys [first_name last_name email]}]
+  (let [full-name (str/trim (str first_name " " last_name))]
+    (if (str/blank? full-name) email full-name)))
+
+(def ^:private max-summary-lines
+  "The most lines of the summary of a change that a commit message lists."
+  8)
+
+(defn- change-line
+  "The lines of the commit message for the dirty item `item`, with the time of the last change of `editor` when given,
+  then what the change does (see [[describe/changes]]), which only the user who changed it last, or no user, lists, so
+  that it appears once."
+  [{:keys [model name sync_status changed_by] :as item} editor]
+  (let [summary (when (or (nil? editor) (= (:id editor) (:id (first changed_by))))
+                  (:summary item))
+        more    (- (count summary) max-summary-lines)]
+    (str/join "\n"
+              (concat
+               [(str "- " (get status-verbs sync_status sync_status) " " (get model-labels model model) " \"" name "\""
+                     (when-let [changed-at (:last_changed_at editor)]
+                       (str " (" (.format commit-time-formatter (t/instant changed-at)) ")")))]
+               (for [{:keys [text]} (take max-summary-lines summary)]
+                 (str "  - " text))
+               (when (pos? more)
+                 [(str "  - and " more " more")])))))
+
+(defn- commit-message
+  "The commit message of a push of the dirty `items` by the user with `author-id`: `message`, then the items each user
+  changed, the items no user is known to have changed, and a `Co-authored-by` trailer for each of the other users, which
+  the code host shows as authors of the commit."
+  [message items author-id]
+  (let [editors    (->> (mapcat :changed_by items)
+                        (sort-by :last_changed_at #(compare %2 %1))
+                        (m/distinct-by :id))
+        by-editor  (for [{:keys [id] :as editor} editors]
+                     (str "Changed by " (person-name editor) ":\n"
+                          (str/join "\n" (for [item  items
+                                               :let  [own (u/seek #(= id (:id %)) (:changed_by item))]
+                                               :when own]
+                                           (change-line item own)))))
+        unknown    (seq (filter (comp empty? :changed_by) items))
+        co-authors (for [{:keys [id email] :as editor} editors
+                         :when (not= id author-id)]
+                     (str "Co-authored-by: " (person-name editor) " <" email ">"))]
+    (str/join "\n\n" (cond-> [message]
+                       (seq by-editor) (into by-editor)
+                       unknown         (conj (str "Other changes:\n" (str/join "\n" (map #(change-line % nil) unknown))))
+                       (seq co-authors) (conj (str/join "\n" co-authors))))))
+
+(defn- commit-author
+  "The author of a commit that `user` pushes (see [[protocol/commit!]])."
+  [user]
+  {:name (person-name user) :email (:email user)})
+
+(defn- attributed-message
+  "The commit message of a push of the local changes by the user with `author-id`, `message` with who changed what (see
+  [[commit-message]]), or `message` alone when the changes can't be read."
+  [message author-id]
+  (try
+    (commit-message message (dirty-items (local-changes) (last-synced-at)) author-id)
+    (catch Exception e
+      ;; who changed what is a courtesy to the reviewers of the commit; failing to tell must not stop the push
+      (log/warn e "Couldn't describe the changes in the commit message")
+      message)))
 
 (defn- unsynced-dependencies
   "The unsynced `dependencies` as the client lists them (see `::remote-sync.schema/item`)."
@@ -192,9 +407,47 @@
   no history."
   []
   (api/check-superuser)
-  {:dirty (if (remote-sync.settings/git-sync-enabled)
-            (dirty-items (local-changes))
-            [])})
+  (let [since (last-synced-at)]
+    {:dirty          (if (remote-sync.settings/git-sync-enabled)
+                       (dirty-items (local-changes) since)
+                       [])
+     :last_synced_at since}))
+
+(api.macros/defendpoint :get "/dirty/diff" :- ::remote-sync.schema/diff-response
+  "The YAML of the synced entity whose change `GET /dirty` lists under `key` at the last sync and now, so that people
+  see what the change is before they push it."
+  [_route
+   {:keys [key]} :- [:map {:closed true}
+                     [:key ms/NonBlankString]]]
+  (api/check-superuser)
+  (check-configured)
+  (api/check-404 (change-diff (parse-change-key key))))
+
+(api.macros/defendpoint :post "/dirty/revert" :- ::remote-sync.schema/revert-response
+  "Discard the changes since the last sync of the synced entity whose change `GET /dirty` lists under `key`: put it back
+  as the last sync left it, or delete it when it is new since then. Refuses when that would leave other synced content
+  using something that is gone."
+  [_route
+   _query
+   {:keys [key]} :- [:map {:closed true}
+                     [:key ms/NonBlankString]]]
+  (api/check-superuser)
+  (check-configured)
+  (api/check-400 (nil? (remote-sync.task/current-task)) (tru "A sync is already running. Try again when it finishes."))
+  (let [k            (parse-change-key key)
+        base-version (api/check-400 (tasks/base-version)
+                                    (tru "There''s nothing to revert to, because this instance hasn''t synced yet."))
+        {:keys [status message] :as result}
+        (with-open [repo (remote-sync.settings/repository)]
+          (api/check-400 (protocol/keeps-history? repo) (tru "Reverting needs git-backed version control."))
+          (when-not (protocol/has-version? repo base-version)
+            (protocol/fetch! repo))
+          (api/check-400 (protocol/has-version? repo base-version)
+                         (tru "The repository no longer has the version of the last sync. Pull first."))
+          (sync/revert! repo base-version [k]))]
+    (api/check-400 (= :success status) message)
+    (log/infof "Reverted the local changes of %s" (pr-str k))
+    {:status "success" :count (:count result)}))
 
 (api.macros/defendpoint :get "/has-remote-changes" :- ::remote-sync.schema/has-remote-changes-response
   "Whether the remote branch moved on since the last sync."
@@ -222,18 +475,22 @@
   (api/check-superuser)
   (check-configured)
   (check-writable)
-  (let [branch (remote-sync.settings/branch)
-        task   (started (tasks/start! {:type    "export"
-                                       :branch  branch
-                                       :user-id api/*current-user-id*
-                                       :event   :event/remote-sync-export}
-                                      (fn [report]
-                                        (with-open [repo (remote-sync.settings/repository)]
-                                          (sync/push! repo branch (tasks/base-version)
-                                                      {:force?  force
-                                                       :merge?  merge
-                                                       :message (or message "Exported from Metabase")
-                                                       :report  report})))))]
+  (let [branch  (remote-sync.settings/branch)
+        user    @api/*current-user*
+        user-id api/*current-user-id*
+        message (or message "Exported from Metabase")
+        task    (started (tasks/start! {:type    "export"
+                                        :branch  branch
+                                        :user-id user-id
+                                        :event   :event/remote-sync-export}
+                                       (fn [report]
+                                         (with-open [repo (remote-sync.settings/repository)]
+                                           (sync/push! repo branch (tasks/base-version)
+                                                       {:force?  force
+                                                        :merge?  merge
+                                                        :message (attributed-message message user-id)
+                                                        :author  (commit-author user)
+                                                        :report  report})))))]
     {:message (tru "Pushing changes") :task_id (:id task)}))
 
 (api.macros/defendpoint :get "/export-preflight" :- ::remote-sync.schema/export-preflight-response

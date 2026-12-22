@@ -1,0 +1,17 @@
+.add,
+.remove,
+.change {
+  flex-shrink: 0;
+}
+
+.add {
+  color: var(--mb-color-feedback-positive);
+}
+
+.remove {
+  color: var(--mb-color-feedback-negative);
+}
+
+.change {
+  color: var(--mb-color-core-blue-saturated);
+}

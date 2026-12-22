@@ -9,6 +9,7 @@ import type {
   RemoteSyncActionTestData,
   RemoteSyncCardData,
   RemoteSyncCardTestData,
+  RemoteSyncChangeDiff,
   RemoteSyncChangesResponse,
   RemoteSyncCollectionData,
   RemoteSyncDashboardData,
@@ -16,6 +17,7 @@ import type {
   RemoteSyncDimensionData,
   RemoteSyncDirtyItem,
   RemoteSyncDocumentData,
+  RemoteSyncEditor,
   RemoteSyncFieldUserSettingsData,
   RemoteSyncGlossaryData,
   RemoteSyncHasSyncedContentResponse,
@@ -222,9 +224,39 @@ export function createMockRemoteSyncDirtyItem<
 ): RemoteSyncDirtyItem<TModel> {
   return {
     id: 1,
+    key: `[:model/${opts.model} ${opts.id ?? 1}]`,
     name: "Item",
     sync_status: "update",
     data: null,
+    changed_by: [],
+    summary: [],
+    ...opts,
+  };
+}
+
+export function createMockRemoteSyncEditor(
+  opts?: Partial<RemoteSyncEditor>,
+): RemoteSyncEditor {
+  return {
+    id: 1,
+    email: "user@example.com",
+    first_name: "Testy",
+    last_name: "Tableton",
+    last_changed_at: "2026-01-01T00:00:00Z",
+    count: 1,
+    ...opts,
+  };
+}
+
+export function createMockRemoteSyncChangeDiff(
+  opts?: Partial<RemoteSyncChangeDiff>,
+): RemoteSyncChangeDiff {
+  return {
+    key: "[:model/card 1]",
+    path: null,
+    before: "name: Before\n",
+    after: "name: After\n",
+    resources: [],
     ...opts,
   };
 }
@@ -360,5 +392,6 @@ export const createMockRemoteSyncChangesResponse = (
   opts?: Partial<RemoteSyncChangesResponse>,
 ): RemoteSyncChangesResponse => ({
   dirty: [],
+  last_synced_at: null,
   ...opts,
 });

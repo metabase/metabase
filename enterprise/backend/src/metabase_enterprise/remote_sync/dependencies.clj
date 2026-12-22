@@ -24,6 +24,22 @@
                          (remote-sync.db/built-in-entity-ids model eids)))))
         (group-by first ks)))
 
+(defn escaped-dependencies
+  "The map from each key of what the entities of `docs` depend on that is of a synced model but not among `docs` nor
+  on every instance to the keys of the entities depending on it, keeping only the dependencies `dependency?` holds for,
+  of the entities `referrer?` holds for, which must be loaded."
+  [docs referrer? dependency?]
+  (let [synced?   (set (remote-sync/synced-models))
+        by-model  (reduce-kv (fn [m [model :as k] doc]
+                               (cond-> m (referrer? k) (update model (fnil conj []) (content/entity doc))))
+                             {}
+                             docs)
+        escapes   (into {}
+                        (filter (fn [[k]] (and (synced? (first k)) (dependency? k) (not (contains? docs k)))))
+                        (serialization/import-escapes by-model))
+        built-in? (built-in-keys (keys escapes))]
+    (into {} (remove (comp built-in? key)) escapes)))
+
 (defn missing-dependencies
   "For people, what the entities of `docs` depend on that is of a synced model but not among `docs` nor on every
   instance, keeping only the dependencies `dependency?` holds for, of the entities `referrer?` holds for, which must be
@@ -31,21 +47,11 @@
   ([docs]
    (missing-dependencies docs (constantly true) (constantly true)))
   ([docs referrer? dependency?]
-   (let [synced?   (set (remote-sync/synced-models))
-         by-model  (reduce-kv (fn [m [model :as k] doc]
-                                (cond-> m (referrer? k) (update model (fnil conj []) (content/entity doc))))
-                              {}
-                              docs)
-         escapes   (into {}
-                         (filter (fn [[k]] (and (synced? (first k)) (dependency? k) (not (contains? docs k)))))
-                         (serialization/import-escapes by-model))
-         built-in? (built-in-keys (keys escapes))]
-     (for [[[model ref :as k] referrers] escapes
-           :when (not (built-in? k))]
-       (tru "{0} uses {1} {2}, which isn''t synced. Sync it too, or remove the reference."
-            (str/join ", " (map #(remote-sync.merge/label % (get docs %)) referrers))
-            (name model)
-            (if (sequential? ref) (str/join "." ref) ref))))))
+   (for [[[model ref] referrers] (escaped-dependencies docs referrer? dependency?)]
+     (tru "{0} uses {1} {2}, which isn''t synced. Sync it too, or remove the reference."
+          (str/join ", " (map #(remote-sync.merge/label % (get docs %)) referrers))
+          (name model)
+          (if (sequential? ref) (str/join "." ref) ref)))))
 
 (defn- unsynced-rows
   "The rows of `model` with the primary keys `pks` that not every instance has, by primary key."

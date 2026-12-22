@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupRemoteSyncChangeDiffEndpoint,
   setupRemoteSyncDirtyEndpoint,
   setupRemoteSyncDirtyEndpointError,
   setupRemoteSyncExportEndpoint,
@@ -51,6 +52,7 @@ function setup({
     setupRemoteSyncDirtyEndpoint([
       createMockRemoteSyncDirtyItem({ model: "card", name: "Revenue" }),
     ]);
+    setupRemoteSyncChangeDiffEndpoint();
   }
   if (hasPreflightError) {
     setupRemoteSyncExportPreflightEndpointError();
@@ -111,7 +113,8 @@ describe("PushModal", () => {
     expect(screen.queryByLabelText("Commit message")).not.toBeInTheDocument();
 
     expect(await screen.findByLabelText("Commit message")).toBeInTheDocument();
-    expect(screen.getByText("Revenue")).toBeInTheDocument();
+    // The first change is selected, so its name shows in the list and in the details.
+    expect(screen.getAllByText("Revenue")).toHaveLength(2);
     expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
   });
 
