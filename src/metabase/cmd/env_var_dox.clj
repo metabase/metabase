@@ -53,8 +53,8 @@
   "Handles defaults not set in the `defsetting.`"
   [env-var]
   (let [n (:name env-var)]
-    (cond (= :aggregated-query-row-limit n) (assoc env-var :default (:max-results (qp.constraints/default-query-constraints)))
-          (= :unaggregated-query-row-limit n) (assoc env-var :default (:max-results-bare-rows (qp.constraints/default-query-constraints)))
+    (cond (= :aggregated-query-row-limit n) (assoc env-var :default (:max-results (qp.constraints/default-query-constraints nil)))
+          (= :unaggregated-query-row-limit n) (assoc env-var :default (:max-results-bare-rows (qp.constraints/default-query-constraints nil)))
           :else env-var)))
 
 (defn- format-default

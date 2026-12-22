@@ -79,7 +79,7 @@
             base   (lib/query mp venues)
             q      (-> (lib/union-all [base base]) (lib/wrap-as-cte "combined"))
             native (-> q qp/process-query :data :native_form :query)]
-        (is (re-find #"(?i)WITH\s+[\"`]?combined[\"`]?\s+AS" native))
+        (is (re-find #"(?i)WITH\s+[\"`]?__mb_cte_combined[\"`]?\s+AS" native))
         (is (re-find #"(?i)UNION\s+ALL" native))))))
 
 (deftest ^:parallel compile-set-operation-to-sql-test
@@ -151,7 +151,7 @@
                                  (lib/aggregate (lib/count)))]
         (mt/with-native-query-testing-context per-user
           (let [native (-> per-user qp/process-query :data :native_form :query)]
-            (is (re-find #"(?i)WITH\s+[\"`]?events[\"`]?\s+AS" native))
+            (is (re-find #"(?i)WITH\s+[\"`]?__mb_cte_events[\"`]?\s+AS" native))
             (is (re-find #"(?i)UNION\s+ALL" native)))
           ;; Breakout by user_id → one row per distinct user_id across both sources; sum of counts
           ;; must equal (orders rows + checkins rows).
