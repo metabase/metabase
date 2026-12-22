@@ -4,12 +4,13 @@
   These locks are for quick critical sections: aim to hold one for under a second, and never for over 10 seconds.
   By default a waiter gives up after about 9 seconds, so a longer hold fails the callers waiting on it.
   Each lock is a row lock, held until its transaction ends. For [[with-cluster-lock]] inside a caller's
-  transaction, that is when the outermost one ends, not when the body does. On PostgreSQL an open transaction also keeps vacuum from removing rows, in any
-  table of the app DB, that died after it began.
+  transaction, that is when the outermost one ends, not when the body does.
+  On PostgreSQL an open transaction also keeps vacuum from removing rows, in any table of the app DB, that died after
+  it began.
   On H2 the lock is in-process: it opens no transaction, and a waiter waits without a limit.
   Coordinate a long job with a lease instead: a row with an expiry, which the job renews in short transactions.
-  The `metabase-app-db/cluster-lock-hold-ms` metric records every hold. A hold of a second or more is logged with the
-  lock's name, and one of 10 seconds or more is a warning.
+  The `metabase-app-db/cluster-lock-body-ms` metric records how long each body ran. A body that ran for a second or
+  more is logged with the lock's name, and one of 10 seconds or more is a warning.
 
   Supports two modes:
   - `:exclusive` (default) — row-level `FOR UPDATE`. Two exclusive holders of the
@@ -310,40 +311,47 @@
   transactional — would block against our own row lock; acquisitions fail fast instead."
   #{})
 
-(def ^:private long-hold-ms
-  "A hold at least this long is logged. Holds should be shorter than this."
+(def ^:private long-body-ms
+  "A body that runs at least this long is logged. Bodies should be quicker than this."
   1000)
 
-(def ^:private excessive-hold-ms
-  "A hold at least this long is logged as a warning. By then a waiter with the default retries has given up."
+(def ^:private excessive-body-ms
+  "A body that runs at least this long is logged as a warning.
+  By then a waiter with the default retries has given up."
   10000)
 
-(defn- report-hold!
-  "Record a hold of the locks named `lock-names`. `kind` is `:ordinary` or `:detached`.
-  The metric leaves out the names, since some hold entity IDs. The log has them."
-  [kind lock-names hold-ms]
-  (analytics/observe! :metabase-app-db/cluster-lock-hold-ms {:kind (name kind)} hold-ms)
-  (let [message (format "Held %s cluster lock %s for %s"
-                        (name kind) (str/join ", " lock-names) (u/format-milliseconds hold-ms))]
+(defn- report-body!
+  "Record that a body ran for `body-ms` while it held the locks named `lock-names`.
+  The metric leaves out the names, since some hold entity IDs. The log has them, and says when the lock sat on a
+  connection of its own rather than on the one its body used."
+  [lock-names own-connection? body-ms]
+  (analytics/observe! :metabase-app-db/cluster-lock-body-ms body-ms)
+  ;; a function, so that a message that isn't logged isn't built while the lock is held
+  (let [message #(format "Cluster lock %s: body ran for %s%s"
+                         (str/join ", " lock-names)
+                         (u/format-milliseconds body-ms)
+                         (if own-connection? ", with the lock on its own connection" ""))]
     (cond
-      (>= hold-ms excessive-hold-ms) (log/warn message)
-      (>= hold-ms long-hold-ms)      (log/info message)
-      :else                          (log/debug message))))
+      (>= body-ms excessive-body-ms) (log/warn (message))
+      (>= body-ms long-body-ms)      (log/info (message))
+      :else                          (log/debug (message)))))
 
 (defn- do-while-held
-  "Run `thunk`, the body of a hold of the locks named `lock-names`, and report how long it took.
-  An ordinary lock taken inside a caller's transaction is held for longer, until that transaction ends."
-  [kind lock-names thunk]
+  "Run `thunk`, the body of the locks named `lock-names`, and report how long it took.
+  That can be shorter than the locks are held: the wait for the later of several locks is left out, and a lock taken
+  inside a caller's transaction is held until that transaction ends."
+  [lock-names own-connection? thunk]
   (let [timer (u/start-timer)]
     (try
       (thunk)
       (finally
-        (report-hold! kind lock-names (u/since-ms timer))))))
+        (report-body! lock-names own-connection? (u/since-ms timer))))))
 
 (defn- do-while-held-detached
   [lock-name-str thunk]
   (binding [*detached-locks-held* (conj *detached-locks-held* lock-name-str)]
-    (do-while-held :detached [lock-name-str] thunk)))
+    ;; the h2 in-process lock uses no connection
+    (do-while-held [lock-name-str] (not= (mdb.connection/db-type) :h2) thunk)))
 
 (defn- do-with-cluster-locks*
   "Acquire all `locks` (each a `{:lock-name-str, :mode}` map) inside a single
@@ -358,7 +366,7 @@
     (t2/with-transaction [conn]
       (doseq [{:keys [lock-name-str mode]} locks]
         (acquire-lock-row! conn lock-name-str timeout-seconds mode ambient-transaction?))
-      (do-while-held :ordinary (map :lock-name-str locks) thunk))))
+      (do-while-held (map :lock-name-str locks) false thunk))))
 
 ;; ---------- h2 in-process rw locks ----------
 ;;
@@ -488,7 +496,7 @@
       ;; h2 does not respect the query timeout when taking the lock and is not cross-process,
       ;; so we fall back to an in-process ReentrantReadWriteLock per lock name.
       (= (mdb.connection/db-type) :h2)
-      (do-with-h2-cluster-locks* locks #(do-while-held :ordinary (map :lock-name-str locks) thunk))
+      (do-with-h2-cluster-locks* locks #(do-while-held (map :lock-name-str locks) false thunk))
 
       :else
       (let [config (assoc (merge default-retry-config retry-config)
@@ -577,13 +585,14 @@
   This does not make a long hold cheap: except on H2, the lock's own transaction still stays open, on a
   connection of its own, until `body` ends. Don't add callers that run for long; see the namespace docstring.
 
-  Not reentrant: re-acquiring a lock this scope already holds detached — in either detached or
-  transactional form — throws instead of self-deadlocking against the dedicated connection. (The
-  reverse — requesting a detached hold on a lock this scope holds transactionally — is not detected
-  and times out; don't.) Taking *different* locks inside `body` works normally. Hold duration is
-  bounded by the connection pool's limits: c3p0's `unreturnedConnectionTimeout`, an hour by default,
-  destroys the connection and silently releases the lock while `body` goes on, so a body
-  blocked on pool checkout, which can wait forever when the appdb checkout timeout is 0, may outlive its lock.
+  Not reentrant: a detached hold on a lock this scope already holds detached throws.
+  Except on H2, so does taking that lock with [[with-cluster-lock]], instead of self-deadlocking against the dedicated
+  connection. (The reverse, requesting a detached hold on a lock this scope holds transactionally, is not detected
+  and times out; don't.) Taking *different* locks inside `body` works normally.
+
+  Except on H2, hold duration is bounded by the connection pool's limits: c3p0's `unreturnedConnectionTimeout`, an
+  hour by default, destroys the connection and silently releases the lock while `body` goes on, so a body blocked on
+  pool checkout, which can wait forever when the appdb checkout timeout is 0, may outlive its lock.
 
   `opts` is `{:lock, :timeout-seconds, :retry-config}` as in [[with-cluster-lock]]; retries apply to
   lock acquisition only, never to `body`."

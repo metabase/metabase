@@ -300,30 +300,33 @@
   (testing "returns the body's value and works non-concurrently"
     (is (= :ok (sut/with-detached-cluster-lock {:lock ::detached-basic} :ok)))))
 
-(deftest reports-holds-test
-  (let [hold-logs (fn [thunk]
+(deftest reports-body-duration-test
+  (let [body-logs (fn [thunk]
                     (mt/with-log-messages-for-level [messages [metabase.app-db.cluster-lock :debug]]
                       (thunk)
                       (into [] (keep (fn [{:keys [level message]}]
-                                       (when-let [[_ held] (re-find #"^Held (.*) for " message)]
-                                         [level held])))
+                                       (when-let [[_ lock-names suffix] (re-find #"^Cluster lock (.*): body ran for [^,]*(.*)$" message)]
+                                         [level lock-names suffix])))
                             (messages))))]
-    (testing "the log level rises with the length of the hold"
-      (are [hold-ms level] (= [[level "detached cluster lock test/a, test/b"]]
-                              (hold-logs #(#'sut/report-hold! :detached ["test/a" "test/b"] hold-ms)))
+    (testing "the log level rises with the time the body ran"
+      (are [body-ms level] (= [[level "test/a, test/b" ""]]
+                              (body-logs #(#'sut/report-body! ["test/a" "test/b"] false body-ms)))
         999   :debug
         1000  :info
         9999  :info
         10000 :warn))
-    (mt/with-prometheus-system! [_ system]
-      (doseq [[kind hold!] {"ordinary" #(sut/with-cluster-lock ::reported (%))
-                            "detached" #(sut/with-detached-cluster-lock {:lock ::reported} (%))}
-              :let         [expected [[:debug (str kind " cluster lock metabase.app-db.cluster-lock-test/reported")]]]]
-        (testing (str "a hold of an " kind " lock is reported when its body returns and when it throws")
-          (is (= expected (hold-logs #(hold! (constantly :ok)))))
-          (is (= expected (hold-logs #(is (thrown-with-msg? Exception #"boom"
+    (doseq [[macro-name hold! suffix]
+            [["with-cluster-lock" #(sut/with-cluster-lock ::reported (%)) ""]
+             ["with-detached-cluster-lock" #(sut/with-detached-cluster-lock {:lock ::reported} (%))
+              ;; the h2 in-process lock uses no connection
+              (if (= (mdb/db-type) :h2) "" ", with the lock on its own connection")]]
+            :let [expected [[:debug "metabase.app-db.cluster-lock-test/reported" suffix]]]]
+      (mt/with-prometheus-system! [_ system]
+        (testing (str macro-name " reports its body when it returns and when it throws")
+          (is (= expected (body-logs #(hold! (constantly :ok)))))
+          (is (= expected (body-logs #(is (thrown-with-msg? Exception #"boom"
                                                             (hold! (fn [] (throw (ex-info "boom" {})))))))))
-          (is (== 2 (:count (mt/metric-value system :metabase-app-db/cluster-lock-hold-ms {:kind kind})))))))))
+          (is (== 2 (:count (mt/metric-value system :metabase-app-db/cluster-lock-body-ms)))))))))
 
 (deftest detached-lock-body-commits-incrementally-test
   (let [email (mt/random-email)]
