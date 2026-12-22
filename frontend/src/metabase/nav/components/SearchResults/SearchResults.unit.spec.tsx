@@ -1,9 +1,11 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import { useState } from "react";
 
 import {
   setupCollectionByIdEndpoint,
   setupSearchEndpoints,
+  setupSearchErrorEndpoint,
   setupUserRecipientsEndpoint,
 } from "__support__/server-mocks";
 import {
@@ -31,6 +33,7 @@ jest.mock("metabase/utils/constants", () => ({
 
 type SetupOpts = {
   searchResults?: SearchResult[];
+  searchErrorMessage?: string;
   forceEntitySelect?: boolean;
   searchText?: string;
   hasFooter?: boolean;
@@ -45,12 +48,16 @@ const TEST_SEARCH_RESULTS = [1, 2, 3].map((id, index) =>
 );
 const setup = async ({
   searchResults = TEST_SEARCH_RESULTS,
+  searchErrorMessage,
   forceEntitySelect = false,
   searchText = "test",
   hasFooter = false,
 }: SetupOpts = {}) => {
   setupUserRecipientsEndpoint({ users: [createMockUser()] });
   setupSearchEndpoints(searchResults);
+  if (searchErrorMessage !== undefined) {
+    setupSearchErrorEndpoint({ message: searchErrorMessage });
+  }
   setupCollectionByIdEndpoint({
     collections: [createMockCollection()],
   });
@@ -99,6 +106,63 @@ describe("SearchResults", () => {
     await setup({ searchResults: [] });
 
     expect(screen.getByText("Didn't find anything")).toBeInTheDocument();
+  });
+
+  it("should display the error when the search fails, rather than the empty state", async () => {
+    await setup({
+      searchErrorMessage: "Search is unavailable in this worktree.",
+    });
+
+    expect(
+      await screen.findByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Didn't find anything")).not.toBeInTheDocument();
+  });
+
+  it("should not let the keyboard select the results of an earlier search once a search fails", async () => {
+    setupUserRecipientsEndpoint({ users: [createMockUser()] });
+    setupSearchEndpoints(TEST_SEARCH_RESULTS);
+    setupCollectionByIdEndpoint({ collections: [createMockCollection()] });
+    const onEntitySelect = jest.fn();
+
+    function SearchResultsWithInput() {
+      const [searchText, setSearchText] = useState("test");
+      return (
+        <>
+          <input
+            aria-label="Search"
+            value={searchText}
+            onChange={(event) => setSearchText(event.target.value)}
+          />
+          <SearchResults
+            searchText={searchText}
+            context="search-bar"
+            onEntitySelect={onEntitySelect}
+          />
+        </>
+      );
+    }
+
+    renderWithProviders(
+      <Route path="*" element={<SearchResultsWithInput />} />,
+      { withRouter: true },
+    );
+    expect(await screen.findByText("Test 0")).toBeInTheDocument();
+
+    setupSearchErrorEndpoint({
+      status: 503,
+      message: "Search is unavailable in this worktree.",
+    });
+    await userEvent.type(screen.getByLabelText("Search"), "s");
+
+    expect(
+      await screen.findByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Test 0")).not.toBeInTheDocument();
+
+    await userEvent.keyboard("{arrowdown}{enter}");
+
+    expect(onEntitySelect).not.toHaveBeenCalled();
   });
 
   it("should display results when results are found", async () => {

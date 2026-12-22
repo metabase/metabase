@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { usePrevious, useUnmount } from "react-use";
 
 import { useSdkDispatch, useSdkStore } from "embedding-sdk-bundle/store";
+import { cancelFetchDashboardCardData } from "metabase/dashboard/actions/data-fetching";
 import { getNewCardUrl } from "metabase/dashboard/actions/getNewCardUrl";
 import type { NavigateToNewCardFromDashboardOpts } from "metabase/dashboard/components/DashCard/types";
 import { selectQuestionFromCardBuilder } from "metabase/metadata-store";
@@ -34,6 +35,7 @@ export const useCommonDashboardParams = ({
   const previousDashboardId = usePrevious(dashboardId);
 
   useUnmount(() => {
+    dispatch(cancelFetchDashboardCardData());
     dispatch(dashboardReset()); // reset "isNavigatingBackToDashboard" state
   });
 

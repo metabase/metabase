@@ -34,7 +34,7 @@
   [value]
   (cond
     (int? value) value
-    (and (string? value) (re-matches #"\d+" value)) (Integer/parseInt value)
+    (and (string? value) (re-matches #"\d+" value)) (parse-long value)
     :else nil))
 
 (defn- referenced-database-ids
