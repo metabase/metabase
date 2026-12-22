@@ -304,9 +304,16 @@
                          (mt/user-http-request :crowberto :post 422 "ee/card-test" body)))
                  (is (=? {:error-code "card-test.privilege-check-failed"}
                          (mt/user-http-request :crowberto :post 422 (str "ee/card-test/" test-id "/run"))))
-                 (is (=? [{:status :error
-                           :result {:error-code "card-test.privilege-check-failed"}}]
-                         (t2/select [:model/DataTestRun :status :result] :test_type "card" :test_id test-id))))))))))))
+                 (testing "the run records what it tested"
+                   (is (=? [{:status                  :error
+                             :result                  {:error-code "card-test.privilege-check-failed"}
+                             :test_revision_id        (:id (revisions/latest-revision "CardTest" test-id))
+                             :subject_definition_hash #"[0-9a-f]{64}"
+                             :test_definition_hash    #"[0-9a-f]{64}"}]
+                           (t2/select [:model/DataTestRun :status :result
+                                       :test_revision_id :subject_definition_hash :test_definition_hash]
+                                      :test_type "card" :test_id test-id)))
+                   (is (some? (revisions/latest-revision "CardTest" test-id)))))))))))))
 
 (deftest a-privilege-query-that-times-out-says-so-test
   (testing "a privilege query that the statement timeout cancels is refused with a message that names the timeout"

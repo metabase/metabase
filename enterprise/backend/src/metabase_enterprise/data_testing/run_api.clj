@@ -2,6 +2,8 @@
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
+   [metabase-enterprise.data-testing.models :as data-testing.models]
+   [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase.api.common :as api]
@@ -11,6 +13,7 @@
    [metabase.permissions.core :as perms]
    [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.request.core :as request]
+   [metabase.revisions.core :as revisions]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -115,18 +118,73 @@
             (has-run-permissions? saved-test)
             (some-> (:database_id run) can-read-rows-of-database?)))))
 
+(mu/defn- with-changes :- [:map
+                           [:subject_revision_id [:maybe ms/PositiveInt]]
+                           [:test_revision_id    [:maybe ms/PositiveInt]]
+                           [:subject_changed     [:maybe :boolean]]
+                           [:test_changed        [:maybe :boolean]]]
+  "`run`, a run of `saved-test`, with `:subject_changed` and `:test_changed` in place of the hashes of what it read,
+  and with only the revision ids that the caller may read.
+
+  Each flag says whether what a run reads now, of the subject or of the test and its fixtures, differs from what `run`
+  read. Both flags are nil when `run` recorded no hashes. `:test_changed` is also nil for a caller who may not read
+  the fixtures the test names. An admin gets the stored revision ids, of pruned Revisions too. For another caller, a
+  revision id is nil when the Revision is gone or the caller may not read it; a flag is given with a readable id, or,
+  when no id was recorded, when the test still names the subject that the run tested."
+  [{test-type :test_type :as run} :- [:map
+                                      [:subject_revision_id     [:maybe ms/PositiveInt]]
+                                      [:test_revision_id        [:maybe ms/PositiveInt]]
+                                      [:subject_definition_hash [:maybe ::data-testing.schema/definition-hash]]
+                                      [:test_definition_hash    [:maybe ::data-testing.schema/definition-hash]]]
+   saved-test                    :- ::data-testing.schema/saved-test]
+  (let [{test-model :model :keys [subject-key]} (data-testing.test-type/spec test-type)
+        subject             ((:subject (data-testing.models/saved-test-spec test-model)) (get saved-test subject-key))
+        now                 (data-testing.runner/definition-hashes
+                              test-type subject saved-test
+                              (data-testing.fixture/fixtures-by-entity-id [(:inputs saved-test)]))
+        changed?            (fn [k]
+                              (when-let [then (get run k)]
+                                (not= then (get now k))))
+        readable-id         (fn [k]
+                              (when-let [id (get run k)]
+                                (when (or (mi/superuser?) (revisions/revision-readable? id))
+                                  id)))
+        subject-revision-id (readable-id :subject_revision_id)
+        test-revision-id    (readable-id :test_revision_id)
+        ;; With no recorded Revision there is no snapshot to check, so a flag needs the subject the run tested to be
+        ;; the one the caller reads now.
+        same-subject?       (= (:subject_id run) (get saved-test subject-key))
+        flag?               (fn [recorded-id readable-id]
+                              (boolean (or (mi/superuser?)
+                                           readable-id
+                                           (and (nil? recorded-id) same-subject?))))]
+    (-> run
+        (dissoc :subject_id :subject_definition_hash :test_definition_hash)
+        (assoc :subject_revision_id subject-revision-id
+               :test_revision_id    test-revision-id
+               :subject_changed     (when (flag? (:subject_revision_id run) subject-revision-id)
+                                      (changed? :subject_definition_hash))
+               :test_changed        (when (and (data-testing.fixture/readable-inputs? (:inputs saved-test))
+                                               (flag? (:test_revision_id run) test-revision-id))
+                                      (changed? :test_definition_hash))))))
+
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/data-test-run.detail
   "Get a run with the user who started it and its stored result. The caller needs read access to the run's test. The
   run of a deleted test is not found.
 
-  `:result` is nil and `:can_read_result` false unless the caller may see the result."
+  `:result` is nil and `:can_read_result` false unless the caller may see the result. `:subject_revision_id` and
+  `:test_revision_id` name the Revisions of the subject and the test that the run tested. `:subject_changed` and
+  `:test_changed` say whether what a run reads of each differs now. When each is nil is described by
+  `::data-testing.schema/data-test-run.detail`."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [{test-type :test_type, test-id :test_id, :as run} (api/check-404 (data-testing.db/test-run id))
         model                                             (:model (data-testing.test-type/spec test-type))]
     (api/check-404 (and model test-id))
-    (let [readable? (can-read-result? run (api/read-check model test-id))]
+    (let [saved-test (api/read-check model test-id)
+          readable?  (can-read-result? run saved-test)]
       (-> (api/check-404 (data-testing.db/test-run-detail test-type test-id id readable?))
+          (with-changes saved-test)
           (t2/hydrate :initiated_by_user)
           (cond-> (not readable?) (assoc :result nil))
           (assoc :can_read_result readable?)))))

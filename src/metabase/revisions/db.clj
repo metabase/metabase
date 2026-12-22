@@ -51,6 +51,11 @@
   [card-ids :- [:set ::lib.schema.id/card]]
   (mdb/select-batched-map #(t2/select-pk->fn :dataset_query :model/Card :id [:in %]) card-ids))
 
+(mu/defn revision-by-id
+  "The Revision with `revision-id`, or nil."
+  [revision-id :- ms/PositiveInt]
+  (t2/select-one :model/Revision :id revision-id))
+
 (mu/defn revision
   "The Revision with `revision-id` of the `model-name` row with `model-id`, or nil."
   [model-name  :- :string

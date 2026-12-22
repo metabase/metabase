@@ -67,6 +67,9 @@
                 :timeout :event/segment-test-run-timeout}
    ;; A suite records a typed refusal of the subject as the member's refusal, for a caller who may run the test.
    :subject    #(testable-segment (:segment_id %))
+   :subject-model           :model/Segment
+   :subject-key             :segment_id
+   :subject-definition-keys [:definition]
    :untested   data-testing.db/untested-segments})
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------

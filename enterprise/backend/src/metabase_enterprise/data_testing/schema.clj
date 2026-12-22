@@ -571,6 +571,23 @@
    [:status         ::run-status]
    [:last_heartbeat ms/TemporalInstant]])
 
+(mr/def ::definition-hash
+  "The SHA-256, in lower-case hex, of a definition a run read."
+  [:re #"^[0-9a-f]{64}$"])
+
+(mr/def ::tested-definition
+  "What a run tested, stored as the run starts. `:subject_id` is the id of the subject that the run tested. A
+  revision id names the latest Revision of the subject or of the test when that Revision's snapshot is what the run
+  read, and is nil otherwise, as after a write that records no Revision.
+  The subject's hash covers the keys of it that a run reads; the test's covers its definition, its subject and the
+  contents of the fixtures it names."
+  [:map {:closed true}
+   [:subject_id              ms/PositiveInt]
+   [:subject_revision_id     [:maybe ms/PositiveInt]]
+   [:test_revision_id        [:maybe ms/PositiveInt]]
+   [:subject_definition_hash ::definition-hash]
+   [:test_definition_hash    ::definition-hash]])
+
 (mr/def ::stored-data-test-run
   "A DataTestRun row of any test type, including a type that this version does not know."
   [:merge
@@ -839,12 +856,29 @@
 
 (mr/def ::data-test-run.detail
   "One test run with the user who started it. `:can_read_result` indicates whether the caller may read the result.
-  `:result` is nil when access is denied or no stored result is available."
+  `:result` is nil when access is denied or no stored result is available.
+
+  `:subject_revision_id` and `:test_revision_id` name the Revisions of the subject and the test that the run tested.
+  Each is nil when no Revision held what the run read, or when storing what the run tested failed. An admin gets the
+  stored ids, of pruned Revisions too. For any other caller, an id is also nil when its Revision was pruned or the
+  caller may not read it.
+
+  `:subject_changed` and `:test_changed` say whether what a run reads of the subject, or of the test and its fixtures,
+  differs now from what this run read. Both are nil for a run that stored no hashes: one from before runs stored what
+  they tested, or one whose storing failed. For a caller who is not an admin, a flag is also nil when its recorded id
+  is withheld, or when no id was recorded and the test no longer names the subject that the run tested; and
+  `:test_changed` is nil when the caller may not read the fixtures that the test names. A nil `:subject_changed` beside
+  a withheld Revision can still tell such a caller, with the history, that the subject changed, though not how; the
+  same caller is told whether it changed when no Revision was recorded."
   [:merge
    ::data-test-run.response
    [:map {:closed true}
-    [:result          [:maybe ::stored-run-result]]
-    [:can_read_result :boolean]]])
+    [:result              [:maybe ::stored-run-result]]
+    [:can_read_result     :boolean]
+    [:subject_revision_id [:maybe ms/PositiveInt]]
+    [:test_revision_id    [:maybe ms/PositiveInt]]
+    [:subject_changed     [:maybe :boolean]]
+    [:test_changed        [:maybe :boolean]]]])
 
 (mr/def ::test-suite-run.member-status
   "The outcome of one member of a suite run. The suite passes only when every member is `:passed`.

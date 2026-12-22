@@ -116,13 +116,14 @@
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
 (mu/defn start-data-test-run! :- ::data-testing.schema/data-test-run
-  "Insert a started DataTestRun of the `test-type` test `test-id`, started by `initiated-by` and reading `database-id`,
-  and return it."
+  "Insert a started DataTestRun of the `test-type` test `test-id`, started by `initiated-by`, reading `database-id` and
+  testing `tested`, and return it."
   [test-type    :- ::data-testing.schema/test-type
    test-id      :- ms/PositiveInt
    initiated-by :- [:maybe ::lib.schema.id/user]
-   database-id  :- [:maybe ::lib.schema.id/database]]
-  (data-testing.db/insert-test-run! test-type test-id initiated-by database-id))
+   database-id  :- [:maybe ::lib.schema.id/database]
+   tested       :- [:maybe ::data-testing.schema/tested-definition]]
+  (data-testing.db/insert-test-run! test-type test-id initiated-by database-id tested))
 
 (mu/defn finish-data-test-run! :- :int
   "Set `status`, the end time and the stored `result` of the DataTestRun `run-id` if it is still started, and return

@@ -1,5 +1,6 @@
 (ns metabase.revisions.core
   (:require
+   [metabase.revisions.db]
    [metabase.revisions.models.revision]
    [metabase.revisions.models.revision.last-edit]
    [metabase.revisions.spec]
@@ -11,8 +12,12 @@
   metabase.revisions.spec/keep-me)
 
 (p/import-vars
+ [metabase.revisions.db
+  latest-revision]
  [metabase.revisions.models.revision
+  comparable-definition
   describe-columns
+  revision-readable?
   revisions
   same-definition?
   snapshot]
