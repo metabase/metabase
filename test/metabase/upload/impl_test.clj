@@ -1416,6 +1416,13 @@
                                         ["SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public')"])
                             first vals first)))))))))
 
+(deftest create-csv-upload!-into-a-workspace-schema-is-refused-test
+  (testing "sync lists the schemas that workspaces write to, but no one can upload into one"
+    (mt/test-driver :postgres
+      (mt/with-empty-db
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^The schema mb__isolation_x is not syncable\.$"
+                              (do-with-uploaded-example-csv! {:schema-name "mb__isolation_x"} identity)))))))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                           append-csv!                                                          |
 ;;; +----------------------------------------------------------------------------------------------------------------+

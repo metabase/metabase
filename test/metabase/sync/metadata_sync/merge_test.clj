@@ -210,25 +210,30 @@
       (is (=? {:tables_updated 1} (merge! db-id [(assoc orders-entry :schema "a" :name "inside")])))
       (is (true? (:active (table-row db-id "inside")))))))
 
+;; The next two tests see the Tables of workspace schemas, as sync does, so that they check the merge's own skip of
+;; those schemas and not the hide.
+
 (deftest workspace-schema-tables-are-not-retired-test
-  (mt/with-temp [:model/Database {db-id :id}   {}
-                 :model/Table    {scratch :id} {:db_id db-id :schema "mb__isolation_abc_1" :name "public__orders"}]
-    (testing "the sender never sends a workspace's own schema, so a merge never retires a Table in it"
-      (is (=? {:tables_retired 0} (merge! db-id [])))
-      (is (=? {:active true} (t2/select-one :model/Table :id scratch))))))
+  (mdb/with-warehouse-tables
+    (mt/with-temp [:model/Database {db-id :id}   {}
+                   :model/Table    {scratch :id} {:db_id db-id :schema "mb__isolation_abc_1" :name "public__orders"}]
+      (testing "the sender never sends a workspace's own schema, so a merge never retires a Table in it"
+        (is (=? {:tables_retired 0} (merge! db-id [])))
+        (is (=? {:active true} (t2/select-one :model/Table :id scratch)))))))
 
 (deftest workspace-schema-entries-are-not-written-test
-  (mt/with-temp [:model/Database {db-id :id}  {}
-                 :model/Table    {ws-out :id} {:db_id db-id :schema "mb__isolation_abc_1" :name "ws_out"
-                                               :description "Workspace output"}]
-    (testing "an entry in a workspace's own schema, which the sender never sends, is not written"
-      (merge! db-id [(assoc orders-entry :schema "mb__isolation_abc_1" :name "ws_out" :description "Overwritten")
-                     (assoc orders-entry :schema "mb__isolation_abc_1" :name "ws_new")])
-      (is (=? {:description "Workspace output" :active true} (t2/select-one :model/Table :id ws-out)))
-      (is (nil? (t2/select-one :model/Table :db_id db-id :name "ws_new"))))
-    (testing "the same entry in an ordinary schema is inserted"
-      (merge! db-id [(assoc orders-entry :schema "public" :name "ws_new")])
-      (is (=? {:active true} (t2/select-one :model/Table :db_id db-id :schema "public" :name "ws_new"))))))
+  (mdb/with-warehouse-tables
+    (mt/with-temp [:model/Database {db-id :id}  {}
+                   :model/Table    {ws-out :id} {:db_id db-id :schema "mb__isolation_abc_1" :name "ws_out"
+                                                 :description "Workspace output"}]
+      (testing "an entry in a workspace's own schema, which the sender never sends, is not written"
+        (merge! db-id [(assoc orders-entry :schema "mb__isolation_abc_1" :name "ws_out" :description "Overwritten")
+                       (assoc orders-entry :schema "mb__isolation_abc_1" :name "ws_new")])
+        (is (=? {:description "Workspace output" :active true} (t2/select-one :model/Table :id ws-out)))
+        (is (nil? (t2/select-one :model/Table :db_id db-id :name "ws_new"))))
+      (testing "the same entry in an ordinary schema is inserted"
+        (merge! db-id [(assoc orders-entry :schema "public" :name "ws_new")])
+        (is (=? {:active true} (t2/select-one :model/Table :db_id db-id :schema "public" :name "ws_new")))))))
 
 (deftest a-table-whose-name-is-too-long-to-send-is-not-retired-test
   ;; a MySQL app DB holds no longer name

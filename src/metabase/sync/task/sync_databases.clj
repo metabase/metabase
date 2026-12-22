@@ -7,6 +7,7 @@
    [clojurewerkz.quartzite.conversion :as qc]
    [clojurewerkz.quartzite.jobs :as jobs]
    [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
    [metabase.config.core :as config]
    [metabase.database-routing.core :as database-routing]
@@ -131,7 +132,8 @@
    :concurrent?    false
    :worktree-scope :main}
   [job-context]
-  (sync-and-analyze-database! job-context))
+  (mdb/with-warehouse-tables
+    (sync-and-analyze-database! job-context)))
 
 (defn- update-field-values!
   "The update field values job, as a function that can be used in a test"
@@ -155,7 +157,8 @@
    :concurrent?    false
    :worktree-scope :main}
   [job-context]
-  (update-field-values! job-context))
+  (mdb/with-warehouse-tables
+    (update-field-values! job-context)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                JOB DEFINITIONS                                                 |

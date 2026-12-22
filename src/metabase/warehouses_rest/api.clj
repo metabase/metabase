@@ -1230,7 +1230,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id/syncable_schemas"
-  "Returns a list of all syncable schemas found for the database `id`."
+  "Returns a list of all syncable schemas found for the database `id`, without the schemas that workspaces write to."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [db (warehouses/get-database id)]
@@ -1242,7 +1242,7 @@
                             (mi/can-read? (t2/hydrate db :can_read)))))
     (->> (driver.u/lib-database (:id db))
          (driver/syncable-schemas (:engine db))
-         (vec)
+         (remove driver.u/workspace-isolated-schema?)
          (sort))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest

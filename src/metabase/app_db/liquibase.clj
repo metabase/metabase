@@ -172,7 +172,7 @@
               (.setShowSummaryOutput liquibase UpdateSummaryOutputEnum/LOG)
               (f liquibase))]
      (binding [t2.conn/*current-connectable* conn-or-data-source
-               mdb.worktree/*scope*            {:type :all}]
+               mdb.worktree/*scope*            mdb.worktree/unfiltered-scope]
        (if (instance? Connection conn-or-data-source)
          (f* (liquibase conn-or-data-source
                         (-> conn-or-data-source liquibase-connection database)
