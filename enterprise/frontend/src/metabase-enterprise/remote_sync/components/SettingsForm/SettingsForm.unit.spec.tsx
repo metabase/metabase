@@ -833,14 +833,14 @@ describe("SettingsForm", () => {
 
   it.each([
     {
-      plugins: "only dev plugins",
+      plugins: "only dev-only plugins",
       customVizPlugins: [
         createMockCustomVizPlugin({ bundle_hash: null, dev_only: true }),
       ],
       isSynced: true,
     },
     {
-      plugins: "plugins uploaded here",
+      plugins: "a plugin with an uploaded bundle",
       customVizPlugins: [
         createMockCustomVizPlugin({ bundle_hash: null, dev_only: true }),
         createMockCustomVizPlugin({ id: 2, identifier: "uploaded" }),
