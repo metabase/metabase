@@ -15,6 +15,7 @@
    [metabase.agent-lib.representations.repair :as repr.repair]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.api.common :as api]
+   [metabase.driver :as driver]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -1014,16 +1015,7 @@
                                      "aggregation"  [["offset" {}
                                                       ["sum" {} ["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]]]
                                                       -1]]
-                                     "breakout"     [["field" {} ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]]]}]})))))
-        (testing "inside an `order-by`"
-          (is (some? (construct/execute-representations-query
-                      (query-data
-                       {"lib/type" "mbql/query"
-                        "database" "Sample"
-                        "stages"   [{"lib/type"     "mbql.stage/mbql"
-                                     "source-table" ["Sample" "PUBLIC" "ORDERS"]
-                                     "order-by"     [["asc" {}
-                                                      ["offset" {} ["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]] -1]]]}]})))))))))
+                                     "breakout"     [["field" {} ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]]]}]})))))))))
 
 (deftest editor-gate-coerced-column-expression-passes-end-to-end-test
   (testing (str "The editor gate's unsuppressed type check does not false-positive on a\n"
@@ -4588,3 +4580,99 @@
                        (get-in result [:structured-output :repairs]))))
               (testing "the text the model reads does not hold it"
                 (is (not (str/includes? (tools/render-text (:output result)) "rewrite-operator-name-aliases")))))))))))
+
+(defn- sort-rejection
+  "The `:error` code and message with which the tool refuses `stage-keys` on ORDERS, or `[nil \"\"]`."
+  [stage-keys]
+  (rejection-code-and-message
+   #(construct/execute-representations-query
+     (query-data {"lib/type" "mbql/query"
+                  "database" "Sample"
+                  "stages"   [(merge {"lib/type"     "mbql.stage/mbql"
+                                      "source-table" ["Sample" "PUBLIC" "ORDERS"]}
+                                     stage-keys)]}))))
+
+(deftest sort-that-cannot-run-is-rejected-test
+  (with-mp-and-stubs!
+    (fn []
+      (let [orders   (fn [column] ["field" {} ["Sample" "PUBLIC" "ORDERS" column]])
+            category ["field" {"source-field" ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]} ["Sample" "PUBLIC" "PRODUCTS" "CATEGORY"]]
+            by       (fn [clause] [["desc" {} clause]])
+            previous ["offset" {} ["count" {}] -1]
+            grouped  {"aggregation" [["count" {}]], "breakout" [(orders "PRODUCT_ID")]}]
+        (testing "refused, with advice"
+          (doseq [[label stage-keys advice]
+                  [["a column that is not grouped"
+                    (assoc grouped "order-by" (by (orders "TOTAL")))
+                    "not one of its breakouts"]
+                   ["a column of an implicit join that is not grouped"
+                    (assoc grouped "order-by" (by category))
+                    "not one of its breakouts"]
+                   ["a breakout without an aggregation"
+                    {"breakout" [(orders "PRODUCT_ID")], "order-by" (by (orders "TOTAL"))}
+                    "not one of its breakouts"]
+                   ["a custom column over a column that is not grouped"
+                    (assoc grouped
+                           "expressions" {"Double" ["*" {} (orders "TOTAL") 2]}
+                           "order-by"    (by ["expression" {} "Double"]))
+                    "not one of its breakouts"]
+                   ["a column on one summary row"
+                    {"aggregation" [["count" {}]], "order-by" (by (orders "TOTAL"))}
+                    "returns one row"]
+                   ["`offset`, grouped"
+                    (assoc grouped "order-by" (by previous))
+                    "sort by a reference to it"]
+                   ["`offset` inside arithmetic"
+                    (assoc grouped "order-by" (by ["-" {} ["count" {}] previous]))
+                    "sort by a reference to it"]
+                   ["`offset` on plain rows"
+                    {"order-by" (by ["offset" {} (orders "TOTAL") -1])}
+                    "Sort by a column"]
+                   ["a cumulative count, grouped"
+                    (assoc grouped "order-by" (by ["cum-count" {}]))
+                    "sort by a reference to it"]]]
+            (testing label
+              (let [[code message] (sort-rejection stage-keys)]
+                (is (= :sort-cannot-run code))
+                (is (str/includes? message advice))))))
+        (testing "accepted"
+          (doseq [[label stage-keys]
+                  [["a grouped column"            (assoc grouped "order-by" (by (orders "PRODUCT_ID")))]
+                   ["arithmetic on one"           (assoc grouped "order-by" (by ["+" {} (orders "PRODUCT_ID") 1]))]
+                   ["an aggregation not selected" (assoc grouped "order-by" (by ["max" {} (orders "TOTAL")]))]
+                   ["an offset by reference"      (assoc grouped
+                                                         "aggregation" [["count" {}] previous]
+                                                         "order-by"    (by ["aggregation" {} 1]))]
+                   ["a grouped offset, restated"  (assoc grouped
+                                                         "aggregation" [["count" {}] previous]
+                                                         "order-by"    (by previous))]
+                   ["a grouped joined column"     (assoc grouped
+                                                         "breakout" [category]
+                                                         "order-by" (by category))]
+                   ["a column of ungrouped rows"  {"order-by" (by (orders "TOTAL"))}]]]
+            (testing label
+              (is (= [nil ""] (sort-rejection stage-keys))))))))))
+
+(deftest sort-gate-agrees-with-the-query-processor-test
+  (testing "the gate refuses the sorts that fail on the sample database, and no sort that runs"
+    (let [mp     (mt/metadata-provider)
+          orders (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+          column (fn [k] (lib.metadata/field mp (mt/id :orders k)))
+          unit   (fn [u] (cond-> (column :created_at) u (lib/with-temporal-bucket u)))
+          query  (fn [breakout sorted]
+                   (-> orders
+                       (lib/aggregate (lib/count))
+                       (lib/breakout breakout)
+                       (lib/limit 3)
+                       (assoc-in [:stages 0 :order-by] [[:asc {:lib/uuid (str (random-uuid))} (lib/ref sorted)]])))
+          runs?  (fn [q] (try (some? (mt/rows (qp/process-query q))) (catch Exception _ false)))
+          passes? (fn [q] (try (some? (repr.repair/assert-sorts-can-run! q)) (catch Exception _ false)))]
+      (doseq [[label q expected] [["month, sorted by the date"  (query (unit :month) (unit nil)) true]
+                                  ["month, sorted by the month" (query (unit :month) (unit :month)) true]
+                                  ["month, sorted by the day"   (query (unit :month) (unit :day)) false]
+                                  ["the key, sorted by total"   (query (column :id) (column :total)) true]
+                                  ["product, sorted by total"   (query (column :product_id) (column :total)) false]]]
+        (testing label
+          (is (= expected (passes? q)))
+          (when (= :h2 driver/*driver*)
+            (is (= expected (runs? q)))))))))

@@ -431,7 +431,7 @@ Temporal:
 - `["now", {}]` / `["today", {}]`
 
 Window:
-- `["offset", {}, <expr>, <n>]` — value of `<expr>` from `<n>` rows back (negative `<n>`) or ahead (positive). Valid **only** inside an `aggregation:` or `order-by:` clause — **never** in a custom column (`expressions:`) or a filter.
+- `["offset", {}, <expr>, <n>]` — value of `<expr>` from `<n>` rows back (negative `<n>`) or ahead (positive). Valid **only** inside an `aggregation:` clause — **never** in a custom column (`expressions:`), `order-by:` or a filter. To sort by it, sort by a reference to that aggregation.
 
 ### Temporal units (for `{"temporal-unit": ...}` on field refs and as `<unit>` args)
 

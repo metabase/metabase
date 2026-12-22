@@ -35,10 +35,14 @@
    [metabase.lib.binning.util :as lib.binning.util]
    [metabase.lib.core :as lib]
    [metabase.lib.expression :as lib.expression]
+   [metabase.lib.hierarchy :as lib.hierarchy]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.schema.mbql-clause :as mbql-clause]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
+   [metabase.lib.types.isa :as lib.types.isa]
+   [metabase.lib.util :as lib.util]
    [metabase.lib.walk :as lib.walk]
    [metabase.serialization.protocol.mp :as serialization.protocol.mp]
    [metabase.serialization.resolve :as serialization.resolve]
@@ -4156,5 +4160,120 @@
              (catch Throwable e
                (when (:agent-error? (ex-data e))
                  (throw e)))))))
+     nil))
+  pmbql-query)
+
+;;; ============================================================
+;;; Post-resolve gate -- sorts that cannot run
+;;; ============================================================
+
+(defn- aggregation-clause?
+  [clause]
+  (and (vector? clause)
+       (lib.hierarchy/isa? (first clause) ::lib.schema.aggregation/aggregation-clause-tag)))
+
+(defn- row-refs
+  "The `:field` refs that `clause` reads from the rows of `stage`, not from inside an aggregation. A ref to a custom
+  column of `stage` gives the refs in its definition."
+  [stage clause]
+  (cond
+    (aggregation-clause? clause)
+    []
+
+    (and (vector? clause) (= :field (first clause)))
+    [clause]
+
+    (and (vector? clause) (= :expression (first clause)))
+    (let [definition (some #(when (= (peek clause) (:lib/expression-name (lib/options %))) %)
+                           (:expressions stage))]
+      ;; This ends, since the editor gate has already refused cyclic refs.
+      (row-refs stage definition))
+
+    (sequential? clause)
+    (mapcat (partial row-refs stage) clause)
+
+    :else
+    []))
+
+(defn- agree-if-both-set?
+  [k x y]
+  (let [x (k (lib/options x))
+        y (k (lib/options y))]
+    (or (nil? x) (nil? y) (= x y))))
+
+(defn- grouped-by?
+  "Whether a stage with a breakout on the `:field` ref `breakout-ref` can also sort by the `:field` ref `a-ref`.
+  True when that is not certain."
+  [query stage-number breakout-ref a-ref]
+  (let [column  #(lib/metadata query stage-number (lib/update-options % dissoc :temporal-unit :binning))
+        grouped (column breakout-ref)
+        sorted  (column a-ref)]
+    (and (every? #(agree-if-both-set? % breakout-ref a-ref) [:join-alias :source-field])
+         (or (and (or (= (peek breakout-ref) (peek a-ref))
+                      (= (:name grouped) (:name sorted)))
+                  ;; The QP gives a sort without a unit the unit of the breakout.
+                  (agree-if-both-set? :temporal-unit breakout-ref a-ref))
+             ;; A primary key determines the other columns of its table, and some databases let a query use that.
+             (and (lib.types.isa/primary-key? grouped)
+                  (some? (:table-id grouped))
+                  (= (:table-id grouped) (:table-id sorted)))))))
+
+(defn- unrunnable-sort-error [message clause]
+  (ex-info message {:agent-error? true
+                    :error        :sort-cannot-run
+                    :status-code  400
+                    :clause       clause}))
+
+(defn- assert-stage-sorts-can-run!
+  [query stage-number]
+  (let [{:keys [aggregation breakout order-by] :as stage} (lib.util/query-stage query stage-number)
+        breakout-refs (row-refs stage breakout)
+        grouped?      (or (seq aggregation) (seq breakout))]
+    (doseq [[_direction _opts sorted :as clause] order-by
+            :let [tags (into #{} (comp (filter vector?) (map first)) (tree-seq sequential? seq sorted))]]
+      ;; The QP compiles a window function OVER the stage's sorts, so one inside a sort never stops compiling.
+      ;; Without a breakout a cumulative aggregation is not compiled as a window function.
+      (when-let [op (some tags (cond-> [:offset] (seq breakout) (conj :cum-sum :cum-count)))]
+        (throw (unrunnable-sort-error
+                (if grouped?
+                  (format (str "A sort cannot contain `%1$s`. Add the `%1$s` clause to `aggregation:` and sort by a "
+                               "reference to it: `[\"aggregation\", {}, <its 0-based position in aggregation>]`.")
+                          (name op))
+                  (format "A sort cannot contain `%s`. Sort by a column, or use a SQL question." (name op)))
+                clause)))
+      (when grouped?
+        (when-let [a-ref (some (fn [a-ref]
+                                 (when-not (some #(grouped-by? query stage-number % a-ref) breakout-refs)
+                                   a-ref))
+                               (row-refs stage sorted))]
+          (let [column (quoting/quoted (lib/display-name query stage-number a-ref))]
+            (throw (unrunnable-sort-error
+                    (if (seq breakout)
+                      (format (str "The sort by %s cannot run: the stage groups its rows, and that column is not one of its "
+                                   "breakouts. Sort by a column exactly as it is in `breakout:`, or by an aggregation such as "
+                                   "`[\"max\", {}, <field>]`, or remove the sort.")
+                              column)
+                      (format (str "The sort by %s cannot run: the stage has an aggregation and no breakout, so it returns one "
+                                   "row. Remove the sort, or add a `breakout:`.")
+                              column))
+                    clause))))))))
+
+(defn assert-sorts-can-run!
+  "Throw a retryable `:agent-error?` when a sort in `pmbql-query` would make the query fail, or return `pmbql-query`.
+
+  A sort fails when it contains a window function, or when its stage groups rows and the sort reads a column that is
+  neither grouped nor inside an aggregation. A few databases, such as MySQL without `ONLY_FULL_GROUP_BY`, run the
+  second kind and choose the row to sort by themselves. That order means nothing, so it is refused there too. A sort
+  whose columns cannot be resolved is skipped."
+  [pmbql-query]
+  (lib.walk/walk-stages
+   pmbql-query
+   (fn [query path stage]
+     (when (:order-by stage)
+       (try
+         (lib.walk/apply-f-for-stage-at-path assert-stage-sorts-can-run! query path)
+         (catch Throwable e
+           (when (:agent-error? (ex-data e))
+             (throw e)))))
      nil))
   pmbql-query)
