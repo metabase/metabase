@@ -7,9 +7,9 @@
   [:or :int :string])
 
 (mr/def ::synced-filter-opts
-  "The options of a synced filter clause: `:library-synced?`, `:transforms-synced?` and `:custom-viz-synced?`, whether
-  the content that syncs with the Library, transforms, and custom visualizations sync; with `:include-archived?`, it
-  selects the archived rows too that it would select if they weren't archived."
+  "The options of a synced filter clause: `:library-synced?`, whether the content that syncs with the Library syncs;
+  `:transforms-synced?`, whether transforms sync; `:custom-viz-synced?`, whether custom visualizations sync; and
+  `:include-archived?`, whether the clause also selects the archived rows it would select if they weren't archived."
   [:map {:closed true}
    [:library-synced?    :boolean]
    [:transforms-synced? :boolean]
