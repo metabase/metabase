@@ -97,10 +97,12 @@
 
 (defmethod compile-filter-node :filter/temporal
   [{:keys [operator dimension value unit offset-value offset-unit]} mappings]
-  (let [opts (cond-> {:lib/uuid (random-uuid-str)}
-               offset-value (assoc :offset-value offset-value)
-               offset-unit  (assoc :offset-unit offset-unit))]
-    [operator opts (resolve-dimension-or-expression dimension mappings) value unit]))
+  (let [opts   {:lib/uuid (random-uuid-str)}
+        column (resolve-dimension-or-expression dimension mappings)]
+    ;; `:time-interval` does not support an offset
+    (if (and offset-value offset-unit)
+      [:relative-time-interval opts column value unit offset-value offset-unit]
+      [operator opts column value unit])))
 
 (defmethod compile-filter-node :filter/and
   [{:keys [children]} mappings]
