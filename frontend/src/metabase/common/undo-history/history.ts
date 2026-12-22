@@ -4,6 +4,7 @@ export const UNDO_HISTORY_COALESCE_WINDOW_MS = 500;
 export type UndoHistoryEntry<S> = {
   snapshot: S;
   source: string;
+  /** When a new change has the same key and comes within `UNDO_HISTORY_COALESCE_WINDOW_MS`, it replaces this entry and does not add a step. */
   coalesceKey?: string;
   recordedAt: number;
 };
