@@ -176,8 +176,8 @@
 
 (defn- after-pull-opts
   "The synced filter options `opts` as a pull that loads the documents with the keys `loaded` leaves them: the Library,
-  transforms and custom visualizations start to sync when the pull brings them, transforms and custom visualizations
-  unless an environment variable sets `git-sync-transforms` or `git-sync-custom-viz`."
+  transforms and custom visualizations start to sync when the pull brings them, transforms unless an environment
+  variable sets `git-sync-transforms`, and custom visualizations unless one sets `git-sync-custom-viz`."
   [opts loaded]
   (let [{:keys [library-synced? transforms-synced? custom-viz-synced?]} (remote-sync/after-pull-synced-opts loaded)]
     (cond-> opts
