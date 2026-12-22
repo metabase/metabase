@@ -136,7 +136,7 @@
                :doc     "../data-modeling/transforms/python.md"}
               {:feature :transforms/testing
                :label   "Transform tests"
-               :doc     "../data-modeling/transforms/tests.md"}]}
+               :doc     "../data-modeling/tools/tests.md"}]}
 
   {:title    "Writing data"
    :features [{:feature :uploads

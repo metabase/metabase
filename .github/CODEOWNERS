@@ -125,11 +125,11 @@ e2e/embedding-sdk-host-apps/vite-6-data-app-host-app @metabase/data-apps
 # Exceptions inside these paths go below the END marker: lines above this block lose to it.
 #
 
-# enterprise/metabot.agent-api (Metabot)
-enterprise/backend/src/metabase_enterprise/agent_api @metabase/metabot
-enterprise/backend/src/metabase_enterprise/agent_api.* @metabase/metabot
-enterprise/backend/test/metabase_enterprise/agent_api @metabase/metabot
-enterprise/backend/test/metabase_enterprise/agent_api_test.* @metabase/metabot
+# enterprise/cli-usage (Metabot)
+enterprise/backend/src/metabase_enterprise/cli_usage @metabase/metabot
+enterprise/backend/src/metabase_enterprise/cli_usage.* @metabase/metabot
+enterprise/backend/test/metabase_enterprise/cli_usage @metabase/metabot
+enterprise/backend/test/metabase_enterprise/cli_usage_test.* @metabase/metabot
 
 # enterprise/data-apps (Data Apps)
 enterprise/backend/src/metabase_enterprise/data_apps @metabase/data-apps

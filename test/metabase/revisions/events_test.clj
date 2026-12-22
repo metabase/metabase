@@ -5,10 +5,13 @@
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.dashboards.write :as dashboards.write]
    [metabase.events.test-util :as events.tu]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card :as card]
    [metabase.revisions.db :as revisions.db]
+   [metabase.search.appdb.index :as search.index]
+   [metabase.search.test-util :as search.tu]
    [metabase.segments.models.segment :as segment]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -139,6 +142,14 @@
             (dashboard/update-dashboard! dashboard-id {:tabs [] :dashcards []})
             (is (= before (revisions)))))))))
 
+(defn- with-expired-search-tracking [thunk]
+  (let [indexes    (search.index/indexes-handle)
+        now        (mt/original-fn #'search.index/now)
+        advance-ns (inc @#'search.index/sync-tracking-period)]
+    (mc/with-bindings {indexes @indexes}
+      (mt/with-dynamic-fn-redefs [search.index/now #(+ (now) advance-ns)]
+        (thunk)))))
+
 (defn- revision-statement-count!
   "The statements that the revisions consumer runs for the update of the description of each of `n` new Dashboards,
   which records a Revision of each Dashboard."
@@ -151,17 +162,25 @@
                                            (dashboard/update-dashboards! (mapv (fn [id] {:id id :description "Changed"}) ids)))
                                          #(mt/with-current-user (mt/user->id :crowberto)
                                             (u/prog1 (%)
-                                              (is (= (count @dashboard-ids)
-                                                     (t2/count :model/Revision :model "Dashboard"
-                                                               :model_id [:in @dashboard-ids])))))
-                                         #(mt/with-current-user nil (%)))))
+                                              (is (= (zipmap @dashboard-ids (repeat 1))
+                                                     (frequencies (t2/select-fn-vec :model_id :model/Revision
+                                                                                    :model "Dashboard"
+                                                                                    :model_id [:in @dashboard-ids]))))))
+                                         (fn [measure]
+                                           (mt/with-current-user nil
+                                             ;; Make a refresh due on one side to verify it stays out of the statement count.
+                                             (if (= n 2)
+                                               (with-expired-search-tracking measure)
+                                               (measure)))))))
 
 (deftest batch-of-part-writes-records-with-fixed-statements-test
   (testing "the update of 2 or 6 Dashboards records a Revision each with the same number of statements"
+    (mt/initialize-if-needed! :db)
     (mt/with-premium-features #{}
-      (revision-statement-count! 1)
-      (let [least-of-two #(min (revision-statement-count! %) (revision-statement-count! %))]
-        (is (= (least-of-two 2) (least-of-two 6)))))))
+      ;; Keep indexing active without refreshing shared index metadata during the count.
+      (search.tu/with-temp-index-table-if-supported
+        (revision-statement-count! 1)
+        (is (= (revision-statement-count! 2) (revision-statement-count! 6)))))))
 
 (deftest dashboard-save-is-one-revision-test
   (mt/with-current-user (mt/user->id :crowberto)

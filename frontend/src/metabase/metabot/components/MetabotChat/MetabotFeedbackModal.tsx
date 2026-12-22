@@ -7,7 +7,6 @@ import { FormSelect } from "metabase/forms/components/FormSelect";
 import { FormTextarea } from "metabase/forms/components/FormTextarea";
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
-import { useSetting } from "metabase/settings";
 import { Button, Modal, Stack, Text } from "metabase/ui";
 import * as Errors from "metabase/utils/errors";
 import type { MetabotFeedback, MetabotIssueType } from "metabase-types/api";
@@ -39,6 +38,7 @@ interface MetabotFeedbackModalProps {
   onSubmit: (feedback: MetabotFeedback) => void;
   messageId: string;
   positive: boolean;
+  metabotName: string;
 }
 
 const FeedbackTextLabel = ({ positive }: { positive: boolean }) => {
@@ -61,9 +61,9 @@ export const MetabotFeedbackModal = ({
   onSubmit,
   messageId,
   positive,
+  metabotName,
 }: MetabotFeedbackModalProps) => {
   const applicationName = useSelector(getApplicationName);
-  const metabotName = useSetting("metabot-name");
 
   const handleSubmit = (values: {
     freeform_feedback: string;
