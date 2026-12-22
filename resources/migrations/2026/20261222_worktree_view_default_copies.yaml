@@ -1,0 +1,60 @@
+## A worktree without its own copy of a table shows the copy of the default worktree, whose id is 1, when that one has a
+## linked row of table_remapping. A row of the worktree itself comes first.
+
+databaseChangeLog:
+  - changeSet:
+      id: p6hc2t
+      author: nvoxland
+      comment: Show the copies of the default worktree in v_worktree_table
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/v5/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+        - sqlFile:
+            path: ../worktree_views/table/v4/worktree_table.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: u9sj5w
+      author: nvoxland
+      comment: Show the Fields of the copies of the default worktree in v_worktree_field
+      changes:
+        - sqlFile:
+            path: ../worktree_views/field/v6/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+        - sqlFile:
+            path: ../worktree_views/field/v5/worktree_field.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: b3nk8r
+      author: nvoxland
+      comment: Show the FieldValues of the copies of the default worktree in v_worktree_fieldvalues
+      changes:
+        - sqlFile:
+            dbms: postgresql,mysql,mariadb
+            path: ../worktree_views/fieldvalues/v2/worktree_fieldvalues.sql
+            relativeToChangelogFile: true
+        ## VALUES is a reserved word in H2
+        - sqlFile:
+            dbms: h2
+            path: ../worktree_views/fieldvalues/v2/worktree_fieldvalues_h2.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_fieldvalues
+        - sqlFile:
+            dbms: postgresql,mysql,mariadb
+            path: ../worktree_views/fieldvalues/v1/worktree_fieldvalues.sql
+            relativeToChangelogFile: true
+        ## VALUES is a reserved word in H2
+        - sqlFile:
+            dbms: h2
+            path: ../worktree_views/fieldvalues/v1/worktree_fieldvalues_h2.sql
+            relativeToChangelogFile: true

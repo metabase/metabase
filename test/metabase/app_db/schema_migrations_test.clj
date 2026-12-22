@@ -6816,6 +6816,64 @@
         (is (not (contains? (t2/select-one :v_worktree_field :id total :worktree_id worktree) :source_field_id)))
         (is (= "type/Integer" (shown)))))))
 
+(deftest worktree-view-default-copies-test
+  (impl/test-migrations ["p6hc2t" "b3nk8r"] [migrate!]
+    (let [now      {:created_at [:now] :updated_at [:now]}
+          db-id    (t2/insert-returning-pk! :metabase_database (merge now {:name "Default DB" :engine "h2" :details "{}"}))
+          worktree (t2/insert-returning-pk! :remote_sync_worktree {:branch "default-copies-branch"})
+          table!   (fn [schema table-name active? base-type value]
+                     (let [table-id (t2/insert-returning-pk! :metabase_table (merge now {:active active?
+                                                                                         :db_id  db-id
+                                                                                         :schema schema
+                                                                                         :name   table-name}))
+                           field-id (t2/insert-returning-pk! :metabase_field (merge now {:table_id      table-id
+                                                                                         :name          "total"
+                                                                                         :display_name  "Total"
+                                                                                         :active        active?
+                                                                                         :base_type     base-type
+                                                                                         :database_type "X"}))]
+                       (t2/insert! :metabase_fieldvalues (merge now {:field_id field-id :type "full" :values value}))
+                       [table-id field-id]))
+          [target total]      (table! "public" "orders" false "type/Integer" "[0]")
+          [main main-field]   (table! "mb__isolation_m" "public__orders" true "type/Float" "[1]")
+          [own _]             (table! "mb__isolation_x" "public__orders" true "type/Text" "[2]")
+          remap!   (fn [worktree-id schema copy]
+                     (t2/insert-returning-pk! :table_remapping {:database_id     db-id
+                                                                :worktree_id     worktree-id
+                                                                :from_schema     "public"
+                                                                :from_table_name "orders"
+                                                                :from_table_id   target
+                                                                :to_schema       schema
+                                                                :to_table_name   "public__orders"
+                                                                :to_table_id     copy
+                                                                :created_at      [:now]}))
+          _        (remap! 1 "mb__isolation_m" main)
+          true?    #(contains? #{true 1} %)
+          shown    (fn [worktree-id]
+                     [(true? (t2/select-one-fn :active :v_worktree_table :id target :worktree_id worktree-id))
+                      (t2/select-one-fn :base_type :v_worktree_field :id total :worktree_id worktree-id)
+                      (t2/select-fn-vec :values :v_worktree_fieldvalues :field_id total :worktree_id worktree-id)])
+          boundary (with-open [conn (.getConnection (mdb/data-source))]
+                     (liquibase/with-liquibase [liquibase conn]
+                       (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+          stored   [false "type/Integer" ["[0]"]]
+          of-main  [true "type/Float" ["[1]"]]]
+      (testing "before, only the default worktree shows its copy"
+        (is (= [of-main stored] (map shown [1 worktree]))))
+      (migrate!)
+      (testing "a worktree without a copy of its own shows that of the default one"
+        (is (= [of-main of-main] (map shown [1 worktree])))
+        (is (nil? (t2/select-fn-vec :values :v_worktree_fieldvalues :field_id main-field :worktree_id worktree))))
+      (testing "its own copy comes first"
+        (let [id (remap! worktree "mb__isolation_x" own)]
+          (is (= [of-main [true "type/Text" ["[2]"]]] (map shown [1 worktree])))
+          (t2/delete! :table_remapping :id id)))
+      (testing "rolling back restores the views"
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (is (= [of-main stored] (map shown [1 worktree])))))))
+
 (deftest worktree-fieldvalues-view-test
   (impl/test-migrations ["k7dq3w"] [migrate!]
     (let [now      {:created_at [:now] :updated_at [:now]}

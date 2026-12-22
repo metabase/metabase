@@ -15,6 +15,8 @@
 
 (defprotocol RemappingStore
   "Protocol for accessing the workspace table remappings of the worktree that the thread works in.
+   Reads also follow those of the default worktree, for the tables that the worktree has none for; writes change only
+   its own.
 
    Reads are pure functions of `db-id`. Writes take pre-normalized `::table-spec` maps
    (`{:schema, :table}`) — callers should normalize a `nil`/missing schema to the
@@ -66,19 +68,31 @@
   []
   (app-db/workspace-worktree?))
 
+(defn- in-default-worktree
+  "What `thunk` reads in the default worktree, for a worktree that shows the copies of that one where it has none of its
+  own, or nil where there can be no such copies."
+  [thunk]
+  (when (and (app-db/non-default-worktree?) (app-db/transforms-require-workspace?))
+    (app-db/with-default-worktree-scope (thunk))))
+
 (defrecord AppDBRemappingStore []
   ;; writes keep to the worktree of the thread: the app DB sandbox puts its id into each row
   RemappingStore
   (enabled-for-db?* [_ db-id]
-    (and (worktree-has-remappings?)
-         (ws.db/table-remappings-exist? db-id)))
+    (boolean (and (worktree-has-remappings?)
+                  (or (ws.db/table-remappings-exist? db-id)
+                      (in-default-worktree #(ws.db/table-remappings-exist? db-id))))))
   (remappings-for-db* [_ db-id]
     (if (worktree-has-remappings?)
-      (into {} (map row->spec-pair) (ws.db/table-remappings-of-database db-id))
+      (into {}
+            (map row->spec-pair)
+            (concat (in-default-worktree #(ws.db/table-remappings-of-database db-id))
+                    (ws.db/table-remappings-of-database db-id)))
       {}))
   (get-mapping* [_ db-id from-spec]
     (when (worktree-has-remappings?)
-      (when-let [row (ws.db/table-remapping db-id from-spec)]
+      (when-let [row (or (ws.db/table-remapping db-id from-spec)
+                         (in-default-worktree #(ws.db/table-remapping db-id from-spec)))]
         (second (row->spec-pair row)))))
   (insert-mapping!* [_ db-id from-spec to-spec]
     (table-remapping/upsert-table-remapping! db-id from-spec to-spec))
