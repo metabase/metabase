@@ -84,7 +84,8 @@
   (testing "a superuser's unrestricted scope set gets the doctor's tools"
     (binding [scope/*current-user-scope* api-scope/unrestricted]
       (is (= #{"instance_status" "database_overview" "database_status" "check_database_connection" "question_status"
-               "read_logs" "read_task_logs" "notification_channels" "notification_task_history" "task_history"
+               "filter_status" "read_logs" "read_task_logs" "notification_channels" "notification_task_history"
+               "task_history"
                "alerts_and_subscriptions" "user_status" "sign_in_status" "settings" "read_resource" "search"
                "search_docs" "read_doc" "load_skill"}
              (set (keys (profiles/get-tools-for-profile :doctor #{})))))))
@@ -133,7 +134,8 @@
 
 (def ^:private doctor-skill-ids
   #{"troubleshoot-db-connection" "troubleshoot-sync-scan" "troubleshoot-email" "troubleshoot-slack"
-    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-slow-dashboards"})
+    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-slow-dashboards"
+    "troubleshoot-filters"})
 
 (deftest doctor-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
@@ -148,7 +150,7 @@
         (is (= [:doctor] (:profiles (skills/get-skill (keyword id)))) id))
       (is (not-any? (set (map keyword doctor-skill-ids))
                     (map :id (skills/skills-for-profile {:name :internal}
-                                                        ["database_status" "notification_channels"
+                                                        ["database_status" "filter_status" "notification_channels"
                                                          "notification_task_history"])))))))
 
 (deftest ^:parallel doctor-skill-docs-pages-test
@@ -191,6 +193,26 @@
 (deftest doctor-slow-dashboards-skill-test
   (testing "the skill says that the logs do not show ordinary slowness, so that an empty log does not rule it out"
     (is (str/includes? (:body (skills/get-skill :troubleshoot-slow-dashboards)) "Ordinary slowness isn't logged"))))
+
+(deftest doctor-filters-safety-lines-test
+  (testing "the lines of the filters skill that keep an admin from showing data to the wrong people, or from a wrong fix"
+    (doseq [line ["never suggest unlocking it"
+                  "Keep the locked parameter connected to every card it filters now"
+                  "map it on each card to the same column, reached the same way"
+                  (str "If a card's column is a custom column or a column of a SQL question's results, Metabase "
+                       "gets the values by running the card, and the locked parameter doesn't narrow them")
+                  (str "When some cards map it to a table column and others to such a column, the values come only "
+                       "from the table columns")
+                  (str "A guest embed is a modular embed or a React SDK component, such as StaticDashboard, that "
+                       "loads with a signed token")
+                  "When the values come from the connected columns, \"Dropdown list\" and \"Search box\" don't decide"
+                  "On a number filter, \"Search box\" gives a number input with no dropdown list"
+                  "Only \"Do not include\" hides a column from filters and the query builder"
+                  "In an embed where a locked parameter limits rows, read EXIT-B1 first"
+                  "Do not ask the admin for what it shows"
+                  "scheduled scans and re-scans of the table or the database skip it"
+                  "A discard also deletes the custom display values of the column"]]
+      (is (str/includes? (:body (skills/get-skill :troubleshoot-filters)) line) line))))
 
 (deftest doctor-profile-needs-a-superuser-test
   (mt/with-premium-features #{:metabot-doctor}

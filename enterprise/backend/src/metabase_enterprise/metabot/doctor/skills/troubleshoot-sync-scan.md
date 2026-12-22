@@ -5,7 +5,7 @@ description: New tables, views or columns don't show up in Metabase, renamed or 
 tools: [database_status]
 priority: 50
 ---
-If the problem is filter dropdown values that are missing or out of date, say that this skill does not cover it, and work through it with the admin one cause at a time.
+If the problem is filter dropdown values that are missing or out of date, load the `troubleshoot-filters` skill instead.
 
 Ask one question at a time, and skip any the admin has already answered.
 
@@ -37,7 +37,7 @@ Causes to check, most common first:
 - The table was renamed or dropped in the database, and a question still uses the old name. After a sync, the question has to be fixed to use the new table.
 - The database user Metabase connects with (the `user` in `database_status`) can't see the schema, table or view. Check it by querying the table from the SQL editor. On PostgreSQL and MySQL, this gives a `permission denied` or `command denied` error, not one that says the table does not exist.
 - A job outside Metabase, such as a dbt or other ETL run, drops and recreates the table or view, and the grants of the database user Metabase connects with go with it. A failed sync step then says something like `permission denied for materialized view ...`, or the table goes inactive in Metabase. Ask whether a job rebuilds that object. The fix is on the database side: a default privilege for that user, or a grant in the job that recreates the object.
-- The table is hidden in the table metadata.
+- The table is hidden in the table metadata. For a hidden column, call `filter_status` with the table id.
 - The sync is failing. `database_status` lists the failed sync steps with their errors.
 - Self-hosted with a community database driver: the driver may be out of date.
 
