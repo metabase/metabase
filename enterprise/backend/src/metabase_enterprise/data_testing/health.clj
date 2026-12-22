@@ -125,7 +125,8 @@
         (do
           (log/warn e "Could not make the mutants of a transform")
           {:reason {:code    "mutants-failed"
-                    :message (tru "The mutants of the transform could not be made: {0}" (ex-message e))}})))))
+                    :message (tru "The mutants of the transform could not be made: {0}"
+                                  (or (ex-message e) (str e)))}})))))
 
 (defn- run-all!
   "The `[test outcome]` of each of `tests` run against `transform`, or `::out-of-time` when `deadline` passes before a
@@ -184,10 +185,14 @@
       (not-every? #(= :passed (:status (second %))) control)
       (not-measured subject tests "control-not-green"
                     (if (some #(= :failed (:status (second %))) control)
-                      (tru (str "A test fails before any bug is planted. Either the SQL that Metabase renders from the "
-                                "query does not behave like the original, or the test does not give the same result "
-                                "on every run."))
-                      (tru "A test could not run: {0}" (some #(:message (second %)) control)))))))
+                      (tru (str "No bugs were planted. The tests passed on the transform''s SQL. Metabase then ran "
+                                "them on the same SQL as its parser rewrites it, and at least one test failed. Either "
+                                "the rewritten SQL behaves differently, or a test''s result varies between runs, as it "
+                                "does with random()."))
+                      (tru (str "No bugs were planted. The tests passed on the transform''s SQL. Metabase then ran "
+                                "them on the same SQL as its parser rewrites it, and at least one test ended in an "
+                                "error: {0}")
+                           (some #(:message (second %)) control)))))))
 
 (defn- measured
   "The health of a subject whose SQL has `total` one-edit mutations, from the `results` of the mutants that ran."

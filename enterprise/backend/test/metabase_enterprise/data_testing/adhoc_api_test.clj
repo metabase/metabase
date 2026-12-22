@@ -406,6 +406,10 @@
                                       (fn [& _] (throw (TimeoutException. "SQL parsing timed out after 30000ms")))]
             (is (=? (not-measured "mutants-failed" #".*timed out after 30000ms")
                     (post-health)))))
+        (testing "a failure without a message gives the exception's class"
+          (mt/with-dynamic-fn-redefs [sql-tools/mutants (fn [& _] (throw (NullPointerException.)))]
+            (is (=? (not-measured "mutants-failed" #".*could not be made: java.lang.NullPointerException")
+                    (post-health)))))
         (testing "SQL the parser cannot read gets no catch rate"
           (mt/with-dynamic-fn-redefs [sql-tools/mutants (fn [driver _sql n] (mutants driver "SELECT FROM WHERE (" n))]
             (is (=? (not-measured "unparseable" #"(?s)The SQL of the transform could not be parsed: .*")
@@ -416,6 +420,32 @@
                                                                   str/replace " AND name IS NOT NULL" ""))]
             (is (=? (not-measured "control-not-green" string?)
                     (post-health)))))))))
+
+(deftest adhoc-run-health-rewritten-column-name-test
+  (testing "health gives the error as its reason when the parser's rewrite of the SQL renames an unaliased column"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [{:keys [schema]} (data-testing.test-util/table-ref :people)
+              ;; Postgres names the column `date_part`; the parser writes the call as `EXTRACT`, a column `extract`.
+              sql     (str "SELECT date_part('month', DATE '2026-03-15') FROM "
+                           (data-testing.test-util/qualified :people) " WHERE id > 1")
+              archive (-> (health-archive)
+                          (assoc-in ["collections/transforms/a_named_people.yaml" :source :query :stages 0 :native] sql)
+                          (assoc-in ["collections/transforms/a_named_people/keeps_bob.yaml" :expectations]
+                                    [{:type "empty"
+                                      :name "the month is March"
+                                      :sql  (str "SELECT * FROM "
+                                                 (data-testing.test-util/qualified schema "named_people")
+                                                 " WHERE date_part <> 3")}]))]
+          (is (=? {:results [{:entity_id "adhocHealthTest000001" :status "passed"}]
+                   :health  [{:status "not_measured"
+                              :reason {:code    "control-not-green"
+                                       :message (re-pattern
+                                                 (str "(?s)No bugs were planted\\. The tests passed on the transform's "
+                                                      "SQL\\. Metabase then ran them on the same SQL as its parser "
+                                                      "rewrites it, and at least one test ended in an error: "
+                                                      ".*column \"date_part\" does not exist.*"))}}]}
+                  (post-parts :crowberto 200 [[:file (archive-bytes archive)] [:health "true"]]))))))))
 
 (deftest adhoc-run-health-stops-on-interrupt-test
   (testing "an interrupt during a health run stops the request, and is not read as an invalid run"
@@ -1564,11 +1594,13 @@
                                          [] [(no-null-names)])})]
         (is (=? {:subject {:from nil}
                  :status  "missing"
-                 :error   {:message "Neither the archive nor this instance has a segment with entity id adhocMissingSegment01."}}
+                 :error   {:message (str "Neither the archive nor this instance has a segment with entity id "
+                                         "adhocMissingSegment01.")}}
                 (result-for results "collections/tests/segment.yaml")))
         (is (=? {:subject {:from nil}
                  :status  "missing"
-                 :error   {:message "Neither the archive nor this instance has a measure with entity id adhocMissingMeasure01."}}
+                 :error   {:message (str "Neither the archive nor this instance has a measure with entity id "
+                                         "adhocMissingMeasure01.")}}
                 (result-for results "collections/tests/measure.yaml")))))))
 
 (deftest adhoc-run-imports-shared-content-once-test
@@ -1821,7 +1853,8 @@
                                          (card-entity "adhocNoMessageCard001" "question"
                                                       (mbql-stage (named-people-stage people-tbl)))
                                          "collections/tests/question.yaml"
-                                         (subject-test "CardTest" :card_id "adhocNoMessageTest001" "adhocNoMessageCard001"
+                                         (subject-test "CardTest" :card_id
+                                                       "adhocNoMessageTest001" "adhocNoMessageCard001"
                                                        [(people-with-a-nameless)] [(only-ann)])}}
               run-throwing (fn [archive ^Exception e]
                              (mt/with-dynamic-fn-redefs [data-testing.archive-content/import-column
@@ -1840,6 +1873,58 @@
                 (is (=? (error-of "java.lang.NullPointerException")
                         (mu/disable-enforcement (run-throwing archive (NullPointerException.)))))))))))))
 
+(deftest adhoc-run-exception-without-message-test
+  (testing "a test whose run throws an exception that has no message is `error`, with the exception's class"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test! (fn [& _] (throw (NullPointerException.)))]
+          (is (=? {:results [{:status "error" :error {:message "java.lang.NullPointerException"}}]}
+                  (post-archive :crowberto 200 (health-archive)))))))))
+
+(defn- skipped-by-import
+  "The Transform `entity` as an export from before 66 left it when its source database was deleted: an import skips it."
+  [entity]
+  (assoc entity :source {:type "query" :serdes/unresolved true}))
+
+(deftest adhoc-run-skipped-transform-supplies-nothing-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+      (let [file       "collections/transforms/reader/test.yaml"
+            named      (:query (:source (transform-entity)))
+            writer     (query-transform "adhocSkipWriter000001" "adhoc_skip" named)
+            rows-input (people-with-a-nameless "adhoc_skip")
+            sql-input  {:table  (:table rows-input)
+                        :format "sql"
+                        :sql    "SELECT 1 AS id, 'Ann' AS name UNION ALL SELECT 2 AS id, NULL AS name"}
+            reader     (fn [input]
+                         {"collections/transforms/reader.yaml"
+                          (query-transform "adhocSkipReader000001" "adhoc_skip_reader"
+                                           (mbql-stage (named-people-stage "adhoc_skip")))
+                          file (test-entity "adhocSkipReaderTest01" "adhocSkipReader000001" [input] [(only-ann)])})
+            writer-in  (fn [entity] {"collections/transforms/writer.yaml" entity})
+            run        (fn [& files] (result-for (:results (post-archive :crowberto 200 (apply merge files))) file))
+            no-table   {:status "error" :error {:message #"(?s).*adhoc_skip.*"}}]
+        (testing "a target table: a test that reads the table of a transform that an import skips is `error`"
+          (testing "control: it passes when an import loads the transform that writes the table"
+            (is (=? {:status "passed"} (run (reader rows-input) (writer-in writer)))))
+          (testing "control: it is `error` when no transform writes the table"
+            (is (=? no-table (run (reader rows-input)))))
+          (is (=? no-table (run (reader rows-input) (writer-in (skipped-by-import writer))))))
+        (testing "columns: those that the test of a skipped transform declares do not reach another test"
+          (let [other (fn [entity]
+                        {"collections/transforms/other.yaml"
+                         entity
+                         "collections/transforms/other/test.yaml"
+                         (test-entity "adhocSkipOtherTest001" "adhocSkipOther0000001" [rows-input] [(only-ann)])})
+                other-transform (query-transform "adhocSkipOther0000001" "adhoc_skip_other"
+                                                 (mbql-stage (named-people-stage "adhoc_skip")))]
+            (testing "control: an `sql` input declares no columns, so alone the test is `error`"
+              (is (=? {:status "error"} (run (reader sql-input) (writer-in writer)))))
+            (testing "control: it passes beside the test of a transform that an import loads"
+              (is (=? {:status "passed"} (run (reader sql-input) (writer-in writer) (other other-transform)))))
+            (is (=? {:status "error"}
+                    (run (reader sql-input) (writer-in writer) (other (skipped-by-import other-transform)))))))))))
+
 (deftest adhoc-run-unresolved-archive-transform-test
   (testing (str "a test of an archive transform that an import skips, since an older export left it without its source "
                 "database, is `error`, and never runs against this instance's transform")
@@ -1851,7 +1936,9 @@
                                           [(people-input [{"id" 1 "name" "Ann"}])] [(no-null-names)])}
               archive       (assoc test-file file (assoc (transform-entity)
                                                          :source {:type "query" :serdes/unresolved true}))
-              message       #"An import skips the archive's transform, .*"
+              message       (str "This test did not run. The archive's transform has no source database, because that "
+                                 "database was deleted before the transform was exported. An import skips such a "
+                                 "transform.")
               skipped       {:status  "failed"
                              :results [{:subject {:entity_id transform-eid :from "archive"}
                                         :status  "error"

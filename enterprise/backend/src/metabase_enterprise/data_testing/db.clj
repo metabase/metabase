@@ -812,8 +812,8 @@
                                           [:name     :string]
                                           [:engine   :keyword]
                                           [:features {:optional true} [:set :keyword]]]]
-  "The id, name and engine of each Database whose name is one of `db-names`, with the `:features` of the engine, which
-  the Database model adds to a row that has one."
+  "The id, name and engine of each Database whose name is one of `db-names`, with the `:features` of its driver when
+  that driver is registered, which the Database model adds."
   [db-names :- [:sequential :string]]
   (app-db/select-batched #(t2/select [:model/Database :id :name :engine] :name [:in %]) db-names))
 

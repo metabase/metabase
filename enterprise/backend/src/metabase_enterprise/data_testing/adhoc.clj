@@ -183,8 +183,10 @@
                  [eid (cond
                         (archived eid) (archive-subject (archived eid) shared content databases provider-and-store)
                         (skipped eid)  {:from  :archive
-                                        :error (tru (str "An import skips the archive''s transform, since its export left it "
-                                                         "without its deleted source database."))}
+                                        :error (tru (str "This test did not run. The archive''s transform has "
+                                                         "no source database, because that database was "
+                                                         "deleted before the transform was exported. An "
+                                                         "import skips such a transform."))}
                         (instance eid) {:from :instance :transform (instance eid)}
                         :else          {:from nil})]))
           eids)))
@@ -291,7 +293,7 @@
         {:status :refused :error error}
         (do
           (log/warnf e "Ad hoc run of %s test %s threw an unexpected error" (name test-type) (:entity_id entity))
-          {:status :error :error {:message (ex-message e)}})))))
+          {:status :error :error {:message (or (ex-message e) (str e))}})))))
 
 (mu/defn- outcome :- :map
   "The keys of a result that name the archive test `entity` of `test-type` and its subject, with entity id
@@ -403,14 +405,19 @@
                                           (data-testing.archive-content/content-model? model)))
                                     all-keys)))
         in-archive (into {} (filter (fn [[[model]]] (data-testing.archive-content/content-model? model))) raw)
-        ;; A target's database defaults to its query's, as an import derives it.
+        ;; Without the transforms that an import skips, which write no table. A target's database defaults to its
+        ;; query's, as an import derives it.
         targets  (into []
-                       (keep (fn [[[model] entity]]
-                               (when (and (= :model/Transform model) (map? (:target entity)))
+                       (keep (fn [entity]
+                               (when (map? (:target entity))
                                  (assoc (:target entity)
                                         :database (or (get-in entity [:source :query :database])
                                                       (get-in entity [:target :database]))))))
-                       raw)
+                       (serialization/loaded-entities :model/Transform
+                                                      (into []
+                                                            (keep (fn [[[model] entity]]
+                                                                    (when (= :model/Transform model) entity)))
+                                                            raw)))
         names    (let [names (into [] (comp (mapcat database-names) (distinct)) (vals archived))]
                    (into names
                          (comp (keep (fn [[_ entity]] (or (get-in entity [:dataset_query :database])
@@ -449,7 +456,7 @@
   `subject-by-eid` holds the subject of each transform entity id. `archived` holds the archive's transforms by entity
   id, for the name and `file` of an archive transform's entry. `fixtures` holds the fixtures that the tests' inputs
   name, by entity id. `privilege-verdicts` is the atom of the request's runs. No run starts after `deadline`. An
-  archive transform that the run could not import gets that error's own message as its reason. Card, segment and
+  archive transform that has no subject to run gets the `:error` of its subject as its reason. Card, segment and
   measure tests get no health."
   [tests              :- [:sequential ::entity]
    results            :- [:sequential :map]
@@ -556,11 +563,15 @@
         unknown  (if (= :all selection) [] (into [] (comp (remove held) (distinct)) selection))
         eids     (into [] (comp (keep :transform_id) (distinct)) tests)
         archived (u/index-by :entity_id (entities ingestion (of-model :model/Transform (set eids))))
-        ;; By the entity id of their keys, so that no transform the archive holds is looked up on this instance.
+        ;; Indexed by the entity id in the ingestion key, which is trimmed. The raw `:entity_id` may have spaces around
+        ;; it, and would then not match.
         skipped  (u/index-by (comp second serialization/key-of)
-                             (unchecked-entities ingestion (of-model :model/Transform (into #{} (remove archived) eids))))
+                             (unchecked-entities ingestion
+                                                 (of-model :model/Transform (into #{} (remove archived) eids))))
         fixtures (fixtures-by-entity-id ingestion tests)
-        {:keys [content db-rows]} (archive-content ingestion all-keys archived (declared-columns tests fixtures))
+        ;; No test of a transform that an import skips runs, so the columns that such a test declares do not count.
+        columns  (declared-columns (into [] (remove (comp skipped :transform_id)) tests) fixtures)
+        {:keys [content db-rows]} (archive-content ingestion all-keys archived columns)
         ;; One provider and store per Database for the request, so that its subjects share what they import.
         provider-and-store (memoize (partial data-testing.archive-content/provider-and-store content))
         by-eid   (subjects eids archived skipped content db-rows provider-and-store)

@@ -127,9 +127,9 @@
           (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
                                       (fn [subject-type subject definition verdicts]
                                         ;; Only the `drop-where` mutant has no WHERE.
-                                        (when-not (str/includes? (lib/raw-native-query (get-in subject [:source :query]))
-                                                                 "WHERE")
-                                          (throw (ex-info "refused" {})))
+                                        (let [sql (lib/raw-native-query (get-in subject [:source :query]))]
+                                          (when-not (str/includes? sql "WHERE")
+                                            (throw (ex-info "refused" {}))))
                                         (run-adhoc-test! subject-type subject definition verdicts))]
             (is (=? {:mutants 7 :killed 4 :survived 2 :invalid 1 :catch_rate (double 2/3)}
                     (named-people-health!)))))))))
@@ -235,7 +235,7 @@
              (#'data-testing.health/outcome! {} {} (atom {})))))))
 
 (deftest refused-control-run-reason-test
-  (testing "the reason of a control run that is not green says whether a test failed or could not run"
+  (testing "the reason of a control run that is not green says whether a test failed or ended in an error"
     (mt/test-driver :postgres
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (testing "a test fails on the SQL as rendered"
@@ -245,9 +245,10 @@
                                                                     str/replace " AND name IS NOT NULL" ""))]
               (is (=? {:status :not_measured
                        :reason {:code    "control-not-green"
-                                :message (str "A test fails before any bug is planted. Either the SQL that Metabase "
-                                              "renders from the query does not behave like the original, or the test "
-                                              "does not give the same result on every run.")}}
+                                :message (str "No bugs were planted. The tests passed on the transform's SQL. Metabase "
+                                              "then ran them on the same SQL as its parser rewrites it, and at least "
+                                              "one test failed. Either the rewritten SQL behaves differently, or a "
+                                              "test's result varies between runs, as it does with random().")}}
                       (named-people-health!))))))
         (testing "the run is refused"
           (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
@@ -257,13 +258,13 @@
                                                                        {})))]
             (is (=? {:status :not_measured
                      :reason {:code    "control-not-green"
-                              :message "A test could not run: Data tests require a writable connection."}}
+                              :message #".* at least one test ended in an error: Data tests require a writable .*"}}
                     (named-people-health!)))))
         (testing "the run throws an exception without a message"
           (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test! (fn [& _] (throw (NullPointerException.)))]
             (is (=? {:status :not_measured
                      :reason {:code    "control-not-green"
-                              :message "A test could not run: java.lang.NullPointerException"}}
+                              :message #".* at least one test ended in an error: java.lang.NullPointerException"}}
                     (named-people-health!)))))))))
 
 (defn- post-health
@@ -325,12 +326,14 @@
               bob      {"id" 2 "name" "Bob"}
               response (post-health
                         {"collections/transforms/a.yaml"   (transform-file "healthImports00000001" db-name)
-                         "collections/transforms/a/t.yaml" (test-file "healthTestPasses00001" "healthImports00000001" bob)
+                         "collections/transforms/a/t.yaml" (test-file "healthTestPasses00001" "healthImports00000001"
+                                                                      bob)
                          "collections/transforms/b.yaml"   (transform-file "healthTestFails000001" db-name)
                          "collections/transforms/b/t.yaml" (test-file "healthTestFails000002" "healthTestFails000001"
                                                                       {"id" 2 "name" "Ann"})
                          "collections/transforms/c.yaml"   (transform-file "healthNoImport0000001" "no such database")
-                         "collections/transforms/c/t.yaml" (test-file "healthTestErrors00001" "healthNoImport0000001" bob)})
+                         "collections/transforms/c/t.yaml" (test-file "healthTestErrors00001" "healthNoImport0000001"
+                                                                      bob)})
               entry    (fn [eid] (some #(when (= eid (get-in % [:subject :entity_id])) %) (:health response)))]
           (is (= ["passed" "failed" "error"] (map :status (:results response))))
           (is (=? {:error {:message #"(?s).*\"no such database\".*"}} (last (:results response))))

@@ -237,7 +237,8 @@
                   (every? #(seq (key-projections select % dialect)) (ast/expressions group))))))
 
 (defn- count-edits
-  "The [[edits]] of the `COUNT` `node`: dropping the `DISTINCT` of one expression, or adding one."
+  "The [[edits]] of the `COUNT` `node`: dropping its `DISTINCT` when it counts one expression, or adding a `DISTINCT`.
+  None for `COUNT(*)`."
   [node]
   (let [counted  (ast/this node)
         count-of #(ast/create "Count" {"this" %})]
