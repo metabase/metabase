@@ -244,14 +244,15 @@
 (def ^:private tool-result-messages
   "A conversation that continues after a tool call, as the agent loop sends one: without the model's reasoning."
   (conj adapter/probe-messages
+        ;; Mistral takes only IDs of 9 letters and digits
         {:role       "assistant"
          :content    nil
-         :tool_calls [{:id       "call_1"
+         :tool_calls [{:id       "call00001"
                        :type     "function"
                        :function {:name      "record_table_name"
                                   :arguments "{\"table_name\": \"orders\"}"}}]}
         {:role         "tool"
-         :tool_call_id "call_1"
+         :tool_call_id "call00001"
          :content      "Recorded."}))
 
 (def ^:private forced-tool-call-messages

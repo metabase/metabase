@@ -192,6 +192,8 @@
                                  "anthropic/claude-opus-5"                  "required"
                                  "anthropic/claude-opus-5-20260801"         "required"
                                  "anthropic/claude-haiku-5-5"               "required"
+                                 ;; another model, distilled from Claude
+                                 "org/Qwen3-14B-Claude-Opus-5.5-Distill"    "required"
                                  "gpt-oss-120b"                             "required"}]
       (testing model
         (is (= tool-choice (sent-tool-choice model :schema answer-schema)))))))

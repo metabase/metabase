@@ -20,8 +20,9 @@
   "Whether `model` is a Claude model that rejects a forced tool call.
   Its ID can carry a gateway's prefix, as in `bedrock/global.anthropic.claude-opus-5-5`."
   [model]
-  ;; the match is greedy because a gateway's own name can start with `claude-` too
-  (let [claude-id (str/replace (u/lower-case-en model) #"^.*[^a-z0-9](?=claude-)" "")]
+  ;; Only `/` and `.` end a prefix: `qwen3-14b-claude-opus-5.5-distill` is not a Claude model.
+  ;; The match is greedy because a gateway's own name can start with `claude-` too.
+  (let [claude-id (str/replace (u/lower-case-en model) #"^.*[/.](?=claude-)" "")]
     (not (claude/model-supports-forced-tool-choice? claude-id))))
 
 (def ^:private server
@@ -37,7 +38,7 @@
     :reasoning-as-text       #(tru "{0} writes its reasoning into its answers, where it would show up in Metabot''s replies. Use a model or server setting that returns reasoning separately." %)
     :invalid-tool-arguments  #(tru "{0} returned a tool call whose arguments are not valid JSON. Check that the server supports tool calling for this model." %)
     :answered-with-text      #(tru "{0} answered with text instead of calling a tool. Check that the server supports tool calling for this model." %)
-    :forced-call-ignored     #(tru "The server answered with text when tool_choice required a tool call. Metabot needs forced tool calls for conversation titles and SQL generation. If this is an Ollama server, add an Ollama provider instead.")
+    :forced-call-ignored     #(tru "The server answered with text when tool_choice required a tool call. If this is an Ollama server, add an Ollama provider instead.")
     :connection-test-timeout #(tru "The server did not answer the connection test within {0}ms. A server this slow to answer a short prompt can''t run Metabot." %)
     :request-timeout         #(tru "The server did not respond within {0}ms. Check that it is not overloaded." %)
     :stopped-responding      #(tru "The server stopped responding after {0}ms. Try again, or use a faster model." %)
