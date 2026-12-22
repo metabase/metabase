@@ -18,9 +18,9 @@ import {
 } from "metabase/permissions";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Outlet, useParams } from "metabase/router";
-import { Center, Loader } from "metabase/ui";
 import type { GroupInfo } from "metabase-types/api";
 
+import { DataPermissionsPageSkeleton } from "../../components/DataPermissionsPageSkeleton";
 import { PermissionsPageLayout } from "../../components/PermissionsPageLayout/PermissionsPageLayout";
 
 const EMPTY_GROUP_LIST: GroupInfo[] = [];
@@ -78,13 +78,7 @@ export function DataPermissionsPage() {
       helpContent={<DataPermissionsHelp />}
       canShowSplitPermsModal={!isLoading}
     >
-      {isLoading ? (
-        <Center h="100%" w="100%">
-          <Loader size="lg" />
-        </Center>
-      ) : (
-        <Outlet />
-      )}
+      {isLoading ? <DataPermissionsPageSkeleton /> : <Outlet />}
     </PermissionsPageLayout>
   );
 }

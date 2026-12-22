@@ -1,0 +1,13 @@
+/* Lays the editor out as if it weren't wrapped */
+.root {
+  display: contents;
+}
+
+/* The header cells paint the page color and stack above the rest of the table
+   to stay opaque when they stick, which would hide the skeleton's bars for
+   their labels; and draw their bottom line as a background image, which would
+   make the skeleton draw each of them as a block. */
+.root th {
+  z-index: auto;
+  background: none;
+}

@@ -3,6 +3,7 @@ import { useAsync } from "react-use";
 import { t } from "ttag";
 
 import { PermissionsEditorLegacyNoSelfServiceWarning } from "metabase/admin/permissions/components/PermissionsEditor/PermissionsEditorLegacyWarning";
+import { useListDatabasesQuery } from "metabase/api";
 import { getPermissionsBasePath } from "metabase/common/components/PermissionsBasePath/base-path";
 import type { ITreeNodeItem } from "metabase/common/components/tree/types";
 import {
@@ -22,11 +23,10 @@ import {
   parseGroupRouteParams,
   updateDataPermission,
 } from "metabase/permissions";
-import { PLUGIN_ADVANCED_PERMISSIONS } from "metabase/plugins";
+import { PLUGIN_ADVANCED_PERMISSIONS, PLUGIN_AUDIT } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Outlet, useNavigate, useParams } from "metabase/router";
 import { getSetting } from "metabase/settings";
-import { Center, Loader } from "metabase/ui";
 import type { DataPermissionValue } from "metabase-types/api";
 
 import {
@@ -34,7 +34,7 @@ import {
   PermissionsEditorEmptyState,
 } from "../../components/PermissionsEditor";
 import { PermissionsEditorSplitPermsMessage } from "../../components/PermissionsEditor/PermissionsEditorSplitPermsMessage";
-
+import { PermissionsEditorSkeleton } from "../../components/PermissionsEditorSkeleton";
 export function GroupsPermissionsPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -67,6 +67,9 @@ export function GroupsPermissionsPage() {
   const permissionEditor = useSelector((state) =>
     getDatabasesPermissionEditor(state, { params }),
   );
+  // Already loaded by the data permissions page, so the skeleton can draw a
+  // row for each of them
+  const { data: databases } = useListDatabasesQuery();
   const showSplitPermsMessage = useSelector((state) =>
     getSetting(state, "show-updated-permission-banner"),
   );
@@ -132,6 +135,18 @@ export function GroupsPermissionsPage() {
     PLUGIN_ADVANCED_PERMISSIONS.shouldShowViewDataColumn &&
     !!permissionEditor?.hasLegacyNoSelfServiceValueInPermissionGraph;
 
+  // While its tables load, the editor of a database has no permissions to show
+  const isEditorPending = isLoading || isEditorLoading;
+  const groupName = sidebar.entityGroups
+    .flat()
+    .find((item) => item.id === groupRouteParams.groupId)?.name;
+  const skeletonRowNames =
+    groupRouteParams.databaseId == null
+      ? databases?.data
+          .filter((db) => !db.router_database_id && !PLUGIN_AUDIT.isAuditDb(db))
+          .map((db) => db.name)
+      : undefined;
+
   return (
     <Fragment>
       <PermissionsSidebar
@@ -140,23 +155,34 @@ export function GroupsPermissionsPage() {
         onEntityChange={handleEntityChange}
       />
 
-      {isLoading && (
-        <Center style={{ flexGrow: 1 }}>
-          <Loader size="lg" />
-        </Center>
+      {isEditorPending && (
+        <PermissionsEditorSkeleton
+          title={t`Permissions for the `}
+          subject={groupName}
+          hasMemberCount
+          entityColumnName={
+            groupRouteParams.databaseId == null
+              ? t`Database name`
+              : t`Schema name`
+          }
+          rowNames={skeletonRowNames}
+          areRowsLinks
+          preHeaderContent={
+            showSplitPermsMessage && <PermissionsEditorSplitPermsMessage />
+          }
+        />
       )}
 
-      {!permissionEditor && !isLoading && (
+      {!permissionEditor && !isEditorPending && (
         <PermissionsEditorEmptyState
           icon="group"
           message={t`Select a group to see its data permissions`}
         />
       )}
 
-      {permissionEditor && !isLoading && (
+      {permissionEditor && !isEditorPending && (
         <PermissionsEditor
           {...permissionEditor}
-          isLoading={isEditorLoading}
           error={editorError}
           onSelect={handleTableItemSelect}
           onChange={handlePermissionChange}
