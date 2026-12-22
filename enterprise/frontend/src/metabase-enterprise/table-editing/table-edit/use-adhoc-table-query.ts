@@ -7,7 +7,7 @@ import {
   useQuestionFromOptsBuilder,
 } from "metabase/metadata-store";
 import {
-  getRequiredFilterState,
+  type RequiredFilterState,
   withRequiredFilterDefault,
 } from "metabase/querying/required-filter";
 import type { Location } from "metabase/router";
@@ -15,11 +15,15 @@ import { useNavigate } from "metabase/router";
 import { b64url_to_utf8, utf8_to_b64url } from "metabase/utils/encoding";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import type { OpaqueDatasetQuery } from "metabase-types/api";
+import type {
+  DatabaseId,
+  OpaqueDatasetQuery,
+  TableId,
+} from "metabase-types/api";
 
-type UseAdHocTableQueryProps = {
-  tableId: number;
-  databaseId: number;
+type UseAdHocTableQueryOpts = {
+  tableId: TableId;
+  databaseId: DatabaseId;
   location: Location;
 };
 
@@ -27,7 +31,7 @@ export const useAdHocTableQuery = ({
   tableId,
   databaseId,
   location,
-}: UseAdHocTableQueryProps) => {
+}: UseAdHocTableQueryOpts) => {
   const buildQuestion = useQuestionFromOptsBuilder();
   const navigate = useNavigate();
 
@@ -37,43 +41,26 @@ export const useAdHocTableQuery = ({
   }, [location.search]);
 
   const metadataProvider = useMetadataProvider(databaseId);
-  const table = useMemo(
-    () => Lib.tableOrCardMetadata(metadataProvider, tableId),
-    [metadataProvider, tableId],
+  const { isLoading, metadataError, refetchMetadata } =
+    useTableMetadataStatus(tableId);
+
+  const resolvedTableQuery = useMemo(() => {
+    if (isLoading || metadataError !== undefined) {
+      return undefined;
+    }
+
+    return resolveTableQuery(metadataProvider, tableId, queryParam);
+  }, [isLoading, metadataError, tableId, queryParam, metadataProvider]);
+
+  const tableQuestion = useMemo(
+    () =>
+      resolvedTableQuery !== undefined
+        ? buildQuestion({
+            dataset_query: Lib.toJsQuery(resolvedTableQuery.query),
+          })
+        : undefined,
+    [resolvedTableQuery, buildQuestion],
   );
-
-  // Lib finds the rule only once the required field is loaded, so a Table with a rule waits for its fields.
-  const { data: tableInfo, isLoading: isTableLoading } = useGetTableQuery({
-    id: tableId,
-  });
-  const { isLoading: isTableMetadataLoading } = useGetTableQueryMetadataQuery({
-    id: tableId,
-  });
-  const isLoading =
-    isTableLoading ||
-    (tableInfo?.required_filter_field_id != null && isTableMetadataLoading);
-
-  const tableQuestion = useMemo(() => {
-    if (isLoading) {
-      return;
-    }
-
-    if (queryParam != null) {
-      const query = Lib.fromJsQuery(metadataProvider, queryParam);
-      if (Lib.primarySourceTableId(query) === tableId) {
-        // A query from the URL that already filters on the required field gets no default.
-        const { query: tableQuery } = withRequiredFilterDefault(query);
-        return buildQuestion({ dataset_query: Lib.toJsQuery(tableQuery) });
-      }
-    }
-
-    if (table != null) {
-      const { query } = withRequiredFilterDefault(
-        Lib.queryFromTableOrCardMetadata(metadataProvider, table),
-      );
-      return buildQuestion({ dataset_query: Lib.toJsQuery(query) });
-    }
-  }, [isLoading, tableId, table, queryParam, buildQuestion, metadataProvider]);
 
   const handleTableQuestionChange = useCallback(
     (newQuestion: Question) => {
@@ -93,27 +80,103 @@ export const useAdHocTableQuery = ({
     [navigate],
   );
 
-  const requiredFilter = useMemo(
-    () =>
-      tableQuestion ? getRequiredFilterState(tableQuestion, null) : undefined,
-    [tableQuestion],
-  );
-
-  const tableQuery = useMemo(() => {
-    // A query with no required filter is not sent: its Table's rule has no default value.
-    if (tableQuestion && !requiredFilter?.violation) {
-      return Lib.toJsQuery(tableQuestion.query());
+  const requiredFilter: RequiredFilterState | undefined = useMemo(() => {
+    if (resolvedTableQuery === undefined) {
+      return undefined;
     }
-  }, [tableQuestion, requiredFilter]);
+    return {
+      isEnforced: true,
+      violation:
+        resolvedTableQuery.type === "needs-value"
+          ? resolvedTableQuery.violation
+          : null,
+    };
+  }, [resolvedTableQuery]);
+
+  // A query with no required filter is not sent: its Table's rule has no default value.
+  const tableQuery =
+    resolvedTableQuery?.type === "query"
+      ? tableQuestion?.card().dataset_query
+      : undefined;
 
   return {
     isLoading,
+    metadataError,
+    refetchMetadata,
     tableQuestion,
     tableQuery,
     requiredFilter,
     handleTableQuestionChange,
   };
 };
+
+function useTableMetadataStatus(tableId: TableId) {
+  // Always fetch query_metadata so filter/sort pickers have fields on cold load;
+  // only Tables with a required filter wait on or surface errors from it.
+  const {
+    data: tableInfo,
+    error: tableError,
+    isFetching: isTableFetching,
+    refetch: refetchTable,
+  } = useGetTableQuery({ id: tableId });
+  const hasRequiredFilter = tableInfo?.required_filter_field_id != null;
+  const {
+    error: tableMetadataError,
+    isFetching: isTableMetadataFetching,
+    refetch: refetchTableMetadata,
+  } = useGetTableQueryMetadataQuery({ id: tableId });
+
+  const isLoading =
+    isTableFetching || (hasRequiredFilter && isTableMetadataFetching);
+  const metadataError =
+    (isTableFetching ? undefined : tableError) ??
+    (hasRequiredFilter && !isTableMetadataFetching
+      ? tableMetadataError
+      : undefined);
+
+  const refetchMetadata = useCallback(() => {
+    if (tableError !== undefined) {
+      void refetchTable();
+    } else if (hasRequiredFilter && tableMetadataError !== undefined) {
+      void refetchTableMetadata();
+    }
+  }, [
+    tableError,
+    hasRequiredFilter,
+    tableMetadataError,
+    refetchTable,
+    refetchTableMetadata,
+  ]);
+
+  return {
+    isLoading,
+    metadataError,
+    refetchMetadata,
+  };
+}
+
+function resolveTableQuery(
+  metadataProvider: Lib.MetadataProvider,
+  tableId: TableId,
+  queryParam: OpaqueDatasetQuery | null,
+) {
+  if (queryParam != null) {
+    const query = Lib.fromJsQuery(metadataProvider, queryParam);
+    if (Lib.primarySourceTableId(query) === tableId) {
+      // A query from the URL that already filters on the required field gets no default.
+      return withRequiredFilterDefault(query);
+    }
+  }
+
+  const table = Lib.tableOrCardMetadata(metadataProvider, tableId);
+  if (table != null) {
+    return withRequiredFilterDefault(
+      Lib.queryFromTableOrCardMetadata(metadataProvider, table),
+    );
+  }
+
+  return undefined;
+}
 
 function serializeQueryToUrl(query: OpaqueDatasetQuery) {
   return utf8_to_b64url(JSON.stringify(query));

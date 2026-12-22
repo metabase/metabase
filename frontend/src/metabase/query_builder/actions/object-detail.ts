@@ -108,16 +108,18 @@ export const followForeignKey = createThunkAction(
       }
 
       const tableId = fk.origin.table.id;
+      await loadRequiredFilterMetadata(dispatch, getState, tableId);
       const metadataProvider = selectMetadataProvider(getState(), databaseId);
       const table = Lib.tableOrCardMetadata(metadataProvider, tableId);
       if (table == null) {
         return;
       }
-      const baseQuery = Lib.queryFromTableOrCardMetadata(
-        metadataProvider,
-        table,
+      const filteredQuery = filterByFk(
+        Lib.queryFromTableOrCardMetadata(metadataProvider, table),
+        fk.origin,
+        objectId,
       );
-      const query = filterByFk(baseQuery, fk.origin, objectId);
+      const { query } = withRequiredFilterDefault(filteredQuery);
       const finalCard = selectQuestionFromOpts(getState(), {
         dataset_query: Lib.toJsQuery(query),
       }).card();
@@ -167,14 +169,16 @@ export const loadObjectDetailFKReferences = createThunkAction(
         if (table == null) {
           return;
         }
-        const baseQuery = withRequiredFilterDefault(
+        const filteredQuery = filterByFk(
           Lib.queryFromTableOrCardMetadata(metadataProvider, table),
+          fk.origin,
+          objectId,
         );
-        if (baseQuery.type === "needs-value") {
+        const defaulted = withRequiredFilterDefault(filteredQuery);
+        if (defaulted.type === "needs-value") {
           return { status: 1, value: "Unknown" };
         }
-        const aggregatedQuery = Lib.aggregateByCount(baseQuery.query, -1);
-        const query = filterByFk(aggregatedQuery, fk.origin, objectId);
+        const query = Lib.aggregateByCount(defaulted.query, -1);
         const finalCard = selectQuestionFromOpts(getState(), {
           dataset_query: Lib.toJsQuery(query),
         }).datasetQuery();

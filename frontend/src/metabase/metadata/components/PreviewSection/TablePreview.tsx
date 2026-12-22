@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef } from "react";
+import { memo, useMemo } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -78,8 +78,11 @@ const TablePreviewBase = (props: Props) => {
 
   if (!data || data.length === 0) {
     return (
-      <Stack h="100%" justify="center" p="lg">
+      <Stack h="100%" justify="center" align="center" gap="sm" p="lg">
         <EmptyState title={t`No data to show`} />
+        {previewQuery?.defaultFilterName != null && (
+          <DefaultFilterNote filterName={previewQuery.defaultFilterName} />
+        )}
       </Stack>
     );
   }
@@ -114,16 +117,10 @@ function useDataSample({
   pkFields,
   tableId,
 }: Props) {
-  // do not generate a new query when metadata changes
   const metadataProvider = useMetadataProviderUnfiltered(databaseId);
-  const metadataProviderRef = useRef(metadataProvider);
-  metadataProviderRef.current = metadataProvider;
   const previewQuery = useMemo(
-    () =>
-      getPreviewQuery(metadataProviderRef.current, tableId, fieldId, pkFields),
-    // databaseId is not read above, but it selects the provider held in the ref
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [databaseId, tableId, fieldId, pkFields],
+    () => getPreviewQuery(metadataProvider, tableId, fieldId, pkFields),
+    [metadataProvider, tableId, fieldId, pkFields],
   );
   const query = previewQuery?.type === "query" ? previewQuery.query : undefined;
 

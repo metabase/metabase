@@ -4,13 +4,13 @@ import { skipToken, useGetAdhocQueryQuery } from "metabase/api";
 import type { Location } from "metabase/router";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import type { DatasetColumn } from "metabase-types/api";
+import type { DatabaseId, DatasetColumn, TableId } from "metabase-types/api";
 
 import { useAdHocTableQuery } from "./use-adhoc-table-query";
 
-type Props = {
-  tableId: number;
-  databaseId: number;
+type UseEditTableDataOpts = {
+  tableId: TableId;
+  databaseId: DatabaseId;
   location: Location;
 };
 
@@ -18,9 +18,15 @@ export type TableDataGetColumnSortDirection = (
   column: DatasetColumn,
 ) => Lib.OrderByDirection | undefined;
 
-export function useEditTableData({ tableId, databaseId, location }: Props) {
+export function useEditTableData({
+  tableId,
+  databaseId,
+  location,
+}: UseEditTableDataOpts) {
   const {
     isLoading: isTableQueryLoading,
+    metadataError,
+    refetchMetadata,
     tableQuestion,
     tableQuery,
     requiredFilter,
@@ -89,12 +95,14 @@ export function useEditTableData({ tableId, databaseId, location }: Props) {
     [tableQuestion, getColumnSortDirection, handleTableQuestionChange],
   );
 
-  const { data, isLoading, isFetching } = useGetAdhocQueryQuery(
-    tableQuery || skipToken,
+  const { currentData, isLoading, isFetching } = useGetAdhocQueryQuery(
+    tableQuery ?? skipToken,
   );
 
   return {
-    data,
+    data: currentData,
+    metadataError,
+    refetchMetadata,
     isLoading: isLoading || isTableQueryLoading,
     isFetching,
     tableQuestion,
