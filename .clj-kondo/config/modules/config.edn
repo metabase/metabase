@@ -3731,6 +3731,7 @@
            models
            permissions
            premium-features
+           remote-sync
            search
            serialization
            settings

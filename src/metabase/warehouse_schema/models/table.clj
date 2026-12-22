@@ -18,6 +18,7 @@
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-permissions.core :as query-perms]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.replacement.spec :as replacement]
    [metabase.search.spec :as search]
    [metabase.serialization.core :as serialization]
@@ -584,20 +585,24 @@
 (defn- delete-table-content-and-publish!
   "Delete, for the Table rows `tables`, the rows of each model that implements [[delete-for-tables!]] (Measures and
   Segments, with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, then
-  publish the Tables' delete event."
+  publish the Tables' delete event. Every worktree shares a Table, so the rows of the Measures, Segments and Actions,
+  which each worktree keeps for itself, are deleted in every worktree, through the same write functions."
   [tables]
   (doseq [model table-follower-models]
     (t2/resolve-model model)
-    (delete-for-tables! model tables))
+    (remote-sync/call-in-every-worktree #(delete-for-tables! model tables)))
   (let [batches (partition-all mdb/delete-partition-size (map :id tables))]
     (field/delete-fields! (into [] (mapcat #(warehouse-schema.db/field-ids-for-tables (vec %))) batches))
-    (actions.models/delete-actions! (into [] (mapcat #(actions.models/action-ids-of-tables (vec %))) batches)))
+    (remote-sync/call-in-every-worktree
+     #(actions.models/delete-actions! (into [] (mapcat (fn [ids] (actions.models/action-ids-of-tables (vec ids))))
+                                            batches))))
   (events/publish-event! :event/table-delete (events/delete-event tables)))
 
 (mu/defn delete-tables! :- :nil
   "Delete the Tables with `ids`, the rows of each model that implements [[delete-for-tables!]] (Measures and Segments,
   with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, in one
-  transaction, publishing the Tables' delete event after those and before the Tables' own statements."
+  transaction, publishing the Tables' delete event after those and before the Tables' own statements. The Measures,
+  Segments and Actions of every worktree go, not only those of the worktree this thread works in."
   [ids :- [:sequential ::lib.schema.id/table]]
   (mdb/delete-batched! :model/Table ids {:before-delete delete-table-content-and-publish!}))
 

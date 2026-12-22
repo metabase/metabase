@@ -2,8 +2,14 @@
   "Behavior of the bulk write functions of the warehouse-schema models."
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.warehouse-schema.models.dimension :as dimension]
    [metabase.warehouse-schema.models.field :as field]
@@ -287,3 +293,36 @@
                  (select-keys (:settings (expected "SET")) [:description :description_set])))
           (is (every? (comp empty? :dimensions) (vals expected)))
           (is (= expected (user-settings-state bulk-ids))))))))
+
+(deftest delete-tables-deletes-every-worktrees-measures-and-segments-test
+  (testing "deleting a Table, which every worktree shares, deletes its Measures and Segments of every worktree through
+           their delete functions, which publish their delete events, not only those of the worktree it is deleted in"
+    (when config/ee-available?
+      (worktree.tu/with-worktree [worktree-id]
+        (doseq [deleting-scope [mdb/default-worktree-id worktree-id]]
+          (testing (format "deleted in worktree %d" deleting-scope)
+            (mt/with-temp [:model/Database {db-id :id} {}
+                           :model/Table    {table-id :id} {:db_id db-id}]
+              (let [mp      (lib-be/application-database-metadata-provider db-id)
+                    query   (lib/query mp (lib.metadata/table mp table-id))
+                    insert! (fn []
+                              [(t2/insert-returning-pk! :model/Measure
+                                                        (merge (mt/with-temp-defaults :model/Measure)
+                                                               {:definition (lib/aggregate query (lib/count))}))
+                               (t2/insert-returning-pk! :model/Segment
+                                                        (merge (mt/with-temp-defaults :model/Segment)
+                                                               {:definition (lib/filter query (lib/= 1 1))}))])
+                    [main-measure main-segment] (insert!)
+                    [wt-measure wt-segment]     (mdb/with-worktree-scope worktree-id (insert!))
+                    published                   (mdb/with-worktree-scope deleting-scope
+                                                  (events.tu/published-events! #(table/delete-tables! [table-id])))
+                    deleted                     (fn [topic]
+                                                  (into #{}
+                                                        (comp (filter (comp #{topic} first))
+                                                              (mapcat (comp :changes second))
+                                                              (map (comp :id :previous-object)))
+                                                        published))]
+                (is (= #{main-measure wt-measure} (deleted :event/measure-delete)))
+                (is (= #{main-segment wt-segment} (deleted :event/segment-delete)))
+                (testing "the Table's own delete event is published once"
+                  (is (= [:event/table-delete] (filterv #{:event/table-delete} (map first published)))))))))))))
