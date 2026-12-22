@@ -403,9 +403,9 @@
                                                   :on-python-logs       on-python-logs})]
           (log! message-log (i18n/tru "Python execution finished successfully in {0}"
                                       (u.format/format-milliseconds (u/since-ms start-ms))))
-          ;; Check cancellation after python
+          ;; Check cancellation after python. The rows are loaded: the caller must know, to keep the checkpoint.
           (when (and cancelled? (cancelled?))
-            (throw (ex-info "Transform cancelled after python execution" {:status :cancelled})))
+            (throw (ex-info "Transform cancelled after python execution" {:status :cancelled, :write-committed? true})))
           {:status :succeeded
            :result result
            :logs (message-log->string message-log)
