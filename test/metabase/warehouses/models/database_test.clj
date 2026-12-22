@@ -906,6 +906,22 @@
       (is (not (contains? (set (:copy spec)) :is_sample)))
       (is (false? ((get-in spec [:transform :is_sample :import]) true))))))
 
+(deftest serdes-load-refuses-h2-test
+  (testing "serialization import never writes an H2 Database, whether or not the H2 testing flag is set"
+    (doseq [allow-h2? [false true]]
+      (binding [driver.settings/*allow-testing-h2-connections* allow-h2?]
+        (testing (str "*allow-testing-h2-connections* " allow-h2?)
+          (mt/with-temp [:model/Database existing {:engine :h2 :name "import-h2-target" :details {:db "mem:import-h2-target"}}]
+            (let [payload {:db "file:/tmp/import-h2-poc;LOCK_TIMEOUT=1000 --\\" :cache_size "8192"}]
+              (testing "an entity that names H2"
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"h2 is not supported for serialization import"
+                                      (serdes/load-one! {:serdes/meta [{:model "Database" :id "import-h2-new"}] :name "import-h2-new" :engine "h2" :details payload} nil))))
+              (testing "an entity that leaves out the engine and matches an existing H2 Database by name"
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"h2 is not supported for serialization import"
+                                      (serdes/load-one! {:serdes/meta [{:model "Database" :id "import-h2-target"}] :name "import-h2-target" :details payload} existing)))
+                (is (= {:db "mem:import-h2-target"}
+                       (t2/select-one-fn :details :model/Database :id (:id existing))))))))))))
+
 (deftest assert-sqlite-not-hosted-test
   (testing "serdes import refuses a SQLite Database on a hosted instance (SEC-1175); self-hosted and non-SQLite are fine"
     (mt/with-premium-features #{:hosting}
