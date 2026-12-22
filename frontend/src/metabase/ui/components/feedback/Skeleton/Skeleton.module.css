@@ -2,11 +2,12 @@
   background-color: var(--mb-color-background_surface-disabled);
 
   &::before {
+    /* The page color stands out from the bone in both themes */
     background: linear-gradient(
       100deg,
-      transparent,
-      var(--mb-color-background_page-tertiary),
-      transparent
+      transparent 20%,
+      var(--mb-color-background_page-primary) 50%,
+      transparent 80%
     );
     animation: shimmer 1.4s linear infinite;
   }
