@@ -547,7 +547,8 @@
       (not (:lib/uuid cte)) (assoc :lib/uuid (str (random-uuid))))))
 
 (mr/def ::cte-definition
-  "One named common table expression. `:cte-name` is the alias the compiler emits for this CTE."
+  "One named common table expression. The alias the compiler emits for this CTE is based on its
+  `:cte-name`."
   [:map
    {:closed           true
     :decode/normalize #'normalize-cte-definition}
