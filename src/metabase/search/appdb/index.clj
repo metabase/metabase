@@ -530,8 +530,8 @@
   Returns the table name written, or nil if no table is tracked or the batch is skipped.
   Throws when the tracked table is missing and the refresh names the same table, when the retry hits a missing
   table again, and on interruption.
-  Any other failure is logged and the batch is skipped."
-  [table-type table-name-fn entries]
+  Any other failure is logged and the batch is skipped, or rethrown when `rethrow?` is set."
+  [table-type table-name-fn entries & {:keys [rethrow?]}]
   (when-let [table-name (table-name-fn)]
     (let [upsert! (fn [t]
                     (isolate-write! #(specialization/batch-upsert! t entries))
@@ -553,17 +553,25 @@
                     (.interrupt (Thread/currentThread))
                     (throw ie))
                   (catch Exception e2
-                    (if (sql-errors/table-not-found? e2)
+                    (cond
+                      (sql-errors/table-not-found? e2)
                       (throw (retry-upsert-ex table-type table-name refreshed-table-name e e2))
+
+                      rethrow?
+                      (throw e2)
+
+                      :else
                       (do (analytics/inc! :metabase-search/appdb-index-batches-skipped {:table-type table-type})
                           (log/errorf "Error upserting search index batch into %s table %s after refresh; skipping batch and continuing: %s"
                                       (name table-type) refreshed-table-name (ex-message e2))
                           nil))))))
-            ;; Any other failure - log and continue so reindex can still finish.
-            (do (analytics/inc! :metabase-search/appdb-index-batches-skipped {:table-type table-type})
-                (log/errorf "Error upserting search index batch into %s table %s; skipping batch and continuing: %s"
-                            (name table-type) table-name (ex-message e))
-                nil)))))))
+            (if rethrow?
+              (throw e)
+              ;; Any other failure - log and continue so reindex can still finish.
+              (do (analytics/inc! :metabase-search/appdb-index-batches-skipped {:table-type table-type})
+                  (log/errorf "Error upserting search index batch into %s table %s; skipping batch and continuing: %s"
+                              (name table-type) table-name (ex-message e))
+                  nil))))))))
 
 (defn- stop-tracking!
   "Stop tracking `table` as the `status` index table.
@@ -579,8 +587,10 @@
   initial build. During a reindex we write ONLY to that captured table, so a concurrent resync that
   transiently blanks the tracked tables can't redirect writes elsewhere mid-rebuild. For incremental and
   in-place updates (`reindex-table` nil) we dual-write to the active and pending tables so an in-progress
-  rebuild stays current."
-  [reindex-table documents]
+  rebuild stays current.
+
+  With `rethrow?`, a reindex write that fails throws rather than skipping the batch."
+  [reindex-table documents & {:keys [rethrow?]}]
   ;; Protect against tests that nuke the appdb
   (when config/is-test?
     (when-let [table (active-table)]
@@ -604,7 +614,7 @@
                                       ;; Full reindex: write only to the table captured for the whole run, so a
                                       ;; transiently-blanked tracked table can't redirect writes into the live
                                       ;; active table (which would silently drop documents from the new index).
-                                      (safe-batch-upsert! :pending (constantly reindex-table) entries)
+                                      (safe-batch-upsert! :pending (constantly reindex-table) entries :rethrow? rethrow?)
                                       ;; Incremental / in-place: dual-write so an in-progress rebuild stays
                                       ;; current. Either table may legitimately be absent.
                                       (let [active-updated  (safe-batch-upsert! :active active-table entries)
@@ -620,6 +630,37 @@
       (t2/with-connection [_conn (mdb/data-source)]
         (do-writes))
       (do-writes))))
+
+(defn- document-rejected?
+  "Whether a failed write of one document was about that document: the app DB rejected its data, or it was over a fixed
+  limit, such as PostgreSQL's 1 MB `tsvector`."
+  [e]
+  (or (sql-errors/row-rejected? e)
+      (sql-errors/program-limit-exceeded? e)))
+
+(defn- worktree-batch-row-by-row!
+  "Write each of `documents`, a batch that a worktree index build failed to write, into `reindex-table` on its own, and
+  return the count of documents written in each model.
+  A document the app DB rejects every time would otherwise fail every build of the worktree, leaving it with no index
+  and its searches with a 503 that never ends.
+  So the build skips a document whose write fails with an error about the document, as [[document-rejected?]] reads
+  it, and logs it.
+  Any other error, such as a lost connection or a deadlock, is not about the document, so it fails the build, which is
+  retried."
+  [reindex-table documents]
+  (let [write!  (fn [doc]
+                  (try
+                    (batch-update! reindex-table [doc] :rethrow? true)
+                    (catch Exception e
+                      (when-not (document-rejected? e)
+                        (throw e)))))
+        results (mapv (juxt identity write!) documents)
+        written (keep second results)
+        skipped (into [] (comp (remove second) (map (comp (juxt :model :id) first))) results)]
+    (when (seq skipped)
+      (log/errorf "Left %d documents that the app DB rejected out of the search index of worktree %d: %s"
+                  (count skipped) (mdb/worktree-id) skipped))
+    (apply merge-with + written)))
 
 (defn index-docs!
   "Indexes the documents. The context should be :search/updating or :search/reindexing.
@@ -642,8 +683,7 @@
                        (map (fn [batch]
                               (or (batch-update! reindex-table batch)
                                   (when worktree-build?
-                                    (throw (ex-info "Failed to populate worktree search index"
-                                                    {:table reindex-table})))))))
+                                    (worktree-batch-row-by-row! reindex-table batch))))))
                  (partial merge-with +)
                  document-reducible))))
 
