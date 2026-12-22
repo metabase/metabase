@@ -20,10 +20,15 @@ export function LimitStep({
   const { stageIndex } = step;
 
   const limit = Lib.currentLimit(query, stageIndex);
+  const limitReadOnly =
+    readOnly ||
+    (limit === 0 &&
+      Lib.aggregations(query, stageIndex).length > 0 &&
+      Lib.breakouts(query, stageIndex).length === 0);
   const [value, setValue] = useState(typeof limit === "number" ? limit : "");
 
   const updateLimit = (nextLimit: number) => {
-    if (isLimitValid(nextLimit)) {
+    if (!limitReadOnly && isLimitValid(nextLimit)) {
       updateQuery(Lib.limit(query, stageIndex, nextLimit));
     }
   };
@@ -51,7 +56,7 @@ export function LimitStep({
         small
         onBlur={handleBlur}
         onChange={handleChange}
-        readOnly={readOnly}
+        readOnly={limitReadOnly}
       />
     </NotebookCell>
   );

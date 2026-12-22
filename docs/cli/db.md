@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb db"
-summary: "Inspect and sync Metabase databases, and turn their data actions on or off."
+summary: "Inspect and sync databases; turn data actions on or off."
 ---
 
 # mb db
 
-Inspect and sync Metabase databases, and turn their data actions on or off.
+Inspect and sync databases; turn data actions on or off.
 
 Alias: `mb database`.
 

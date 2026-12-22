@@ -1,3 +1,5 @@
+import type { WritebackActionId } from "./actions";
+
 export type DataAppId = number;
 
 /**
@@ -79,7 +81,16 @@ export interface DataAppMissingTable {
   database_name: string;
 }
 
+export interface DataAppMissingAction {
+  id: WritebackActionId;
+  name: string;
+  /** The data actions folder of the action, or `null` at the top level. */
+  collection_id: number | null;
+  collection_name: string | null;
+}
+
 export interface DataAppGroupPermissionWarning {
   group_id: number;
   missing_tables: DataAppMissingTable[];
+  missing_actions: DataAppMissingAction[];
 }

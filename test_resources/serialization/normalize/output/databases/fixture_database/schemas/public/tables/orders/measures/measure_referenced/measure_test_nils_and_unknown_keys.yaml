@@ -1,0 +1,8 @@
+creator_id: user@example.com
+entity_id: denormalized_00000067
+expectations: []
+inputs: []
+measure_id: measure_0000000000000
+name: Measure test every key
+serdes/meta:
+- model: MeasureTest

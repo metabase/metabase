@@ -30,7 +30,6 @@
    [metabase.api.docs.regenerate :as docs.regenerate]
    [metabase.api.macros.defendpoint.closed-schemas :as closed-schemas]
    [metabase.api.macros.defendpoint.open-api]
-   [metabase.api.macros.defendpoint.params :as params]
    [metabase.api.macros.scope]
    [metabase.api.open-api :as open-api]
    [metabase.config.core :as config]
@@ -39,6 +38,7 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.decoder :as mu.decoder]
    [metabase.util.malli.describe :as umd]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -511,7 +511,7 @@
    schema      :- ::schema-form-or-instance
    params      :- ::decode-params-input]
   (let [params  (or params {})
-        decoded ((params/decoder schema) params)]
+        decoded ((mu.decoder/decoder schema) params)]
     (when-not (mr/validate schema decoded)
       (let [explanation (mr/explain schema decoded)]
         (throw (ex-info (format "Invalid %s" (case params-type
@@ -646,7 +646,7 @@
            ...))))
 
   Note that the schema functions are generated only once and reused for better performance.
-  See: [[mr/validator]], [[mr/expaliner]], [[params/decoder]], and [[encoder]].
+  See: [[mr/validator]], [[mr/expaliner]], [[mu.decoder/decoder]], and [[encoder]].
 
   This is a drop-in wrapper for a form like
 

@@ -636,14 +636,14 @@
         values))
 
 (defn- keep-configured-data-authorities
-  "The load `items` of Tables, where an entity holding the retired `authoritative` keeps the stored Table's
-  configured data authority.
-  A configured data authority can't go back to `unconfigured`, which an authoritative non-upload imports as."
+  "The load `items` of Tables, where an entity holding no data authority, or the retired `authoritative`, keeps the
+  stored Table's configured one.
+  A configured data authority can't go back to `unconfigured`, which both can import as."
   [items]
   (mapv (fn [{:keys [entity local] :as item}]
           (let [stored (keyword (:data_authority local :unconfigured))]
             (cond-> item
-              (and (retired-data-authority? (:data_authority entity))
+              (and (or (nil? (:data_authority entity)) (retired-data-authority? (:data_authority entity)))
                    (not= :unconfigured stored))
               (assoc-in [:row :data_authority] stored))))
         items))

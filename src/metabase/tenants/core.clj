@@ -23,6 +23,13 @@
   [tenant-id]
   (nil? tenant-id))
 
+(defenterprise tenants-by-ids
+  "A map from the id of each Tenant with an id in `tenant-ids` to its `:name` and `:is_active`. Empty on OSS, which has
+  no tenants."
+  metabase-enterprise.tenants.core
+  [_tenant-ids]
+  {})
+
 (defenterprise create-tenant!
   "Throws an exception in OSS because we can't create tenants there."
   metabase-enterprise.tenants.core

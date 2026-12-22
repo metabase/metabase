@@ -8,6 +8,7 @@ import {
   setupListTransformTagsEndpoint,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { Route } from "metabase/router";
@@ -17,6 +18,7 @@ import {
   createMockDatabase,
   createMockTransformJob,
   createMockTransformTag,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import { NewJobPage } from "./NewJobPage";
@@ -67,7 +69,11 @@ function setupJobsServer() {
   );
 }
 
-function setup() {
+type SetupOpts = {
+  isAdmin?: boolean;
+};
+
+function setup({ isAdmin = true }: SetupOpts = {}) {
   setupUserMetabotPermissionsEndpoint();
   setupDatabaseListEndpoint([createMockDatabase()]);
   setupListTransformTagsEndpoint(DEFAULT_TAGS);
@@ -88,6 +94,9 @@ function setup() {
       withRouter: true,
       withUndos: true,
       initialRoute: Urls.newTransformJob(),
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: isAdmin }),
+      }),
     },
   );
 
@@ -111,6 +120,16 @@ const getJobCreatedEvents = (
 const getSchedulePicker = () => within(screen.getByTestId("schedule-picker"));
 
 describe("NewJobPage", () => {
+  it("shows not found to user who cannot create jobs", async () => {
+    setup({ isAdmin: false });
+    expect(
+      await screen.findByText("We're a little lost..."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("offers the default tags in the tag picker", async () => {
     setup();
     await userEvent.click(screen.getByPlaceholderText("Add tags"));

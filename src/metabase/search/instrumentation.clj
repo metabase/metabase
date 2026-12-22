@@ -81,6 +81,8 @@
   For an API, Metabot or MCP caller, a queue, rank, page, enrich or model-set stage adds to the stage total, failures
   included.
   A successful rank of a nonblank query is also observed in the rank histogram.
+  The span's row count is the number of rows in `:data` for `:request`, which returns the response map, and the size
+  of the result for the other stages, except `:model-set` and `:queue`, which record none.
   A failure to record a metric is logged, and never fails the search."
   [{:keys [search-engine telemetry-engine search-string telemetry-caller telemetry-query-length models]} :- :map
    stage :- [:enum :request :queue :rank :page :enrich :query :model-set]
@@ -103,7 +105,7 @@
       (try
         (let [result (thunk)]
           (when-not (#{:model-set :queue} stage)
-            (let [row-count (count (if (#{:request :page} stage) (:data result) result))]
+            (let [row-count (count (if (= stage :request) (:data result) result))]
               (tracing/add-span-attrs! :search {:search/row-count row-count})))
           (vreset! outcome "success")
           result)

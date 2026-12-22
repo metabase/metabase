@@ -1,0 +1,20 @@
+caveats: text
+creator_id: user@example.com
+definition:
+  database: Missing Database 302
+  stages:
+  - native: SELECT * FROM {{#card}}
+    template-tags:
+    - card-id: missing_0000000000303
+      display-name: Card
+      id: 00000000-0000-4000-8000-000000000001
+      name: '#card'
+      type: card
+    lib/type: mbql.stage/native
+  lib/type: mbql/query
+description: text
+entity_id: dangling_000000000006
+name: Segment every key
+points_of_interest: text
+serdes/meta:
+- model: Segment

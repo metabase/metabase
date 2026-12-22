@@ -8,13 +8,17 @@
    [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.collections.core :as collections]
+   [metabase.collections.models.collection :as collection]
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card :as card]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.settings.core :as setting]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -389,6 +393,30 @@
             (testing "a new entity is created and a changed one updated"
               (is (= #{["create" "New card"] ["update" "Renamed card"]} (changes))))))))))
 
+(deftest pull-of-normalized-action-leaves-no-local-changes-test
+  (testing "a pull of a file that normalization completed leaves nothing to push"
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-temp [:model/Collection synced {:name             "Synced"
+                                                 :namespace        collection/data-actions-ns
+                                                 :is_remote_synced true
+                                                 :location         "/"}]
+          (mt/with-model-cleanup [:model/Action]
+            (let [{v1 :version} (remote-sync.tu/push! url nil)
+                  entity        {:name          "Create venue"
+                                 :entity_id     (u/generate-nano-id)
+                                 :collection_id (:entity_id synced)
+                                 :type          "implicit"
+                                 :implicit      [{:kind     "row/create"
+                                                  :table_id [(:name (mt/db)) "PUBLIC" "VENUES"]}]
+                                 :serdes/meta   [{:model "Action"}]}
+                  [[_ action]]  (vec (serialization/normalize-all [(serialization/key-of entity)] (constantly [entity])))
+                  v2            (remote-sync.tu/commit! url "main" {"collections/synced/create_venue.yaml"
+                                                                    (serialization/entity-yaml action)})]
+              (is (=? {:status :success :version v2} (remote-sync.tu/pull! url v1)))
+              (is (t2/exists? :model/Action :entity_id (:entity_id entity)))
+              (is (= [] (remote-sync.tu/local-changes! url v2))))))))))
+
 (deftest push-refuses-unsynced-goal-sources-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
@@ -440,3 +468,42 @@
                               (tasks/error-message e)))]
               (is (re-find #"does not match this Metabase's query schema" message))
               (is (not (re-find #"continue_on_error|MB_SERIALIZATION_SKIP_SCHEMA_VALIDATION" message))))))))))
+
+(deftest pull-starts-syncing-transforms-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temporary-setting-values [git-sync-transforms true]
+        (mt/with-temp [:model/TransformTag tag {:name "Birds"}]
+          (let [{v1 :version} (remote-sync.tu/push! url nil)]
+            (testing "a push after transforms stop syncing deletes them from the repository, and no pull brings them back"
+              (setting/set! :git-sync-transforms false)
+              (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
+              (is (false? (setting/get :git-sync-transforms))))
+            (testing "a forced pull that would delete transforms which didn't sync stops, and they stay unsynced"
+              (mt/with-temp [:model/TransformTag local {:name "Only here"}]
+                (is (=? {:status :error :message #"The repository has a Library or transforms.*"}
+                        (remote-sync.tu/pull! url v1 {:force? true})))
+                (is (false? (setting/get :git-sync-transforms)))
+                (is (t2/exists? :model/TransformTag :id (:id local)))))
+            (testing "a forced pull that deletes none of them starts syncing transforms"
+              (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true})))
+              (is (true? (setting/get :git-sync-transforms)))
+              (is (t2/exists? :model/TransformTag :id (:id tag))))))))))
+
+(deftest pull-starts-syncing-library-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection         library {:name "Library" :type "library" :location "/" :is_remote_synced true
+                                                        :entity_id collections/library-entity-id}
+                     :model/NativeQuerySnippet _       {:name "Shared"}]
+        (let [{v1 :version} (remote-sync.tu/push! url nil)]
+          (t2/update! :model/Collection :id (:id library) {:is_remote_synced false})
+          (testing "a forced pull that would delete snippets which didn't sync stops, and the Library stays unsynced"
+            (mt/with-temp [:model/NativeQuerySnippet local {:name "Only here"}]
+              (is (=? {:status :error :message #"The repository has a Library or transforms.*"}
+                      (remote-sync.tu/pull! url v1 {:force? true})))
+              (is (false? (remote-sync/library-synced?)))
+              (is (t2/exists? :model/NativeQuerySnippet :id (:id local)))))
+          (testing "a forced pull that deletes none of them starts syncing the Library"
+            (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true})))
+            (is (true? (remote-sync/library-synced?)))))))))

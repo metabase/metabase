@@ -281,6 +281,29 @@ Then in Metabase, you'd enter:
 file:///Users/you/local-repo
 ```
 
+## Syncing from a folder on the server
+
+On self-hosted Metabases, Git integration can pull content from a plain folder on the server instead of a Git repository. For example, a job or an agent can write the YAML files to that folder, and your Metabase picks them up.
+
+In folder mode, your Metabase is always read-only. It never pushes or writes to the folder. It reads the files as they are on disk. If the folder is in a Git working tree, you don't need to commit your changes first. The folder has no branches.
+
+To use a folder:
+
+1. Set the environment variable [`MB_GIT_SYNC_MODE`](../../configuring-metabase/environment-variables.md#mb_git_sync_mode) to `folder`, then restart Metabase. You can only set the mode with this environment variable. The default is `git`.
+2. Go to **Admin** > **Settings** > **Git integration**.
+3. Under **Connect to a folder**, enter the **Folder URL**: the `file:///` URL of the folder, with an absolute path, like `file:///srv/metabase`. The folder must already exist. If Metabase runs in Docker, mount the folder as a volume and use the container's path, as in [Point Metabase to your local repo](#point-metabase-to-your-local-repo).
+4. Click **Test connection** to check that Metabase can find the folder.
+5. Click **Set up git integration**.
+6. To sync content from the folder, expand **Advanced** and click **Pull changes now**.
+
+By default, Metabase checks the folder for changes every five minutes. To stop automatic pulls, expand **Advanced** and turn off **Pull changes automatically**.
+
+Metabase also marks synced content as official by default. To change this setting, see [Marking synced content as official](#marking-synced-content-as-official).
+
+In folder mode, the settings don't show the sync type, the access token, the branch, or **Turn off git integration**.
+
+Metabase reads the folders that a [serialization export](../../installation-and-operation/serialization.md) puts at the top level, like `collections` and `transforms`, and everything in them. It ignores other files and folders at the top level. It also skips hidden files and folders, whose names start with a dot. If the folder is in a Git working tree, Metabase also skips the files that Git ignores.
+
 ## An example dev-to-production workflow
 
 Let's say your team wants to publish a new table and create a metric from it. Here's a workflow that ensures all production content goes through a review process.
@@ -333,7 +356,7 @@ Everything an item in the Library needs must be synced too. For example, Metabas
 
 ## What Metabase syncs
 
-Git integration uses the same serialization format as the [Metabase CLI serialization feature](../../installation-and-operation/serialization.md), storing your content as YAML files in your Git repository.
+Git integration uses the same format as [serialization](../../installation-and-operation/serialization.md), storing your content as YAML files in your Git repository.
 
 **What syncs:**
 
@@ -396,6 +419,8 @@ If the branch changed since your last sync, Metabase asks how to handle the bran
 - **Merge the branch changes and push.** If there are merge conflicts, Metabase lists the content that changed in both your Metabase and the repository.
 - **Overwrite the branch with your content.** Metabase replaces the branch's content with yours, and lists the branch changes that the push discards.
 
+To push from the command line, use the Metabase CLI's [`mb git-sync export`](../../cli/git-sync.md#mb-git-sync-export) command.
+
 ## Pulling changes from Git
 
 You can pull changes in either mode.
@@ -405,6 +430,8 @@ If your Metabase is set to **Read-write**, click the branch name at the top of t
 If you're in a worktree, Metabase pulls from the worktree's branch. Otherwise, Metabase pulls from the main branch.
 
 If your Metabase is set to **Read-only**, go to **Admin** > **Settings** > **Git integration**, expand **Advanced**, and click **Pull changes now**.
+
+To pull from the command line, use the Metabase CLI's [`mb git-sync import`](../../cli/git-sync.md#mb-git-sync-import) command.
 
 If changes don't appear after pulling:
 

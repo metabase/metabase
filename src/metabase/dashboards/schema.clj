@@ -56,7 +56,7 @@
    :updated_at                 ms/TemporalInstant
    :name                       ::dashboard.name
    :description                :string
-   :creator_id                 ::lib.schema.id/user
+   :creator_id                 ::models.schema/creator-id
    :parameters                 [:sequential {:default []} ::dashboard.parameter]
    :points_of_interest         :string
    :caveats                    :string
@@ -288,12 +288,12 @@
   [:schema {:registry lib-be.schema/external-registry}
    (mu/map-of
     (assoc dashboard-properties
-           :dashcards [:sequential [:ref ::external-dashboard-card]]
-           :tabs      [:sequential [:ref ::external-dashboard-tab]])
+           :dashcards [:sequential {:default []} [:ref ::external-dashboard-card]]
+           :tabs      [:sequential {:default []} [:ref ::external-dashboard-tab]])
     {:required [:name :creator_id :show_in_getting_started :enable_embedding :archived :entity_id
-                :auto_apply_filters :archived_directly :parameters :width]
+                :auto_apply_filters :archived_directly :parameters :width :dashcards :tabs]
      :optional [:description :points_of_interest :caveats :public_uuid :made_public_by_id :embedding_params :position
-                :collection_id :collection_position :embedding_type :dashcards :tabs :serdes/meta]})])
+                :collection_id :collection_position :embedding_type :serdes/meta]})])
 
 (mr/def ::dashboard-tab.create
   "What creating a DashboardTab takes: the columns of an update without the `:id`, and the Dashboard, name and position."
@@ -314,9 +314,12 @@
   "A DashboardCard as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
    (mu/map-of
-    (assoc dashboard-card-properties :series [:sequential [:ref ::external-dashboard-card-series]])
-    {:required [:size_x :size_y :row :col :parameter_mappings :visualization_settings :inline_parameters]
-     :optional [:card_id :entity_id :action_id :dashboard_tab_id :series :serdes/meta]})])
+    (assoc dashboard-card-properties
+           :entity_id ::models.schema/external-child-entity-id
+           :series    [:sequential {:default []} [:ref ::external-dashboard-card-series]])
+    {:required [:size_x :size_y :row :col :parameter_mappings :visualization_settings :inline_parameters :entity_id
+                :series]
+     :optional [:card_id :action_id :dashboard_tab_id :serdes/meta]})])
 
 (mr/def ::external-dashboard-card-series
   "A DashboardCardSeries as serialization writes it, with portable references in place of ids."

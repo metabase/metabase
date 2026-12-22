@@ -1,13 +1,21 @@
 (ns metabase.serialization.mbql
-  "Export and import of MBQL, and of any form that holds it, in bulk.
+  "Export and import of queries, and of the clauses and template tags outside them, in bulk.
 
   On export, Database, Table, Field and content ids become references; on import, the references become this
-  instance's ids. [[walk-export-refs]] and [[walk-import-refs]] only swap references; [[walk-export]] and
+  instance's ids. [[walk-export-query-refs]] and [[walk-import-query-refs]] only swap references; [[walk-export]] and
   [[walk-import]] add what serialization needs around that: queries prepared for serialization with only the
-  `:lib/uuid`s that `:aggregation` refs point at kept, and imported forms normalized, validated, and converted from
-  legacy MBQL. Card template tags embed card ids in their names, so both directions rename them too."
+  `:lib/uuid`s that other parts of the query point at kept, and imported queries normalized, validated, and converted from
+  legacy MBQL. Card template tags embed card ids in their names, so both directions rename them too.
+
+  The private `walk-` functions know where each form holds references and look nowhere else, so a literal or a name
+  that happens to look like MBQL stays as it is. Each takes a `walker`, a map of:
+
+  - `:swap`, a fn of a model and an id or a reference of a row of it, or anything else that takes its place, like the
+    name of a column, which it returns unchanged;
+  - `:clause`, a fn applied to each clause before its arguments are walked."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.legacy-mbql.schema :as mbql.s]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
@@ -20,8 +28,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.humanize :as mu.humanize]
-   [metabase.util.malli.registry :as mr]
-   [metabase.util.match :as match]))
+   [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
 
@@ -45,15 +52,127 @@
   (or (entity-id? x)
       (and (pos-int? x) (boolean (:numeric-ids-allowed? (resolve/options visit))))))
 
-;;; ------------------------------------------------- Swapping references --------------------------------------------
+;;; --------------------------------------------------- Walking MBQL ------------------------------------------------
 
-(mr/def ::mbql-node
-  "Any node reached while walking an MBQL form, which may or may not be an MBQL clause."
-  :metabase.util.malli/value)
+(def ^:private ref-tag->model
+  {:field :model/Field, :field-id :model/Field, :metric :model/Card, :segment :model/Segment, :measure :model/Measure})
+
+(defn- clause?
+  "Whether `x`, found where a form can hold a clause, is one."
+  [x]
+  (and (vector? x) (or (keyword? (first x)) (string? (first x)))))
+
+(defn- swap-keys
+  "`m` with the value of each key of `key->model` that it has replaced by what `swap` returns for it."
+  [swap key->model m]
+  (reduce-kv (fn [m k model] (m/update-existing m k #(swap model %))) m key->model))
+
+(defn- walk-maps
+  "`x`, a list of maps, with each replaced by what `f` returns for it. What isn't a list or a map, as in a file that its
+  schema rejects, stays as it is."
+  [f x]
+  (cond->> x (sequential? x) (mapv #(cond-> % (map? %) f))))
+
+(defn- walk-clause
+  "`x` with the references in it swapped when it is a clause, in either version of MBQL. An argument of a clause is a
+  clause, a map of options, the pairs of clauses of a `:case`, or a literal."
+  [{:keys [swap clause] :as walker} x]
+  (if-not (clause? x)
+    x
+    (let [walk-options #(-> (swap-keys swap {:source-field :model/Field} %)
+                            (m/update-existing :default (partial walk-clause walker)))
+          walk-arg     #(cond-> % (map? %) walk-options (clause? %) (->> (walk-clause walker)))
+          walk-ref     (fn [model [tag a b :as clause]]
+                         (cond
+                           (= 2 (count clause)) [tag (swap model a)]
+                           (map? a)             [tag (walk-options a) (swap model b)]
+                           :else                [tag (swap model a) (walk-arg b)]))
+          walk-pairs   (partial mapv #(cond->> % (vector? %) (mapv walk-arg)))
+          [tag :as x]  (clause x)]
+      (case (keyword tag)
+        (:field :field-id :metric :segment :measure)   (walk-ref (ref-tag->model (keyword tag)) x)
+        (:aggregation :expression :template-tag)       (mapv #(cond-> % (map? %) walk-options) x)
+        :value                                         (cond-> x (map? (second x)) (update 1 walk-options))
+        (:case :if)                                    (mapv #(cond-> (walk-arg %)
+                                                                (and (vector? %) (not (clause? %))) walk-pairs)
+                                                             x)
+        (mapv walk-arg x)))))
+
+(defn- walk-clauses
+  "`x`, the clauses a key of a query holds: a list, a map from name to clause, or a single clause in old queries."
+  [walker x]
+  (cond
+    (map? x)        (update-vals x (partial walk-clause walker))
+    (clause? x)     (walk-clause walker x)
+    (sequential? x) (mapv (partial walk-clause walker) x)
+    :else           x))
+
+(defn- update-existing-keys
+  "`m` with `f` applied to the value of each of `ks` that it has."
+  [m ks f]
+  (reduce #(m/update-existing %1 %2 f) m ks))
+
+(defn- walk-template-tag
+  [{:keys [swap] :as walker} tag]
+  (-> (swap-keys swap
+                 {:card-id    :model/Card
+                  :database   :model/Database
+                  :field-id   :model/Field
+                  :snippet-id :model/NativeQuerySnippet
+                  :table-id   :model/Table}
+                 tag)
+      (m/update-existing :dimension (partial walk-clause walker))
+      (m/update-existing :source-filters (partial walk-maps (partial swap-keys swap {:field-id :model/Field})))))
+
+(defn- walk-template-tags
+  "The template `tags` of a query or a snippet: a map from name to tag, or a list of them."
+  [walker tags]
+  (if (map? tags)
+    (update-vals tags #(cond->> % (map? %) (walk-template-tag walker)))
+    (walk-maps (partial walk-template-tag walker) tags)))
+
+(defn- walk-stage
+  "A `stage` of an MBQL 5 query."
+  [{:keys [swap] :as walker} stage]
+  (-> (swap-keys swap {:source-card :model/Card, :source-table :model/Table} stage)
+      (update-existing-keys [:aggregation :breakout :expressions :fields :filters :order-by] (partial walk-clauses walker))
+      (m/update-existing :template-tags (partial walk-template-tags walker))
+      (m/update-existing :joins (partial walk-maps
+                                         #(-> (swap-keys swap {:fk-field-id :model/Field} %)
+                                              (m/update-existing :stages (partial walk-maps (partial walk-stage walker)))
+                                              (update-existing-keys [:condition :conditions :fields]
+                                                                    (partial walk-clauses walker)))))))
+
+(defn- walk-legacy-inner-query
+  "The `:query` of a legacy MBQL query, or one of its source queries."
+  [{:keys [swap] :as walker} inner-query]
+  (let [walk-source #(-> (swap-keys swap {:source-table :model/Table} %)
+                         (m/update-existing :source-query (fn [query]
+                                                            (cond->> query (map? query) (walk-legacy-inner-query walker)))))]
+    (-> (walk-source inner-query)
+        (update-existing-keys [:aggregation :breakout :expressions :fields :filter :order-by]
+                              (partial walk-clauses walker))
+        (m/update-existing :template-tags (partial walk-template-tags walker))
+        (m/update-existing :joins (partial walk-maps
+                                           #(-> (swap-keys swap {:fk-field-id :model/Field} (walk-source %))
+                                                (update-existing-keys [:condition :fields] (partial walk-clauses walker))))))))
+
+(defn- walk-query
+  "`query`, an MBQL 5 query or, in an older export, a legacy one."
+  [{:keys [swap] :as walker} query]
+  (if-not (map? query)
+    query
+    (let [{:keys [native] inner-query :query} query]
+      (cond-> (swap-keys swap {:database :model/Database} query)
+        (:stages query)    (update :stages (partial walk-maps (partial walk-stage walker)))
+        (map? inner-query) (update :query (partial walk-legacy-inner-query walker))
+        (map? native)      (update :native m/update-existing :template-tags (partial walk-template-tags walker))))))
+
+;;; ------------------------------------------------- Swapping references --------------------------------------------
 
 (mu/defn mbql-clause-tag :- [:maybe [:enum :field :field-id :dimension :metric :segment :measure]]
   "The tag of `form` when it is an MBQL entity reference clause, else nil."
-  [form :- [:ref ::mbql-node]]
+  [form :- :metabase.util.malli/value]
   (when (and (vector? form)
              (#{:field :field-id :dimension :metric :segment :measure} (keyword (first form))))
     (keyword (first form))))
@@ -87,178 +206,125 @@
     (cond->> mbql
       schema (lib/normalize schema mbql))))
 
-(def ^:private ref-tag->model
-  {:metric :model/Card, :segment :model/Segment, :measure :model/Measure})
+(defn- export-walker
+  "The walker that replaces the database ids in a form with what `visit` returns for them."
+  [visit]
+  {:clause normalize-mbql-ref
+   :swap   (fn [model x]
+             (cond
+               (and (= model :model/Database)
+                    (= x lib.schema.id/saved-questions-virtual-database-id)) "database/__virtual"
+               (pos-int? x)                                                  (visit model x)
+               :else                                                         x))})
 
-(declare walk-export-refs)
+(defn- import-walker
+  "The walker that replaces the references in a form with what `visit` returns for them. The source table of a legacy
+  query in an older export may be the entity id of a card."
+  [visit]
+  {:clause (fn [[tag field-ref :as clause]]
+             (if (and (#{:field :field-id} (keyword tag)) (= 2 (count clause)) (vector? field-ref))
+               [:field field-ref nil]
+               clause))
+   :swap   (fn [model x]
+             (case model
+               :model/Database           (cond
+                                           (= x "database/__virtual") lib.schema.id/saved-questions-virtual-database-id
+                                           (string? x)                (visit model x)
+                                           :else                      x)
+               :model/Field              (cond->> x (vector? x) (visit model))
+               :model/Table              (cond
+                                           (vector? x)    (visit model x)
+                                           (entity-id? x) (str "card__" (visit :model/Card x))
+                                           :else          x)
+               :model/NativeQuerySnippet (cond->> x (entity-id? x) (visit model))
+               (cond->> x (content-ref? visit x) (visit model))))})
 
-(defn- export-mbql-map [visit m]
-  (reduce-kv
-   (fn [m k v]
-     (case k
-       :lib/metadata
-       (dissoc m k)
+(defn walk-export-query-refs
+  "`query` with the Database, Table, Field and content ids in it replaced by what `visit` returns for them (see
+  [[resolve/walk-in-bulk]])."
+  [visit query]
+  (walk-query (export-walker visit) query))
 
-       :database
-       (assoc m k (cond
-                    (= v lib.schema.id/saved-questions-virtual-database-id) "database/__virtual"
-                    (pos-int? v)                                            (visit :model/Database v)
-                    :else                                                   v))
+(defn walk-import-query-refs
+  "`query`, an exported query, with the references in it replaced by what `visit` returns for them (see
+  [[resolve/walk-in-bulk]])."
+  [visit query]
+  (walk-query (import-walker visit) query))
 
-       (:card_id :card-id :source_card :source-card)
-       (cond-> m (pos-int? v) (assoc k (visit :model/Card v)))
+(defn walk-export-template-tags
+  "The template `tags` of a query or a snippet with the ids in them replaced by what `visit` returns for them."
+  [visit tags]
+  (walk-template-tags (export-walker visit) tags))
 
-       (:source_table :source-table :table-id)
-       (cond-> m (pos-int? v) (assoc k (visit :model/Table v)))
+(defn walk-import-template-tags
+  "The exported template `tags` with the references in them replaced by what `visit` returns for them."
+  [visit tags]
+  (walk-template-tags (import-walker visit) tags))
 
-       (:source-field :field-id)
-       (cond-> m (pos-int? v) (assoc k (visit :model/Field v)))
+(defn- without-uuid
+  "The `clause` without the `:lib/uuid` of its options."
+  [[_tag options :as clause]]
+  (cond-> clause
+    (map? options) (update 1 dissoc :lib/uuid)))
 
-       :segment
-       (cond-> m (pos-int? v) (assoc k (visit :model/Segment v)))
+(defn walk-export-clause
+  "`clause`, an MBQL clause outside a query, like the target of a parameter, with the ids in it replaced by what
+  `visit` returns for them, without `:lib/uuid`s; anything else unchanged."
+  [visit clause]
+  (walk-clause (update (export-walker visit) :clause #(comp without-uuid %)) clause))
 
-       :snippet-id
-       (cond-> m (pos-int? v) (assoc k (visit :model/NativeQuerySnippet v)))
+(defn walk-import-clause
+  "`clause`, an exported MBQL clause outside a query, with the references in it replaced by what `visit` returns for
+  them, normalized; anything else unchanged."
+  [visit clause]
+  (cond-> (walk-clause (import-walker visit) clause)
+    (not (resolve/collecting? visit)) normalize-mbql-ref))
 
-       (assoc m k (walk-export-refs visit v))))
-   m
-   m))
+(defn- column-ref?
+  "Whether `x`, what a setting refers to a column by, is an MBQL reference to a Field rather than the name of a column."
+  [x]
+  (and (clause? x)
+       (contains? #{:field :field-id :fk-> :field-literal :joined-field :datetime-field} (keyword (first x)))))
 
-(defn- export-mbql-clause [visit [tag a b :as clause]]
-  (let [walk #(walk-export-refs visit %)]
-    (case tag
-      (:field :field-id)
-      (cond
-        (and (= 2 (count clause)) (pos-int? a))     [tag (visit :model/Field a)]
-        (and (map? a) (pos-int? b))                 [tag (walk a) (visit :model/Field b)]
-        (and (pos-int? a) (or (map? b) (nil? b)))   [tag (visit :model/Field a) (walk b)]
-        :else                                       (mapv walk clause))
-
-      (:metric :segment :measure)
-      (if (and (= 3 (count clause)) (pos-int? b))
-        [tag (walk a) (visit (ref-tag->model tag) b)]
-        (mapv walk clause))
-
-      (mapv walk clause))))
-
-(defn walk-export-refs
-  "`x`, any form that may hold MBQL, with the Database, Table, Field and content ids in it replaced by what `visit`
-  returns for them (see [[resolve/walk-in-bulk]])."
+(defn walk-export-column-ref
+  "`x`, what a setting refers to a column by, with the Field ids in it replaced by what `visit` returns for them when it
+  is a reference; a name stays as it is."
   [visit x]
-  (cond
-    (mbql-clause-tag x) (export-mbql-clause visit (normalize-mbql-ref x))
-    (sequential? x)     (mapv #(walk-export-refs visit %) x)
-    (map? x)            (export-mbql-map visit x)
-    :else               x))
+  (cond->> x (column-ref? x) (walk-export-clause visit)))
 
-(declare walk-import-refs)
-
-(defn- import-mbql-map [visit m]
-  (reduce-kv
-   (fn [m k v]
-     (case k
-       :database
-       (cond-> m
-         (string? v) (assoc k (if (= v "database/__virtual")
-                                lib.schema.id/saved-questions-virtual-database-id
-                                (visit :model/Database v))))
-
-       (:source-table :source_table)
-       (cond
-         (vector? v)      (assoc m k (visit :model/Table v))
-         (entity-id? v) (assoc m k (str "card__" (visit :model/Card v)))
-         :else            m)
-
-       (:table-id)
-       (cond-> m (vector? v) (assoc k (visit :model/Table v)))
-
-       (:source-field :field-id)
-       (cond-> m (vector? v) (assoc k (visit :model/Field v)))
-
-       (:source-card :card-id)
-       (cond-> m (content-ref? visit v) (assoc k (visit :model/Card v)))
-
-       :snippet-id
-       (cond-> m (entity-id? v) (assoc k (visit :model/NativeQuerySnippet v)))
-
-       (assoc m k (walk-import-refs visit v))))
-   m
-   m))
-
-(defn- import-mbql-clause [visit [tag a b :as clause]]
-  (let [walk #(walk-import-refs visit %)
-        kw   (keyword tag)]
-    (case kw
-      (:field :field-id)
-      (cond
-        (and (= 2 (count clause)) (vector? a))                       [:field (visit :model/Field a) nil]
-        (and (= :field kw) (map? a) (vector? b))                     [:field (walk a) (visit :model/Field b)]
-        (and (= :field kw) (vector? a) (or (map? b) (nil? b)))       [:field (visit :model/Field a) (some->> b walk)]
-        :else                                                        (mapv walk clause))
-
-      (:metric :segment :measure)
-      (cond
-        (and (= 3 (count clause)) (content-ref? visit b)) [kw (walk a) (visit (ref-tag->model kw) b)]
-        (and (= 2 (count clause)) (content-ref? visit a)) [kw (visit (ref-tag->model kw) a)]
-        :else                                       (mapv walk clause))
-
-      (mapv walk clause))))
-
-(defn walk-import-refs
-  "`x`, any form that may hold MBQL with references, with those references replaced by what `visit` returns for them
-  (see [[resolve/walk-in-bulk]])."
+(defn walk-import-column-ref
+  "`x`, what an exported setting refers to a column by, with the Field references in it replaced by what `visit` returns
+  for them when it is a reference; a name stays as it is."
   [visit x]
-  (cond
-    (and (vector? x) (some-> (first x) keyword #{:field :field-id :metric :segment :measure}))
-    (import-mbql-clause visit x)
+  (cond->> x (column-ref? x) (walk-import-clause visit)))
 
-    (map? x)        (import-mbql-map visit x)
-    (vector? x)     (mapv #(walk-import-refs visit %) x)
-    (sequential? x) (doall (map #(walk-import-refs visit %) x))
-    :else           x))
-
-;;; ----------------------------------------------- Serialization of MBQL ---------------------------------------------
+;;; ----------------------------------------------- Serialization of queries -------------------------------------------
 
 (defn- mbql-query?
   "Whether `x` is an MBQL 5 query."
   [x]
   (and (map? x) (= :mbql/query (:lib/type x))))
 
-(mu/defn- required-lib-uuids :- [:set ::lib.schema.common/uuid]
-  "The `:lib/uuid`s that the `:aggregation` refs of `x` point at."
-  [x :- [:ref ::mbql-node]]
-  (set
-   (match/match-many x
-     [:aggregation #'map? (uuid :guard string?)]
-     uuid)))
+(defn- required-lib-uuids
+  "The `:lib/uuid`s that the `:aggregation` refs and the pivots of `query` point at."
+  [query]
+  (let [uuids (volatile! #{})]
+    (walk-query {:swap   (fn [_model x] x)
+                 :clause (fn [[tag _options uuid :as clause]]
+                           (when (= :aggregation tag)
+                             (vswap! uuids conj uuid))
+                           clause)}
+                query)
+    (into @uuids (mapcat (fn [{{:keys [rows columns]} :pivot}] (concat rows columns))) (:stages query))))
 
 (defn- strip-lib-uuids
-  "`x` without the `:lib/uuid`s of its maps, except the `required` ones."
-  [required x]
-  (cond
-    (map? x)        (reduce-kv (fn [m k v]
-                                 (if (and (= k :lib/uuid) (not (contains? required v)))
-                                   (dissoc m k)
-                                   (assoc m k (strip-lib-uuids required v))))
-                               x
-                               x)
-    (vector? x)     (mapv #(strip-lib-uuids required %) x)
-    (sequential? x) (doall (map #(strip-lib-uuids required %) x))
-    :else           x))
-
-(defn- update-queries
-  "`x` with `f` applied to each MBQL 5 query in it, outermost first, skipping `:lib/metadata`."
-  [f x]
-  (let [x (cond-> x (mbql-query? x) f)]
-    (cond
-      (map? x)        (reduce-kv (fn [m k v]
-                                   (cond-> m
-                                     (not= k :lib/metadata) (assoc k (update-queries f v))))
-                                 x
-                                 x)
-      (vector? x)     (mapv #(update-queries f %) x)
-      (sequential? x) (doall (map #(update-queries f %) x))
-      :else           x)))
+  "`query` without the `:lib/uuid`s of its clauses, except the `required` ones."
+  [required query]
+  (walk-query {:swap   (fn [_model x] x)
+               :clause (fn [[_tag options :as clause]]
+                         (cond-> clause
+                           (not (contains? required (:lib/uuid options))) without-uuid))}
+              query))
 
 (defn card-entity-id
   "What `visit` returns for the entity id of the Card with `card-id`, or nil when there is no such Card."
@@ -319,21 +385,20 @@
   (lib/replace-template-tag-names query (card-template-tag-renames rename (lib/all-template-tags query))))
 
 (defn walk-export
-  "`x`, any form that may hold MBQL, with each query in it prepared for serialization, its ids replaced by what
-  `visit` returns for their references, and only the `:lib/uuid`s that `:aggregation` refs point at kept."
-  [visit x]
-  (let [x (update-queries #(-> %
-                               (rename-card-template-tags (partial card-template-tag-export-rename
-                                                                   (partial card-entity-id visit)))
-                               lib/prepare-for-serialization)
-                          x)]
-    (strip-lib-uuids (required-lib-uuids x) (walk-export-refs visit x))))
+  "`query`, a query of a database row, prepared for serialization, its ids replaced by what `visit` returns for their
+  references, and only the `:lib/uuid`s that other parts of the query point at kept."
+  [visit query]
+  (when query
+    (let [query (-> (dissoc query :lib/metadata)
+                    (cond-> (mbql-query? query) (rename-card-template-tags (partial card-template-tag-export-rename
+                                                                                    (partial card-entity-id visit))))
+                    (cond-> (mbql-query? query) lib/prepare-for-serialization))]
+      (strip-lib-uuids (required-lib-uuids query) (walk-export-query-refs visit query)))))
 
 (defn- validate-imported-query
-  "`query`, throwing when it is a full MBQL 5 query that this instance's query schema rejects. Anything else, like
-  bare refs, the MBQL fragments of visualization settings, or legacy MBQL 4 queries, passes. The message names two
-  causes, since `mu/defn` is not instrumented in prod and an app DB can hold MBQL that the QP tolerates but this
-  schema rejects."
+  "`query`, throwing when it is an MBQL 5 query that this instance's query schema rejects; a legacy query passes. The
+  message names two causes, since `mu/defn` is not instrumented in prod and an app DB can hold MBQL that the QP
+  tolerates but this schema rejects."
   [query]
   (when (and (mbql-query? query)
              (not (mr/validate ::lib.schema/query query)))
@@ -345,16 +410,13 @@
   query)
 
 (defn- normalize-imported
-  "`x` normalized into this instance's representation, or unchanged when it doesn't normalize, as many structures
-  that hold MBQL don't."
-  [x]
+  "`query` normalized into this instance's representation, or unchanged when it doesn't normalize."
+  [query]
   (try
-    (if (mbql-clause-tag x)
-      (normalize-mbql-ref x)
-      (lib/normalize x))
+    (lib/normalize query)
     (catch Throwable e
       (log/warnf "Error normalizing imported MBQL: %s" (ex-message e))
-      x)))
+      query)))
 
 (defn- legacy-query->mbql5
   "`x` converted to MBQL 5 when it is a legacy MBQL query, or unchanged when it isn't one or doesn't convert. Export
@@ -371,14 +433,14 @@
     x))
 
 (defn walk-import
-  "`x`, any form that may hold MBQL with references, with those references replaced by what `visit` returns for them,
-  normalized, its card template tags renamed after the imported card ids, and a legacy query converted to MBQL 5.
-  Throws when a query doesn't match this instance's query schema, unless the walk has `:skip-schema-validation?`."
-  [visit x]
+  "`query`, an exported query, with its references replaced by what `visit` returns for them, normalized, its card
+  template tags renamed after the imported card ids, and a legacy query converted to MBQL 5. Throws when it doesn't
+  match this instance's query schema, unless the walk has `:skip-schema-validation?`."
+  [visit query]
   (if (resolve/collecting? visit)
-    (walk-import-refs visit x)
+    (walk-import-query-refs visit query)
     (let [[visit' card-id->entity-id] (recording-card-entity-ids visit)]
-      (some->> (walk-import-refs visit' x)
+      (some->> (walk-import-query-refs visit' query)
                normalize-imported
                (#(cond-> % (not (:skip-schema-validation? (resolve/options visit))) validate-imported-query))
                (#(cond-> % (mbql-query? %) (rename-card-template-tags (partial card-template-tag-import-rename
@@ -386,13 +448,13 @@
                legacy-query->mbql5))))
 
 (defn export-mbql
-  "Each of `xs`, forms that may hold MBQL, exported by [[walk-export]] with the database ids of all of them resolved in
+  "Each of `xs`, queries, exported by [[walk-export]] with the database ids of all of them resolved in
   `store` at once."
   [store xs]
   (resolve/export-in-bulk store xs walk-export))
 
 (defn import-mbql
-  "Each of `xs`, exported forms that may hold MBQL, imported by [[walk-import]] with the references of all of them
+  "Each of `xs`, exported queries, imported by [[walk-import]] with the references of all of them
   resolved in `store` with `opts` at once."
   [store xs opts]
   (resolve/import-in-bulk store xs opts walk-import))

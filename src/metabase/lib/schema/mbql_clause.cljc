@@ -114,7 +114,7 @@
     (let [x (if (vector? x) x (vec x))]
       (if ((some-fn map? nil?) (second x))
         x
-        (into [(first x) {:lib/uuid (str (random-uuid))}] (rest x))))))
+        (into [(first x) {}] (rest x))))))
 
 ;;; TODO: Support options more nicely - [[tuple-clause-schema]] can override the options schema, but
 ;;; [[catn-clause-schema]] cannot, so a variable-length clause with options of its own has to write its schema by hand.

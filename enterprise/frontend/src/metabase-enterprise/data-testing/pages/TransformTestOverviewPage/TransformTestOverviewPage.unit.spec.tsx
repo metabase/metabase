@@ -74,12 +74,7 @@ function setup({
       database: 1,
     },
   });
-  setupDatabasesEndpoints([
-    createMockDatabase({
-      id: 1,
-      transforms_permissions: "write",
-    }),
-  ]);
+  setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });

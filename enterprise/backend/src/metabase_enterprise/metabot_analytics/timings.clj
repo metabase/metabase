@@ -7,6 +7,7 @@
   fork copied (see [[metabase.metabot.call-records]])."
   (:require
    [java-time.api :as t]
+   [metabase.llm.provider :as llm.provider]
    [metabase.metabot.persistence :as metabot.persistence]))
 
 (set! *warn-on-reflection* true)
@@ -18,24 +19,35 @@
     (max 0 (t/time-between (t/instant start) (t/instant end) :millis))))
 
 (defn- llm-call-timing
-  "The timing of the MetabotLlmCall `llm-call`. An attempt with no end has no `:duration_ms`."
-  [{:keys [iteration attempt provider model status started_at finished_at error_class retry_delay_ms trace_id]}]
-  {:iteration      iteration
+  "The timing and the tokens of the MetabotLlmCall `llm-call`. An attempt with no end has no `:duration_ms`.
+
+  `:provider` is the type of the connection that served the attempt. The record holds the type of the adapter, which
+  for the managed connection is the wire family of the model, so a managed attempt gets the type of the managed
+  connection here."
+  [{:keys [id iteration attempt provider model status started_at finished_at error_class retry_delay_ms trace_id
+           tokens cached_tokens]}]
+  {:id             id
+   :iteration      iteration
    :attempt        attempt
-   :provider       provider
+   :provider       (if (llm.provider/managed-model-ref? model)
+                     llm.provider/managed-connection-key
+                     provider)
    :model          model
    :status         status
    :started_at     started_at
    :duration_ms    (ms-between started_at finished_at)
    :error_class    error_class
    :retry_delay_ms retry_delay_ms
-   :trace_id       trace_id})
+   :trace_id       trace_id
+   :tokens         (some-> tokens long)
+   :cached_tokens  (some-> cached_tokens long)})
 
 (defn- tool-call-timing
   "The timing of the MetabotToolCall `tool-call`: `:wait_ms` from its submit to its start, `:duration_ms` from its
   start to its end. A call that never started, as a skipped one, has neither."
-  [{:keys [tool_call_id tool_name status created_at started_at finished_at error_class trace_id]}]
+  [{:keys [llm_call_id tool_call_id tool_name status created_at started_at finished_at error_class trace_id]}]
   {:call_id     tool_call_id
+   :llm_call_id llm_call_id
    :tool_name   tool_name
    :status      status
    :created_at  created_at

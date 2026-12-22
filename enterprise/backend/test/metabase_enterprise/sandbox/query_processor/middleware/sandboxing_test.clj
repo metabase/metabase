@@ -857,11 +857,11 @@
                                 (m/dissoc-in [:data :native_form])
                                 (m/dissoc-in [:data :results_metadata :checksum])
                                 (update-in [:data :results_metadata :columns] (partial map format-col))))]
-                    (is (= (format-results mbql-sandbox-results)
-                           (format-results (mt/run-mbql-query orders))))))
-                (testing "Should be able to run a query against Orders"
-                  (is (= [[1 1 14 37.65 2.07 39.72 nil "2019-02-11T21:40:27.892Z" 2 "Awesome Concrete Shoes"]]
-                         (mt/rows (mt/run-mbql-query orders {:limit 1})))))))))))))
+                    (let [results (mt/run-mbql-query orders)]
+                      (is (= (format-results mbql-sandbox-results)
+                             (format-results results)))
+                      (is (= [1 1 14 37.65 2.07 39.72 nil "2019-02-11T21:40:27.892Z" 2 "Awesome Concrete Shoes"]
+                             (mt/first-row results))))))))))))))
 
 (deftest caching-test
   (testing "Make sure Sandboxing works in combination with caching (#18579)"

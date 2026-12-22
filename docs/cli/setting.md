@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb setting"
-summary: "Inspect and update Metabase settings."
+summary: "Inspect and update settings."
 ---
 
 # mb setting
 
-Inspect and update Metabase settings.
+Inspect and update settings.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

@@ -5,6 +5,7 @@ import type { MetabaseEmbeddingSdkBundleExports } from "embedding-sdk-bundle/typ
 import {
   type DynamicQueryInput,
   type QueryInput,
+  isQuestionDefinition,
   isTableInput,
 } from "embedding-sdk-shared/lib/create-metabase-query/input-guards";
 import type { LegacyDatasetQuery } from "metabase-types/api";
@@ -38,6 +39,10 @@ function isSameRequest(
 }
 
 function getQueryLabel(query: QueryInput): string {
+  if (isQuestionDefinition(query)) {
+    return query.entityId;
+  }
+
   if (isTableInput(query) && query.entityId !== undefined) {
     return query.entityId;
   }

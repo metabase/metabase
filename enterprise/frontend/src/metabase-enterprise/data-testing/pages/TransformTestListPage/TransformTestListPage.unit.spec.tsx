@@ -65,12 +65,7 @@ function setup({
   tests = [],
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  setupDatabasesEndpoints([
-    createMockDatabase({
-      id: 1,
-      transforms_permissions: "write",
-    }),
-  ]);
+  setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });

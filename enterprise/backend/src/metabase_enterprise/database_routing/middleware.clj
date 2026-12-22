@@ -11,7 +11,8 @@
    ;; legacy usage -- don't do things like this going forward
    ^{:clj-kondo/ignore [:deprecated-namespace :discouraged-namespace]}
    [metabase.query-processor.store :as qp.store]
-   [metabase.util.i18n :refer [tru]]))
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *destination-database-id*
@@ -23,14 +24,15 @@
 
 (defenterprise swap-destination-db
   "Must be the last middleware before we actually hit the database. If a Router Database is specified, binds
-  [[*destination-database-id*]] for query logging; the connection itself is routed by
-  [[metabase.driver.connection/connection-database]]."
+  [[*destination-database-id*]] for query logging, and puts the id in the log context as `mb-destination-db-id`; the
+  connection itself is routed by [[metabase.driver.connection/connection-database]]."
   :feature :database-routing
   [qp]
   (fn [query rff]
     (if-let [destination-db-id (:destination-database/id query)]
       (binding [*destination-database-id* destination-db-id]
-        (qp query rff))
+        (log/with-thread-context {:destination-db-id destination-db-id}
+          (qp query rff)))
       (qp query rff))))
 
 (defenterprise currently-db-routed?

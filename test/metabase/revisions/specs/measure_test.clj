@@ -54,10 +54,13 @@
                                                       :definition (measure-definition lib/sum :price)}]
     (testing "the serialized measure has no dimension"
       (let [serialized (revision/snapshot :model/Measure (t2/select-one :model/Measure :id id))]
-        (is (not-any? #(contains? serialized %) [:dimensions :dimension_mappings]))))
+        (is (not-any? #(contains? serialized %) [:dimensions :dimension_mappings
+                                                 :dimensions_for_downgrade :dimension_mappings_for_downgrade]))))
     (testing "reverting a stored revision that holds dimensions does not write them back"
       (let [stored (assoc (revision/snapshot :model/Measure measure)
                           :name "Reverted" :dimensions [{:id (str (random-uuid)) :name "stale" :status :status/active}] :dimension_mappings [])]
         (revision/revert-to-revision! :model/Measure id (mt/user->id :crowberto) stored)
-        (is (=? {:name "Reverted" :dimensions nil}
-                (t2/select-one :model/Measure :id id)))))))
+        (is (= {:name "Reverted" :dimensions_for_downgrade nil :dimension_mappings_for_downgrade nil}
+               (t2/query-one {:select [:name :dimensions_for_downgrade :dimension_mappings_for_downgrade]
+                              :from   [(t2/table-name :model/Measure)]
+                              :where  [:= :id id]})))))))

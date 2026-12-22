@@ -1,0 +1,36 @@
+name: FIELD_ACTIVE
+display_name: Field 2
+visibility_type: details-only
+table_id:
+- Fixture Database
+- null
+- EVENTS
+database_type: text
+base_type: type/Text
+semantic_type: type/FK
+database_is_auto_increment: true
+database_required: true
+fk_target_field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- ID
+json_unfolding: true
+parent_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+position: 1
+database_position: 1
+has_field_values: list
+nfc_path:
+- field
+- date
+serdes/meta:
+- model: Field
+database_indexed: true
+database_is_generated: true
+database_is_nullable: true
+database_is_pk: true
+database_partitioned: true

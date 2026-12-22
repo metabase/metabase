@@ -1,0 +1,21 @@
+name: TABLE_EVERY_KEY
+display_name: text
+description: text
+db_id: Fixture Database
+schema: text
+entity_type: entity/GenericTable
+active: false
+field_order: database
+points_of_interest: text
+caveats: text
+serdes/meta:
+- model: Table
+archived_at: '2024-01-02T03:04:05Z'
+data_authority: unconfigured
+data_layer: internal
+data_source: metabase-transform
+database_require_filter: false
+deactivated_at: '2024-01-02T03:04:05Z'
+is_writable: false
+owner_email: text
+owner_user_id: user@example.com

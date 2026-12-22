@@ -98,11 +98,6 @@
 
 ;;; ---------------------------------------------------- Util Fns ----------------------------------------------------
 
-(defn non-admin-groups
-  "Return a set of the IDs of all `PermissionsGroups`, aside from the admin group."
-  []
-  (permissions.db/groups-except-magic-type admin-magic-group-type))
-
 (defn non-magic-groups
   "Return a set of the IDs of all `PermissionsGroups`, aside from the admin group and the All Users group."
   []

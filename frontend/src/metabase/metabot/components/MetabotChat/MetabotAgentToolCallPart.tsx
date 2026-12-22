@@ -28,7 +28,7 @@ export const ToolCallTitle = ({
 }) => (
   <Flex align="center" gap="sm">
     {t`Tool Call: ${message.name}`}
-    <Badge color="brand" size="sm" variant="light">
+    <Badge color="brand" size="lg" variant="light">
       {message.id}
     </Badge>
   </Flex>
@@ -119,7 +119,7 @@ export const ToolCallDetailsContent = ({
           copyLabel={t`Copy response`}
           badge={
             message.is_error && (
-              <Badge color="negative" size="sm">
+              <Badge color="negative" size="lg">
                 {t`Errored`}
               </Badge>
             )

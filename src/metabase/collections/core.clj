@@ -28,6 +28,7 @@
   instance-analytics-collection-type
   library-collection
   library-collection-type
+  library-entity-id
   library-collection-types
   library-data-collection-type
   library-metrics-collection-type

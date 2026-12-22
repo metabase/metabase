@@ -51,6 +51,7 @@
    [metabase.mcp.init]
    [metabase.measures.init]
    [metabase.metabot.init]
+   [metabase.metrics.init]
    [metabase.mfa.init]
    [metabase.model-persistence.init]
    [metabase.models.init]

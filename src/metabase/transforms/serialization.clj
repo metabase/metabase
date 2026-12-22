@@ -92,14 +92,28 @@
    :import import-sources})
 
 (defn- export-targets
-  "Exports the `target` values `targets` of Transforms without their table ids and merge key field ids."
+  "Exports the `target` values `targets` of Transforms with the names of their Databases, and without their table ids and
+  merge key field ids."
   [store _transforms targets _opts]
-  (serialization/export-mbql store (map #(drop-merge-key-field-ids (dissoc % :table_id)) targets)))
+  (serialization/export-in-bulk
+   store
+   targets
+   (fn [visit target]
+     (-> (drop-merge-key-field-ids (dissoc target :table_id))
+         (m/update-existing :database #(serialization/visit-some :model/Database % visit))))))
+
+(defn- walk-import-target
+  "The `target` of an exported transform with its Database replaced by the id `visit` resolves it to, keeping the raw
+  numeric id of older exports, and without its merge key field ids."
+  [visit target]
+  (cond->> (m/update-existing (drop-merge-key-field-ids target) :database
+                              #(cond->> % (string? %) (visit :model/Database)))
+    (not (serialization/collecting? visit)) (lib/normalize ::transforms.schema/transform.target)))
 
 (defn- import-targets
-  "Imports the exported `target` values `targets` of Transforms without their merge key field ids."
+  "Imports the exported `target` values `targets` of Transforms with the ids of their Databases."
   [store _entities targets opts]
-  (serialization/import-mbql store (map drop-merge-key-field-ids targets) opts))
+  (serialization/import-in-bulk store targets opts walk-import-target))
 
 (def target-transform
   "The transform of the `target` of Transforms."
@@ -113,32 +127,16 @@
           (serialization/storage-default-collection-path transform ctx "transforms"))
         entities))
 
-(defn- source-dependencies
-  "The `[model ref]` dependencies of the exported `source` of a Transform outside its query."
-  [{:keys [source-database source-tables source-incremental-strategy]}]
-  (let [tables           (if (map? source-tables) (vals source-tables) source-tables)
-        checkpoint-field (:checkpoint-filter-field-id source-incremental-strategy)]
-    (concat (for [database (cons source-database (map #(when (map? %) (:database_id %)) tables))
-                  :when    (string? database)]
-              [:model/Database database])
-            (for [table tables
-                  :let  [table-ref (if (map? table) (:table_id table) table)]
-                  :when (vector? table-ref)]
-              [:model/Table table-ref])
-            (when (vector? checkpoint-field)
-              [[:model/Field checkpoint-field]]))))
-
 (defn transform-import-dependencies
   "The `[model ref]` of the Collection, tags, and source and target references of each of the Transform `entities`."
   [entities]
   (mapv (fn [{:keys [collection_id source source_database_id tags target]}]
           (set (concat (when collection_id [[:model/Collection collection_id]])
                        (when source_database_id [[:model/Database source_database_id]])
-                       (serialization/import-mbql-dependencies target)
+                       (serialization/walk-dependencies walk-import-target target)
                        (for [{tag-id :tag_id} tags] [:model/TransformTag tag-id])
                        (when-not (:serdes/unresolved source)
-                         (concat (source-dependencies source)
-                                 (serialization/import-mbql-dependencies source))))))
+                         (serialization/walk-dependencies walk-import-source source)))))
         entities))
 
 (defn transform-loaded-entities

@@ -54,8 +54,16 @@
    [:semantic_type           {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
    [:fk_target_field_id      {:optional true} [:maybe ::lib.schema.id/field]]
    [:settings                {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
-   [:visibility_type         {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:lib/source_display_name {:optional true} [:maybe :string]]])
+   [:visibility_type         {:optional true} [:maybe ::lib.schema.metadata/column.visibility-type]]])
+
+(mr/def ::external-result-metadata
+  "The columns a Card exports: those of a model with the keys a user can override, and those of a native query or an
+  older export with all their keys. The latter import as nil when they are not valid."
+  [:multi {:dispatch #(and (sequential? %) (boolean (some :base_type %)))}
+   [false [:sequential ::card.result-metadata.model-override]]
+   [true  [:or
+           [:sequential ::lib.schema.metadata/lib-or-legacy-column]
+           [:nil {:decode/normalize (constantly nil)}]]]])
 
 (def ^:private properties
   "The schema of each property of a Card, with the keys that hydration and serialization add."
@@ -67,7 +75,7 @@
    :display                                   [:schema {:default :table} ::lib.schema.common/keyword]
    :dataset_query                             ::card.dataset-query
    :visualization_settings                    [:schema {:default {}} ::card.visualization-settings]
-   :creator_id                                ::lib.schema.id/user
+   :creator_id                                ::models.schema/creator-id
    :database_id                               ::lib.schema.id/database
    :table_id                                  ::lib.schema.id/table
    :query_type                                [:or :keyword :string]
@@ -78,9 +86,7 @@
    :enable_embedding                          [:boolean {:default false}]
    :embedding_params                          ms/EmbeddingParams
    :cache_ttl                                 :int
-   :result_metadata                           [:or
-                                               ::card.result-metadata
-                                               [:sequential ::card.result-metadata.model-override]]
+   :result_metadata                           ::card.result-metadata
    :collection_position                       [:or :int [:tuple [:enum :+ :-] [:= :collection_position] [:= 1]]]
    :entity_id                                 ms/NanoIdString
    :parameters                                [:sequential {:default []} ::card.parameter]
@@ -468,7 +474,7 @@
   "The schema of each property of a StoredResult."
   {:id                  ms/PositiveInt
    :result_data         [:or bytes? :string]
-   :creator_id          ::lib.schema.id/user
+   :creator_id          ::models.schema/creator-id
    :database_id         ::lib.schema.id/database
    :dataset_query       ::stored-result.dataset-query
    :data_access_token   ::stored-result.data-access-token
@@ -523,13 +529,23 @@
   "A StoredResultUse as selected from the app DB: every column of `:stored_result_use`."
   ::stored-result-use.update)
 
+(defn- fix-model-display
+  "The serialized `card` with the table display that an import gives a model, unless it is a list."
+  [{card-type :type, :keys [display], :as card}]
+  (cond-> card
+    (and (contains? #{:model "model"} card-type) (not (contains? #{:list "list"} display))) (assoc :display :table)))
+
 (mr/def ::external-card
   "A Card as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   (mu/map-of
-    properties
-    {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly :display
-                :type :visualization_settings :parameters :parameter_mappings]
-     :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params
-                :result_metadata :collection_position :dashboard_id :document_id :embedding_type
-                :dimensions :dimension_mappings :curated_dimensions :serdes/meta]})])
+   [:merge
+    [:map {:closed true, :decode/normalize {:leave fix-model-display}}]
+    (mu/map-of
+     (assoc properties
+            :dimensions      ::lib-metric.schema/persisted-dimensions
+            :result_metadata ::external-result-metadata)
+     {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly :display
+                 :type :visualization_settings :parameters :parameter_mappings]
+      :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params
+                 :result_metadata :collection_position :dashboard_id :document_id :embedding_type
+                 :dimensions :dimension_mappings :curated_dimensions :serdes/meta]})]])

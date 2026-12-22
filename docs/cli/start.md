@@ -8,7 +8,7 @@ summary: "Each mb command, with its arguments, flags, examples, and the Metabase
 
 `mb` is the command-line client for Metabase. To install it and log in, see [Metabase CLI](../installation-and-operation/metabase-cli.md).
 
-These pages describe version 0.6.1 of the CLI.
+These pages describe version 0.8.1 of the CLI.
 
 Agent skills:
 
@@ -17,59 +17,65 @@ Agent skills:
 
 ## Guides
 
-| Guide                                            | Description                                                                                      |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| [Read and page through output](guides/output.md) | How list and get commands print what they find, and how to narrow it, cap it, and read the rest. |
+| Guide                                                            | Description                                                                                                                                                                                                                      |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Get common tasks done](guides/common-tasks.md)                  | Short command sequences that log in from CI or to several instances, set up an AI agent to build content, save query results to a file, run a transform and its tests, sync content with git, and check a branch before merging. |
+| [Find a command and fix a mistyped one](guides/find-commands.md) | How to look up a command or a flag, and how to read the error and the suggestion that the CLI prints for one it doesn\'t know.                                                                                                   |
+| [Give an agent limited access](guides/limited-agent-access.md)   | Give an agent an API key that reaches only what it needs, and keep All Users from granting it more.                                                                                                                              |
+| [Read and page through output](guides/output.md)                 | How list and get commands print what they find, how to narrow it, cap it, and read the rest, and what a command shows while it waits.                                                                                            |
 
 ## Commands
 
-| Command                                          | Description                                                                                                                           |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| [mb auth](auth.md)                               | Authenticate against a Metabase instance.                                                                                             |
-| [mb db](db.md)                                   | Inspect and sync Metabase databases, and turn their data actions on or off.                                                           |
-| [mb table](table.md)                             | Manage Metabase tables.                                                                                                               |
-| [mb field](field.md)                             | Manage Metabase fields.                                                                                                               |
-| [mb upload](upload.md)                           | Upload CSV files into Metabase.                                                                                                       |
-| [mb content-translation](content-translation.md) | Download or replace the content translation dictionary.                                                                               |
-| [mb card](card.md)                               | Manage Metabase cards (questions, models, metrics).                                                                                   |
-| [mb dashboard](dashboard.md)                     | Manage Metabase dashboards.                                                                                                           |
-| [mb subscription](subscription.md)               | Manage Metabase dashboard subscriptions (scheduled dashboard delivery).                                                               |
-| [mb data-action](data-action.md)                 | Manage Metabase data actions.                                                                                                         |
-| [mb data-app](data-app.md)                       | Manage Metabase data apps.                                                                                                            |
-| [mb api-key](api-key.md)                         | Manage Metabase API keys.                                                                                                             |
-| [mb alert](alert.md)                             | Manage Metabase question alerts (scheduled card delivery on a send condition).                                                        |
-| [mb collection](collection.md)                   | Manage Metabase collections.                                                                                                          |
-| [mb library](library.md)                         | Curate the Metabase Library — publish trusted tables to its Data collection.                                                          |
-| [mb document](document.md)                       | Manage Metabase documents.                                                                                                            |
-| [mb glossary](glossary.md)                       | Manage the Metabase glossary of business terms.                                                                                       |
-| [mb group](group.md)                             | Manage permission groups (user groups).                                                                                               |
-| [mb transform](transform.md)                     | Manage Metabase transforms.                                                                                                           |
-| [mb transform-index](transform-index.md)         | Inspect the indexes on a transform\'s output table.                                                                                   |
-| [mb transform-job](transform-job.md)             | Manage Metabase transform jobs.                                                                                                       |
-| [mb transform-tag](transform-tag.md)             | Manage Metabase transform tags.                                                                                                       |
-| [mb test](test.md)                               | Manage data tests — fixtures and expectations that check an entity\'s query.                                                          |
-| [mb test-suite](test-suite.md)                   | Manage test suites — named sets of data tests run together.                                                                           |
-| [mb ci](ci.md)                                   | Check a branch\'s content the way CI does.                                                                                            |
-| [mb lint](lint.md)                               | Check the instance\'s content against the lint rules.                                                                                 |
-| [mb setting](setting.md)                         | Inspect and update Metabase settings.                                                                                                 |
-| [mb search](search.md)                           | Search Metabase content (cards, dashboards, collections, …).                                                                          |
-| [mb git-sync](git-sync.md)                       | Sync Metabase content with a git remote.                                                                                              |
-| [mb workspace](workspace.md)                     | Manage workspaces.                                                                                                                    |
-| [mb worktree](worktree.md)                       | Manage remote-sync worktrees, copies of the synced content each on its own branch.                                                    |
-| [mb setup](setup.md)                             | Complete the initial Metabase setup wizard with a default user.                                                                       |
-| [mb snippet](snippet.md)                         | Manage Metabase native query snippets.                                                                                                |
-| [mb segment](segment.md)                         | Manage Metabase segments.                                                                                                             |
-| [mb measure](measure.md)                         | Manage Metabase measures.                                                                                                             |
-| [mb dependency](dependency.md)                   | Trace what Metabase content depends on and what depends on it.                                                                        |
-| [mb timeline](timeline.md)                       | Manage Metabase timelines (event annotations for time-series charts).                                                                 |
-| [mb timeline-event](timeline-event.md)           | Manage events on Metabase timelines (list them with `mb timeline events`).                                                            |
-| [mb eid](eid.md)                                 | Translate Metabase entity ids (string EIDs) to numeric ids.                                                                           |
-| [mb query](query.md)                             | Run, compile, or inspect an ad-hoc MBQL or native query.                                                                              |
-| [mb schema](schema.md)                           | Print the schema of a command\'s JSON body or output.                                                                                 |
-| [mb uuid](uuid.md)                               | Mint random UUID v4 strings.                                                                                                          |
-| [mb nano-id](nano-id.md)                         | Mint random NanoIDs, the entity IDs Metabase serializes content by.                                                                   |
-| [mb upgrade](upgrade.md)                         | Upgrade the Metabase CLI itself to the latest published release.                                                                      |
-| [mb skills](skills.md)                           | Read CLI-bundled skills — always consult the matching skill before acting on a task; they are the source of truth for every workflow. |
+| Command                                          | Description                                              |
+| ------------------------------------------------ | -------------------------------------------------------- |
+| [mb auth](auth.md)                               | Authenticate against a Metabase instance.                |
+| [mb db](db.md)                                   | Inspect and sync databases; turn data actions on or off. |
+| [mb table](table.md)                             | Manage tables.                                           |
+| [mb field](field.md)                             | Manage fields.                                           |
+| [mb upload](upload.md)                           | Upload CSV files into Metabase.                          |
+| [mb content-translation](content-translation.md) | Download or replace the content translation dictionary.  |
+| [mb card](card.md)                               | Manage cards (questions, models, metrics).               |
+| [mb dashboard](dashboard.md)                     | Manage dashboards.                                       |
+| [mb subscription](subscription.md)               | Manage subscriptions (scheduled dashboard delivery).     |
+| [mb data-action](data-action.md)                 | Manage data actions.                                     |
+| [mb data-app](data-app.md)                       | Manage data apps.                                        |
+| [mb api-key](api-key.md)                         | Manage API keys.                                         |
+| [mb alert](alert.md)                             | Manage alerts (scheduled card delivery on a condition).  |
+| [mb collection](collection.md)                   | Manage collections.                                      |
+| [mb library](library.md)                         | Curate the Library — publish trusted tables.             |
+| [mb document](document.md)                       | Manage documents.                                        |
+| [mb glossary](glossary.md)                       | Manage the glossary of business terms.                   |
+| [mb group](group.md)                             | Manage permission groups (user groups).                  |
+| [mb transform](transform.md)                     | Manage transforms.                                       |
+| [mb transform-index](transform-index.md)         | Inspect the indexes on a transform\'s output table.      |
+| [mb transform-job](transform-job.md)             | Manage transform jobs.                                   |
+| [mb transform-tag](transform-tag.md)             | Manage transform tags.                                   |
+| [mb test](test.md)                               | Manage data tests that check an entity\'s query.         |
+| [mb test-suite](test-suite.md)                   | Manage test suites — sets of data tests run together.    |
+| [mb ci](ci.md)                                   | Check a branch, or the whole instance, the way CI does.  |
+| [mb lint](lint.md)                               | Check the instance\'s content against the lint rules.    |
+| [mb setting](setting.md)                         | Inspect and update settings.                             |
+| [mb search](search.md)                           | Search content (cards, dashboards, collections, …).      |
+| [mb open](open.md)                               | Open Metabase content in the browser, or print its URL.  |
+| [mb serialization](serialization.md)             | Check, tidy and convert serialized content.              |
+| [mb git-sync](git-sync.md)                       | Sync Metabase content with a git remote.                 |
+| [mb workspace](workspace.md)                     | Manage workspaces.                                       |
+| [mb worktree](worktree.md)                       | Manage remote-sync worktrees, each on its own branch.    |
+| [mb setup](setup.md)                             | Complete the initial setup wizard with a default user.   |
+| [mb snippet](snippet.md)                         | Manage native query snippets.                            |
+| [mb segment](segment.md)                         | Manage segments.                                         |
+| [mb measure](measure.md)                         | Manage measures.                                         |
+| [mb dependency](dependency.md)                   | Trace what content depends on and what depends on it.    |
+| [mb timeline](timeline.md)                       | Manage timelines (events annotating time-series charts). |
+| [mb timeline-event](timeline-event.md)           | Manage timeline events; list with `mb timeline events`.  |
+| [mb eid](eid.md)                                 | Translate entity ids (string EIDs) to numeric ids.       |
+| [mb query](query.md)                             | Run, compile, or inspect an ad-hoc MBQL or native query. |
+| [mb schema](schema.md)                           | Print the schema of a command\'s JSON body or output.    |
+| [mb uuid](uuid.md)                               | Mint random UUID v4 strings.                             |
+| [mb nano-id](nano-id.md)                         | Mint random NanoIDs, the entity IDs of Metabase content. |
+| [mb upgrade](upgrade.md)                         | Upgrade the CLI itself to the latest published release.  |
+| [mb skills](skills.md)                           | Read bundled skills; consult the matching one first.     |
+| [mb complete](complete.md)                       | Print the Tab completion script for a shell.             |
 
 Some commands and flags need a newer Metabase or a paid plan. Their text names the feature they need, with the servers that have it: `v59+` is Metabase 59 and later, and `token dependencies` is a license that includes the `dependencies` token feature.
 

@@ -243,5 +243,5 @@
         (testing "row the disabled job did not export is exported in place"
           (is (nil? (t2/select-one :model/RemoteSyncObject :entity_type "Card" :entity_id (:id question))))
           (is (str/includes? (some #(when (= (:id question) (:id (:row %))) (:yaml %))
-                                   (deps.remote-sync-object/remote-sync-objects :model/Card []))
+                                   (deps.remote-sync-object/remote-sync-objects :model/Card [] {:library-synced? true :transforms-synced? true}))
                              "name: Question")))))))

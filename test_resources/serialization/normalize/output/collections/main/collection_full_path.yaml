@@ -1,0 +1,5 @@
+name: Collection referenced
+entity_id: earlier_0000000000009
+slug: collection_0
+serdes/meta:
+- model: Collection

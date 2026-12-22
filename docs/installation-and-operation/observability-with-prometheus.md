@@ -160,9 +160,7 @@ Metrics exported by Metabase include:
 - `process_start_time_seconds`
 - `process_virtual_memory_bytes`
 - `metabase_email_messages_total`
-- `metabase_email_messages_created`
 - `metabase_email_message_errors_total`
-- `metabase_email_message_errors_created`
 - `metabase_security_center_last_sync_timestamp_seconds`
 - `metabase_security_center_vulnerable_advisories`
 

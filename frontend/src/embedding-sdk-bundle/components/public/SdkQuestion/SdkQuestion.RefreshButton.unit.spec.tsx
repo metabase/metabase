@@ -5,6 +5,7 @@ import {
   setupAlertsEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
+  setupCardQueryErrorEndpoint,
   setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupDatabaseEndpoints,
@@ -14,8 +15,10 @@ import { screen, waitFor } from "__support__/ui";
 import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui";
 import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
 import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
+import { defer } from "metabase/utils/promise";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import type { Dataset } from "metabase-types/api";
 import {
   createMockCard,
   createMockCardQueryMetadata,
@@ -48,7 +51,15 @@ const TEST_DATASET = createMockDataset({
   }),
 });
 
-const setup = ({ autoRunQueries }: { autoRunQueries: boolean }) => {
+const setup = ({
+  autoRunQueries,
+  cardQueryError,
+  getCardQueryResponse = () => TEST_DATASET,
+}: {
+  autoRunQueries: boolean;
+  cardQueryError?: string;
+  getCardQueryResponse?: () => Dataset | Promise<Dataset>;
+}) => {
   const onRun = jest.fn();
   const testDb = createMockDatabase({
     id: TEST_DB_ID,
@@ -74,14 +85,18 @@ const setup = ({ autoRunQueries }: { autoRunQueries: boolean }) => {
   setupAlertsEndpoints(card, []);
   setupDatabaseEndpoints(testDb);
   setupTableEndpoints(TEST_TABLE);
-  setupCardQueryEndpoints(card, TEST_DATASET);
+  if (cardQueryError) {
+    setupCardQueryErrorEndpoint(card, { error: cardQueryError });
+  } else {
+    setupCardQueryEndpoints(card, getCardQueryResponse);
+  }
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: 1, can_write: true })],
   });
 
   const queryPath = `path:/api/card/${card.id}/query`;
 
-  renderWithSDKProviders(
+  const { unmount } = renderWithSDKProviders(
     <SdkQuestion questionId={card.id} onRun={onRun}>
       <SdkQuestion.Title />
       <SdkQuestion.RefreshButton />
@@ -101,6 +116,7 @@ const setup = ({ autoRunQueries }: { autoRunQueries: boolean }) => {
 
   return {
     onRun,
+    unmount,
     lastQueryBody,
     queryCalls: () => fetchMock.callHistory.calls(queryPath).length,
   };
@@ -129,5 +145,47 @@ describe("SdkQuestion.RefreshButton", () => {
     await waitFor(() => expect(queryCalls()).toBe(2));
     await waitFor(() => expect(onRun).toHaveBeenCalledTimes(1));
     expect(await lastQueryBody()).toMatchObject({ ignore_cache: true });
+  });
+
+  it("should rerun the query and call onRun with the question when the query keeps failing (EMB-2655)", async () => {
+    const { queryCalls, onRun } = setup({
+      autoRunQueries: false,
+      cardQueryError: "Query failed",
+    });
+
+    const button = await screen.findByTestId("refresh-button");
+    await waitFor(() => expect(queryCalls()).toBe(1));
+
+    await userEvent.click(button);
+
+    await waitFor(() => expect(queryCalls()).toBe(2));
+    await waitFor(() =>
+      expect(onRun).toHaveBeenCalledWith(
+        expect.objectContaining({ id: expect.any(Number) }),
+      ),
+    );
+  });
+
+  it("should call onRun with no question when the rerun is cancelled", async () => {
+    const pendingRerun = defer<Dataset>();
+    let isRerun = false;
+    const { queryCalls, onRun, unmount } = setup({
+      autoRunQueries: false,
+      getCardQueryResponse: () =>
+        isRerun ? pendingRerun.promise : TEST_DATASET,
+    });
+
+    const button = await screen.findByTestId("refresh-button");
+    await waitFor(() => expect(queryCalls()).toBe(1));
+
+    isRerun = true;
+    await userEvent.click(button);
+    await waitFor(() => expect(queryCalls()).toBe(2));
+
+    // Unmounting cancels the running query.
+    unmount();
+
+    await waitFor(() => expect(onRun).toHaveBeenCalledTimes(1));
+    expect(onRun).toHaveBeenCalledWith(undefined);
   });
 });

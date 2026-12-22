@@ -72,6 +72,7 @@
             query-term    (mt/random-name)
             first-date    #t "2023-05-04T10:30Z[UTC]"
             second-date   (t/plus first-date (t/days 1))
+            revision-date (t/plus second-date (t/days 1))
             creator       (mt/user->id :rasta)
             other-creator (mt/user->id :crowberto)
             db-id         (mt/id)]
@@ -82,7 +83,7 @@
                                                    :collection_id collection-id
                                                    :creator_id    creator
                                                    :created_at    first-date
-                                                   :updated_at    first-date
+                                                   :updated_at    second-date
                                                    :display       :table
                                                    :dataset_query (lib/native-query
                                                                    (lib-be/application-database-metadata-provider db-id)
@@ -99,7 +100,7 @@
                                                                     "select 2")}
                        :model/Card {archived-id :id} {:name search-term}]
           (mt/user-http-request :crowberto :put 200 (str "card/" archived-id) {:archived true})
-          (doseq [[id user-id timestamp] [[first-id creator first-date] [second-id other-creator second-date]]]
+          (doseq [[id user-id timestamp] [[first-id creator first-date] [second-id other-creator revision-date]]]
             (t2/insert! :model/Revision {:model     "Card"
                                          :model_id  id
                                          :user_id   user-id
@@ -116,7 +117,7 @@
                            :creator-id     {:value #{creator}, :expected #{first-id}}
                            :database-id    {:value db-id, :expected #{first-id}}
                            :id             {:value #{first-id}, :expected #{first-id}}
-                           :last-edited-at {:value "2023-05-04", :expected #{first-id}}
+                           :last-edited-at {:value "2023-05-06", :expected #{second-id}}
                            :last-editor-id {:value #{creator}, :expected #{first-id}}
                            :verified       {:value true, :expected #{first-id}}
                            :curated        {:value true, :expected #{first-id}}
@@ -139,7 +140,8 @@
                                     :curated          true
                                     :display_type     "table"
                                     :model_created_at first-date
-                                    :model_updated_at first-date
+                                    :model_updated_at second-date
+                                    :last_edited_at   first-date
                                     :name             search-term
                                     :native-content   query-term}
                                    {:model            "card"
@@ -154,6 +156,7 @@
                                     :display_type     "bar"
                                     :model_created_at second-date
                                     :model_updated_at second-date
+                                    :last_edited_at   revision-date
                                     :name             search-term
                                     :native-content   "select 2"}
                                    {:model            "card"

@@ -3,7 +3,7 @@ import {
   getAggregationResultColumnJavaScriptType,
 } from "embedding-sdk-shared/lib/create-metabase-query/result-columns";
 
-import type { SchemaColumn, SchemaJavaScriptType } from "../data-schema";
+import type { SchemaJavaScriptType } from "../data-schema";
 
 import type {
   AggregationColumn,
@@ -16,6 +16,7 @@ import type {
   NumericAggregationDimension,
   OrderableAggregationDimension,
   PercentileAggregationSchema,
+  SavedAggregation,
 } from "./types";
 
 type AggregationOptions<TName extends string> = {
@@ -198,11 +199,6 @@ function fieldAggregation(
   };
 }
 
-type SavedAggregation<TType extends "measure" | "metric"> = {
-  type: TType;
-  columns?: readonly SchemaColumn[];
-};
-
 function namedSavedAggregation<TType extends "measure" | "metric">(
   aggregation: SavedAggregation<TType>,
   name: string,
@@ -214,9 +210,19 @@ function namedSavedAggregation<TType extends "measure" | "metric">(
   };
 }
 
+/**
+ * @deprecated Names a Measure that the query of an app built for Metabase 65
+ * or 66 aggregates. A question aggregates by a Measure in its YAML file, and a
+ * dynamic query cannot.
+ */
 export function measure<const TMeasure extends SavedAggregation<"measure">>(
   measure: TMeasure,
 ): TMeasure;
+/**
+ * @deprecated Names a Measure that the query of an app built for Metabase 65
+ * or 66 aggregates. A question aggregates by a Measure in its YAML file, and a
+ * dynamic query cannot.
+ */
 export function measure<
   const TMeasure extends SavedAggregation<"measure">,
   const TName extends string,
@@ -231,9 +237,19 @@ export function measure(
   return options ? namedSavedAggregation(measure, options.name) : measure;
 }
 
+/**
+ * @deprecated Names a Metric that the query of an app built for Metabase 65 or
+ * 66 aggregates. A question aggregates by a Metric in its YAML file, and a
+ * dynamic query cannot.
+ */
 export function metric<const TMetric extends SavedAggregation<"metric">>(
   metric: TMetric,
 ): TMetric;
+/**
+ * @deprecated Names a Metric that the query of an app built for Metabase 65 or
+ * 66 aggregates. A question aggregates by a Metric in its YAML file, and a
+ * dynamic query cannot.
+ */
 export function metric<
   const TMetric extends SavedAggregation<"metric">,
   const TName extends string,

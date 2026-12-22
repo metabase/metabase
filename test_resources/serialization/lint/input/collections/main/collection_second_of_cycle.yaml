@@ -1,0 +1,6 @@
+name: Cycle 2
+entity_id: cyclecoll_00000000002
+slug: cycle
+parent_id: cyclecoll_00000000001
+serdes/meta:
+- model: Collection

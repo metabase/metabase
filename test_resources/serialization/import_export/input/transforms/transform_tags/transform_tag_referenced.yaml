@@ -1,0 +1,4 @@
+entity_id: tag_00000000000000000
+name: Transform tag referenced
+serdes/meta:
+- model: TransformTag

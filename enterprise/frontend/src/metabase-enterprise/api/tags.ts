@@ -3,6 +3,7 @@ import type { TagDescription } from "@reduxjs/toolkit/query";
 import type { TagType } from "metabase/api/tags";
 import {
   TAG_TYPES,
+  invalidateRemoteSyncContentTags,
   provideCollectionTags,
   provideDatabaseTags,
   provideFieldListTags,
@@ -36,7 +37,9 @@ import {
   type SourceReplacementRun,
   type SupportAccessGrant,
   type TableDependencyNode,
+  type TestFixture,
   type TestFixtureDependencyNode,
+  type TestFixtureId,
   type TransformDependencyNode,
   type TransformTest,
   type TransformTestDependencyNode,
@@ -100,6 +103,14 @@ export function invalidateTags(
   tags: TagDescription<EnterpriseTagType>[],
 ): TagDescription<EnterpriseTagType>[] {
   return !error ? tags : [];
+}
+
+export function invalidateEnterpriseRemoteSyncContentTags(): TagDescription<EnterpriseTagType>[] {
+  return [
+    ...invalidateRemoteSyncContentTags(),
+    tag("transform-job"),
+    tag("python-transform-library"),
+  ];
 }
 
 export function provideMfaStatusTags(): TagDescription<EnterpriseTagType>[] {
@@ -439,4 +450,29 @@ export function provideDataTestRunListTags(
   runs: DataTestRun[],
 ): TagDescription<EnterpriseTagType>[] {
   return [listTag("data-test-run"), ...runs.flatMap(provideDataTestRunTags)];
+}
+
+export function provideTestFixtureTags(
+  fixture: TestFixture,
+): TagDescription<EnterpriseTagType>[] {
+  return [idTag("test-fixture", fixture.id)];
+}
+
+export function provideTestFixtureListTags(
+  fixtures: TestFixture[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("test-fixture"), ...fixtures.flatMap(provideTestFixtureTags)];
+}
+
+export function provideTestFixtureTestsTags(
+  fixtureId: TestFixtureId,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("test-fixture", fixtureId),
+    listTag("transform-test"),
+    listTag("card-test"),
+    listTag("segment-test"),
+    listTag("action-test"),
+    listTag("measure-test"),
+  ];
 }

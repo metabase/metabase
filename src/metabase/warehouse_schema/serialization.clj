@@ -2,7 +2,8 @@
   "The SerDes of Fields, their Dimensions, FieldValues and user settings, and the user settings of Tables."
   (:require
    [clojure.string :as str]
-   [metabase.serialization.core :as serialization]))
+   [metabase.serialization.core :as serialization]
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -18,7 +19,7 @@
 (defn field-entity-ref
   "The ref of a Field `entity`, the ref of its parent Field or Table with its name."
   [{:keys [table_id parent_id name]}]
-  (conj (or parent_id table_id) name))
+  (conj (vec (u/seek sequential? [parent_id table_id])) name))
 
 (defn field-storage-paths
   "The storage path of each of the Field `entities`, under `fields/` of its Table by its dotted name."
@@ -51,6 +52,20 @@
   "The storage path of each of the FieldValues `entities`, the one of its Field with a `___fieldvalues` suffix."
   [entities _ctx]
   (field-paths-with-suffix entities "___fieldvalues"))
+
+(defn- ref-value
+  "`v`, the value of an identity column of an entity, as a ref holds it, the way the default ref does."
+  [v]
+  (cond
+    (string? v)  (str/trim v)
+    (keyword? v) (u/qualified-name v)
+    :else        v))
+
+(defn field-values-entity-ref
+  "The ref of a FieldValues `entity`, the ref of its Field with its type. A file without a type holds the full
+  FieldValues of its Field, which the app DB stores with the type `full`."
+  [{:keys [field_id type]}]
+  [(ref-value field_id) (ref-value (or type "full"))])
 
 (defn field-user-settings-storage-paths
   "The storage path of each of the FieldUserSettings `entities`, the one of its Field with a `___fieldusersettings`

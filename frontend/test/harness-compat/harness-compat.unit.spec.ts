@@ -228,6 +228,20 @@ describe("the node:test runner", () => {
   );
 
   it(
+    "lets the promise chains of a test run as far as jest does between its hooks",
+    () => {
+      const spec = fixture("microtask-depth.fixture.js");
+      const depthsOf = (output: string) =>
+        output.match(/microtask depth at [^:]+: \d+/g);
+
+      const jestDepths = depthsOf(runJestOutput("jest", [spec]));
+      expect(jestDepths).toHaveLength(10);
+      expect(depthsOf(runJestOutput("harness", [spec]))).toEqual(jestDepths);
+    },
+    RUN_TIMEOUT_MS,
+  );
+
+  it(
     "applies the --testTimeout option",
     () => {
       const args = ["--testTimeout=25", fixture("slow.fixture.js")];

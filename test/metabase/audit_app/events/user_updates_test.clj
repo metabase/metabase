@@ -148,10 +148,7 @@
                                                     :table_id   (mt/id :venues)
                                                     :definition (lib/aggregate (venues-query) (lib/count))}]
       (let [before (max-id)]
-        (mt/user-http-request :rasta :get 200 (str "measure/" measure-id))
-        (is (seq (:dimensions (t2/select-one :model/Measure :id measure-id))))
-        (t2/update! :model/Measure :id measure-id {:dimensions nil})
-        (mt/user-http-request :rasta :get 200 (str "measure/" measure-id))
+        (is (seq (:dimensions (mt/user-http-request :rasta :get 200 (str "measure/" measure-id)))))
         (is (= [] (rows-since before)))
         (is (zero? (t2/count :model/Revision :model "Measure" :model_id measure-id)))))))
 
@@ -279,7 +276,7 @@
       (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
       (let [before (max-id)]
         (testing "reads by a reader"
-          (mt/user-http-request :rasta :get 200 (str "measure/" measure-id))
+          (is (seq (:dimensions (mt/user-http-request :rasta :get 200 (str "measure/" measure-id)))))
           (mt/user-http-request :rasta :get 200 (str "metric/" metric-id))
           (mt/user-http-request :rasta :get 200 (str "card/" model-id))
           (mt/user-http-request :rasta :get 200 (str "card/" question-id))

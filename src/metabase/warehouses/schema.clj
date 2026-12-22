@@ -76,7 +76,7 @@
    :cache_ttl                       :int
    :initial_sync_status             [:string {:decode/normalize lib.schema.common/normalize-string-key}]
    :initial_sync_error              :string
-   :creator_id                      ::lib.schema.id/user
+   :creator_id                      ::models.schema/creator-id
    :settings                        ::database.settings
    :dbms_version                    ::database.dbms-version
    :is_audit                        [:boolean {:default false}]
@@ -155,7 +155,7 @@
   schedules are never exported, but older files may carry them."
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
-    properties
+    (assoc properties :settings [:schema {:decode/normalize not-empty} ::database.settings])
     {:required [:name :is_full_sync :is_on_demand :auto_run_queries :is_audit :uploads_enabled :is_attached_dwh]
      :optional [:description :details :engine :is_sample :points_of_interest :caveats :metadata_sync_schedule
                 :cache_field_values_schedule :timezone :default_schema :refingerprint :initial_sync_status

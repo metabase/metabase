@@ -1,5 +1,5 @@
 (ns metabase.metrics.core-test
-  "Tests for metrics.core dimension sync functionality."
+  "Tests for the dimensions of metrics and measures in metrics.core."
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
@@ -59,7 +59,7 @@
         (is (every? #(= :status/active (:status %)) dimensions))))))
 
 (deftest metric-default-dimensions-are-never-stored-test
-  (testing "reading the default dimensions of a metric, or syncing it, stores nothing"
+  (testing "reading the default dimensions of a metric stores nothing"
     (mt/with-temp [:model/Card new-metric {:name          "New Metric"
                                            :type          :metric
                                            :database_id   (mt/id)
@@ -72,7 +72,6 @@
                                            :dataset_query (metric-query)}]
       (metrics.tu/make-old-metric! (:id old-metric))
       (doseq [{:keys [id]} [new-metric old-metric]]
-        (metrics/sync-dimensions! :metadata/metric [id])
         (is (seq (:dimensions (metrics/compute-dimensions :metadata/metric id))))
         (is (seq (:dimensions (metrics.tu/metric-with-dimensions id))))
         (is (= {:curated_dimensions               nil
@@ -109,7 +108,7 @@
         (is (= (targets (:id new-metric)) (targets (:id old-metric))))))))
 
 (deftest metric-curated-dimensions-are-not-rewritten-on-read-test
-  (testing "reading a metric that has a curated dimension list, or syncing it, writes nothing"
+  (testing "reading a metric that has a curated dimension list writes nothing"
     (mt/with-temp [:model/Card metric {:name          "Test Metric"
                                        :type          :metric
                                        :database_id   (mt/id)
@@ -119,7 +118,6 @@
       (let [before (metrics.tu/stored-dimension-list (:id metric))]
         (is (some? (:curated_dimensions before))
             "The metric should store curated dimensions")
-        (metrics/sync-dimensions! :metadata/metric [(:id metric)])
         (is (seq (:dimensions (metrics/compute-dimensions :metadata/metric (:id metric)))))
         (is (seq (:dimensions (metrics.tu/metric-with-dimensions (:id metric)))))
         (is (= before (metrics.tu/stored-dimension-list (:id metric))))))))
@@ -189,7 +187,6 @@
                    :dimensions         (symbol "nil #_\"key is not present.\"")
                    :dimension_mappings (symbol "nil #_\"key is not present.\"")}
                   before))
-          (metrics/sync-dimensions! :metadata/metric [id])
           (metrics/compute-dimensions :metadata/metric id)
           (is (= before (extract))
               "reading the metric leaves what it exports untouched"))))))
@@ -236,15 +233,14 @@
             (is (= (mapv #(dissoc % :display-name) default-list)
                    (mapv #(dissoc % :display-name) dimensions)))))))))
 
-(deftest metric-dimensions-no-op-without-query-test
-  (testing "a metric with an empty dataset_query has no dimensions, and a sync stores none"
+(deftest metric-without-query-has-no-dimensions-test
+  (testing "a metric with an empty dataset_query has no dimensions"
     (mt/with-temp [:model/Card metric {:name "Test Metric"
                                        :type :metric
                                        :database_id (mt/id)
                                        :table_id (mt/id :venues)
                                        :dataset_query (metric-query)}]
       (t2/update! :model/Card :id (:id metric) {:dataset_query {}})
-      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
       (is (nil? (metrics/compute-dimensions :metadata/metric (:id metric))))
       (let [reloaded (metrics.tu/metric-with-dimensions (:id metric))]
         (is (nil? (:dimensions reloaded))
@@ -290,7 +286,6 @@
             "Venues should yield multiple dimensions to curate")
         ;; Simulate the user removing the first dimension.
         (metrics.tu/store-curated-dimensions! (:id metric) (vec (rest (metrics.tu/curated-dimensions (:id metric)))))
-        (metrics/sync-dimensions! :metadata/metric [(:id metric)])
         (doseq [[reader dimension-list] {"with-dimensions"
                                          (metrics.tu/metric-with-dimensions (:id metric))
 
@@ -304,7 +299,7 @@
                 "Removed dimension must not reappear")))))))
 
 (deftest metric-emptied-dimensions-stay-empty-test
-  (testing "a metric whose user removed every dimension keeps none: no sync and no read brings the default ones back"
+  (testing "a metric whose user removed every dimension keeps none: no read brings the default ones back"
     (mt/with-temp [:model/Card metric {:name          "Test Metric"
                                        :type          :metric
                                        :database_id   (mt/id)
@@ -312,7 +307,6 @@
                                        :dataset_query (metric-query)}]
       ;; User removes every dimension; the empty list is a curated list, not "no curated list".
       (metrics.tu/store-curated-dimensions! (:id metric) [])
-      (metrics/sync-dimensions! :metadata/metric [(:id metric)])
       (is (= [] (metrics.tu/curated-dimensions (:id metric))))
       (is (= [] (:dimensions (metrics.tu/metric-with-dimensions (:id metric)))))
       (is (= [] (:dimensions (metrics/compute-dimensions :metadata/metric (:id metric))))))))
@@ -411,91 +405,36 @@
             (is (nil? (:dimensions broken')))
             (is (seq (:dimensions healthy')))))))))
 
-;;; ------------------------------------------------ Measure Dimension Sync Tests ------------------------------------------------
+;;; ----------------------------------------------- Measure Dimension Tests ------------------------------------------------
 
-(deftest measure-sync-dimensions-basic-test
-  (testing "sync-dimensions! computes and persists dimensions from visible columns"
-    (mt/with-temp [:model/Measure measure {:name "Test Measure"
-                                           :creator_id (mt/user->id :rasta)
-                                           :definition (measure-definition (lib/count))}]
-      (metrics/sync-dimensions! :metadata/measure [(:id measure)])
-      (let [reloaded (t2/select-one :model/Measure :id (:id measure))]
-        (is (some? (:dimensions reloaded))
-            "Should have dimensions populated")
-        (is (some? (:dimension_mappings reloaded))
-            "Should have dimension-mappings populated")
-        ;; Venues table has ID, NAME, CATEGORY_ID, LATITUDE, LONGITUDE, PRICE columns
-        (is (>= (count (:dimensions reloaded)) 1)
-            "Should have at least one dimension from the venues table")
-        (is (= (count (:dimensions reloaded)) (count (:dimension_mappings reloaded)))
-            "Should have same number of dimensions and mappings")))))
+(deftest measure-dimensions-test
+  (mt/with-temp [:model/Measure {measure-id :id} {:name       "Test Measure"
+                                                  :creator_id (mt/user->id :rasta)
+                                                  :definition (measure-definition (lib/count))}]
+    (let [compute                                  #(metrics/compute-dimensions :metadata/measure measure-id)
+          {:keys [dimensions dimension_mappings]} (compute)]
+      (testing "a measure has an active dimension for each column of its table and of the tables its foreign keys reach"
+        (is (= #{["main" "ID"] ["main" "NAME"] ["main" "CATEGORY_ID"] ["main" "LATITUDE"] ["main" "LONGITUDE"]
+                 ["main" "PRICE"] ["connection" "ID"] ["connection" "NAME"]}
+               (into #{} (map (juxt (comp :type :group) :name)) dimensions)))
+        (is (every? #(= :status/active (:status %)) dimensions)))
+      (testing "each dimension has a mapping"
+        (is (= (mapv :id dimensions) (mapv :dimension-id dimension_mappings))))
+      (testing "each read gives the same dimensions, with the same ids"
+        (is (= dimensions (:dimensions (compute)))))
+      (testing "a list that an earlier release stored is not read"
+        (t2/query-one {:update (t2/table-name :model/Measure)
+                       :set    {:dimensions_for_downgrade         "[]"
+                                :dimension_mappings_for_downgrade "[]"}
+                       :where  [:= :id measure-id]})
+        (is (= dimensions (:dimensions (compute))))))))
 
-(deftest measure-sync-dimensions-persists-on-first-read-test
-  (testing "sync-dimensions! persists dimensions and mappings to database on first call"
-    (mt/with-temp [:model/Measure measure {:name "Test Measure"
-                                           :creator_id (mt/user->id :rasta)
-                                           :definition (measure-definition (lib/count))}]
-      ;; Initially, dimensions should be nil in the database
-      (is (nil? (:dimensions (t2/select-one :model/Measure :id (:id measure))))
-          "Dimensions should be nil before sync")
-      ;; Sync dimensions
-      (metrics/sync-dimensions! :metadata/measure [(:id measure)])
-      ;; Now check that dimensions were persisted
-      (let [reloaded (t2/select-one :model/Measure :id (:id measure))]
-        (is (some? (:dimensions reloaded))
-            "Dimensions should be persisted to database")
-        (is (some? (:dimension_mappings reloaded))
-            "Dimension mappings should be persisted to database")))))
-
-(deftest measure-sync-dimensions-preserves-user-modifications-test
-  (testing "sync-dimensions! preserves user modifications like display-name"
-    (mt/with-temp [:model/Measure measure {:name "Test Measure"
-                                           :creator_id (mt/user->id :rasta)
-                                           :definition (measure-definition (lib/count))}]
-      ;; First sync to get dimensions
-      (metrics/sync-dimensions! :metadata/measure [(:id measure)])
-      (let [first-dim (first (:dimensions (t2/select-one :model/Measure :id (:id measure))))
-            dim-id (:id first-dim)]
-        ;; Manually update the dimension to have a custom display name
-        (t2/update! :model/Measure :id (:id measure)
-                    {:dimensions [{:id dim-id
-                                   :name (:name first-dim)
-                                   :display-name "My Custom Name"
-                                   :status :status/active}]})
-        ;; Sync again
-        (metrics/sync-dimensions! :metadata/measure [(:id measure)])
-        (let [reloaded (t2/select-one :model/Measure :id (:id measure))
-              matching-dim (first (filter #(= dim-id (:id %)) (:dimensions reloaded)))]
-          (is (= "My Custom Name" (:display-name matching-dim))
-              "User's custom display-name should be preserved"))))))
-
-(deftest measure-sync-dimensions-fully-resyncs-test
-  (testing "measures fully re-sync on every load: columns missing from storage are re-added, and the
-            UUIDs of dimensions that still existed are preserved (measures have no curation)"
-    (mt/with-temp [:model/Measure measure {:name       "Test Measure"
-                                           :creator_id (mt/user->id :rasta)
-                                           :definition (measure-definition (lib/count))}]
-      (metrics/sync-dimensions! :metadata/measure [(:id measure)])
-      (let [{:keys [dimensions dimension_mappings]} (t2/select-one :model/Measure :id (:id measure))
-            kept          (rest dimensions)
-            kept-ids      (into #{} (map :id) kept)
-            kept-mappings (filter (comp kept-ids :dimension-id)
-                                  dimension_mappings)]
-        (is (>= (count dimensions) 2)
-            "Venues should yield multiple dimensions")
-        ;; Drop one dimension from storage; a full re-sync should bring it back.
-        (t2/update! :model/Measure :id (:id measure)
-                    {:dimensions         kept
-                     :dimension_mappings kept-mappings})
-        (metrics/sync-dimensions! :metadata/measure [(:id measure)])
-        (let [reloaded-ids (into #{} (map :id) (t2/select-one-fn :dimensions :model/Measure :id (:id measure)))]
-          (is (= (count dimensions) (count reloaded-ids))
-              "the column dropped from storage is re-added by the full sync")
-          (is (every? reloaded-ids kept-ids)
-              "UUIDs of dimensions that still existed are preserved"))))))
-
-;; Note: There's no test for "no-op without definition" for measures
-;; because measures have a NOT NULL constraint on the definition column - they must always have a definition.
+(deftest measure-dimension-ids-are-scoped-to-their-measure-test
+  (mt/with-temp [:model/Measure {id-1 :id} {:definition (measure-definition (lib/count))}
+                 :model/Measure {id-2 :id} {:definition (measure-definition (lib/count))}]
+    (let [ids #(into #{} (map :id) (:dimensions (metrics/compute-dimensions :metadata/measure %)))]
+      (is (seq (ids id-1)))
+      (is (empty? (set/intersection (ids id-1) (ids id-2)))))))
 
 (deftest stored-lists->curated-dimensions-test
   (mt/with-temp [:model/Card metric {:name          "Metric with a list in the earlier format"
@@ -593,21 +532,3 @@
     (testing "a metric with a curated list has the tables its dimensions map to; an orphaned dimension maps to none"
       (is (= {(:id curated) #{(mt/id :orders) (mt/id :people)}}
              (metrics/curated-dimension-table-ids (mapv :id [curated blank question])))))))
-
-(deftest measure-sync-dimensions-saves-nothing-when-one-measure-throws-test
-  (testing "sync-dimensions! throws, and saves nothing, when the dimensions of one measure cannot be computed"
-    (mt/with-temp [:model/Measure broken  {:name       "Broken"
-                                           :creator_id (mt/user->id :rasta)
-                                           :definition (measure-definition (lib/count))}
-                   :model/Measure healthy {:name       "Healthy"
-                                           :creator_id (mt/user->id :rasta)
-                                           :definition (measure-definition (lib/count))}]
-      (let [original (mt/original-fn #'lib-metric.dimension.jvm/compute-dimension-pairs)]
-        (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
-                                    (fn [mp owner-key & more]
-                                      (if (= (str "measure/" (:id broken)) owner-key)
-                                        (throw (ex-info "broken" {}))
-                                        (apply original mp owner-key more)))]
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"broken"
-                                (metrics/sync-dimensions! :metadata/measure [(:id broken) (:id healthy)])))
-          (is (nil? (t2/select-one-fn :dimensions :model/Measure :id (:id healthy)))))))))

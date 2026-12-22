@@ -68,6 +68,98 @@ describe("DataStudioLayout", () => {
     });
   });
 
+  describe("test fixtures tab visibility", () => {
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("shows the Test fixtures tab under Tools with the transforms-testing feature", async () => {
+      setup({
+        ...DEFAULT_EE_SETTINGS,
+        enterprisePlugins: [
+          ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+          "data-testing",
+        ],
+        tokenFeatures: {
+          ...DEFAULT_EE_SETTINGS.tokenFeatures,
+          "transforms-testing": true,
+        },
+      });
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      const tools = within(nav).getByRole("region", { name: "Tools" });
+      expect(
+        within(tools).getByRole("link", { name: /Test fixtures/ }),
+      ).toHaveAttribute("href", "/data-studio/test-fixtures");
+    });
+
+    it("hides the Test fixtures tab without the transforms-testing feature", async () => {
+      setup({
+        ...DEFAULT_EE_SETTINGS,
+        enterprisePlugins: [
+          ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+          "data-testing",
+        ],
+      });
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      expect(
+        within(nav).getByRole("link", { name: /SQL snippets/ }),
+      ).toBeInTheDocument();
+      expect(
+        within(nav).queryByRole("link", { name: /Test fixtures/ }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("test fixtures tab selection", () => {
+    const TEST_FIXTURES_SETTINGS = {
+      ...DEFAULT_EE_SETTINGS,
+      enterprisePlugins: [
+        ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+        "data-testing" as const,
+      ],
+      tokenFeatures: {
+        ...DEFAULT_EE_SETTINGS.tokenFeatures,
+        "transforms-testing": true,
+      },
+    };
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it.each([
+      "/data-studio/test-fixtures",
+      "/data-studio/test-fixtures/1/tests",
+    ])(
+      "marks the Test fixtures tab as the current page on %s",
+      async (initialRoute) => {
+        setup({ ...TEST_FIXTURES_SETTINGS, initialRoute });
+
+        const nav = await screen.findByTestId("data-studio-nav");
+        expect(
+          within(nav).getByRole("link", { name: /Test fixtures/ }),
+        ).toHaveAttribute("aria-current", "page");
+      },
+    );
+
+    it("does not mark the Test fixtures tab as the current page on another tab's page", async () => {
+      setup({
+        ...TEST_FIXTURES_SETTINGS,
+        initialRoute: "/data-studio/snippets",
+      });
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      expect(
+        within(nav).getByRole("link", { name: /Test fixtures/ }),
+      ).not.toHaveAttribute("aria-current");
+      expect(
+        within(nav).getByRole("link", { name: /SQL snippets/ }),
+      ).toHaveAttribute("aria-current", "page");
+    });
+  });
+
   describe("transforms tab visibility", () => {
     const transformsReadySettings = {
       transformsSetupComplete: true,
@@ -88,12 +180,12 @@ describe("DataStudioLayout", () => {
       expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
-    it("should show Transforms tab for a non-admin with transforms permission", async () => {
+    it("should show Transforms tab for data analyst", async () => {
       setup({
         ...DEFAULT_EE_SETTINGS,
         ...transformsReadySettings,
         isAdmin: false,
-        canAccessTransforms: true,
+        isDataAnalyst: true,
       });
 
       await waitFor(() => {
@@ -103,19 +195,20 @@ describe("DataStudioLayout", () => {
       expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
 
-    it("should hide Transforms tab for a non-admin without transforms permission", async () => {
+    it("should hide Transforms tab for user who is neither admin nor data analyst", async () => {
       setup({
         ...DEFAULT_EE_SETTINGS,
         ...transformsReadySettings,
         isAdmin: false,
-        canAccessTransforms: false,
       });
 
       await waitFor(() => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
       });
 
-      expect(screen.queryByLabelText("Transforms")).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Data transformation"),
+      ).not.toBeInTheDocument();
     });
   });
 

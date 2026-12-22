@@ -279,6 +279,11 @@
   [_driver _feature _db]
   true)
 
+;; The Postgres method of this feature answers false for its children, as Redshift gives no estimates.
+(defmethod driver/database-supports? [:motherduck :metadata/table-row-count-estimates]
+  [_driver _feature _db]
+  true)
+
 ;; `:atomic-renames` and `:rename` are inherited from Postgres. SQL transforms don't need them, since they check
 ;; `:create-or-replace-table` first, but Python transforms do: they load into a new table and swap it in with
 ;; [[driver/rename-tables!*]]. Without renames they drop the target and recreate it, so readers find it missing and

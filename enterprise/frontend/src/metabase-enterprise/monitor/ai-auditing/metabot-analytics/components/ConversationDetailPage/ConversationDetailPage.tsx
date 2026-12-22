@@ -1,5 +1,5 @@
 import { useElementSize } from "@mantine/hooks";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
 import {
@@ -16,7 +16,7 @@ import {
 } from "metabase/metabot/components/MetabotChat/MetabotChatMessage";
 import { getIssueTypeLabel } from "metabase/metabot/components/MetabotChat/feedback-issue-types";
 import { useBranchableMessages } from "metabase/metabot/hooks";
-import { isTextPart } from "metabase/metabot/state";
+import { getMetabotName, isTextPart } from "metabase/metabot/state";
 import type {
   MetabotDebugToolCallMessage,
   MetabotMessage,
@@ -57,18 +57,26 @@ import type {
   ConversationDetail,
   ConversationFeedback,
   GeneratedQuery,
+  LlmCallTiming,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/types";
 import * as Lib from "metabase-lib";
 import type { DatasetQuery, VisualizationDisplay } from "metabase-types/api";
 
 import { ConversationDownloadButton } from "./ConversationDownloadButton";
 import { ConversationHeader } from "./ConversationHeader";
-import { TimelineEntry, ToolCallRowTiming } from "./ConversationTimeline";
+import {
+  LlmCallRow,
+  TimelineEntry,
+  ToolCallRowTiming,
+} from "./ConversationTimeline";
 import TimelineS from "./ConversationTimeline.module.css";
 import { ForkBoundary } from "./ForkBoundary";
 import { ToolCallDetailsSidebar } from "./ToolCallDetailsSidebar";
 import {
   type TimelineRow,
+  getLlmCallRowKey,
+  getLlmCallsByRowKey,
+  getReplyEndRowKey,
   getTimelinePassRow,
   getTimelineRowKey,
   getTimelineRows,
@@ -149,6 +157,13 @@ export function ConversationDetailPage() {
       conversation
         ? getTimelineRows(messages, conversation)
         : new Map<string, TimelineRow>(),
+    [messages, conversation],
+  );
+  const llmCallsByRowKey = useMemo(
+    () =>
+      conversation
+        ? getLlmCallsByRowKey(messages, conversation)
+        : new Map<string, LlmCallTiming[]>(),
     [messages, conversation],
   );
 
@@ -243,6 +258,7 @@ export function ConversationDetailPage() {
                       feedback={item}
                       messages={conversationMessages}
                       conversationId={convoId}
+                      profileId={conversation.profile_id}
                     />
                   ))}
                 </Stack>
@@ -273,33 +289,56 @@ export function ConversationDetailPage() {
                   debug
                   readonly
                   conversationId={convoId}
+                  profileId={conversation.profile_id}
                   onToolCallSelect={handleToolCallSelect}
                   renderPartAside={(message, part) => {
-                    const row = timelineRows.get(
-                      getTimelineRowKey(message.id, part?.id),
+                    const rowKey = getTimelineRowKey(message.id, part?.id);
+                    const row = timelineRows.get(rowKey);
+                    return (
+                      <>
+                        <LlmCallRows
+                          messageId={message.id}
+                          calls={llmCallsByRowKey.get(rowKey)}
+                          timelineRows={timelineRows}
+                        />
+                        {row && <TimelineEntry row={row} />}
+                      </>
                     );
-                    return row && <TimelineEntry row={row} />;
                   }}
                   renderToolCallRightSection={(part) => {
                     const timing = toolCallTimingByCallId.get(part.id);
                     return timing && <ToolCallRowTiming timing={timing} />;
                   }}
                   renderAfterMessage={(message) => {
-                    if (message !== forkBoundaryMessage) {
-                      return null;
-                    }
+                    const endCalls = llmCallsByRowKey.get(
+                      getReplyEndRowKey(message.id),
+                    );
+                    const lastEndCall = endCalls?.at(-1);
                     // The last row of the message, the one before the boundary.
                     const lastRow = timelineRows.get(
-                      getTimelineRowKey(message.id),
+                      lastEndCall
+                        ? getLlmCallRowKey(message.id, lastEndCall.id)
+                        : getTimelineRowKey(message.id),
                     );
                     return (
                       <>
-                        {lastRow && (
-                          <TimelineEntry row={getTimelinePassRow(lastRow)} />
+                        <LlmCallRows
+                          messageId={message.id}
+                          calls={endCalls}
+                          timelineRows={timelineRows}
+                        />
+                        {message === forkBoundaryMessage && (
+                          <>
+                            {lastRow && (
+                              <TimelineEntry
+                                row={getTimelinePassRow(lastRow)}
+                              />
+                            )}
+                            <Box className={TimelineS.content}>
+                              <ForkBoundary href={forkBoundaryHref} />
+                            </Box>
+                          </>
                         )}
-                        <Box className={TimelineS.content}>
-                          <ForkBoundary href={forkBoundaryHref} />
-                        </Box>
                       </>
                     );
                   }}
@@ -336,6 +375,27 @@ export function ConversationDetailPage() {
   );
 }
 
+interface LlmCallRowsProps {
+  messageId: string;
+  calls: LlmCallTiming[] | undefined;
+  timelineRows: Map<string, TimelineRow>;
+}
+
+/** The timeline entry and the content cell of each LLM call attempt. */
+function LlmCallRows({ messageId, calls, timelineRows }: LlmCallRowsProps) {
+  return calls?.map((call) => {
+    const llmCallRow = timelineRows.get(getLlmCallRowKey(messageId, call.id));
+    return (
+      <Fragment key={call.id}>
+        {llmCallRow && <TimelineEntry row={llmCallRow} />}
+        <Box className={TimelineS.content}>
+          <LlmCallRow call={call} />
+        </Box>
+      </Fragment>
+    );
+  });
+}
+
 function StatCard({
   label,
   value,
@@ -362,11 +422,16 @@ function FeedbackCard({
   feedback,
   messages,
   conversationId,
+  profileId,
 }: {
   feedback: ConversationFeedback;
   messages: MetabotMessage[];
   conversationId: string;
+  profileId: ConversationDetail["profile_id"];
 }) {
+  const metabotName = useSelector((state) =>
+    getMetabotName(state, conversationId, profileId),
+  );
   const agentResponse = useMemo(() => {
     const message = feedback.external_id
       ? messages.find(({ externalId }) => externalId === feedback.external_id)
@@ -391,7 +456,7 @@ function FeedbackCard({
           />
           <Text fw={700}>{feedback.positive ? t`Positive` : t`Negative`}</Text>
           {!feedback.positive && feedback.issue_type && (
-            <Badge color="negative" ml="xxs" size="sm">
+            <Badge color="negative" ml="xxs" size="lg">
               {getIssueTypeLabel(feedback.issue_type)}
             </Badge>
           )}
@@ -409,6 +474,7 @@ function FeedbackCard({
             readonly
             hideActions
             conversationId={conversationId}
+            metabotName={metabotName}
             submittedFeedback={undefined}
             bg="background_page-secondary"
             p="lg"

@@ -1,0 +1,9 @@
+content_type: application/json+vnd.prose-mirror
+creator_id: user@example.com
+document:
+  content: []
+  type: doc
+entity_id: document_000000000000
+name: Document referenced
+serdes/meta:
+- model: Document

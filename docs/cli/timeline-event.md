@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb timeline-event"
-summary: "Manage events on Metabase timelines (list them with `mb timeline events`)."
+summary: "Manage timeline events; list with `mb timeline events`."
 ---
 
 # mb timeline-event
 
-Manage events on Metabase timelines (list them with `mb timeline events`).
+Manage timeline events; list with `mb timeline events`.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

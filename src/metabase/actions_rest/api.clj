@@ -78,7 +78,7 @@
     :as action} :- ::actions.schema/action.create-request]
   (api/create-check :model/Action action)
   (actions/check-implicit-actions-supported action)
-  (actions/check-implicit-action-table-pk action)
+  (actions/check-implicit-actions-table-pk [action])
   (actions/check-action-databases-enabled action)
   (let [action-id (:id (first (actions.models/create-actions! [(assoc action :creator_id api/*current-user-id*)])))]
     (analytics/track-event! :snowplow/action
@@ -106,7 +106,7 @@
                    (tru "A model''s action can''t be archived. Delete it instead."))
     (when (some #(contains? action %) [:dataset_query :database_id :type :kind :model_id :table_id])
       (let [merged (merge (actions/select-action :id id) action)]
-        (actions/check-implicit-action-table-pk merged)
+        (actions/check-implicit-actions-table-pk [merged])
         (actions/check-action-databases-enabled merged)))
     (actions.models/update-action! id (dissoc action :id) nil)
     (let [{:keys [parameters type] :as action} (actions/select-action :id id)]
@@ -183,7 +183,7 @@
    request]
   (api/check-superuser)
   (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-action action))
-  (let [action (actions/adhoc-action action)]
+  (let [action (first (actions/adhoc-actions [action]))]
     (actions/execute-action! action (actions/remap-parameter-keys action (update-keys parameters name)))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to

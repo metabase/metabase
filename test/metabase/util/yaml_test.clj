@@ -16,6 +16,20 @@
   (-> (iterate vector "leaf")
       (nth depth)))
 
+(deftest ^:parallel split-frontmatter-test
+  (testing "a leading block between two `---` lines is the frontmatter"
+    (is (= ["title: A\nsummary: B" "# A\n\nText."]
+           (yaml/split-frontmatter "---\ntitle: A\nsummary: B\n---\n# A\n\nText.")))
+    (is (= ["title: A" ""] (yaml/split-frontmatter "---\ntitle: A\n---")))
+    (is (= ["title: A\r\nsummary: B" "# A\r\n"] (yaml/split-frontmatter "---\r\ntitle: A\r\nsummary: B\r\n---\r\n# A\r\n"))
+        "CRLF line ends"))
+  (testing "the frontmatter ends at the first line that is only `---`"
+    (is (= ["a: 1\n---x: 2" "body\n---\nmore"]
+           (yaml/split-frontmatter "---\na: 1\n---x: 2\n---\nbody\n---\nmore"))))
+  (testing "no frontmatter: nil, and the body is the whole text"
+    (doseq [text ["# A\n\nText." "----\na: 1\n---\nbody" "---x\na: 1\n---\nbody" "---\na: 1\nno close" ""]]
+      (is (= [nil text] (yaml/split-frontmatter text)) (pr-str text)))))
+
 (deftest ^:parallel parse-string-allows-deep-nesting-test
   (testing "parse-string allows nesting deeper than SnakeYAML's default limit of 50 (#71257)"
     (let [deep (nested-structure 500)]

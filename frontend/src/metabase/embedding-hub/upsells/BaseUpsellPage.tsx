@@ -1,15 +1,16 @@
 import { DottedBackground } from "metabase/common/components/upsells/components/DottedBackground";
 import { LineDecorator } from "metabase/common/components/upsells/components/LineDecorator";
-import { useUpgradeAction } from "metabase/common/components/upsells/components/UpgradeModal";
 import { UpsellCardContent } from "metabase/common/components/upsells/components/UpsellCardContent";
-import { UPGRADE_URL } from "metabase/common/components/upsells/constants";
+import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { Box, Stack, Title } from "metabase/ui";
+import type { TokenFeature } from "metabase-types/api";
 
 import S from "./BaseUpsellPage.module.css";
 
 export type BaseUpsellPageProps = {
   campaign: string;
   location: string;
+  feature?: TokenFeature;
   header: string;
   title: string;
   description: string;
@@ -24,6 +25,7 @@ export type BaseUpsellPageProps = {
 export function BaseUpsellPage({
   campaign,
   location,
+  feature,
   header,
   title,
   description,
@@ -31,10 +33,10 @@ export function BaseUpsellPage({
   image,
   variant,
 }: BaseUpsellPageProps) {
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useUpgradeAction({
-    url: UPGRADE_URL,
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location,
+    feature,
   });
 
   return (
@@ -53,8 +55,7 @@ export function BaseUpsellPage({
               description={description}
               bulletPoints={bulletPoints}
               image={image}
-              upgradeOnClick={upgradeOnClick}
-              upgradeUrl={upgradeUrl}
+              upsellAction={upsellAction}
               variant={variant}
             />
           </LineDecorator>

@@ -1,0 +1,6 @@
+creator_id: user@example.com
+entity_id: testsuite_00000000003
+members: []
+name: Test suite without members
+serdes/meta:
+- model: TestSuite

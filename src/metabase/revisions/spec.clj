@@ -59,11 +59,6 @@
   sync worktree of the row, which the sandbox writes on insert and no update changes."
   #{:id :created_at :updated_at :worktree_id})
 
-(defn revisioned?
-  "Whether `model` has Revisions."
-  [model]
-  (some? (spec model)))
-
 (defn revisioned-models
   "The revisioned models that have loaded."
   []

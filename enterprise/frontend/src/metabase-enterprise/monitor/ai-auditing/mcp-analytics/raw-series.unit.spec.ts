@@ -2,7 +2,10 @@ import { color } from "metabase/ui/colors/palette";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 
-import { toCountBreakoutRawSeries } from "./raw-series";
+import {
+  toCountBreakoutRawSeries,
+  toSeriesByBreakoutRawSeries,
+} from "./raw-series";
 
 const jsQuery = Lib.toJsQuery(
   Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
@@ -115,5 +118,28 @@ describe("toCountBreakoutRawSeries error pie coloring", () => {
     );
 
     expect(pieColorsOf(series)).toBeUndefined();
+  });
+});
+
+describe("toSeriesByBreakoutRawSeries", () => {
+  const twoBreakoutResponse = {
+    data: {
+      cols: [
+        { source: "breakout", name: "created_at" },
+        { source: "breakout", name: "client_display_name" },
+        { source: "aggregation", name: "count" },
+      ],
+      rows: [["2026-11-02T00:00:00Z", "Claude", 12]],
+    },
+  };
+
+  it("sets missing values to zero so days without calls do not interpolate", () => {
+    const series = toSeriesByBreakoutRawSeries(twoBreakoutResponse, jsQuery);
+
+    expect(series?.[0].card.visualization_settings).toMatchObject({
+      "graph.dimensions": ["created_at", "client_display_name"],
+      "graph.metrics": ["count"],
+      "line.missing": "zero",
+    });
   });
 });

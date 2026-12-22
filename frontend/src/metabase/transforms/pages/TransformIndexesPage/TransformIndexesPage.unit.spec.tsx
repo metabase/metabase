@@ -1,6 +1,5 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
@@ -9,8 +8,6 @@ import {
   setupUserMetabotPermissionsEndpoint,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
-import { mockSettings } from "__support__/settings";
-import { createMockState } from "__support__/state";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -35,7 +32,6 @@ import {
   createMockTable,
   createMockTableIndexEntry,
   createMockTableIndexRequest,
-  createMockTokenFeatures,
   createMockTransform,
   createMockUserListResult,
 } from "metabase-types/api/mocks";
@@ -51,7 +47,6 @@ type SetupOpts = {
   transform?: Transform;
   indexes?: TableIndexEntry[];
   users?: UserListResult[];
-  remoteSyncReadOnly?: boolean;
   warehouseError?: string | null;
 };
 
@@ -64,7 +59,6 @@ function setup({
   }),
   indexes = [],
   users = [],
-  remoteSyncReadOnly = false,
   warehouseError = null,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -80,19 +74,6 @@ function setup({
   setupGetTransformEndpoint(transform);
   setupListTableIndexesEndpoint(transform.id, indexes, warehouseError);
 
-  const storeInitialState = createMockState({
-    settings: mockSettings({
-      "git-sync-type": remoteSyncReadOnly ? "read-only" : undefined,
-      "git-sync-enabled": remoteSyncReadOnly,
-      "token-features": createMockTokenFeatures({
-        remote_sync: remoteSyncReadOnly,
-      }),
-    }),
-  });
-  if (remoteSyncReadOnly) {
-    setupEnterpriseOnlyPlugin("remote_sync");
-  }
-
   const initialRoute = Urls.transformIndexes(transform.id);
   const path = initialRoute.replace(`/${transform.id}/`, "/:transformId/");
 
@@ -101,7 +82,6 @@ function setup({
     {
       withRouter: true,
       initialRoute,
-      storeInitialState,
     },
   );
 
@@ -306,8 +286,15 @@ describe("TransformIndexesPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("hides the create index button when remote sync is read-only", async () => {
-    setup({ remoteSyncReadOnly: true });
+  it("hides create index button when user cannot edit transform", async () => {
+    setup({
+      transform: createMockTransform({
+        id: 1,
+        source: QUERY_SOURCE,
+        requestable_indexes: createMockRequestableIndexes(),
+        can_write: false,
+      }),
+    });
     await waitForLoaderToBeRemoved();
 
     expect(

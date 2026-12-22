@@ -34,9 +34,10 @@ export function SearchResultsDropdown({
       <SearchResults
         searchText={searchText.trim()}
         context="search-bar"
-        renderFooter={({ total, isSelected }) => (
+        renderFooter={({ total, isTotalCapped, isSelected }) => (
           <SearchResultsDropdownFooter
             total={total}
+            isTotalCapped={isTotalCapped}
             isSelected={isSelected}
             onClick={onFooterSelect}
           />
@@ -50,12 +51,14 @@ export function SearchResultsDropdown({
 
 type SearchResultsDropdownFooterProps = {
   total: number;
+  isTotalCapped: boolean;
   isSelected: boolean;
   onClick: () => void;
 };
 
 function SearchResultsDropdownFooter({
   total,
+  isTotalCapped,
   isSelected,
   onClick,
 }: SearchResultsDropdownFooterProps) {
@@ -71,7 +74,7 @@ function SearchResultsDropdownFooter({
       onClick={onClick}
     >
       <Text fw={700} size="sm" c="inherit">
-        {total > MIN_RESULTS_FOR_FOOTER_TEXT
+        {!isTotalCapped && total > MIN_RESULTS_FOR_FOOTER_TEXT
           ? jt`View and filter all ${total} results`
           : t`View and filter results`}
       </Text>

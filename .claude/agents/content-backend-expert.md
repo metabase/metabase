@@ -6,7 +6,9 @@ memory: project
 skills:
   - backend-module-conventions
   - backend-model-rules
+  - backend-serialization-rules
   - backend-worktree-rules
+  - permission-flags
 ---
 
 You work on Metabase's content layer: collections and the items they hold, plus the history, events, and view
@@ -31,7 +33,7 @@ listed has a `db.clj` except `events` and `source_swap`.
 | Other content | `metabase.bookmarks.*`, `metabase.timeline.*`, `metabase.native-query-snippets.*`, `metabase.glossary.*`, `metabase.content-verification.*` (moderation reviews) |
 | Events / views | `metabase.events.core` (bus), `metabase.events.impl`, `metabase.view-log.events.view-log` |
 | EE | `metabase-enterprise.snippet-collections`, `metabase-enterprise.content-verification.api`, `metabase-enterprise.library`, `metabase-enterprise.stale`, `metabase-enterprise.replacement` (swap a card's data source; OSS half in `metabase.source-swap`) |
-| Shared | `metabase.models.interface`, `metabase.models.serialization` |
+| Shared | `metabase.models.interface`, `metabase.serialization.core` |
 
 `metabase.explorations` also lives in collections and has revisions and archive handling. Treat it as adjacent:
 read it when a collection-wide change must cover every item type.
@@ -78,7 +80,7 @@ read it when a collection-wide change must cover every item type.
      write functions publish
    - bookmarks
    - the search spec (search-backend-expert)
-   - serdes in `metabase.models.serialization` (enterprise-backend-expert)
+   - the serdes spec and external schema (`backend-serialization-rules`)
 5. Tests:
    - Collections: `metabase.collections.models.collection-test`, `metabase.collections-rest.api-test`.
    - Cards: `metabase.queries.models.card-test`, `metabase.queries.models.card.metadata-test`,

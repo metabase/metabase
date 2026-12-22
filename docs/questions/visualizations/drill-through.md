@@ -52,7 +52,8 @@ To drill-through a table, click either:
 | **Distinct values**                                 | Any column when the query isn't summarized                               |
 | **Sum over time**                                   | Numeric columns when the query has a date column and isn't summarized    |
 | **Extract domain, host…** / **Extract day, month…** | URL, email, and date columns                                             |
-| **Combine columns**                                 | Text columns                                                             |
+| **Combine columns**                                 | Text columns, except custom columns                                      |
+| **Edit formula**                                    | Custom columns                                                           |
 
 #### Table cells
 

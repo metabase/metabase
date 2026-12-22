@@ -61,8 +61,9 @@ function setup({
       path={Urls.transform(transform.id)}
       element={
         <TransformSettingsSection
-          transform={transform}
-          readOnly={remoteSyncReadOnly}
+          transform={
+            remoteSyncReadOnly ? { ...transform, can_write: false } : transform
+          }
           remoteSyncReadOnly={remoteSyncReadOnly}
         />
       }

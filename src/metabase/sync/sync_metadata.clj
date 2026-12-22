@@ -23,7 +23,6 @@
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.sync.util :as sync-util]
    [metabase.tracing.core :as tracing]
-   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
@@ -77,12 +76,7 @@
                           (tracing/with-span :sync "sync.metadata.fetch-metadata" {:db/id (:id database)}
                             (fetch-metadata/db-metadata database))
                           (catch Throwable e
-                            ;; `log-if-error` logs a transient failure only at DEBUG, and the sync operation rethrows
-                            ;; it without logging, so a caller that drops the exception (e.g. a `future`) leaves no
-                            ;; other trace
-                            (when (sync-util/transient-exception? e)
-                              (log/warnf "Could not fetch metadata for %s: %s"
-                                         (sync-util/name-for-logging database) (ex-message e)))
+                            ;; the sync operation logs the error that it rethrows
                             (sync-util/set-initial-database-sync-aborted! database e)
                             (throw e)))
         ;; holder the `sync-tables` step fills with any `_metabase_metadata` table(s) as it streams
@@ -129,8 +123,9 @@
 
   ([database :- ::lib.schema.metadata/database
     table    :- ::warehouse-schema.schema/table]
-   (database-routing/with-anonymous-router-access
-     (let [remap-table (fetch-metadata/table-remapper database)]
-       (sync-fields/sync-fields-for-table! database table remap-table)
-       (sync-fks/sync-fks-for-table! database table)
-       (sync-indexes/maybe-sync-indexes-for-table! database table remap-table)))))
+   (driver.u/with-database-log-context database
+     (database-routing/with-anonymous-router-access
+       (let [remap-table (fetch-metadata/table-remapper database)]
+         (sync-fields/sync-fields-for-table! database table remap-table)
+         (sync-fks/sync-fks-for-table! database table)
+         (sync-indexes/maybe-sync-indexes-for-table! database table remap-table))))))

@@ -21,6 +21,7 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.performance :as perf]
+   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [toucan2.core :as t2]))
@@ -70,6 +71,8 @@
       (and (keyword-columns column) (string? value)) (keyword value)
       (= column :last_analyzed)                      (u.date/parse value)
       (= column :fingerprint)                        (with-doubles value)
+      ;; a value that cannot be read stays as it is, for the model to refuse
+      (= column :fingerprint_origin)                 (or (field/read-fingerprint-origin value) value)
       :else                                          value)))
 
 (defn- values-of
@@ -192,7 +195,8 @@
   "The columns of a Field entry that are left out together when this Metabase does not take one of them. A coercion
   and the effective type it gives go together. A fingerprint goes with its version and time: sync fingerprints a
   Field again only when its version is older, so a version without its fingerprint would keep it from ever having
-  one."
+  one. The origin of a fingerprint is left out by itself, since an origin can be unknown, and with the fingerprint,
+  which it describes: see [[without-origin-of-dropped-fingerprint]]."
   (into [[:coercion_strategy :effective_type]
          [:fingerprint :fingerprint_version :last_analyzed]]
         (map vector)
@@ -228,6 +232,13 @@
     [(if (seq kept) (assoc entry :user_set kept) (dissoc entry :user_set))
      (+ (count dropped) (- (count user-set) (count kept)))]))
 
+(defn- without-origin-of-dropped-fingerprint
+  "`[entry dropped]` without the fingerprint origin of `entry` when its fingerprint is among the columns `dropped`."
+  [[entry dropped]]
+  (if (and (contains? dropped :fingerprint) (contains? entry :fingerprint_origin))
+    [(dissoc entry :fingerprint_origin) (conj dropped :fingerprint_origin)]
+    [entry dropped]))
+
 (defn- accepted-field
   "`[entry dropped]` for the Field entry `entry` as this Metabase takes it, or nil when it takes no row for it. A base
   type this version does not know is the unknown type, as sync gives a column of a type it does not know."
@@ -237,7 +248,7 @@
                                                 [:base_type :database_type] field-column-groups)
                             (update 1 conj :base_type)))]
     (when cleaned
-      (with-known-user-set cleaned (set tables/field-user-set-columns)))))
+      (with-known-user-set (without-origin-of-dropped-fingerprint cleaned) (set tables/field-user-set-columns)))))
 
 (defn- under?
   "Whether the Field path `path` is one of `paths` or nested under one of them."

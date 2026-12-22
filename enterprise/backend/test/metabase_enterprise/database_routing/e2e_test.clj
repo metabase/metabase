@@ -20,6 +20,7 @@
    [metabase.lib-be.metadata.jvm :as lib.metadata.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.logger.core :as logger]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.test :as qp]
    [metabase.session.test-util :as session.tu]
@@ -129,6 +130,33 @@
                   (is (= [["destination-2"]] (mt/rows response))))
                 (let [response (mt/user-http-request :crowberto :post 202 (str "card/" (u/the-id card) "/query"))]
                   (is (= [["router"]] (mt/rows response))))))))))))
+
+(deftest routed-query-error-log-names-router-database-test
+  (testing "the error of a query that fails on a destination database is logged with the id of the router database"
+    (mt/with-premium-features #{:database-routing}
+      (binding [driver.settings/*allow-testing-h2-connections* true]
+        (met/with-user-attributes!
+          :rasta
+          {"db_name" "destination-db-1"}
+          (with-routing-setup! [router-db [[destination-db-1 "destination-db-1"]]]
+            (mt/with-temp [:model/DatabaseRouter _ {:database_id    (u/the-id router-db)
+                                                    :user_attribute "db_name"}
+                           :model/Card card {:name          "Some Name"
+                                             :dataset_query {:database (u/the-id router-db)
+                                                             :type     :query
+                                                             :query    {:source-table (t2/select-one-pk :model/Table :db_id (u/the-id router-db))}}}]
+              ;; the query can fail only on the destination database
+              (execute-statement! destination-db-1 "DROP TABLE \"my_database_name\"")
+              (is (= "failed"
+                     (:status (mt/user-http-request :rasta :post 400 (str "card/" (u/the-id card) "/query")))))
+              (let [error-contexts (into #{}
+                                         (comp (filter #(str/starts-with? (str (:msg %)) "Error processing query"))
+                                               (map #(select-keys (:context %) ["db-id" "destination-db-id"])))
+                                         (logger/messages))]
+                (testing "and with the id of the destination database as destination-db-id"
+                  (is (contains? error-contexts {"db-id"             (str (u/the-id router-db))
+                                                 "destination-db-id" (str (u/the-id destination-db-1))})))
+                (is (not-any? #(= (str (u/the-id destination-db-1)) (get % "db-id")) error-contexts))))))))))
 
 (deftest a-previews-query-goes-to-the-persons-destination-database-test
   (testing "a preview's query reads the destination of the person previewed, not the admin's who started it"
