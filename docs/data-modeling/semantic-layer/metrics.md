@@ -205,5 +205,5 @@ See [Query caching](../../configuring-metabase/caching.md).
 - [Measures](./measures.md)
 - [Models](../models/models.md)
 - [Segments](./segments.md)
-- [Data tests](../tools/data-tests.md)
+- [Data tests](../tools/tests.md)
 - [SQL Snippets](../../questions/native-editor/snippets.md)

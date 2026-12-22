@@ -90,5 +90,5 @@ When using [Remote Sync](./remote-sync.md):
 
 - [Library](./library.md)
 - [Measures](./measures.md)
-- [Data tests](../tools/data-tests.md)
+- [Data tests](../tools/tests.md)
 - [SQL snippets](../../questions/native-editor/snippets.md)

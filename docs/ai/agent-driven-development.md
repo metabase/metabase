@@ -33,7 +33,7 @@ To develop your Metabase content with an agent, we've put together a set of tool
 - [**Metabase CLI**](../installation-and-operation/metabase-cli.md): a command-line client (`mb`) your agent uses to create content directly in your Metabase. Use the CLI with the [`/metabase-cli` skill](https://github.com/metabase/agent-skills/tree/main/skills/metabase-cli).
 - [**Metabase Representation Format**](https://github.com/metabase/representations): the YAML schema and spec for every Metabase entity (questions, dashboards, collections, transforms, and so on). This is the format your content takes once you version it as files.
 - [**Remote Sync**](../data-modeling/semantic-layer/remote-sync.md): push content from a Read-write Metabase into a git repo, and pull it into a Read-only Metabase in production.
-- [**Data tests**](../data-modeling/tools/data-tests.md): tests that your agent writes to check that your metrics, segments, measures, data actions, and transforms return what you expect.
+- [**Tests**](../data-modeling/tools/tests.md): checks that your agent writes to make sure that your metrics, segments, measures, data actions, and transforms return what you expect.
 
 ## Initial setup
 
@@ -123,13 +123,13 @@ Run the `/metabase-cli` skill and prompt the agent to build your questions and d
 
 ### 4. Ask the agent to write tests for the content
 
-Ask the agent to write [data tests](../data-modeling/tools/data-tests.md) for the items that your content depends on, like metrics, segments, and transforms. A test runs an item on a few rows of test data and checks the result, so you find out when a later change breaks the item. For example:
+Ask the agent to write [tests](../data-modeling/tools/tests.md) for the items that your content depends on, like metrics, segments, and transforms. A test runs an item on a few rows of test data and checks the result, so you find out when a later change breaks the item. For example:
 
 ```text
 /metabase-cli Write a test for the Open tickets segment. Check that the segment keeps open tickets, and leaves out closed and resolved tickets. Run the test and fix the test until it passes.
 ```
 
-The agent creates the tests in your development Metabase. Remote Sync pushes the tests to your repo along with the items that they test. Tests need some database setup first. See [Prerequisites and permissions for data tests](../data-modeling/tools/data-tests.md#prerequisites-and-permissions-for-data-tests).
+The agent creates the tests in your development Metabase. Remote Sync pushes the tests to your repo along with the items that they test. Tests need some database setup first. See [Prerequisites and permissions for tests](../data-modeling/tools/tests.md#prerequisites-and-permissions-for-tests).
 
 ### 5. Verify the content in your development Metabase
 
@@ -166,7 +166,7 @@ Since the agent uses the CLI to create content directly in Metabase, to undo cha
 
 - [Remote Sync](../data-modeling/semantic-layer/remote-sync.md)
 - [Metabase CLI](../installation-and-operation/metabase-cli.md)
-- [Data tests](../data-modeling/tools/data-tests.md)
+- [Tests](../data-modeling/tools/tests.md)
 - [Data apps](../data-apps/start.md): custom apps that your agent builds on your semantic layer, and ships with Remote Sync.
 - [Metabase Representation Format](https://github.com/metabase/representations)
 - [Agent skills](https://github.com/metabase/agent-skills)
