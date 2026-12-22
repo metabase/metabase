@@ -240,6 +240,29 @@
         (mt/with-test-user :rasta
           (check-access-rules-refusal! (count-query "VENUES") (:email (mt/fetch-user :rasta))))))))
 
+(deftest construct-tools-refuse-mismatched-sandbox-column-test
+  (met/with-gtaps! {:gtaps {:venues {:query (lib/native-query (mt/metadata-provider)
+                                                              "SELECT ID, 100 AS NAME FROM VENUES")}}}
+    (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
+    ;; saving a sandbox checks the column types, so only a card whose metadata is not known yet gets this far
+    (mt/with-temp-vals-in-db :model/Card (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues))
+                             {:result_metadata nil}
+      (check-access-rules-refusal! (count-query "VENUES") "different types"))))
+
+(deftest construct-tools-refuse-access-rules-without-their-feature-test
+  (testing "sandboxing"
+    (met/with-gtaps! {:gtaps {:venues {}}}
+      (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
+      (mt/with-premium-features #{}
+        (check-access-rules-refusal! (count-query "VENUES") "Sandboxing" "paid feature"))))
+  (testing "database routing"
+    (mt/with-temp [:model/Database       _ {:name "destination" :router_database_id (mt/id)}
+                   :model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db_name"}]
+      (mt/with-temp-vals-in-db :model/User (mt/user->id :rasta) {:login_attributes {"db_name" "destination"}}
+        (mt/with-premium-features #{}
+          (mt/with-test-user :rasta
+            (check-access-rules-refusal! (venues-query) "Database Routing" "paid feature")))))))
+
 (deftest construct-tools-check-source-card-permissions-test
   (mt/with-premium-features #{:advanced-permissions}
     (let [mp     (mt/metadata-provider)

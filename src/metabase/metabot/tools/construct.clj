@@ -1432,6 +1432,13 @@
 
         nil))))
 
+(defn- access-rules-error?
+  "Whether the ex-data `data` says that an access rule could not be applied, or that its paid feature is unavailable."
+  [data]
+  (or (:access-policy-error? data)
+      ;; of the paid features, preprocessing asserts only the ones behind a configured access rule
+      (= "error-premium-feature-not-available" (:status data))))
+
 (defn- check-failure->agent-error
   "The agent error for the exception `e` that stopped the check of a built query, or nil when the agent should not be
   told about it."
@@ -1440,7 +1447,7 @@
         message (preprocessing-rejection-message (ex-cause e))]
     (cond
       ;; the original message can name the user attribute and hold its value, so the agent gets neither
-      (some (comp :access-policy-error? ex-data) chain)
+      (some (comp access-rules-error? ex-data) chain)
       (ex-info "The access rules for this data cannot be applied to the user, so no query on it can run."
                {:agent-error? true
                 :error        :query-access-rules-failed
