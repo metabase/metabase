@@ -216,8 +216,8 @@
     (u/build-sentence labels :stop? false)))
 
 (defn- deletes-unsynced-message
-  "Why a forced pull that turns on the synced filter options `new-opts` has over `opts` stops, and how to keep the
-  content that it would delete."
+  "Why a forced pull stops when it would turn on the synced filter options that `new-opts` has and `opts` lacks, and
+  how to keep the content that the pull would delete."
   [opts new-opts]
   (let [switches (switches-to-turn-on opts new-opts)]
     (if (= :read-only (remote-sync.settings/git-sync-type))
@@ -227,7 +227,8 @@
            switches))))
 
 (defn- deletes-unpushed-message
-  "Why a forced pull that would delete content [[unpushed-only-here?]] finds stops, and how to keep that content."
+  "Why a forced pull stops when it would delete content that [[unpushed-only-here?]] finds, and how to keep that
+  content."
   []
   (if (= :read-only (remote-sync.settings/git-sync-type))
     (tru "Pulling would delete content that is only on this instance. Switch to read-write and push it first.")
