@@ -4629,7 +4629,7 @@
                     "in a later stage"]
                    ["`offset` on plain rows"
                     {"order-by" (by ["offset" {} (orders "TOTAL") -1])}
-                    "Sort by a column"]
+                    "gives `offset` its row order"]
                    ["a cumulative count, grouped"
                     (assoc grouped "order-by" (by ["cum-count" {}]))
                     "sort by a reference to it"]]]
@@ -4654,6 +4654,19 @@
                    ["a column of ungrouped rows"  {"order-by" (by (orders "TOTAL"))}]]]
             (testing label
               (is (= [nil ""] (sort-rejection stage-keys))))))))))
+
+(deftest sort-through-another-foreign-key-is-rejected-test
+  (with-ambiguous-mp-and-stubs!
+    (fn []
+      (let [orders        (fn [column] ["Sample" "PUBLIC" "ORDERS" column])
+            sorted-through (fn [fk]
+                             (sort-rejection
+                              {"aggregation" [["count" {}]]
+                               "breakout"    [["field" {} (orders "PRODUCT_ID")]]
+                               "order-by"    [["desc" {} ["field" {"source-field" (orders fk)}
+                                                          ["Sample" "PUBLIC" "PRODUCTS" "CATEGORY"]]]]}))]
+        (is (= [nil ""] (sorted-through "PRODUCT_ID")))
+        (is (= :sort-cannot-run (first (sorted-through "ALT_PRODUCT_ID"))))))))
 
 (deftest sort-that-cannot-run-advice-reaches-the-agent-test
   (with-mp-and-stubs!

@@ -4219,10 +4219,14 @@
     (or (nil? x) (nil? y) (= x y))))
 
 (defn- row-table-id
-  "The ID of the table in which `column` picks out one row, when it is a primary or foreign key."
-  [query column]
-  (if (lib.types.isa/primary-key? column)
+  "The ID of the table in which `column` picks out one row, when it is a primary key, or a foreign key that a sort
+  through `source-field` can follow."
+  [query column source-field]
+  (cond
+    (lib.types.isa/primary-key? column)
     (:table-id column)
+
+    (or (nil? source-field) (= source-field (:id column)))
     (some->> (:fk-target-field-id column) (lib.metadata/field query) :table-id)))
 
 (defn- grouped-by?
@@ -4245,7 +4249,7 @@
              ;; The QP also groups by the display column of a foreign key.
              (and (not-any? breakout-opts [:temporal-unit :binning])
                   (some? (:table-id sorted))
-                  (= (row-table-id query grouped) (:table-id sorted)))))))
+                  (= (row-table-id query grouped (:source-field opts)) (:table-id sorted)))))))
 
 (defn- one-row?
   "Whether `stage`, which has no breakout, returns one row. False when only a saved metric or measure could tell.
@@ -4278,8 +4282,9 @@
               clause)))
     (when (find-tag query #{:offset} (cons sorted (referenced-aggregations stage sorted)))
       (throw (unrunnable-sort-error
-              (str "A stage without a `breakout:` cannot sort by `offset`. Sort by a column, or keep `offset` in "
-                   "`aggregation:` and sort by its column in a later stage.")
+              (str "A stage without a `breakout:` cannot sort by `offset`. Sort this stage by the column that gives "
+                   "`offset` its row order, such as a date. To sort by the result, keep `offset` in `aggregation:` and "
+                   "sort by its column in a later stage.")
               clause)))))
 
 (defn- assert-sort-reads-grouped-columns!
