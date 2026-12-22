@@ -1,11 +1,11 @@
-// VisualizeButton.tsx
-import { t } from "ttag";
+import { c, t } from "ttag";
 
 import { getRequiredColumnName } from "metabase/querying/required-filter";
 import { Box, Button, Tooltip } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
+import { useRequiredFilterState } from "./context";
 import { useRunVisualization } from "./use-run-visualization";
 
 type VisualizeButtonProps = {
@@ -24,11 +24,16 @@ export const VisualizeButton = ({
   isDirty,
   isRunnable,
   isResultDirty,
-  requiredFilterViolation,
+  requiredFilterViolation: requiredFilterViolationProp,
   updateQuestion,
   runQuestionQuery,
   setQueryBuilderMode,
 }: VisualizeButtonProps) => {
+  const contextRequiredFilter = useRequiredFilterState();
+  const requiredFilterViolation =
+    requiredFilterViolationProp !== undefined
+      ? requiredFilterViolationProp
+      : contextRequiredFilter?.violation;
   const { visualizeQuestion } = useRunVisualization({
     question,
     isDirty,
@@ -45,7 +50,8 @@ export const VisualizeButton = ({
     );
     return (
       <Tooltip
-        label={t`Pick a value for ${columnName} to run this question`}
+        label={c("{0} is a column name")
+          .t`Pick a value for ${columnName} to run this question`}
         position="top"
       >
         {/* A disabled button gets no hover events, so the tooltip needs a wrapper as its target */}

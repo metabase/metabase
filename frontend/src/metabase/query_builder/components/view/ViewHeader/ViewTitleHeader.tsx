@@ -19,6 +19,7 @@ import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type { Dataset } from "metabase-types/api";
 
+import { getRequiredFilterState } from "../../../store/selectors";
 import { FormulaBarSlotTarget, useIsFormulaBarOpen } from "../FormulaBar";
 import { ViewSection } from "../ViewSection";
 
@@ -117,6 +118,7 @@ export function ViewTitleHeader({
   style,
 }: ViewTitleHeaderProps): React.JSX.Element {
   const isFormulaBarOpen = useIsFormulaBarOpen();
+  const requiredFilter = useSelector(getRequiredFilterState);
   const [
     areFiltersExpanded,
     { turnOn: expandFilters, turnOff: collapseFilters, toggle: toggleFilters },
@@ -249,6 +251,7 @@ export function ViewTitleHeader({
             <QuestionFiltersHeader
               expanded={areFiltersExpanded}
               question={question}
+              requiredFilter={requiredFilter}
               updateQuestion={updateQuestion}
             />
           ))}

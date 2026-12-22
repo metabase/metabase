@@ -33,10 +33,13 @@ export type FilterPickerProps = {
   stageIndex: number;
   filter?: Lib.FilterClause;
   filterIndex?: number;
+  /** Pre-selects a column to open directly on its filter value editor. */
+  initialColumn?: Lib.ColumnMetadata;
 
   onSelect: (filter: Lib.Filterable) => void;
   onClose?: () => void;
   onBack?: () => void;
+  allowColumnChange?: boolean;
   readOnly?: boolean;
 } & Pick<
   FilterColumnPickerProps,
@@ -49,9 +52,11 @@ export function FilterPicker({
   stageIndex,
   filter: initialFilter,
   filterIndex,
+  initialColumn,
   onSelect,
   onClose,
   onBack,
+  allowColumnChange = true,
   withColumnItemIcon,
   withColumnGroupIcon,
   withCustomExpression,
@@ -59,7 +64,7 @@ export function FilterPicker({
 }: FilterPickerProps) {
   const [filter, setFilter] = useState(initialFilter);
   const [column, setColumn] = useState(
-    getInitialColumn(query, stageIndex, filter),
+    () => initialColumn ?? getInitialColumn(query, stageIndex, filter),
   );
   const stageIndexes = useMemo(() => [stageIndex], [stageIndex]);
   const [initialExpressionClause, setInitialExpressionClause] =
@@ -140,9 +145,13 @@ export function FilterPicker({
         availableColumns={availableColumns}
         clause={filter}
         expressionMode="filter"
-        header={<ExpressionWidgetHeader onBack={closeExpressionEditor} />}
+        header={
+          <ExpressionWidgetHeader
+            onBack={allowColumnChange ? closeExpressionEditor : undefined}
+          />
+        }
         onChangeClause={handleClauseChange}
-        onClose={closeExpressionEditor}
+        onClose={allowColumnChange ? closeExpressionEditor : onClose}
         initialExpressionClause={initialExpressionClause}
       />
     );
@@ -173,7 +182,7 @@ export function FilterPicker({
       filter={filter}
       isNew={isNewFilter}
       onChange={handleChange}
-      onBack={handleBack}
+      onBack={allowColumnChange ? handleBack : undefined}
       readOnly={readOnly}
     />
   );

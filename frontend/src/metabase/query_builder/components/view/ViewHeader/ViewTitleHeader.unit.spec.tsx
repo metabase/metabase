@@ -15,6 +15,7 @@ import {
 } from "__support__/server-mocks";
 import { setupGetUserKeyValueEndpoint } from "__support__/server-mocks/user-key-value";
 import { createMockState } from "__support__/state";
+import { createMockQueryBuilderState } from "__support__/state/qb";
 import { createMockEntitiesState } from "__support__/store";
 import {
   act,
@@ -25,6 +26,11 @@ import {
   within,
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
+import {
+  BEFORE_RULE,
+  createRequiredFilterDatabase,
+  createRequiredFilterFixture,
+} from "metabase/querying/required-filter/test-utils";
 import { Route } from "metabase/router";
 import MetabaseSettings from "metabase/utils/settings";
 import { checkNotNull } from "metabase/utils/types";
@@ -48,6 +54,7 @@ import {
   createMockUnsavedCard,
 } from "metabase-types/api/mocks";
 import {
+  ORDERS,
   ORDERS_ID,
   PEOPLE_ID,
   PRODUCTS_ID,
@@ -309,6 +316,8 @@ interface SetupOpts extends Partial<ComponentProps<typeof ViewTitleHeader>> {
   database?: Database | null;
   settings?: { enableNestedQueries?: boolean };
   hideOrdersTable?: boolean;
+  storeCard?: Card;
+  storeOriginalCard?: Card;
 }
 
 function buildSetup({
@@ -320,6 +329,8 @@ function buildSetup({
   isDirty = false,
   isRunnable = true,
   hideOrdersTable = false,
+  storeCard,
+  storeOriginalCard,
   ...props
 }: SetupOpts) {
   mockSettings(settings);
@@ -354,6 +365,14 @@ function buildSetup({
         ? [PRODUCTS_TABLE, HIDDEN_ORDERS_TABLE]
         : undefined,
     }),
+    ...(storeCard
+      ? {
+          qb: createMockQueryBuilderState({
+            card: storeCard,
+            originalCard: storeOriginalCard,
+          }),
+        }
+      : {}),
   });
 
   const metadata = createMockMetadataFromState(storeInitialState);
@@ -802,6 +821,102 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
     expect(
       screen.queryByTestId("qb-header-info-button"),
     ).not.toBeInTheDocument();
+  });
+
+  describe("required filter", () => {
+    function createSummarizedAdHocCard({
+      withRequiredFilter,
+    }: {
+      withRequiredFilter: boolean;
+    }): Card {
+      return createMockCard({
+        id: undefined,
+        visualization_settings: {},
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestQuery(SAMPLE_PROVIDER, {
+            stages: [
+              {
+                source: { type: "table", id: ORDERS_ID },
+                filters: withRequiredFilter
+                  ? [
+                      {
+                        type: "operator",
+                        operator: ">",
+                        args: [
+                          { type: "column", fieldId: ORDERS.CREATED_AT },
+                          { type: "literal", value: "2024-01-01" },
+                        ],
+                      },
+                    ]
+                  : [],
+                aggregations: [
+                  { type: "operator", operator: "count", args: [] },
+                ],
+              },
+            ],
+          }),
+        ),
+      });
+    }
+
+    it.each([false, true])(
+      "on title click with required filter=%s, opens save modal accordingly",
+      async (withRequiredFilter) => {
+        const card = createSummarizedAdHocCard({ withRequiredFilter });
+        const { onOpenModal } = setup({
+          card,
+          storeCard: card,
+          database: createRequiredFilterDatabase({
+            required_filter_default: null,
+          }),
+          isDirty: true,
+        });
+
+        await userEvent.click(screen.getByText("Count"));
+        expect(onOpenModal.mock.calls).toEqual(
+          withRequiredFilter ? [["save"]] : [],
+        );
+      },
+    );
+
+    it("disables Save with a save-as-new tooltip when editing the query of a read-only pre-existing unfiltered question", async () => {
+      const { database, tableQuery } = createRequiredFilterFixture({
+        required_filter_default: null,
+      });
+      const originalCard = createMockCard({
+        id: 42,
+        name: "Old Orders",
+        created_at: BEFORE_RULE,
+        can_write: false,
+        display: "table",
+        dataset_query: Lib.toJsQuery(tableQuery),
+      });
+      const editedCard = createMockCard({
+        ...originalCard,
+        dataset_query: Lib.toJsQuery(Lib.limit(tableQuery, 0, 10)),
+      });
+
+      const { onOpenModal } = setup({
+        card: editedCard,
+        storeCard: editedCard,
+        storeOriginalCard: originalCard,
+        database,
+        isSaved: true,
+        isDirty: true,
+      });
+
+      const saveButton = screen.getByTestId("qb-save-button");
+      expect(saveButton).toHaveAttribute("aria-disabled", "true");
+      await userEvent.click(saveButton);
+      expect(onOpenModal).not.toHaveBeenCalled();
+
+      await userEvent.hover(saveButton);
+      expect(
+        await screen.findByText(
+          "Add a filter on Created At to save as a new question",
+        ),
+      ).toBeInTheDocument();
+    });
   });
 
   describe("filters", () => {

@@ -44,19 +44,26 @@ export function FilterPanel({
       py="sm"
       data-testid="qb-filters-panel"
     >
-      {items.map(({ filter, filterIndex, stageIndex }, itemIndex) => (
-        <FilterPanelPopover
-          key={itemIndex}
-          query={query}
-          stageIndex={stageIndex}
-          filter={filter}
-          filterIndex={filterIndex}
-          isRemovable={
-            !isLockedRequiredFilter(requiredFilter, query, stageIndex, filter)
-          }
-          onChange={handleChange}
-        />
-      ))}
+      {items.map(({ filter, filterIndex, stageIndex }, itemIndex) => {
+        const isLocked = isLockedRequiredFilter(
+          requiredFilter,
+          query,
+          stageIndex,
+          filter,
+        );
+        return (
+          <FilterPanelPopover
+            key={itemIndex}
+            query={query}
+            stageIndex={stageIndex}
+            filter={filter}
+            filterIndex={filterIndex}
+            isRemovable={!isLocked}
+            allowColumnChange={!isLocked}
+            onChange={handleChange}
+          />
+        );
+      })}
     </Flex>
   );
 }

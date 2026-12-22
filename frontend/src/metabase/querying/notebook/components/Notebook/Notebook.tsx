@@ -87,7 +87,6 @@ export const Notebook = ({
             isDirty={isDirty}
             isRunnable={isRunnable}
             isResultDirty={isResultDirty}
-            requiredFilterViolation={requiredFilter?.violation}
             updateQuestion={updateQuestion}
             runQuestionQuery={runQuestionQuery}
             setQueryBuilderMode={setQueryBuilderMode}
