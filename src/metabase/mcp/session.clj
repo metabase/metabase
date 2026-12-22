@@ -299,7 +299,7 @@
 (defn- create-session-id
   "Create a stateless MCP session ID with signed capability flags from client metadata."
   [{:keys [supports-mcp-ui? standard-input-schemas? query-json-text? classic-copilot-studio?]}]
-  (let [uuid       (str (UUID/randomUUID))
+  (let [uuid       (str (random-uuid))
         payload    (encode-session-payload (cond-> {:v               session-payload-version
                                                     :ui              (true? supports-mcp-ui?)
                                                     :standard        (true? standard-input-schemas?)
@@ -427,7 +427,7 @@
    ;; cascade-delete when the session row is reaped, and its user_id is what find-handle-row
    ;; filters on for cross-session ownership.
    (let [core-session-id (:id (get-or-create-embedding-session! mcp-session-id user-id))
-         handle-id       (str (UUID/randomUUID))]
+         handle-id       (str (random-uuid))]
      (mcp-query-handle/create-mcp-query-handle!
       handle-id
       (cond-> {:mcp_session_id  mcp-session-id

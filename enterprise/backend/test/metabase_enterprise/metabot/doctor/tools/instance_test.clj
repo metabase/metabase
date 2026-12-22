@@ -6,11 +6,15 @@
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.metabot.tools.core :as tools.core]
-   [metabase.test :as mt])
+   [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures])
   (:import
    (java.time ZoneId)))
 
 (set! *warn-on-reflection* true)
+
+;; each tool reads the secrets of the instance from the app DB to redact its output
+(use-fixtures :once (fixtures/initialize :db))
 
 (defn- instance-status []
   (:output (tools.core/handle doctor.instance/instance-status-tool {} nil)))

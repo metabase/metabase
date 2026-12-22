@@ -19,6 +19,9 @@
       (let [f #(update-vals (group-by :table_id (warehouse-schema.db/active-fields-for-tables table-ids))
                             (partial map :id))]
         (is (= (f) (mt/with-partition-size 2 (f))))))
+    (testing "rows in id order keep that order over partitions, also for ids given in another order"
+      (let [f #(map :id (warehouse-schema.db/fields-filter-settings (vec (reverse field-ids))))]
+        (is (= (sort field-ids) (f) (mt/with-partition-size 2 (f))))))
     (testing "maps and sets hold every row"
       (doseq [f [#(warehouse-schema.db/fields-by-ids field-ids)
                  #(warehouse-schema.db/pk-field-ids-by-table (vec table-ids))

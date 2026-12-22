@@ -2,14 +2,17 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.query :as mdb.query]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.global-system.mutable-component :as mc]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
@@ -199,6 +202,11 @@
 
 (defn- ids [xs] (set (map str xs)))
 
+(defn- sql-error
+  "An app DB error with SQLSTATE `state`."
+  [state]
+  (java.sql.SQLException. "Simulated app DB error" state))
+
 (deftest ^:synchronized failed-worktree-batch-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
@@ -207,9 +215,11 @@
        (fn [_]
          (let [active (search.index/active-table)]
            (mt/with-temp [:model/Card _ {:name "Failed worktree batch"}]
-             (mt/with-dynamic-fn-redefs [search.index/safe-batch-upsert! (constantly nil)]
-               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to populate"
-                                     (search/build-worktree-index!))))
+             ;; The batch is skipped, and writing its documents one at a time then loses the connection.
+             (mt/with-dynamic-fn-redefs [search.index/safe-batch-upsert! (fn [_ _ _ & {:keys [rethrow?]}]
+                                                                           (when rethrow?
+                                                                             (throw (sql-error "08006"))))]
+               (is (thrown? Exception (search/build-worktree-index!))))
              (is (= active (search.index/active-table)))
              (search/build-worktree-index!)
              (is (not= active (search.index/active-table))))))))))
@@ -1016,8 +1026,7 @@
         (let [started (promise)
               release (promise)
               builds  (atom [])]
-          (mt/with-dynamic-fn-redefs [search.worktree/do-with-build-lock    (fn [_rebuild? thunk] (thunk))
-                                      search.worktree/served?               (constantly false)
+          (mt/with-dynamic-fn-redefs [search.worktree/served?               (constantly false)
                                       search.worktree/build-worktree-index! (fn []
                                                                               (swap! builds conj (mdb/worktree-id))
                                                                               (when (= rebuilt-id (mdb/worktree-id))
@@ -1027,22 +1036,106 @@
             (let [rebuild! #(mdb/with-worktree-scope rebuilt-id
                               (search.worktree/request-index-build! {:rebuild? true}))
                   running  (rebuild!)
-                  _        (deref started 10000 ::timed-out)
+                  _        (is (true? (deref started 10000 ::timed-out)))
                   queued   (rebuild!)]
               (try
                 (testing "a rebuild requested while one of the worktree is queued adds nothing"
                   (is (some? queued))
                   (is (nil? (rebuild!))))
-                (testing "a first build does not wait behind a running rebuild"
+                ;; The rebuild holds its worktree's build lock while it runs. The first build takes the lock of its own
+                ;; worktree, which it tries only once.
+                (testing "a first build of another worktree does not wait behind a running rebuild, on its executor or its lock"
                   (is (not= ::waited (deref (mdb/with-worktree-scope new-id
                                               (search.worktree/request-index-build!))
-                                            10000 ::waited))))
+                                            10000 ::waited)))
+                  ;; a build that lost the lock would finish too, without building
+                  (is (= 1 (count (filter #{new-id} @builds)))))
                 (finally
                   (deliver release true)))
               @running
               @queued
               (testing "the running rebuild and the one queued behind it both build"
                 (is (= 2 (count (filter #{rebuilt-id} @builds))))))))))))
+
+;; The real lock does not do here: on H2 it blocks, and ignores `:retry-config`.
+(deftest ^:synchronized held-build-lock-test
+  (when config/ee-available?
+    (worktree.tu/with-committed-worktree [worktree-id]
+      (let [handle @#'search.worktree/builds-component
+            lock   (#'search.worktree/build-lock worktree-id)
+            held   (fn [rebuild?]
+                     (mc/with-bindings {handle {:building #{}, :retry-at {}, :failures {}, :rebuild-queued #{}}}
+                       (let [options (atom [])]
+                         (mt/with-dynamic-fn-redefs [search.worktree/served?                     (constantly false)
+                                                     cluster-lock/do-with-detached-cluster-lock (fn [opts _thunk]
+                                                                                                  (swap! options conj opts)
+                                                                                                  (throw (ex-info "Failed to obtain cluster lock: test"
+                                                                                                                  {:lock-names [(str lock)]})))]
+                           (let [logs (mt/with-log-messages-for-level [messages [metabase.search.worktree :debug]]
+                                        (some-> (mdb/with-worktree-scope worktree-id
+                                                  (search.worktree/request-index-build! {:rebuild? rebuild?}))
+                                                deref)
+                                        (messages))]
+                             {:options  @options
+                              :levels   (into #{} (comp (filter #(re-find #"lock|Failed to build" (:message %)))
+                                                        (map :level))
+                                              logs)
+                              :retry?   (contains? (:retry-at @handle) worktree-id)
+                              :queued?  (contains? (:rebuild-queued @handle) worktree-id)})))))]
+        (testing "each worktree's builds take a lock of their own"
+          (is (not= lock (#'search.worktree/build-lock (inc worktree-id)))))
+        (testing "a first build tries its worktree's lock once, and when another build holds it, waits and logs at debug"
+          (is (= {:options [{:lock lock, :retry-config {:max-retries 0}}]
+                  :levels  #{:debug}
+                  :retry?  true
+                  :queued? false}
+                 (held false))))
+        (testing "a rebuild gets the lock's retries, and when it still cannot take the lock, logs at error"
+          (is (= {:options [{:lock lock}]
+                  :levels  #{:error}
+                  :retry?  false
+                  :queued? false}
+                 (held true))))))))
+
+(deftest worktree-batch-row-by-row-test
+  (let [row-by-row! #'search.index/worktree-batch-row-by-row!
+        documents   [{:model "card", :id 1} {:model "card", :id 2} {:model "dashboard", :id 3}]
+        failing-on  (fn [id e]
+                      (fn [_table [doc] & _]
+                        (if (= id (:id doc))
+                          (throw e)
+                          {(:model doc) 1})))]
+    (testing "a batch that a worktree build could not write is written document by document, skipping those rejected"
+      (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "23505"))]
+        (let [logs (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :error]]
+                     (is (= {"card" 1, "dashboard" 1}
+                            (row-by-row! "search_index__test" documents)))
+                     (messages))]
+          (is (=? [{:level :error, :message #"Left 1 documents.*\[\[\"card\" 2\]\]"}]
+                  logs)))))
+    (testing "a batch of only a rejected document, such as the last batch of a build, is skipped and the build goes on"
+      (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "22001"))]
+        (is (nil? (row-by-row! "search_index__test" [{:model "card", :id 2}])))))
+    (testing "a document over a fixed limit of the app DB, such as an oversized tsvector, is skipped too"
+      (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "54000"))]
+        (is (= {"card" 1, "dashboard" 1}
+               (row-by-row! "search_index__test" documents)))))
+    (testing "an error that is not about the document, such as a deadlock, fails the build"
+      (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "40001"))]
+        (is (thrown? java.sql.SQLException
+                     (row-by-row! "search_index__test" documents)))))))
+
+(deftest batch-update-rethrow-test
+  (let [documents [{:model "card", :id 1, :name "Card"}]]
+    (with-redefs [specialization/batch-upsert! (fn [& _] (throw (sql-error "23505")))]
+      (testing "a reindex write that fails skips the batch"
+        (is (nil? (#'search.index/batch-update! "search_index__test" documents))))
+      (testing "or throws, when asked to, with the app DB's error in the cause chain"
+        (let [e (try (#'search.index/batch-update! "search_index__test" documents :rethrow? true)
+                     nil
+                     (catch Exception e e))]
+          (is (some? e))
+          (is (sql-errors/row-rejected? e)))))))
 
 (deftest ^:synchronized builds-do-not-wait-behind-quick-tasks-test
   (when config/ee-available?

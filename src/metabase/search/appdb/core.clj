@@ -71,8 +71,8 @@
 (defn- view-count-percentiles*
   "The `p-value` percentile of the view counts of each model in the index `table`."
   [table p-value]
-  (into {} (for [{:keys [model vcp]} (search.db/view-count-percentile-rows table p-value)]
-             [model vcp])))
+  (u/for-map [{:keys [model vcp]} (search.db/view-count-percentile-rows table p-value)]
+    [model vcp]))
 
 (def ^{:private true
        :arglists '([table p-value])}
