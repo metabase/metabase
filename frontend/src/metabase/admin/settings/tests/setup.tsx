@@ -14,6 +14,7 @@ import {
   setupEnginesEndpoint,
   setupGroupsEndpoint,
   setupLibraryEndpoints,
+  setupListAllCustomVizPluginsEndpoint,
   setupNotificationChannelsEndpoints,
   setupPropertiesEndpoints,
   setupRemoteSyncDirtyEndpoint,
@@ -188,6 +189,7 @@ export const setup = async ({
   setupRemoteSyncHasSyncedContentEndpoint();
   setupRemoteSyncIsDirtyEndpoint();
   setupRemoteSyncWorktreesEndpoint();
+  setupListAllCustomVizPluginsEndpoint();
   setupUserKeyValueEndpoints({
     namespace: "user_acknowledgement",
     key: "upsell-dev_instances",
