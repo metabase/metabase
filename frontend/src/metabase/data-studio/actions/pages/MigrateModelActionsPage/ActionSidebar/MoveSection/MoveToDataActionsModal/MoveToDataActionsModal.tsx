@@ -100,7 +100,7 @@ function MoveToDataActionsForm({
       <Form>
         <Stack gap="xl">
           <Text>
-            {t`We'll move the action out of the model into a data actions folder. Dashboards that use the action keep using it.`}
+            {t`We'll move the action out of the model into a data actions folder. Dashboards that use the action keep its buttons, and only people who can view the folder can run them.`}
           </Text>
           <FormCollectionPicker
             name="collectionId"
