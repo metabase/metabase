@@ -51,9 +51,9 @@ Rules:
   to these values with your world knowledge. Example: \"France\" for a column of country codes gives `FR`.
 - Do not invent constraints that the request does not ask for.
 - Match the words of the request to columns by meaning. A property in the request needs a column for that
-  property. When no column holds it, reject the request; do not search for the word in a text column such as a name or
-  a title. Use `contains`, `does-not-contain`, `starts-with` and `ends-with` only when the request asks for text in a
-  named column, like \"tickets with 'refund' in the subject\".
+  property. When no column holds it, reject the request; do not search for the word in a text column that holds names,
+  such as the name of a person, a product or a company. Use `contains`, `does-not-contain`, `starts-with` and
+  `ends-with` only when the request asks for text in a named column, like \"tickets with 'refund' in the subject\".
 - Return `rejected`, with no filters, when the request is gibberish, is not a filter, or a part of it cannot be
   expressed with the given columns and operators. Do not guess a column for it. Give a short, neutral reason that
   names the part that you could not express.
