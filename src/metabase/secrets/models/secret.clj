@@ -207,6 +207,14 @@
         (bytes? secret-value)
         (u/bytes-to-string secret-value)))
 
+(defn- secret-value->string
+  "The `secret-value` as a string, or for the source `:file-path` the content of the file that it names."
+  [source secret-value]
+  (let [s (unresolved-value-string secret-value)]
+    (if (= :file-path (keyword source))
+      (slurp (system/ensure-readable-path! s))
+      s)))
+
 ;;; ---------------------------------------------- Fetching secrets ----------------------------------------------
 
 (defn value-as-string
@@ -215,10 +223,7 @@
    Otherwise return the secret value."
   [driver details secret-property]
   (when-let [{source :source secret-value :value} (resolve-secret-map driver details secret-property)]
-    (let [s (unresolved-value-string secret-value)]
-      (if (= :file-path source)
-        (slurp (system/ensure-readable-path! s))
-        s))))
+    (secret-value->string source secret-value)))
 
 (defn- value-as-file*
   [driver secret-property secret-id source secret-bytes ext]
@@ -448,17 +453,14 @@
 (mu/defn password-values :- [:vector :string]
   "The password of each version of each Secret of kind `password`, as text, in one query. For a Secret with the source
   `file-path`, it is the content of the file, as [[value-as-string]] reads it. A password that an older version stored
-  as a base64 data URI is decoded, as the driver gets it. A row whose value cannot be read, for
-  example because it does not decrypt or its file is not readable, is left out, so one bad row does not stop the read
-  of the others. It does not check the current user."
+  as a base64 data URI is decoded, as the driver gets it. A row whose value cannot be read, for example because it does
+  not decrypt or its file is not readable, is left out, so one bad row does not stop the read of the others. It does
+  not check the current user."
   []
   (into []
         (keep (fn [{:keys [id source value]}]
                 (try
-                  (let [value (unresolved-value-string (bytes-without-uri-encoding ((:out value-transform) value) {}))]
-                    (if (= "file-path" (some-> source name))
-                      (slurp (system/ensure-readable-path! value))
-                      value))
+                  (secret-value->string source (bytes-without-uri-encoding ((:out value-transform) value) {}))
                   (catch Throwable e
                     ;; debug: the doctor reads each row on each tool call, and a warning would show again in each
                     ;; `read_logs` output

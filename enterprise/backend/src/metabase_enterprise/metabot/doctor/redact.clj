@@ -119,7 +119,7 @@
   [^Pattern pattern group ^String text]
   (let [matcher (.matcher pattern text)]
     (loop [from 0, spans []]
-      (if (and (< from (count text)) (.find matcher (int from)))
+      (if (.find matcher (int from))
         (recur (inc (.start matcher)) (conj spans [(.start matcher (int group)) (.end matcher (int group))]))
         spans))))
 
@@ -137,20 +137,29 @@
           (recur (inc i) space?))))
     [(str sb) positions]))
 
+(defn- cut-start
+  "The position in `text` of the longest start of `value` that ends at `end`, from [[min-cut-length]] characters on,
+  compared with no regard to case, or nil when there is none."
+  [^String text ^long end ^String value]
+  (loop [length (min (count value) end)]
+    (when (>= length (long min-cut-length))
+      (let [start (- end length)]
+        (if (.regionMatches text true start value 0 length)
+          start
+          (recur (dec length)))))))
+
 (defn- cut-spans
-  "The `[start end]` in `text` of the longest start of `value` before each `...` of `text`, from [[min-cut-length]]
-  characters on, compared with no regard to case. It compares the texts with each run of whitespace as one space, so a
-  start whose lines a tool indented or joined is found too. `collapsed` is the [[collapse-whitespace]] of `text`, and
-  `cut-ends` are the positions of the `...` in it. `value` has each run of whitespace as one space too."
-  [[^String collapsed ^java.util.List positions] cut-ends ^String value]
-  (for [^long end cut-ends
-        :let      [start (some (fn [^long length]
-                                 (let [start (- end length)]
-                                   (when (.regionMatches collapsed true start value 0 length)
-                                     start)))
-                               (range (min (count value) end) (dec min-cut-length) -1))]
-        :when     start]
-    [(.get positions (int start)) (.get positions (int end))]))
+  "The `[start end]` in `text` of the [[cut-start]] of each of `values` before each `...` of `text`. It compares the
+  texts with each run of whitespace as one space, as `values` have it, so a start whose lines a tool indented or joined
+  is found too."
+  [text values]
+  (when (and (seq values) (str/includes? text "..."))
+    (let [[collapsed ^java.util.List positions] (collapse-whitespace text)]
+      (for [[end]  (match-spans #"\.\.\." 0 collapsed)
+            value  values
+            :let   [start (cut-start collapsed end value)]
+            :when  start]
+        [(.get positions (int start)) (.get positions (int end))]))))
 
 (defn- merge-spans
   "The `spans` in order, with those that overlap joined to one."
@@ -200,22 +209,20 @@
   (let [values   (into []
                        (comp (keep u/trimmed-string)
                              (mapcat value-forms)
+                             ;; as [[cut-spans]] compares them; [[value-regex]] gives the same regex for it
+                             (map #(str/replace % #"\s+" " "))
                              (distinct))
                        values)
         ;; CASE_INSENSITIVE alone ignores the case of ASCII letters only
         flags    (bit-or Pattern/CASE_INSENSITIVE Pattern/UNICODE_CASE)
-        patterns (concat (map #(vector (Pattern/compile % flags) 0) (distinct (map value-regex values)))
-                         (map #(vector % 1) token-patterns))
-        ;; the values as [[cut-spans]] compares them
-        cut-values (into [] (comp (map #(str/replace % #"\s+" " ")) (distinct)) values)]
+        patterns (concat (map #(vector (Pattern/compile % flags) 0) (map value-regex values))
+                         (map #(vector % 1) token-patterns))]
     (fn [text]
-      (let [text      (str text)
-            collapsed (when (and (seq cut-values) (str/includes? text "...")) (collapse-whitespace text))
-            cut-ends  (when collapsed (map first (match-spans #"\.\.\." 0 (first collapsed))))
-            spans     (merge-spans (concat (mapcat (fn [[pattern group]] (match-spans pattern group text)) patterns)
-                                           (when collapsed
-                                             (mapcat #(cut-spans collapsed cut-ends %) cut-values))))]
-        (replace-spans text spans)))))
+      (let [text (str text)]
+        (->> (concat (mapcat (fn [[pattern group]] (match-spans pattern group text)) patterns)
+                     (cut-spans text values))
+             merge-spans
+             (replace-spans text))))))
 
 ;;; ------------------------------------------------- The secrets ----------------------------------------------------
 

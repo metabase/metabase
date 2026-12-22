@@ -81,7 +81,6 @@
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.settings.core :as setting]
    [metabase.transforms.core :as transforms]
@@ -1159,11 +1158,6 @@
   a workspace."
   #"(?i)(?:^|;)PASSWORD=([^;]*)")
 
-(def ^:private decode-database-details
-  "The decrypting `:out` of [[mi/transform-encrypted-json]] for the details of a WorkspaceDatabase, as the
-  WorkspaceDatabase model has it."
-  (:out (mi/transform-encrypted-json "workspace_database.database_details")))
-
 (mu/defn isolation-passwords :- [:vector :string]
   "The password of the isolated database user of each WorkspaceDatabase: Metabase makes it, creates the user in the
   warehouse with it, and connects with it. An H2 database holds it in the `PASSWORD` option of its connection string.
@@ -1173,7 +1167,8 @@
   (into []
         (keep (fn [{:keys [id database_details]}]
                 (try
-                  (let [{:keys [password db] :as details} (some-> database_details decode-database-details)]
+                  (let [decode                            (:out workspace-database/database-details-transform)
+                        {:keys [password db] :as details} (some-> database_details decode)]
                     (when (map? details)
                       (cond
                         (string? password) password

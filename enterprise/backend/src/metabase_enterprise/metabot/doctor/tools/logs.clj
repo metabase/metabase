@@ -168,8 +168,7 @@
   (let [texts  (map (partial event-lines redacted-text) (take max-entries matches))
         fitted (count (take-while #(<= % max-output-chars) (reductions + (map count texts))))]
     (if (zero? fitted)
-      ;; the newest event alone is too long; the `...` right after the cut lets the redaction find the start of a
-      ;; secret there
+      ;; the newest event alone is too long
       [(str (subs (first texts) 0 max-output-chars) "...\n  the rest of this event is cut")]
       (reverse (take fitted texts)))))
 
