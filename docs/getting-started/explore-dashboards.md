@@ -22,7 +22,7 @@ A dashboard is a collection of data views, usually with shared filters that let 
 - **Filters**: select the subset of the data shown on the dashboard.
 - **Cards**: the charts, tables, and numbers that make up the dashboard.
 
-![The top of a dashboard, showing its title, tabs, filters, and a few cards](https://cdn.metabase.com/docs/d1c9f1080bcddd289c5188c32c33bf201b42fb358cbeac22b07d8d35eb9c2eda/dashboard-overview.png)
+![The top of a dashboard, showing its title, tabs, filters, and a few cards](https://cdn.metabase.com/docs/d1c9f1080bcddd289c5188c32c33bf201b42fb358cbeac22b07d8d35eb9c2eda/dashboard-overview.png?w=1800&h=1200)
 
 When you first open a dashboard, skim the titles of all its cards to get a sense of what's on it. For example, a dashboard about a subscription business might have cards for accounts by plan type, invoices by month, the distribution of customer feedback ratings, and a table of customers with more details.
 
@@ -34,17 +34,17 @@ Hover over any element of a chart to see the numbers behind it. On a bar chart, 
 
 Each card on a dashboard is a [question](../questions/introduction.md), which is what Metabase calls a query plus its visualization. Click a card's title to open that question.
 
-![The question view showing a single chart based on a database query](https://cdn.metabase.com/docs/9aaf34554a2c60d0a24d4f7d25ed7d19a87fcf289f8d5abf2c2df012f4d1a45f/question-view.png)
+![The question view showing a single chart based on a database query](https://cdn.metabase.com/docs/9aaf34554a2c60d0a24d4f7d25ed7d19a87fcf289f8d5abf2c2df012f4d1a45f/question-view.png?w=1583&h=1236)
 
 To get back to the dashboard, click the back arrow at the top left of the page.
 
-![The back arrow in the top left of a question leads back to the dashboard](https://cdn.metabase.com/docs/802b5f7f9064e4267bbc5ed34df88aefd799a8da288b98a5b5fc6058108b55f0/back-arrow.png)
+![The back arrow in the top left of a question leads back to the dashboard](https://cdn.metabase.com/docs/802b5f7f9064e4267bbc5ed34df88aefd799a8da288b98a5b5fc6058108b55f0/back-arrow.png?w=658&h=206)
 
 The question view has many more options than the dashboard, like summarizing the data in different ways, changing the chart type, and editing the query. See [Ask a question](./ask-a-question.md) to learn more.
 
 ## Click a chart to see the records behind it
 
-![To see the records behind a chart, click a chart element to bring up this menu](https://cdn.metabase.com/docs/03661781d6e363043b3b3664e125fd8f16127b47a7574bbc35e36534bba8ab06/see-chart-records.png)
+![To see the records behind a chart, click a chart element to bring up this menu](https://cdn.metabase.com/docs/03661781d6e363043b3b3664e125fd8f16127b47a7574bbc35e36534bba8ab06/see-chart-records.png?w=600&h=490)
 
 To see the individual records behind a part of a chart, click on it. This opens up a menu with the first option to see these records. When you select this option, Metabase opens a table with all the matching records.
 
@@ -62,7 +62,7 @@ Filters at the top of the dashboard narrow down the data that all connected card
 2. Select one or more values, like **Business** and **Premium**.
 3. Click **Add filter**.
 
-![Use a filter to narrow down what is shown on the dashboard](https://cdn.metabase.com/docs/0a3562426bed24eb85a94c4c940a586e6f29e1b7f98abdea91477f96173d76c7/filter-panel.png)
+![Use a filter to narrow down what is shown on the dashboard](https://cdn.metabase.com/docs/0a3562426bed24eb85a94c4c940a586e6f29e1b7f98abdea91477f96173d76c7/filter-panel.png?w=678&h=658)
 
 The cards connected to that filter update to show only the data you selected. For example, the accounts by plan bar chart now shows only two bars, and the invoices line chart shows only invoices from those plans.
 
@@ -78,7 +78,7 @@ Learn more about filters in [Use dashboard filters](./dashboard-filters.md).
 
 When you click a card's title while filters are active, the question opens with those same filters applied. You'll see them at the top of the question, for example "Plan is Basic" and "Date received: Month in the previous 12 months".
 
-![Filters on a dashboard (top) and question (bottom)](https://cdn.metabase.com/docs/159bc1f0757e2fc796927a3c05cea4a96f865380ec4ac16f82b86cb6f4e820f9/filter-comparison.png)
+![Filters on a dashboard (top) and question (bottom)](https://cdn.metabase.com/docs/159bc1f0757e2fc796927a3c05cea4a96f865380ec4ac16f82b86cb6f4e820f9/filter-comparison.png?w=986&h=578)
 
 You also can change these filters in the question view:
 
