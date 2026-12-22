@@ -1,13 +1,7 @@
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import {
-  Group,
-  Icon,
-  type SegmentedControlItem,
-  Text,
-  Tooltip,
-} from "metabase/ui";
+import type { SegmentedControlItem } from "metabase/ui";
 import { ChartSettingToggle } from "metabase/visualizations/components/settings/ChartSettingToggle";
 import type * as LibAnalysis from "metabase-lib/analysis";
 import type {
@@ -88,6 +82,15 @@ export const CohortsSetupSettings = ({
         onChange={(event) => onChange({ "cohorts.return": event })}
       />
     </SetupSetting>
+  </>
+);
+
+/** What the setup panel's Advanced tab shows for a Cohorts analysis. */
+export const CohortsAdvancedSettings = ({
+  info,
+  onChange,
+}: SetupSettingsProps<"cohorts">) => (
+  <>
     <SetupSetting
       id="cohorts.return_rule"
       title={t`Counts as retained if they return…`}
@@ -102,22 +105,12 @@ export const CohortsSetupSettings = ({
       />
     </SetupSetting>
     {hasDateRangeBounds(info.date_range) && (
-      <Group justify="space-between" wrap="nowrap" mb="xl">
-        <Group gap="xxs" wrap="nowrap">
-          <Text
-            component="label"
-            htmlFor="cohorts.show_empty_periods"
-            fw="bold"
-            lh="normal"
-          >
-            {t`Show periods after the last event`}
-          </Text>
-          <Tooltip
-            label={t`The table ends at the last period that has any event. Turn this on if the data really stops there, for example when a filter leaves out everyone after some date. The zeros after it are then real.`}
-          >
-            <Icon name="info" size={14} />
-          </Tooltip>
-        </Group>
+      <SetupSetting
+        id="cohorts.show_empty_periods"
+        title={t`Show periods after the last event`}
+        hint={t`The table ends at the last period that has any event. Turn this on to show the periods up to the end of the date range.`}
+        inline
+      >
         <ChartSettingToggle
           id="cohorts.show_empty_periods"
           value={info["cohorts.show_empty_periods"]}
@@ -125,7 +118,7 @@ export const CohortsSetupSettings = ({
             onChange({ "cohorts.show_empty_periods": showEmptyPeriods })
           }
         />
-      </Group>
+      </SetupSetting>
     )}
   </>
 );

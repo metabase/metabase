@@ -14,7 +14,7 @@ import {
 import { createNewAnalysis } from "../new-analysis";
 import { EVENTS_PROVIDER, getCohortsInfo } from "../test-utils";
 
-import { CohortsSetupSettings } from "./CohortsSetupSettings";
+import { CohortsAdvancedSettings } from "./CohortsSetupSettings";
 
 type SetupOpts = {
   granularity?: ProductAnalysisGranularity;
@@ -40,7 +40,7 @@ const setup = ({ granularity = "week", dateRange }: SetupOpts = {}) => {
   );
   const onChange = jest.fn<void, [LibAnalysis.AnalysisChanges<"cohorts">]>();
   renderWithProviders(
-    <CohortsSetupSettings
+    <CohortsAdvancedSettings
       info={getCohortsInfo(analysis)}
       eventQuery={LibAnalysis.eventQuery(analysis)}
       onChange={onChange}
@@ -56,7 +56,7 @@ const setup = ({ granularity = "week", dateRange }: SetupOpts = {}) => {
   return { onChange };
 };
 
-describe("CohortsSetupSettings", () => {
+describe("CohortsAdvancedSettings", () => {
   it.each<ProductAnalysisGranularity>(["day", "week", "month"])(
     "names the return rules by the granularity: %s",
     (granularity) => {
@@ -94,7 +94,7 @@ describe("CohortsSetupSettings", () => {
     await userEvent.hover(screen.getByRole("img", { name: "info icon" }));
 
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /Turn this on if the data really stops there/,
+      /Turn this on to show the periods up to the end of the date range/,
     );
   });
 

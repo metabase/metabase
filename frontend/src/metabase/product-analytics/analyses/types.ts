@@ -42,6 +42,8 @@ export type DrillVizSettingsQueries = {
 export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   options: ToolbarOptions;
   SetupSettings: ComponentType<SetupSettingsProps<K>>;
+  /** The settings that are changed less often, on a tab of their own. */
+  AdvancedSettings?: ComponentType<SetupSettingsProps<K>>;
   getTitle: (info: LibAnalysis.AnalysisDisplayInfo<K>) => string;
   getDisplay: (info: LibAnalysis.AnalysisDisplayInfo<K>) => CardDisplayType;
   /** The chart settings the analysis derives, with the picked colors. */
