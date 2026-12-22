@@ -1302,7 +1302,7 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
       await findTableNameInput("Orphan Transform Table"),
     ).toBeInTheDocument();
     expect(
-      within(getTableSection()).getByText("Transform does not exist anymore"),
+      within(getTableSection()).getByText("Transform not available"),
     ).toBeInTheDocument();
     expect(
       within(getTableSection()).getByPlaceholderText("Select a data source"),
@@ -1320,7 +1320,7 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
       }),
     ).not.toBeInTheDocument();
     expect(
-      within(getTableSection()).queryByText("Transform does not exist anymore"),
+      within(getTableSection()).queryByText("Transform not available"),
     ).not.toBeInTheDocument();
   });
 
