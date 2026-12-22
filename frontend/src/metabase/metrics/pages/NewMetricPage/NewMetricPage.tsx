@@ -66,7 +66,10 @@ export function NewMetricPage({
     );
   }, [datasetQuery, uiState.lastRunResult, uiState.lastRunQuery]);
 
-  const validationResult = useMemo(() => getValidationResult(query), [query]);
+  const validationResult = useMemo(
+    () => getValidationResult(query, Lib.requiredFilterViolation(query)),
+    [query],
+  );
 
   const defaultValues = useMemo(
     () => ({

@@ -10,6 +10,7 @@ export interface TimeseriesFilterPickerProps {
   stageIndex: number;
   column: Lib.ColumnMetadata;
   filter?: Lib.FilterClause;
+  allowClear?: boolean;
   onChange: (newFilter: Lib.ExpressionClause | undefined) => void;
 }
 
@@ -18,6 +19,7 @@ export function TimeseriesFilterPicker({
   stageIndex,
   column,
   filter,
+  allowClear = true,
   onChange,
 }: TimeseriesFilterPickerProps) {
   const [isOpened, setIsOpened] = useState(false);
@@ -54,6 +56,7 @@ export function TimeseriesFilterPicker({
           stageIndex={stageIndex}
           column={column}
           filter={filter}
+          allowClear={allowClear}
           onChange={handleFilterChange}
         />
       </Popover.Dropdown>

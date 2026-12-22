@@ -1,12 +1,12 @@
 import { useElementSize } from "@mantine/hooks";
-import { type ComponentType, type ReactNode, useMemo } from "react";
-import { t } from "ttag";
+import type { ComponentType, ReactNode } from "react";
+import { c, t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { NativeQueryPreview } from "metabase/querying/notebook/components/NativeQueryPreview";
-import { getRequiredFilterState } from "metabase/querying/required-filter";
+import { RequiredFilterPrompt } from "metabase/querying/required-filter";
 import { Center, Flex, Modal } from "metabase/ui";
-import type * as Lib from "metabase-lib";
+import * as Lib from "metabase-lib";
 import type { DatasetQuery } from "metabase-types/api";
 
 import { useQueryEditor } from "../../hooks/use-query-editor";
@@ -58,6 +58,7 @@ export function QueryEditor({
 }: QueryEditorProps) {
   const {
     question,
+    requiredFilter,
     editedQuestionId,
     error,
     result,
@@ -65,7 +66,7 @@ export function QueryEditor({
     selectedText,
     isLoading,
     isNative,
-    isRunnable: isQueryRunnable,
+    isRunnable,
     isRunning,
     isResultDirty,
     setQuestion,
@@ -92,19 +93,6 @@ export function QueryEditor({
     onChangeUiState,
     onRunQueryStart,
   });
-
-  const requiredFilterOptions = uiOptions?.requiredFilter;
-  const requiredFilter = useMemo(
-    () =>
-      requiredFilterOptions && question
-        ? getRequiredFilterState(
-            question,
-            requiredFilterOptions.originalQuestion,
-          )
-        : undefined,
-    [question, requiredFilterOptions],
-  );
-  const isRunnable = isQueryRunnable && !requiredFilter?.violation;
 
   const { ref, height: availableHeight } = useElementSize();
 
@@ -179,6 +167,28 @@ export function QueryEditor({
               isRunnable={isRunnable}
               isRunning={isRunning}
               isResultDirty={isResultDirty}
+              emptyStateMessage={
+                requiredFilter?.violation ? (
+                  <RequiredFilterPrompt
+                    query={question.query()}
+                    violation={requiredFilter.violation}
+                    onAddFilter={
+                      uiOptions?.readOnly
+                        ? undefined
+                        : (filter) =>
+                            setQuestion(
+                              question.setQuery(
+                                Lib.filter(question.query(), 0, filter),
+                              ),
+                            )
+                    }
+                    message={(trigger) =>
+                      c("{0} is a column name")
+                        .jt`Add a filter on ${trigger} to run this query`
+                    }
+                  />
+                ) : undefined
+              }
               onRunQuery={runQuery}
               onCancelQuery={cancelQuery}
             />

@@ -9,14 +9,13 @@ import {
   Notebook,
   type NotebookProps,
 } from "metabase/querying/notebook/components/Notebook";
-import { getPreExistingQuestionId } from "metabase/querying/required-filter";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
 import { Box, Flex, rem } from "metabase/ui";
 
 import { setNotebookNativePreviewSidebarWidth } from "../../../../actions";
 import {
-  getOriginalQuestion,
+  getPreExistingQuestionId,
   getRequiredFilterState,
   getUiControls,
 } from "../../../../store/selectors";
@@ -57,7 +56,7 @@ export const NotebookContainer = ({
   const { isShowingNotebookNativePreview, notebookNativePreviewSidebarWidth } =
     useSelector(getUiControls);
   const requiredFilter = useSelector(getRequiredFilterState);
-  const originalQuestion = useSelector(getOriginalQuestion);
+  const editedQuestionId = useSelector(getPreExistingQuestionId);
 
   const renderNativePreview =
     isShowingNotebookNativePreview &&
@@ -146,7 +145,7 @@ export const NotebookContainer = ({
             isDirty={isDirty}
             isRunnable={isRunnable}
             requiredFilter={requiredFilter}
-            editedQuestionId={getPreExistingQuestionId(originalQuestion)}
+            editedQuestionId={editedQuestionId}
             isResultDirty={isResultDirty}
             reportTimezone={reportTimezone}
             readOnly={readOnly}

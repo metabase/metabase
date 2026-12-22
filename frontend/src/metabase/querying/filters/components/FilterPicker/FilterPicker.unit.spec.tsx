@@ -85,6 +85,8 @@ function createQueryWithCustomNumberFilter() {
 type SetupOpts = {
   query?: Lib.Query;
   filter?: Lib.FilterClause;
+  allowColumnChange?: boolean;
+  onClose?: () => void;
 };
 
 type WidgetTestCase = [
@@ -154,7 +156,12 @@ const WIDGET_TEST_CASES: WidgetTestCase[] = [
   ],
 ];
 
-function setup({ query = createQuery(), filter }: SetupOpts = {}) {
+function setup({
+  query = createQuery(),
+  filter,
+  allowColumnChange,
+  onClose,
+}: SetupOpts = {}) {
   const onSelect = jest.fn();
 
   setupFieldsValuesEndpoints([PRODUCT_CATEGORY_VALUES, PRODUCT_VENDOR_VALUES]);
@@ -166,7 +173,9 @@ function setup({ query = createQuery(), filter }: SetupOpts = {}) {
       stageIndex={0}
       filter={filter}
       filterIndex={0}
+      allowColumnChange={allowColumnChange}
       onSelect={onSelect}
+      onClose={onClose}
     />,
     { storeInitialState },
   );
@@ -446,6 +455,77 @@ describe("FilterPicker", () => {
         values: [100],
       });
       expect(getNextFilterColumnName()).toBe("Total");
+    });
+
+    describe("when allowColumnChange is false", () => {
+      it("hides the back button on a column filter while still allowing value edits", async () => {
+        const { query, getNextFilter, getNextFilterColumnName } = setup({
+          ...createQueryWithNumberFilter({ operator: ">", values: [10] }),
+          allowColumnChange: false,
+        });
+
+        expect(screen.queryByLabelText("Back")).not.toBeInTheDocument();
+
+        const input = screen.getByLabelText("Filter value");
+        await userEvent.clear(input);
+        await userEvent.type(input, "250");
+        await userEvent.click(screen.getByText("Update filter"));
+
+        expect(Lib.numberFilterParts(query, 0, getNextFilter())).toMatchObject({
+          operator: ">",
+          values: [250],
+        });
+        expect(getNextFilterColumnName()).toBe("Total");
+      });
+
+      it("lets a relative date filter switch date types without returning to the column list", async () => {
+        const { getNextFilterColumnName } = setup({
+          ...createQueryWithRelativeDateFilter({
+            value: -30,
+            unit: "day",
+          }),
+          allowColumnChange: false,
+        });
+
+        await userEvent.click(screen.getByLabelText("Back"));
+
+        expect(
+          await screen.findByText("Fixed date range…"),
+        ).toBeInTheDocument();
+        expect(screen.queryByLabelText("Back")).not.toBeInTheDocument();
+        expect(
+          screen.queryByPlaceholderText("Find..."),
+        ).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByText("Today"));
+
+        expect(getNextFilterColumnName()).toBe("Created At");
+      });
+
+      it("disables back navigation and closes on cancel for an expression filter", async () => {
+        const onClose = jest.fn<void, []>();
+        setup({
+          ...createQueryWithNullStringFilter(),
+          allowColumnChange: false,
+          onClose,
+        });
+
+        const editor = await screen.findByTestId(
+          "custom-expression-query-editor",
+        );
+        await waitFor(() => expect(editor).toHaveProperty("readOnly", false));
+
+        expect(
+          screen.getByRole("button", { name: /Custom Expression/i }),
+        ).toBeDisabled();
+
+        await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(
+          screen.queryByPlaceholderText("Find..."),
+        ).not.toBeInTheDocument();
+      });
     });
   });
 

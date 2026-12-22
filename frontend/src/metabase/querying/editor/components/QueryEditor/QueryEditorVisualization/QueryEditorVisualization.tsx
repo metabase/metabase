@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { DebouncedFrame } from "metabase/common/components/DebouncedFrame";
 import type Question from "metabase-lib/v1/Question";
 import type { Dataset, RawSeries } from "metabase-types/api";
@@ -14,6 +16,7 @@ type QueryEditorVisualizationProps = {
   isRunnable: boolean;
   isRunning: boolean;
   isResultDirty: boolean;
+  emptyStateMessage?: ReactNode;
   onRunQuery: () => Promise<void>;
   onCancelQuery: () => void;
 };
@@ -26,6 +29,7 @@ export function QueryEditorVisualization({
   isRunnable,
   isRunning,
   isResultDirty,
+  emptyStateMessage,
   onRunQuery,
   onCancelQuery,
 }: QueryEditorVisualizationProps) {
@@ -42,6 +46,7 @@ export function QueryEditorVisualization({
         isResultDirty={isResultDirty}
         isNativeEditorOpen={isNative}
         isDirtyStateShownForError={!isNative}
+        emptyStateMessage={emptyStateMessage}
         runQuestionQuery={onRunQuery}
         cancelQuery={onCancelQuery}
       />

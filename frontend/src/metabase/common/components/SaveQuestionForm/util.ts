@@ -1,5 +1,5 @@
 import { P, match } from "ts-pattern";
-import { t } from "ttag";
+import { c, t } from "ttag";
 
 import {
   canonicalCollectionId,
@@ -7,6 +7,7 @@ import {
 } from "metabase/common/collections/utils";
 import { trackMetricCreated } from "metabase/common/data-studio/analytics";
 import { isNullOrUndefined } from "metabase/utils/types";
+import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type { CardType, CollectionId, User } from "metabase-types/api";
 
@@ -234,3 +235,55 @@ export const getPlaceholder = (cardType: CardType): string =>
     .with("model", () => t`What is the name of your model?`)
     .with("metric", () => t`What is the name of your metric?`)
     .exhaustive();
+
+/**
+ * Returns the required filter violation that blocks saving `question` as a new card, or `null` when creating a new
+ * card is allowed (including an unmodified copy of a saved card, which `POST /api/card` treats as a copy).
+ */
+export const getSaveAsNewRequiredFilterViolation = ({
+  question,
+  originalQuestion,
+}: {
+  question: Question;
+  originalQuestion: Question | null | undefined;
+}): Lib.RequiredFilterViolation | null => {
+  const isUnchangedSavedCopy =
+    originalQuestion != null &&
+    originalQuestion.isSaved() &&
+    !question.isQueryDirtyComparedTo(originalQuestion);
+  if (isUnchangedSavedCopy) {
+    return null;
+  }
+
+  return Lib.requiredFilterViolation(question.query());
+};
+
+/** Formats the explanation for why `question` cannot be saved as a new card without a required filter. */
+export const getSaveAsNewRequiredFilterMessage = (
+  query: Lib.Query,
+  violation: Lib.RequiredFilterViolation,
+): string => {
+  const columnName = Lib.displayInfo(query, 0, violation.column).displayName;
+  return c("{0} is a column name")
+    .t`Add a filter on ${columnName} to save as a new question`;
+};
+
+/**
+ * Returns the explanation message when saving `question` as a new card would be rejected by the starting table's
+ * required filter, or `null` when creating a new card is allowed.
+ */
+export const getSaveAsNewBlockedMessage = ({
+  question,
+  originalQuestion,
+}: {
+  question: Question;
+  originalQuestion: Question | null;
+}): string | null => {
+  const violation = getSaveAsNewRequiredFilterViolation({
+    question,
+    originalQuestion,
+  });
+  return violation
+    ? getSaveAsNewRequiredFilterMessage(question.query(), violation)
+    : null;
+};

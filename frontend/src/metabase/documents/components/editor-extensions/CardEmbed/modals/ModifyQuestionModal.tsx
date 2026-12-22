@@ -62,7 +62,10 @@ export const ModifyQuestionModal = ({
 
   // The modified question is saved as a new card, so the rule applies to it as to a new question
   const requiredFilter = useMemo(
-    () => modifiedQuestion && getRequiredFilterState(modifiedQuestion, null),
+    () =>
+      modifiedQuestion
+        ? getRequiredFilterState(modifiedQuestion, null)
+        : undefined,
     [modifiedQuestion],
   );
 
@@ -144,7 +147,7 @@ export const ModifyQuestionModal = ({
               reportTimezone={reportTimezone}
               hasVisualizeButton={false}
               updateQuestion={handleUpdateQuestion}
-              requiredFilter={requiredFilter ?? undefined}
+              requiredFilter={requiredFilter}
             />
           </Box>
           <Modal.Footer>

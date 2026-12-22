@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { useMount, usePrevious } from "react-use";
-import { t } from "ttag";
+import { c, t } from "ttag";
 
 import {
   ActionButton,
@@ -31,7 +31,10 @@ import { getInitialEditorHeight } from "metabase/querying/components/NativeQuery
 import { QueryVisualization } from "metabase/querying/components/QueryVisualization";
 import { SnippetSidebar } from "metabase/querying/components/SnippetSidebar";
 import { MODAL_TYPES } from "metabase/querying/constants";
-import { getPreExistingQuestionId } from "metabase/querying/required-filter";
+import {
+  RequiredFilterPrompt,
+  getRequiredColumnName,
+} from "metabase/querying/required-filter";
 import { connect, useDispatch, useSelector } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
 import type { DatasetEditorTab, QueryBuilderMode } from "metabase/redux/store";
@@ -71,6 +74,7 @@ import {
   getIsResultDirty,
   getMetadataDiff,
   getOriginalQuestion,
+  getPreExistingQuestionId,
   getRequiredFilterState,
   getResultsMetadata,
   getVisualizationSettings,
@@ -322,13 +326,15 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
   } = props;
 
   const requiredFilter = useSelector(getRequiredFilterState);
-  const editedQuestionId = getPreExistingQuestionId(
-    useSelector(getOriginalQuestion),
-  );
+  const editedQuestionId = useSelector(getPreExistingQuestionId);
+  const requiredColumnName =
+    requiredFilter?.violation &&
+    getRequiredColumnName(question.query(), requiredFilter.violation);
 
   const dispatch = useDispatch();
   const visualizationResultProps = useVisualizationResultQBProps();
   const { isNative, isEditable } = Lib.queryDisplayInfo(question.query());
+  const canAddRequiredFilter = isEditable && !question.isArchived();
   const [modalOpened, { open: openModal, close: closeModal }] = useDisclosure();
 
   const fields = useMemo(
@@ -643,9 +649,14 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
     isDirty &&
     (!isNative || !isResultDirty) &&
     fields.every((field) => field.display_name) &&
-    Lib.canSave(question.query(), question.type());
+    Lib.canSave(question.query(), question.type()) &&
+    !requiredFilter?.violation;
 
   const saveButtonTooltipLabel = useMemo(() => {
+    if (requiredColumnName) {
+      return c("{0} is a column name")
+        .t`Add a filter on ${requiredColumnName} to save this model`;
+    }
     if (
       isNative &&
       isDirty &&
@@ -654,7 +665,7 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
     ) {
       return t`You must run the query before you can save this model`;
     }
-  }, [isNative, isDirty, isResultDirty, question]);
+  }, [requiredColumnName, isNative, isDirty, isResultDirty, question]);
 
   const sidebar = getSidebar(
     { ...props, modelIndexes },
@@ -704,21 +715,22 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
           >{t`Cancel`}</Button>,
           <Tooltip
             key="save"
-            refProp="innerRef"
             label={saveButtonTooltipLabel}
             disabled={!saveButtonTooltipLabel}
           >
-            <ActionButton
-              ref={saveButtonRef}
-              key="save"
-              disabled={!canSaveChanges}
-              actionFn={handleSave}
-              normalText={question.isSaved() ? t`Save changes` : t`Save`}
-              activeText={t`Saving…`}
-              failedText={t`Save failed`}
-              successText={t`Saved`}
-              variant="on-dark-primary"
-            />
+            {/* A disabled button gets no hover events, so the tooltip needs a wrapper as its target */}
+            <Box w="fit-content">
+              <ActionButton
+                ref={saveButtonRef}
+                disabled={!canSaveChanges}
+                actionFn={handleSave}
+                normalText={question.isSaved() ? t`Save changes` : t`Save`}
+                activeText={t`Saving…`}
+                failedText={t`Save failed`}
+                successText={t`Saved`}
+                variant="on-dark-primary"
+              />
+            </Box>
           </Tooltip>,
         ]}
       />
@@ -790,6 +802,29 @@ const DatasetEditorInnerView = (props: DatasetEditorInnerProps) => {
                     )
                   }
                   errorAction={<FixSqlQueryButton />}
+                  emptyStateMessage={
+                    requiredFilter?.violation ? (
+                      <RequiredFilterPrompt
+                        query={question.query()}
+                        violation={requiredFilter.violation}
+                        onAddFilter={
+                          canAddRequiredFilter
+                            ? (filter) => {
+                                void updateQuestion(
+                                  question.setQuery(
+                                    Lib.filter(question.query(), 0, filter),
+                                  ),
+                                );
+                              }
+                            : undefined
+                        }
+                        message={(trigger) =>
+                          c("{0} is a column name")
+                            .jt`Add a filter on ${trigger} to run this model`
+                        }
+                      />
+                    ) : undefined
+                  }
                 />
               )}
             </DebouncedFrame>

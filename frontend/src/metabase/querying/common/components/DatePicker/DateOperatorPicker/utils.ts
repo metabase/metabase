@@ -18,13 +18,15 @@ import type { OperatorOption, OptionType } from "./types";
 
 export function getAvailableOptions(
   availableOperators: DatePickerOperator[],
+  allowClear = true,
 ): OperatorOption[] {
   return OPERATOR_OPTIONS.filter(
     (option) =>
-      option.operators.length === 0 ||
-      option.operators.some((operator) =>
-        availableOperators.includes(operator),
-      ),
+      (allowClear || option.value !== "none") &&
+      (option.operators.length === 0 ||
+        option.operators.some((operator) =>
+          availableOperators.includes(operator),
+        )),
   );
 }
 
