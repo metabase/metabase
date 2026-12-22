@@ -20,6 +20,7 @@
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.content]
    [metabase.mcp.v2.tools.query :as tools.query]
+   [metabase.permissions.core :as perms]
    [metabase.query-processor.core :as qp]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
@@ -237,6 +238,34 @@
                 (is (nil? (:next_cursor body)))
                 (is (empty? (get-in stored [:stages 0 :order-by])))
                 (is (nil? (:notebook_warnings body)))))))))))
+
+(deftest validate-only-checks-permissions-test
+  (testing "validate_only refuses a query the user cannot run, and mints no handle"
+    (mt/with-premium-features #{}
+      (mt/with-temp [:model/Card {model-id :id} {:type          :model
+                                                 :dataset_query (let [mp (mt/metadata-provider)]
+                                                                  (lib/query mp (lib.metadata/table mp (mt/id :venues))))}]
+        (mt/with-model-cleanup [:model/McpQueryHandle]
+          (let [sid   (str (random-uuid))
+                query {:lib/type "mbql/query"
+                       :stages   [{:lib/type "mbql.stage/mbql", :source-card model-id}]}
+                {:keys [query_handle]}
+                (mt/with-test-user :rasta
+                  (payload (call! sid {:query query, :row_limit 5})))]
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :blocked)
+              (mt/with-test-user :rasta
+                (doseq [[input value] {:query query, :query_handle query_handle}]
+                  (testing input
+                    (let [handles (t2/count :model/McpQueryHandle)
+                          outcome (call! sid {input value, :validate_only true})]
+                      (is (dispatch-error? outcome))
+                      (is (= (str "The user does not have access to all the data that this query reads, so it cannot "
+                                  "run.\n"
+                                  "Tell the user that they need access to that data. "
+                                  "Do not retry with other columns or with another query on the same source.")
+                             (response-text outcome)))
+                      (is (= handles (t2/count :model/McpQueryHandle))))))))))))))
 
 ;;; ------------------------------------------------ Cursor paging -------------------------------------------------
 

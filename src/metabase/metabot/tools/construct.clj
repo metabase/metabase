@@ -1432,39 +1432,81 @@
 
         nil))))
 
-(defn- check-query-preprocessing!
+(defn- check-failure->agent-error
+  "The agent error for the exception `e` that stopped the check of a built query, or nil when the agent should not be
+  told about it."
+  [e]
+  (let [chain   (u/full-exception-chain e)
+        message (preprocessing-rejection-message (ex-cause e))]
+    (cond
+      ;; the original message can name the user attribute and hold its value, so the agent gets neither
+      (some (comp :access-policy-error? ex-data) chain)
+      (ex-info "The access rules for this data cannot be applied to the user, so no query on it can run."
+               {:agent-error? true
+                :error        :query-access-rules-failed
+                :status-code  403}
+               e)
+
+      ;; the original message can name a table that the agent cannot see
+      (some (comp :inactive-table? ex-data) chain)
+      (ex-info "A table that this query reads is no longer active, so no query on it can run."
+               {:agent-error? true
+                :error        :query-source-unavailable
+                :status-code  400}
+               e)
+
+      (some #(and (= :disabled-feature (:type %)) (:card-id %)) (map ex-data chain))
+      (ex-info "Nested queries are disabled, so no query on a saved question, model or metric can run."
+               {:agent-error? true
+                :error        :query-source-unavailable
+                :status-code  400}
+               e)
+
+      (and (= :qp (:type (ex-data e)))
+           (:fn (ex-data e))
+           message
+           (not-any? #(or (= 403 (:status-code (ex-data %)))
+                          (instance? java.sql.SQLException %)
+                          (contains? (ex-data %) :toucan2/context-trace)) chain))
+      (ex-info (str (appearance/application-name) " could not prepare this query to run: "
+                    message)
+               {:agent-error? true
+                :error        :query-preprocessing-failed
+                :status-code  400}
+               e))))
+
+(defn check-query-runnable!
+  "Throw an agent error when `query` has a known query error, or the current user cannot run it.
+
+  Any other failure of the check is logged, and does not throw."
   [query]
-  (try
-    (qp/preprocess query)
-    (catch Throwable e
-      (let [chain   (u/full-exception-chain e)
-            message (preprocessing-rejection-message (ex-cause e))]
-        (if (and (= :qp (:type (ex-data e)))
-                 (:fn (ex-data e))
-                 message
-                 (not-any? #(or (= 403 (:status-code (ex-data %)))
-                                (instance? java.sql.SQLException %)
-                                (contains? (ex-data %) :toucan2/context-trace)) chain))
-          (throw (ex-info (str (appearance/application-name) " could not prepare this query to run: "
-                               message)
-                          {:agent-error? true
-                           :error        :query-preprocessing-failed
-                           :status-code  400}
-                          e))
-          (log/warn e "Could not preprocess the constructed Metabot query"))))))
+  (when-not (try
+              (if api/*current-user-id*
+                (shared.content-store/run-permitted? query)
+                (some? (qp/preprocess query)))
+              (catch Throwable e
+                (if-let [agent-error (check-failure->agent-error e)]
+                  (throw agent-error)
+                  (do (log/warn e "Could not check the constructed Metabot query")
+                      true))))
+    (throw (ex-info "The user does not have access to all the data that this query reads, so it cannot run."
+                    {:agent-error? true
+                     :error        :query-not-permitted
+                     :status-code  403}))))
 
 (defn execute-representations-query
   "Run `external-query` through the representations pipeline. See
   [[execute-representations-query*]] for the pipeline itself.
 
-  With `:preprocess-check?` in `opts`, it checks the built query before returning it. Known query errors become
-  agent errors; other preprocessing failures are logged and ignored."
+  With `:preprocess-check?` in `opts`, it checks that the current user can run the built query before returning it.
+  Known query errors and refusals by the query processor become agent errors; other failures of the check are logged
+  and ignored."
   ([external-query]
    (execute-representations-query external-query nil))
   ([external-query {:keys [preprocess-check?]}]
    (u/prog1 (execute-representations-query* external-query)
      (when preprocess-check?
-       (check-query-preprocessing! (get-in <> [:structured-output :query]))))))
+       (check-query-runnable! (get-in <> [:structured-output :query]))))))
 
 (defn- query-json->llm-content
   "Render the portable repr-form `query-json` map as the JSON code block embedded inside

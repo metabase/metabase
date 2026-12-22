@@ -199,26 +199,30 @@
                     (or (:permissions-error? data) (= 403 (:status-code data))))
                  (u/full-exception-chain e))))
 
-(defn card-sources-accessible?
+(defn run-permitted?
   "Whether the query processor's own permission check lets the current user run `normalized`.
 
-  Always true for an admin, without running the check. Throws when the check fails for a reason that is not a
-  permission refusal."
+  Throws when the check fails for a reason that is not a permission refusal."
+  [normalized]
+  (try
+    ;; the run path preprocesses as the current user, then checks the preprocessed query: that is where the
+    ;; saved questions under a card, their result_metadata and the EE block rule are checked
+    (qp.setup/with-qp-setup [query normalized]
+      (qp.perms/check-query-permissions* (qp.preprocess/preprocess query))
+      true)
+    (catch clojure.lang.ExceptionInfo e
+      ;; preprocessing wraps a refusal from a middleware in a `:type :qp` error, and a refusal such as the
+      ;; database-routing destination check carries only `:status-code 403`
+      (if (permission-refusal? e)
+        false
+        (throw e)))))
+
+(defn card-sources-accessible?
+  "[[run-permitted?]], but always true for an admin, without running the check."
   [normalized]
   ;; an admin has every data permission, so skip the preprocess
   (or api/*is-superuser?*
-      (try
-        ;; the run path preprocesses as the current user, then checks the preprocessed query: that is where the
-        ;; saved questions under a card, their result_metadata and the EE block rule are checked
-        (qp.setup/with-qp-setup [query normalized]
-          (qp.perms/check-query-permissions* (qp.preprocess/preprocess query))
-          true)
-        (catch clojure.lang.ExceptionInfo e
-          ;; preprocessing wraps a refusal from a middleware in a `:type :qp` error, and a refusal such as the
-          ;; database-routing destination check carries only `:status-code 403`
-          (if (permission-refusal? e)
-            false
-            (throw e))))))
+      (run-permitted? normalized)))
 
 (defn- preprocessing-failure?
   "Whether `e` is the failure of a preprocessing middleware, which the query processor wraps with the middleware as

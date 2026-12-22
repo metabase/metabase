@@ -130,22 +130,33 @@
     (lib/filter (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                 (lib/> (lib.metadata/field mp (mt/id :orders :total)) 10))))
 
-(defn- check-sandbox-attribute-error! [attributes message]
+(defn- check-access-rules-refusal!
+  "Check that both construct tools refuse `query` with the declared access rules error, whose text has none of
+  `hidden-texts`."
+  [query & hidden-texts]
+  (doseq [tool [construct/construct-notebook-query-tool
+                slackbot-query/slackbot-construct-notebook-query-tool]]
+    (let [{:keys [class code text]} (test-util/tool-failure tool {:query query :reasoning "count venues"})]
+      (is (= :recoverable class))
+      (is (= :metabase.metabot.tools.recoverable.pipeline/query-access-rules-failed code))
+      (doseq [hidden-text hidden-texts]
+        (is (not (str/includes? (str text) hidden-text)))))))
+
+(defn- check-sandbox-attribute-refusal! [attributes run-message & hidden-texts]
   (met/with-gtaps! {:gtaps {:venues {:query (let [mp (mt/metadata-provider)]
                                               (lib/query mp (lib.metadata/table mp (mt/id :venues))))
                                      :remappings {:cat ["variable" [:field (mt/id :venues :category_id) nil]]}}}
                     :attributes attributes}
     (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
     (let [query (count-query "VENUES")]
-      (doseq [tool [construct/construct-notebook-query-tool
-                    slackbot-query/slackbot-construct-notebook-query-tool]]
-        (let [built (get-in (test-util/call-tool tool {:query query :reasoning "count venues"})
-                            [:structured-output :query])]
-          (is (map? built))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo message (qp/process-query built))))))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo run-message
+                            (qp/process-query (get-in (construct/execute-representations-query query)
+                                                      [:structured-output :query])))
+          "precondition: the query processor refuses to run the query")
+      (apply check-access-rules-refusal! query hidden-texts))))
 
-(deftest construct-tools-allow-missing-sandbox-attribute-test
-  (check-sandbox-attribute-error! {"something_random" 50} #"Query requires user attribute `cat`"))
+(deftest construct-tools-refuse-missing-sandbox-attribute-test
+  (check-sandbox-attribute-refusal! {"something_random" 50} #"Query requires user attribute `cat`" "`cat`"))
 
 (deftest construct-tools-preprocess-sandboxed-queries-test
   (met/with-gtaps! {:gtaps {:orders {:query (orders-sandbox-query)}}}
@@ -170,8 +181,104 @@
         (is (zero? @compilations))
         (is (zero? @executions))))))
 
-(deftest construct-tools-allow-invalid-sandbox-attribute-test
-  (check-sandbox-attribute-error! {"cat" "a"} #"User attribute `cat` value `a` cannot be coerced"))
+(deftest construct-tools-refuse-invalid-sandbox-attribute-test
+  (check-sandbox-attribute-refusal! {"cat" "secret"} #"User attribute `cat` value `secret` cannot be coerced"
+                                    "`cat`" "secret")
+  (check-sandbox-attribute-refusal! {"cat" ["1" "2"]} #"User attribute `cat` must be a single value" "`cat`"))
+
+(defn- venues-query []
+  {:lib/type "mbql/query"
+   :stages   [{:lib/type     "mbql.stage/mbql"
+               :source-table [(t2/select-one-fn :name :model/Database :id (mt/id)) "PUBLIC" "VENUES"]}]})
+
+(deftest construct-tools-refuse-bad-routing-attribute-test
+  (mt/with-premium-features #{:database-routing}
+    (mt/with-temp [:model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db_name"}]
+      (doseq [attributes [{} {"db_name" "secret-slug"}]]
+        (mt/with-temp-vals-in-db :model/User (mt/user->id :rasta) {:login_attributes attributes}
+          (mt/with-test-user :rasta
+            (check-access-rules-refusal! (venues-query) "db_name" "secret-slug")))))))
+
+(deftest construct-tools-refuse-bad-impersonation-attribute-test
+  (mt/with-premium-features #{:advanced-permissions}
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/ConnectionImpersonation _ {:db_id     (mt/id)
+                                                       :group_id  (:id (perms/all-users-group))
+                                                       :attribute "db_role"}]
+        (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :unrestricted)
+        (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/create-queries :query-builder)
+        (doseq [attributes [{} {"db_role" ""}]]
+          (mt/with-temp-vals-in-db :model/User (mt/user->id :rasta) {:login_attributes attributes}
+            (mt/with-test-user :rasta
+              (check-access-rules-refusal! (venues-query) "db_role"))))))))
+
+(deftest construct-tools-refuse-conflicting-access-rules-test
+  (testing "two impersonation policies that read different attributes"
+    (mt/with-premium-features #{:advanced-permissions}
+      (mt/with-no-data-perms-for-all-users!
+        (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                       :model/PermissionsGroupMembership _ {:group_id group-id, :user_id (mt/user->id :rasta)}
+                       :model/ConnectionImpersonation    _ {:db_id     (mt/id)
+                                                            :group_id  (:id (perms/all-users-group))
+                                                            :attribute "db_role"}
+                       :model/ConnectionImpersonation    _ {:db_id     (mt/id)
+                                                            :group_id  group-id
+                                                            :attribute "other_role"}]
+          (doseq [group [(perms/all-users-group) group-id]]
+            (perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted)
+            (perms/set-database-permission! group (mt/id) :perms/create-queries :query-builder))
+          (mt/with-temp-vals-in-db :model/User (mt/user->id :rasta) {:login_attributes {"db_role"    "a"
+                                                                                        "other_role" "b"}}
+            (mt/with-test-user :rasta
+              (check-access-rules-refusal! (venues-query) "db_role" "other_role")))))))
+  (testing "two sandboxes on one table"
+    (met/with-gtaps! {:gtaps {:venues {}}}
+      (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                     :model/PermissionsGroupMembership _ {:group_id group-id, :user_id (mt/user->id :rasta)}
+                     :model/Sandbox                    _ {:group_id group-id, :table_id (mt/id :venues)}]
+        (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
+        (mt/with-test-user :rasta
+          (check-access-rules-refusal! (count-query "VENUES") (:email (mt/fetch-user :rasta))))))))
+
+(deftest construct-tools-check-source-card-permissions-test
+  (mt/with-premium-features #{:advanced-permissions}
+    (let [mp     (mt/metadata-provider)
+          venues (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+      (mt/with-temp [:model/Card {model-id :id} {:type :model, :dataset_query venues}
+                     :model/Card {outer-eid :entity_id} {:name          "Outer model"
+                                                         :type          :model
+                                                         :dataset_query (lib/query mp (lib.metadata/card mp model-id))}
+                     :model/Card {metric-eid :entity_id} {:type          :metric
+                                                          :table_id      (mt/id :venues)
+                                                          :dataset_query (lib/aggregate venues (lib/count))}]
+        (mt/with-no-data-perms-for-all-users!
+          (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :unrestricted)
+          (let [stage   {:lib/type "mbql.stage/mbql" :source-card outer-eid}
+                queries [{:lib/type "mbql/query" :stages [stage]}
+                         {:lib/type "mbql/query"
+                          :stages   [(assoc stage :aggregation [["metric" {} metric-eid]])]}]
+                tools   [construct/construct-notebook-query-tool
+                         slackbot-query/slackbot-construct-notebook-query-tool]]
+            (testing "a user who can view the data but not query its table builds a query that runs"
+              (mt/with-test-user :rasta
+                (doseq [query queries, tool tools]
+                  (let [built (get-in (test-util/call-tool tool {:query query :reasoning "venues"})
+                                      [:structured-output :query])]
+                    (is (= :completed (:status (qp/process-query built))))))))
+            (perms/set-table-permission! (perms/all-users-group) (mt/id :venues) :perms/view-data :blocked)
+            (testing "a user who can open the model but not view the table under it gets the declared error"
+              (mt/with-test-user :rasta
+                (doseq [query queries, tool tools]
+                  (let [{:keys [class code text]} (test-util/tool-failure tool {:query query :reasoning "venues"})]
+                    (is (= :recoverable class))
+                    (is (= :metabase.metabot.tools.recoverable.pipeline/query-not-permitted code))
+                    (is (str/includes? text "Do not retry"))
+                    (is (not (re-find #"(?i)venues" text)))))))
+            (testing "an admin still builds the query"
+              (mt/with-test-user :crowberto
+                (doseq [query queries, tool tools]
+                  (is (map? (get-in (test-util/call-tool tool {:query query :reasoning "venues"})
+                                    [:structured-output :query]))))))))))))
 
 (deftest construct-tools-load-native-sandbox-metadata-test
   (doseq [tool [construct/construct-notebook-query-tool

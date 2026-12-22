@@ -42,18 +42,22 @@
                               e))
     e))
 
+(def ^:private server-text-errors
+  "The agent errors whose message is server text, with any other text in it already quoted."
+  #{:query-preprocessing-failed :query-not-permitted :query-access-rules-failed
+    :query-source-unavailable})
+
 (defn- with-recovery-hint
   "`e` rewrapped by [[common/message-ex-info]] with v2's recovery message for its `ex-data` on a line after its
    message, keeping its data and with `e` as the cause, or unchanged when there is none.
 
-   `e`'s message is quoted, except for a preprocessing rejection. The pipeline writes that message from server text
-   and quotes the query processor's text in it."
+   `e`'s message is quoted, except for one of the [[server-text-errors]]."
   [^clojure.lang.ExceptionInfo e]
   (if-let [hint (v2.recovery-hints/recovery-hint (ex-data e))]
     (common/message-ex-info (if-let [text (common/exception-message e)]
                               (message/msg ["%s" "%s"]
                                            (cond-> text
-                                             (= :query-preprocessing-failed (:error (ex-data e))) message/raw)
+                                             (server-text-errors (:error (ex-data e))) message/raw)
                                            hint)
                               hint)
                             (ex-data e)
@@ -75,6 +79,15 @@
        (catch clojure.lang.ExceptionInfo e
          (throw (cond-> (with-schema-detail e)
                   (:agent-error? (ex-data e)) with-recovery-hint)))))))
+
+(defn check-query-runnable!
+  "[[metabot.construct/check-query-runnable!]] with v2 recovery advice on its agent errors ([[with-recovery-hint]])."
+  [query]
+  (try
+    (metabot.construct/check-query-runnable! query)
+    (catch clojure.lang.ExceptionInfo e
+      (throw (cond-> e
+               (:agent-error? (ex-data e)) with-recovery-hint)))))
 
 ;;; ------------------------------------------------ Portable queries ----------------------------------------------
 

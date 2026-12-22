@@ -130,4 +130,16 @@
     :query-preprocessing-failed
     (message/msg ["Fix that part of the query and retry."])
 
+    :query-not-permitted
+    (message/msg [(str "Tell the user that they need access to that data. "
+                       "Do not retry with other columns or with another query on the same source.")])
+
+    :query-access-rules-failed
+    (message/msg [(str "Tell the user to ask an admin to check their groups and user attributes. "
+                       "Do not retry with other columns or with another query on the same source.")])
+
+    :query-source-unavailable
+    (message/msg [(str "Tell the user why the query cannot run. "
+                       "Do not retry with other columns or with another query on the same source.")])
+
     nil))

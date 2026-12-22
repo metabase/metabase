@@ -211,6 +211,7 @@
 
 (defn- validate-only-response!
   [session-id serialized-query prompt warnings]
+  (v2.queries/check-query-runnable! serialized-query)
   (let [counts (cond-> {:query_handle (mint-handle! session-id serialized-query prompt)
                         :returned     0
                         :truncated    false}
