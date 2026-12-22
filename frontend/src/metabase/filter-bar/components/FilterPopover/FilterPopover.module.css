@@ -1,3 +1,8 @@
+.dropdown {
+  /* this is needed on Safari 27.2; without it, the background sometimes disappears in Notebook */
+  will-change: transform;
+}
+
 .dropdown:has(> .valuePicker:empty) {
   display: none;
 }
