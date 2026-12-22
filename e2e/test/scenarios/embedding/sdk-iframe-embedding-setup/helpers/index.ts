@@ -32,6 +32,8 @@ export const visitNewEmbedPage = (
   { waitForResource } = { waitForResource: true },
 ) => {
   cy.intercept("GET", "/api/dashboard/*").as("dashboard");
+  // The Security page also requests /api/dashboard/embeddable
+  cy.intercept("GET", /\/api\/dashboard\/\d+(\?|$)/).as("defaultDashboard");
 
   cy.visit("/embedding/security");
 
@@ -43,7 +45,7 @@ export const visitNewEmbedPage = (
       // mid-re-render is dropped silently and blocks the wizard (EMB-2307).
       // The default dashboard is only chosen once recents and search settle,
       // so under load the request needs the same 40s margin (EMB-2319).
-      cy.wait("@dashboard", { timeout: 40_000 });
+      cy.wait("@defaultDashboard", { timeout: 40_000 });
 
       embedModalEnableEmbedding();
 
