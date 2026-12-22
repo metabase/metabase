@@ -79,6 +79,18 @@
                  (catch clojure.lang.ExceptionInfo e
                    [(ex-message e) (::common/error-category (ex-data e))]))))))))
 
+(deftest resolve-query-source-malformed-stages-test
+  (testing "stages that are not an array of objects are the caller's mistake, not an internal error"
+    (mt/with-current-user (mt/user->id :rasta)
+      (doseq [stages [["orders"] [nil] [{} 1] "orders" {:source-table 1} 1]]
+        (testing (pr-str stages)
+          (is (= ["Invalid inline query. `stages` must be an array of objects." :invalid-query]
+                 (try
+                   (#'v2.question/resolve-query-source {:query {:database (mt/id) :stages stages}} nil v2.tu/all-scopes)
+                   nil
+                   (catch Exception e
+                     [(ex-message e) (::common/error-category (ex-data e))])))))))))
+
 (defn- tag-by-name
   "Template tags are stored on the MBQL 5 stage as a vector (not a map keyed by name — see
    `metabase.lib.schema.template-tag/template-tags`), so tests look up by `:name`."
