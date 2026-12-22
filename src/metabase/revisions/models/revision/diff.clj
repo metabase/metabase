@@ -156,15 +156,6 @@
       (match-1 k v1 v2 identifier)
       (match-2 k v1 v2 identifier names)))
 
-(defn build-sentence
-  "Join parts of a sentence together to build a compound one."
-  [parts]
-  (when (seq parts)
-    (cond
-      (= (count parts) 1) (str (first parts) \.)
-      (= (count parts) 2) (str (first parts) " " (deferred-tru "and")  " " (second parts) \.)
-      :else               (str (first parts) ", " (build-sentence (rest parts))))))
-
 (defn ^:private model-str->i18n-str
   [model-str]
   (case model-str

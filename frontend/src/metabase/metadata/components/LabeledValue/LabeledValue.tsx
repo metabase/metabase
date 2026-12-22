@@ -21,7 +21,7 @@ export const LabeledValue = ({ children, label }: Props) => {
       <Badge
         aria-labelledby={id}
         classNames={{ root: S.badge, label: S.badgeLabel }}
-        size="sm"
+        size="lg"
         variant="light"
       >
         {children}

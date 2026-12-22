@@ -29,7 +29,7 @@ const iframeUrl = METABASE_SITE_URL + "/embed/${type}/" + token +
       .split("\n")
       .join("")
       .replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&")
-      .replace("KEYKEYKEY", ".*")
+      .replace("KEYKEYKEY", "YOUR_EMBEDDING_SECRET")
       .replace("PORTPORTPORT", ".*"),
   );
 };

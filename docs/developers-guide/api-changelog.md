@@ -52,7 +52,9 @@ summary: Breaking changes to the Metabase API, listed by release.
   Eleven of the Agent API scopes are no longer registered scopes: `agent:query`, `agent:query:construct`,
   `agent:query:execute`, `agent:sql:construct`, `agent:sql:execute`, `agent:question:update`,
   `agent:question:execute`, `agent:metric:create`, `agent:metric:update`, `agent:dashboard:update` and
-  `agent:collection:create`. The OAuth server treats them as any other scope that is not registered:
+  `agent:collection:create`. The same goes for three MCP v1 scopes that no surface accepted any more:
+  `agent:viz:mcp-ui:query`, `agent:viz:mcp-ui:drill-through` and `agent:viz:navigate`. The OAuth server treats them
+  as any other scope that is not registered:
 
   - `POST /oauth/register` now drops a scope that is not registered from `scope`, registers the client with the other
     scopes, and returns the stored `scope` in the response. Before, it returned `invalid_client_metadata` for the
@@ -74,6 +76,13 @@ summary: Breaking changes to the Metabase API, listed by release.
   `PUT /api/setting/:key`, in `config.yml`, and as env vars such as `MB_REMOTE_SYNC_URL`. Where a request or a
   `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
   name of every setting renamed with `:deprecated-name`, not only these.
+
+- The in-place search engine is deprecated and will be removed in a future release. `GET /api/search` still accepts
+  `search_engine=in-place` and logs a warning; once the engine is removed, it will serve such a request with the default
+  engine. `MB_SEARCH_ENGINE=in-place` logs a warning at startup. In a remote sync worktree, `GET /api/search` no longer
+  falls back to in-place. Unless in-place is selected, by `search_engine=in-place`, the engine override cookie that
+  parameter sets, or `MB_SEARCH_ENGINE=in-place`, it uses the worktree's index, and returns `503 Service Unavailable`
+  while that index is still being built.
 
 - Search endpoints ignore `model_ancestors` and no longer add `collection.effective_ancestors` to model results.
   To get a collection's ancestors, use `GET /api/collection/:id`.
@@ -183,13 +192,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   `400 Bad Request`.
   - `GET /api/ee/apps/generate/schema`, which returned an app's `src/metabase.schema.ts`, is removed.
   - `POST /api/ee/apps/generate/queries` takes `queries`, the app's questions, each with the `name` to export it
-    under, its `entity_id` and its `query`. It returns `src/metabase.queries.ts` as one object with `path` and
-    `contents`. It no longer takes `collection` or `defineQuery` definitions, and no longer returns the questions'
-    YAML files.
+    under, its `entity_id` and its `query`. It returns the text of `src/metabase.queries.ts` as `text/plain`. It no
+    longer takes `collection` or `defineQuery` definitions, and no longer returns the questions' YAML files.
   - `POST /api/ee/apps/generate/actions` takes `actions`, the app's implicit actions, each with the `name` to export
     it under, its `entity_id`, its `kind`, its `table_id` and optionally its `visualization_settings`, whose hidden
     fields it leaves out of the parameters and whose defaults make a parameter optional, as a run of the action does.
-    It returns `src/metabase.actions.ts` as one object with `path` and `contents`. It no longer takes `collection` or
+    It returns the text of `src/metabase.actions.ts` as `text/plain`. It no longer takes `collection` or
     `defineAction` definitions, and no longer returns the actions' YAML files.
 
 ## Metabase 0.66.2

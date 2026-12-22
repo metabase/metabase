@@ -25,13 +25,6 @@
   (mdb/with-default-worktree-scope
     (analyze/analyze-db! database-id)))
 
-(mu/defn reset-data-sensitivity!
-  "Clear every classifier-written `data_sensitivity` in the Database with `database-id` so the next scan recomputes
-  them."
-  [database-id :- ::lib.schema.id/database]
-  (mdb/with-default-worktree-scope
-    (data-sensitivity/reset-data-sensitivity! database-id)))
-
 (mu/defn scan-data-sensitivity!
   "Scan the Database with `database-id` for data sensitivity regardless of the setting, with `options`."
   [database-id   :- ::lib.schema.id/database
