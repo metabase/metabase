@@ -17,34 +17,18 @@ on:
         required: false
 
 jobs:
-  workflow-summary:
-    name: Stress test inputs
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
-    timeout-minutes: 5
-    steps:
-      - name: Generate workflow summary
-        env:
-          BRANCH: ${{ github.ref_name }}
-          SPEC: ${{ inputs.spec }}
-          BURN_IN: ${{ inputs.burn_in }}
-          GREP: ${{ inputs.grep }}
-          SENDER: ${{ github.event.sender.login }}
-        run: |
-          {
-            echo '**Inputs:**'
-            echo ''
-            echo "- \`branch\`: $BRANCH"
-            echo "- \`spec\`: $SPEC"
-            echo "- \`burn_in\`: $BURN_IN"
-            echo "- \`grep\`: \"$GREP\""
-            echo ''
-            echo "triggered by: @$SENDER"
-          } >> "$GITHUB_STEP_SUMMARY"
-
   frontend-unit-test-stress-test-flake-fix:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    if: >-
+      github.ref == 'refs/heads/experiment/openapi-jest-sigbus-30' &&
+      inputs.burn_in == '30' &&
+      inputs.spec == 'frontend/build/openapi/contracts.unit.spec.ts'
+    runs-on: ubuntu-latest
     timeout-minutes: 60
-    name: Stress test frontend unit test flake fix
+    name: OpenAPI Jest probe (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - name: Prepare front-end environment
@@ -53,17 +37,5 @@ jobs:
         uses: ./.github/actions/prepare-backend
       - name: Build cljs
         run: bun run build:cljs
-      - name: Stress-test ${{ github.event.inputs.spec }} ${{ github.event.inputs.burn_in }} times
-        run: |
-          for ((i=1; i<=BURN_IN; i++)); do
-            if ! bun run jest --runInBand --ci --silent --no-cache \
-              --testPathPatterns "${SPEC}" \
-              --testNamePattern "${GREP}"; then
-              echo "Failed after $i attempts" && break;
-            fi
-          done
-
-        env:
-          BURN_IN: ${{ github.event.inputs.burn_in }}
-          SPEC: ${{ github.event.inputs.spec }}
-          GREP: ${{ github.event.inputs.grep }}
+      - name: Run 10 paired Jest trials
+        run: bash .github/scripts/openapi-jest-probe.sh "${{ matrix.shard }}"
