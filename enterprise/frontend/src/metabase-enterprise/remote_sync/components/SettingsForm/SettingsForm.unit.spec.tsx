@@ -868,7 +868,7 @@ describe("SettingsForm", () => {
     },
   );
 
-  it("syncs custom visualizations of existing setups that didn't sync them when asked", async () => {
+  it("turns on custom visualization sync for an existing setup when the switch is turned on", async () => {
     setup({ isEnabled: true, hasCustomViz: true, syncCustomViz: false });
 
     const customVizSwitch = await screen.findByLabelText(
@@ -883,7 +883,7 @@ describe("SettingsForm", () => {
     });
   });
 
-  it("leaves custom visualization sync alone without custom visualizations", async () => {
+  it("leaves custom visualization sync alone without the custom-viz token feature", async () => {
     setup({ isEnabled: true, hasCustomViz: false });
 
     await userEvent.click(await screen.findByLabelText("Sync transforms"));

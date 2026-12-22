@@ -727,7 +727,7 @@
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-temporary-setting-values [git-sync-custom-viz false]
         (doseq [synced? [true false]]
-          (testing (str "plugins are set to " synced?)
+          (testing (str "plugin sync is set to " synced?)
             (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-custom-viz synced?})
             (is (= synced? (remote-sync/custom-viz-synced?)))))))))
 

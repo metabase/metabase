@@ -183,7 +183,7 @@
         (mt/with-temp-env-var-value! [mb-git-sync-custom-viz false]
           (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true}))))
         (is (false? (setting/get :git-sync-custom-viz))))
-      (testing "a forced pull that deletes none of them starts syncing plugins"
+      (testing "a forced pull that deletes no plugin only here starts syncing plugins"
         (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true})))
         (is (true? (setting/get :git-sync-custom-viz)))
         (is (true? (t2/exists? :model/CustomVizPlugin :identifier "thumbs")))))))
@@ -232,7 +232,7 @@
         (is (nil? (t2/select-one-fn :bundle_hash :model/CustomVizPlugin :id dev-id)))))))
 
 (deftest read-only-instance-without-plugin-sync-accepts-plugin-changes-test
-  (testing "plugins that don't sync are this instance's, so a read-only instance changes them like any other"
+  (testing "plugins that don't sync are this instance's, so a read-only instance uploads, replaces and deletes them"
     (with-plugin-sync [_url :read-only]
       (mt/with-temporary-setting-values [git-sync-custom-viz false]
         (let [{id :id} (upload! 200 (plugin-files "ops" "ops();"))]
