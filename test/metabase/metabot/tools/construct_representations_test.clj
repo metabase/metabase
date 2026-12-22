@@ -4605,7 +4605,7 @@
                     (assoc grouped "order-by" (by (orders "TOTAL")))
                     "not one of its breakouts"]
                    ["a column of an implicit join that is not grouped"
-                    (assoc grouped "order-by" (by category))
+                    (assoc grouped "breakout" [(orders "TOTAL")] "order-by" (by category))
                     "not one of its breakouts"]
                    ["a breakout without an aggregation"
                     {"breakout" [(orders "PRODUCT_ID")], "order-by" (by (orders "TOTAL"))}
@@ -4624,6 +4624,9 @@
                    ["`offset` inside arithmetic"
                     (assoc grouped "order-by" (by ["-" {} ["count" {}] previous]))
                     "sort by a reference to it"]
+                   ["a reference to `offset`, with no breakout"
+                    {"aggregation" [["offset" {} (orders "TOTAL") -1]], "order-by" (by ["aggregation" {} 0])}
+                    "in a later stage"]
                    ["`offset` on plain rows"
                     {"order-by" (by ["offset" {} (orders "TOTAL") -1])}
                     "Sort by a column"]
@@ -4669,28 +4672,62 @@
         (is (str/includes? (:text error) "sort by a reference to it"))))))
 
 (deftest sort-gate-agrees-with-the-query-processor-test
-  (testing "the gate refuses the sorts that fail on H2, and no sort that runs"
+  (testing "the gate refuses these sorts that fail on H2, and none of those that run"
     (mt/test-driver :h2
-      (let [mp      (mt/metadata-provider)
-            orders  (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-            column  (fn [k] (lib.metadata/field mp (mt/id :orders k)))
-            unit    (fn [u] (cond-> (column :created_at) u (lib/with-temporal-bucket u)))
-            query   (fn [aggregation breakout sorted]
-                      (-> (cond-> (lib/aggregate orders aggregation)
-                            breakout (lib/breakout breakout))
-                          (lib/limit 3)
-                          (assoc-in [:stages 0 :order-by] [[:asc {:lib/uuid (str (random-uuid))} (lib/ref sorted)]])))
-            offset  (lib/offset (column :total) -1)
-            runs?   (fn [q] (try (some? (mt/rows (qp/process-query q))) (catch Exception _ false)))
-            passes? (fn [q] (try (some? (repr.repair/assert-sorts-can-run! q)) (catch Exception _ false)))]
-        (doseq [[label q expected]
-                [["month, sorted by the date"      (query (lib/count) (unit :month) (unit nil)) true]
-                 ["month, sorted by the month"     (query (lib/count) (unit :month) (unit :month)) true]
-                 ["month, sorted by the day"       (query (lib/count) (unit :month) (unit :day)) false]
-                 ["the key, sorted by total"       (query (lib/count) (column :id) (column :total)) true]
-                 ["product, sorted by total"       (query (lib/count) (column :product_id) (column :total)) false]
-                 ["one row, sorted by the date"    (query (lib/count) nil (unit nil)) false]
-                 ["every row, sorted by the date"  (query offset nil (unit nil)) true]]]
-          (testing label
-            (is (= expected (passes? q)))
-            (is (= expected (runs? q)))))))))
+      (let [offset-of    (fn [mp f] (lib/offset (f (lib.metadata/field mp (mt/id :orders :total))) -1))
+            orders-query (fn [mp] (lib/query mp (lib.metadata/table mp (mt/id :orders))))]
+        (mt/with-temp [:model/Measure {row-measure-id :id} {:name       "Previous row"
+                                                            :table_id   (mt/id :orders)
+                                                            :definition (let [mp (mt/metadata-provider)]
+                                                                          (lib/aggregate (orders-query mp)
+                                                                                         (offset-of mp identity)))}
+                       :model/Measure {measure-id :id} {:name       "Previous total"
+                                                        :table_id   (mt/id :orders)
+                                                        :definition (let [mp (mt/metadata-provider)]
+                                                                      (lib/aggregate (orders-query mp)
+                                                                                     (offset-of mp lib/sum)))}]
+          (let [mp         (mt/metadata-provider)
+                orders     (orders-query mp)
+                column     (fn [k] (lib.metadata/field mp (mt/id :orders k)))
+                unit       (fn [u] (lib/with-temporal-bucket (column :created_at) u))
+                bins       (fn [k] (lib/with-binning (column k) {:strategy :num-bins, :num-bins 10}))
+                product    (fn [k] (-> (lib.metadata/field mp (mt/id :products k))
+                                       (assoc :fk-field-id (mt/id :orders :product_id)
+                                              :lib/source  :source/implicitly-joinable)))
+                previous   (offset-of mp identity)
+                rounded    (lib/expression orders "Rounded" (lib/round (column :total)))
+                custom     (fn [] (lib/expression-ref rounded "Rounded"))
+                measure    (fn [id] [:measure {:lib/uuid (str (random-uuid))} id])
+                query      (fn [query aggregation breakout sorted]
+                             (-> (cond-> (lib/aggregate query aggregation)
+                                   breakout (lib/breakout breakout))
+                                 (lib/limit 3)
+                                 (assoc-in [:stages 0 :order-by] [[:asc {:lib/uuid (str (random-uuid))}
+                                                                   (cond-> sorted (map? sorted) lib/ref)]])))
+                by-itself  (lib/aggregate orders previous)
+                runs?      (fn [q] (try (some? (mt/rows (qp/process-query q))) (catch Throwable _ false)))
+                passes?    (fn [q] (try (some? (repr.repair/assert-sorts-can-run! q)) (catch Exception _ false)))]
+            (doseq [[label q expected]
+                    [["month, sorted by the date"        (query orders (lib/count) (unit :month) (column :created_at)) true]
+                     ["month, sorted by the month"       (query orders (lib/count) (unit :month) (unit :month)) true]
+                     ["month, sorted by the day"         (query orders (lib/count) (unit :month) (unit :day)) false]
+                     ["month, sorted by another date"    (query orders (lib/count) (unit :month) (product :created_at)) false]
+                     ["the key, sorted by total"         (query orders (lib/count) (column :id) (column :total)) true]
+                     ["product, sorted by total"         (query orders (lib/count) (column :product_id) (column :total)) false]
+                     ["product, sorted by its category"  (query orders (lib/count) (column :product_id) (product :category)) true]
+                     ["user, sorted by category"         (query orders (lib/count) (column :user_id) (product :category)) false]
+                     ["product bins, sorted by category" (query orders (lib/count) (bins :product_id) (product :category)) false]
+                     ["custom column, sorted by itself"  (query rounded (lib/count) (custom) (custom)) true]
+                     ["custom column, sorted by its raw" (query rounded (lib/count) (custom) (column :total)) false]
+                     ["a measure that has an offset"     (query orders (lib/count) (column :product_id) (measure measure-id)) false]
+                     ["one row, sorted by the date"      (query orders (lib/count) nil (column :created_at)) false]
+                     ["one cumulative row, by the date"  (query orders (lib/cum-count) nil (column :created_at)) false]
+                     ["every row, sorted by the date"    (query orders previous nil (column :created_at)) true]
+                     ["every row of a measure, by date"  (query orders (measure row-measure-id) nil (column :created_at)) true]
+                     ["every row, sorted by the offset"  (assoc-in by-itself [:stages 0 :order-by]
+                                                                   [[:asc {:lib/uuid (str (random-uuid))}
+                                                                     (lib/ref (first (lib/aggregations-metadata by-itself)))]])
+                      false]]]
+              (testing label
+                (is (= expected (passes? q)))
+                (is (= expected (runs? q)))))))))))

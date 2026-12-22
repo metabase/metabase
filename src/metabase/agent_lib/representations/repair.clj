@@ -4172,9 +4172,26 @@
   (and (vector? clause)
        (lib.hierarchy/isa? (first clause) ::lib.schema.aggregation/aggregation-clause-tag)))
 
+(defn- nested-clauses
+  [form]
+  (filter vector? (tree-seq sequential? seq form)))
+
+(defn- find-tag
+  "The first of `tags` that starts a clause in `form`, or in the definition of a saved measure that `form` uses."
+  [query tags form]
+  (letfn [(search [seen form]
+            (let [clauses (nested-clauses form)]
+              (or (some #(tags (first %)) clauses)
+                  (some (fn [[tag _opts id]]
+                          (when (and (= :measure tag) (not (seen id)))
+                            (search (conj seen id)
+                                    (-> (lib.metadata/measure query id) :definition :stages first :aggregation))))
+                        clauses))))]
+    (search #{} form)))
+
 (defn- row-refs
   "The `:field` refs that `clause` reads from the rows of `stage`, not from inside an aggregation. A ref to a custom
-  column of `stage` gives the refs in its definition."
+  column gives the refs in its definition, unless `stage` groups by that custom column."
   [stage clause]
   (cond
     (aggregation-clause? clause)
@@ -4184,10 +4201,10 @@
     [clause]
 
     (and (vector? clause) (= :expression (first clause)))
-    (let [definition (some #(when (= (peek clause) (:lib/expression-name (lib/options %))) %)
-                           (:expressions stage))]
+    (when-not (some #(and (= :expression (first %)) (= (peek clause) (peek %))) (:breakout stage))
       ;; This ends, since the editor gate has already refused cyclic refs.
-      (row-refs stage definition))
+      (row-refs stage (some #(when (= (peek clause) (:lib/expression-name (lib/options %))) %)
+                            (:expressions stage))))
 
     (sequential? clause)
     (mapcat (partial row-refs stage) clause)
@@ -4197,26 +4214,45 @@
 
 (defn- agree-if-both-set?
   [k x y]
-  (let [x (k (lib/options x))
-        y (k (lib/options y))]
+  (let [x (k x)
+        y (k y)]
     (or (nil? x) (nil? y) (= x y))))
+
+(defn- row-table-id
+  "The ID of the table in which `column` picks out one row, when it is a primary or foreign key."
+  [query column]
+  (if (lib.types.isa/primary-key? column)
+    (:table-id column)
+    (some->> (:fk-target-field-id column) (lib.metadata/field query) :table-id)))
 
 (defn- grouped-by?
   "Whether a stage with a breakout on the `:field` ref `breakout-ref` can also sort by the `:field` ref `a-ref`.
   True when that is not certain."
   [query stage-number breakout-ref a-ref]
-  (let [column  #(lib/metadata query stage-number (lib/update-options % dissoc :temporal-unit :binning))
-        grouped (column breakout-ref)
-        sorted  (column a-ref)]
-    (and (every? #(agree-if-both-set? % breakout-ref a-ref) [:join-alias :source-field])
+  (let [column        #(lib/metadata query stage-number (lib/update-options % dissoc :temporal-unit :binning))
+        grouped       (column breakout-ref)
+        sorted        (column a-ref)
+        breakout-opts (lib/options breakout-ref)
+        opts          (lib/options a-ref)]
+    (and (every? #(agree-if-both-set? % breakout-opts opts) [:join-alias :source-field])
          (or (and (or (= (peek breakout-ref) (peek a-ref))
-                      (= (:name grouped) (:name sorted)))
+                      (if (and (:id grouped) (:id sorted))
+                        (= (:id grouped) (:id sorted))
+                        (= (:name grouped) (:name sorted))))
                   ;; The QP gives a sort without a unit the unit of the breakout.
-                  (agree-if-both-set? :temporal-unit breakout-ref a-ref))
-             ;; A primary key determines the other columns of its table, and some databases let a query use that.
-             (and (lib.types.isa/primary-key? grouped)
-                  (some? (:table-id grouped))
-                  (= (:table-id grouped) (:table-id sorted)))))))
+                  (agree-if-both-set? :temporal-unit breakout-opts opts))
+             ;; A key determines the other columns of the row it picks out, and some databases let a query use that.
+             ;; The QP also groups by the display column of a foreign key.
+             (and (not-any? breakout-opts [:temporal-unit :binning])
+                  (some? (:table-id sorted))
+                  (= (row-table-id query grouped) (:table-id sorted)))))))
+
+(defn- one-row?
+  "Whether `stage`, which has no breakout, returns one row. False when only a saved metric or measure could tell.
+  An `offset` over a column returns every row, and the QP compiles a cumulative aggregation as a plain one."
+  [stage]
+  (boolean (some #(and (aggregation-clause? %) (not (#{:offset :metric :measure} (first %))))
+                 (nested-clauses (:aggregation stage)))))
 
 (defn- unrunnable-sort-error [message clause]
   (ex-info message {:agent-error? true
@@ -4224,41 +4260,51 @@
                     :status-code  400
                     :clause       clause}))
 
+(defn- referenced-aggregations
+  [stage clause]
+  (let [uuids (into #{} (comp (filter #(= :aggregation (first %))) (map peek)) (nested-clauses clause))]
+    (filter #(uuids (:lib/uuid (lib/options %))) (:aggregation stage))))
+
+(defn- assert-sort-has-no-window-function!
+  "The QP compiles a window function OVER the stage's sorts, so one inside a sort never stops compiling.
+  Without a breakout, it does the same with a sort by a reference to an `offset` aggregation, which then reads itself."
+  [query {:keys [breakout] :as stage} sorted clause]
+  (if (seq breakout)
+    (when-let [op (find-tag query #{:offset :cum-sum :cum-count} sorted)]
+      (throw (unrunnable-sort-error
+              (format (str "A sort cannot contain `%1$s`. Add the `%1$s` clause to `aggregation:` and sort by a "
+                           "reference to it: `[\"aggregation\", {}, <its 0-based position in aggregation>]`.")
+                      (name op))
+              clause)))
+    (when (find-tag query #{:offset} (cons sorted (referenced-aggregations stage sorted)))
+      (throw (unrunnable-sort-error
+              (str "A stage without a `breakout:` cannot sort by `offset`. Sort by a column, or keep `offset` in "
+                   "`aggregation:` and sort by its column in a later stage.")
+              clause)))))
+
+(defn- assert-sort-reads-grouped-columns!
+  [query stage-number {:keys [breakout] :as stage} sorted clause]
+  (let [breakout-refs (filter #(= :field (first %)) breakout)
+        grouped?      (fn [a-ref] (some #(grouped-by? query stage-number % a-ref) breakout-refs))]
+    (when-let [a-ref (first (remove grouped? (row-refs stage sorted)))]
+      (throw (unrunnable-sort-error
+              (format (if (seq breakout)
+                        (str "The sort by %s cannot run: the stage groups its rows, and that column is not one of its "
+                             "breakouts. Sort by a column exactly as it is in `breakout:`, or remove the sort, or add an "
+                             "aggregation such as `[\"max\", {}, <field>]` to `aggregation:` and sort by a reference to it: "
+                             "`[\"aggregation\", {}, <its 0-based position in aggregation>]`.")
+                        (str "The sort by %s cannot run: the stage has an aggregation and no breakout, so it returns one "
+                             "row. Remove the sort, or add a `breakout:`."))
+                      (quoting/quoted (lib/display-name query stage-number a-ref)))
+              clause)))))
+
 (defn- assert-stage-sorts-can-run!
   [query stage-number]
-  (let [{:keys [aggregation breakout order-by] :as stage} (lib.util/query-stage query stage-number)
-        breakout-refs (row-refs stage breakout)
-        grouped?      (or (seq aggregation) (seq breakout))
-        ;; Without a breakout, `offset` over a column returns every row, and the sort gives the order it reads them in.
-        checked?      (or (seq breakout) (lib/single-row-summary? stage))]
-    (doseq [[_direction _opts sorted :as clause] order-by
-            :let [tags (into #{} (comp (filter vector?) (map first)) (tree-seq sequential? seq sorted))]]
-      ;; The QP compiles a window function OVER the stage's sorts, so one inside a sort never stops compiling.
-      ;; Without a breakout a cumulative aggregation is not compiled as a window function.
-      (when-let [op (some tags (cond-> [:offset] (seq breakout) (conj :cum-sum :cum-count)))]
-        (throw (unrunnable-sort-error
-                (if grouped?
-                  (format (str "A sort cannot contain `%1$s`. Add the `%1$s` clause to `aggregation:` and sort by a "
-                               "reference to it: `[\"aggregation\", {}, <its 0-based position in aggregation>]`.")
-                          (name op))
-                  (format "A sort cannot contain `%s`. Sort by a column, or use a SQL question." (name op)))
-                clause)))
-      (when checked?
-        (when-let [a-ref (some (fn [a-ref]
-                                 (when-not (some #(grouped-by? query stage-number % a-ref) breakout-refs)
-                                   a-ref))
-                               (row-refs stage sorted))]
-          (let [column (quoting/quoted (lib/display-name query stage-number a-ref))]
-            (throw (unrunnable-sort-error
-                    (if (seq breakout)
-                      (format (str "The sort by %s cannot run: the stage groups its rows, and that column is not one of its "
-                                   "breakouts. Sort by a column exactly as it is in `breakout:`, or by an aggregation such as "
-                                   "`[\"max\", {}, <field>]`, or remove the sort.")
-                              column)
-                      (format (str "The sort by %s cannot run: the stage has an aggregation and no breakout, so it returns one "
-                                   "row. Remove the sort, or add a `breakout:`.")
-                              column))
-                    clause))))))))
+  (let [{:keys [breakout order-by] :as stage} (lib.util/query-stage query stage-number)]
+    (doseq [[_direction _opts sorted :as clause] order-by]
+      (assert-sort-has-no-window-function! query stage sorted clause)
+      (when (or (seq breakout) (one-row? stage))
+        (assert-sort-reads-grouped-columns! query stage-number stage sorted clause)))))
 
 (defn assert-sorts-can-run!
   "Throw a retryable `:agent-error?` when a sort in `pmbql-query` would make the query fail, or return `pmbql-query`.
@@ -4266,7 +4312,7 @@
   A sort fails when it contains a window function, or when its stage groups rows and the sort reads a column that is
   neither grouped nor inside an aggregation. A few databases, such as MySQL without `ONLY_FULL_GROUP_BY`, run the
   second kind and choose the row to sort by themselves. That order means nothing, so it is refused there too. A sort
-  whose columns cannot be resolved is skipped."
+  that some database can run with a meaningful order is allowed, and so is one whose columns cannot be resolved."
   [pmbql-query]
   (lib.walk/walk-stages
    pmbql-query
