@@ -261,6 +261,18 @@
                               (request-body "a request" :orders ["Quantity" "Product → Category" "User → Source"]))
         (is (= ["Quantity" "User → Source"] (map :name (filters.tu/prompt-columns sent))))))))
 
+(deftest ask-ai-card-values-permissions-test
+  (testing "a card on a table that the user may not query sends its column without the table's stored values"
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (table-query :products)}]
+      (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data :unrestricted, :create-queries :no}}
+        (metabot.tu/with-fake-llm! [sent rejected]
+          (let [mp    (mt/metadata-provider)
+                query (lib/query mp (lib.metadata/card mp card-id))]
+            (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai"
+                                  (assoc (request-body "a request" :products ["Category"])
+                                         :query (dissoc query :lib/metadata))))
+          (is (= [["Category" nil]] (map (juxt :name :known_values) (filters.tu/prompt-columns sent)))))))))
+
 ;;; ------------------------------------------- The answer and its clauses -------------------------------------------
 
 (def ^:private use-cases
