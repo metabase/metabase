@@ -250,12 +250,10 @@ describe(suiteTitle, () => {
     // still resolving when the assertions run.
     cy.wait("@getRecents");
 
-    // Read the iframe body again on each retry: the preview can remount and
-    // replace the iframe, and `within` would keep searching the old body.
-    cy.get("iframe[data-metabase-embed]")
-      .its("0.contentDocument.body")
-      .should("contain.text", "Orders in a dashboard")
-      .and("not.contain.text", "Content with cobwebs");
+    H.getSimpleEmbedIframeContent().within(() => {
+      cy.findByText("Content with cobwebs").should("not.exist");
+      cy.findByText("Orders in a dashboard").should("be.visible");
+    });
   });
 
   it("shows no-data block when example-dashboard-id points to an archived dashboard", () => {
