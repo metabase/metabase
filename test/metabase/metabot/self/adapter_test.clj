@@ -476,7 +476,8 @@
           (is (nil? thrown))
           (is (= 3 (count result)))
           (is (< elapsed-ms 2000))
-          (is (dropped-early? srv 100)))))))
+          ;; a reader that waits to fill its buffer takes more than 50 events before it returns the first
+          (is (dropped-early? srv 30)))))))
 
 (defn- read-one-buffer
   "A `:read-stream` like Bedrock's `runtime-events`: its reduction opens `body` with `with-open`, reads one buffer

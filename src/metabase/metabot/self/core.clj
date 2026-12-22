@@ -340,7 +340,9 @@
   (reify
     clojure.lang.IReduceInit
     (reduce [_ rf init]
-      (with-open [r (io/reader input)]
+      ;; A gzip stream reports 1 from `available` until it ends, so the reader would block to fill its buffer before it
+      ;; returned a line. With 0, it returns each event as it arrives.
+      (with-open [r (io/reader (proxy [FilterInputStream] [input] (available [] 0)))]
         (loop [acc init]
           (if (reduced? acc)
             @acc
