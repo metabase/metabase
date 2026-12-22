@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "Read and page through output"
 summary: "How list and get commands print what they find, how to narrow it, cap it, and read the rest, and what a command shows while it waits."
 ---
