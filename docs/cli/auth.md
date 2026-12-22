@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb auth"
 summary: "Authenticate against a Metabase instance."
 ---
@@ -47,16 +48,14 @@ Create an API key in **Admin** > **Settings** > **Authentication** > **API keys*
 mb auth login [flags]
 ```
 
-| Flag                  | Description                                                                                            |
-| --------------------- | ------------------------------------------------------------------------------------------------------ |
-| `--url <value>`       | Metabase URL, including any subpath the instance is served under (`https://example.com/metabase`).     |
-| `--api-key <value>`   | API key.                                                                                               |
-| `--worktree <value>`  | Remote-sync worktree to work in: main, or a worktree id (default: the one you checked out, else main). |
-| `--skip-preflight`    | Skip the client\'s version and license checks made before a request, and let the server answer.        |
-| `--client-id <value>` | Pre-registered OAuth client id (when dynamic registration is disabled).                                |
-| `--skip-verify`       | Save the credential without the probe that checks it.                                                  |
+| Flag                  | Description                                                                                        |
+| --------------------- | -------------------------------------------------------------------------------------------------- |
+| `--url <value>`       | Metabase URL, including any subpath the instance is served under (`https://example.com/metabase`). |
+| `--api-key <value>`   | API key.                                                                                           |
+| `--client-id <value>` | Pre-registered OAuth client id (when dynamic registration is disabled).                            |
+| `--skip-verify`       | Save the credential without the probe that checks it.                                              |
 
-Also takes the [profile](start.md#profile-flags) flags.
+Also takes the [profile](start.md#profile-flags) and [connection](start.md#connection-flags) flags.
 
 Examples:
 

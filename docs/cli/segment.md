@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb segment"
 summary: "Manage segments."
 ---

@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "Get common tasks done"
 summary: "Short command sequences that log in from CI or to several instances, set up an AI agent to build content, save query results to a file, run a transform and its tests, sync content with git, and check a branch before merging."
 ---
@@ -35,14 +36,14 @@ mb skills list
 
 ## Save query results to a file
 
-To save a query's rows in a file, for a report or another program, write the query body to a file, such as `query.json` here with SQL in it, and run it with [`mb query`](../query.md) and `--export-format csv`. `json` and `xlsx` work the same way. [`mb db list`](../db.md#mb-db-list) prints the database's id:
+To save a query's rows in a file, for a report or another program, write the SQL to a file, such as `report.sql` here, and run it with [`mb query`](../query.md), the database's id in `--db-id`, and `--export-format csv`. `json` and `xlsx` work the same way. [`mb db list`](../db.md#mb-db-list) prints the database's id:
 
-```json
-{"lib/type":"mbql/query","database":<database-id>,"stages":[{"lib/type":"mbql.stage/native","native":"SELECT * FROM orders"}]}
+```sql
+SELECT * FROM orders
 ```
 
 ```sh
-mb query --file query.json --export-format csv > orders.csv
+mb query --file report.sql --db-id <database-id> --export-format csv > orders.csv
 ```
 
 To export a saved question, find it with [`mb search`](../search.md) and run it with [`mb card query`](../card.md#mb-card-query), using the id the search prints. A question saved in a dashboard shows up in the search only with `--include-dashboard-questions`. An export holds at most the server's download row limit:
