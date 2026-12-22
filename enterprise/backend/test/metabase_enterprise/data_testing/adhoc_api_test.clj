@@ -83,8 +83,8 @@
   "A Transform as an export writes it, selecting the people with a name into `people_summary`, its database given by
   name."
   []
-  (let [{:keys [schema name]} (data-testing.test-util/table-ref :people)
-        db-name               (:name (mt/db))]
+  (let [{:keys [schema] table-name :name} (data-testing.test-util/table-ref :people)
+        db-name                           (:name (mt/db))]
     {:name        "People summary"
      :entity_id   transform-eid
      :creator_id  "someone@example.com"
@@ -93,7 +93,7 @@
                            :database db-name
                            :stages   [{:lib/type "mbql.stage/native"
                                        :native   (str "SELECT id, name FROM "
-                                                      (data-testing.test-util/qualified schema name)
+                                                      (data-testing.test-util/qualified schema table-name)
                                                       " WHERE name IS NOT NULL")}]}}
      :target      {:type "table" :database db-name :schema schema :name "people_summary"}
      :tags        []

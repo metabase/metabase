@@ -28,10 +28,10 @@
               (visitDeleteCommand [_ _] (.add ops :delete))
               (visitInsertCommand [_ _] (.add ops :insert))))
     (loop [[op & more] (seq ops), a a, b b, out [], deletes [], inserts []]
-      (let [flush #(-> out (into deletes) (into inserts))]
+      (let [flushed #(-> out (into deletes) (into inserts))]
         (case op
-          nil     (flush)
-          :keep   (recur more (rest a) (rest b) (conj (flush) [:keep (first a)]) [] [])
+          nil     (flushed)
+          :keep   (recur more (rest a) (rest b) (conj (flushed) [:keep (first a)]) [] [])
           :delete (recur more (rest a) b out (conj deletes [:delete (first a)]) inserts)
           :insert (recur more a (rest b) out deletes (conj inserts [:insert (first b)])))))))
 
@@ -71,7 +71,7 @@
                                            hunk)))))
                     ranges))))
 
-;;; ----------------------------------------------------- operators -----------------------------------------------------
+;;; ---------------------------------------------------- operators -----------------------------------------------------
 
 (defn- type-name
   "The port's expression type of `node`, e.g. `\"Select\"`."
@@ -119,9 +119,9 @@
   (if (= "Alias" (type-name projection)) (ast/this projection) projection))
 
 (defn- key-projections
-  "The select-list items of `select` that are the `GROUP BY` key `key`."
-  [select key dialect]
-  (let [key-sql (ast/sql key dialect)]
+  "The select-list items of `select` that are the `GROUP BY` key `group-key`."
+  [select group-key dialect]
+  (let [key-sql (ast/sql group-key dialect)]
     (filter #(= key-sql (ast/sql (unaliased %) dialect)) (ast/expressions select))))
 
 (defn- projection-identifier
@@ -144,18 +144,18 @@
   #{"expressions" "distinct" "having" "qualify" "windows" "order"})
 
 (defn- other-reads?
-  "Whether `select` reads the `GROUP BY` key `key` other than in the select-list items `projections` that are the key,
-  where dropping the key from the `GROUP BY` leaves it ungrouped: in another select-list item, `DISTINCT ON`,
+  "Whether `select` reads the `GROUP BY` key `group-key` other than in the select-list items `projections` that are the
+  key, where dropping the key from the `GROUP BY` leaves it ungrouped: in another select-list item, `DISTINCT ON`,
   `HAVING`, `QUALIFY`, a window or `ORDER BY`, outside an aggregate that is not a window's. A read in `FROM`, a join,
   `WHERE` or a `WITH` query is before the grouping. A column read matches the key in any of its spellings."
-  [select key projections dialect]
-  (let [key-sql (ast/sql key dialect)
-        column? (= "Column" (type-name key))
+  [select group-key projections dialect]
+  (let [key-sql (ast/sql group-key dialect)
+        column? (= "Column" (type-name group-key))
         agg     (ast/ast-class "AggFunc")]
     (letfn [(read? [node]
               (if column?
-                (and (= "Column" (type-name node)) (same-column? key node))
-                (and (= (type-name node) (type-name key)) (= key-sql (ast/sql node dialect)))))
+                (and (= "Column" (type-name node)) (same-column? group-key node))
+                (and (= (type-name node) (type-name group-key)) (= key-sql (ast/sql node dialect)))))
             (reads? [node]
               (and (not (some #(identical? node %) projections))
                    (or (read? node)
@@ -165,32 +165,32 @@
       (boolean (some reads? (filter #(grouped-row-clauses (.argKey ^Expr %)) (ast/iter-expressions select)))))))
 
 (defn- droppable-group-key?
-  "Whether the key `key` of the `GROUP BY` of `select` is dropped: the select reads it in select-list items that are
-  the key itself, each a column or an alias, so that `MIN` of it keeps their names, and nowhere else that the grouping
+  "Whether the key `group-key` of the `GROUP BY` of `select` is dropped: the select reads it in select-list items that
+  are the key itself, each a column or an alias, so that `MIN` of it keeps their names, and nowhere else that the grouping
   feeds (see [[other-reads?]]). A key that an unaliased expression is, or that a select-list alias names, is not.
   The database can still reject the mutant: when it has no `MIN` for the key's type, such as a boolean, uuid or jsonb
   in Postgres, or when the key is a primary key on which another select-list item depends."
-  [select key dialect]
-  (let [projections (key-projections select key dialect)]
-    (and (not= "Literal" (type-name key))
+  [select group-key dialect]
+  (let [projections (key-projections select group-key dialect)]
+    (and (not= "Literal" (type-name group-key))
          (seq projections)
          (every? #(#{"Column" "Alias"} (type-name %)) projections)
-         (not (other-reads? select key projections dialect)))))
+         (not (other-reads? select group-key projections dialect)))))
 
-(defn- drop-group-key!
+(defn- drop-group-key
   "Drop the key at `i` of `group`, a `GROUP BY` of a select, and read the select-list items that are that key as
   `MIN` of it under the same name, quoted as it was, so that only the query's grain changes. Only for a key that
   [[droppable-group-key?]] accepts."
   [group i dialect]
-  (let [keys   (ast/expressions group)
-        key    (nth keys i)
-        select (ast/parent group)]
-    (doseq [projection (key-projections select key dialect)]
-      (ast/replace! projection (ast/create "Alias" {"this"  (ast/create "Min" {"this" (ast/copy key)})
+  (let [group-keys (ast/expressions group)
+        group-key  (nth group-keys i)
+        select     (ast/parent group)]
+    (doseq [projection (key-projections select group-key dialect)]
+      (ast/replace! projection (ast/create "Alias" {"this"  (ast/create "Min" {"this" (ast/copy group-key)})
                                                     "alias" (projection-identifier projection)})))
-    (if (= 1 (count keys))
+    (if (= 1 (count group-keys))
       (ast/set-arg! select "group" nil)
-      (ast/set-arg! group "expressions" (into [] (keep-indexed (fn [j k] (when (not= i j) k))) keys)))))
+      (ast/set-arg! group "expressions" (into [] (keep-indexed (fn [j k] (when (not= i j) k))) group-keys)))))
 
 (defn- conjuncts
   "The conjuncts of the chain of `AND`s at `node`, in order: `node` itself when it is not an `AND`."
@@ -235,6 +235,18 @@
                   (not-any? #(#{"Rollup" "Cube" "GroupingSets"} (type-name %)) (ast/iter-expressions group))
                   (every? #(seq (key-projections select % dialect)) (ast/expressions group))))))
 
+(defn- count-edits
+  "The [[edits]] of the `COUNT` `node`: dropping the `DISTINCT` of one expression, or adding one."
+  [node]
+  (let [counted  (ast/this node)
+        count-of #(ast/create "Count" {"this" %})]
+    (case (some-> counted type-name)
+      ("Star" nil) nil
+      "Distinct"   (when (= 1 (count (ast/expressions counted)))
+                     [["drop-distinct" #(ast/replace! % (count-of (first (ast/expressions (ast/this %)))))]])
+      [["aggregate-swap"
+        #(ast/replace! % (count-of (ast/create "Distinct" {"expressions" [(ast/this %)]})))]])))
+
 (defn- edits
   "The one-edit mutations of `node`, each `[operator edit!]`: `edit!` takes the node at the same position of a copy
   of the tree and edits that copy in place."
@@ -269,23 +281,16 @@
        "Min"      [["aggregate-swap" #(ast/replace! % (ast/create "Max" {"this" (ast/this %)}))]]
        "Max"      [["aggregate-swap" #(ast/replace! % (ast/create "Min" {"this" (ast/this %)}))]]
        "Sum"      [["aggregate-swap" #(ast/replace! % (ast/create "Avg" {"this" (ast/this %)}))]]
-       "Count"    (let [counted (ast/this node)]
-                    (case (some-> counted type-name)
-                      ("Star" nil) nil
-                      "Distinct"   (when (= 1 (count (ast/expressions counted)))
-                                     [["drop-distinct"
-                                       #(ast/replace! % (ast/create "Count" {"this" (first (ast/expressions (ast/this %)))}))]])
-                      [["aggregate-swap"
-                        #(ast/replace! % (ast/create "Count" {"this" (ast/create "Distinct" {"expressions" [(ast/this %)]})}))]]))
+       "Count"    (count-edits node)
        "Select"   (when (and (ast/arg node "distinct") (not (grouped-rows-distinct? node dialect)))
                     [["drop-distinct" #(ast/set-arg! % "distinct" nil)]])
        ;; Only a key that `droppable-group-key?` accepts. A key read by a select-list item that is neither a column
        ;; nor aliased is left alone: the database names that column by its own rule (Postgres calls
        ;; `EXTRACT(year FROM d)` `extract`), so its `MIN` would get another name.
        "Group"    (when (= "Select" (some-> (ast/parent node) type-name))
-                    (for [[i key] (map-indexed vector (ast/expressions node))
-                          :when (droppable-group-key? (ast/parent node) key dialect)]
-                      ["drop-group-key" #(drop-group-key! % i dialect)]))
+                    (for [[i group-key] (map-indexed vector (ast/expressions node))
+                          :when (droppable-group-key? (ast/parent node) group-key dialect)]
+                      ["drop-group-key" #(drop-group-key % i dialect)]))
        ;; `IN` and `EXISTS` ignore duplicate rows.
        "Union"    (when-not (#{"In" "Exists"} (context-type node #{"Subquery" "Paren" "Union"}))
                     [["union-flip" #(ast/set-arg! % "distinct" (not (ast/arg % "distinct")))]])
@@ -311,11 +316,11 @@
                    operators))))
 
 (defn- round-robin
-  "`candidates` taken round-robin across their `:operator`s, each operator's in order, and the operators in the order
+  "`mutations` taken round-robin across their `:operator`s, each operator's in order, and the operators in the order
   of their first candidate."
-  [candidates]
-  (let [by-operator (group-by :operator candidates)
-        queues      (map by-operator (distinct (map :operator candidates)))]
+  [mutations]
+  (let [by-operator (group-by :operator mutations)
+        queues      (map by-operator (distinct (map :operator mutations)))]
     (into []
           (mapcat (fn [i] (keep #(nth % i nil) queues)))
           (range (transduce (map count) max 0 queues)))))

@@ -77,7 +77,7 @@
   [sql rows expectation]
   (let [table (data-testing.test-util/table-ref :people)]
     (mt/with-test-user :crowberto
-      (data-testing.health/subject-health!
+      (data-testing.health/measure!
        {:entity_id "healthPeople000000001" :name "People" :from :instance}
        {:name   "People"
         :source {:type :query :query (lib/native-query (mt/metadata-provider) sql)}

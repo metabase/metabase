@@ -34,7 +34,7 @@
   [deadline]
   (t/after? (t/instant) deadline))
 
-(defn- check-interrupted!
+(defn- check-interrupted
   "Throw an InterruptedException when the current thread is interrupted, clearing the flag, so that an interrupt stops
   health between two runs even when a run did not throw on it. A client that disconnects does not interrupt the
   thread."
@@ -95,8 +95,10 @@
     (cond
       (seq failed)
       {:verdict   :killed
-       :caught_by (mapv (fn [[test {:keys [expectations]}]]
-                          {:test_entity_id (:entity_id test) :name (:name test) :expectations expectations})
+       :caught_by (mapv (fn [[subject-test {:keys [expectations]}]]
+                          {:test_entity_id (:entity_id subject-test)
+                           :name           (:name subject-test)
+                           :expectations   expectations})
                         failed)}
 
       (some #(= :invalid (:status (second %))) outcomes)
@@ -129,11 +131,11 @@
   "The `[test outcome]` of each of `tests` run against `transform`, or `::out-of-time` when `deadline` passes before a
   test starts. An interrupt stops the runs."
   [transform tests privilege-verdicts deadline]
-  (reduce (fn [outcomes test]
-            (check-interrupted!)
+  (reduce (fn [outcomes subject-test]
+            (check-interrupted)
             (if (out-of-time? deadline)
               (reduced ::out-of-time)
-              (conj outcomes [test (outcome! transform (:definition test) privilege-verdicts)])))
+              (conj outcomes [subject-test (outcome! transform (:definition subject-test) privilege-verdicts)])))
           []
           tests))
 
@@ -168,7 +170,54 @@
   (when (pos? (+ killed survived))
     (double (/ killed (+ killed survived)))))
 
-(mu/defn subject-health! :- ::data-testing.schema/adhoc-run.health
+(defn- control-failure!
+  "Run `tests` against `transform` with the SQL of `mutants` as the mutants render it, before any edit: the health of
+  the subject when they do not all pass, or time ran out, else nil. Without mutants there is no such run."
+  [subject transform tests {:keys [original mutants]} privilege-verdicts deadline]
+  (let [control (if (empty? mutants)
+                  []
+                  (run-all! (with-sql transform original) tests privilege-verdicts deadline))]
+    (cond
+      (= ::out-of-time control)
+      (out-of-time subject tests)
+
+      (not-every? #(= :passed (:status (second %))) control)
+      (not-measured subject tests "control-not-green"
+                    (if (some #(= :failed (:status (second %))) control)
+                      (tru (str "A test fails before any bug is planted, because the SQL that Metabase renders from the "
+                                "query does not behave like the original."))
+                      (tru "The tests could not run: {0}" (some #(:message (second %)) control)))))))
+
+(defn- measured
+  "The health of a subject whose SQL has `total` one-edit mutations, from the `results` of the mutants that ran."
+  [subject tests total results]
+  (let [counts   (frequencies (map :verdict results))
+        killed   (get counts :killed 0)
+        survived (get counts :survived 0)]
+    {:subject    subject
+     :tests      (mapv :entity_id tests)
+     :status     :measured
+     :enumerated total
+     :mutants    (count results)
+     :killed     killed
+     :survived   survived
+     :invalid    (get counts :invalid 0)
+     :catch_rate (catch-rate killed survived)
+     :results    results}))
+
+(defn- run-mutants!
+  "Run `tests` against `transform` with the SQL of each of `mutants` in turn: the health of the subject."
+  [subject transform tests {:keys [total mutants]} privilege-verdicts deadline]
+  (loop [[{:keys [id operator diff sql]} & more :as left] mutants
+         results                                          []]
+    (if (empty? left)
+      (measured subject tests total results)
+      (let [outcomes (run-all! (with-sql transform sql) tests privilege-verdicts deadline)]
+        (if (= ::out-of-time outcomes)
+          (out-of-time subject tests)
+          (recur more (conj results (merge {:id id :operator operator :diff diff} (verdict outcomes)))))))))
+
+(mu/defn measure! :- ::data-testing.schema/adhoc-run.health
   "The health of `transform`, the subject named `subject`, and its `tests`: the verdict of each of at most
   [[max-mutants]] mutants of its SQL against all of `tests`, and the catch rate. A subject gets no catch rate when a
   query is not native SQL, when a test did not pass as written, when its mutants cannot be made (its SQL does not
@@ -196,43 +245,9 @@
 
       :else
       (let [driver  (keyword (:engine (data-testing.subject/testable-database
-                                       (get-in transform [:source :query :database]))))
+                                       (lib/database-id (get-in transform [:source :query])))))
             mutants (mutants-or-reason driver sql)]
         (if-let [{:keys [code message]} (:reason mutants)]
           (not-measured subject tests code message)
-          (let [control (if (empty? (:mutants mutants))
-                          []
-                          (run-all! (with-sql transform (:original mutants)) tests privilege-verdicts deadline))]
-            (cond
-              (= ::out-of-time control)
-              (out-of-time subject tests)
-
-              (not-every? #(= :passed (:status (second %))) control)
-              (not-measured subject tests "control-not-green"
-                            (if (some #(= :failed (:status (second %))) control)
-                              (tru "A test fails before any bug is planted, because the SQL that Metabase renders from the query does not behave like the original.")
-                              (tru "The tests could not run: {0}" (some #(:message (second %)) control))))
-
-              :else
-              (loop [[mutant & more :as left] (:mutants mutants)
-                     results                  []]
-                (if (empty? left)
-                  (let [counts   (frequencies (map :verdict results))
-                        killed   (get counts :killed 0)
-                        survived (get counts :survived 0)]
-                    {:subject    subject
-                     :tests      (mapv :entity_id tests)
-                     :status     :measured
-                     :enumerated (:total mutants)
-                     :mutants    (count results)
-                     :killed     killed
-                     :survived   survived
-                     :invalid    (get counts :invalid 0)
-                     :catch_rate (catch-rate killed survived)
-                     :results    results})
-                  (let [{:keys [id operator diff] mutant-sql :sql} mutant
-                        outcomes (run-all! (with-sql transform mutant-sql) tests privilege-verdicts deadline)]
-                    (if (= ::out-of-time outcomes)
-                      (out-of-time subject tests)
-                      (recur more (conj results (merge {:id id :operator operator :diff diff}
-                                                       (verdict outcomes)))))))))))))))
+          (or (control-failure! subject transform tests mutants privilege-verdicts deadline)
+              (run-mutants! subject transform tests mutants privilege-verdicts deadline)))))))

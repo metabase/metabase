@@ -210,11 +210,13 @@
    _query-params
    {:keys [file tests health]} :- [:map {:closed true}
                                    [:file   (mu/with ms/File {:description ".tgz with serialization data"})]
-                                   [:health {:optional true} (mu/with :boolean {:description "plant bugs and report the catch rate"})]
-                                   [:tests {:optional true} [:vector {:min           1
-                                                                      :decode/string json-array-or-value
-                                                                      :description   "JSON array of the entity ids of the tests to run"}
-                                                             ms/NonBlankString]]]
+                                   [:health {:optional true} (mu/with :boolean
+                                                                      {:description "plant bugs and report the catch rate"})]
+                                   [:tests {:optional true}
+                                    [:vector {:min           1
+                                              :decode/string json-array-or-value
+                                              :description   "JSON array of the entity ids of the tests to run"}
+                                     ms/NonBlankString]]]
    _request]
   (api/check-superuser)
   (let [health-deadline (t/plus (t/instant) (t/millis data-testing.health/time-budget-ms))]

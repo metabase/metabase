@@ -11,10 +11,13 @@
    [metabase.app-db.core :as app-db]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.measures.schema :as measures.schema]
    [metabase.models.interface :as mi]
+   [metabase.queries.schema :as queries.schema]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.run-tracking.core :as rt]
+   [metabase.segments.schema :as segments.schema]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -804,8 +807,13 @@
                                     batch)}))
          refs)))
 
-(mu/defn databases-named :- [:sequential [:map [:id ::lib.schema.id/database] [:name :string] [:engine :keyword]]]
-  "The id, name and engine of each Database whose name is one of `db-names`."
+(mu/defn databases-named :- [:sequential [:map {:closed true}
+                                          [:id       ::lib.schema.id/database]
+                                          [:name     :string]
+                                          [:engine   :keyword]
+                                          [:features {:optional true} [:set :keyword]]]]
+  "The id, name and engine of each Database whose name is one of `db-names`, with the `:features` of the engine, which
+  the Database model adds to a row that has one."
   [db-names :- [:sequential :string]]
   (app-db/select-batched #(t2/select [:model/Database :id :name :engine] :name [:in %]) db-names))
 
@@ -822,7 +830,10 @@
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (app-db/select-batched #(t2/select [:model/Table :id :db_id :schema] :id [:in %]) table-ids))
 
-(mu/defn subjects-by-entity-ids :- [:sequential :map]
+(mu/defn subjects-by-entity-ids :- [:sequential [:or
+                                                 ::queries.schema/card
+                                                 ::segments.schema/segment
+                                                 ::measures.schema/measure]]
   "The Cards, Segments or Measures, of `model`, with `entity-ids`, as a saved test of one reads it."
   [model      :- [:enum :model/Card :model/Segment :model/Measure]
    entity-ids :- [:sequential :string]]

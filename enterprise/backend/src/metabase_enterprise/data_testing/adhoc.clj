@@ -63,12 +63,12 @@
    [:error   {:optional true} :string]])
 
 (mu/defn- import-column :- [:sequential :any]
-  "The values of the column `k` of the `entities` of `model`, imported against this instance alone, without creating
+  "The values of the column `k` of the `raw-entities` of `model`, imported against this instance alone, without creating
   the Databases, Tables and Fields that it lacks."
-  [model    :- :keyword
-   k        :- :keyword
-   entities :- [:sequential :map]]
-  (data-testing.archive-content/import-column serialization/app-db-store model k entities))
+  [model        :- :keyword
+   k            :- :keyword
+   raw-entities :- [:sequential :map]]
+  (data-testing.archive-content/import-column serialization/app-db-store model k raw-entities))
 
 (mu/defn- entities :- [:sequential ::entity]
   "Each entity in `ingestion` for whose `[model entity-id]` key `wanted?` is true and that an import loads, read and
@@ -143,7 +143,8 @@
    provider-and-store :- ifn?]
   (if-let [shared (not-empty (filterv shared-names (sort (database-names entity))))]
     {:from  :archive
-     :error (tru "More than one database on this instance is named {0}, so the archive''s transform could name any of them."
+     :error (tru (str "More than one database on this instance is named {0}, so the archive''s transform could "
+                      "name any of them.")
                  (pr-str (first shared)))}
     (try
       {:from :archive :transform (transform-definition entity content databases provider-and-store)}
@@ -372,10 +373,10 @@
   `fixtures`, by entity id. Of the declarations of one column name, the first, in the order of `tests`, is kept."
   [tests    :- [:sequential :map]
    fixtures :- [:map-of :string :map]]
-  (reduce (fn [by-table {:keys [table format columns fixture_id]}]
-            (let [declared (case (keyword format)
+  (reduce (fn [by-table {:keys [table columns] table-format :format fixture-id :fixture_id}]
+            (let [declared (case (keyword table-format)
                              :rows    columns
-                             :fixture (:columns (fixtures fixture_id))
+                             :fixture (:columns (fixtures fixture-id))
                              nil)]
               (update by-table [(:schema table) (:name table)]
                       (fn [kept]
@@ -388,7 +389,7 @@
                               [:content ::data-testing.archive-content/content]
                               [:db-rows [:sequential :map]]]
   "The content of `ingestion`, whose keys are `all-keys`, that its transforms may use (see
-  [[data-testing.archive-content/content]]), with `columns-by-table` the columns the tests declare; and this
+  [[data-testing.archive-content/build]]), with `columns-by-table` the columns the tests declare; and this
   instance's Databases with the names that the `archived` transforms and that content name."
   [ingestion        :- ::ingestion
    all-keys         :- [:sequential vector?]
@@ -401,7 +402,7 @@
                                       (or (= :model/Transform model)
                                           (data-testing.archive-content/content-model? model)))
                                     all-keys)))
-        entities (into {} (filter (fn [[[model]]] (data-testing.archive-content/content-model? model))) raw)
+        in-archive (into {} (filter (fn [[[model]]] (data-testing.archive-content/content-model? model))) raw)
         ;; A target's database defaults to its query's, as an import derives it.
         targets  (into []
                        (keep (fn [[[model] entity]]
@@ -417,7 +418,7 @@
                                (filter string?)
                                (remove (set names))
                                (distinct))
-                         entities))
+                         in-archive))
         db-rows  (if (seq names) (data-testing.db/databases-named names) [])
         db-ids   (into {}
                        (keep (fn [[db-name rows]] (when (= 1 (count rows)) [db-name (:id (first rows))])))
@@ -427,7 +428,7 @@
                      (when-let [db-id (db-ids database)] [db-id schema table-name]))
         present  (data-testing.db/existing-tables (into [] (keep target-ref) targets))
         targets  (into [] (remove (comp present target-ref)) targets)]
-    {:content (data-testing.archive-content/content entities targets columns-by-table db-ids)
+    {:content (data-testing.archive-content/build in-archive targets columns-by-table db-ids)
      :db-rows db-rows}))
 
 (mu/defn- saved-test-model? :- :boolean
@@ -466,7 +467,7 @@
                         own     (filter #(= eid (:transform_id (first %))) pairs)]
                     (cond
                       transform
-                      (data-testing.health/subject-health!
+                      (data-testing.health/measure!
                        subject
                        transform
                        (for [[entity result] own
@@ -486,11 +487,49 @@
   "The models of the tests an ad hoc run runs."
   (conj (set (keys query-test-models)) :model/TransformTest))
 
+(mu/defn- subject-eid :- :string
+  "The entity id of the subject that the archive test `entity` names."
+  [entity :- ::entity]
+  ((:subject-key (data-testing.models/saved-test-spec (::model entity))) entity))
+
+(mu/defn- query-subjects-by-model :- [:map-of :keyword [:map-of :string ::query-subject]]
+  "The [[query-subjects]] of the card, segment and measure tests among `tests`, by the model of the test."
+  [tests              :- [:sequential ::entity]
+   content            :- ::data-testing.archive-content/content
+   db-rows            :- [:sequential :map]
+   provider-and-store :- ifn?]
+  (into {}
+        (map (fn [test-model]
+               [test-model (query-subjects test-model
+                                           (into [] (comp (filter #(= test-model (::model %)))
+                                                          (map subject-eid)
+                                                          (distinct))
+                                                 tests)
+                                           content db-rows provider-and-store)]))
+        (keys query-test-models)))
+
+(mu/defn- run-tests! :- [:sequential ::data-testing.schema/adhoc-run.test-result]
+  "The result of each of the archive `tests`, in order, each run against its subject in `subjects-by-model`, by the
+  model of the test, then by the subject's entity id."
+  [tests              :- [:sequential ::entity]
+   subjects-by-model  :- [:map-of :keyword [:map-of :string :map]]
+   fixtures           :- [:map-of :string :map]
+   privilege-verdicts :- (ms/InstanceOfClass clojure.lang.Atom)]
+  (mapv (fn [{::keys [model] :as entity}]
+          (let [eid (subject-eid entity)]
+            (test-result! entity
+                          (:test-type (data-testing.models/saved-test-spec model))
+                          eid
+                          (get-in subjects-by-model [model eid])
+                          fixtures
+                          privilege-verdicts)))
+        tests))
+
 (mu/defn run-archive! :- ::data-testing.schema/adhoc-run
   "Run the transform, card, segment and measure tests in `ingestion`, the ingested serialization archive, that
   `:selection` names: `:all`, or a list of entity ids. Return the response that `POST /api/ee/data-test-run/adhoc`
-  documents, with `:health?` also the [[data-testing.health/subject-health!]] of each transform the transform tests
-  ran against, planting no bug after `:health-deadline`. Records nothing.
+  documents, with `:health?` also the [[data-testing.health/measure!]] of each transform the transform tests ran
+  against, planting no bug after `:health-deadline`. Records nothing.
 
   Reads this instance's content without permission checks: the caller must have checked that the user is a superuser.
 
@@ -525,29 +564,11 @@
         ;; One provider and store per Database for the request, so that its subjects share what they import.
         provider-and-store (memoize (partial data-testing.archive-content/provider-and-store content))
         by-eid   (subjects eids archived skipped content db-rows provider-and-store)
-        subject-eid (fn [test] (let [{:keys [subject-key]} (data-testing.models/saved-test-spec (::model test))]
-                                 (subject-key test)))
-        by-model (into {}
-                       (map (fn [test-model]
-                              [test-model (query-subjects test-model
-                                                          (into [] (comp (filter #(= test-model (::model %)))
-                                                                         (map subject-eid)
-                                                                         (distinct))
-                                                                tests)
-                                                          content db-rows provider-and-store)]))
-                       (keys query-test-models))
         verdicts (atom {})
-        ran      (mapv (fn [test]
-                         (let [test-model (::model test)
-                               eid        (subject-eid test)]
-                           (test-result! test
-                                         (:test-type (data-testing.models/saved-test-spec test-model))
-                                         eid
-                                         (if (= :model/TransformTest test-model)
-                                           (by-eid eid)
-                                           (get-in by-model [test-model eid]))
-                                         fixtures verdicts)))
-                       tests)
+        ran      (run-tests! tests
+                             (assoc (query-subjects-by-model tests content db-rows provider-and-store)
+                                    :model/TransformTest by-eid)
+                             fixtures verdicts)
         results  (-> (->> (concat ran (map unsupported-result others))
                           (sort-by :file)
                           vec)
