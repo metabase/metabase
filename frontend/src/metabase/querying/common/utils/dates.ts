@@ -102,10 +102,14 @@ function formattingSettingsToFormatString(
   formattingSettings: DateFormattingSettings = {},
   hasTime: boolean = false,
 ) {
-  const { date_style = "LL", time_style = DEFAULT_TIME_STYLE } =
-    formattingSettings;
+  const {
+    date_style = "LL",
+    date_separator = "/",
+    time_style = DEFAULT_TIME_STYLE,
+  } = formattingSettings;
 
-  const format = hasTime ? `${date_style} ${time_style}` : date_style;
+  const dateFormat = date_style.replace(/\//g, date_separator);
+  const format = hasTime ? `${dateFormat} ${time_style}` : dateFormat;
   return abbreviateFormat(format, formattingSettings);
 }
 
