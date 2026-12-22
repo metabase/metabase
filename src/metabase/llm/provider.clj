@@ -330,7 +330,9 @@
    {:type          "bedrock"
     :label         (deferred-tru "Amazon Bedrock")
     :default-model "anthropic.claude-opus-4-8"
-    :mini-model    "anthropic.claude-haiku-5-5"
+    ;; Mantle serves Haiku 5.5 only in us-gov-west-1, so short tasks would run on the Metabot model everywhere else:
+    ;; https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-5-5.html
+    :mini-model    "anthropic.claude-haiku-4-5"
     ;; A connection with a model ID serves that model instead of the catalog.
     :model-fields  [:model-id]
     ;; Both keys together select explicit credentials, neither selects the AWS default credentials chain, and one

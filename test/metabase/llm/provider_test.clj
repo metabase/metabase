@@ -852,7 +852,7 @@
             "xai"        "grok-4.3"
             "google"     nil
             "azure"      nil
-            "bedrock"    "anthropic.claude-haiku-5-5"
+            "bedrock"    "anthropic.claude-haiku-4-5"
             ;; a self-hosted server serves the models the operator chose to host, so there is no cheaper tier
             ;; to fall back to
             "vllm"       nil
