@@ -221,6 +221,13 @@
             false
             (throw e))))))
 
+(defn- preprocessing-failure?
+  "Whether `e` is the failure of a preprocessing middleware, which the query processor wraps with the middleware as
+  `:fn`."
+  [e]
+  (let [{error-type :type middleware :fn} (ex-data e)]
+    (and (= :qp error-type) (some? middleware))))
+
 (defn- runnable-normalized-query
   "`resolved` normalized, when the current user may run it and see every table and field it names.
 
@@ -234,8 +241,9 @@
   Nil when they may not, and `::unchecked` when the check could not be made at all - a query that
   will not normalize, permissions that will not calculate. That is not a denial, so the caller
   still renders the query, just without resolving anything in it. The exception is
-  [[card-sources-accessible?]], which runs only on a query that clears the run check: when it cannot be made,
-  the result is nil. An admin skips it, so an admin still gets a query over an inactive table. Normalizing is
+  [[card-sources-accessible?]], which runs only on a query that clears the run check: when its permission check
+  cannot be made, the result is nil, but a query that does not preprocess is still `::unchecked`. An admin skips it,
+  so an admin still gets a query over an inactive table. Normalizing is
   the first thing the check does, so the result comes back rather than leaving the export to repeat it."
   [audited? resolved]
   (try
@@ -257,12 +265,16 @@
                      ;; processor also checks the expanded query. Skip the extra preprocess for a query that reads
                      ;; no saved question.
                      (or (empty? card)
-                         ;; only this check clears what is under a saved question, so here a check that cannot be
-                         ;; made is a refusal, not an unchecked query: the query processor refuses an inactive table
-                         ;; under the card before it checks any permission
+                         ;; only this check clears what is under a saved question, so here a permission check that
+                         ;; cannot be made is a refusal, not an unchecked query: the query processor refuses an
+                         ;; inactive table under the card before it checks any permission. A query that does not
+                         ;; preprocess, such as one on a model whose source question is gone, goes to the catch below
+                         ;; and renders unchecked, as a query whose run check cannot be made does
                          (try
                            (card-sources-accessible? normalized)
                            (catch Exception e
+                             (when (preprocessing-failure? e)
+                               (throw e))
                              (log/warnf "Withholding a query whose saved-question sources could not be checked: %s"
                                         (ex-message e))
                              false))))
@@ -292,8 +304,8 @@
   can read authorizes a query over a database they cannot query. A query on a saved question that clears the run
   check must also pass the query processor's own permission check on the expanded query, and is refused when that
   second check cannot be made, for example over an inactive table. An admin skips the second check, so an admin
-  still gets a query over an inactive table. When the run check itself cannot be made, the query comes back
-  unchecked, as any other query does. With `audited?` the saved-question
+  still gets a query over an inactive table. When the run check itself cannot be made, or the query does not
+  preprocess, the query comes back unchecked, as any other query does. With `audited?` the saved-question
   refusals are audited, for client-supplied queries where the ids are the caller's own.
 
   Three shapes come back, because a check that was never needed and a check that could not be made
@@ -306,8 +318,8 @@
                               reveals nothing. This is what master did.
     `{:query q :unchecked? true}`
                               the check could not be made at all: a database id that will not
-                              resolve, a query that will not parse, permissions that will not
-                              calculate. Not a refusal, so the caller may still render the query,
+                              resolve, a query that will not parse or preprocess, permissions that
+                              will not calculate. Not a refusal, so the caller may still render the query,
                               but nothing in it may be resolved to a name."
   [query audited?]
   (if-not (and (map? query) (:database query))

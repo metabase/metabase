@@ -28,12 +28,16 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.metabot.agent.user-context :as user-context]
+   [metabase.metabot.query-export :as query-export]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.queries.models.card :as card]
    [metabase.query-processor.middleware.permissions :as qp.perms]
+   [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.serialization.protocol.mp :as protocol.mp]
    [metabase.serialization.resolve :as serialization.resolve]
    [metabase.test :as mt]
@@ -418,6 +422,51 @@
               (mt/with-test-user :rasta
                 (doseq [audited? [true false]]
                   (is (nil? (shared.content-store/query-for-export query audited?))))))))))))
+
+(deftest card-source-that-does-not-preprocess-renders-unchecked-test
+  (testing "a query on a model whose source question is gone renders unchecked, not refused: preprocessing fails for a
+            reason that is not a permission, as it does for an admin"
+    (mt/with-temp [:model/Card {source-id :id} {:dataset_query (lib/query (mt/metadata-provider)
+                                                                          (lib.metadata/table (mt/metadata-provider)
+                                                                                              (mt/id :venues)))}
+                   :model/Card {model-id :id} {:type          :model
+                                               :dataset_query {:database (mt/id)
+                                                               :type     :query
+                                                               :query    {:source-table (str "card__" source-id)}}}]
+      (let [query {:database (mt/id) :type :query :query {:source-table (str "card__" model-id)}}]
+        (mt/with-test-user :rasta
+          (is (some? (:mp (shared.content-store/query-for-export query false)))
+              "precondition: the query is cleared while the source question exists"))
+        (card/delete-cards! [source-id])
+        (mt/with-test-user :crowberto
+          (is (some? (:mp (shared.content-store/query-for-export query false)))
+              "an admin skips the check and gets the query"))
+        (mt/with-test-user :rasta
+          (doseq [audited? [true false]]
+            (let [export (shared.content-store/query-for-export query audited?)]
+              (is (=? {:query map? :unchecked? true} export))
+              (testing "a conversation query renders, rather than the withheld message"
+                (is (string? (query-export/export->text export shared.content-store/default-store))))))
+          (testing "the viewing context shows the query"
+            (is (re-find #"(?m)^Query:"
+                         (user-context/format-viewing-context {:user_is_viewing [{:type "adhoc" :query query}]})))))))))
+
+(deftest card-source-refused-in-preprocessing-is-refused-test
+  (testing "a preprocessing failure caused by a permission refusal is a refusal, not an unchecked query"
+    (mt/with-temp [:model/Card {card-id :id}
+                   {:dataset_query (lib/query (mt/metadata-provider)
+                                              (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}]
+      (let [query (fn [] {:database (mt/id) :type :query :query {:source-table (str "card__" card-id)}})
+            fails (fn [cause]
+                    (fn [_] (throw (ex-info "Error preprocessing query" {:type :qp :fn `fails} cause))))]
+        (mt/with-test-user :rasta
+          (mt/with-dynamic-fn-redefs [qp.preprocess/preprocess (fails (ex-info "Denied" {:status-code 403}))]
+            (doseq [audited? [true false]]
+              (is (nil? (shared.content-store/query-for-export (query) audited?)))))
+          (testing "while one with any other cause renders unchecked"
+            (mt/with-dynamic-fn-redefs [qp.preprocess/preprocess (fails (ex-info "boom" {:type :invalid-query}))]
+              (doseq [audited? [true false]]
+                (is (=? {:unchecked? true} (shared.content-store/query-for-export (query) audited?)))))))))))
 
 ;;; ============================================================
 ;;; default-store integration shape
