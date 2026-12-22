@@ -178,6 +178,22 @@
              (doseq [secret ["hunter2-smtp" "xoxb-1234567890-secret" "T0K3N" "s3cret" "u:pw"]]
                (is (not (str/includes? (u/lower-case-en out) (u/lower-case-en secret))) secret)))))))))
 
+(deftest task-history-database-password-test
+  (testing "a database password that a driver error quotes form-encoded in a JDBC URL is replaced"
+    ;; the Snowflake driver puts the key pair passphrase form-encoded in the URL, and its error quotes the URL
+    (mt/with-temp [:model/Database _ {:engine :postgres :details {:password "pg pa55+word&1"}}
+                   :model/TaskHistory _ {:task         "doctor-database-password-test"
+                                         :status       :failed
+                                         :started_at   (t/offset-date-time)
+                                         :ended_at     (t/offset-date-time)
+                                         :task_details {:message (str "Invalid Connect String: jdbc:snowflake://acct."
+                                                                      "snowflakecomputing.com/?private_key_pwd="
+                                                                      "pg+pa55%2Bword%261&user=doctor")}}]
+      (let [out (run-tool doctor.task-history/task-history-tool {:task ["doctor-database-password-test"]})]
+        (is (str/includes? out "private_key_pwd=[redacted]&user=doctor"))
+        (doseq [secret ["pg pa55+word&1" "pg+pa55%2Bword%261" "pa55"]]
+          (is (not (str/includes? out secret)) secret))))))
+
 (deftest task-history-number-secret-test
   (testing "a secret in a number of a row is replaced"
     (mt/with-temporary-setting-values [email-smtp-password "123456"]

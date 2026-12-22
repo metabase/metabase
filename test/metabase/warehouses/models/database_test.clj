@@ -1646,6 +1646,8 @@
                               (warehouses.util/sensitive-detail-values)
                               (call-count)))
               _           (create! 1)
+              ;; a first call can read a cache that the next calls do not read again
+              _           (call-count)
               one-count   (call-count)
               _           (create! 3)
               four-count  (call-count)]
@@ -1674,6 +1676,14 @@
         (reset! *normalized-db-ids* #{})
         (is (contains? (set (warehouses.util/sensitive-detail-values)) "normalize-password-1"))
         (is (not (contains? @*normalized-db-ids* db-id)))))))
+
+(deftest sensitive-detail-values-inline-secret-test
+  (testing "a password secret that the details hold themselves, not by the id of a Secret, is in the values"
+    (mt/with-temp [:model/Database {db-id :id} {:engine :secret-test-driver :details {:host "secret.example.com"}}]
+      ;; a write of the model moves the value to a Secret row, so the test writes the table
+      (t2/update! (t2/table-name :model/Database) :id db-id
+                  {:details (json/encode {:host "secret.example.com" :keystore-password-value "inline-keystore-1"})})
+      (is (contains? (set (warehouses.util/sensitive-detail-values)) "inline-keystore-1")))))
 
 (deftest sensitive-detail-values-number-test
   (testing "a password stored as a number is in the values as text"

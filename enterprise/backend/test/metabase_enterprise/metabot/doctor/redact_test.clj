@@ -243,8 +243,16 @@
     (is (= :default (setting/get-raw-value-source :doctor-redact-test-default-secret)))
     (is (not (contains? (set (redact/secret-values)) "default-secret-1"))))
   (testing "a value that the instance stores is a secret"
-    (mt/with-temporary-setting-values [doctor-redact-test-default-secret "stored-secret-1"]
+    ;; the raw form restores the absence of the row: the other form stores the default when it restores it
+    (mt/with-temporary-raw-setting-values [doctor-redact-test-default-secret "stored-secret-1"]
       (is (contains? (set (redact/secret-values)) "stored-secret-1")))))
+
+(deftest secret-values-env-test
+  (testing "the value of a secret setting from an environment variable is a secret"
+    (mt/with-temporary-raw-setting-values [email-smtp-password nil]
+      (mt/with-temp-env-var-value! [mb-email-smtp-password "env-smtp-pa55"]
+        (is (= :env (setting/get-raw-value-source :email-smtp-password)))
+        (is (contains? (set (redact/secret-values)) "env-smtp-pa55"))))))
 
 (deftest json-setting-secrets-complete-test
   (testing "each sensitive or secret JSON setting has a function that gives the secrets inside it"
@@ -258,27 +266,26 @@
 
 (deftest secret-values-json-document-test
   (testing "the raw value of a JSON setting is not a secret, so `[]` does not show as [redacted]"
-    (mt/with-temporary-setting-values [llm-providers []]
+    (mt/with-temporary-raw-setting-values [llm-providers "[]"]
       (is (= :database (setting/get-raw-value-source :llm-providers)))
       (is (not (contains? (set (redact/secret-values)) "[]"))))))
 
 (deftest secret-values-llm-providers-test
   (testing "the secret fields of an LLM provider connection that the provider API saves are secrets"
     (mt/with-dynamic-fn-redefs [metabot.self/list-models (constantly {:models [{:id "claude-sonnet-4-6"}]})]
-      (mt/with-temporary-setting-values [llm-providers []]
-        (mt/with-temporary-raw-setting-values [llm-metabot-provider nil]
-          (mt/user-http-request :crowberto :post 200 "llm/providers"
-                                {:type "anthropic" :key "doctor-anthropic" :config {:api-key "sk-ant-doctor-key"}})
-          (let [values (set (redact/secret-values))]
-            (is (contains? values "sk-ant-doctor-key"))
-            (testing "a field that is not secret is not"
-              (is (not (contains? values "doctor-anthropic"))))))))))
+      (mt/with-temporary-raw-setting-values [llm-providers nil llm-metabot-provider nil]
+        (mt/user-http-request :crowberto :post 200 "llm/providers"
+                              {:type "anthropic" :key "doctor-anthropic" :config {:api-key "sk-ant-doctor-key"}})
+        (let [values (set (redact/secret-values))]
+          (is (contains? values "sk-ant-doctor-key"))
+          (testing "a field that is not secret is not"
+            (is (not (contains? values "doctor-anthropic")))))))))
 
 (deftest secret-values-oidc-providers-test
   (testing "the client secret of an OIDC provider that the SSO API saves is a secret"
     (mt/with-premium-features #{:sso-oidc}
       (mt/with-dynamic-fn-redefs [oidc.check/check-oidc-configuration (constantly {:ok true})]
-        (mt/with-temporary-setting-values [oidc-providers []]
+        (mt/with-temporary-raw-setting-values [oidc-providers nil]
           (mt/user-http-request :crowberto :post 200 "ee/sso/oidc"
                                 {:key           "doctor-okta"
                                  :login-prompt  "Doctor Okta"

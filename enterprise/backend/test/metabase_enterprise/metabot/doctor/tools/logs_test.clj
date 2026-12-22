@@ -256,6 +256,15 @@
           (is (str/includes? (:output (tools.core/handle doctor.logs/read-logs-tool {:text "hunter2-smtp"} nil))
                              "No event matches.")))))))
 
+(deftest read-logs-tool-embedding-token-test
+  (testing "the embedding token in the path of a request log line is replaced"
+    (let [marker (str "read-logs-embed-marker-" (random-uuid))
+          token  (str "doctor-embed-token-" (random-uuid))]
+      (log/error (str "GET /api/embed/card/" token "/query 200 " marker))
+      (let [out (:output (tools.core/handle doctor.logs/read-logs-tool {:text marker} nil))]
+        (is (str/includes? out (str "GET /api/embed/card/[redacted]/query 200 " marker)))
+        (is (not (str/includes? out token)))))))
+
 (deftest read-logs-tool-test
   ;; with no secrets, so a short secret of the test instance, such as `test`, does not change the logger name or the
   ;; marker; read-logs-tool-redacts-test covers the redaction
