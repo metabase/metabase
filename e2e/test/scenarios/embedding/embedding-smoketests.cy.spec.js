@@ -203,7 +203,7 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
       });
     });
 
-    it("should regenerate embedding token and invalidate previous embed url", () => {
+    it("should replace the masked embedding secret and invalidate the previous embed URL", () => {
       cy.request("PUT", "/api/setting/enable-embedding-modular", {
         value: true,
       });
@@ -226,32 +226,31 @@ describe("scenarios > embedding > smoke tests", { tags: "@OSS" }, () => {
 
         cy.findByTestId("embedding-secret-key-setting")
           .findByRole("textbox")
-          .should("have.value", METABASE_SECRET_KEY);
-
+          .should("have.value", `**********${METABASE_SECRET_KEY.slice(-2)}`)
+          .and("have.attr", "readonly");
         cy.button("Regenerate key").click();
-
-        H.modal().within(() => {
-          cy.intercept("GET", "/api/util/random_token").as("regenerateKey");
-          cy.findByRole("heading", { name: "Regenerate embedding key?" });
-          cy.findByText(
-            "This will cause existing embeds to stop working until they are updated with the new key.",
-          );
-          cy.findByText("Are you sure you want to do this?");
-          cy.button("Yes").click();
-        });
-
-        cy.wait("@regenerateKey").then(
-          ({
-            response: {
-              body: { token },
-            },
-          }) => {
-            expect(token).to.have.length(64);
-            expect(token).to.not.eq(METABASE_SECRET_KEY);
-
-            cy.findByDisplayValue(token);
-          },
+        cy.intercept("PUT", "/api/setting/embedding-secret-key").as(
+          "replaceSecret",
         );
+        H.modal()
+          .findByRole("button", { name: "Regenerate", exact: true })
+          .click();
+        cy.wait("@replaceSecret");
+        H.modal()
+          .findByLabelText("New secret key")
+          .should(($input) => {
+            expect($input.val()).to.match(/^[a-f0-9]{64}$/);
+          })
+          .invoke("val")
+          .then((secretKey) => {
+            H.modal()
+              .findByRole("button", { name: "Done", exact: true })
+              .click();
+            H.modal().should("not.exist");
+            cy.findByTestId("embedding-secret-key-setting")
+              .findByRole("textbox")
+              .should("have.value", `**********${secretKey.slice(-2)}`);
+          });
 
         cy.log("Visit the embedding url generated with the old token");
         cy.visit(url, { qs, onBeforeLoad });

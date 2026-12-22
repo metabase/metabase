@@ -15,15 +15,21 @@
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.test :as mt]
+   [metabase.util.files :as u.files]
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2])
   (:import
+   (java.io File FileOutputStream)
+   (java.net URL URLClassLoader)
+   (java.nio.file FileSystem)
    (java.sql Connection)
+   (java.util.jar JarEntry JarOutputStream)
    (javax.sql DataSource)
    (liquibase Liquibase)
    (liquibase.database.core MySQLDatabase)
    (liquibase.datatype DataTypeFactory)
    (liquibase.lockservice LockServiceFactory)
+   (liquibase.resource Resource ResourceAccessor ResourceAccessor$SearchOptions)
    (liquibase.sql Sql)
    (liquibase.sqlgenerator SqlGenerator SqlGeneratorChain)
    (liquibase.statement ColumnConstraint)
@@ -336,3 +342,44 @@
                                                    (assert (zero? (alength remark-sqls))))))))
                                          (range 8))]
       (is (every? nil? (mapv deref futures))))))
+
+(deftest jar-resource-accessor-test
+  (testing "Changelogs in a jar are read through a zip filesystem that closing the accessor closes"
+    (mt/with-temp-file [jar-path "liquibase-resource-accessor-test.jar"]
+      (with-open [out (JarOutputStream. (FileOutputStream. ^String jar-path))]
+        (doseq [^String entry-name ["liquibase.yaml"
+                                    "migrations/001_update_migrations.yaml"
+                                    "migrations/2026/20260703_example.yaml"
+                                    "migrations/2026/deeper/ignored.yaml"
+                                    "migrations/notes.txt"]]
+          (.putNextEntry out (JarEntry. entry-name))
+          (.closeEntry out)))
+      (with-open [classloader (URLClassLoader. (into-array URL [(.toURL (.toURI (File. ^String jar-path)))]) nil)]
+        (let [opened  (atom nil)
+              nio-fs  (mt/original-fn #'u.files/nio-fs)
+              options (doto (ResourceAccessor$SearchOptions.)
+                        (.setRecursive true)
+                        (.setMaxDepth 2)
+                        (.setTrimmedEndsWithFilter ".yaml"))]
+          (with-open [^ResourceAccessor accessor (mt/with-dynamic-fn-redefs [u.files/nio-fs #(reset! opened (nio-fs %))]
+                                                   (#'liquibase/resource-accessor classloader))]
+            (testing "it finds and names the changelogs as Liquibase's accessor does, as our `includeAll` searches"
+              (is (= ["liquibase.yaml"]
+                     (mapv #(.getPath ^Resource %) (.getAll accessor "liquibase.yaml"))))
+              (is (= ["migrations/001_update_migrations.yaml" "migrations/2026/20260703_example.yaml"]
+                     (sort (map #(.getPath ^Resource %) (.search accessor "migrations" options))))))
+            (is (.isOpen ^FileSystem @opened)))
+          (is (not (.isOpen ^FileSystem @opened))
+              "closing the accessor closes its filesystem"))))))
+
+(deftest unrun-migrations-reuses-accessor-test
+  (testing "unrun-migrations given an open Liquibase's accessor reads through it rather than opening another"
+    (let [opened          (atom 0)
+          data-source     (mdb/data-source)
+          resource-access (mt/original-fn #'liquibase/resource-accessor)]
+      (mt/with-dynamic-fn-redefs [liquibase/resource-accessor (fn [classloader]
+                                                                (swap! opened inc)
+                                                                (resource-access classloader))]
+        (liquibase/with-liquibase [liquibase data-source]
+          (liquibase/unrun-migrations data-source (.getResourceAccessor liquibase))))
+      (is (= 1 @opened)))))

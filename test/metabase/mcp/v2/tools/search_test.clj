@@ -540,6 +540,21 @@
       (is (false? @searched?))
       (is (= 0.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms {:caller "mcp"})))))))
 
+(deftest engine-results-index-not-found-test
+  (testing "a search no index can serve yet tells the caller to browse or retry"
+    (mt/with-dynamic-fn-redefs [metabot.search/search (fn [_ctx]
+                                                        (throw (ex-info "no index" {:search/index-not-found? true})))]
+      (let [e (try (engine-results {:term_queries ["x"]} ["question"] nil 20 0)
+                   (catch clojure.lang.ExceptionInfo e e))]
+        (is (=? {:message     #"Search is unavailable while the search index is being built\..*browse_collection.*"
+                 :status-code 400}
+                {:message     (ex-message e)
+                 :status-code (:status-code (ex-data e))})))))
+  (testing "any other failure is rethrown unchanged"
+    (mt/with-dynamic-fn-redefs [metabot.search/search (fn [_ctx] (throw (ex-info "boom" {})))]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^boom$"
+                            (engine-results {:term_queries ["x"]} ["question"] nil 20 0))))))
+
 (deftest search-has-no-transform-type-test
   (testing "GHY-4746: MCP v2 has no transforms. search refuses the type, and a search that omits type never asks
             the engine for transforms — not even for an admin, who can search them in the app"

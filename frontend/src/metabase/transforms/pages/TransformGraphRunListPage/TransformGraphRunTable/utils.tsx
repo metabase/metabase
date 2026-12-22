@@ -1,6 +1,7 @@
 import type { SortingState } from "@tanstack/react-table";
 import { msgid, ngettext, t } from "ttag";
 
+import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
 import { TimezoneIndicator } from "metabase/transforms/components/TimezoneIndicator";
 import {
   formatRunMethod,
@@ -21,7 +22,6 @@ import {
   Tooltip,
 } from "metabase/ui";
 import type { SpacingScaleKey } from "metabase/ui/theme";
-import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 import { formatDurationLong } from "metabase/utils/formatting";
 import {
   TRANSFORM_GRAPH_RUN_SORT_COLUMNS,
@@ -191,7 +191,7 @@ function getRunMethodColumn(): TreeTableColumnDef<TransformGraphRun> {
     cell: ({ getValue }) => {
       const value = getValue<string | null>();
       if (value == null) {
-        return EMPTY_CELL_PLACEHOLDER;
+        return <EmptyCell />;
       }
       return <Ellipsified>{value}</Ellipsified>;
     },
@@ -243,7 +243,7 @@ function getEndedAtColumn(
     cell: ({ getValue }) => {
       const value = getValue<string | null>();
       if (value == null) {
-        return EMPTY_CELL_PLACEHOLDER;
+        return <EmptyCell />;
       }
       return <Ellipsified>{value}</Ellipsified>;
     },
@@ -259,7 +259,7 @@ function getDurationColumn(): TreeTableColumnDef<TransformGraphRun> {
     cell: ({ getValue }) => {
       const ms = getValue<number | null>();
       if (ms == null) {
-        return EMPTY_CELL_PLACEHOLDER;
+        return <EmptyCell />;
       }
       return <Ellipsified>{formatDurationLong(ms)}</Ellipsified>;
     },

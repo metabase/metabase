@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.api-scope.core :as api-scope]
+   [metabase.metabot.agent.messages :as messages]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.skills :as skills]
@@ -302,14 +303,78 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exactly one of :prompt-template and :prompt-resource"
                             (#'profiles/register-profile! (dissoc base :prompt-template)))))))
 
+(deftest register-profile-rejects-skills-false-with-sql-tools-test
+  (testing "a profile that can send the SQL dialect preload cannot opt out of load_skill"
+    (try
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"disables skills but has SQL-writing tools"
+                            (#'profiles/register-profile!
+                             {:name            :scratch-sql-no-skills
+                              :prompt-template "internal.selmer"
+                              :max-iterations  10
+                              :skills?         false
+                              :tools           [#'tools/create-sql-query-tool]})))
+      (finally
+        ;; Without the check the profile registers; keep it out of the shared registry.
+        (swap! @#'profiles/*profiles dissoc :scratch-sql-no-skills)))))
+
+(deftest load-skill-declared-whenever-a-dialect-can-be-sent-test
+  (let [profile      {:name            :t
+                      :prompt-template "internal.selmer"
+                      :max-iterations  1
+                      :tools           [#'tools/create-sql-query-tool]}
+        capabilities ["permission:write_sql_queries"]
+        context      {:user_is_viewing [{:type       "adhoc"
+                                         :sql_engine "postgres"
+                                         :query      {:type "native" :database 1 :native {:query "SELECT 1"}}}]}]
+    (binding [scope/*current-user-scope* api-scope/unrestricted]
+      (mt/with-dynamic-fn-redefs [skills/build-skill-manifest (constantly {:always-on [] :catalog []})]
+        (testing "a SQL-writing tool declares load_skill even when no skill is left to list"
+          (let [tools (profiles/profile->tools profile capabilities)]
+            (is (contains? tools "load_skill"))
+            (is (seq (messages/dialect-preload context tools nil))
+                "premise: these tools send the dialect preload, a synthetic load_skill call")))
+        (testing "`:skills? false` still never gets load_skill"
+          (is (not (contains? (profiles/profile->tools (assoc profile :skills? false) capabilities)
+                              "load_skill"))))))))
+
+(deftest internal-sql-only-user-keeps-load-skill-and-dialect-test
+  (testing "a user with only Metabot's SQL permission keeps load_skill for the dialect preload"
+    (let [perms   (assoc scope/perm-type-defaults
+                         :permission/metabot-sql-generation :yes)
+          context {:user_is_viewing [{:type       "adhoc"
+                                      :sql_engine "postgres"
+                                      :query      {:type "native" :database 1 :native {:query "SELECT 1"}}}]}]
+      (binding [scope/*current-user-metabot-permissions* perms
+                scope/*current-user-scope*               (scope/user-metabot-perms->scopes perms)]
+        (let [tools (profiles/get-tools-for-profile :internal ["permission:write_sql_queries"])]
+          (is (contains? tools "create_sql_query") "premise: the user can write SQL")
+          (is (contains? tools "load_skill"))
+          (is (seq (messages/dialect-preload context tools nil))))))))
+
+(deftest base-permission-user-has-no-load-skill-test
+  (testing "with only the always-granted scopes, no skill is left, so load_skill is not declared"
+    (binding [scope/*current-user-scope* scope/always-granted-scopes]
+      (doseq [profile-id [:internal :embedding_next]]
+        (testing profile-id
+          (let [tools (profiles/get-tools-for-profile profile-id [])]
+            (is (contains? tools "read_resource"))
+            (is (contains? tools "search"))
+            (is (not (contains? tools "load_skill")))))))))
+
 (deftest explorations-profile-disables-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
-    (testing "explorations opts out of skills so read_resource does not inject load_skill"
+    (testing "explorations opts out of skills, so load_skill is not injected"
       (let [profile (profiles/get-profile :explorations)
             tools   (profiles/profile->tools profile [])]
         (is (false? (:skills? profile)))
-        (is (contains? tools "read_resource")
-            "precondition: read_resource is active (would otherwise match a skill)")
+        (is (contains? tools "read_resource"))
+        (is (not (contains? tools "load_skill")))))
+    (testing "with a tool that matches a skill, `:skills? false` still injects no load_skill"
+      (let [profile (assoc (profiles/get-profile :explorations)
+                           :tools [#'tools/read-resource-tool #'tools/construct-notebook-query-tool])
+            tools   (profiles/profile->tools profile [])]
+        (is (contains? tools "construct_notebook_query")
+            "precondition: construct_notebook_query is active (would otherwise match a skill)")
         (is (not (contains? tools "load_skill")))))))
 
 (deftest ^:parallel every-tool-is-in-a-profile-test

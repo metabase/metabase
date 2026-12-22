@@ -5,7 +5,7 @@ import { useMount } from "react-use";
 import { useSearchQuery } from "metabase/api";
 import { trackEmbedWizardOpened } from "metabase/embedding/embedding-iframe-sdk-setup/analytics";
 import { useEmbeddingParameters } from "metabase/embedding/embedding-iframe-sdk-setup/hooks/use-embedding-parameters";
-import { useGetGuestEmbedSignedToken } from "metabase/embedding/embedding-iframe-sdk-setup/hooks/use-get-guest-embed-signed-token";
+import { useGuestEmbedUnsignedPreviewToken } from "metabase/embedding/embedding-iframe-sdk-setup/hooks/use-guest-embed-unsigned-preview-token";
 import { useIsSsoEnabledAndConfigured } from "metabase/embedding/embedding-iframe-sdk-setup/hooks/use-is-sso-enabled-and-configured";
 import { shouldAllowPreviewAndNavigation } from "metabase/embedding/embedding-iframe-sdk-setup/utils/should-allow-preview-and-navigation";
 import type { SdkIframeEmbedSetupModalInitialState } from "metabase/embedding/types";
@@ -161,10 +161,7 @@ export const SdkIframeEmbedSetupProvider = ({
       embeddingParameters,
     });
 
-  const {
-    signedTokenForSnippet: guestEmbedSignedTokenForSnippet,
-    unsignedPreviewToken: guestEmbedUnsignedPreviewToken,
-  } = useGetGuestEmbedSignedToken({
+  const guestEmbedUnsignedPreviewToken = useGuestEmbedUnsignedPreviewToken({
     settings,
     experience,
     previewParameterValuesBySlug,
@@ -234,7 +231,6 @@ export const SdkIframeEmbedSetupProvider = ({
     previewParameterValuesBySlug,
     embeddingParameters,
     onEmbeddingParametersChange,
-    guestEmbedSignedTokenForSnippet,
     guestEmbedUnsignedPreviewToken,
     onClose,
   };

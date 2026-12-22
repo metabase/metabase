@@ -1,3 +1,5 @@
+Claude Opus 5.6 requires data sharing with Anthropic to be turned on for your Google Cloud project. Until it is, requests to it fail with a 403 permissions error.
+
 ### Connect an open model from Model Garden
 
 You can also run Metabot on an open model, like GLM or Llama, that you deployed from [Model Garden](https://cloud.google.com/model-garden). Metabase talks to the endpoint the deployment created through its OpenAI-compatible Chat Completions API, with the credentials above, and finds a dedicated endpoint's own DNS name for you.
