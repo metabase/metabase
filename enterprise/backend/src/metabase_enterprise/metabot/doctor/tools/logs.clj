@@ -1,18 +1,23 @@
 (ns metabase-enterprise.metabot.doctor.tools.logs
-  "The doctor tool that reads the recent logs of this Metabase node: `read_logs`. It reads the in-memory log buffer of
-  [[metabase.logger.core]], filters it here on the server, and returns at most [[max-entries]] events.
+  "The doctor tools that read logs:
+  - `read_logs` reads the recent logs of this Metabase node from the in-memory log buffer of [[metabase.logger.core]].
+    It filters them here on the server, and returns at most [[max-entries]] events.
+  - `read_task_logs` reads the log lines that one task history row keeps, from any node, with the same limits. It hides
+    the configured secrets that the `task_history` tool hides in the same row.
 
-  Its output holds log messages and the stack traces of their exceptions, as the buffer keeps them. A log message can
-  hold data of the instance, for example a table name, a query, a setting value or a driver error. A driver error can
-  quote a password.
+  Their output holds log messages and the stack traces of their exceptions, as the buffer or the task history row
+  keeps them. A log message can hold data of the instance, for example a table name, a query, a setting value or a
+  driver error. A driver error can quote a password.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
+   [metabase-enterprise.metabot.doctor.tools.task-history :as doctor.task-history]
    [metabase.config.core :as config]
    [metabase.logger.core :as logger]
    [metabase.metabot.tools.core :as tools]
+   [metabase.task-history.core :as task-history]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]])
   (:import
@@ -22,11 +27,11 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private max-entries
-  "How many matching events `read_logs` returns at most."
+  "How many matching events a log tool returns at most."
   50)
 
 (def ^:private max-output-chars
-  "How many characters of events `read_logs` returns at most."
+  "How many characters of events a log tool returns at most."
   30000)
 
 (defn- log-level-presets
@@ -162,17 +167,34 @@
     (= 1 match-count)            "1 event matches."
     :else                        (str match-count " events match, oldest first.")))
 
+(defn- filtered-lines
+  "The lines for the events of `events` (newest first) that match all filters of `args`: the filters, how many events
+  match, and the newest of them, oldest first."
+  [events args]
+  (let [active  (filters args)
+        matches (filterv (fn [event] (every? (fn [[pred]] (pred event)) active)) events)
+        shown   (shown-events matches)]
+    (concat [(str "Filters: " (if (seq active) (str/join ", " (map second active)) "none"))
+             (match-count-line (count matches) (count shown))]
+            shown)))
+
 (defn- logs-text
   "The events of the log buffer `snapshot` that match all filters of `args`, with what the buffer covers, as text for
   the model. `snapshot` is what [[logger/buffer-snapshot]] gives."
   [{:keys [events], :as snapshot} args]
-  (let [active  (filters args)
-        matches (filterv (fn [event] (every? (fn [[pred]] (pred event)) active)) events)
-        shown   (shown-events matches)]
-    (str/join "\n" (concat (coverage-lines snapshot)
-                           [(str "Filters: " (if (seq active) (str/join ", " (map second active)) "none"))
-                            (match-count-line (count matches) (count shown))]
-                           shown))))
+  (str/join "\n" (concat (coverage-lines snapshot) (filtered-lines events args))))
+
+(def ^:private namespace-arg
+  "The `namespace` argument of the log tools."
+  [:namespace {:optional true}
+   [:maybe [:string {:description (str "Only events of this namespace and of the namespaces under it, for example "
+                                       "'metabase.sync'. It compares whole name parts: 'metabase.task' does not "
+                                       "match 'metabase.task-history'.")}]]])
+
+(def ^:private text-arg
+  "The `text` argument of the log tools."
+  [:text {:optional true}
+   [:maybe [:string {:description "Only events whose message or stack trace holds this text, in any case."}]]])
 
 (defrecord ReadLogsTool []
   tools/Tool
@@ -200,14 +222,8 @@
                     [:maybe [:int {:min         1
                                    :max         1440
                                    :description "Only events of the last N minutes, for example 30."}]]]
-                   [:namespace {:optional true}
-                    [:maybe [:string {:description (str "Only events of this namespace and of the namespaces "
-                                                        "under it, for example 'metabase.sync'. It compares whole "
-                                                        "name parts: 'metabase.task' does not match "
-                                                        "'metabase.task-history'.")}]]]
-                   [:text {:optional true}
-                    [:maybe [:string {:description (str "Only events whose message or stack trace holds this text, "
-                                                        "in any case.")}]]]
+                   namespace-arg
+                   text-arg
                    [:database_id {:optional true}
                     [:maybe [:int {:min 1, :description (str "Only events whose log context has this id as db-id or "
                                                              "as destination-db-id: the events of a connection test, "
@@ -225,3 +241,134 @@
 (def read-logs-tool
   "The `read_logs` tool."
   (->ReadLogsTool))
+
+;;; ------------------------------------------------ read_task_logs -------------------------------------------------
+
+(def ^:private task-log-levels
+  "The levels that `read_task_logs` filters at, from the least severe. A row keeps lines at INFO, WARN, ERROR and
+  FATAL, and no DEBUG line. Level error also shows FATAL lines."
+  ["info" "warn" "error"])
+
+(defn- task-events
+  "The kept log lines of `logs`, the logs of a task history row, as events of the log buffer: newest first, with each
+  level as a Log4j `Level`, and with `redact-text` applied to its message and to each line of its exception. So the text
+  filter searches the redacted text, and a search cannot tell that a secret is in the logs. The truncation entry is
+  not a log line, so it is not an event."
+  [logs redact-text]
+  ;; a row keeps its lines oldest first
+  (->> (remove :trunc logs)
+       reverse
+       (map (fn [entry]
+              (-> entry
+                  (update :level #(Level/toLevel ^String (name %)))
+                  (update :msg redact-text)
+                  (update :exception #(map redact-text %)))))))
+
+(defn- dropped-lines-line
+  "The line that tells how many older log lines the row with the truncation entry `trunc` does not keep, at each level,
+  or nil when it keeps all its lines. Each step of a sync operation keeps its own newest lines in its own row, so for a
+  task on the database `db-id` the line also tells how to find these rows."
+  [{:keys [levels]} db-id]
+  (when (seq levels)
+    (str (reduce + (vals levels)) " older log lines of this task are not kept ("
+         (str/join ", " (for [[level n] (sort-by (comp - val) levels)]
+                          (str n " " (u/upper-case-en (name level)))))
+         ")."
+         (when db-id
+           (str " If this task is a sync operation, the row of one of its steps can still have them: find the steps "
+                "with task_history, entity_type database and entity_id " db-id ", since the start of this task.")))))
+
+(defn- no-logs-line
+  "The line that tells why the task history row with `status` and `logs` has no log lines, or nil when it stored its
+  lines, also when it stored none because the task logged nothing.
+  - A task stores its log lines only when it ends, so a `:started` row has none. The row stays `:started` when its node
+    stops: for about an hour when it has a run, and for good when it has none, as a `persist-refresh` row.
+  - A cleanup job sets a row to `:unknown` when the node of its run stopped, and also when the run started more than 24
+    hours ago and still goes on.
+  - The `logs` of an ended row are nil when the row is older than the column, or when the code that ran the task does
+    not store them."
+  [status logs]
+  (let [read-instead " Read the rows of its steps that ended, or call read_logs."]
+    (case status
+      :started (str "This task has no recorded end: it still runs, or the node that ran it stopped. So it has no log "
+                    "lines." read-instead)
+      :unknown (str "This task has no recorded end: the node that ran it stopped, or its run took more than 24 hours "
+                    "and can still go on. So it has no log lines." read-instead)
+      (when (nil? logs)
+        "This row has no stored log lines, so it does not tell whether the task logged a warning or an error."))))
+
+(defn- log-context-line
+  "The line that tells which database the log lines of a task history row with `db-id` are about. The stored lines have
+  no log context."
+  [db-id]
+  (str "These lines have no log context. "
+       (if db-id
+         (str "They all belong to this task, on database " db-id ".")
+         "This task has no database, so a line shows a database only when its message names it.")))
+
+(defn- task-header-lines
+  "The lines that tell which task the task history row `row` is, and which log lines it covers."
+  [{:keys [id task db_id status started_at ended_at logs]}]
+  (let [node (some :process_uuid logs)]
+    (concat
+     [(str "Task " id ": " task (when db_id (str " of database " db_id)) ", " (name status)
+           ", started " (doctor.common/format-time started_at)
+           ;; the cleanup job sets the end time of an unknown row
+           (if (= :unknown status) ", marked unknown " ", ended ") (doctor.common/format-time ended_at) ".")
+      (str "A task keeps the last " task-history/max-captured-log-lines " log lines at level INFO and above that "
+           "Metabase code logged while it ran, on the node that ran it" (when node (str " (process " node ")"))
+           ". It stores them when it ends. A line below the level of its namespace at that time was not logged, so "
+           "it is not kept. A sync operation also keeps the lines of its steps. The lines that Java libraries log "
+           "directly, such as a JDBC driver or the connection pool, are not kept: read_logs can have them for a "
+           "recent run on this node.")
+      (log-context-line db_id)]
+     (remove nil? [(no-logs-line status logs)
+                   (dropped-lines-line (some :trunc logs) db_id)]))))
+
+(defn- task-logs-text
+  "The log lines of the task history row `row` that match all filters of `args`, with what the row covers, as text for
+  the model. `redact-text` hides the secrets in the events."
+  [row args redact-text]
+  (str/join "\n" (concat (task-header-lines row) (filtered-lines (task-events (:logs row) redact-text) args))))
+
+(defn- task-logs-output
+  "The output of `read_task_logs` for the task history row with `task-id` and the filters `args`, with the secrets
+  in the events hidden by `redact-text`."
+  [task-id args redact-text]
+  (if-let [row (task-history/task-history-with-logs task-id)]
+    (task-logs-text row args redact-text)
+    (str "There is no task " task-id ". Call database_status, task_history or notification_task_history for task "
+         "ids.")))
+
+(defrecord ReadTaskLogsTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "read_task_logs"
+     :description (str "Read the log lines that one task kept, by its task id from database_status or the id of a "
+                       "row of task_history or notification_task_history. A task keeps the lines that Metabase code "
+                       "logged while it ran, on the node that ran it, so they also cover other nodes and older runs "
+                       "than read_logs. It does not keep the lines that Java libraries log directly, such as a JDBC "
+                       "driver or the connection pool. A sync operation keeps the lines of its steps too, also of a "
+                       "step that failed for one table while the sync says success. A task stores its lines when it "
+                       "ends, so a task with no recorded end (status started or unknown) has none: it still runs, or "
+                       "its node stopped. It returns the newest events that match all filters, oldest first: at "
+                       "most " max-entries " events (a log line with its stack trace) and about " max-output-chars
+                       " characters, in the format of read_logs but with no log context: the first line of the "
+                       "output names the database of the task.")
+     :scope       doctor.common/agent-doctor-read
+     :args        [:map {:closed true}
+                   [:task_id [:int {:min         1
+                                    :description (str "The task id from database_status, or the id of a row of "
+                                                      "task_history or notification_task_history.")}]]
+                   [:level {:optional true}
+                    [:maybe (into [:enum {:description "Only events at this level or more severe. The default is warn."}]
+                                  task-log-levels)]]
+                   namespace-arg
+                   text-arg]})
+  (handle [_ {:keys [task_id] :as args} _ctx]
+    (let [redact-text (doctor.common/redactor (doctor.task-history/secret-values))]
+      (doctor.common/tool-output (task-logs-output task_id (update args :level #(or % "warn")) redact-text)))))
+
+(def read-task-logs-tool
+  "The `read_task_logs` tool."
+  (->ReadTaskLogsTool))

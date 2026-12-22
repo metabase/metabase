@@ -56,14 +56,10 @@ export const Markdown = {
       await waitFor(() =>
         expect(canvas.getByText(/SQL analyst/)).toBeInTheDocument(),
       );
-      // The document text renders a tick before CodeMirror colours its tokens,
-      // so waiting for the text alone let the burn-in catch a half-highlighted
-      // editor. Wait for the highlighted token spans too.
-      await waitFor(() =>
-        expect(
-          canvasElement.querySelectorAll(".cm-content .cm-line span").length,
-        ).toBeGreaterThan(0),
-      );
+      // CodeMirror highlights incrementally, so wait for the last SQL keyword.
+      await canvas.findByText("FROM", {
+        selector: ".cm-content .cm-line span",
+      });
       // A late monospace-font swap drifts the glyph metrics sub-pixel, and the
       // drift accumulates down the document until the last line crosses the
       // antialiasing threshold. The burn-in caught that swap mid-flight. Hold

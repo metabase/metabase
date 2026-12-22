@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb data-app"
-summary: "Manage Metabase data apps."
+summary: "Manage data apps."
 ---
 
 # mb data-app
 
-Manage Metabase data apps.
+Manage data apps.
 
 Agent skills:
 
@@ -17,9 +17,9 @@ Agent skills:
 - `mb skills get data-app-actions`: writes: actions, forms and refresh
 - `mb skills get data-app-testing`: unit tests with mocked queries and actions, and e2e tests
 
-A data app is a React app built into one JavaScript bundle, which Metabase serves in a sandbox at `/apps/<slug>`. It lives in the synced git repository under `data_apps/<slug>/`, and its questions and actions live in its collection\'s files under `collections/data_apps/`. Its content changes in Metabase only through an import of the repository.
+A data app is a React app built into one JavaScript bundle, which Metabase serves in a sandbox at `/apps/<slug>`. It lives in the synced git repository under `data_apps/<slug>/`. Its questions and actions are YAML files in its collection\'s folder under `collections/data_apps/`. Its content changes in Metabase only through an import of the repository.
 
-To import the repository, run [mb git-sync import](git-sync.md#mb-git-sync-import).
+To check those files and rewrite them as an export does, run [mb serialization normalize](serialization.md#mb-serialization-normalize). To import the repository, run [mb git-sync import](git-sync.md#mb-git-sync-import).
 
 ## mb data-app scaffold
 
@@ -133,7 +133,7 @@ mb data-app generate-schema <slug> [flags]
 
 Takes the [profile](start.md#profile-flags) and [connection](start.md#connection-flags) flags.
 
-Needs `dataApps` (v65+, token data-apps).
+Needs `dataAppSchemaGeneration` (v65-v66, token data-apps).
 
 Examples:
 
@@ -143,9 +143,11 @@ mb data-app generate-schema sales-overview
 
 ## mb data-app generate-queries
 
-Write a data app\'s questions as its collection\'s files, from the repository root.
+Write a data app\'s src/metabase.queries.ts from its question files.
 
-Run from the root of the synced git repository, after `npm install` in the app. Loads the `defineQuery` exports of the app\'s `src/metabase.queries.ts`, has Metabase build the question of each, named after its export and with its `entityId`, and replaces the question files of the app\'s collection under `collections/data_apps/` with them, leaving its action files alone. Nothing changes in Metabase until the repository is imported.
+Run from the root of the synced git repository. Reads the question files under `collections/data_apps/`, but for dotfiles, which an import skips, whose `collection_id` is the collection the app\'s `data_app.yaml` names: the questions the app runs. Writes the app\'s `src/metabase.queries.ts`: one `defineQuery` export per question, named after it: as it is when the name is a JavaScript identifier (`orders_by_month`), and otherwise in camel case (`Big orders` is `bigOrders`), with its entity ID and the columns it returns. With no such question, the file is written with no query. The instance resolves each question\'s query, so the tables and fields it names must exist there. A question in the folder of the app\'s collection whose `collection_id` is missing or another collection\'s is refused, with its file. So is a name that gives no export: one without an ASCII letter or digit, one that starts with a digit, a reserved word of JavaScript, such as `delete`, and `defineQuery` or `defineAction`, which the generated file imports. So are two questions whose names give the same export. Changes nothing in Metabase. Requires an admin credential.
+
+A server with `dataAppSchemaGeneration` (v65-v66, token data-apps) generates the other way, which the command reads from the server on every run: after `npm install` in the app, it loads the `defineQuery` exports of the app\'s `src/metabase.queries.ts` with the app\'s own Vite, has Metabase build the question of each, named after its export and with its `entityId`, and replaces the question files of the app\'s collection under `collections/data_apps/` with them, leaving its action files alone. Nothing changes in Metabase until the repository is imported.
 
 ```sh
 mb data-app generate-queries <slug> [flags]
@@ -155,9 +157,9 @@ mb data-app generate-queries <slug> [flags]
 | -------- | ---------------------------------------- |
 | `<slug>` | Data app slug (its /apps/&lt;slug> URL). |
 
-Takes the [profile](start.md#profile-flags) and [connection](start.md#connection-flags) flags.
+Takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
-Needs `dataApps` (v65+, token data-apps).
+Needs `dataApps` (v65+, token data-apps) and `queryFormConversion` (v67+).
 
 Examples:
 
@@ -167,9 +169,11 @@ mb data-app generate-queries sales-overview
 
 ## mb data-app generate-actions
 
-Write a data app\'s actions as its collection\'s files, from the repository root.
+Write a data app\'s src/metabase.actions.ts from its action files.
 
-Run from the root of the synced git repository, after `npm install` in the app. Loads the `defineAction` exports of the app\'s `src/metabase.actions.ts`, has Metabase build the implicit action of each, named after its export and with its `entityId`, and replaces the action files of the app\'s collection under `collections/data_apps/` with them, leaving its question files alone. Nothing changes in Metabase until the repository is imported.
+Run from the root of the synced git repository. Reads the action files under `collections/data_apps/`, but for dotfiles, which an import skips, whose `collection_id` is the collection the app\'s `data_app.yaml` names: the actions the app runs. Writes the app\'s `src/metabase.actions.ts`: one `defineAction` export per action, named after it: as it is when the name is a JavaScript identifier (`update_order`), and otherwise in camel case (`Update order` is `updateOrder`), with its entity ID, kind and parameters. With no such action, the file is written with no action. The instance resolves each action\'s table, so the table must exist there. An action in the folder of the app\'s collection whose `collection_id` is missing or another collection\'s is refused, with its file, and so is an action of the app that isn\'t implicit. So is a name that gives no export: one without an ASCII letter or digit, one that starts with a digit, a reserved word of JavaScript, such as `delete`, and `defineQuery` or `defineAction`, which the generated file imports. So are two actions whose names give the same export. Changes nothing in Metabase. Requires an admin credential.
+
+A server with `dataAppSchemaGeneration` (v65-v66, token data-apps) generates the other way, which the command reads from the server on every run: after `npm install` in the app, it loads the `defineAction` exports of the app\'s `src/metabase.actions.ts` with the app\'s own Vite, has Metabase build the implicit action of each, named after its export and with its `entityId`, and replaces the action files of the app\'s collection under `collections/data_apps/` with them, leaving its question files alone. Nothing changes in Metabase until the repository is imported.
 
 ```sh
 mb data-app generate-actions <slug> [flags]
@@ -179,9 +183,9 @@ mb data-app generate-actions <slug> [flags]
 | -------- | ---------------------------------------- |
 | `<slug>` | Data app slug (its /apps/&lt;slug> URL). |
 
-Takes the [profile](start.md#profile-flags) and [connection](start.md#connection-flags) flags.
+Takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
-Needs `dataApps` (v65+, token data-apps).
+Needs `dataApps` (v65+, token data-apps) and `queryFormConversion` (v67+).
 
 Examples:
 

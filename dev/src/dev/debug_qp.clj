@@ -13,8 +13,6 @@
    [metabase.driver :as driver]
    [portal.api]))
 
-;; tests are in [[dev.debug-qp-test]] (in `./dev/test/dev` dir)
-
 (defn pprint-sql
   "Pretty print a SQL string."
   ([sql]

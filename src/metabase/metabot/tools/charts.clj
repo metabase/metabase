@@ -15,10 +15,10 @@
 (set! *warn-on-reflection* true)
 
 (defn- format-chart-output
-  [{:keys [chart-id] :as structured}]
-  (let [chart-xml (llm-shape/chart->xml structured)]
-    (str "<result>\n" chart-xml "\n</result>\n"
-         "<instructions>\n" (instructions/chart-created-instructions chart-id) "\n</instructions>")))
+  [structured]
+  ;; The chart ID is in the result, and the system prompt says how to link a chart.
+  (str "<result>\n" (llm-shape/chart->xml structured) "\n</result>\n"
+       "<instructions>\n" instructions/not-saved-instruction "\n</instructions>"))
 
 (def ^:private chart-type-enum
   (into [:enum] shared/chart-types))
