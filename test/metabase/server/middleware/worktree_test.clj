@@ -33,6 +33,13 @@
     (is (= mdb/default-worktree-scope (run-middleware (mt/user->id :crowberto) true (str mdb/default-worktree-id))))
     (is (= 400 (run-middleware (mt/user->id :crowberto) true (str (inc mdb/default-worktree-id)))))))
 
+;; not ^:parallel: it sets an environment variable
+(deftest request-of-an-instance-whose-transforms-require-a-workspace-test
+  (testing "request works in default worktree, whose workspace it uses, also while no other worktree exists"
+    (mt/with-temp-env-var-value! [mb-transforms-require-workspace "true"]
+      (is (= mdb/default-worktree-scope (run-middleware (mt/user->id :crowberto) true nil)))
+      (is (= mdb/default-worktree-scope (run-middleware (mt/user->id :rasta) false nil))))))
+
 (deftest request-scope-with-worktree-test
   (when config/ee-available?
     (mt/with-premium-features #{:remote-sync}

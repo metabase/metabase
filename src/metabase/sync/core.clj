@@ -57,7 +57,7 @@
   "Update the FieldValues for any Fields with `field-ids` if the Field should have FieldValues and it belongs to a
   Database that is set to do 'On-Demand' syncing."
   [field-ids :- [:set ::lib.schema.id/field]]
-  (mdb/with-default-worktree-scope
+  (mdb/with-stored-tables
     (sync.field-values/update-field-values-for-on-demand-dbs! field-ids)))
 
 (mu/defn update-field-values-for-table!

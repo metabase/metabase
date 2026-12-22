@@ -1,8 +1,8 @@
 (ns metabase.server.middleware.worktree
   "Runs a request in a remote sync worktree: in the default worktree without a user, so that a health check or a public
-  link reads no worktree row, across every worktree while none but the default one exists, else in the worktree its
-  `X-Metabase-Worktree-Id` header names, which only superusers can send, else in the one a superuser checked out, else
-  in the default worktree."
+  link reads no worktree row, across every worktree while none but the default one exists, unless the transforms of
+  that one require a workspace, else in the worktree its `X-Metabase-Worktree-Id` header names, which only superusers
+  can send, else in the one a superuser checked out, else in the default worktree."
   (:require
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
@@ -37,12 +37,17 @@
   or an error response."
   [value]
   (cond
-    value                                       (header-scope value)
-    (nil? api/*current-user-id*)                {:worktree-id mdb/default-worktree-id}
-    (every? :is_default (remote-sync/worktrees)) {:worktree-id :all}
-    (and api/*is-superuser?*
-         (remote-sync/worktrees-enabled?))      {:worktree-id (remote-sync/user-worktree-id api/*current-user-id*)}
-    :else                                       {:worktree-id mdb/default-worktree-id}))
+    value                        (header-scope value)
+    (nil? api/*current-user-id*) {:worktree-id mdb/default-worktree-id}
+
+    (and (not (mdb/transforms-require-workspace?))
+         (every? :is_default (remote-sync/worktrees)))
+    {:worktree-id :all}
+
+    (and api/*is-superuser?* (remote-sync/worktrees-enabled?))
+    {:worktree-id (remote-sync/user-worktree-id api/*current-user-id*)}
+
+    :else {:worktree-id mdb/default-worktree-id}))
 
 (defn wrap-worktree
   "Middleware that runs a request in the remote sync worktree it works in."

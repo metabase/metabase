@@ -20,12 +20,12 @@
 
 (defenterprise writable-database-ids
   "The ids of the only Databases that a transform run in the remote sync worktree of this thread can write to: those
-  that the worktree has a workspace for. Nil when a run writes to any, in the default worktree.
+  that the worktree has a workspace for. Nil when a run writes to any, outside a [[mdb/workspace-worktree?]].
 
-  OSS / no-workspace fallback: none, or nil in the default worktree."
+  OSS / no-workspace fallback: none, or nil outside a [[mdb/workspace-worktree?]]."
   metabase-enterprise.workspaces.transform-hooks
   []
-  (when (mdb/non-default-worktree?)
+  (when (mdb/workspace-worktree?)
     #{}))
 
 (defenterprise workspace-output

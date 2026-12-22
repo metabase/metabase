@@ -20,14 +20,16 @@
 (mr/def ::scope
   "Which app DB rows a thread works with:
 
-  - `:worktree`, those of one remote sync worktree, the default one or another;
+  - `:worktree`, those of one remote sync worktree, the default one or another, with its workspace if it has one;
   - `:all`, those of every worktree;
-  - `:warehouse`, those of the default worktree and the Tables and Fields of workspace isolation schemas, which the
-    other scopes above leave out: what sync works with;
+  - `:stored`, those of the default worktree without its workspace: the Tables and Fields of the real tables;
+  - `:warehouse`, as `:stored`, and the Tables and Fields of workspace isolation schemas, which the scopes above leave
+    out: what sync works with;
   - `:unfiltered`, every row, for the setup of the app DB."
   [:multi {:dispatch :type}
    [:worktree   [:map {:closed true} [:type [:= :worktree]] [:worktree-id pos-int?]]]
    [:all        [:map {:closed true} [:type [:= :all]]]]
+   [:stored     [:map {:closed true} [:type [:= :stored]]]]
    [:warehouse  [:map {:closed true} [:type [:= :warehouse]]]]
    [:unfiltered [:map {:closed true} [:type [:= :unfiltered]]]]])
 
@@ -49,9 +51,9 @@
   "The id of the worktree this thread works in, or nil when it works in every worktree."
   []
   (case (:type *scope*)
-    :worktree          (:worktree-id *scope*)
-    :warehouse         default-worktree-id
-    (:all :unfiltered) nil))
+    :worktree             (:worktree-id *scope*)
+    (:stored :warehouse)  default-worktree-id
+    (:all :unfiltered)    nil))
 
 (defn non-default-worktree?
   "Whether this thread works in one worktree other than the default one."
@@ -96,11 +98,35 @@
   [& body]
   `(do-with-worktree-scope all-worktrees-scope (^:once fn* [] ~@body)))
 
+(defmacro with-stored-tables
+  "Runs `body` in the default remote sync worktree on the Tables and Fields as stored and with the Databases' own logins,
+  as if the worktree had no workspace: for what keeps those rows the way the warehouses are."
+  [& body]
+  `(do-with-worktree-scope {:type :stored} (^:once fn* [] ~@body)))
+
 (defmacro with-warehouse-tables
-  "Runs `body` in the default remote sync worktree, reading and writing the Tables of workspace isolation schemas and
-  their Fields too, which every other scope leaves out: for sync, and for the delete of a Database."
+  "Runs `body` as [[with-stored-tables]] does, reading and writing the Tables of workspace isolation schemas and their
+  Fields too, which every other scope leaves out: for sync, and for the delete of a Database."
   [& body]
   `(do-with-worktree-scope {:type :warehouse} (^:once fn* [] ~@body)))
+
+(defn transforms-require-workspace?
+  "Whether the transforms of the default worktree need a workspace to run, as those of any other worktree do, so that
+  this instance never writes the target of a transform itself. Set with the environment variable
+  `MB_TRANSFORMS_REQUIRE_WORKSPACE`, by default false."
+  []
+  (boolean (config/config-bool :mb-transforms-require-workspace)))
+
+(defn workspace-worktree?
+  "Whether this thread works in one worktree whose transforms write to its workspace, and that shows what they wrote in
+  place of the real tables: any worktree other than the default one, and the default one of an instance whose
+  [[transforms-require-workspace?]], but for a thread that works with the stored rows. True without a workspace too:
+  nothing can write to a warehouse in the worktree then."
+  []
+  (boolean
+   (or (non-default-worktree?)
+       (and (= default-worktree-scope *scope*)
+            (transforms-require-workspace?)))))
 
 (def ^:private worktree-tables
   "The tables of the models with `:hook/worktree-id`, nil until [[init-worktree-tables!]] has loaded every model."
@@ -116,7 +142,7 @@
                                 (descendants :hook/worktree-id))))
 
 (def ^:private view-substitutions
-  "The views a query in a worktree other than the default one reads in place of the Table, Field and FieldValues tables,
+  "The views a query in a [[workspace-worktree?]] reads in place of the Table, Field and FieldValues tables,
   which overlay them with the worktree's user settings and its copies of tables."
   {:metabase_table       :v_worktree_table
    :metabase_field       :v_worktree_field
@@ -136,20 +162,20 @@
   "mb__isolation_")
 
 (def ^:private isolated-schema-filters
-  "The row filters that leave out the Tables of workspace isolation schemas, and the Fields of those Tables. A worktree
-  other than the default one reads views in place of the two tables, and the sandbox looks filters up by the name that
-  is read, so each view has an entry too."
+  "The row filters that leave out the Tables of workspace isolation schemas, and the Fields of those Tables. A
+  [[workspace-worktree?]] reads views in place of the two tables, and the sandbox looks filters up by the name that is
+  read, so each view has an entry too."
   {:metabase_table   [{:column :schema :not-prefix isolated-schema-prefix}]
    :v_worktree_table [{:column :schema :not-prefix isolated-schema-prefix}]
    :metabase_field   [{:column :table_id :references :metabase_table}]
    :v_worktree_field [{:column :table_id :references :metabase_table}]})
 
 (mu/defn- scope-options :- ::funnysql.schema/sandbox.options
-  "The options that keep a query to the rows of [[*scope*]]. A worktree other than the default one reads Tables and
-  Fields through the views that overlay them with its user settings; every other scope reads the stored rows."
+  "The options that keep a query to the rows of [[*scope*]]. A [[workspace-worktree?]] reads Tables and Fields through
+  the views that overlay them with its user settings and copies; every other scope reads the stored rows."
   []
   (let [worktree-id   (worktree-id)
-        substitutions (when (non-default-worktree?) view-substitutions)
+        substitutions (when (workspace-worktree?) view-substitutions)
         tables        (into (vec @worktree-tables) (vals substitutions))]
     (cond-> {:row-filters (cond->> (if worktree-id (row-filters tables worktree-id) {})
                             (not= :warehouse (:type *scope*)) (merge-with into isolated-schema-filters))}

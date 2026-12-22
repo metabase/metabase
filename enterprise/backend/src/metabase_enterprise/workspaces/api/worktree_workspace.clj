@@ -61,7 +61,8 @@
   response of `GET /api/ee/workspace-manager/:id/worktree-workspace`, as it is.
 
   Each database is the one of this instance with the same name and engine, and 400 when there is none or several. 400
-  for the default worktree, which cannot have a workspace. No call to a warehouse checks the login or the schemas.
+  for the default worktree, unless the instance runs with `MB_TRANSFORMS_REQUIRE_WORKSPACE`. No call to a warehouse
+  checks the login or the schemas.
 
   The worktree keeps the copies that its transform runs wrote to a database whose `output_namespace` stays the same,
   so a new login changes nothing else. For any other database, it reads the real tables again until its next runs."
