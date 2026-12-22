@@ -943,6 +943,9 @@ describe("QueryFilterBar", () => {
         ["bob@example.com"],
         ["bobby@example.com"],
       ]);
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, undefined, [
+        ["bobby@example.com"],
+      ]);
       const { onChange, getNewQuery } = await setup();
       await goToValues("email", "is");
 
@@ -954,6 +957,83 @@ describe("QueryFilterBar", () => {
 
       expect(onChange).toHaveBeenCalledTimes(1);
       expect(getFilterValues(getNewQuery())).toEqual([["bobby@example.com"]]);
+    });
+
+    it("lists other values after a found value is picked", async () => {
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, "bob", [
+        ["bobby@example.com"],
+      ]);
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, undefined, [
+        ["ann@example.com"],
+        ["bobby@example.com"],
+      ]);
+      const { getNewQuery } = await setup();
+      await goToValues("email", "is");
+
+      await typeText("bob");
+      await userEvent.click(await getValueOption("bobby@example.com"));
+      await userEvent.click(await getValueOption("ann@example.com"));
+      expect(await getValueOption("bobby@example.com")).toBeChecked();
+      await userEvent.keyboard("{Enter}");
+
+      expect(getFilterValues(getNewQuery())).toEqual([
+        ["bobby@example.com", "ann@example.com"],
+      ]);
+    });
+
+    it("lists loaded values right away after a found value is picked", async () => {
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, "bob", [
+        ["bob@example.com"],
+        ["bobby@example.com"],
+      ]);
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, undefined, [
+        ["ann@example.com"],
+      ]);
+      await setup();
+      await goToValues("email", "is");
+
+      await typeText("bob");
+      await userEvent.click(await getValueOption("bobby@example.com"));
+      expect(await getValueOption("ann@example.com")).toBeInTheDocument();
+
+      await typeText("bob");
+      await userEvent.click(await getValueOption("bob@example.com"));
+      expect(
+        screen.getByRole("option", { name: "ann@example.com" }),
+      ).toBeInTheDocument();
+    });
+
+    it("lists values to add when a filter with search is edited", async () => {
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, undefined, [
+        ["ann@example.com"],
+        ["bob@example.com"],
+      ]);
+      const query = createQuery();
+      const { getNewQuery } = await setup({
+        query: Lib.filter(
+          query,
+          0,
+          Lib.stringFilterClause({
+            operator: "=",
+            column: columnFinder(query, Lib.filterableColumns(query, 0))(
+              "PEOPLE",
+              "EMAIL",
+            ),
+            values: ["zed@example.com"],
+            options: {},
+          }),
+        ),
+      });
+
+      await editPill(0);
+
+      await userEvent.click(await getValueOption("ann@example.com"));
+      expect(await getValueOption("zed@example.com")).toBeChecked();
+      await userEvent.keyboard("{Enter}");
+
+      expect(getFilterValues(getNewQuery())).toEqual([
+        ["zed@example.com", "ann@example.com"],
+      ]);
     });
 
     it("adds a typed value the search does not find", async () => {
@@ -1148,6 +1228,12 @@ describe("QueryFilterBar", () => {
           "rus",
           [[1, "Rustic Paper Wallet"]],
         );
+        setupFieldSearchValuesEndpoint(
+          ORDERS.PRODUCT_ID,
+          PRODUCTS.TITLE,
+          undefined,
+          [[2, "Small Marble Shoes"]],
+        );
         const { getNewQuery } = await setup(createRemappedProductId("search"));
         await goToValues("product id", "is");
 
@@ -1171,6 +1257,12 @@ describe("QueryFilterBar", () => {
           PRODUCTS.TITLE,
           "1",
           [1, "Rustic Paper Wallet"],
+        );
+        setupFieldSearchValuesEndpoint(
+          ORDERS.PRODUCT_ID,
+          PRODUCTS.TITLE,
+          undefined,
+          [[2, "Small Marble Shoes"]],
         );
         const remapped = createRemappedProductId("search");
         await setup({
@@ -1705,6 +1797,9 @@ describe("QueryFilterBar", () => {
               searchText,
               [[value, label]],
             );
+            setupFieldSearchValuesEndpoint(fieldId, displayFieldId, undefined, [
+              [value, label],
+            ]);
           }
           setupRemappedFieldValueEndpoint(
             fieldId,

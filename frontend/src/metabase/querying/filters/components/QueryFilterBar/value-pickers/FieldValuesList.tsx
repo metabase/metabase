@@ -106,19 +106,25 @@ const useFieldValues = ({
 
   const searchText = query.trim();
   const searchQuery = useDebouncedValue(searchText, SEARCH_DELAY_MS);
-  const isSearching = canSearch && searchFieldId != null && searchText !== "";
+  const isDebouncing = searchText !== "" && searchQuery !== searchText;
+  const hasOnlyPickedValues =
+    parts.values.length > 0 && !fieldData?.values.length;
+  const isSearching =
+    canSearch &&
+    searchFieldId !== null &&
+    (searchText !== "" || hasOnlyPickedValues);
   const search = useSearchFieldValuesQuery(
-    isSearching && searchQuery !== ""
+    isSearching && !isDebouncing
       ? {
           fieldId,
           searchFieldId,
-          value: searchQuery,
+          // without `value` the server returns the first values, an empty string is an error
+          value: searchText || undefined,
           limit: VALUES_LIMIT,
         }
       : skipToken,
   );
-  const isSearchLoading =
-    isSearching && (search.isFetching || searchQuery !== searchText);
+  const isSearchLoading = isSearching && (search.isFetching || isDebouncing);
 
   const values =
     isSearching && search.data ? search.data : (fieldData?.values ?? []);
