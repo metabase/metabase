@@ -29,6 +29,7 @@
   {"M/D/YYYY"           [:month-d "/" :day-of-month-d "/" :year]
    "D/M/YYYY"           [:day-of-month-d "/" :month-d "/" :year]
    "YYYY/M/D"           [:year "/" :month-d "/" :day-of-month-d]
+   "YYYY/MM/DD"         [:year "/" :month-dd "/" :day-of-month-dd]
    "MMMM D, YYYY"       [:month-full " " :day-of-month-d ", " :year]
    "D MMMM, YYYY"       [:day-of-month-d " " :month-full ", " :year]
    "dddd, MMMM D, YYYY" [:day-of-week-full ", " :month-full " " :day-of-month-d ", " :year]})

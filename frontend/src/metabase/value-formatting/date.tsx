@@ -52,6 +52,10 @@ const DATE_STYLE_TO_FORMAT: DATE_STYLE_TO_FORMAT_TYPE = {
     month: "YYYY/M",
     quarter: "YYYY - [Q]Q",
   },
+  "YYYY/MM/DD": {
+    month: "YYYY/MM",
+    quarter: "YYYY - [Q]Q",
+  },
   "MMMM D, YYYY": {
     month: "MMMM YYYY",
   },
@@ -853,7 +857,7 @@ function getWeekFormatSpecsWithDateStyle(
   const D = "D";
   const Y = "YYYY";
 
-  // Handle numeric date formats (M/D/YYYY, D/M/YYYY, YYYY/M/D)
+  // Handle numeric date formats (M/D/YYYY, D/M/YYYY, YYYY/M/D, YYYY/MM/DD)
   if (dateStyle === "M/D/YYYY") {
     return [
       {
@@ -973,6 +977,21 @@ function getWeekFormatSpecsWithDateStyle(
           verbose: {
             output: "2017/1/1 – 2018/2/4",
             input: ["2017-01-01", "2018-02-04"],
+          },
+        },
+      },
+    ];
+  } else if (dateStyle === "YYYY/MM/DD") {
+    const YMD = `${Y}${dateSeparator}MM${dateSeparator}DD`;
+    return [
+      {
+        same: null,
+        format: [YMD, YMD],
+        dashPad: " ",
+        tests: {
+          verbose: {
+            output: "2017/01/01 – 2017/01/07",
+            input: ["2017-01-01", "2017-01-07"],
           },
         },
       },
@@ -1394,6 +1413,7 @@ export function getDateStyleOptionsForUnit(
     dateStyleOption("M/D/YYYY", unit, abbreviate, separator),
     dateStyleOption("D/M/YYYY", unit, abbreviate, separator),
     dateStyleOption("YYYY/M/D", unit, abbreviate, separator),
+    dateStyleOption("YYYY/MM/DD", unit, abbreviate, separator),
   ];
   const seen = new Set();
   return options.filter((option) => {

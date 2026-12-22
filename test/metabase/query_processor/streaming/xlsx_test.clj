@@ -336,6 +336,7 @@
           (is (= "m/d/yyyy, h:mm am/pm"           (format-string {:date_style "M/D/YYYY"} date-col)))
           (is (= "d/m/yyyy, h:mm am/pm"           (format-string {:date_style "D/M/YYYY"} date-col)))
           (is (= "yyyy/m/d, h:mm am/pm"           (format-string {:date_style "YYYY/M/D"} date-col)))
+          (is (= "yyyy/mm/dd, h:mm am/pm"         (format-string {:date_style "YYYY/MM/DD"} date-col)))
           (is (= "mmmm d, yyyy, h:mm am/pm"       (format-string {:date_style "MMMM D, YYYY"} date-col)))
           (is (= "dmmmm, yyyy, h:mm am/pm"        (format-string {:date_style "DMMMM, YYYY"} date-col)))
           (is (= "dddd, mmmm d, yyyy, h:mm am/pm" (format-string {:date_style "dddd, MMMM D, YYYY"} date-col))))))))
@@ -405,6 +406,7 @@
             (is (= "mmmm, yyyy" (format-string {} month-col)))
             (is (= "m/yyyy"     (format-string {:date_style "M/D/YYYY"} month-col)))
             (is (= "yyyy/m"     (format-string {:date_style "YYYY/M/D"} month-col)))
+            (is (= "yyyy/mm"    (format-string {:date_style "YYYY/MM/DD"} month-col)))
             (is (= "mmmm, yyyy" (format-string {:date_style "MMMM D, YYYY"} month-col)))
             (is (= "mmmm, yyyy" (format-string {:date_style "D MMMM, YYYY"} month-col)))
             (is (= "mmmm, yyyy" (format-string {:date_style "DDDD, MMMM D, YYYY"} month-col)))
@@ -420,6 +422,9 @@
                                                                     :date_separator ".",
                                                                     :time_style "h:mm A",
                                                                     :time_enabled "seconds"} date-col)))
+          (is (= "yyyy-mm-dd, hh:mm"                (format-string {:date_style "YYYY/MM/DD",
+                                                                    :date_separator "-",
+                                                                    :time_style "HH:mm"} date-col)))
           (is (= "dddd, mmmm d, yyyy, hh:mm:ss.000" (format-string {:date_style "dddd, MMMM D, YYYY",
                                                                     :time_style "HH:mm",
                                                                     :time_enabled "milliseconds"} date-col))))))))

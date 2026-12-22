@@ -6,6 +6,7 @@ import {
   formatDateTimeForParameter,
   formatDateTimeRangeWithUnit,
   formatDateTimeWithUnit,
+  getDateStyleOptionsForUnit,
 } from "./date";
 
 loadDayjsLocale("es");
@@ -122,6 +123,19 @@ describe("formatDateTimeRangeWithUnit with date_style", () => {
     );
   });
 
+  it("should format YYYY/MM/DD style with dashes in cells as ISO dates", () => {
+    const input: [string] = ["2017-01-01"]; // Week: 2017-01-01 to 2017-01-07
+    const options = {
+      type: "cell" as const,
+      date_style: "YYYY/MM/DD",
+      date_separator: "-",
+    };
+
+    expect(formatDateTimeRangeWithUnit(input, "week", options)).toBe(
+      "2017-01-01 – 2017-01-07",
+    );
+  });
+
   it("should format D MMMM, YYYY style in cells", () => {
     const input: [string] = ["2017-01-01"]; // Week: 2017-01-01 to 2017-01-07
     const options = { type: "cell" as const, date_style: "D MMMM, YYYY" };
@@ -159,6 +173,28 @@ describe("formatDateTimeRangeWithUnit with date_style", () => {
 
     expect(formatDateTimeRangeWithUnit(input, "week", options)).toBe(
       "1-1-2017 – 1-7-2017",
+    );
+  });
+});
+
+describe("YYYY/MM/DD date style", () => {
+  it("should be offered as a date style option", () => {
+    const options = getDateStyleOptionsForUnit("day", false, "-");
+
+    expect(options).toContainEqual({
+      name: "2018-01-31",
+      value: "YYYY/MM/DD",
+    });
+  });
+
+  it("should zero-pad days and months", () => {
+    const options = { date_style: "YYYY/MM/DD", date_separator: "-" };
+
+    expect(formatDateTimeWithUnit("2019-07-07", "day", options)).toBe(
+      "2019-07-07",
+    );
+    expect(formatDateTimeWithUnit("2019-07-01", "month", options)).toBe(
+      "2019-07",
     );
   });
 });
