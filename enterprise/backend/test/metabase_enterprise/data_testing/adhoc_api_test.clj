@@ -1266,3 +1266,49 @@
                                 :status    "error"
                                 :error     {:message #"Field .*adhoc_new_column.*name.* was not found"}}]}
                     (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-binned-archive-table-column-test
+  (testing (str "a transform that bins a numeric column of a table that only the archive has is refused, as that "
+                "table has no column statistics (a limit); the same query over a synced table passes")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [{:keys [schema] people-tbl :name} (data-testing.test-util/table-ref :people)
+              columns   [(first (data-testing.test-util/id+name)) {:name "latitude" :cast_type "DOUBLE PRECISION"}]
+              rows      [{"id" 1 "latitude" 10.5} {"id" 2 "latitude" 40.25}]
+              latitude  #(people-ref % "latitude")
+              case-of   (fn [table-name out filters]
+                          {:files {}
+                           :query (mbql-stage (cond-> {:source-table (people-ref table-name)
+                                                       :aggregation  [["count" {}]]
+                                                       :breakout     [(assoc (latitude table-name)
+                                                                             1 {:binning {:strategy "num-bins"
+                                                                                          :num-bins 10}})]}
+                                                filters (assoc :filters (filters (latitude table-name)))))
+                           :test  [[{:table {:schema schema :name table-name} :format "rows" :columns columns
+                                     :rows rows}]
+                                   [{:type "empty"
+                                     :name "each person is in one bin"
+                                     :sql  (str "SELECT SUM(\"count\") FROM " (data-testing.test-util/qualified schema out)
+                                                " HAVING SUM(\"count\") <> 2")}]]})
+              archive   (merge {"collections/transforms/writer.yaml"
+                                (query-transform "adhocBinWriter0000001" "adhoc_located"
+                                                 {:lib/type "mbql/query"
+                                                  :database (:name (mt/db))
+                                                  :stages   [{:lib/type "mbql.stage/native"
+                                                              :native   (str "SELECT id, latitude FROM "
+                                                                             (data-testing.test-util/qualified :people))}]})}
+                               (archive-content-archive
+                                {"synced"   (case-of people-tbl "adhoc_uses_synced" nil)
+                                 "target"   (case-of "adhoc_located" "adhoc_uses_target" nil)
+                                 "bounded"  (case-of "adhoc_located" "adhoc_uses_bounded"
+                                                     (fn [col] [[">=" {} col 0] ["<=" {} col 90]]))}))
+              {:keys [results]} (post-archive :crowberto 200 archive)
+              result-of #(some (fn [r] (when (= (str "collections/transforms/" % "/test.yaml") (:file r)) r)) results)]
+          (testing "control: the same query over a synced table"
+            (is (=? {:status "passed"} (result-of "synced"))))
+          (is (=? {:status "refused"
+                   :error  {:error_code "transform-test.uncompilable-subject"
+                            :message    #"(?s).*Unable to bin Field without a min/max value.*"}}
+                  (result-of "target")))
+          (testing "filters that give the column a minimum and a maximum in the same stage let it bin"
+            (is (=? {:status "passed"} (result-of "bounded")))))))))
