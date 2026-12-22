@@ -52,11 +52,17 @@ export function assertPermissionTable(rows) {
     .find("tbody > tr")
     .should("have.length", rows.length);
 
+  // Query each cell anew on every retry: the editor shows permissions it has
+  // loaded before at once and re-renders when their refetch lands
   rows.forEach((row) => {
     const [item, ...permissions] = row;
 
-    getPermissionRowPermissions(item).each(($permissionEl, index) => {
-      cy.wrap($permissionEl).should("have.text", permissions[index]);
+    getPermissionRowPermissions(item).should("have.length", permissions.length);
+    permissions.forEach((permission, index) => {
+      // eslint-disable-next-line metabase/no-unsafe-element-filtering
+      getPermissionRowPermissions(item)
+        .eq(index)
+        .should("have.text", permission);
     });
   });
 }
