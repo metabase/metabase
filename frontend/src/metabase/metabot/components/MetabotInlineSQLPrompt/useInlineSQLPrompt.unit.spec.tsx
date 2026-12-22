@@ -503,8 +503,20 @@ describe("useInlineSQLPrompt", () => {
     expect(queryDiffControls()).not.toBeInTheDocument();
   });
 
-  it("shows an error when the response has no SQL", async () => {
+  it("shows the agent's reply when the response has no SQL", async () => {
     mockAgentEndpoint({ events: TEXT_ONLY_RESPONSE });
+    setup();
+
+    const prompt = await sendPrompt("do something");
+
+    expect(
+      await within(prompt).findByTestId("metabot-inline-sql-error"),
+    ).toHaveTextContent("I can help with that!");
+    expect(screen.getByTestId("proposed-sql")).toBeEmptyDOMElement();
+  });
+
+  it("shows an error when the response has neither SQL nor a reply", async () => {
+    mockAgentEndpoint({ events: [] });
     setup();
 
     const prompt = await sendPrompt("do something");

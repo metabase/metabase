@@ -414,6 +414,7 @@
   "tableApi:getTableQueryMetadata",
   "tableApi:getTableSelectionInfo",
   "tableApi:listTableForeignKeys",
+  "tableApi:listTableSummaries",
   "tableApi:listTables",
   "tableApi:publishTables",
   "tableApi:replaceTableCsv",

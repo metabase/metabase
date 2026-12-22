@@ -466,7 +466,9 @@
             (let [out (status-out)]
               (is (str/includes? out "2032-02-05T21:00:23Z, so it expired. Metabase does not check this date"))
               (is (str/includes? out "when SAML sign-in fails since about that date, that new certificate"))
-              (is (str/includes? out "\"SAML response validation failed\"")))))))))
+              (is (str/includes? out "\"SAML response validation failed\""))
+              (testing "and it rules the certificate out when a tenant or group message follows that line"
+                (is (str/includes? out "the signature passed, so the certificate is not the cause"))))))))))
 
 (deftest sign-in-status-unreadable-saml-certificate-test
   (testing "a certificate that Metabase cannot read"

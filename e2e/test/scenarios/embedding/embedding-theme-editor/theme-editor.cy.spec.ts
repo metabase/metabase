@@ -295,6 +295,9 @@ describe(
           cy.findByLabelText("Regenerate from brand color").should("not.exist");
         });
 
+        cy.log("close the undo toast, it covers the Save theme button");
+        H.undoToast().icon("close").click();
+
         cy.log("edit the border color via its inline input");
         changeColor("Border", "FF5733");
 
@@ -310,9 +313,6 @@ describe(
           expect(settings.colors?.filter).to.eq("#2d2d30ff");
         });
 
-        // An earlier undo toast (e.g. "reset to defaults") may still be on
-        // screen, so use the toast list (plural) and filter by text — using
-        // `undoToast()` (singular) yields undefined when multiple toasts match.
         H.undoToastList().contains("Theme saved").should("be.visible");
       });
     });

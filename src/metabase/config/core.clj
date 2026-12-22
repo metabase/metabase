@@ -118,7 +118,8 @@
   []
   (= "jar" (.. (Thread/currentThread)
                getContextClassLoader
-               (getResource ".keep-me")
+               ;; Under `metabase/`, where only a Metabase jar has reason to ship it.
+               (getResource "metabase/.keep-me")
                getProtocol)))
 
 ;;; Version stuff

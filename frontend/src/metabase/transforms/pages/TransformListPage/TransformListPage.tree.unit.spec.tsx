@@ -184,6 +184,93 @@ describe("TransformListPage (tree table)", () => {
     });
   });
 
+  describe("folder rows", () => {
+    const FINANCE_ID = 31;
+    const finance = createMockCollection({
+      id: FINANCE_ID,
+      name: "Finance",
+      namespace: "transforms",
+    });
+    const owner = (id: number) => ({
+      id,
+      email: `sam${id}@example.com`,
+      first_name: `Sam${id}`,
+      last_name: "Lee",
+    });
+    const target = (name: string) => ({
+      type: "table" as const,
+      database: 1,
+      schema: "public",
+      name,
+    });
+    const transforms = [
+      createMockTransform({
+        id: 1,
+        name: "Revenue first",
+        collection_id: FINANCE_ID,
+        owner: owner(1),
+        target: target("revenue_first"),
+        updated_at: "2026-03-05T12:00:00Z",
+      }),
+      createMockTransform({
+        id: 2,
+        name: "Revenue second",
+        collection_id: FINANCE_ID,
+        owner: owner(2),
+        target: target("revenue_second"),
+        updated_at: "2026-03-03T12:00:00Z",
+      }),
+      createMockTransform({
+        id: 3,
+        name: "Revenue unowned",
+        collection_id: FINANCE_ID,
+        owner: null,
+        owner_email: null,
+        target: target("revenue_unowned"),
+        updated_at: "2026-03-01T12:00:00Z",
+      }),
+    ];
+
+    const getRow = (name: string) => {
+      const row = within(getList())
+        .getAllByRole("row")
+        .find((row) => within(row).queryByText(name) != null);
+      if (!row) {
+        throw new Error(`No row for ${name}`);
+      }
+      return row;
+    };
+
+    const getCellTexts = (name: string) =>
+      within(getRow(name))
+        .getAllByRole("gridcell")
+        .map((cell) => cell.textContent);
+
+    it("summarizes the transforms below a folder", async () => {
+      await setup({ collections: [finance], transforms });
+      await userEvent.click(await within(getList()).findByText("Finance"));
+
+      const [, outputTables, owners, updatedAt] = getCellTexts("Finance");
+      expect(outputTables).toBe("3 tables");
+      // The unowned transform isn't counted
+      expect(owners).toBe("2 owners");
+      expect(updatedAt).toBe(getCellTexts("Revenue first")[3]);
+
+      expect(getCellTexts("Revenue unowned")[2]).toBe("None");
+    });
+
+    it("summarizes only the transforms that match the search", async () => {
+      await setup({ collections: [finance], transforms });
+      await within(getList()).findByText("Finance");
+
+      await userEvent.type(getSearchInput(), "revenue first");
+
+      const [, outputTables, owners] = getCellTexts("Finance");
+      expect(outputTables).toBe("1 table");
+      expect(owners).toBe("1 owner");
+    });
+  });
+
   describe("collections", () => {
     it("shows a transform inside its collection after expanding it", async () => {
       const ANALYTICS_ID = 12;
