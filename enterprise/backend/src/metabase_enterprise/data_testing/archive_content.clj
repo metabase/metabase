@@ -106,9 +106,9 @@
   "The base type of a column cast to `cast-type` on `engine`, or `:type/*` when the engine maps it to none, as an
   engine that is not a JDBC one maps none."
   [engine cast-type]
-  ;; A cast target can carry a length or precision, like `varchar(10)`, which the mapping does not read, and engines
-  ;; spell type names in different cases.
-  (let [type-name (str/trim (re-find #"[^(]+" cast-type))]
+  ;; A cast target can carry a length or precision, like `varchar(10)` or `timestamp(3) with time zone`, which the
+  ;; mapping does not read, and engines spell type names in different cases.
+  (let [type-name (str/trim (str/replace cast-type #"\s*\([^()]*\)" ""))]
     (or (some #(try
                  (sql-jdbc.sync/database-type->base-type engine (keyword %))
                  (catch Exception _

@@ -1798,6 +1798,22 @@
                                 :error     {:message #"Field .*adhoc_new_column.*name.* was not found"}}]}
                     (post-archive :crowberto 200 archive)))))))))
 
+(deftest ^:parallel archive-table-column-type-test
+  (testing "the base type of a declared `cast_type` leaves out its length or precision, and keeps the text after it"
+    (are [cast-type base-type] (= base-type (#'data-testing.archive-content/base-type :postgres cast-type))
+      "TIMESTAMP(3) WITH TIME ZONE" :type/DateTimeWithLocalTZ
+      "TIMESTAMP WITH TIME ZONE"    :type/DateTimeWithLocalTZ
+      "timestamp (3) with time zone" :type/DateTimeWithLocalTZ
+      "TIMESTAMPTZ(3)"              :type/DateTimeWithLocalTZ
+      "TIMESTAMP(3)"                :type/DateTime
+      ;; The Postgres driver maps this type to a time without a zone, with or without a precision.
+      "TIME(3) WITH TIME ZONE"      :type/Time
+      "TIME WITH TIME ZONE"         :type/Time
+      "NUMERIC(10,2)"               :type/Decimal
+      "VARCHAR(20)"                 :type/Text
+      "INTEGER"                     :type/Integer
+      "no_such_type(3)"             :type/*)))
+
 (deftest adhoc-run-binned-archive-table-column-test
   (testing (str "a transform that bins a numeric column of a table that only the archive has is refused, as that "
                 "table has no column statistics (a limit); the same query over a synced table passes")
