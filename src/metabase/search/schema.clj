@@ -14,7 +14,9 @@
 (mr/def ::rebuild-context
   [:map {:closed true}
    [:coordinate ::index-coordinate]
-   [:table :keyword]])
+   [:table :keyword]
+   ;; The app DB's time before the destination could be written to, see `metabase.search.appdb.index/rebuild-context`.
+   [:since {:optional true} (ms/InstanceOfClass java.time.temporal.Temporal)]])
 
 (mr/def ::document-source
   [:maybe [:or (ms/InstanceOfClass clojure.lang.IReduceInit)
