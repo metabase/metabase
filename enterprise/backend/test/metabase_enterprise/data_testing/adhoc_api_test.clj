@@ -1677,22 +1677,51 @@
 
 (deftest adhoc-run-legacy-virtual-database-card-test
   (testing (str "a card whose query is the MBQL 4 of an older export over another card, with the database "
-                "`database/__virtual`, is an `error`, as the endpoint's Limits say (a follow-up resolves it)")
+                "`database/__virtual`, does not import, as the endpoint's Limits say (a follow-up resolves it)")
     (mt/test-driver :postgres
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              legacy-eid "adhocLegacyQuestion01"
+              on-legacy  (mbql-stage {:source-card legacy-eid})
+              test-of    (fn [test-eid subject-eid]
+                           (test-entity test-eid subject-eid [(people-with-a-nameless)] [(no-null-names)]))
               archive    {"collections/c/model.yaml"
                           (card-entity "adhocLegacyModel00001" "model" (mbql-stage (named-people-stage people-tbl)))
                           "collections/c/legacy.yaml"
-                          (card-entity "adhocLegacyQuestion01" "question"
+                          (card-entity legacy-eid "question"
                                        {:database "database/__virtual"
                                         :type     "query"
                                         :query    {:source-table "adhocLegacyModel00001"}})
+                          "collections/c/on_legacy.yaml"
+                          (card-entity "adhocOnLegacyCard0001" "question" on-legacy)
+                          "collections/transforms/names_it.yaml"
+                          (query-transform "adhocLegacyReader0001" "people_summary" on-legacy)
+                          "collections/transforms/through_a_card.yaml"
+                          (query-transform "adhocLegacyReader0002" "people_summary"
+                                           (mbql-stage {:source-card "adhocOnLegacyCard0001"}))
                           "collections/tests/legacy.yaml"
-                          (subject-test "CardTest" :card_id "adhocTestLegacyCard01" "adhocLegacyQuestion01"
-                                        [(people-with-a-nameless)] [(only-ann)])}]
-          (is (=? {:results [{:entity_id "adhocTestLegacyCard01" :status "error"}]}
-                  (post-archive :crowberto 200 archive))))))))
+                          (subject-test "CardTest" :card_id "adhocTestLegacyCard01" legacy-eid
+                                        [(people-with-a-nameless)] [(only-ann)])
+                          "collections/tests/names_it.yaml"
+                          (test-of "adhocTestLegacyCard02" "adhocLegacyReader0001")
+                          "collections/tests/through_a_card.yaml"
+                          (test-of "adhocTestLegacyCard03" "adhocLegacyReader0002")
+                          "collections/tests/instance.yaml"
+                          (test-of "adhocTestLegacyCard04" "adhocLegacyReader0003")}]
+          (mt/with-temp [:model/Card {card-id :id} {:entity_id     legacy-eid
+                                                    :database_id   (mt/id)
+                                                    :dataset_query (:query (:source (instance-transform legacy-eid)))}
+                         :model/Transform _ (assoc (instance-transform "adhocLegacyReader0003")
+                                                   :source {:type  :query
+                                                            :query (let [mp (mt/metadata-provider)]
+                                                                     (lib/query mp (lib.metadata/card mp card-id)))})]
+            (is (= {"adhocTestLegacyCard01" ["archive" "error"]
+                    "adhocTestLegacyCard02" ["archive" "error"]
+                    "adhocTestLegacyCard03" ["archive" "refused"]
+                    "adhocTestLegacyCard04" ["instance" "refused"]}
+                   (into {}
+                         (map (juxt :entity_id (juxt (comp :from :subject) :status)))
+                         (:results (post-archive :crowberto 200 archive)))))))))))
 
 (deftest adhoc-run-instance-card-segment-measure-tests-test
   (testing "a card, segment or measure test whose subject only this instance holds runs against it"

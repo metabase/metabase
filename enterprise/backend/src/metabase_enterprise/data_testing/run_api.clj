@@ -175,8 +175,9 @@
     `error`.
   - Archive content of a Database other than the subject's makes the test an `error` when a subject from the archive
     names it, and `refused` when another query reads it.
-  - A card whose query is the MBQL 4 of an older export over another card, with the database
-    `database/__virtual`, is an `error`: its Database is not resolved.
+  - A card whose query is the MBQL 4 of an older export over another card, with the database `database/__virtual`,
+    does not import, since its Database is not resolved. The test is an `error` when the card is its subject or a
+    subject from the archive names it, and `refused` when another query reads it.
   - A query from the archive that itself names archive content cannot read a column of this instance that is sensitive,
     retired or inactive: the test is an `error` when the query is its subject's, and `refused` when it is that of a
     card, segment or measure that the subject uses. A query that names none can, as it then resolves on this instance
