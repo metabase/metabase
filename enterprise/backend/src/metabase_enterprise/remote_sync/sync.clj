@@ -13,7 +13,7 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
-   [metabase.util.i18n :refer [tru]]
+   [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
@@ -200,6 +200,19 @@
                (not (contains? theirs k))))
         (keys ours)))
 
+(def ^:private synced-opt->switch
+  "The label of the switch in the Git integration settings that turns on each synced filter option."
+  {:library-synced?    (deferred-tru "Sync the Library")
+   :transforms-synced? (deferred-tru "Sync transforms")
+   :custom-viz-synced? (deferred-tru "Sync custom visualizations")})
+
+(defn- switches-to-turn-on
+  "The quoted labels of the switches that turn on the synced filter options that `new-opts` turns on and `opts` doesn't."
+  [opts new-opts]
+  (str/join ", " (for [[k label] synced-opt->switch
+                       :when     (and (k new-opts) (not (k opts)))]
+                   (str "\"" label "\""))))
+
 (defn- pull-tip!
   "Pulls the content of `tip`, the fetched version at the tip of the branch, into the app DB with the options of
   [[pull!]], reading the documents even when `tip` is `base-version`."
@@ -226,8 +239,10 @@
            (some #(not (or (contains? ours %) (contains? theirs %))) (content/synced-keys new-opts)))
       {:status  :error
        :message (if (= :read-only (remote-sync.settings/git-sync-type))
-                  (tru "The repository has content that doesn''t sync here yet, and pulling it would delete content that is only on this instance. Switch to read-write, turn on syncing that content, and push it first.")
-                  (tru "The repository has content that doesn''t sync here yet, and pulling it would delete content that is only on this instance. Turn on syncing that content in the Git integration settings, with the main branch unprotected, and push it first."))}
+                  (tru "The repository has a kind of content that doesn''t sync here yet, and pulling it would delete the content of that kind that is only on this instance. To keep that content, open the Git integration settings, switch to read-write, turn on {0}, and push. Pull only after the push."
+                       (switches-to-turn-on opts new-opts))
+                  (tru "The repository has a kind of content that doesn''t sync here yet, and pulling it would delete the content of that kind that is only on this instance. To keep that content, open the Git integration settings, unprotect the main branch if it is protected, turn on {0}, and push. Pull only after the push."
+                       (switches-to-turn-on opts new-opts)))}
 
       (and force?
            (remote-sync.settings/current-worktree-read-only?)

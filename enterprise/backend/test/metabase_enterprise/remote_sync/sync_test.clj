@@ -481,7 +481,7 @@
               (is (false? (setting/get :git-sync-transforms))))
             (testing "a forced pull that would delete transforms which didn't sync stops, and they stay unsynced"
               (mt/with-temp [:model/TransformTag local {:name "Only here"}]
-                (is (=? {:status :error :message #"The repository has content that doesn't sync here yet.*"}
+                (is (=? {:status :error :message #"The repository has a kind of content that doesn't sync here yet.*"}
                         (remote-sync.tu/pull! url v1 {:force? true})))
                 (is (false? (setting/get :git-sync-transforms)))
                 (is (t2/exists? :model/TransformTag :id (:id local)))))
@@ -500,7 +500,7 @@
           (t2/update! :model/Collection :id (:id library) {:is_remote_synced false})
           (testing "a forced pull that would delete snippets which didn't sync stops, and the Library stays unsynced"
             (mt/with-temp [:model/NativeQuerySnippet local {:name "Only here"}]
-              (is (=? {:status :error :message #"The repository has content that doesn't sync here yet.*"}
+              (is (=? {:status :error :message #"The repository has a kind of content that doesn't sync here yet.*"}
                       (remote-sync.tu/pull! url v1 {:force? true})))
               (is (false? (remote-sync/library-synced?)))
               (is (t2/exists? :model/NativeQuerySnippet :id (:id local)))))
