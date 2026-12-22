@@ -1,4 +1,5 @@
 import { createMockMetadata } from "__support__/metadata";
+import { fireEvent } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import * as LibAnalysis from "metabase-lib/analysis";
@@ -10,9 +11,11 @@ import type {
   Card,
   DatabaseFeature,
   DatetimeUnit,
+  GetFieldValuesResponse,
   JsProductAnalysis,
   RowValue,
   TableId,
+  TestFilterSpec,
 } from "metabase-types/api";
 import {
   COMMON_DATABASE_FEATURES,
@@ -23,6 +26,7 @@ import {
 import {
   ORDERS,
   ORDERS_ID,
+  PRODUCTS,
   createOrdersTable,
   createPeopleTable,
   createProductsTable,
@@ -31,6 +35,7 @@ import {
 
 import { findReturnedColumn } from "./columns";
 import { getClickedDrill } from "./drills/drill";
+import { type EventNames, getEventNames } from "./event-names";
 import { createNewAnalysis } from "./new-analysis";
 
 /** The sample database's Orders table, set up as an event table. */
@@ -56,6 +61,72 @@ export const EVENTS_PROVIDER = createMetadataProvider({
     ],
   }),
 });
+
+/**
+ * The sample database's Products table, set up as an event table whose events
+ * are named by category.
+ */
+export const PRODUCTS_EVENT_TABLE = createProductsTable({
+  entity_type: "entity/EventTable",
+  event_settings: {
+    "columns.timestamp": "CREATED_AT",
+    "columns.person": "ID",
+    "columns.event_name": "CATEGORY",
+  },
+});
+
+/** The sample database, with `PRODUCTS_EVENT_TABLE` as its Products table. */
+export const EVENT_NAMES_PROVIDER = createMetadataProvider({
+  metadata: createMockMetadata({
+    databases: [
+      createSampleDatabase({
+        tables: [
+          createOrdersTable(),
+          createPeopleTable(),
+          PRODUCTS_EVENT_TABLE,
+        ],
+      }),
+    ],
+  }),
+});
+
+/** The event names of a query on `PRODUCTS_EVENT_TABLE`. */
+export const createEventNames = (
+  query: Lib.Query,
+  values: GetFieldValuesResponse["values"],
+): EventNames => ({
+  eventQuery: query,
+  column: checkNotNull(findReturnedColumn(query, "CATEGORY")),
+  names: getEventNames(values),
+  isLoading: false,
+  shouldSearchOnServer: false,
+});
+
+/** A filter on `PRODUCTS_EVENT_TABLE` that keeps the events with these names. */
+export const createEventNameFilter = (...values: string[]): TestFilterSpec => ({
+  type: "operator",
+  operator: "=",
+  args: [
+    { type: "column", fieldId: PRODUCTS.CATEGORY },
+    ...values.map((value) => ({ type: "literal" as const, value })),
+  ],
+});
+
+/** A filter on `PRODUCTS_EVENT_TABLE` that isn't about the event name. */
+export const PRICE_ABOVE_10: TestFilterSpec = {
+  type: "operator",
+  operator: ">",
+  args: [
+    { type: "column", name: "PRICE" },
+    { type: "literal", value: 10 },
+  ],
+};
+
+/** The names of the query's filters. */
+export const getFilterNames = (query: Lib.Query) =>
+  Lib.filters(query, -1).map(
+    (filter) => Lib.displayInfo(query, -1, filter).displayName,
+  );
 
 /** A segment of the sample database's Orders table. */
 export const DISCOUNTED_ORDERS_SEGMENT = createMockSegment({
@@ -237,3 +308,14 @@ export const createMockAnalysisCard = (opts: Partial<Card> = {}): Card =>
     can_write: true,
     ...opts,
   });
+
+/**
+ * Presses on a draggable element at 0, 0 and moves to the point, without
+ * dropping. jsdom has no layout, so mock where the drop targets are.
+ */
+export const dragTo = (element: Element, x: number, y: number) => {
+  fireEvent.mouseDown(element, { clientX: 0, clientY: 0 });
+  // Far enough that the press becomes a drag.
+  fireEvent.mouseMove(document, { clientX: 20, clientY: 20 });
+  fireEvent.mouseMove(document, { clientX: x, clientY: y });
+};

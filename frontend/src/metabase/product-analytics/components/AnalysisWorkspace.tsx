@@ -25,7 +25,6 @@ import type {
   JsProductAnalysis,
   ProductAnalyticsKind,
   RawSeries,
-  SegmentId,
   Table,
   TableId,
   VisualizationSettings,
@@ -42,7 +41,7 @@ import {
   getTableRoleColumns,
 } from "../role-column-changes";
 import { SegmentDragProvider } from "../segment-drag";
-import { addSegmentFilter } from "../segments";
+import { type SegmentItem, addSegmentItemFilter } from "../segments";
 import {
   JUST_CREATED_STATE,
   JUST_CREATED_WITH_DISPLAY_STATE,
@@ -51,6 +50,7 @@ import {
 } from "../use-add-to-dashboard-toast";
 import { useAnalysis } from "../use-analysis";
 import { useDiscardChangesOnReload } from "../use-discard-changes-on-reload";
+import { useEventNames } from "../use-event-names";
 import { useSaveAnalysis } from "../use-save-analysis";
 import { useSettledValue } from "../use-settled-value";
 import { useStoredAnalysis } from "../use-stored-analysis";
@@ -205,6 +205,7 @@ export const AnalysisWorkspace = ({
       ? getErrorMessage(newAnalysis.error)
       : buildError;
   const config = getAnalysisConfig(kind);
+  const eventNames = useEventNames(eventQuery, eventTable);
   const [sendToast] = useToast();
 
   const roleColumnChanges = useMemo(
@@ -331,10 +332,10 @@ export const AnalysisWorkspace = ({
     expandFilters();
   };
 
-  const handleFilterBySegment = (segmentId: SegmentId) => {
+  const handleFilterByItem = (item: SegmentItem) => {
     const newFilterQuery =
       filterQuery !== undefined
-        ? addSegmentFilter(filterQuery, segmentId)
+        ? addSegmentItemFilter(filterQuery, item)
         : null;
     if (newFilterQuery !== null) {
       handleFilterAdd(newFilterQuery);
@@ -439,8 +440,9 @@ export const AnalysisWorkspace = ({
             {isSegmentsOpen && eventTable !== undefined && (
               <SegmentsPanel
                 table={eventTable}
+                eventNames={eventNames}
                 metadataProvider={metadataProvider}
-                onFilterBySegment={handleFilterBySegment}
+                onFilter={handleFilterByItem}
                 onClose={closeSegments}
               />
             )}
@@ -451,6 +453,7 @@ export const AnalysisWorkspace = ({
                   <config.SetupSettings
                     info={analysisInfo}
                     eventQuery={eventQuery}
+                    eventNames={eventNames}
                     onChange={onChangeAnalysis}
                   />
                 </SetupPanel>

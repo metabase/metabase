@@ -27,6 +27,7 @@ const getHabitValuesItems = (
 export const HabitSetupSettings = ({
   info,
   eventQuery,
+  eventNames,
   onChange,
 }: SetupSettingsProps<"habit">) => (
   <>
@@ -35,6 +36,7 @@ export const HabitSetupSettings = ({
         id="habit.active"
         value={info["habit.active"]}
         eventQuery={eventQuery}
+        eventNames={eventNames}
         emptyLabel={t`Any event`}
         onChange={(event) => onChange({ "habit.active": event })}
       />

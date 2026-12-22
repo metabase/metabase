@@ -3,10 +3,9 @@ import { msgid, ngettext, t } from "ttag";
 
 import { Badge, Button, Icon, Tooltip } from "metabase/ui";
 import * as Lib from "metabase-lib";
-import type { SegmentId } from "metabase-types/api";
 
 import { useSegmentDropTarget } from "../../segment-drag";
-import { addSegmentFilter } from "../../segments";
+import { type SegmentItem, addSegmentItemFilter } from "../../segments";
 import { AddFilterPopover } from "../AddFilterPopover";
 import D from "../SegmentDropTarget.module.css";
 
@@ -28,7 +27,7 @@ const getLabel = (count: number) =>
 /**
  * Opens the filter picker while there are no filters. Once there are, it shows
  * and hides the filter row, with a badge for how many there are. While the row
- * is hidden, a segment dropped on the button filters by the segment.
+ * is hidden, a segment or event name dropped on the button filters by it.
  */
 export const FiltersButton = ({
   query,
@@ -42,9 +41,9 @@ export const FiltersButton = ({
     query !== undefined ? Lib.filters(query, STAGE_INDEX).length : 0;
   const hasFilters = count > 0;
 
-  const handleSegmentDrop = (segmentId: SegmentId) => {
+  const handleSegmentDrop = (item: SegmentItem) => {
     const newQuery =
-      query !== undefined ? addSegmentFilter(query, segmentId) : null;
+      query !== undefined ? addSegmentItemFilter(query, item) : null;
     if (newQuery !== null) {
       onAdd(newQuery);
     }

@@ -11,6 +11,7 @@ import {
   setupCollectionByIdEndpoint,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
+  setupFieldValuesEndpoint,
   setupNativeDatasetEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
   setupTableEndpoints,
@@ -140,6 +141,26 @@ const SET_UP_TABLE = createMockTable({
   }),
   segments: [SIGNED_UP_SEGMENT],
 });
+
+const EVENT_NAME_FIELD = createMockField({
+  id: 13,
+  table_id: 1,
+  name: "event_name",
+  has_field_values: "list",
+  display_name: "Event Name",
+  base_type: "type/Text",
+  effective_type: "type/Text",
+});
+
+/** `SET_UP_TABLE` with an event name column. */
+const NAMED_EVENTS_TABLE: Table = {
+  ...SET_UP_TABLE,
+  fields: [...(SET_UP_TABLE.fields ?? []), EVENT_NAME_FIELD],
+  event_settings: {
+    ...SET_UP_TABLE.event_settings,
+    "columns.event_name": EVENT_NAME_FIELD.name,
+  },
+};
 
 const PAGE_VIEWS_TABLE = createMockTable({
   id: 4,
@@ -752,6 +773,75 @@ describe("NewAnalysisPage", () => {
           .map((pill) => pill.textContent),
       ).toEqual(["Signed up"]);
       await waitFor(() => expect(getRunRequests()).toHaveLength(2));
+    });
+  });
+
+  describe("event names", () => {
+    const setupWithEventNames = async () => {
+      setupFieldValuesEndpoint({
+        field_id: Number(EVENT_NAME_FIELD.id),
+        values: [["log_in"], ["purchase"]],
+        has_more_values: false,
+      });
+      setup({
+        initialRoute: SET_UP_TABLE_ROUTE,
+        tables: [NAMED_EVENTS_TABLE],
+      });
+      const segmentsButton = await screen.findByRole("button", {
+        name: "Event segments",
+      });
+      await waitFor(() => expect(segmentsButton).toBeEnabled());
+      await userEvent.click(segmentsButton);
+    };
+
+    const filterByEvent = async (name: string) => {
+      await userEvent.click(
+        within(await screen.findByRole("listitem", { name })).getByRole(
+          "button",
+          { name: "Event actions" },
+        ),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: /Filter by this event/ }),
+      );
+    };
+
+    it("filters by an event name from the panel, then by either of two", async () => {
+      await setupWithEventNames();
+      await waitFor(() => expect(getRunRequests()).toHaveLength(1));
+
+      await filterByEvent("Log in");
+
+      const filters = await screen.findByTestId("analysis-filters");
+      expect(within(filters).getByTestId("filter-pill")).toHaveTextContent(
+        "Event Name is log_in",
+      );
+      await waitFor(() => expect(getRunRequests()).toHaveLength(2));
+
+      await filterByEvent("Purchase");
+
+      await waitFor(() =>
+        expect(within(filters).getByTestId("filter-pill")).toHaveTextContent(
+          "Event Name is 2 selections",
+        ),
+      );
+      await waitFor(() => expect(getRunRequests()).toHaveLength(3));
+    });
+
+    it("lists only segments for a table without an event name column", async () => {
+      setup({ initialRoute: SET_UP_TABLE_ROUTE });
+      const segmentsButton = await screen.findByRole("button", {
+        name: "Event segments",
+      });
+      await waitFor(() => expect(segmentsButton).toBeEnabled());
+
+      await userEvent.click(segmentsButton);
+
+      expect(
+        screen
+          .getAllByRole("listitem")
+          .map((row) => row.getAttribute("aria-label")),
+      ).toEqual(["Signed up"]);
     });
   });
 

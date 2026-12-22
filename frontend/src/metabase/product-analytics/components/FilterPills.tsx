@@ -5,10 +5,9 @@ import { FilterPanelPopover } from "metabase/querying/filters/components/FilterP
 import { getFilterItems } from "metabase/querying/filters/components/FilterPanel/utils";
 import { Flex } from "metabase/ui";
 import type * as Lib from "metabase-lib";
-import type { SegmentId } from "metabase-types/api";
 
 import { useSegmentDropTarget } from "../segment-drag";
-import { addSegmentFilter } from "../segments";
+import { type SegmentItem, addSegmentItemFilter } from "../segments";
 
 import { AddFilterButton } from "./AddFilterButton";
 import S from "./FilterPills.module.css";
@@ -23,8 +22,8 @@ type FilterPillsProps = {
 };
 
 /**
- * The query's filters as pills, and a button that adds one. A segment dropped
- * on them is added as one more.
+ * The query's filters as pills, and a button that adds one. A segment or event
+ * name dropped on them is added to them.
  */
 export const FilterPills = ({
   query,
@@ -34,8 +33,8 @@ export const FilterPills = ({
 }: FilterPillsProps) => {
   const items = useMemo(() => getFilterItems(query), [query]);
 
-  const handleSegmentDrop = (segmentId: SegmentId) => {
-    const newQuery = addSegmentFilter(query, segmentId);
+  const handleSegmentDrop = (item: SegmentItem) => {
+    const newQuery = addSegmentItemFilter(query, item);
     if (newQuery !== null) {
       onChange(newQuery);
     }

@@ -8,6 +8,11 @@
   background-color: var(--mb-color-background_surface-hover);
 }
 
+/* A suggestion isn't saved. */
+.row[data-suggested="true"] {
+  border-style: dashed;
+}
+
 .row[data-dragging="true"] {
   opacity: 0.5;
 }

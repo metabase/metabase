@@ -1,7 +1,9 @@
 import {
+  type Active,
   type Announcements,
   DndContext,
   type DragEndEvent,
+  type DragStartEvent,
   type UniqueIdentifier,
   pointerWithin,
   useDraggable,
@@ -15,11 +17,13 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
 } from "react";
 import { useLatest } from "react-use";
 
 import { useDndSensors } from "metabase/common/hooks";
-import type { SegmentId } from "metabase-types/api";
+
+import { type SegmentItem, getSegmentItemId } from "./segments";
 
 /** How far the pointer moves before a press becomes a drag, so a click still clicks. */
 const DRAG_DISTANCE_PX = 5;
@@ -33,28 +37,46 @@ const SILENT_ANNOUNCEMENTS: Announcements = {
 };
 const ACCESSIBILITY = { announcements: SILENT_ANNOUNCEMENTS };
 
-type DropHandler = (segmentId: SegmentId) => void;
+type DropHandler = (item: SegmentItem) => void;
 
 type DropHandlers = Map<UniqueIdentifier, RefObject<DropHandler>>;
 
 const DropHandlersContext = createContext<DropHandlers | null>(null);
+
+const DraggedItemContext = createContext<SegmentItem | null>(null);
+
+type SegmentDragData = { segmentItem?: SegmentItem };
+
+/** The item a drag carries, or `null` when it's something else being dragged. */
+const getSegmentItem = (active: Active): SegmentItem | null => {
+  // dnd-kit doesn't type what a draggable carries. Only `useSegmentDraggable`
+  // sets this key, to an item.
+  const data = active.data.current as SegmentDragData | undefined;
+  return data?.segmentItem ?? null;
+};
 
 type SegmentDragProviderProps = {
   children: ReactNode;
 };
 
 /**
- * Lets segments be dragged onto drop targets inside it. A drag carries only the
- * segment's id, and the target it lands on decides what the drop does.
+ * Lets the segments panel's items be dragged onto drop targets inside it. The
+ * target an item lands on decides what the drop does.
  */
 export const SegmentDragProvider = ({ children }: SegmentDragProviderProps) => {
   const sensors = useDndSensors({ distance: DRAG_DISTANCE_PX });
   // Targets register here as they mount; nothing renders from it.
   const dropHandlersRef = useRef<DropHandlers>(new Map());
+  // dnd-kit forgets what a draggable carries when it unmounts.
+  const [draggedItem, setDraggedItem] = useState<SegmentItem | null>(null);
 
-  const handleDragEnd = ({ active, over }: DragEndEvent) => {
-    if (over !== null && typeof active.id === "number") {
-      dropHandlersRef.current.get(over.id)?.current?.(active.id);
+  const handleDragStart = ({ active }: DragStartEvent) =>
+    setDraggedItem(getSegmentItem(active));
+
+  const handleDragEnd = ({ over }: DragEndEvent) => {
+    setDraggedItem(null);
+    if (over !== null && draggedItem !== null) {
+      dropHandlersRef.current.get(over.id)?.current?.(draggedItem);
     }
   };
 
@@ -64,21 +86,30 @@ export const SegmentDragProvider = ({ children }: SegmentDragProviderProps) => {
         sensors={sensors}
         collisionDetection={pointerWithin}
         accessibility={ACCESSIBILITY}
+        onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
+        onDragCancel={() => setDraggedItem(null)}
       >
-        {children}
+        <DraggedItemContext.Provider value={draggedItem}>
+          {children}
+        </DraggedItemContext.Provider>
       </DndContext>
     </DropHandlersContext.Provider>
   );
 };
 
+/** The item in the air, or `null` while there's none. */
+export const useDraggedSegmentItem = (): SegmentItem | null =>
+  useContext(DraggedItemContext);
+
 /**
- * Makes an element draggable as the segment. Pass it to `setNodeRef` and
+ * Makes an element draggable as the item. Pass it to `setNodeRef` and
  * spread `listeners` on it. `isDragging` while it's the one in the air.
  */
-export const useSegmentDraggable = (segmentId: SegmentId) => {
+export const useSegmentDraggable = (item: SegmentItem) => {
   const { setNodeRef, listeners, isDragging } = useDraggable({
-    id: segmentId,
+    id: getSegmentItemId(item),
+    data: { segmentItem: item } satisfies SegmentDragData,
   });
   return { setNodeRef, listeners, isDragging };
 };
@@ -90,9 +121,9 @@ type SegmentDropTargetOptions = {
 };
 
 /**
- * Makes an element a drop target for segments: pass it to `setNodeRef`.
- * `isDragging` while any segment is in the air, and `isOver` while one is over
- * the element. Outside a `SegmentDragProvider`, it never is.
+ * Makes an element a drop target for the segments panel's items: pass it to
+ * `setNodeRef`. `draggedItem` is the one in the air, and `isOver` while it's
+ * over the element. Outside a `SegmentDragProvider`, there never is one.
  */
 export const useSegmentDropTarget = ({
   onDrop,
@@ -113,11 +144,10 @@ export const useSegmentDropTarget = ({
     };
   }, [dropHandlers, id, onDropRef, disabled]);
 
-  const { setNodeRef, isOver, active } = useDroppable({
-    id,
-    disabled: isDisabled,
-  });
-  const isDragging = !isDisabled && active !== null;
+  const { setNodeRef, isOver } = useDroppable({ id, disabled: isDisabled });
+  const currentItem = useDraggedSegmentItem();
+  const draggedItem = isDisabled ? null : currentItem;
+  const isDragging = draggedItem !== null;
 
-  return { setNodeRef, isDragging, isOver: isDragging && isOver };
+  return { setNodeRef, draggedItem, isDragging, isOver: isDragging && isOver };
 };

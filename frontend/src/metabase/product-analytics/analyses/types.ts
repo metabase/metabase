@@ -10,6 +10,7 @@ import type {
 } from "metabase-types/api";
 
 import type { DrillValue } from "../drills/drill";
+import type { EventNames } from "../event-names";
 
 /** What a kind of analysis offers in the toolbar. */
 export type ToolbarOptions = {
@@ -21,6 +22,8 @@ export type SetupSettingsProps<K extends ProductAnalyticsKind> = {
   info: LibAnalysis.AnalysisDisplayInfo<K>;
   /** The event table's query, to build events on. */
   eventQuery: Lib.Query;
+  /** `null` when the event table has no event name column. */
+  eventNames: EventNames | null;
   onChange: (changes: LibAnalysis.AnalysisChanges<K>) => void;
 };
 
