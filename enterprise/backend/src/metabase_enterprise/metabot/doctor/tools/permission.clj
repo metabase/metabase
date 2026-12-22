@@ -285,7 +285,9 @@
           nil           nil))])
 
 (def ^:private collection-note
-  "Note: Collection access opens the saved content. Its data also needs View data on each table that it reads.")
+  (str "Note: Collection access opens the saved content. Its data also needs View data: for a question built in the "
+       "query builder on each table that it reads, and for a SQL question on every table of its database. A card of a "
+       "dashboard also needs access to the collection of its own question."))
 
 (defn- person-collection-lines [user collection-id]
   (let [{:keys [value by-rule groups] :as reasons} (permission-debug/collection-reasons (:id user) collection-id)]

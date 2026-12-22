@@ -254,7 +254,8 @@
         (is (line-with out (str "Collection: \"Reports\" (id " collection-id ")")))
         (is (= "Access: view" (line-with out "Access:")))
         (is (line-with out (str "- \"Finance\" (id " group-id "): view")))
-        (is (line-with out "Its data also needs View data"))))
+        (is (line-with out "Its data also needs View data"))
+        (is (line-with out "for a SQL question on every table of its database"))))
     (testing "a group, alone and with All Users"
       (let [out (run-tool {:group "Finance" :collection_id collection-id})]
         (is (= "Access: view" (line-with out "Access:")))
