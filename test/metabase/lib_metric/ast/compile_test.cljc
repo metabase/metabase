@@ -269,12 +269,13 @@
         result          (ast.compile/compile-to-mbql ast-with-filter)
         filter-clause   (first (get-in result [:stages 0 :filters]))]
     (is (= :relative-time-interval (first filter-clause)))
-    (is (= -1 (get-in filter-clause [1 :offset-value])))
-    (is (= :month (get-in filter-clause [1 :offset-unit])))
     (is (= -7 (nth filter-clause 3)))
     (is (= :day (nth filter-clause 4)))
-    ;; Offsets should be in opts map, not positional
-    (is (= 5 (count filter-clause)))))
+    ;; Offsets should be positional, not in opts map
+    (is (= -1 (nth filter-clause 5)))
+    (is (= :month (nth filter-clause 6)))
+    (is (= [:lib/uuid] (keys (nth filter-clause 1))))
+    (is (= 7 (count filter-clause)))))
 
 (deftest ^:parallel compile-and-filter-test
   (let [filter-a        {:node/type :filter/comparison :operator := :dimension dim-ref-1 :values ["a"]}

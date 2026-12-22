@@ -15,6 +15,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.metrics.api-dataset-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -376,6 +377,29 @@
         (let [response (dataset-request {:expression [:metric {:lib/uuid "a"} (:id metric)]
                                          :filters    [{:lib/uuid "a" :filter [:time-interval {} [:dimension {} (:id date-dim)] -365 :day]}]})]
           (is (= "completed" (:status response))))))))
+
+(deftest dataset-time-interval-with-offset-filter-test
+  (testing "POST /api/metric/dataset with a relative date filter that starts from an offset"
+    (mt/with-temp [:model/Card metric {:name          "Checkin Metric"
+                                       :type          :metric
+                                       :dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}]
+      (let [hydrated (hydrate-metric (:id metric))
+            date-dim (find-dimension-by-name hydrated "DATE")
+            days-ago (t/time-between (t/local-date 2014 7 1) (t/local-date) :days)
+            response (dataset-request
+                      {:expression  [:metric {:lib/uuid "a"} (:id metric)]
+                       :filters     [{:lib/uuid "a"
+                                      :filter   [:time-interval {:offset-value (- days-ago) :offset-unit :day}
+                                                 [:dimension {} (:id date-dim)] -3 :day]}]
+                       :projections [{:type       :metric
+                                      :id         (:id metric)
+                                      :lib/uuid   "a"
+                                      :projection [[:dimension {:temporal-unit :day} (:id date-dim)]]}]})]
+        (is (= [["2014-06-28T00:00:00Z" 3]
+                ["2014-06-29T00:00:00Z" 3]
+                ["2014-06-30T00:00:00Z" 3]]
+               (result-rows response))
+            "the 3 days before 2014-07-01; 2014-06-27 and 2014-07-01 also have checkins")))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                        Category 5: Compound Filters                                             |
