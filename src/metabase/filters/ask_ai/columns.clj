@@ -103,8 +103,10 @@
 
 (defn- queryable-implicit-join?
   "A predicate on a matched column: false for a column of a table that the query joins implicitly through a foreign key
-  and that the current user may not query. The query check covers every other table of the query."
+  and that the current user may not query. The query check covers the tables that the query reads from."
   [query matched]
+  ;; A hand-made query can name a column of a table that it doesn't read from, and nothing checks that table. This is
+  ;; not a problem: the model can see the column's name, but no values, and the query can't return data of that table.
   (let [table-ids (into #{}
                         (comp (map :column)
                               (filter #(= :source/implicitly-joinable (:lib/source %)))
