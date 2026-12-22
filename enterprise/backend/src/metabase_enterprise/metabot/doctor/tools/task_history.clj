@@ -96,7 +96,7 @@
          variant [(str value) (URLEncoder/encode (str value) StandardCharsets/UTF_8)]]
      variant)))
 
-(mu/defn- secret-values :- [:vector :string]
+(mu/defn secret-values :- [:vector :string]
   "The configured values that error texts can quote and that the doctor does not show: the SMTP user and password, also
   those of the custom SMTP server of Metabase Cloud, the Slack app token, and the [[url-secrets]] and the
   [[auth-info-values]] of each webhook. It keeps only strings."
@@ -182,7 +182,8 @@
 (def ^:private rows-description
   (str "Each row is one run of a task; a failed row has its error in task_details.message and task_details.ex-data. "
        "Rows of one scheduled run share run_id. The output starts with the count of matching rows: narrow the filters "
-       "when it is more than you got."))
+       "when it is more than you got. To read the log lines that the task of a row kept, call read_task_logs with "
+       "the id of the row."))
 
 (defrecord TaskHistoryTool []
   tools/Tool

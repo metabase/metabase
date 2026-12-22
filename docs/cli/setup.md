@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb setup"
-summary: "Complete the initial Metabase setup wizard with a default user."
+summary: "Complete the initial setup wizard with a default user."
 ---
 
 # mb setup
 
-Complete the initial Metabase setup wizard with a default user.
+Complete the initial setup wizard with a default user.
 
 Like every command that reaches a server, `setup` needs a URL and a credential (`--url` and `--api-key`, `$MB_URL` and `$MB_API_KEY`, or a profile), and exits 2 without one, though an instance that isn\'t set up has no API key yet.
 

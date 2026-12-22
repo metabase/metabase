@@ -11,7 +11,7 @@ so consumers read its fields directly — no cast needed:</p>
 <pre><code>const message = error?.data?.message;
 </code></pre>
 <p><code>error.data.message</code> is the actionable diagnostic for end users.
-<code>error.data.errors</code> is a per-field map (<code>{ &lt;slug&gt;: &lt;message&gt; }</code>) when the
+<code>error.data.errors</code> is a per-parameter map (<code>{ &lt;name&gt;: &lt;message&gt; }</code>) when the
 backend reports parameter-level validation failures; it is <code>{}</code> for
 whole-request failures (e.g. a foreign-key constraint:
 <code>{ message: &quot;Other rows refer to this row…&quot;, errors: {} }</code>).

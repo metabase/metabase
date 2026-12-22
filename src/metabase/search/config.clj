@@ -19,6 +19,12 @@
   Under normal situations it shouldn't be rebound, but it's dynamic to make unit testing easier."
   1000)
 
+(defn db-fetch-limit
+  "The rows a search engine fetches: one more than [[*db-max-results*]], so that search can tell a result that fills
+  the cap from one that the cap cut short."
+  []
+  (inc *db-max-results*))
+
 (def ^:const max-filtered-results
   "Number of results to return in an API response"
   1000)
@@ -232,13 +238,11 @@
   [:map-of ::scorer-key number?])
 
 (defn- build-filters [definitions]
-  (into {}
-        (map (fn [[k definition]]
-               [k (merge {:field            (u/->snake_case_en (name k))
-                          :supported-value? (constantly true)}
-                         definition
-                         {:type (keyword "metabase.search.filter" (name (:type definition)))})]))
-        definitions))
+  (u/for-map [[k definition] definitions]
+    [k (merge {:field            (u/->snake_case_en (name k))
+               :supported-value? (constantly true)}
+              definition
+              {:type (keyword "metabase.search.filter" (name (:type definition)))})]))
 
 (def filters
   "Search filters, their value schemas, and SQL representations."
@@ -509,6 +513,9 @@
    [:model-counts?                       {:optional true} :boolean]
    [:include-dashboard-questions?        {:optional true} :boolean]
    [:include-metadata?                   {:optional true} :boolean]
+   ;; The time that recency scores count from, the database's current time unless given. A search that runs more than
+   ;; one query and merges their results by score gives all of them the same one.
+   [:scored-at                           {:optional true} (ms/InstanceOfClass java.time.OffsetDateTime)]
    [:enabled-transform-source-types      [:set ms/NonBlankString]]])
 
 (defmulti column->string

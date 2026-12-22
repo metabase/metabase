@@ -49,7 +49,8 @@ Three things need to happen: you publish the dashboard embed in Metabase, you pa
 8. Customize the [appearance](./appearance.md).
 9. Click the **Get code** button. You'll get both the frontend and backend code based on the selections you made in the wizard.
 10. Copy the client code and paste it in your app.
-11. Replace the JWT the wizard pasted into your HTML. That token is a fixed string with an expiration baked into it, so an embed that ships with it will stop working.
+11. Copy the server code and paste it on your server. Replace `YOUR_EMBEDDING_SECRET` with your [embedding secret key](./guest-embedding.md#generating-the-embedding-secret-key).
+12. In your HTML, replace `YOUR_SIGNED_EMBED_TOKEN` with a JWT signed on your server, or remove the `token` attribute and set `guestEmbedProviderUri`. A fixed token has an expiration baked into it, so an embed that ships with one will stop working.
 
 You have two ways to hand the component a token that won't go stale:
 

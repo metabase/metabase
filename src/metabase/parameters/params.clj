@@ -16,6 +16,7 @@
    [metabase.dashboards.schema]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -380,14 +381,17 @@
 
 (mu/defn- mapping->param-dashcard-info :- ::param-dashcard-info
   "Build the `param-dashcard-info` for a parameter `mapping` on `dashcard`, resolving `:param-target-field-id` when the
-  target is already field-id-based."
-  [dashcard :- :metabase.dashboards.schema/dashboard-card
-   mapping  :- ::parameters.schema/parameter-mapping-with-dashcard]
-  (let [card (find-card-for-mapping dashcard mapping)]
-    {:dashcard              dashcard
-     :param-mapping         mapping
-     :param-target-field-id (when (:target mapping)
-                              (param-target->field-id (:target mapping) card))}))
+  target is already field-id-based. `card` is the Card that the mapping filters, as [[find-card-for-mapping]] gives it."
+  ([dashcard :- :metabase.dashboards.schema/dashboard-card
+    mapping  :- ::parameters.schema/parameter-mapping-with-dashcard]
+   (mapping->param-dashcard-info dashcard mapping (find-card-for-mapping dashcard mapping)))
+  ([dashcard :- :metabase.dashboards.schema/dashboard-card
+    mapping  :- ::parameters.schema/parameter-mapping-with-dashcard
+    card     :- [:maybe :metabase.queries.schema/card]]
+   {:dashcard              dashcard
+    :param-mapping         mapping
+    :param-target-field-id (when (:target mapping)
+                             (param-target->field-id (:target mapping) card))}))
 
 (mu/defn- preload-param-filterable-columns! :- :nil
   "Bulk-load up front the metadata that the per-Card [[filterable-columns-for-query]] computations (run lazily by
@@ -438,6 +442,86 @@
   none are referenced. `dashcards` must be hydrated with :card."
   [dashcards :- [:sequential :metabase.dashboards.schema/dashboard-card]]
   (into #{} cat (vals (dashcards->param-id->field-ids dashcards))))
+
+(mr/def ::mapping-target-kind
+  [:enum :column :expression :field-filter :sql-variable :unknown])
+
+(defn- normalize-target [target]
+  (try (lib/normalize ::lib.schema.parameter/target target) (catch Exception _ nil)))
+
+(defn- normalized-target-kind
+  "The [[mapping-target-kind]] of the normalized `target`, or `:unknown` when it is nil."
+  [target]
+  (cond
+    (nil? target)                                    :unknown
+    (lib/parameter-target-template-tag-name target) (if (= :variable (first target)) :sql-variable :field-filter)
+    (lib/parameter-target-expression-name target)   :expression
+    (= :dimension (first target))                    :column
+    :else                                            :unknown))
+
+(mu/defn mapping-target-kind :- ::mapping-target-kind
+  "What the parameter `target` of a dashcard mapping points at: `:column` (a column of the query), `:expression` (a
+  custom column of the query), `:field-filter` or `:sql-variable` (a field filter or a basic variable of a SQL
+  question), or `:unknown`."
+  [target :- [:maybe ::lib.schema.parameter/target]]
+  (normalized-target-kind (normalize-target target)))
+
+(defn- normalized-target-column-name
+  "The name of the custom column, or of the column by name, that the normalized `target` names, or nil."
+  [target]
+  (when target
+    (or (lib/parameter-target-expression-name target)
+        (lib/parameter-target-field-name target))))
+
+(mu/defn- card-has-expression? :- :boolean
+  "Whether a filter of `card` on the custom column that the normalized `target` names finds the custom column."
+  [{:keys [dataset_query], card-type :type} :- [:maybe :metabase.queries.schema/card]
+   target                                   :- ::lib.schema.parameter/target]
+  (let [explicit-stage (:stage-number (lib/parameter-target-dimension-options target))
+        stage-number   (or explicit-stage 0)]
+    (and (boolean (seq dataset_query))
+         (< -1 stage-number (lib/stage-count dataset_query))
+         ;; an explicit stage of a model or a metric filters its results, in a stage that has no custom columns
+         (or (nil? explicit-stage) (= :question card-type))
+         ;; only the stage of the target counts: a filter on a custom column of an earlier stage or of the source
+         ;; question fails, or gives no rows
+         (some? (lib.expression/maybe-resolve-expression dataset_query stage-number
+                                                         (lib/parameter-target-expression-name target))))))
+
+(mu/defn dashcard-mapping-targets :- [:sequential [:map {:closed true}
+                                                   [:kind        ::mapping-target-kind]
+                                                   [:field-id    [:maybe ::lib.schema.id/field]]
+                                                   [:column-name [:maybe :string]]
+                                                   [:card        [:maybe :metabase.queries.schema/card]]]]
+  "For each `[dashcard mapping]` pair of `dashcard-mappings`, in the same order, the `:kind` of the mapping's target,
+  the `:card` that it filters (the dashcard's Card or one of its series), the `:field-id` of the Field that it
+  filters, or nil when it filters no Field or the Field is not found, and the `:column-name` of the custom column or
+  of the column by name that the target names, or nil. A custom column that the Card does not have in the stage of the
+  target is a `:column` with no Field. A target that names a column by name (of a model or of a question on a SQL
+  question) resolves with the filterable columns of the Card, as for the values of a dashboard filter. Each dashcard
+  must be hydrated with `:card` and `:series`."
+  [dashcard-mappings :- [:sequential [:tuple :metabase.dashboards.schema/dashboard-card
+                                      ::parameters.schema/parameter-mapping-with-dashcard]]]
+  (lib-be/with-metadata-provider-cache
+    (let [cards (mapv (fn [[dashcard mapping]] (find-card-for-mapping dashcard mapping)) dashcard-mappings)
+          infos (mapv (fn [[dashcard mapping] card] (mapping->param-dashcard-info dashcard mapping card))
+                      dashcard-mappings cards)]
+      (preload-param-filterable-columns! infos)
+      (first
+       (reduce (fn [[targets ctx] [{:keys [param-mapping] :as info} card]]
+                 (let [ctx      (field-id-into-context-rf (assoc ctx :param-id->field-ids {}) info)
+                       field-id (first (get-in ctx [:param-id->field-ids (:parameter_id param-mapping)]))
+                       target   (normalize-target (:target param-mapping))
+                       kind     (normalized-target-kind target)]
+                   [(conj targets {:kind        (if (and (= :expression kind) (not (card-has-expression? card target)))
+                                                  :column
+                                                  kind)
+                                   :field-id    field-id
+                                   :column-name (normalized-target-column-name target)
+                                   :card        card})
+                    ctx]))
+               [[] empty-field-id-context]
+               (map vector infos cards))))))
 
 (mu/defn dashboard-param->field-ids :- [:set ::lib.schema.id/field]
   "Return field ids mapped to the parameter. `dashcard` and `card` must be present for each mapping."

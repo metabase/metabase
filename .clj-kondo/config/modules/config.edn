@@ -172,7 +172,7 @@
            permissions
            public-sharing
            util}
-   :model-imports #{:model/Action :model/Card :model/Database}}
+   :model-imports #{:model/Action :model/Card}}
 
   activity-feed
   {:team "UX West"
@@ -392,7 +392,8 @@
            metabase.app-db.setup
            metabase.app-db.sql-errors
            metabase.app-db.transient-error}
-   :uses #{auth-provider
+   :uses #{analytics.interface
+           auth-provider
            connection-pool
            funnysql
            global-system
@@ -3042,6 +3043,7 @@
    :ns-prefix "metabase.settings-rest"
    :api  #{metabase.settings-rest.api}
    :uses #{api
+           channel
            permissions
            settings
            util}}
@@ -4691,11 +4693,13 @@
            api-scope
            app-db
            channel
+           dashboards
            driver
            global-system
            logger
            metabot
            notification
+           parameters
            permissions
            premium-features
            pulse
@@ -5051,6 +5055,7 @@
            api
            app-db
            appearance
+           channel
            collections
            lib.schema
            logger
