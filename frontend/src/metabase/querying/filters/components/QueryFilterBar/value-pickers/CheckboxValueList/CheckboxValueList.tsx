@@ -25,7 +25,7 @@ import { StatsLayout } from "../../stats/StatsLayout";
 
 import S from "./CheckboxValueList.module.css";
 import type { CheckboxValueOption } from "./types";
-import { MAX_UNCHECKED_VALUES, getListState, toggleValue } from "./utils";
+import { VALUES_LIMIT, getListState, toggleValue } from "./utils";
 
 type CheckboxValueListProps = {
   options: readonly CheckboxValueOption[];
@@ -193,7 +193,7 @@ export const CheckboxValueList = ({
     : 0;
 
   const canSelectAll =
-    allowSelectAll && !isSearching && options.length <= MAX_UNCHECKED_VALUES;
+    allowSelectAll && !isSearching && options.length <= VALUES_LIMIT;
 
   const wantsBars = counts ? options.length <= MAX_BAR_VALUES : false;
 

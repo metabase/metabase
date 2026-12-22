@@ -4,7 +4,7 @@ export type CheckboxValueItem = CheckboxValueOption & {
   isChecked: boolean;
 };
 
-export const MAX_UNCHECKED_VALUES = 100;
+export const VALUES_LIMIT = 100;
 
 type CheckboxValueListState = {
   items: CheckboxValueItem[];
@@ -17,7 +17,7 @@ type CheckboxValueListState = {
 
 const getVisibleItems = (items: CheckboxValueItem[]): CheckboxValueItem[] => {
   const firstUncheckedItems = new Set(
-    items.filter(({ isChecked }) => !isChecked).slice(0, MAX_UNCHECKED_VALUES),
+    items.filter(({ isChecked }) => !isChecked).slice(0, VALUES_LIMIT),
   );
   return items.filter(
     (item) => item.isChecked || firstUncheckedItems.has(item),

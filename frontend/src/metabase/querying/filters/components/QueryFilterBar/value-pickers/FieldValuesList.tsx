@@ -27,6 +27,7 @@ import { useValueCounts } from "../stats/use-value-counts";
 import {
   CheckboxValueList,
   type CheckboxValueOption,
+  VALUES_LIMIT,
 } from "./CheckboxValueList";
 
 const PICKER_MESSAGE_HEIGHT = "3.5rem";
@@ -63,7 +64,6 @@ const FreeTextMessage = ({
   return message ? <PickerMessage>{message}</PickerMessage> : null;
 };
 
-const SEARCH_LIMIT = 100;
 const SEARCH_DELAY_MS = 250;
 
 type FieldValuesListProps = ValuePickerProps<Lib.FilterClause> & {
@@ -113,7 +113,7 @@ const useFieldValues = ({
           fieldId,
           searchFieldId,
           value: searchQuery,
-          limit: SEARCH_LIMIT,
+          limit: VALUES_LIMIT,
         }
       : skipToken,
   );

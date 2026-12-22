@@ -5,7 +5,7 @@ import { act, renderWithProviders, screen, within } from "__support__/ui";
 
 import { CheckboxValueList } from "./CheckboxValueList";
 import type { CheckboxValueOption } from "./types";
-import { MAX_UNCHECKED_VALUES } from "./utils";
+import { VALUES_LIMIT } from "./utils";
 
 const OPTIONS: CheckboxValueOption[] = [
   { value: "1", label: "Amazon" },
@@ -310,7 +310,7 @@ describe("CheckboxValueList", () => {
       setup({ options: MANY_OPTIONS });
 
       expect(getOptionLabels()).toEqual(
-        MANY_OPTIONS.slice(0, MAX_UNCHECKED_VALUES).map(({ label }) => label),
+        MANY_OPTIONS.slice(0, VALUES_LIMIT).map(({ label }) => label),
       );
     });
 
@@ -323,7 +323,7 @@ describe("CheckboxValueList", () => {
     it("limits the matches of a broad search", () => {
       setup({ options: MANY_OPTIONS, query: "company" });
 
-      expect(getOptionLabels()).toHaveLength(MAX_UNCHECKED_VALUES);
+      expect(getOptionLabels()).toHaveLength(VALUES_LIMIT);
     });
 
     it("keeps a value found by search visible once the search is cleared", () => {
@@ -335,27 +335,27 @@ describe("CheckboxValueList", () => {
     });
 
     it("shows every checked value on top of the limit", () => {
-      const selectedValues = ALL_VALUES.slice(-2 * MAX_UNCHECKED_VALUES);
+      const selectedValues = ALL_VALUES.slice(-2 * VALUES_LIMIT);
       setup({ options: MANY_OPTIONS, selectedValues });
 
       expect(screen.getAllByRole("option", { checked: true })).toHaveLength(
         selectedValues.length,
       );
       expect(getOptionLabels()).toHaveLength(
-        selectedValues.length + MAX_UNCHECKED_VALUES,
+        selectedValues.length + VALUES_LIMIT,
       );
     });
 
     it("shows Select all only when every value fits", () => {
       const { update } = setup({
-        options: MANY_OPTIONS.slice(0, MAX_UNCHECKED_VALUES),
+        options: MANY_OPTIONS.slice(0, VALUES_LIMIT),
       });
 
       expect(
         screen.getByRole("option", { name: "Select all" }),
       ).toBeInTheDocument();
 
-      update({ options: MANY_OPTIONS.slice(0, MAX_UNCHECKED_VALUES + 1) });
+      update({ options: MANY_OPTIONS.slice(0, VALUES_LIMIT + 1) });
 
       expect(
         screen.queryByRole("option", { name: "Select all" }),
