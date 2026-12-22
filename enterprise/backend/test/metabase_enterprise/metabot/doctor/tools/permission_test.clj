@@ -274,7 +274,7 @@
         (is (= "Access: view" (line-with out "Access:")))
         (is (line-with out (str "- \"Finance\" (id " group-id "): view")))
         (is (line-with out "Its data also needs View data"))
-        (is (line-with out "for a SQL question, a SQL model or a question based on one, on every table"))))
+        (is (line-with out "for a SQL question or a SQL model on every table"))))
     (testing "a group, alone and with All Users"
       (let [out (run-tool {:group "Finance" :collection_id collection-id})]
         (is (= "Access: view" (line-with out "Access:")))
@@ -611,22 +611,32 @@
                                                :dataset_query (mt/native-query {:query "SELECT count(*) FROM venues"})}
                      :model/Card {on-sql-id :id} {:collection_id (:id collection)
                                                   :dataset_query (let [mp (mt/metadata-provider)]
-                                                                   (lib/query mp (lib.metadata/card mp sql-id)))}]
+                                                                   (lib/query mp (lib.metadata/card mp sql-id)))}
+                     :model/Card {join-id :id} {:collection_id (:id collection)
+                                                :dataset_query
+                                                (let [mp       (mt/metadata-provider)
+                                                      venue-id (lib.metadata/field mp (mt/id :venues :id))
+                                                      sql      (lib.metadata/card mp sql-id)]
+                                                  (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                      (lib/join (-> (lib/join-clause sql [(lib/= venue-id 1)])
+                                                                    (lib/with-join-fields :none)))))}]
         (perms/grant-collection-read-permissions! a collection)
         (doseq [[group table] [[a :people] [b :checkins]]]
           (perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted)
           (perms/set-table-permission! group (mt/id table) :perms/view-data :blocked))
-        (let [label    "Saved SQL questions, SQL models and questions based on them"
-              refused  "refused, because no single group gives unrestricted View data on every table of this database"
+        (let [label    "Saved SQL questions and SQL models"
+              refused  (str "refused, because no single group gives unrestricted View data on every table of this "
+                            "database (a question based on one can be refused too)")
               line     (fn [args] (line-with (run-tool (assoc args :database_id (mt/id))) label))
               statuses (fn []
-                         (for [card-id [sql-id on-sql-id]]
+                         (for [card-id [sql-id on-sql-id join-id]]
                            (:status (mt/user-http-request user-id :post (format "card/%d/query" card-id)))))]
           (testing "each group blocks another table: View data is unrestricted on each table, and SQL is refused"
             (is (str/starts-with? (line-with (run-tool {:user_id user-id :database_id (mt/id)}) "View data:")
                                   "View data: unrestricted on "))
             (is (= (str label ": " refused) (line {:user_id user-id})))
-            (is (= ["failed" "failed"] (statuses))))
+            (testing "but a question that joins SQL to a table can run, so the line says only that it can be refused"
+              (is (= ["failed" "failed" "completed"] (statuses)))))
           (testing "a group, with its baseline group"
             (is (= (str label ", from the grants of this group: " refused "; with \"All Users\" (id "
                         (:id (perms/all-users-group)) "): " refused)
@@ -638,7 +648,7 @@
             (perms/set-database-permission! b (mt/id) :perms/view-data :unrestricted)
             (is (= (str label ": allowed by View data") (line {:user_id user-id})))
             (is (str/includes? (line {:group "B"}) "of this group: allowed by View data; with"))
-            (is (= ["completed" "completed"] (statuses)))))))))
+            (is (= ["completed" "completed" "completed"] (statuses)))))))))
 
 (deftest impersonation-attributes-conflict-test
   (testing "connection impersonations in effect with different login attributes refuse each query"
@@ -778,7 +788,7 @@
              (doseq [g (take-last 2 group-ids)]
                (t2/insert! :model/Sandbox (category-sandbox g)))
              (let [out (run-tool {:user_id user-id :database_id (mt/id)})]
-               (is (not (line-with out "on \"PUBLIC\".\"Venues\", rows filtered")))
+               (is (not (line-with out "on \"PUBLIC\".\"Venues\": in effect")))
                (is (str/includes? (str (line-with out "Note: More than one row and column security policy"))
                                   (str "\"PUBLIC\".\"Venues\" (id " (mt/id :venues) ")")))))))))))
 

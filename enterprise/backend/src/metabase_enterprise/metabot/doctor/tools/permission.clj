@@ -277,8 +277,9 @@
 
 (def ^:private collection-note
   (str "Note: Collection access opens the saved content. Its data also needs View data: for a question built in the "
-       "query builder on each table that it reads, and for a SQL question, a SQL model or a question based on one, on "
-       "every table of the database. A card of a dashboard also needs access to the collection of its own question."))
+       "query builder on each table that it reads, and for a SQL question or a SQL model on every table of the "
+       "database. A card of a dashboard also needs access to the collection of its own question, and a question based "
+       "on other questions or models to the collection of each one underneath."))
 
 (defn- person-collection-lines [user collection-id]
   (let [{:keys [value by-rule groups] :as reasons} (permission-debug/collection-reasons (:id user) collection-id)]
@@ -402,12 +403,13 @@
   (case native? true "yes" false "no" nil "unknown, the database has no active tables"))
 
 (def ^:private saved-sql-label
-  "Saved SQL questions, SQL models and questions based on them")
+  "Saved SQL questions and SQL models")
 
 (defn- saved-sql-text [saved-sql?]
   (case saved-sql?
     true  "allowed by View data"
-    false "refused, because no single group gives unrestricted View data on every table of this database"
+    false (str "refused, because no single group gives unrestricted View data on every table of this database (a "
+               "question based on one can be refused too)")
     nil   "unknown, the database has no active tables"))
 
 (defn- person-database-lines [user database]

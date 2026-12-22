@@ -640,9 +640,10 @@
   - `:native?`: whether the person may write a native query on the Database. For a group, `{:value :with-baseline}`,
     what the group's grants give on every Table, before row and column security. Nil when the Database has no
     active Table.
-  - `:saved-sql?`: in the shape of `:native?`, whether View data lets the person, or a member, run a saved question that
-    is written in SQL, or that is based on SQL. One group alone must give unrestricted View data on every Table, so
-    `:effective`, which combines the groups for each Table, does not answer it.
+  - `:saved-sql?`: in the shape of `:native?`, whether View data lets the person, or a member, run a saved question or
+    model that is written in SQL. One group alone must give unrestricted View data on every Table, so `:effective`,
+    which combines the groups for each Table, does not answer it. When false, a question based on SQL can still run: it
+    depends on what else that question reads.
   - `:sandboxes`, `:impersonations`, `:refusals` and `:routes`. For a group they hold no attribute values.
     `:sandboxes` also has those on Tables that are not active, because they count for `:native?` and `:refusals`."
   [{:keys [user-id group]} database-id]

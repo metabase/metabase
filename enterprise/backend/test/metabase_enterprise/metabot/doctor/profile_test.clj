@@ -217,7 +217,9 @@
 (deftest doctor-cant-see-data-safety-lines-test
   (testing "the lines of the skill that keep the doctor from a wrong cause, and from asking for what its tool reads"
     (doseq [line ["has no Metabase user, so groups, permissions and row and column security don't apply"
-                  "call `permission_status` for them"]]
+                  "call `permission_status` for them"
+                  "The person needs access to the collection of each one underneath"
+                  "a question based on one can be refused too, but not always"]]
       (is (str/includes? (:body (skills/get-skill :troubleshoot-cant-see-data)) line) line))))
 
 (deftest doctor-profile-needs-a-superuser-test
