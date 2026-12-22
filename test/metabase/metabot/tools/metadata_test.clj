@@ -83,6 +83,19 @@
                (invoke-metadata profile "get_field_values"
                                 {:data_source "table" :source_id table-id :field_id 1})))))))
 
+(deftest field-values-id-below-one-is-not-found-test
+  (testing "a guessed source id below 1 is the recoverable not-found error, so the turn goes on"
+    (mt/as-admin
+      (doseq [profile [:document-generate-content :slackbot]
+              [data-source kind] [["table" "Table"] ["model" "Model"] ["metric" "Metric"] ["question" "Question"]]
+              source-id [0 -1]]
+        (testing (str profile " " data-source " " source-id)
+          (is (= {:error  {:class :recoverable :code :metabase.metabot.tools.recoverable.common/not-found}
+                  :output (str kind " " source-id " was not found. It may not exist, or you may not have access to"
+                               " it.\nCall `search` to find the entity you want and use an id from the results.")}
+                 (invoke-metadata profile "get_field_values"
+                                  {:data_source data-source :source_id source-id :field_id "status"}))))))))
+
 (deftest inaccessible-field-ids-use-accessible-suggestions-test
   (mt/as-admin
     (mt/with-dynamic-fn-redefs [metabot.perms/sandbox-restricted-fields

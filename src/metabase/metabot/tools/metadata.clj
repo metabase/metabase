@@ -185,6 +185,10 @@
      :args get-field-values-schema})
   (handle [_ {data-source :data_source source-id :source_id field-id :field_id} _ctx]
     (let [kind        (if (= data-source "report") :question (keyword data-source))
+          ;; Ids start at 1. The lookups below check their id with a schema, so a guessed id 0 would fail there
+          ;; as an internal error that ends the turn. Report it as the not-found error of any other missing id.
+          _           (when (< source-id 1)
+                        (recoverable.common/not-found! {:kind kind :id source-id}))
           entity-type (tools/with-entity {:kind kind :id source-id}
                         (source-entity-type kind source-id))]
       (check-curated! entity-type source-id)
