@@ -190,6 +190,12 @@
   "Return normalized, schema-valid MBQL 5 for an inline query.
    Throw a teaching error for invalid input."
   [query token-scopes]
+  ;; `ensure-pmbql-type` can only fill in stages that are maps.
+  (when-let [stages (:stages query)]
+    (when-not (and (sequential? stages) (every? map? stages))
+      (common/throw-teaching-error
+       (message/msg ["Invalid inline query. `stages` must be an array of objects."])
+       {::common/error-category :invalid-query})))
   (let [typed    (ensure-pmbql-type query)
         ;; Skip agent repairs for stored definitions so they round-trip without rewrites.
         resolved (if (needs-by-name-field-types? typed)
