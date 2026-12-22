@@ -8,7 +8,6 @@
   (:require
    [metabase.actions.init]
    [metabase.activity-feed.init]
-   [metabase.agent-api.init]
    [metabase.ai-tracing.init]
    [metabase.analytics.init]
    [metabase.api-keys.init]
@@ -25,6 +24,7 @@
    [metabase.change-log.init]
    [metabase.channel.init]
    [metabase.classloader.init]
+   [metabase.cli-usage.init]
    [metabase.cloud-migration.init]
    [metabase.collections.init]
    [metabase.comments.init]

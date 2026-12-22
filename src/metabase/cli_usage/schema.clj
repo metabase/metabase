@@ -1,5 +1,5 @@
-(ns metabase.agent-api.schema
-  "Malli schemas for the agent-api module."
+(ns metabase.cli-usage.schema
+  "Malli schemas for the Metabase CLI call log."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.malli :as mu]
