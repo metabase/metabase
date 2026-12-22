@@ -6,7 +6,7 @@ Metabase's React components, theme, colors, and icons, built on Mantine. Intende
 
 ## Installation
 
-Requires a React 19 application. Choose your package manager:
+Requires a React 19.2 or later application. Choose your package manager:
 
 ```sh
 # npm

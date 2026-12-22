@@ -257,6 +257,8 @@
                                             "request, before pagination and capped at 1000.")
                           ;; `:total` is capped at *db-max-results* (1000).
                           :buckets [0 1 2 5 10 25 50 100 250 500 1000]})
+   (prometheus/gauge :metabase-search/engine-configuration-mismatch
+                     {:description "Whether the configured search engine is unknown or unsupported."})
    (prometheus/gauge :metabase-search/engine-default
                      {:description "Whether a given engine is being used as the default. User can override via cookie."
                       :labels [:engine]})
@@ -851,6 +853,13 @@
    (prometheus/counter :metabase-metaplow/errors
                        {:description "Metaplow event pipeline errors by stage."
                         :labels [:stage]})
+   (prometheus/counter :metabase-metaplow/events-sent
+                       {:description "Total Metaplow events successfully delivered to the collector."})
+   ;; Refreshed at scrape time by the `pull-collector` in `metabase.analytics.metaplow`.
+   (prometheus/gauge :metabase-metaplow/queue-depth
+                     {:description "Number of Metaplow events currently waiting in the send queue."})
+   (prometheus/gauge :metabase-metaplow/active-workers
+                     {:description "Number of Metaplow events currently being sent."})
    ;; Not labelled by source address: the relays are anonymous and public, so the caller would pick the label value.
    (prometheus/counter :metabase-analytics-relay/rejected
                        {:description "Public telemetry relay requests rejected without forwarding, by relay and reason."

@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb table"
-summary: "Manage Metabase tables."
+summary: "Manage tables."
 ---
 
 # mb table
 
-Manage Metabase tables.
+Manage tables.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

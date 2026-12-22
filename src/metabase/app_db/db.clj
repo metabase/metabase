@@ -110,6 +110,19 @@
    (let [compiled (mdb.query/compile sql-args-or-honey-sql-map)]
      (streaming-reducible (fn [conn] (t2/reducible-query conn compiled)) fetch-size))))
 
+(mu/defn application-database-details :- [:map
+                                          [:database    [:map [:name :string] [:version :string]]]
+                                          [:jdbc-driver [:map [:name :string] [:version :string]]]]
+  "The product and the JDBC driver of the application database, with their versions, from the JDBC metadata of a
+  connection to it."
+  []
+  (t2/with-connection [^Connection conn]
+    (let [metadata (.getMetaData conn)]
+      {:database    {:name    (.getDatabaseProductName metadata)
+                     :version (.getDatabaseProductVersion metadata)}
+       :jdbc-driver {:name    (.getDriverName metadata)
+                     :version (.getDriverVersion metadata)}})))
+
 ;;; ------------------------------------------------- Batched reads --------------------------------------------------
 
 (mu/defn select-partitions

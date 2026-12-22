@@ -125,7 +125,7 @@ Detailed chart type selection interface with recommended visualization options.
 
 | Parameter | Type                                                       | Description |
 | :-------- | :--------------------------------------------------------- | :---------- |
-| `props`   | [`StackProps`](https://v7.mantine.dev/core/stack/?t=props) |             |
+| `props`   | [`StackProps`](https://v9.mantine.dev/core/stack/?t=props) |             |
 
 <!-- [<endsnippet parameters>] -->
 
@@ -161,7 +161,7 @@ Provides a UI widget for downloading data in different formats (`CSV`, `XLSX`, `
 
 | Parameter | Type                                                       | Description |
 | :-------- | :--------------------------------------------------------- | :---------- |
-| `props`   | [`StackProps`](https://v7.mantine.dev/core/stack/?t=props) |             |
+| `props`   | [`StackProps`](https://v9.mantine.dev/core/stack/?t=props) |             |
 
 <!-- [<endsnippet parameters>] -->
 
@@ -198,7 +198,7 @@ Provides a button that contains a dropdown that shows the `DownloadWidget`.
 
 | Parameter | Type                                                           | Description |
 | :-------- | :------------------------------------------------------------- | :---------- |
-| `props`   | [`PopoverProps`](https://v7.mantine.dev/core/popover/?t=props) |             |
+| `props`   | [`PopoverProps`](https://v9.mantine.dev/core/popover/?t=props) |             |
 
 <!-- [<endsnippet parameters>] -->
 
@@ -308,7 +308,7 @@ Uses question context for settings.
 
 | Parameter | Type                                                       | Description |
 | :-------- | :--------------------------------------------------------- | :---------- |
-| `props`   | [`StackProps`](https://v7.mantine.dev/core/stack/?t=props) |             |
+| `props`   | [`StackProps`](https://v9.mantine.dev/core/stack/?t=props) |             |
 
 <!-- [<endsnippet parameters>] -->
 

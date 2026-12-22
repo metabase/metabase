@@ -3042,6 +3042,7 @@
    :ns-prefix "metabase.settings-rest"
    :api  #{metabase.settings-rest.api}
    :uses #{api
+           channel
            permissions
            settings
            util}}
@@ -5051,6 +5052,7 @@
            api
            app-db
            appearance
+           channel
            collections
            lib.schema
            logger

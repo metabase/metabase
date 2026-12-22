@@ -11,6 +11,7 @@
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
+   [metabase.driver :as driver]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.metabot.tools.core :as tools]
@@ -29,10 +30,14 @@
   that a driver declares as a `:string` property without adding it to the default set. A key that a driver names
   differently is not shown. The `*-filters-*` keys hold the schema filter, under the name of the driver's
   `:schema-filters` property. An H2 `:db` value is a connection string that can hold credentials, so
-  [[connection-detail-value]] removes them."
+  [[connection-detail-value]] removes them. The auth keys hold a choice of method, such as `aws-iam`, never a secret.
+  `:use-conn-uri` tells that a connection string gives the connection. The connection string holds credentials, so
+  it is not in this list, and [[connection-string-lines]] gives its hosts."
   [:host :hostname :port :dbname :db :service-name :sid :catalog :http-path :region :workgroup :s3_staging_dir
    :user :role :account :warehouse :project-id
-   :ssl :ssl-mode :tunnel-enabled :tunnel-host :tunnel-port :tunnel-user
+   :use-conn-uri :use-auth-provider :auth-provider :auth-mode :kerberos
+   :ssl :ssl-mode :ssl-use-client-auth :ssl-use-keystore :ssl-use-truststore
+   :tunnel-enabled :tunnel-host :tunnel-port :tunnel-user
    :schema-filters-type :schema-filters-patterns :dataset-filters-type :dataset-filters-patterns
    :db-filters-type :db-filters-patterns])
 
@@ -93,22 +98,105 @@
   "The value of the connection detail `k` as Metabase can show it. For a string `:db` of any engine, it removes the
   credential options from an H2 connection string such as `file:/data/h2;USER=sa;PASSWORD=secret`. It splits the
   string as `metabase.driver.h2/connection-string->file+options` does, but it does not call that function: the function
-  throws on an option with no `=`, and the `:db` of another engine can be any string."
+  throws on an option with no `=`, and the `:db` of another engine can be any string. A keyword, such as the
+  `:auth-provider` that the Database model reads as a keyword, shows as its name."
   [k v]
-  (if (and (= :db k) (string? v))
+  (cond
+    (and (= :db k) (string? v))
     (->> (str/split v #";+")
          (remove #(contains? connection-string-credential-options
                              (u/lower-case-en (first (str/split % #"=" 2)))))
          (str/join ";"))
+
+    (keyword? v)
+    (name v)
+
+    :else
     v))
 
+(def ^:private certificate-properties
+  "The connection properties of the drivers that hold a certificate or a key store, in this order. It is an
+  allowlist, as the `:secret-kind` of a property does not tell a certificate from a private key: a private key can be a
+  `:pem-cert` secret, for example the `private-key` of Snowflake. So the private keys (`ssl-key`, `client-ssl-key`,
+  `private-key`, `ad-client-key`) are not in it, and an output never names them."
+  ["ssl-root-cert" "ssl-client-cert" "ssl-cert" "client-ssl-cert" "ssl-keystore" "ssl-truststore"
+   "ad-client-certificate"])
+
+(def ^:private ssl-flag-keys
+  "The connection details that turn on SSL or a check of a certificate or a key store."
+  [:ssl :ssl-use-client-auth :ssl-use-keystore :ssl-use-truststore])
+
+(defn- flag-on?
+  "Whether the connection detail value `v` turns its flag on. A driver can store a flag as the string \"true\", and
+  the Presto driver reads that string as true (`Boolean/parseBoolean`), so this function does the same."
+  [v]
+  (Boolean/parseBoolean (str v)))
+
+(def ^:private conn-uri-replaced-keys
+  "The connection details that the form fields give and that a connection string replaces. When `:use-conn-uri` is on,
+  the MongoDB driver reads the hosts, the user and SSL from the connection string, and it does not add the SSL context
+  of the form (`metabase.driver.mongo.connection/db-details->mongo-client-settings`). The form keeps the old values
+  when an admin changes to a connection string, so these values are stale. `:dbname` is not in this set: the driver
+  uses a non-empty `:dbname` in place of the database of the connection string
+  (`metabase.driver.mongo.database/details->db-name`). When the SSH tunnel is on, `:host` and `:port` stay used: the
+  driver opens the tunnel to them (`metabase.driver.sql-jdbc.connection.ssh-tunnel/include-ssh-tunnel!`), while the
+  client connects to the hosts of the connection string. MongoDB is the only driver of this repository with
+  `:use-conn-uri`."
+  #{:host :port :user :ssl :ssl-use-client-auth})
+
 (defn- connection-detail-lines
-  "One line for each non-secret connection detail of `db` that is set."
+  "One line for each non-secret connection detail of `db` that is set and that the driver uses: when a connection
+  string gives the connection, without the [[conn-uri-replaced-keys]], but with `host` and `port` when the SSH tunnel
+  is on."
   [{:keys [details]}]
-  (for [k     connection-detail-keys
-        :let  [v (get details k)]
-        :when (some? v)]
-    (str "- " (name k) ": " (connection-detail-value k v))))
+  (let [details (if (:use-conn-uri details)
+                  (apply dissoc details (cond-> conn-uri-replaced-keys
+                                          (:tunnel-enabled details) (disj :host :port)))
+                  details)]
+    (for [k     connection-detail-keys
+          :let  [v (get details k)]
+          :when (some? v)]
+      (str "- " (name k) ": " (connection-detail-value k v)))))
+
+(defn- certificate-set?
+  "Whether the details hold a value for the certificate property `prop`: under its own name for a plain text property,
+  such as the `ssl-cert` of MongoDB, or as `<prop>-id` for a `:secret` property. The Database model stores the value
+  of a secret as a Secret, keeps only its `-id` in the details, and removes the other parts (`-value`, `-path`) when it
+  reads them. The tool does not read the Secret."
+  [details prop]
+  (some #(not (str/blank? (str (get details (keyword (str prop %))))))
+        ["" "-id"]))
+
+(defn- certificate-lines
+  "One line with the names of the certificates and key stores that are set, never their contents. When none is set, a
+  line that says so, only when SSL or a certificate check is on, as then a missing certificate can cause the error."
+  [{:keys [details]}]
+  (let [set-props (filter #(certificate-set? details %) certificate-properties)]
+    (when (or (seq set-props) (some #(flag-on? (get details %)) ssl-flag-keys))
+      [(str "Certificates and key stores that are set (names only): "
+            (if (seq set-props) (str/join ", " set-props) "none"))])))
+
+(def ^:private connection-hosts-timeout-ms
+  "How long [[connection-string-lines]] waits for the hosts. The hosts of a `mongodb+srv://` connection string
+  need a DNS lookup."
+  5000)
+
+(defn- connection-string-lines
+  "The lines of a database whose connection string gives the connection: the hosts of the connection string, as the
+  driver reads them (`driver/connection-hosts`), and, when the form keeps a database name, a line that says that the
+  driver uses it in place of the database of the connection string. The lines hold no user and no password of the
+  connection string."
+  [{:keys [engine details]}]
+  (cond-> [(str "Hosts of the connection string: "
+                (try
+                  (let [hosts (u/with-timeout connection-hosts-timeout-ms
+                                (driver/connection-hosts engine details))]
+                    (if (seq hosts) (str/join ", " hosts) "none"))
+                  (catch Throwable _
+                    "Metabase could not read them from the connection string")))]
+    (not (str/blank? (str (:dbname details))))
+    (conj (str "The database name `dbname` is set, so the driver uses it in place of the database of the connection "
+               "string."))))
 
 (defn- error-entries
   "The entries of `task-details` whose key names an error, as JSON, or nil when there are none. A job that does not
@@ -146,6 +234,10 @@
      (str "Engine: " (name engine))
      "Connection details (only those that are not secret; passwords, keys and certificates are never shown):"]
     (or (seq (connection-detail-lines db)) ["- none of the common ones are set"])
+    ;; With a connection string, the MongoDB driver does not use the certificates of the form.
+    (if (:use-conn-uri (:details db))
+      (connection-string-lines db)
+      (certificate-lines db))
     [(str "Initial sync: " (or initial_sync_status "unknown"))]
     (task-lines (str "Newest sync and scan operations of this database, newest first (up to " recent-task-count "):")
                 (task-history/database-task-histories id sync-operation-tasks recent-task-count))
@@ -161,7 +253,8 @@
   (declaration [_]
     {:name        "database_status"
      :description (str "Read one database of this instance: its engine, its connection details that are not secret "
-                       "(host, port, database name, user, SSL, SSH tunnel, schema filter), the initial sync "
+                       "(host, port, database name, user, auth method, SSL, the names of the certificates that are "
+                       "set, SSH tunnel, schema filter, the hosts of a connection string), the initial sync "
                        "status, and its newest sync and scan tasks with the error of each failed task. Call this "
                        "before you ask the admin for any of these.")
      :scope       doctor.common/agent-doctor-read
