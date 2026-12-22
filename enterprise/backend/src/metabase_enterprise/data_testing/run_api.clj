@@ -162,6 +162,8 @@
   - A table that the archive serves gets no columns from an `sql` input, nor from an input whose `table` leaves out
     the `schema` that the transform writing it sets. It gets the columns that all the tests of the request declare
     for it, so declare the same columns in every test that reads it.
+  - A table that the archive serves has no column statistics, so a test whose subject bins a numeric column of it is
+    `refused`, unless filters in the same stage of the query give that column both a minimum and a maximum.
   - When this instance has a table that an archive transform writes, a subject reads that table with the columns it
     has here. A test whose subject's MBQL query reads a column that only the archive's transform adds is an `error`.
   - Archive content of a Database other than the subject's is an `error`.
