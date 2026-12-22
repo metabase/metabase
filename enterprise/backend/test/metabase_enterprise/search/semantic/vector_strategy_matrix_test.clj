@@ -126,7 +126,7 @@
    {:band :mid        :n 74  :model "dashboard" :d0 0.400 :dstep 0.0008}
    {:band :pinned     :n 6   :model "dashboard" :d0 0.465 :dstep 0.002 :pinned true}
    {:band :rare       :n 12  :model "dashboard" :d0 0.550 :dstep 0.008 :verified true}
-   {:band :decoy      :n 20  :model "dashboard" :d0 0.750 :dstep 0.007}])
+   {:band :decoy      :n 20  :model "dashboard" :d0 0.850 :dstep 0.007}])
 
 (defn- vector-at-distance
   "A unit `dims`-d vector at exact cosine distance `d` (pgvector `<=>`) from the probe `[1 0 0 ...]`."
