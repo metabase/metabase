@@ -347,7 +347,7 @@
         set-custom-viz? (changes-setting? :git-sync-custom-viz custom-viz?)]
     (when (or (seq collections) set-transforms? set-custom-viz?)
       (when (current-worktree-read-only?)
-        (throw (ex-info (tru "You can''t change which collections sync while synced content is read-only here.") {:status-code 400})))
+        (throw (ex-info (tru "You can''t change which content syncs while synced content is read-only here.") {:status-code 400})))
       (t2/with-transaction [_conn]
         (when set-transforms?
           (git-sync-transforms! transforms?))
