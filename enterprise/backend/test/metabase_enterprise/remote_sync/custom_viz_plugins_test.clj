@@ -220,6 +220,20 @@
                 (is (re-find remedy (str message))))
               (is (true? (t2/exists? :model/CustomVizPlugin :identifier "ops"))))))))))
 
+(deftest read-only-instance-refuses-a-bundle-for-a-dev-only-plugin-test
+  (testing "once plugins sync, a read-only instance refuses a bundle for any plugin, dev-only ones included"
+    (with-plugin-sync [url :read-only]
+      (remote-sync.tu/commit! url "main" (plugin-tree "thumbs" "v1();"))
+      (pull-ok! url nil)
+      (let [dev-id (t2/insert-returning-pk! :model/CustomVizPlugin {:identifier     "dev-only"
+                                                                    :display_name   "dev-only"
+                                                                    :status         :active
+                                                                    :dev_bundle_url "http://localhost:5173"})]
+        (testing "control: a pulled plugin"
+          (replace-bundle! 403 (plugin-id "thumbs") (plugin-files "thumbs" "v2();")))
+        (replace-bundle! 403 dev-id (plugin-files "dev-only" "local();"))
+        (is (nil? (t2/select-one-fn :bundle_hash :model/CustomVizPlugin :id dev-id)))))))
+
 (deftest read-only-instance-without-plugin-sync-accepts-plugin-changes-test
   (testing "plugins that don't sync are this instance's, so a read-only instance changes them like any other"
     (with-plugin-sync [_url :read-only]

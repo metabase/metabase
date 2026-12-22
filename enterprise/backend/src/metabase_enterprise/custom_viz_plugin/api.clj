@@ -264,6 +264,8 @@
             validated    (->> (cache/validate-bundle! bundle-bytes)
                               (cache/check-bundle-identifier! (:identifier existing))
                               cache/check-bundle-icon!)
+            ;; a dev-only plugin is writable on a read-only instance, but a bundle would make it a synced plugin
+            _            (api/update-check existing (cache/derived-columns validated))
             result       (custom-viz-plugin/save-bundle! existing validated)]
         (plugin->response (dissoc result :bundle)))
       (finally
