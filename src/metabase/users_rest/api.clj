@@ -18,6 +18,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.request.core :as request]
    [metabase.session.core :as session]
@@ -427,7 +428,8 @@
       ;; endpoint's response
       (dissoc :type)
       (t2/hydrate :personal_collection_id :group_ids :is_installer :has_invited_second_user :tenant_collection_id
-                  :has_used_password :worktree)
+                  :has_used_password)
+      (assoc :worktree (remote-sync/current-worktree))
       add-has-question-and-dashboard
       add-first-login
       add-query-permissions

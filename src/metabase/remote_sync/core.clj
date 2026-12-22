@@ -26,6 +26,7 @@
   synced-name
   transforms-synced?]
  [remote-sync.worktrees
+  current-worktree
   delete-checkouts!
   ensure-built-ins!
   user-worktree-id

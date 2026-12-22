@@ -873,9 +873,9 @@
                         (preflight)))))))))))
 
 (defn- checked-out-worktree-id
-  "The id of the worktree the user `user` works in, as the `:worktree` hydration of the user reads it."
+  "The id of the worktree the user `user` checked out, or of the default one."
   [user]
-  (:id (:worktree (t2/hydrate (t2/select-one :model/User :id (mt/user->id user)) :worktree))))
+  (remote-sync/user-worktree-id (mt/user->id user)))
 
 (deftest worktree-endpoints-require-superuser-test
   (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]

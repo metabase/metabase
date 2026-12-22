@@ -2654,8 +2654,7 @@
    :uses #{app-db
            premium-features
            serialization
-           util}
-   :model-imports #{:model/User}}
+           util}}
 
   replacement
   {:team "Data Apps"
