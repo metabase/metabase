@@ -5,6 +5,8 @@
    [metabase-enterprise.metabot.doctor.tools.permission :as doctor.permission]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.permissions.core :as perms]
@@ -134,7 +136,9 @@
             (let [out (run-tool {:group "Sales" :table_id (mt/id :venues)})]
               (is (= "Row and column security (2):" (line-with out "Row and column security")))
               (is (not (line-with out "not in effect")))
-              (is (line-with out "Two row and column security policies are in effect on one table for each member")))))))))
+              (is (line-with out (str "Note: More than one row and column security policy is in effect for each "
+                                      "member on "
+                                      "\"PUBLIC\".\"Venues\" (id " (mt/id :venues) ")"))))))))))
 
 (deftest group-on-database-with-impersonation-test
   (mt/with-no-data-perms-for-all-users!
@@ -270,7 +274,7 @@
         (is (= "Access: view" (line-with out "Access:")))
         (is (line-with out (str "- \"Finance\" (id " group-id "): view")))
         (is (line-with out "Its data also needs View data"))
-        (is (line-with out "for a SQL question on every table of its database"))))
+        (is (line-with out "for a SQL question, a SQL model or a question based on one, on every table"))))
     (testing "a group, alone and with All Users"
       (let [out (run-tool {:group "Finance" :collection_id collection-id})]
         (is (= "Access: view" (line-with out "Access:")))
@@ -566,6 +570,104 @@
             (mt/with-temp [:model/PermissionsGroupMembership _ {:user_id user-id :group_id open-id}]
               (is (not (line-with (run-tool {:user_id user-id :database_id (mt/id)}) note))))))))))
 
+(deftest impersonation-role-on-a-routed-database-test
+  (testing "on a driver that reads the default role from the database that the person is routed to"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/Database {router-id :id} {:engine :mysql :details {:role "router-role"}}
+                     :model/Database _ {:engine :mysql :details {:role "secret-role"} :name "secret-tenant"
+                                        :router_database_id router-id}
+                     :model/DatabaseRouter _ {:database_id router-id :user_attribute "tenant"}
+                     :model/PermissionsGroup {group-id :id :as group} {:name "Analysts"}
+                     :model/User {user-id :id} {}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                     :model/ConnectionImpersonation _ {:group_id group-id :db_id router-id :attribute "db_role"}]
+        (perms/set-database-permission! group router-id :perms/view-data :unrestricted)
+        (let [role-note "Note: The connection impersonation in effect gives this person no database role"]
+          (doseq [[attributes route note?]
+                  [[{"db_role" "reader" "tenant" "secret-nowhere"}
+                    "whose value names no destination database" false]
+                   [{"db_role" "reader"}
+                    "which this person does not have" false]
+                   [{"db_role" "reader" "tenant" "secret-tenant"}
+                    "to destination database id" false]
+                   [{"db_role" "secret-role" "tenant" "secret-tenant"}
+                    "to destination database id" true]]]
+            (testing (str attributes)
+              (t2/update! :model/User :id user-id {:login_attributes attributes})
+              (mt/with-log-messages-for-level [messages [metabase-enterprise.permission-debug :warn]]
+                (let [out (run-tool {:user_id user-id :database_id router-id})]
+                  (is (str/includes? (str (line-with out "Database routing")) route))
+                  (is (= note? (boolean (line-with out role-note))))
+                  (is (not (str/includes? out "secret-")))
+                  (is (empty? (messages)))))))
+          (testing "an error that is not about the role is in neither the answer nor the log"
+            (mt/with-dynamic-fn-redefs [perms/impersonation-token-for-db
+                                        (fn [_] (throw (ex-info "No database for secret-value" {:status-code 400})))]
+              (mt/with-log-messages-for-level [messages [metabase-enterprise.permission-debug :warn]]
+                (let [out (run-tool {:user_id user-id :database_id router-id})]
+                  (is (not (line-with out role-note)))
+                  (is (not (str/includes? out "secret-")))
+                  (is (= 1 (count (messages))))
+                  (is (not-any? #(str/includes? (:message %) "secret-") (messages))))))))))))
+
+(deftest impersonation-role-with-a-driver-that-does-not-load-test
+  (testing "when the driver does not load, the check answers without a note about the role"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/Database {database-id :id} {:engine :doctor-missing-driver :details {}}
+                     :model/PermissionsGroup {group-id :id :as group} {:name "Analysts"}
+                     :model/User {user-id :id} {:login_attributes {"db_role" "reader"}}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                     :model/ConnectionImpersonation _ {:group_id group-id :db_id database-id :attribute "db_role"}]
+        (perms/set-database-permission! group database-id :perms/view-data :unrestricted)
+        (mt/with-log-messages-for-level [messages [metabase-enterprise.permission-debug :warn]]
+          (let [out (run-tool {:user_id user-id :database_id database-id})]
+            (is (line-with out "Connection impersonation (1):"))
+            (is (not (line-with out "Note: The connection impersonation in effect gives")))
+            (is (some #(str/includes? (:message %) "Could not check the connection impersonation role")
+                      (messages)))))))))
+
+(deftest saved-sql-questions-test
+  (testing "a saved SQL question needs one group that gives View data on every table"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {a-id :id :as a} {:name "A"}
+                     :model/PermissionsGroup {b-id :id :as b} {:name "B"}
+                     :model/User {user-id :id} {}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id a-id}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id b-id}
+                     :model/Collection collection {}
+                     :model/Card {sql-id :id} {:collection_id (:id collection)
+                                               :dataset_query (mt/native-query {:query "SELECT count(*) FROM venues"})}
+                     :model/Card {on-sql-id :id} {:collection_id (:id collection)
+                                                  :dataset_query (let [mp (mt/metadata-provider)]
+                                                                   (lib/query mp (lib.metadata/card mp sql-id)))}]
+        (perms/grant-collection-read-permissions! a collection)
+        (doseq [[group table] [[a :people] [b :checkins]]]
+          (perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted)
+          (perms/set-table-permission! group (mt/id table) :perms/view-data :blocked))
+        (let [label    "Saved SQL questions, SQL models and questions based on them"
+              refused  "refused, because no single group gives unrestricted View data on every table of this database"
+              line     (fn [args] (line-with (run-tool (assoc args :database_id (mt/id))) label))
+              statuses (fn []
+                         (for [card-id [sql-id on-sql-id]]
+                           (:status (mt/user-http-request user-id :post (format "card/%d/query" card-id)))))]
+          (testing "each group blocks another table: View data is unrestricted on each table, and SQL is refused"
+            (is (str/starts-with? (line-with (run-tool {:user_id user-id :database_id (mt/id)}) "View data:")
+                                  "View data: unrestricted on "))
+            (is (= (str label ": " refused) (line {:user_id user-id})))
+            (is (= ["failed" "failed"] (statuses))))
+          (testing "a group, with its baseline group"
+            (is (= (str label ", from the grants of this group: " refused "; with \"All Users\" (id "
+                        (:id (perms/all-users-group)) "): " refused)
+                   (line {:group "A"})))
+            (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :unrestricted)
+            (is (str/ends-with? (line {:group "A"}) "): allowed by View data"))
+            (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :blocked))
+          (testing "one group opens every table"
+            (perms/set-database-permission! b (mt/id) :perms/view-data :unrestricted)
+            (is (= (str label ": allowed by View data") (line {:user_id user-id})))
+            (is (str/includes? (line {:group "B"}) "of this group: allowed by View data; with"))
+            (is (= ["completed" "completed"] (statuses)))))))))
+
 (deftest impersonation-attributes-conflict-test
   (testing "connection impersonations in effect with different login attributes refuse each query"
     (mt/with-no-data-perms-for-all-users!
@@ -659,6 +761,59 @@
                  (is (str/includes? (str (line 10)) "query builder"))
                  (is (str/includes? (str (line 11)) "one million rows"))
                  (is (line-with out "(2 more groups)")))))))))))
+
+(deftest limit-keeps-the-group-that-gives-an-access-on-most-tables-test
+  (testing "the group that gives an access on the whole database is in the list, not the first one that gives it"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/User {user-id :id} {}]
+        (do-with-groups-of-user!
+         13 user-id
+         (fn [group-ids]
+           (doseq [g group-ids]
+             (perms/set-database-permission! g (mt/id) :perms/view-data :unrestricted)
+             (perms/set-database-permission! g (mt/id) :perms/download-results :no))
+           (perms/set-table-permission! (first group-ids) (mt/id :venues) :perms/download-results :one-million-rows)
+           (perms/set-database-permission! (peek group-ids) (mt/id) :perms/download-results :one-million-rows)
+           (is (line-with (run-tool {:user_id user-id :database_id (mt/id)}) "- \"Many 12\""))))))))
+
+(deftest limit-keeps-the-group-that-blocks-test
+  (testing "blocked View data of one group overrides the legacy value of the others, so that group is in the list"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/User {user-id :id} {}]
+        (do-with-groups-of-user!
+         12 user-id
+         (fn [group-ids]
+           (doseq [g group-ids]
+             (t2/delete! :model/DataPermissions :group_id g :db_id (mt/id) :perm_type :perms/view-data)
+             (t2/insert! :model/DataPermissions {:group_id   g
+                                                 :db_id      (mt/id)
+                                                 :perm_type  :perms/view-data
+                                                 :perm_value (if (= g (peek group-ids))
+                                                               :blocked
+                                                               :legacy-no-self-service)}))
+           (doseq [target [{:database_id (mt/id)} {:table_id (mt/id :venues)}]]
+             (testing (str target)
+               (let [out (run-tool (assoc target :user_id user-id))]
+                 (is (str/starts-with? (line-with out "View data:") "View data: blocked"))
+                 (is (str/includes? (str (line-with out "- \"Many 11\"")) "blocked")))))))))))
+
+(deftest limit-keeps-the-table-with-two-policies-test
+  (testing "with more policies than the limit, the note names the table on which two are in effect"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/User {user-id :id} {:login_attributes {"category" "5"}}]
+        (do-with-groups-of-user!
+         12 user-id
+         (fn [group-ids]
+           (let [table-ids (t2/select-pks-vec :model/Table :db_id (mt/id) :active true
+                                              :id [:not= (mt/id :venues)] {:order-by [[:id :asc]] :limit 5})]
+             (doseq [[g table-id] (map vector group-ids (cycle table-ids))]
+               (t2/insert! :model/Sandbox {:group_id g :table_id table-id :attribute_remappings {}}))
+             (doseq [g (take-last 2 group-ids)]
+               (t2/insert! :model/Sandbox (category-sandbox g)))
+             (let [out (run-tool {:user_id user-id :database_id (mt/id)})]
+               (is (not (line-with out "on \"PUBLIC\".\"Venues\", rows filtered")))
+               (is (str/includes? (str (line-with out "Note: More than one row and column security policy"))
+                                  (str "\"PUBLIC\".\"Venues\" (id " (mt/id :venues) ")")))))))))))
 
 (deftest transforms-collection-test
   (testing "Data Analysts gives curate access to a collection of transforms, which has no permission row for the group"

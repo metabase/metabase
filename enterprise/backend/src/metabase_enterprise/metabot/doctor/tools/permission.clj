@@ -234,8 +234,8 @@
              nil              nil)))))
 
 (defn- refusal-note
-  "What Metabase refuses, for one refusal of the policies."
-  [{:keys [kind message]} person?]
+  "What Metabase refuses, for one refusal of the policies. `tables` names the Tables with two policies in effect."
+  [{:keys [kind message]} person? tables]
   (let [who   (if person? "this person" "each member")
         whose (if person? "of this person" "of a member")]
     (case kind
@@ -252,8 +252,18 @@
       (str "Note: The connection impersonation in effect gives this person no database role that Metabase can use. "
            "Metabase refuses each query of this person on this database: \"" message "\"")
       "two-sandboxes"
-      (str "Note: Two row and column security policies are in effect on one table for " who ". A query on that table "
-           "fails."))))
+      (str "Note: More than one row and column security policy is in effect for " who " on " tables ". A query on a "
+           "table with two policies in effect fails."))))
+
+(defn- refused-tables
+  "The Tables of the `two-sandboxes` refusals, by the names that `sandboxes` give them."
+  [refusals sandboxes]
+  (let [id->table (into {} (map (juxt :table-id :table)) sandboxes)]
+    (str/join ", " (doctor.common/capped-lines
+                    (for [{:keys [table-id]} refusals :when table-id]
+                      (str (table-name (id->table table-id)) " (id " table-id ")"))
+                    max-tables
+                    "tables"))))
 
 (defn- policy-lines
   "The row and column security, connection impersonation and database routing lines, with `person?` as [[sandbox-lines]]
@@ -263,7 +273,7 @@
           (impersonation-lines impersonations person?)
           (route-lines routes)
           (for [refusal (m/distinct-by :kind refusals)]
-            (refusal-note refusal person?))))
+            (refusal-note refusal person? (refused-tables refusals sandboxes)))))
 
 ;;; ------------------------------------------------ Collection ------------------------------------------------
 
@@ -286,8 +296,8 @@
 
 (def ^:private collection-note
   (str "Note: Collection access opens the saved content. Its data also needs View data: for a question built in the "
-       "query builder on each table that it reads, and for a SQL question on every table of its database. A card of a "
-       "dashboard also needs access to the collection of its own question."))
+       "query builder on each table that it reads, and for a SQL question, a SQL model or a question based on one, on "
+       "every table of the database. A card of a dashboard also needs access to the collection of its own question."))
 
 (defn- person-collection-lines [user collection-id]
   (let [{:keys [value by-rule groups] :as reasons} (permission-debug/collection-reasons (:id user) collection-id)]
@@ -320,19 +330,25 @@
         (when-not active? ", not active in Metabase: the newest sync did not find it"))])
 
 (defn- explaining-groups-first
-  "`groups`, a person's groups with their `:values`, `{kind {table-id value}}`, with the first group that gives each
-  value of `effective`, the values of the person in the same shape, moved to the front. So the limit does not cut the
-  group that gives an access. A value of no access is not looked for, because no group gives it."
+  "`groups`, a person's groups with their `:values`, `{kind {table-id value}}`, with one group for each value of
+  `effective`, the values of the person in the same shape, moved to the front: the first of those that give the value on
+  the most Tables where the person has it. So the limit does not cut the group that explains an access, or the one that
+  blocks View data. `:no` is not looked for, because it is what a group without the permission gives."
   [groups effective]
-  (let [gives? (fn [kind value {:keys [values]}]
-                 (some (fn [[table-id effective-value]]
-                         (= value effective-value (get-in values [kind table-id])))
-                       (get effective kind)))
-        firsts (for [[kind] kinds
-                     value  (distinct (vals (get effective kind)))
-                     :when  (not (#{:blocked :no} value))]
-                 (u/seek #(gives? kind value %) groups))]
-    (m/distinct-by :group-id (concat (remove nil? firsts) groups))))
+  (let [explaining (fn [kind value]
+                     (let [table-ids (for [[table-id v] (get effective kind) :when (= v value)] table-id)
+                           gives     (fn [group]
+                                       (count (filter #(= value (get-in group [:values kind %])) table-ids)))
+                           [n found] (first (sort-by (comp - first) (map (juxt gives identity) groups)))]
+                       (when (some-> n pos?)
+                         found)))]
+    (m/distinct-by :group-id (concat (for [[kind] kinds
+                                           value  (distinct (vals (get effective kind)))
+                                           :when  (not= :no value)
+                                           :let   [group (explaining kind value)]
+                                           :when  group]
+                                       group)
+                                     groups))))
 
 (defn- on-table
   "The values of one Table, `{kind value}`, from `values`, `{kind {table-id value}}`."
@@ -357,8 +373,8 @@
                                         max-groups
                                         "groups")
             (policy-lines reasons true)
-            [(str "Note: The SQL editor needs access to every table of the database. Call again with database_id "
-                  (:id database) " to check it.")])))
+            [(str "Note: The SQL editor and saved SQL questions need access to every table of the database. Call again "
+                  "with database_id " (:id database) " to check it.")])))
 
 (defn- group-table-lines [group table-id active? database]
   (let [{:keys [tables effective baseline with-baseline] :as reasons}
@@ -404,12 +420,22 @@
 (defn- native-text [native?]
   (case native? true "yes" false "no" nil "unknown, the database has no active tables"))
 
+(def ^:private saved-sql-label
+  "Saved SQL questions, SQL models and questions based on them")
+
+(defn- saved-sql-text [saved-sql?]
+  (case saved-sql?
+    true  "allowed by View data"
+    false "refused, because no single group gives unrestricted View data on every table of this database"
+    nil   "unknown, the database has no active tables"))
+
 (defn- person-database-lines [user database]
-  (let [{:keys [tables effective groups native? sandboxes] :as reasons}
+  (let [{:keys [tables effective groups native? saved-sql? sandboxes] :as reasons}
         (permission-debug/database-reasons {:user-id (:id user)} (:id database))]
     (concat (database-lines database tables)
             (kind-lines counts-text effective)
-            [(str "SQL editor and new SQL questions on this database: " (native-text native?))]
+            [(str "SQL editor and new SQL questions on this database: " (native-text native?))
+             (str saved-sql-label ": " (saved-sql-text saved-sql?))]
             (group-count-lines (explaining-groups-first groups effective))
             (differing-table-lines tables effective)
             (policy-lines reasons true)
@@ -417,13 +443,16 @@
                "Note: Row and column security applies to this person. It closes the SQL editor on this database.")])))
 
 (defn- group-database-lines [group database]
-  (let [{:keys [tables effective with-baseline baseline native? sandboxes] :as reasons}
+  (let [{:keys [tables effective with-baseline baseline native? saved-sql? sandboxes] :as reasons}
         (permission-debug/database-reasons {:group group} (:id database))]
     (concat (database-lines database tables)
             (kind-lines counts-text effective)
             [(baseline-line baseline effective with-baseline counts-line)
              (str "SQL editor and new SQL questions, from the grants of this group: " (native-text (:value native?))
-                  (when baseline (str "; with " (named-group baseline) ": " (native-text (:with-baseline native?)))))]
+                  (when baseline (str "; with " (named-group baseline) ": " (native-text (:with-baseline native?)))))
+             (str saved-sql-label ", from the grants of this group: " (saved-sql-text (:value saved-sql?))
+                  (when baseline
+                    (str "; with " (named-group baseline) ": " (saved-sql-text (:with-baseline saved-sql?)))))]
             (differing-table-lines tables effective)
             (policy-lines reasons false)
             [(when (some :enforced? sandboxes)

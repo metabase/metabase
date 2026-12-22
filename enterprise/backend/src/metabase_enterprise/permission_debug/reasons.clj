@@ -15,9 +15,8 @@
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n :refer [tru]]
-   [metabase.util.match :as match])
-  (:import
-   (clojure.lang ExceptionInfo)))
+   [metabase.util.log :as log]
+   [metabase.util.match :as match]))
 
 (set! *warn-on-reflection* true)
 
@@ -304,29 +303,41 @@
 
 (defn- role-refusal
   "The message of the error with which Metabase refuses each query of the current user on the Database with
-  `database-id`, because their connection impersonation there gives no role that it can use. Nil when the role is good.
-  No message holds the value of the login attribute."
+  `database-id`, because their connection impersonation there gives no role that it can use. Nil when the role is good,
+  and when the check fails for another reason, such as a driver that does not load: that is logged.
+
+  Only an error about the role has `:conn-impersonations` in its data. No message of such an error holds the value of a
+  login attribute. The message of another error can, so it is in neither the answer nor the log."
   [database-id]
   (try
     (binding [i18n/*user-locale* "en"]
       (perms/impersonation-token-for-db database-id))
     nil
-    (catch ExceptionInfo e
-      (ex-message e))))
+    (catch Exception e
+      (if (contains? (ex-data e) :conn-impersonations)
+        (ex-message e)
+        (log/warnf "Could not check the connection impersonation role on database %d: %s"
+                   database-id (.getName (class e)))))))
 
 (defn- with-role-refusals
-  "`policies`, the [[policy-reasons]] of the current user, with a refusal
+  "`policies`, the [[policy-reasons]] of the current user, with their `:routes` and with a refusal
   `{:kind \"impersonation-role\" :db-id :message}` for each Database whose connection impersonation in effect has a
-  [[role-refusal]]. A Database that already has a refusal keeps that one: its policies conflict, so no role is looked
-  up."
-  [{:keys [impersonations refusals] :as policies}]
-  (let [refused (into #{} (keep :db-id) refusals)]
-    (update policies :refusals into
-            (for [db-id (distinct (map :db-id (filter :enforced? impersonations)))
-                  :when (not (refused db-id))
-                  :let  [message (role-refusal db-id)]
-                  :when message]
-              {:kind "impersonation-role" :db-id db-id :message message}))))
+  [[role-refusal]].
+
+  No role is looked up on a Database that already has a refusal, because its policies conflict, or that routes the user
+  to no Database: some drivers read the role of the destination Database, and the error of a route that does not exist
+  quotes the value of the login attribute."
+  [{:keys [impersonations refusals] :as policies} routes]
+  (let [refused    (into #{} (keep :db-id) refusals)
+        unroutable (into #{} (comp (filter #(#{"missing-value" "no-destination"} (:status %))) (map :db-id)) routes)]
+    (-> policies
+        (assoc :routes routes)
+        (update :refusals into
+                (for [db-id (distinct (map :db-id (filter :enforced? impersonations)))
+                      :when (not (or (refused db-id) (unroutable db-id)))
+                      :let  [message (role-refusal db-id)]
+                      :when message]
+                  {:kind "impersonation-role" :db-id db-id :message message})))))
 
 (defn- route-reasons
   "The routing of the router Databases among `database-ids` for a person with the login `attributes`. An admin
@@ -413,24 +424,24 @@
      :group-values group-values
      :user-values  (update-vals table-permission-types
                                 #(perms/table-permissions-for-user user-info % table->db))
-     :policies     (assoc (with-role-refusals
-                            (policy-reasons
-                             {:group-ids                  group-ids
-                              :names                      names
-                              :tables                     tables
-                              :sandboxes                  (filterv (comp policy-table? :table_id)
-                                                                   (permission-debug.db/sandboxes (set group-ids)
-                                                                                                  database-ids))
-                              :enforced-sandbox-ids       (into #{} (map :id) (perms/sandboxes-for-user))
-                              :impersonations             impersonations
-                              :enforced-impersonation-ids (when-not api/*is-superuser?*
-                                                            (into #{}
-                                                                  (map :id)
-                                                                  (perms/enforced-impersonations-for-groups
-                                                                   impersonations group-ids)))
-                              :sandboxed-db?              perms/sandboxed-user-for-db?
-                              :attributes                 attributes}))
-                          :routes (route-reasons database-ids attributes api/*is-superuser?*))}))
+     :policies     (with-role-refusals
+                     (policy-reasons
+                      {:group-ids                  group-ids
+                       :names                      names
+                       :tables                     tables
+                       :sandboxes                  (filterv (comp policy-table? :table_id)
+                                                            (permission-debug.db/sandboxes (set group-ids)
+                                                                                           database-ids))
+                       :enforced-sandbox-ids       (into #{} (map :id) (perms/sandboxes-for-user))
+                       :impersonations             impersonations
+                       :enforced-impersonation-ids (when-not api/*is-superuser?*
+                                                     (into #{}
+                                                           (map :id)
+                                                           (perms/enforced-impersonations-for-groups
+                                                            impersonations group-ids)))
+                       :sandboxed-db?              perms/sandboxed-user-for-db?
+                       :attributes                 attributes})
+                     (route-reasons database-ids attributes api/*is-superuser?*))}))
 
 (defn table-reasons
   "The reasons for the Tables with `table-ids` for the User with `user-id`: per Table, what each group gives for View
@@ -544,6 +555,14 @@
   [group-ids database-id]
   (contains? (query-perms/native-query-database-ids-for-groups (set group-ids) [database-id]) database-id))
 
+(defn- saved-sql-allowed?
+  "Whether View data lets a user in exactly the groups with `group-ids` run a saved SQL question on the Database with
+  `database-id`."
+  [group-ids database-id]
+  (= :unrestricted (get (perms/every-table-in-database-permissions-for-groups (set group-ids) :perms/view-data
+                                                                              [database-id])
+                        database-id)))
+
 (defn- group-reasons
   "What a check of the group and the baseline group of `subject`, as [[subject-groups]] gives it, reads on `tables`, all
   of the Database with `database-id`: `:effective`, `{kind {table-id value}}`, what the group gives alone;
@@ -619,6 +638,9 @@
   - `:native?`: whether the person may write a native query on the Database. For a group, `{:value :with-baseline}`,
     what the group's grants give on every Table, before row and column security. Nil when the Database has no
     active Table.
+  - `:saved-sql?`: in the shape of `:native?`, whether View data lets the person, or a member, run a saved question that
+    is written in SQL, or that is based on SQL. One group alone must give unrestricted View data on every Table, so
+    `:effective`, which combines the groups for each Table, does not answer it.
   - `:sandboxes`, `:impersonations`, `:refusals` and `:routes`. For a group they hold no attribute values.
     `:sandboxes` also has those on Tables that are not active, because they count for `:native?` and `:refusals`."
   [{:keys [user-id group]} database-id]
@@ -626,12 +648,20 @@
     (assoc (if user-id
              (request/with-current-user user-id
                (assoc (person-answer (person-reasons user-id tables #{database-id} any?))
-                      :native? (when (seq tables)
-                                 (contains? (query-perms/native-query-database-ids [database-id]) database-id))))
-             (let [{:keys [baseline] :as subject} (subject-groups group)]
+                      :native?    (when (seq tables)
+                                    (contains? (query-perms/native-query-database-ids [database-id]) database-id))
+                      :saved-sql? (when (seq tables)
+                                    (= :unrestricted (get (perms/every-table-in-database-permissions-for-user
+                                                           (perms/user-info user-id) :perms/view-data [database-id])
+                                                          database-id)))))
+             (let [{:keys [baseline] :as subject} (subject-groups group)
+                   answer                         (fn [allowed?]
+                                                    (when (seq tables)
+                                                      (cond-> {:value (allowed? [(:id group)] database-id)}
+                                                        baseline (assoc :with-baseline
+                                                                        (allowed? [(:id group) (:id baseline)]
+                                                                                  database-id)))))]
                (assoc (group-reasons subject tables database-id any?)
-                      :native? (when (seq tables)
-                                 (cond-> {:value (native-allowed? [(:id group)] database-id)}
-                                   baseline (assoc :with-baseline
-                                                   (native-allowed? [(:id group) (:id baseline)] database-id)))))))
+                      :native?    (answer native-allowed?)
+                      :saved-sql? (answer saved-sql-allowed?))))
            :tables (table-summaries tables))))
