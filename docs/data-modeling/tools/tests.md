@@ -11,7 +11,7 @@ redirect_from:
 
 Each test has inputs and checks. The inputs are a few rows of test data that stand in for your real tables, and the checks describe the result you expect from those rows.
 
-![A segment's test, with the test data under Inputs and the rows that the segment should keep under Output](./images/segment-test.png)
+![A segment's test, with the test data under Inputs and the rows that the segment should keep under Output](https://cdn.metabase.com/docs/b9664279ab6c6d14bd023e05826c3f00d6e8be0d32513cc6cb15ba7beb0a3996/segment-test.png)
 
 For example, you could have a **Large orders** [segment](../semantic-layer/segments.md) that keeps orders with a total over 100. A test can give the segment four orders, with totals of 50, 100, 150, and none, and check that the segment keeps only the order with a total of 150. If someone later changes the filter in the segment definition to "100 or more," the test fails, and you find out before your dashboards start counting the wrong orders.
 
