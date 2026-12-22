@@ -15,6 +15,7 @@ import {
 
 import { createQueryAdapter } from "./adapter";
 import { toFilterColumn } from "./columns";
+import { toFilterClause } from "./query-to-trees";
 
 const getOperatorGroups = (column: Lib.ColumnMetadata) => {
   const query = createQuery();
@@ -189,6 +190,61 @@ describe("QueryFilterBar date operators", () => {
       ).toMatchObject({ operator, values: dates, hasTime: false });
     },
   );
+
+  const createBucketedFilter = (
+    operator: "=" | ">" | "between",
+    unit: string,
+    dates: string[],
+  ) => {
+    const query = createQuery();
+    const column = findDateTimeColumn(query);
+    const bucket = checkNotNull(
+      Lib.availableTemporalBuckets(query, 0, column).find(
+        (bucket) => Lib.displayInfo(query, 0, bucket).shortName === unit,
+      ),
+    );
+    const filter = toFilterClause(
+      query,
+      0,
+      Lib.expressionClause(operator, [
+        Lib.withTemporalBucket(column, bucket),
+        ...dates,
+      ]),
+    );
+    return { query, filter };
+  };
+
+  it.each([
+    ["month", "April 1, 2020 - April 30, 2020"],
+    ["quarter", "April 1, 2020 - June 30, 2020"],
+    ["year", "January 1, 2020 - December 31, 2020"],
+  ])("shows the whole %s of a date in it", (unit, label) => {
+    const { query, filter } = createBucketedFilter("=", unit, ["2020-04-01"]);
+    const { adapter, parts } = readPill(query, filter);
+
+    expect(parts.operator).toMatchObject({ displayName: "between" });
+    expect(adapter.formatValues(parts)).toBe(label);
+  });
+
+  it("shows the date of a filter by day", () => {
+    const { query, filter } = createBucketedFilter("=", "day", ["2020-04-01"]);
+    const { adapter, parts } = readPill(query, filter);
+
+    expect(adapter.formatValues(parts)).toBe("April 1, 2020");
+  });
+
+  it.each([
+    [">", ["2020-04-01"]],
+    ["between", ["2020-04-01", "2020-06-01"]],
+  ] as const)("shows a %s filter by month as opaque", (operator, dates) => {
+    const { query, filter } = createBucketedFilter(operator, "month", [
+      ...dates,
+    ]);
+
+    expect(createQueryAdapter(query, [0]).tree(0).toPill(filter)).toMatchObject(
+      { type: "opaque", editor: "filter-picker" },
+    );
+  });
 
   it("shows an exclude filter with the exclude operator and writes it back", () => {
     const { query, filter } = createQueryWithExcludeDateFilter({
