@@ -3,10 +3,11 @@
 
   Migration and app-DB tests parse the same classpath Liquibase YAML files dozens of times per JVM. Caching the raw
   SnakeYAML map and deep-copying it before Liquibase's parameter substitution avoids repeated YAML parsing while
-  keeping every parse isolated."
+  keeping every parse isolated. The raw map is reused only while the resource contents match."
   (:import
+   (java.io ByteArrayInputStream)
    (java.lang.reflect Constructor)
-   (java.util ArrayList LinkedHashMap List Map Map$Entry)
+   (java.util ArrayList Arrays LinkedHashMap List Map Map$Entry)
    (java.util.concurrent ConcurrentHashMap)
    (liquibase ContextExpression Labels)
    (liquibase.changelog ChangeLogParameters DatabaseChangeLog)
@@ -48,15 +49,21 @@
     :else
     x))
 
-(defn- parse-raw-yaml-map [^String path ^ResourceAccessor resource-accessor]
+(defn- cached-raw-yaml-map [^String path normalized ^ResourceAccessor resource-accessor]
   (let [resource (.get resource-accessor path)]
     (when-not (.exists resource)
       (throw (ChangeLogParseException. (str path " does not exist"))))
-    (let [^Constructor ctor    @custom-safe-constructor-ctor
-          ^BaseConstructor c   (.newInstance ctor (object-array [(YamlParser/createLoaderOptions)]))
-          yaml                 (Yaml. c)]
-      (with-open [in (.openInputStream resource)]
-        (.load yaml in)))))
+    (let [content (with-open [in (.openInputStream resource)]
+                    (.readAllBytes in))
+          [^bytes cached-content cached-yaml] (.get ^ConcurrentHashMap raw-yaml-cache normalized)]
+      (if (Arrays/equals ^bytes content cached-content)
+        cached-yaml
+        (let [^Constructor ctor  @custom-safe-constructor-ctor
+              ^BaseConstructor c (.newInstance ctor (object-array [(YamlParser/createLoaderOptions)]))
+              parsed             (.load (Yaml. c) (ByteArrayInputStream. content))]
+          (when (instance? Map parsed)
+            (.put ^ConcurrentHashMap raw-yaml-cache normalized [content parsed]))
+          parsed)))))
 
 (defonce ^:private installed? (atom false))
 
@@ -73,11 +80,7 @@
          (if-not (instance? ClassLoaderResourceAccessor resource-accessor)
            (proxy-super parse physical-location params resource-accessor)
            (let [normalized (DatabaseChangeLog/normalizePath physical-location)
-                 raw        (or (.get ^ConcurrentHashMap raw-yaml-cache normalized)
-                                (let [parsed (parse-raw-yaml-map physical-location resource-accessor)]
-                                  (when (instance? Map parsed)
-                                    (.putIfAbsent ^ConcurrentHashMap raw-yaml-cache normalized parsed))
-                                  parsed))]
+                 raw        (cached-raw-yaml-map physical-location normalized resource-accessor)]
              (cond
                (or (nil? raw) (not (instance? Map raw)) (.isEmpty ^Map raw))
                (throw (ChangeLogParseException. (str "Empty file " physical-location)))

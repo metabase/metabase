@@ -140,22 +140,21 @@
   (mt/test-drivers #{:mysql :postgres}
     (testing "Session lock is released on conn close"
       ;; Session lock provided automatically by the com.github.blagerweij/liquibase-sessionlock dependency
-      (mt/with-temp-empty-app-db [_conn driver/*driver*]
-        (let [;; use data-source so with-liquibase opens and closes the conn itself
+      (mt/with-temp-empty-app-db [observer-conn driver/*driver*]
+        (let [;; use data-source so with-liquibase opens and closes the holder conn itself
               data-source (mdb/data-source)
               lock        (fn [^Liquibase liquibase]
                             (->> liquibase
                                  .getDatabase
                                  (.getLockService (LockServiceFactory/getInstance))
                                  .acquireLock))]
-          (liquibase/with-liquibase [liquibase1 data-source]
-            (is (lock liquibase1) "Can initially acquire session lock")
-            (is (lock liquibase1) "Can require acquire session lock on same liquibase")
-            (liquibase/with-liquibase [liquibase2 data-source]
-              (is (not (lock liquibase2)) "Cannot acquire session lock on a different liquibase while it is taken")))
-          (liquibase/with-liquibase [liquibase3 data-source]
-            ;; This will fail if the com.github.blagerweij/liquibase-sessionlock dep is not present
-            (is (lock liquibase3) "Can acquire session lock when conn closed without lock release")))))))
+          ;; Keep the observer checked out so the pool cannot give it the holder's session after close.
+          (liquibase/with-liquibase [observer observer-conn]
+            (liquibase/with-liquibase [holder data-source]
+              (is (lock holder) "Can initially acquire session lock")
+              (is (lock holder) "Can reacquire session lock on the same session")
+              (is (not (lock observer)) "Cannot acquire session lock on a different session while it is held"))
+            (is (lock observer) "Can acquire session lock after the holder closes")))))))
 
 (deftest unrun-migrations-closes-its-connections-test
   (testing "Checking for unrun migrations closes every connection it opens, so none stays idle in a transaction (#42862)"

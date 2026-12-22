@@ -1,8 +1,13 @@
 (ns metabase.app-db.liquibase-yaml-cache-test
   (:require
+   [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]
-   [metabase.app-db.liquibase-yaml-cache :as liquibase-yaml-cache])
+   [metabase.app-db.liquibase-yaml-cache :as liquibase-yaml-cache]
+   [metabase.test :as mt])
   (:import
+   (java.net URL URLClassLoader)
+   (liquibase.change ColumnConfig)
+   (liquibase.change.core CreateTableChange)
    (liquibase.changelog ChangeLogParameters ChangeSet DatabaseChangeLog)
    (liquibase.database.core MySQLDatabase PostgresDatabase)
    (liquibase.parser ChangeLogParserFactory)
@@ -18,6 +23,29 @@
            :changes (count (.getChanges cs))})
         (.getChangeSets cl)))
 
+(deftest caching-parser-reads-edited-resource-test
+  (liquibase-yaml-cache/install!)
+  (mt/with-temp-dir [dir nil]
+    (let [path "editable-changelog.yaml"
+          file (io/file dir path)]
+      (with-open [loader   (URLClassLoader. (into-array URL [(-> (io/file dir) .toURI .toURL)]))
+                  accessor (ClassLoaderResourceAccessor. loader)]
+        (let [parser (.getParser (ChangeLogParserFactory/getInstance) path accessor)]
+          (doseq [id ["before" "after"]]
+            (spit file (format "databaseChangeLog:\n  - changeSet:\n      id: %s\n      author: test\n" id))
+            (is (= [id]
+                   (mapv :id (changeset-summary (.parse parser path (ChangeLogParameters.) accessor)))))))))))
+
+(defn- action-created-at-type [^DatabaseChangeLog changelog]
+  (some (fn [change]
+          (when (and (instance? CreateTableChange change)
+                     (= "action" (.getTableName ^CreateTableChange change)))
+            (some (fn [^ColumnConfig column]
+                    (when (= "created_at" (.getName column))
+                      (.getType column)))
+                  (.getColumns ^CreateTableChange change))))
+        (mapcat (fn [^ChangeSet changeset] (.getChanges changeset)) (.getChangeSets changelog))))
+
 (deftest caching-parser-matches-stock-parser-test
   (liquibase-yaml-cache/install!)
   ;; Parse a leaf migration file directly so `stock` does not delegate to the factory via `includeAll`.
@@ -26,12 +54,17 @@
         stock    (YamlChangeLogParser.)
         cached   (.getParser (ChangeLogParserFactory/getInstance) path accessor)]
     (testing "cached parser matches stock parser and isolates DBMS-specific parameter substitution"
-      (doseq [db [(MySQLDatabase.) (PostgresDatabase.)]]
-        (let [stock-params  (ChangeLogParameters. db)
-              cached-params (ChangeLogParameters. db)
-              stock-cl      (.parse stock path stock-params accessor)
-              cached-cl-1   (.parse cached path cached-params accessor)
-              cached-cl-2   (.parse cached path (ChangeLogParameters. db) accessor)]
+      (doseq [[db timestamp-type] [[(MySQLDatabase.) "timestamp(6)"]
+                                   [(PostgresDatabase.) "timestamp with time zone"]]]
+        (let [params      #(doto (ChangeLogParameters. db)
+                             (.set "timestamp_type" timestamp-type))
+              stock-cl    (.parse stock path (params) accessor)
+              cached-cl-1 (.parse cached path (params) accessor)
+              cached-cl-2 (.parse cached path (params) accessor)]
           (is (pos? (count (.getChangeSets stock-cl))))
           (is (= (changeset-summary stock-cl) (changeset-summary cached-cl-1)))
-          (is (= (changeset-summary stock-cl) (changeset-summary cached-cl-2))))))))
+          (is (= (changeset-summary stock-cl) (changeset-summary cached-cl-2)))
+          (is (= timestamp-type
+                 (action-created-at-type stock-cl)
+                 (action-created-at-type cached-cl-1)
+                 (action-created-at-type cached-cl-2))))))))

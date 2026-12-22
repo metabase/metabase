@@ -235,8 +235,7 @@ jobs:
         version: ${{ fromJSON(needs.app-db-matrix.outputs.mysql) }}
         job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
 
-    # Started in a step rather than `services:` so we can pass disposable-DB engine flags and disable InnoDB redo
-    # logging (proven -8.4% across all MySQL 9 shards on Blacksmith 8vCPU in #89746).
+    # Start MySQL in a step so we can pass engine flags for the disposable test database.
     env:
       CI: 'true'
       # true only in the migrations shard, and only when an app_db_snapshot path changed
