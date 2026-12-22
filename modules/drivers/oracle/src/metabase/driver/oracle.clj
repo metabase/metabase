@@ -31,7 +31,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.performance :refer [empty? every? mapv not-empty select-keys]])
+   [metabase.util.performance :refer [every? mapv not-empty select-keys]])
   (:import
    (com.mchange.v2.c3p0 C3P0ProxyConnection)
    (java.security KeyStore)
@@ -916,20 +916,15 @@
 
 (mu/defmethod driver/table-statistics :oracle :- ::driver/table-statistics.result
   [_driver database table fields {:keys [want]}]
-  (let [want?     #(or (empty? want) (contains? want %))
+  (let [want?     (partial driver/table-statistics-wants? want)
         rows      (when (or (want? :fingerprint) (want? :row-count))
                     (statistics-rows database table))
         ;; `LAST_ANALYZED` is a `DATE` in the time of the database server, with no time zone, so the origin has no
         ;; `:collected-at`. A gather of all the rows, as with the default sample size, estimates the distinct count.
         origin    {:source :catalog :kind (if (some-> (first rows) sampled?) :sampled :estimate)}
-        by-name   (u/index-by :column-name rows)
         by-field  (when (want? :fingerprint)
-                    (into {}
-                          (keep (fn [{:keys [id] field-name :name}]
-                                  (when-let [fingerprint (some-> (by-name field-name) column-fingerprint)]
-                                    (when (seq (:global fingerprint))
-                                      [id {:fingerprint fingerprint :origin origin}]))))
-                          fields))
+                    (driver/table-statistics-field-answers fields (u/index-by :column-name rows) column-fingerprint
+                                                           origin))
         row-count (some-> (first rows) :num-rows ->long)]
     (cond-> {}
       (and row-count (want? :row-count)) (assoc :row-count {:value row-count :origin origin})
