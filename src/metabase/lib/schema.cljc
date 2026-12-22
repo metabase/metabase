@@ -763,6 +763,11 @@
    [:middleware  {:optional true} [:ref ::lib.schema.middleware-options/middleware-options]]
    [:async?      {:optional true} :boolean]
    [:cache-strategy {:optional true} [:maybe [:ref ::cache-strategy]]]
+   [:product-analysis
+    {:optional true
+     :description
+     "The kind of (non-drill) product analysis, like `:cohorts`, whose result this query computes."}
+    [:ref ::common/keyword]]
    [:was-pivot
     {:optional true
      :description

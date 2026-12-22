@@ -223,6 +223,8 @@
   (api.embed.common/process-query-for-card-context
    (resolve-card-context token query-params)
    :export-format :api
+   ;; no default constraints: the pivot's own row limit applies
+   :constraints   nil
    :qp            qp.pivot/run-pivot-query))
 
 (api.macros/defendpoint :get "/pivot/dashboard/:token/dashcard/:dashcard-id/card/:card-id"

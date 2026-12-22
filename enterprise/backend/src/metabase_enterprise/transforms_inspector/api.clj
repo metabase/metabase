@@ -139,7 +139,7 @@
               (let [result (qp/process-query
                             (-> query
                                 (update-in [:middleware :js-int-to-string?] (fnil identity true))
-                                (assoc :constraints (qp.constraints/default-query-constraints))
+                                (assoc :constraints (qp.constraints/default-query-constraints query))
                                 (update :info merge info)
                                 qp/userland-query)
                             rff)

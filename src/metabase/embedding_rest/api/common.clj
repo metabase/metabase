@@ -24,7 +24,6 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.dashboard :as qp.dashboard]
-   [metabase.query-processor.middleware.constraints :as qp.constraints]
    [metabase.query-processor.parameters.operators :as params.ops]
    [metabase.request.core :as request]
    [metabase.tiles.api :as api.tiles]
@@ -457,14 +456,16 @@
 (mu/defn process-query-for-card-context
   "Run the query of a [[card-context]] with additional query `options`. Returns a `StreamingResponse`."
   [{:keys [card parameters]} :- ::card-context
-   & {:keys [export-format qp constraints options]
-      :or   {qp qp.card/process-query-for-card-default-qp}} :- [:maybe ::card-context-options]]
+   & {:keys [export-format qp options]
+      :or   {qp qp.card/process-query-for-card-default-qp}
+      :as   context-options} :- [:maybe ::card-context-options]]
+  ;; without `:constraints`, the card's query gets its default ones
   (m/mapply api.public/process-query-for-card-with-id
             card export-format parameters
-            :context     (get-embed-card-context export-format)
-            :constraints constraints
-            :qp          qp
-            options))
+            (merge (select-keys context-options [:constraints])
+                   {:context (get-embed-card-context export-format)
+                    :qp      qp}
+                   options)))
 
 (mu/defn goal-values-response
   "The goal values of a resolved [[card-context]] or [[dashcard-context]]. Withheld when the token signs a parameter
@@ -578,19 +579,20 @@
 (mu/defn process-query-for-dashcard-context
   "Run the query of a [[dashcard-context]]. Returns a `StreamingResponse`."
   [{:keys [dashboard dashcard card parameters]} :- ::dashcard-context
-   & {:keys [export-format middleware constraints qp]
-      :or   {constraints (qp.constraints/default-query-constraints)
-             qp          qp.card/process-query-for-card-default-qp}} :- [:maybe ::dashcard-context-options]]
-  (api.public/process-query-for-dashcard
-   :dashboard     dashboard
-   :card          card
-   :dashcard      dashcard
-   :export-format export-format
-   :parameters    parameters
-   :qp            qp
-   :context       (get-embed-dashboard-context export-format)
-   :constraints   constraints
-   :middleware    middleware))
+   & {:keys [export-format middleware qp]
+      :or   {qp qp.card/process-query-for-card-default-qp}
+      :as   options} :- [:maybe ::dashcard-context-options]]
+  ;; without `:constraints`, the card's query gets its default ones
+  (m/mapply api.public/process-query-for-dashcard
+            (merge (select-keys options [:constraints])
+                   {:dashboard     dashboard
+                    :card          card
+                    :dashcard      dashcard
+                    :export-format export-format
+                    :parameters    parameters
+                    :qp            qp
+                    :context       (get-embed-dashboard-context export-format)
+                    :middleware    middleware})))
 
 (defn process-tiles-query-for-dashcard
   "Runs [[metabase.public-sharing-rest.api/process-tiles-query-for-dashcard]] for the embed tiles endpoints. Callers
