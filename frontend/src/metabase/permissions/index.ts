@@ -9,6 +9,7 @@ export { PermissionsTable } from "./components/PermissionsTable";
 export type { PermissionsTableProps } from "./components/PermissionsTable";
 export { ToolbarButton } from "./components/ToolbarButton";
 export { COLLECTION_OPTIONS } from "./constants/collections-permissions";
+export { DATA_PERMISSION_OPTIONS } from "./constants/data-permissions";
 export { Messages } from "./constants/messages";
 export {
   LOAD_DATA_PERMISSIONS,
@@ -65,6 +66,7 @@ export {
   getGroupsSidebar,
   getIsLoadingDatabaseTables,
   getLoadingDatabaseTablesError,
+  getShouldShowTransformPermissions,
 } from "./selectors/data-permissions";
 export type { DataTreeNodeItem } from "./selectors/data-permissions";
 export { DATABASE_TABLES_QUERY } from "./selectors/data-permissions/databases";

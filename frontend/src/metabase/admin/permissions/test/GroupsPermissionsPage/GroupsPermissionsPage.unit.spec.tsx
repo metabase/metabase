@@ -13,6 +13,7 @@ import { createMockState } from "__support__/state";
 import {
   renderWithProviders,
   screen,
+  waitFor,
   waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
@@ -25,16 +26,20 @@ import {
   reinitialize,
 } from "metabase/plugins";
 import { Route } from "metabase/router";
+import { defer } from "metabase/utils/promise";
 import {
   DataPermissionValue,
   type Database,
   type DatabasePermissions,
   type EnterpriseSettings,
+  type Group,
   type GroupId,
+  type PermissionsGraph,
   type Table,
 } from "metabase-types/api";
 import {
   createMockDatabase,
+  createMockPermissionsGraph,
   createMockTable,
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
@@ -84,6 +89,10 @@ interface SetupOpts {
   permissionsByGroupId?: Partial<Record<GroupId, Partial<DatabasePermissions>>>;
   /** Tables the metadata endpoint returns only with `include_hidden=true`. */
   hiddenTables?: Table[];
+  groups?: Omit<Group, "members">[];
+  /** Holds this group's permissions graph until the test resolves it. */
+  deferPermissionsOfGroupId?: GroupId;
+  shouldWaitForLoader?: boolean;
 }
 
 const setup = async ({
@@ -92,10 +101,22 @@ const setup = async ({
   settings,
   permissionsByGroupId,
   hiddenTables = [],
+  groups = TEST_GROUPS,
+  deferPermissionsOfGroupId,
+  shouldWaitForLoader = true,
 }: SetupOpts = {}) => {
+  const groupPermissions = defer<PermissionsGraph>();
+  if (deferPermissionsOfGroupId != null) {
+    // Registered first, so it answers before the default route below
+    fetchMock.get(
+      `path:/api/permissions/graph/group/${deferPermissionsOfGroupId}`,
+      () => groupPermissions.promise,
+    );
+  }
+
   setupDatabasesEndpoints(databases);
-  setupPermissionsGraphEndpoints(TEST_GROUPS, databases, permissionsByGroupId);
-  setupGroupsEndpoint(TEST_GROUPS);
+  setupPermissionsGraphEndpoints(groups, databases, permissionsByGroupId);
+  setupGroupsEndpoint(groups);
 
   // GET /api/database/:id/metadata does not return router_user_attribute,
   // and returns hidden tables only when asked to
@@ -144,9 +165,16 @@ const setup = async ({
     },
   );
 
-  await waitForLoaderToBeRemoved();
+  if (shouldWaitForLoader) {
+    await waitForLoaderToBeRemoved();
+  } else {
+    // The page is still loading on purpose here, so there is nothing to wait
+    // on. Flush the updates it is about to make, which the caller cannot do
+    // once this has returned.
+    await waitFor(() => {});
+  }
 
-  return { mockEventListener, router };
+  return { mockEventListener, router, groupPermissions };
 };
 
 const getPermissionTableRows = () =>
@@ -184,6 +212,45 @@ describe("GroupsPermissionsPage", () => {
       expect(
         await screen.findByText("Select a group to see its data permissions"),
       ).toBeVisible();
+    });
+
+    it("draws the editor as a skeleton with a row per database while the group's permissions load", async () => {
+      const analysts = createMockGroup({ id: 3, name: "Analysts" });
+      const groups = [...TEST_GROUPS, analysts];
+      const databases = [
+        TEST_DATABASE,
+        createMockDatabase({ id: 5, name: "Warehouse" }),
+      ];
+      const { groupPermissions } = await setup({
+        initialRoute: `/admin/permissions/data/group/${analysts.id}`,
+        groups,
+        databases,
+        deferPermissionsOfGroupId: analysts.id,
+        shouldWaitForLoader: false,
+      });
+
+      // Once the page has loaded, the editor's skeleton has a header row, then
+      // one row per database, where the page's had typical ones
+      await waitFor(() =>
+        expect(
+          within(screen.getByTestId("loading-indicator")).getAllByRole("row", {
+            hidden: true,
+          }),
+        ).toHaveLength(databases.length + 1),
+      );
+      expect(screen.getByRole("status")).toHaveTextContent("Loading...");
+      expect(
+        screen.queryByRole("row", { name: /Warehouse/ }),
+      ).not.toBeInTheDocument();
+
+      groupPermissions.resolve(
+        createMockPermissionsGraph({ groups: [analysts], databases }),
+      );
+
+      await waitForLoaderToBeRemoved();
+      expect(
+        await screen.findByRole("row", { name: /Warehouse/ }),
+      ).toBeInTheDocument();
     });
 
     it("should show 'Cancel' and 'Save Changes' when user makes changes to permissions", async () => {
