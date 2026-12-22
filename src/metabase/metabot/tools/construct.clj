@@ -1271,6 +1271,21 @@
                     :usable-sources usable-sources
                     :status-code    400))))
 
+(defn- notebook-warning [repaired-query {:keys [path reason]}]
+  (let [input-path (repr/original-query-path repaired-query path)]
+    (str "The notebook has no control for " (repr/query-path path)
+         (when (not= path input-path)
+           (str " (" (repr/query-path input-path) " in the input query)"))
+         "."
+         (case reason
+           :later-stage-fields " The notebook's Data step can select columns only in the first stage."
+           :explicit-join-field " The notebook's Join step cannot edit this joined column projection."
+           :implicit-join-field " The notebook's Data step cannot select columns from an implicit join."
+           :join-source " The notebook cannot edit the operations inside this join's source."
+           :after-ungrouped-summary " This step follows a summary with no grouping columns."
+           :ungrouped-summary " The notebook does not show this step on a summary with no grouping columns."
+           nil))))
+
 (defn- execute-representations-query*
   "Execute a notebook query in the canonical portable MBQL 5 representations format.
 
@@ -1308,10 +1323,9 @@
     7. Export that final numeric MBQL 5 back to the portable form for the LLM-facing
        `:query-json` / `query-content` output.
 
-  Returns a map with `:structured-output` and `:instructions` keys. `:repairs` in `:structured-output` names the
-  repair passes that changed the query ([[repr.repair/repairs]]). Throws with an
-  `:agent-error?` ex-data flag when the LLM input is invalid, so the outer tool wrapper can
-  surface a helpful message to the LLM without a stack trace.
+  Returns a map with `:structured-output` and `:instructions` keys.
+  The structured output lists repairs in `:repairs` and any notebook editability warnings in `:notebook-warnings`.
+  Throws with an `:agent-error?` ex-data flag when the model input is invalid.
 
   Per `repr-plan.md` step 13, there is no `source_entity` parameter — the query body carries
   everything needed. Per the step-14 follow-up, there is also no top-level `database:` in the
@@ -1366,21 +1380,31 @@
             ;; Check sources after schema validation so an incompatible metric produces a retryable error before execution.
             _metrics-ok   (when-let [bad (incompatible-metrics mp pmbql-query)]
                             (throw (metric-source-error mp {:error :incompatible-metric} incompatible-metric-explanation bad)))
+            ;; Clauses the notebook hides and the result does not need are removed here, so the user can edit the
+            ;; whole query. Asking the model to remove them would cost a call, and a chart already shown would stay.
+            cleaned       (lib/remove-redundant-clauses pmbql-query)
+            removed?      (not= cleaned pmbql-query)
+            pmbql-query   cleaned
             exported-repr (repr.resolve/export-query mp pmbql-query permission-aware-content-store)
             _validated'   (try
                             (repr/validate-query exported-repr)
                             (catch clojure.lang.ExceptionInfo e
                               (throw (IllegalStateException.
                                       "Exported representations query has an invalid structure." e))))
-            query-id      (u/generate-nano-id)]
-        {:structured-output {:query-id       query-id
-                             :query          pmbql-query
-                             :query-json     exported-repr
-                             :result-columns (result-columns-for-query pmbql-query mp)
-                             ;; For the `agent_used_tool` event only. The model reads `:output`, which does
-                             ;; not hold it, and persistence does not store it.
-                             :repairs        (repr.repair/repairs repaired)}
-         :instructions      (instructions/query-created-instructions-for query-id false)})
+            query-id      (u/generate-nano-id)
+            diagnostics   (lib/hidden-clauses pmbql-query)
+            warnings      (mapv (partial notebook-warning repaired) diagnostics)]
+        {:structured-output
+         (cond-> {:query-id       query-id
+                  :query          pmbql-query
+                  :query-json     exported-repr
+                  :result-columns (result-columns-for-query pmbql-query mp)
+                  ;; For the `agent_used_tool` event only. The model reads `:output`, which does
+                  ;; not hold it, and persistence does not store it.
+                  :repairs        (cond-> (repr.repair/repairs repaired)
+                                    removed? (-> (conj "remove-redundant-notebook-clauses") sort vec))}
+           (seq warnings) (assoc :notebook-warnings warnings))
+         :instructions (instructions/query-created-instructions-for query-id false)})
       (catch clojure.lang.ExceptionInfo e
         ;; Permission failures are not LLM-input repair errors. Preserve the original 403 so
         ;; HTTP callers get the standard forbidden response instead of an agent-error payload.
@@ -1497,11 +1521,20 @@
     :queries                [(structured->query-data structured)]
     :visualization_settings {:chart_type (if chart-type (name chart-type) "table")}}))
 
-(defn- tool-output
-  "The text the model sees: `result-xml` followed by `instruction-text`."
-  [result-xml instruction-text]
+(def ^:private notebook-warnings-lead
+  (str "Notebook editing notes. The user cannot see or change these parts of the query in the notebook. Keep this "
+       "query: do not rebuild it to address these notes. Tell the user which parts they cannot edit. Do not save a "
+       "question to work around a limitation unless the user asks."))
+
+(defn notebook-query-output
+  "Wrap the rendered result and instructions for the model, including any XML-escaped notebook warnings."
+  [result-xml instruction-text warnings]
   (str "<result>\n" result-xml "\n</result>\n"
-       "<instructions>\n" instruction-text "\n</instructions>"))
+       "<instructions>\n"
+       (te/lines instruction-text
+                 (when (seq warnings)
+                   ["" notebook-warnings-lead (map llm-shape/escape-xml-content warnings)]))
+       "\n</instructions>"))
 
 ;;; ---------------------------------------- Main tool ----------------------------------------
 
@@ -1558,15 +1591,19 @@
                         :chart-type    chart-type
                         :queries-state {(:query-id structured) (:query structured)}})]
       (if-not show-chart?
-        {:output            (tool-output (llm-shape/query->xml (structured->query-data structured))
-                                         (hidden-chart-instructions (:chart-id chart) (:query-id structured)))
+        {:output            (notebook-query-output
+                             (llm-shape/query->xml (structured->query-data structured))
+                             (hidden-chart-instructions (:chart-id chart) (:query-id structured))
+                             (:notebook-warnings structured))
          :structured-output (assoc structured
                                    :result-type :query
                                    :chart-id    (:chart-id chart)
                                    :chart-type  (:chart-type chart))}
         (let [instruction-text (chart-instructions (:query-id structured))]
-          {:output            (tool-output (structured->chart-xml structured (:chart-id chart) chart-type)
-                                           instruction-text)
+          {:output            (notebook-query-output
+                               (structured->chart-xml structured (:chart-id chart) chart-type)
+                               instruction-text
+                               (:notebook-warnings structured))
            :structured-output (assoc structured
                                      :result-type   :query
                                      :chart-id      (:chart-id chart)

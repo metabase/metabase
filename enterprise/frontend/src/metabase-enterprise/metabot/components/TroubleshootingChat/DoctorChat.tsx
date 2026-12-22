@@ -27,7 +27,6 @@ const SUGGESTION_MODELS: SuggestionModel[] = ["database"];
  * It has its own agent, so its own draft and its own saved conversations.
  */
 export function DoctorChat() {
-  const metabotName = useSetting("metabot-name");
   // The backend gives all the Metabot permissions to a superuser, and only a
   // superuser sees this chat, so the provider configuration is the only check.
   const isConfigured = !!useSetting("llm-metabot-configured?");
@@ -58,8 +57,8 @@ export function DoctorChat() {
 
   return (
     <SettingsSection
-      title={t`Troubleshoot with ${metabotName}`}
-      description={t`${metabotName} looks at this instance to help find the cause of a problem, without changing your settings or content. Your messages and what it reads, including some of your data, go to your AI provider.`}
+      title={t`Get help from an AI assistant`}
+      description={t`The AI assistant will look at the state of your instance and its content to help find the cause of a problem. It will not change any settings or content. Your messages and the information the assistant reads, including some of your data, will be sent to your AI provider.`}
     >
       <Stack gap="md">
         {isConfigured && (
@@ -106,7 +105,7 @@ export function DoctorChat() {
             ) : (
               <AIProviderConfigurationNotice
                 p="0.75rem"
-                featureName={metabotName}
+                featureName={t`the AI assistant`}
                 inline
                 onConfigureAi={openAiProviderModal}
               />
@@ -115,7 +114,7 @@ export function DoctorChat() {
         </MetabotChatComposer>
         {isConfigured && (
           <Text fz="sm" c="text-secondary" ta="center">
-            {t`${metabotName} isn't perfect. Double-check results.`}
+            {t`The AI assistant isn't perfect. Double-check results.`}
           </Text>
         )}
       </Stack>

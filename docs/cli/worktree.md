@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb worktree"
-summary: "Manage remote-sync worktrees, copies of the synced content each on its own branch."
+summary: "Manage remote-sync worktrees, each on its own branch."
 ---
 
 # mb worktree
 
-Manage remote-sync worktrees, copies of the synced content each on its own branch.
+Manage remote-sync worktrees, each on its own branch.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

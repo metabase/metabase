@@ -31,7 +31,6 @@ import {
   matchPath,
   navigate,
 } from "metabase/router";
-import { getSetting } from "metabase/settings";
 import * as Urls from "metabase/urls";
 import { getBasename } from "metabase/utils/basename";
 import { retry } from "metabase/utils/retry";
@@ -67,6 +66,7 @@ import {
   getMessageIdToRewind,
   getMessages,
   getMetabotConversationId,
+  getMetabotName,
   getMetabotSuggestedCodeEdits,
   getPromptText,
   getUserPromptMessage,
@@ -446,7 +446,7 @@ export const submitInput = createAsyncThunk<
       const result = await sendMessageRequestPromise;
 
       if (isRejected(result)) {
-        const metabotName = getSetting(getState(), "metabot-name");
+        const metabotName = getMetabotName(getState(), conversationId);
         return {
           prompt: rawPrompt,
           success: false,
@@ -931,7 +931,7 @@ export const sendAgentRequest = createAsyncThunk<
 
       const handled = handleResponseError(
         error,
-        getSetting(getState(), "metabot-name"),
+        getMetabotName(getState(), request.conversation_id),
       );
       if (handled.error.type === "unknown") {
         console.error(error);
