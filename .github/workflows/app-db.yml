@@ -235,7 +235,6 @@ jobs:
         version: ${{ fromJSON(needs.app-db-matrix.outputs.mysql) }}
         job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
 
-    # Start MySQL in a step so we can pass engine flags for the disposable test database.
     env:
       CI: 'true'
       # true only in the migrations shard, and only when an app_db_snapshot path changed
@@ -275,11 +274,18 @@ jobs:
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      # Service options configure Docker. A step lets us pass server flags after the image name.
       - name: Start ${{ matrix.version.name }}
         env:
           MYSQL_IMAGE: ${{ matrix.version.image }}
         run: |
           set -euo pipefail
+          # Host networking puts MySQL on the runner's localhost without port publishing.
+          # tmpfs keeps the data directory in RAM. Losing data on a crash is acceptable only for disposable CI.
+          # Skip binary logging and doublewrite protection, and stop flushing redo at each commit.
+          # sync-binlog has no effect with binary logging off.
+          # Skip persistent stats, adaptive hashing and change buffering. Cap the buffer pool for the test workload.
+          # This instance needs no Performance Schema instrumentation, DNS lookups or X Protocol listener.
           docker run -d --name mysql-ci \
             --network=host \
             --tmpfs /var/lib/mysql:rw \
@@ -297,6 +303,7 @@ jobs:
             --innodb-buffer-pool-size=128M \
             --skip-name-resolve \
             --loose-mysqlx=0
+          # Query mb_test over TCP so the socket-only initialization server cannot pass the check.
           for _ in $(seq 1 60); do
             if docker exec mysql-ci mysql -h 127.0.0.1 -u root -e "USE mb_test; SELECT 1;" >/dev/null 2>&1; then
               exit 0
@@ -313,6 +320,7 @@ jobs:
           junit-name: ${{ matrix.version.junit-name }}
           artifact-suffix: ${{ matrix.job.name }}
           test-args: ${{ matrix.job.test-args }}
+      # GitHub does not clean up step-started containers as it does services. Keep failure logs before removal.
       - name: Stop ${{ matrix.version.name }}
         if: always()
         run: |

@@ -335,6 +335,7 @@
                      prefix
                      [tuple]
                      (+ (count prefix) (count tuple) 2))))
+          ;; Flush before other SQL so batching cannot move inserts past statements that depend on them.
           (recur more
                  (conj (flush-batch acc cur-prefix cur-tuples) sql)
                  nil

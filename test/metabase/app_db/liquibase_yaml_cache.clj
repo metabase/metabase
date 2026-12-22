@@ -53,6 +53,7 @@
   (let [resource (.get resource-accessor path)]
     (when-not (.exists resource)
       (throw (ChangeLogParseException. (str path " does not exist"))))
+    ;; A changelog can change at the same classpath path between test runs in a REPL.
     (let [content (with-open [in (.openInputStream resource)]
                     (.readAllBytes in))
           [^bytes cached-content cached-yaml] (.get ^ConcurrentHashMap raw-yaml-cache normalized)]

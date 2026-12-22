@@ -82,6 +82,7 @@
              (= mname "close")
              (do
                (when (.compareAndSet closed? false true)
+                 ;; Closing the wrapper leaves the server session open, so rollback alone won't release session locks.
                  (if (or (.get pool-closed?)
                          (not (reset-physical-connection! driver phys)))
                    (try (.close phys) (catch Throwable _))
