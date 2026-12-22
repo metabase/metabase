@@ -815,9 +815,12 @@
                       ;; filters
                       :query-defaults (:query-defaults opts (:query-defaults root))))
               (catch Throwable e
-                (throw (ex-info (tru "Error decomposing question: {0}" (ex-message e))
-                                {:root root, :question question, :object x}
-                                e)))))]
+                ;; an error that sets the response's status code, such as the 400 of a required filter, keeps it
+                (throw (if (:status-code (ex-data e))
+                         e
+                         (ex-info (tru "Error decomposing question: {0}" (ex-message e))
+                                  {:root root, :question question, :object x}
+                                  e))))))]
     (into []
           (comp cat (map analyze))
           [(collect-metrics root question)

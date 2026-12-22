@@ -154,6 +154,15 @@
            (mt/user-http-request :crowberto :put 400 (str "card/" (:id created))
                                  {:dataset_query (body-query (orders))}))))))
 
+(deftest ^:synchronized question-on-a-pre-existing-question-saves-test
+  (with-rule [card-id]
+    (testing "a new question with no date filter saves when it starts from a question saved before the rule"
+      (let [query   (lib/query (mp) (lib.metadata/card (mp) card-id))
+            created (mt/user-http-request :crowberto :post 200 "card" (card-body query))]
+        (testing "a change of its query saves"
+          (mt/user-http-request :crowberto :put 200 (str "card/" (:id created))
+                                {:dataset_query (body-query (lib/limit query 10))}))))))
+
 ;;; ---------------------------------------------------- Write paths -----------------------------------------------
 
 (deftest ^:synchronized write-paths-reject-an-unfiltered-question-test

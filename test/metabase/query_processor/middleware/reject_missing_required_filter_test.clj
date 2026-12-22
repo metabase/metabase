@@ -5,8 +5,10 @@
                                           toucan2.tools.with-temp/with-temp {:level :off}}
                         :deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.middleware.reject-missing-required-filter-test]}}}}}}
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [medley.core :as m]
    [metabase.analytics.prometheus :as prometheus]
    [metabase.driver.common.table-rows-sample :as table-rows-sample]
    [metabase.lib.core :as lib]
@@ -202,6 +204,32 @@
                (is (re-find #"Count" (mt/user-http-request :rasta :post 200 endpoint body :question-id card-id)))
                (is (=? {:status "completed"}
                        (mt/user-http-request :rasta :post 202 endpoint body :question-id card-id)))))))))))
+
+(deftest query-on-pre-existing-question-runs-test
+  (let [mp     (mt/metadata-provider)
+        orders (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query orders, :created_at (a-day-ago)}]
+      (let [requests (fn [query]
+                       (dataset-requests
+                        (-> query
+                            (lib/aggregate (lib/count))
+                            (lib/breakout (m/find-first #(= "USER_ID" (:name %)) (lib/breakoutable-columns query))))))
+            on-card  (lib/query mp (lib.metadata/card mp card-id))]
+        (do-with-orders-rule!
+         (fn []
+           (testing "an unfiltered query on a pre-existing unfiltered question on orders returns rows"
+             (doseq [[endpoint body] (requests on-card)]
+               (testing (str "POST /api/" endpoint)
+                 (if (= endpoint "dataset/csv")
+                   (is (< 1 (count (str/split-lines (mt/user-http-request :rasta :post 200 endpoint body)))))
+                   (let [response (mt/user-http-request :rasta :post 202 endpoint body)]
+                     (is (=? {:status "completed"} response))
+                     (is (seq (mt/rows response))))))))
+           (testing "the same query on orders gets the 400"
+             (doseq [[endpoint body] (requests orders)]
+               (testing (str "POST /api/" endpoint)
+                 (is (=? (missing-filter-response "Orders")
+                         (http-error :rasta endpoint body))))))))))))
 
 (deftest edited-question-not-exempt-test
   (mt/with-temp [:model/Collection {coll-id :id}         {}

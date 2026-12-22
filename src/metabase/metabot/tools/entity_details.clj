@@ -40,6 +40,15 @@
       :model/Measure (metabot.db/measure-entity-id id)
       :model/Segment (metabot.db/segment-entity-id id))))
 
+(defn- portable-entity-id
+  "The portable `entity_id` of a measure or segment `metadata` object."
+  [model-key metadata]
+  ;; Lib-metadata maps reject snake_case lookups (snake-hating-map). Try kebab first;
+  ;; fall back to a direct t2 lookup since the lib metadata view doesn't include
+  ;; `:entity-id` for measures/segments (only cards include it).
+  (or (:entity-id metadata)
+      (entity-id-for-measure-or-segment model-key (:id metadata))))
+
 (defn- convert-measure-or-segment
   "Convert a measure or segment metadata object to the format expected by the API.
    `definition-key` is `:aggregation` for measures and `:filters` for segments.
@@ -57,11 +66,7 @@
         model-key   (case definition-key
                       :aggregation :model/Measure
                       :filters     :model/Segment)
-        ;; Lib-metadata maps reject snake_case lookups (snake-hating-map). Try kebab first;
-        ;; fall back to a direct t2 lookup since the lib metadata view doesn't include
-        ;; `:entity-id` for measures/segments (verified via REPL — only cards include it).
-        entity-id   (or (:entity-id metadata)
-                        (entity-id-for-measure-or-segment model-key (:id metadata)))]
+        entity-id   (portable-entity-id model-key metadata)]
     (-> (select-keys metadata [:id :name :display-name :description])
         (assoc :portable-entity-id entity-id)
         (assoc :definition-description
@@ -703,7 +708,9 @@
                          :new_query_rule (some-> table-query
                                                  (shared.required-filter/table-rule-details
                                                   #(boolean (seq (context-permission-filter-columns
-                                                                  column-context [%] nil))))))
+                                                                  column-context [%] nil)))
+                                                  #(str "portable_entity_id "
+                                                        (portable-entity-id :model/Segment %)))))
            (merge related))))))
 
 (defn- fk-related-table-groups

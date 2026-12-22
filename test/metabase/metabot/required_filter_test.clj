@@ -21,6 +21,7 @@
    [metabase.metabot.test-util :as metabot.tu]
    [metabase.metabot.tools :as tools]
    [metabase.metabot.tools.construct :as construct]
+   [metabase.metabot.tools.resources :as resources]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
@@ -131,6 +132,28 @@
   (testing "a Table with no rule gets no filter"
     (is (empty? (lib/filters (:query (construct! (orders-query))))))))
 
+(defn- read-orders!
+  "Call `read_resource` on `orders` as rasta. Returns the text the model reads."
+  []
+  (mt/with-current-user (mt/user->id :rasta)
+    (:output (metabot.tu/call-tool resources/read-resource-tool
+                                   {:uris [(str "metabase://table/" (mt/id :orders))]}))))
+
+(deftest ^:synchronized metabot-default-segment-test
+  (do-with-orders-rule!
+   past-30-days
+   (fn [segment-id]
+     (let [entity-id (t2/select-one-fn :entity_id :model/Segment :id segment-id)
+           output    (read-orders!)]
+       (testing "the note names the default segment by the portable_entity_id of its <segment> block"
+         (is (str/includes? output (format "start with the segment \"Big orders\" (portable_entity_id %s): add it"
+                                           entity-id)))
+         (is (re-find (re-pattern (format "<segment id=\"%d\"[^>]* portable_entity_id=\"%s\"" segment-id entity-id))
+                      output)))
+       (testing "construct_notebook_query takes that id"
+         (is (=? (into [[:segment {} segment-id]] (default-filters))
+                 (lib/filters (:query (construct! (orders-query ["segment" {} entity-id])))))))))))
+
 ;;; ---------------------------------------------------- MCP tools -----------------------------------------------------
 
 (defn- call-mcp! [tool-name args]
@@ -220,7 +243,10 @@
                                   :field_name     "CREATED_AT"
                                   :default_filter "Created At is in the previous 30 days"}
                 :default_segment {:id segment-id :name "Big orders"}}
-               (:new_query_rule (get-fields! (mt/id :orders))))))))
+               (:new_query_rule (get-fields! (mt/id :orders))))))
+     (testing "the note names the default segment by its numeric id"
+       (is (str/includes? (:note (:new_query_rule (get-fields! (mt/id :orders))))
+                          (format "start with the segment \"Big orders\" (id %d): add it" segment-id))))))
   (testing "a Table with no rule shows none, and the rule adds no app DB statement"
     (is (not (contains? (get-fields! (mt/id :products)) :new_query_rule)))
     (let [statements #(t2/with-call-count [call-count]
@@ -230,3 +256,20 @@
       (is (= (mt/with-dynamic-fn-redefs [tools.browse/attach-new-query-rules identity]
                (statements))
              (statements))))))
+
+(deftest ^:synchronized mcp-default-segment-id-test
+  (do-with-orders-rule!
+   past-30-days
+   (fn [segment-id]
+     (testing "execute_query takes the default segment by the id in the Table details, and runs"
+       (let [session-id (str (random-uuid))
+             outcome    (execute-query! session-id
+                                        (orders-query ["segment" {} (get-in (get-fields! (mt/id :orders))
+                                                                            [:new_query_rule :default_segment :id])]))
+             handle     (-> outcome mcp-text v2.tu/strip-data-boundary str/split-lines first json/decode+kw
+                            :query_handle)
+             stored     (mt/with-current-user (mt/user->id :rasta)
+                          (:query (v2.queries/resolve-query-handle! session-id (mt/user->id :rasta) handle)))]
+         (is (not (mcp-error? outcome)))
+         (is (=? (into [[:segment {} segment-id]] (default-filters))
+                 (lib/filters (lib/query (lib-be/application-database-metadata-provider (mt/id)) stored)))))))))
