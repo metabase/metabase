@@ -17,12 +17,13 @@ With this set up, a typical workflow using an agent with a development instance 
 
 1. Prompt the agent with `/metabase-cli Create a dashboard based on the sales table.`
 2. Agent creates questions and a dashboard.
-3. View the dashboard in your dev instance.
-4. Iterate either in your Metabase or via the agent until you're happy with the dashboard.
-5. Use Remote Sync to push your changes to a repo.
-6. Create a PR.
-7. Merge the changes.
-8. Once merged, your production Metabase pulls in the changes via Remote Sync.
+3. Ask the agent to write tests for the content, like the metrics and segments that the dashboard uses.
+4. View the dashboard in your dev instance.
+5. Iterate either in your Metabase or via the agent until you're happy with the dashboard.
+6. Use Remote Sync to push your changes to a repo.
+7. Create a PR.
+8. Merge the changes.
+9. Once merged, your production Metabase pulls in the changes via Remote Sync.
 
 ## The agent-driven development toolkit
 
