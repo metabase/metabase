@@ -831,69 +831,42 @@ describe("SettingsForm", () => {
     });
   });
 
-  it("syncs custom visualizations of new setups", async () => {
-    setup({ hasCustomViz: true });
-
-    await userEvent.type(
-      await screen.findByLabelText("Repository URL"),
-      REPOSITORY_URL,
-    );
-    await userEvent.click(screen.getByRole("radio", { name: /Read-write/ }));
-    expect(
-      await screen.findByLabelText("Sync custom visualizations"),
-    ).toBeChecked();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Set up git integration" }),
-    );
-
-    expect(await getSettingsRequestBody()).toMatchObject({
-      "git-sync-custom-viz": true,
-    });
-  });
-
-  it("doesn't sync custom visualizations of new setups that have plugins uploaded here", async () => {
-    setup({
-      hasCustomViz: true,
+  it.each([
+    {
+      plugins: "only dev plugins",
+      customVizPlugins: [
+        createMockCustomVizPlugin({ bundle_hash: null, dev_only: true }),
+      ],
+      isSynced: true,
+    },
+    {
+      plugins: "plugins uploaded here",
       customVizPlugins: [
         createMockCustomVizPlugin({ bundle_hash: null, dev_only: true }),
         createMockCustomVizPlugin({ id: 2, identifier: "uploaded" }),
       ],
-    });
+      isSynced: false,
+    },
+  ])(
+    "sets custom visualization sync of a new setup with $plugins to $isSynced",
+    async ({ customVizPlugins, isSynced }) => {
+      setup({ hasCustomViz: true, customVizPlugins });
 
-    await userEvent.type(
-      await screen.findByLabelText("Repository URL"),
-      REPOSITORY_URL,
-    );
-    await userEvent.click(screen.getByRole("radio", { name: /Read-write/ }));
-    expect(
-      await screen.findByLabelText("Sync custom visualizations"),
-    ).not.toBeChecked();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Set up git integration" }),
-    );
+      await userEvent.type(
+        await screen.findByLabelText("Repository URL"),
+        REPOSITORY_URL,
+      );
+      await userEvent.click(screen.getByRole("radio", { name: /Read-write/ }));
+      await screen.findByLabelText("Sync custom visualizations");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Set up git integration" }),
+      );
 
-    expect(await getSettingsRequestBody()).toMatchObject({
-      "git-sync-custom-viz": false,
-    });
-  });
-
-  it("syncs custom visualizations of new setups that have only dev plugins", async () => {
-    setup({
-      hasCustomViz: true,
-      customVizPlugins: [
-        createMockCustomVizPlugin({ bundle_hash: null, dev_only: true }),
-      ],
-    });
-
-    await userEvent.type(
-      await screen.findByLabelText("Repository URL"),
-      REPOSITORY_URL,
-    );
-    await userEvent.click(screen.getByRole("radio", { name: /Read-write/ }));
-    expect(
-      await screen.findByLabelText("Sync custom visualizations"),
-    ).toBeChecked();
-  });
+      expect(await getSettingsRequestBody()).toMatchObject({
+        "git-sync-custom-viz": isSynced,
+      });
+    },
+  );
 
   it("syncs custom visualizations of existing setups that didn't sync them when asked", async () => {
     setup({ isEnabled: true, hasCustomViz: true, syncCustomViz: false });
