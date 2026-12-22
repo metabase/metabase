@@ -500,6 +500,12 @@
   [field-ids :- [:sequential ::lib.schema.id/field]]
   (t2/update! :model/Field {:id [:in field-ids]} {:active true}))
 
+(mu/defn set-fields-has-field-values!
+  "Set the `has_field_values` of the Fields with `field-ids` to `has-field-values`, returning the number updated."
+  [field-ids        :- [:sequential ::lib.schema.id/field]
+   has-field-values :- :keyword]
+  (t2/update! :model/Field {:id [:in field-ids]} {:has_field_values has-field-values}))
+
 (mu/defn set-fields-fingerprint-version!
   "Set the fingerprint version of the Fields with `field-ids` to `fingerprint-version`, returning the number updated."
   [field-ids           :- [:sequential ::lib.schema.id/field]
