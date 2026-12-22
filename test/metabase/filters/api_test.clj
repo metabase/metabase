@@ -177,6 +177,22 @@
           (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai" (request-body "a request" :orders ["Quantity"]))
           (is (re-find #"Today is 2030-05-07\." (-> @sent first :input first :content))))))))
 
+(deftest ask-ai-glossary-test
+  (mt/with-temp [:model/Glossary _ {:term "Budget qwerty", :definition "A product with a price under 25."}
+                 :model/Glossary _ {:term "Azerty margin", :definition "Revenue minus the cost of goods sold."}
+                 :model/Glossary _ {:term "Widget", :definition "A small appliance that ships in under two days."}]
+    (testing "the model sees the entries that the request uses, without a term that is a stored value"
+      (metabot.tu/with-fake-llm! [sent rejected]
+        (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai"
+                              (request-body "qwerty widgets" :products ["Category" "Price"]))
+        (is (= [{:term "Budget qwerty", :definition "A product with a price under 25."}]
+               (filters.tu/prompt-glossary sent)))))
+    (testing "a request that uses no term sends no glossary"
+      (metabot.tu/with-fake-llm! [sent rejected]
+        (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai"
+                              (request-body "widgets" :products ["Category" "Price"]))
+        (is (nil? (filters.tu/prompt-glossary sent)))))))
+
 (deftest ask-ai-date-column-without-operators-test
   (testing "a date column sent with no operators gets the date operators"
     (metabot.tu/with-fake-llm! [sent rejected]

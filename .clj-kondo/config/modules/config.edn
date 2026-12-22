@@ -1308,6 +1308,7 @@
    :api  #{metabase.filters.api}
    :uses #{api
            app-db
+           glossary
            lib
            lib.be
            lib.metadata
