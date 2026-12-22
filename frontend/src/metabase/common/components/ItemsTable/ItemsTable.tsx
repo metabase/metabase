@@ -1,11 +1,9 @@
 import cx from "classnames";
 import type { JSX } from "react";
-import { t } from "ttag";
 
 import PinDropZone from "metabase/common/collections/components/PinDropZone";
 import type { ItemRendererProps } from "metabase/common/components/ItemsTable/DefaultItemRenderer";
 import CS from "metabase/css/core/index.css";
-import visuallyHidden from "metabase/css/core/visually-hidden.module.css";
 import { Flex } from "metabase/ui";
 import type { CollectionItem } from "metabase-types/api";
 
@@ -46,15 +44,8 @@ export const ItemsTable = ({
   }
 
   return (
-    <div
-      className={cx(CS.relative, S.container)}
-      aria-busy={withSkeleton || undefined}
-    >
-      {withSkeleton && (
-        <span role="status" className={visuallyHidden.visuallyHidden}>
-          {t`Loading…`}
-        </span>
-      )}
+    // While it's a skeleton, its `LoadingAndErrorWrapper` announces the loading
+    <div className={cx(CS.relative, S.container)}>
       <PinDropZone variant="unpin" />
       <BaseItemsTable
         items={items}
