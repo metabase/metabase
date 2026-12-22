@@ -1394,10 +1394,15 @@ export function formatDateTimeWithUnit(
 
 const EXAMPLE_DATE = dayjs("2018-01-31 17:24");
 
+/**
+ * Returns one option per distinct format. When styles share a format for
+ * `unit`, the option for `selectedStyle` wins, so the selected style stays valid.
+ */
 export function getDateStyleOptionsForUnit(
   unit: DatetimeUnit | undefined,
   abbreviate = false,
   separator?: string,
+  selectedStyle?: string,
 ) {
   // hour-of-day shouldn't have any date style. It's handled as a time instead.
   // Other date parts are handled as dates, but hour-of-day needs to use the
@@ -1415,16 +1420,14 @@ export function getDateStyleOptionsForUnit(
     dateStyleOption("YYYY/M/D", unit, abbreviate, separator),
     dateStyleOption("YYYY/MM/DD", unit, abbreviate, separator),
   ];
-  const seen = new Set();
-  return options.filter((option) => {
+  const optionsByFormat = options.reduce((byFormat, option) => {
     const format = getDateFormatFromStyle(option.value, unit);
-    if (seen.has(format)) {
-      return false;
-    } else {
-      seen.add(format);
-      return true;
+    if (!byFormat.has(format) || option.value === selectedStyle) {
+      byFormat.set(format, option);
     }
-  });
+    return byFormat;
+  }, new Map<string | undefined, (typeof options)[number]>());
+  return [...optionsByFormat.values()];
 }
 
 function dateStyleOption(

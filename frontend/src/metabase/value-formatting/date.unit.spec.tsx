@@ -187,6 +187,19 @@ describe("YYYY/MM/DD date style", () => {
     });
   });
 
+  it("should stay a valid quarter option when it is the selected style", () => {
+    const values = (selectedStyle?: string) =>
+      getDateStyleOptionsForUnit(
+        "quarter",
+        false,
+        undefined,
+        selectedStyle,
+      ).map((option) => option.value);
+
+    expect(values()).toEqual(["MMMM D, YYYY", "YYYY/M/D"]);
+    expect(values("YYYY/MM/DD")).toEqual(["MMMM D, YYYY", "YYYY/MM/DD"]);
+  });
+
   it("should zero-pad days and months", () => {
     const options = { date_style: "YYYY/MM/DD", date_separator: "-" };
 

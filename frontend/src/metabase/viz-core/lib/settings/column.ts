@@ -171,7 +171,12 @@ export const DATE_COLUMN_SETTINGS: VisualizationSettingsDefinitions = {
       return value;
     },
     isValid: ({ unit }, settings) => {
-      const options = getDateStyleOptionsForUnit(unit ?? "default");
+      const options = getDateStyleOptionsForUnit(
+        unit ?? "default",
+        undefined,
+        undefined,
+        settings.date_style ?? undefined,
+      );
       return !!_.findWhere(options, {
         value: settings.date_style ?? undefined,
       });
@@ -185,6 +190,7 @@ export const DATE_COLUMN_SETTINGS: VisualizationSettingsDefinitions = {
         settings.date_separator != null
           ? String(settings.date_separator)
           : undefined,
+        settings.date_style ?? undefined,
       ),
     }),
     getHidden: ({ unit }, settings) =>
