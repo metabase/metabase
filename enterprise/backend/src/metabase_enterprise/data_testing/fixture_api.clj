@@ -7,7 +7,6 @@
    [malli.core :as mc]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
-   [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.test-fixture :as data-testing.models.test-fixture]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
@@ -85,12 +84,10 @@
 
 (defn- saved-test-spec
   [test-type]
-  (data-testing.models/saved-test-spec (:model (data-testing.test-type/spec test-type))))
+  (data-testing.test-type/saved-test-spec (:model (data-testing.test-type/spec test-type))))
 
 (def ^:private subject-details
-  {:card    (fn [card] {:card_type (:type card)})
-   :segment (fn [segment] {:table_id (:table_id segment)})
-   :measure (fn [measure] {:table_id (:table_id measure)})})
+  {:card (fn [card] {:card_type (:type card)})})
 
 (defn- saved-tests-naming
   [test-type entity-id]
@@ -106,7 +103,8 @@
 
 (defn- tests-of-type-naming
   [test-type entity-id]
-  (let [saved-tests (saved-tests-naming test-type entity-id)
+  (let [saved-tests (cond-> (saved-tests-naming test-type entity-id)
+                      (:table-subject-model (saved-test-spec test-type)) (t2/hydrate :table))
         subject-key (:subject-key (saved-test-spec test-type))
         details     (subject-details test-type)
         id->subject (if details (subjects-by-id test-type saved-tests) {})]
@@ -116,18 +114,8 @@
               :name       (:name saved-test)
               :subject_id (subject-key saved-test)
               :can_read   (boolean (mi/can-read? saved-test))}
-             (when details (details (id->subject (subject-key saved-test))))))))
-
-(defn- with-table
-  [id->table test]
-  (if (contains? test :table_id)
-    (-> test (dissoc :table_id) (assoc :table (id->table (:table_id test))))
-    test))
-
-(defn- with-tables
-  [tests]
-  (let [id->table (u/index-by :id (data-testing.db/table-locations (into [] (keep :table_id) tests)))]
-    (map #(with-table id->table %) tests)))
+             (when details (details (id->subject (subject-key saved-test))))
+             (select-keys saved-test [:table])))))
 
 (mu/defn- tests-naming :- [:sequential [:map
                                         [:test_type ::data-testing.schema/test-type]
@@ -138,7 +126,6 @@
   [entity-id :- :string]
   (->> test-types
        (mapcat #(tests-of-type-naming % entity-id))
-       with-tables
        (sort-by (juxt :test_type (comp u/lower-case-en :name) :id))))
 
 (defn- tests-using

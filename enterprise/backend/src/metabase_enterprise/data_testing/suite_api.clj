@@ -39,7 +39,7 @@
   (first (data-testing.suite/suite-responses [(api/read-check (data-testing.db/test-suite id))])))
 
 (api.macros/defendpoint :get "/" :- [:sequential ::data-testing.schema/test-suite.response]
-  "List the test suites, in name order, with their members and their newest run, `last_run`.
+  "List the test suites, in name order, each with its members and `last_run`, the newest run of the suite.
 
   A member's `status` is `readable`, `unreadable` when the caller cannot read its test, or `missing` when this instance
   lacks the test."

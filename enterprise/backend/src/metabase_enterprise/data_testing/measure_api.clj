@@ -45,12 +45,13 @@
       (t2/hydrate :table :last_run :can_run)))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/measure-test.response
-  "Get a measure test with its newest run.
+  "Get a measure test with its newest run. Needs Data Studio access.
 
   A measure test, with its inputs and expectations, is readable by every user who can read its measure. `id` is a
   numeric id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
+  (api/check-data-studio-access)
   (-> (api/read-check :model/MeasureTest (eid-translation/->id-or-404 :model/MeasureTest id))
       (t2/hydrate :table :last_run :can_run)))
 

@@ -47,7 +47,8 @@
         (mt/with-model-cleanup [:model/MeasureTest]
           (let [measure-table (into {} (t2/select-one [:model/Table :id :db_id :schema]
                                                       :id (t2/select-one-fn :table_id :model/Measure :id measure-id)))
-                created (mt/user-http-request :crowberto :post 200 "ee/measure-test" (assoc (body measure-id) :description "abc"))
+                created (mt/user-http-request :crowberto :post 200 "ee/measure-test"
+                                              (assoc (body measure-id) :description "abc"))
                 path    (str "ee/measure-test/" (:id created))]
             (testing "POST creates the test as the current user"
               (is (=? {:id           pos-int?
@@ -59,12 +60,17 @@
                        :inputs       [{:format "rows" :rows [{:id 1 :source "Google"} {:id 2 :source "Twitter"}]}]
                        :expectations data-testing.test-util/google-measure-expectations}
                       created)))
-            (testing "GET returns the test with the Table of its measure, its newest run and whether the user may run it"
-              (is (= (assoc created :table measure-table :last_run nil :can_run true)
+            (testing "POST of another test of the measure with the name is refused with a 400 naming the test"
+              (is (= {:message    (format "This measure already has a test named \"My test\", with id %d." (:id created))
+                      :error-code "measure-test.duplicate-name"}
+                     (mt/user-http-request :crowberto :post 400 "ee/measure-test" (body measure-id)))))
+            (testing "GET returns the test with its measure's Table, newest run and whether the user may run it"
+              (is (= (assoc created :table measure-table :last_run nil :database_refusal nil :can_run true)
                      (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by measure, and gives each test the Table of its measure"
               (is (= [[(:id created) measure-table]]
-                     (map (juxt :id :table) (mt/user-http-request :crowberto :get 200 "ee/measure-test" :measure-id measure-id))))
+                     (map (juxt :id :table)
+                          (mt/user-http-request :crowberto :get 200 "ee/measure-test" :measure-id measure-id))))
               (is (= [] (mt/user-http-request :crowberto :get 200 "ee/measure-test" :measure-id other-id)))
               (is (some #{(:id created)} (map :id (mt/user-http-request :crowberto :get 200 "ee/measure-test")))))
             (testing "PUT changes only the given keys"
@@ -218,18 +224,21 @@
                                     {:entity "measure-test" :id test-id :revision_id creation-id})
               (is (= archived-id (t2/select-one-fn :measure_id :model/MeasureTest :id test-id))))))))))
 
-(deftest list-needs-data-studio-access-test
+(deftest reads-need-data-studio-access-test
   (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder}
         (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                        :model/MeasureTest {test-id :id}    {:measure_id measure-id}]
-          (testing "a user who can read the measure but not enter Data Studio cannot list measure tests"
-            (is (= test-id (:id (mt/user-http-request :rasta :get 200 (str "ee/measure-test/" test-id)))))
+          (testing "premise: the user reads the Table of the measure"
+            (mt/user-http-request :rasta :get 200 (str "table/" (mt/id :people))))
+          (testing "a user who can read the Table but not enter Data Studio can neither list nor read measure tests"
+            (mt/user-http-request :rasta :get 403 (str "ee/measure-test/" test-id))
             (mt/user-http-request :rasta :get 403 "ee/measure-test"))
           (mt/with-data-analyst-role! (mt/user->id :lucky)
-            (testing "a user who can enter Data Studio lists the tests of the measures they can read"
+            (testing "a user who can enter Data Studio lists and reads the tests of the measures they can read"
+              (is (= test-id (:id (mt/user-http-request :lucky :get 200 (str "ee/measure-test/" test-id)))))
               (is (contains? (set (map :id (mt/user-http-request :lucky :get 200 "ee/measure-test"))) test-id)))))))))
 
 (deftest list-measure-tests-statement-count-test
@@ -300,9 +309,9 @@
                   (mt/user-http-request :rasta :get 403 path)))
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                             :perms/create-queries :query-builder-and-native}
-                (testing "a user who may read the measure and write native queries: get and create, but not update or delete"
-                  (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
-                  (mt/user-http-request :rasta :post 200 "ee/measure-test" (assoc (body measure-id) :name (mt/random-name)))
+                (testing "a user who may read the measure and write native queries: create, but not update or delete"
+                  (mt/user-http-request :rasta :post 200 "ee/measure-test"
+                                        (assoc (body measure-id) :name (mt/random-name)))
                   (let [before (measure-tests-state)]
                     (mt/user-http-request :rasta :put 403 path {:name "nope"})
                     (mt/user-http-request :rasta :delete 403 path)
@@ -355,22 +364,25 @@
           (mt/with-model-cleanup [:model/DataTestRun]
             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                           :perms/create-queries :query-builder-and-native}
-              (let [path (str "ee/measure-test/" test-id)
-                    runs #(t2/count :model/DataTestRun :test_type "measure" :test_id test-id)]
-                (testing "control: with the metric's collection readable, the user runs the test"
-                  (mt/with-all-users-permission (str "/collection/" coll-id "/read/")
-                    (is (true? (:can_run (mt/user-http-request :rasta :get 200 path))))
-                    (is (=? {:status "passed"} (mt/user-http-request :rasta :post 200 (str path "/run"))))))
-                (mt/with-non-admin-groups-no-collection-perms coll-id
-                  (testing "premise: the user reads the test and may write native queries on the measure's database"
-                    (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
-                    (mt/with-current-user (mt/user->id :rasta)
-                      (is (false? (boolean (:can_query (t2/hydrate (t2/select-one :model/Measure :id measure-id) :can_query)))))))
-                  (testing "a user who reads the test but may not run the measure's definition may not run the test"
-                    (is (false? (:can_run (mt/user-http-request :rasta :get 200 path))))
-                    (let [before (runs)]
-                      (mt/user-http-request :rasta :post 403 (str path "/run"))
-                      (is (= before (runs))))))))))))))
+              ;; reading one test needs Data Studio access
+              (mt/with-data-analyst-role! (mt/user->id :rasta)
+                (let [path (str "ee/measure-test/" test-id)
+                      runs #(t2/count :model/DataTestRun :test_type "measure" :test_id test-id)]
+                  (testing "control: with the metric's collection readable, the user runs the test"
+                    (mt/with-all-users-permission (str "/collection/" coll-id "/read/")
+                      (is (true? (:can_run (mt/user-http-request :rasta :get 200 path))))
+                      (is (=? {:status "passed"} (mt/user-http-request :rasta :post 200 (str path "/run"))))))
+                  (mt/with-non-admin-groups-no-collection-perms coll-id
+                    (testing "premise: the user reads the test and may write native queries on the measure's database"
+                      (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
+                      (mt/with-current-user (mt/user->id :rasta)
+                        (is (false? (boolean (:can_query (t2/hydrate (t2/select-one :model/Measure :id measure-id)
+                                                                     :can_query)))))))
+                    (testing "a user who reads the test but may not run the measure's definition may not run the test"
+                      (is (false? (:can_run (mt/user-http-request :rasta :get 200 path))))
+                      (let [before (runs)]
+                        (mt/user-http-request :rasta :post 403 (str path "/run"))
+                        (is (= before (runs)))))))))))))))
 
 (def ^:private can-run-flags (partial data-testing.test-util/can-run-flags :measure))
 

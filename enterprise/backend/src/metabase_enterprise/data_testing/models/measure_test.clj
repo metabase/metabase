@@ -60,14 +60,12 @@
   (data-testing.runner/validate-test :measure (testable-measure measure-id) definition))
 
 (defmethod data-testing.test-type/spec :measure [_test-type]
-  {:model               :model/MeasureTest
-   :subject-key         :measure_id
-   :table-subject-model :model/Measure
-   :run-topics          {:start   :event/measure-test-run-start
-                         :timeout :event/measure-test-run-timeout}
+  {:model      :model/MeasureTest
+   :run-topics {:start   :event/measure-test-run-start
+                :timeout :event/measure-test-run-timeout}
    ;; A suite records a typed refusal of the subject as the member's refusal, for a caller who may run the test.
-   :subject             #(testable-measure (:measure_id %))
-   :untested            data-testing.db/untested-measures})
+   :subject    #(testable-measure (:measure_id %))
+   :untested   data-testing.db/untested-measures})
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
@@ -117,14 +115,10 @@
   [measure]
   (data-testing.models/query-database-id (:definition measure)))
 
-(methodical/defmethod t2/batched-hydrate [:model/MeasureTest :table]
-  "Add the Table of each test's measure."
-  [_model k measure-tests]
-  (data-testing.models/with-subject-tables k measure-tests :measure_id :model/Measure))
-
 (defmethod data-testing.models/saved-test-spec :model/MeasureTest [_model]
   {:test-type                :measure
    :subject-key              :measure_id
+   :table-subject-model      :model/Measure
    :subject                  data-testing.db/measure
    :subjects                 data-testing.db/measures-by-ids
    :database-id              measure-database-id

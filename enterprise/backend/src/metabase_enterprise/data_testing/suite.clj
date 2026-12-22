@@ -72,38 +72,38 @@
   [ref->test :- [:map-of TestKey ::data-testing.schema/saved-test]]
   (into {} (mapcat runnable-answers-of-type) (vals (group-by (comp first key) ref->test))))
 
+(mu/defn- saved-test-spec :- [:maybe :map]
+  [test-type :- :keyword]
+  (some-> (:model (data-testing.test-type/spec test-type)) data-testing.test-type/saved-test-spec))
+
 (mu/defn- subject-tables :- [:map-of TestKey [:maybe ::data-testing.schema/subject-table]]
-  "A map from each ref of `ref->test`, as [[saved-tests-by]] returns it, whose test type has a `:table-subject-model`,
-  to the Table of its saved test's subject, or nil."
+  "A map from each ref whose test type has a `:table-subject-model` to the Table of the subject of that ref's saved
+  test. `ref->test` is what [[saved-tests-by]] returns."
   [ref->test :- [:map-of TestKey ::data-testing.schema/saved-test]]
   (into {}
         (mapcat (fn [[test-type entries]]
-                  (when-let [{:keys [subject-key table-subject-model]} (data-testing.test-type/spec test-type)]
-                    (when table-subject-model
-                      (let [tables (u/index-by :subject_id #(dissoc % :subject_id)
-                                               (data-testing.db/subject-tables
-                                                table-subject-model
-                                                (into [] (comp (map (comp subject-key val)) (distinct)) entries)))]
-                        (for [[ref saved-test] entries]
-                          [ref (get tables (subject-key saved-test))]))))))
+                  (when (:table-subject-model (saved-test-spec test-type))
+                    (map (fn [[test-ref] saved-test] [test-ref (:table saved-test)])
+                         entries
+                         (t2/hydrate (mapv val entries) :table)))))
         (group-by (comp first key) ref->test)))
 
 (mu/defn- member-response :- ::data-testing.schema/test-suite.member.response
-  "`member` as the current user sees it, given `saved-test`, the test it names, or nil, and `ref->table`, as
-  [[subject-tables]] returns it."
+  "`suite-member` as the current user sees it. `saved-test` is the test that it names, or nil. `ref->table` is what
+  [[subject-tables]] returns."
   [{:keys [test_type] :as suite-member} :- ::data-testing.schema/test-suite.member
    saved-test                           :- [:maybe ::data-testing.schema/saved-test]
    ref->table                           :- [:map-of TestKey [:maybe ::data-testing.schema/subject-table]]]
-  (let [member (select-keys suite-member [:test_type :test_entity_id :position])
-        ref    (member-ref suite-member)]
+  (let [member   (select-keys suite-member [:test_type :test_entity_id :position])
+        test-ref (member-ref suite-member)]
     (cond
       (nil? saved-test)          (assoc member :status :missing)
       (mi/can-read? saved-test)  (cond-> (assoc member
                                                 :status     :readable
                                                 :test_id    (:id saved-test)
                                                 :name       (:name saved-test)
-                                                :subject_id (get saved-test (:subject-key (data-testing.test-type/spec test_type))))
-                                   (contains? ref->table ref) (assoc :table (get ref->table ref)))
+                                                :subject_id (get saved-test (:subject-key (saved-test-spec test_type))))
+                                   (contains? ref->table test-ref) (assoc :table (get ref->table test-ref)))
       :else                      (assoc member :status :unreadable))))
 
 (mu/defn suite-responses :- [:sequential ::data-testing.schema/test-suite.response]

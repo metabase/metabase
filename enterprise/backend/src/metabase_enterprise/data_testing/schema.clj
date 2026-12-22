@@ -203,10 +203,7 @@
 
 (mr/def ::test-fixture.using-test.table
   "The table of the segment or measure of a test that names a test fixture, nil when that table is gone."
-  [:maybe [:map {:closed true}
-           [:id     ::lib.schema.id/table]
-           [:db_id  ::lib.schema.id/database]
-           [:schema [:maybe :string]]]])
+  [:maybe ::subject-table])
 
 (defn- using-test-schema
   [test-type subject-id-schema & details]
@@ -546,6 +543,48 @@
   "A saved test of any subject type."
   [:or ::transform-test ::card-test ::action-test ::segment-test ::measure-test])
 
+(defn- with-synced-collection
+  "`row-schema`, whose `:collection` can also be what hydrating `:effective_ancestors` leaves on a row in no Collection:
+  a map with that key alone, without the `:id` of a Collection."
+  [row-schema]
+  [:merge
+   row-schema
+   [:map [:collection {:optional true} [:or
+                                        :metabase.collections.schema/collection-or-root
+                                        [:map {:closed true} [:effective_ancestors [:sequential :any]]]]]]])
+
+(defn- synced-table-subject-test
+  "The schema `test-schema` of a test as remote sync lists it, its subject of `subject-schema` under `subject-key` with
+  its Table and the Table's Collection."
+  [test-schema subject-key subject-schema]
+  [:merge
+   test-schema
+   [:map [subject-key {:optional true}
+          [:maybe [:merge
+                   subject-schema
+                   [:map [:table {:optional true}
+                          [:maybe (with-synced-collection :metabase.warehouse-schema.schema/table)]]]]]]]])
+
+(mr/def ::transform-test.synced-item
+  "A transform test as remote sync lists it."
+  [:merge
+   ::transform-test
+   [:map [:transform {:optional true} [:maybe (with-synced-collection :metabase.transforms.schema/transform)]]]])
+
+(mr/def ::card-test.synced-item
+  "A card test as remote sync lists it."
+  [:merge
+   ::card-test
+   [:map [:card {:optional true} [:maybe (with-synced-collection :metabase.queries.schema/card)]]]])
+
+(mr/def ::segment-test.synced-item
+  "A segment test as remote sync lists it."
+  (synced-table-subject-test ::segment-test :segment :metabase.segments.schema/segment))
+
+(mr/def ::measure-test.synced-item
+  "A measure test as remote sync lists it."
+  (synced-table-subject-test ::measure-test :measure :metabase.measures.schema/measure))
+
 (mr/def ::run-status
   "The persisted lifecycle state of a test run."
   [:enum {:decode/normalize lib.schema.common/normalize-keyword}
@@ -640,31 +679,31 @@
 (mr/def ::subject-table
   "The Table of a segment or measure test's subject, with the Database and schema that a link to it needs."
   [:map {:closed true}
-   [:id     ms/PositiveInt]
-   [:db_id  ms/PositiveInt]
+   [:id     ::lib.schema.id/table]
+   [:db_id  ::lib.schema.id/database]
    [:schema [:maybe :string]]])
 
 (mr/def ::segment-test.response
-  "A segment test as the read endpoints return it, with the Table of its segment, its newest run and `can_run`: whether the current user has the
-  permissions that a run needs, the segment is not archived, and the user may read the test fixtures that the inputs
-  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an
-  input that lacks a column the segment reads."
+  "A segment test as the read endpoints return it, with the Table of its segment, its newest run, `database_refusal`
+  and `can_run`. The last two mean for a segment what `::card-test.response` says they mean for a card."
   [:merge
    ::segment-test
    [:map {:closed true}
-    [:table    [:maybe ::subject-table]]
-    [:last_run [:maybe ::data-test-run]]
-    [:can_run  :boolean]]])
+    [:table            [:maybe ::subject-table]]
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::measure-test.response
-  "A measure test as the read endpoints return it, with the Table of its measure, its newest run and `can_run`. `can_run` means for a measure
-  what `::segment-test.response` says it means for a segment."
+  "A measure test as the read endpoints return it, with the Table of its measure, its newest run, `database_refusal`
+  and `can_run`. The last two mean for a measure what `::card-test.response` says they mean for a card."
   [:merge
    ::measure-test
    [:map {:closed true}
-    [:table    [:maybe ::subject-table]]
-    [:last_run [:maybe ::data-test-run]]
-    [:can_run  :boolean]]])
+    [:table            [:maybe ::subject-table]]
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::test-suite.member.request
   "A test in a suite, as a client names it: by its type and either its id or its entity id."
@@ -747,9 +786,9 @@
    {:required [:id :suite_id :test_type :test_entity_id :position]}))
 
 (mr/def ::test-suite.member.response
-  "A test in a suite as the API returns it. `:status` says whether the test exists and the caller can read it; only a
-  `:readable` member has its `:test_id`, `:name` and `:subject_id`, the id of the thing the test checks. A readable
-  Segment or Measure test also has the `:table` of its Segment or Measure, or nil."
+  "A test in a suite as the API returns it. `:status` says whether the test exists and the caller can read it.
+  `:subject_id` is the id of the thing the test checks. Of the readable members, only segment and measure tests have
+  `:table`, the Table of their segment or measure, or nil when that was deleted during the request."
   [:multi {:dispatch (comp keyword :status)}
    [:readable   [:map {:closed true}
                  [:test_type      :keyword]
@@ -767,7 +806,8 @@
                   [:status         [:enum :unreadable :missing]]]]])
 
 (mr/def ::test-suite.response
-  "A test suite as the API returns it, with its members in order, and its newest run, or nil when it has never run."
+  "A test suite as the API returns it, with its members in order and its newest run. `:last_run` is nil when the suite
+  has never run, or when run retention has deleted its runs."
   [:merge
    ::test-suite
    [:map {:closed true}
@@ -883,7 +923,7 @@
     [:result  {:optional true} ::run-result]]])
 
 (mr/def ::test-suite.last-run
-  "The newest run of a test suite, without its members."
+  "The newest run of a test suite."
   [:map {:closed true}
    [:id         ms/PositiveInt]
    [:status     ::run-status]

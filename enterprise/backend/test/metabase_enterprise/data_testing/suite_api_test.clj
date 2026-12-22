@@ -8,6 +8,8 @@
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.models.collection :as collection]
+   [metabase.lib.core :as lib]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
@@ -125,16 +127,17 @@
 (deftest member-subjects-test
   (mt/with-premium-features #{:transforms-testing}
     (mt/with-temp [:model/Card        {card-id :id}         {}
-                   :model/CardTest    {card-eid :entity_id} {:card_id card-id :name "Card"}
-                   :model/Segment     {segment-id :id}      (data-testing.test-util/segment-on (mt/id :people) "A segment")
-                   :model/SegmentTest {segment-eid :entity_id} {:segment_id segment-id :name "Segment"}
-                   :model/Measure     {measure-id :id}      (data-testing.test-util/measure-on (mt/id :venues) "A measure")
-                   :model/MeasureTest {measure-eid :entity_id} {:measure_id measure-id :name "Measure"}
-                   :model/TestSuite   {suite-id :id}        {:name "Suite"}]
-      (t2/insert! :model/TestSuiteMember [{:suite_id suite-id :test_type :card :test_entity_id card-eid :position 0}
-                                          {:suite_id suite-id :test_type :segment :test_entity_id segment-eid :position 1}
-                                          {:suite_id suite-id :test_type :measure :test_entity_id measure-eid :position 2}])
-      (let [table   (fn [table-id] (into {} (t2/select-one [:model/Table :id :db_id :schema] :id table-id)))
+                   :model/CardTest    {card-eid :entity_id} {:card_id card-id :name "Puffin"}
+                   :model/Segment     {segment-id :id}      (data-testing.test-util/segment-on (mt/id :people) "Herons")
+                   :model/SegmentTest {segment-eid :entity_id} {:segment_id segment-id :name "Heron"}
+                   :model/Measure     {measure-id :id}      (data-testing.test-util/measure-on (mt/id :venues) "Owls")
+                   :model/MeasureTest {measure-eid :entity_id} {:measure_id measure-id :name "Owl"}
+                   :model/TestSuite   {suite-id :id}        {:name "Aviary"}]
+      (t2/insert! :model/TestSuiteMember
+                  [{:suite_id suite-id :test_type :card :test_entity_id card-eid :position 0}
+                   {:suite_id suite-id :test_type :segment :test_entity_id segment-eid :position 1}
+                   {:suite_id suite-id :test_type :measure :test_entity_id measure-eid :position 2}])
+      (let [table  (fn [table-id] (into {} (t2/select-one [:model/Table :id :db_id :schema] :id table-id)))
             members [{:test_entity_id card-eid :subject_id card-id}
                      {:test_entity_id segment-eid :subject_id segment-id :table (table (mt/id :people))}
                      {:test_entity_id measure-eid :subject_id measure-id :table (table (mt/id :venues))}]]
@@ -145,8 +148,9 @@
         (testing "GET / gives the same"
           (is (= members
                  (->> (mt/user-http-request :crowberto :get 200 "ee/test-suite")
-                      (filter #(= suite-id (:id %)))
-                      first :members (map #(select-keys % [:test_entity_id :subject_id :table]))))))))))
+                      (m/find-first #(= suite-id (:id %)))
+                      :members
+                      (map #(select-keys % [:test_entity_id :subject_id :table]))))))))))
 
 (deftest permissions-test
   (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
@@ -331,14 +335,193 @@
                     (mt/user-http-request :crowberto :get 200 "ee/test-suite")
                     (call-count)))]
       (mt/with-temp [:model/TestSuite    {suite-1 :id} {}
-                     :model/TestSuiteRun _             {:suite_id suite-1 :status :passed}]
+                     :model/TestSuiteRun _             {:suite_id suite-1}]
         (calls)
         (let [one-suite (calls)]
           (mt/with-temp [:model/TestSuite    {suite-2 :id} {}
                          :model/TestSuite    {suite-3 :id} {}
-                         :model/TestSuiteRun _             {:suite_id suite-2 :status :passed}
-                         :model/TestSuiteRun _             {:suite_id suite-3 :status :failed}]
-            (testing "premise: every listed suite has its last run"
-              (is (every? :last_run (mt/user-http-request :crowberto :get 200 "ee/test-suite"))))
+                         :model/TestSuiteRun _             {:suite_id suite-2}
+                         :model/TestSuiteRun _             {:suite_id suite-3}]
+            (testing "premise: each of the three suites has its last run"
+              (is (= #{suite-1 suite-2 suite-3}
+                     (->> (mt/user-http-request :crowberto :get 200 "ee/test-suite")
+                          (filter :last_run)
+                          (into #{} (comp (map :id) (filter #{suite-1 suite-2 suite-3})))))))
             (testing "listing three suites with runs sends as many statements as listing one"
               (is (= one-suite (calls))))))))))
+
+(defn- member-of
+  "The member with `eid` of the suite `suite-id`, as `user` gets it from GET /:id."
+  [user suite-id eid]
+  (some #(when (= eid (:test_entity_id %)) %)
+        (:members (mt/user-http-request user :get 200 (str "ee/test-suite/" suite-id)))))
+
+(deftest transform-and-action-members-have-subject-id-test
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
+    (mt/with-temporary-setting-values [transforms-enabled true]
+      (mt/with-temp [:model/Transform     {transform-id :id}
+                     {:name   "Transform"
+                      :source {:type :query, :query (lib/native-query (mt/metadata-provider) "SELECT 1")}
+                      :target {:type "table", :schema "PUBLIC", :name "suite_member_out", :database (mt/id)}}
+                     :model/TransformTest {transform-eid :entity_id} {:transform_id transform-id :name "Transform"}
+                     :model/Card          {model-id :id}
+                     {:type :model, :dataset_query (data-testing.test-util/table-query :venues)}
+                     :model/Action        {action-id :id}            {:type :implicit :model_id model-id :name "Action"
+                                                                      :parameters [] :visualization_settings {}}
+                     :model/ImplicitAction _                         {:action_id action-id :kind "row/create"}
+                     :model/ActionTest    {action-eid :entity_id}    {:action_id action-id :name "Action test"}
+                     :model/TestSuite     {suite-id :id}             {:name "Suite"}]
+        (t2/insert! :model/TestSuiteMember
+                    [{:suite_id suite-id :test_type :transform :test_entity_id transform-eid :position 0}
+                     {:suite_id suite-id :test_type :action :test_entity_id action-eid :position 1}])
+        (testing "premise: both members are readable to the admin"
+          (is (= ["readable" "readable"]
+                 (->> (mt/user-http-request :crowberto :get 200 (str "ee/test-suite/" suite-id))
+                      :members
+                      (map :status)))))
+        (testing "a transform member has the id of its transform, and no table"
+          (is (= {:subject_id transform-id}
+                 (select-keys (member-of :crowberto suite-id transform-eid) [:subject_id :table]))))
+        (testing "an action member has the id of its action, and no table"
+          (is (= {:subject_id action-id}
+                 (select-keys (member-of :crowberto suite-id action-eid) [:subject_id :table]))))))))
+
+(deftest list-statements-do-not-grow-with-segment-and-measure-members-test
+  (mt/with-premium-features #{:transforms-testing}
+    (let [calls      (fn []
+                       (t2/with-call-count [call-count]
+                         (mt/user-http-request :crowberto :get 200 "ee/test-suite")
+                         (call-count)))
+          add-member (fn [suite-id test-type eid position]
+                       (t2/insert! :model/TestSuiteMember {:suite_id suite-id :test_type test-type
+                                                           :test_entity_id eid :position position}))]
+      (mt/with-temp [:model/Segment     {segment-1 :id}
+                     (data-testing.test-util/segment-on (mt/id :people) "Segment 1")
+                     :model/SegmentTest {seg-eid-1 :entity_id} {:segment_id segment-1 :name "S1"}
+                     :model/Measure     {measure-1 :id}
+                     (data-testing.test-util/measure-on (mt/id :venues) "Measure 1")
+                     :model/MeasureTest {mea-eid-1 :entity_id} {:measure_id measure-1 :name "M1"}
+                     :model/TestSuite   {suite-1 :id}     {:name "Suite 1"}]
+        (add-member suite-1 :segment seg-eid-1 0)
+        (add-member suite-1 :measure mea-eid-1 1)
+        (calls)
+        (let [one-each (calls)]
+          (mt/with-temp [:model/Segment     {segment-2 :id}
+                         (data-testing.test-util/segment-on (mt/id :people) "Segment 2")
+                         :model/Segment     {segment-3 :id}
+                         (data-testing.test-util/segment-on (mt/id :checkins) "Segment 3")
+                         :model/SegmentTest {seg-eid-2 :entity_id} {:segment_id segment-2 :name "S2"}
+                         :model/SegmentTest {seg-eid-3 :entity_id} {:segment_id segment-3 :name "S3"}
+                         :model/Measure     {measure-2 :id}
+                         (data-testing.test-util/measure-on (mt/id :venues) "Measure 2")
+                         :model/MeasureTest {mea-eid-2 :entity_id} {:measure_id measure-2 :name "M2"}
+                         :model/TestSuite   {suite-2 :id}     {:name "Suite 2"}]
+            (add-member suite-1 :segment seg-eid-2 2)
+            (add-member suite-2 :segment seg-eid-3 0)
+            (add-member suite-2 :measure mea-eid-2 1)
+            (testing "each segment and measure member has the Table of its own subject"
+              (is (= {seg-eid-1 (mt/id :people)
+                      seg-eid-2 (mt/id :people)
+                      seg-eid-3 (mt/id :checkins)
+                      mea-eid-1 (mt/id :venues)
+                      mea-eid-2 (mt/id :venues)}
+                     (->> (mt/user-http-request :crowberto :get 200 "ee/test-suite")
+                          (filter (comp #{suite-1 suite-2} :id))
+                          (mapcat :members)
+                          (into {} (map (juxt :test_entity_id (comp :id :table))))))))
+            (testing "listing suites with more segment and measure members sends as many statements"
+              (is (= one-each (calls))))))))))
+
+(deftest unreadable-members-have-neither-subject-id-nor-table-test
+  (let [absent (symbol "nil #_\"key is not present.\"")]
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (mt/with-non-admin-groups-no-root-collection-perms
+          (mt/with-data-analyst-role! (mt/user->id :lucky)
+            (mt/with-temp [:model/Collection    {coll-id :id}        {}
+                           :model/Collection    {hidden-coll-id :id} {}
+                           :model/Segment       {open-segment :id}
+                           (data-testing.test-util/segment-on (mt/id :venues) "Readable segment")
+                           :model/Segment       {shut-segment :id}
+                           (data-testing.test-util/segment-on (mt/id :people) "Unreadable segment")
+                           :model/SegmentTest   {open-segment-eid :entity_id}
+                           {:segment_id open-segment :name "Readable"}
+                           :model/SegmentTest   {shut-segment-eid :entity_id}
+                           {:segment_id shut-segment :name "Unreadable"}
+                           :model/Measure       {open-measure :id}
+                           (data-testing.test-util/measure-on (mt/id :venues) "Readable measure")
+                           :model/Measure       {shut-measure :id}
+                           (data-testing.test-util/measure-on (mt/id :people) "Unreadable measure")
+                           :model/MeasureTest   {open-measure-eid :entity_id}
+                           {:measure_id open-measure :name "Readable"}
+                           :model/MeasureTest   {shut-measure-eid :entity_id}
+                           {:measure_id shut-measure :name "Unreadable"}
+                           :model/Transform     {transform-id :id}   {}
+                           :model/TransformTest {transform-eid :entity_id}
+                           {:transform_id transform-id :name "Transform"}
+                           :model/TestSuite     {suite-id :id}       {:name "Suite"}]
+              (mt/with-actions [_ {:type          :model
+                                   :dataset_query (data-testing.test-util/table-query :categories)
+                                   :collection_id coll-id}
+                                {open-action :action-id} {:type :implicit :kind "row/update"}]
+                (mt/with-actions [_ {:type          :model
+                                     :dataset_query (data-testing.test-util/table-query :categories)
+                                     :collection_id hidden-coll-id}
+                                  {shut-action :action-id} {:type :implicit :kind "row/update"}]
+                  (mt/with-temp [:model/ActionTest {open-action-eid :entity_id}
+                                 {:action_id open-action :name "Readable"}
+                                 :model/ActionTest {shut-action-eid :entity_id}
+                                 {:action_id shut-action :name "Unreadable"}]
+                    (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+                    (t2/insert! :model/TestSuiteMember
+                                [{:suite_id suite-id :test_type :segment :test_entity_id open-segment-eid :position 0}
+                                 {:suite_id suite-id :test_type :segment :test_entity_id shut-segment-eid :position 1}
+                                 {:suite_id suite-id :test_type :measure :test_entity_id open-measure-eid :position 2}
+                                 {:suite_id suite-id :test_type :measure :test_entity_id shut-measure-eid :position 3}
+                                 {:suite_id suite-id :test_type :transform :test_entity_id transform-eid :position 4}
+                                 {:suite_id suite-id :test_type :action :test_entity_id open-action-eid :position 5}
+                                 {:suite_id suite-id :test_type :action :test_entity_id shut-action-eid :position 6}])
+                    (let [members-of (fn []
+                                       (let [by-eid (fn [members] (m/index-by :test_entity_id members))]
+                                         [(->> (mt/user-http-request :lucky :get 200 (str "ee/test-suite/" suite-id))
+                                               :members
+                                               by-eid)
+                                          (->> (mt/user-http-request :lucky :get 200 "ee/test-suite")
+                                               (m/find-first #(= suite-id (:id %)))
+                                               :members
+                                               by-eid)]))
+                          orig-can-read (mt/original-fn #'collection/hydrate-table-content-can-read)
+                          hide-people (fn [row]
+                                        (cond-> row
+                                          (and row (= (mt/id :people) (:table_id row)))
+                                          (vary-meta assoc :can_read false)))
+                          without-people (fn [thunk]
+                                           (mt/with-dynamic-fn-redefs [collection/hydrate-table-content-can-read
+                                                                       #(map hide-people (orig-can-read %))]
+                                             (thunk)))
+                          table        (fn [table-id]
+                                         (into {} (t2/select-one [:model/Table :id :db_id :schema] :id table-id)))]
+                      (doseq [[endpoint members] (map vector ["GET /:id" "GET /"] (without-people members-of))]
+                        (testing endpoint
+                          (testing "a Segment or Measure test on an unreadable Table has neither subject_id nor table"
+                            (is (=? {shut-segment-eid {:status "unreadable" :subject_id absent :table absent}
+                                     shut-measure-eid {:status "unreadable" :subject_id absent :table absent}}
+                                    (select-keys members [shut-segment-eid shut-measure-eid]))))
+                          (testing "control: those of a Table the user reads have both"
+                            (let [venues (table (mt/id :venues))]
+                              (is (=? {open-segment-eid {:status "readable" :subject_id open-segment :table venues}
+                                       open-measure-eid {:status "readable" :subject_id open-measure :table venues}}
+                                      (select-keys members [open-segment-eid open-measure-eid])))))
+                          (testing "an action test of a Model the user cannot read has neither subject_id nor table"
+                            (is (=? {shut-action-eid {:status "unreadable" :subject_id absent :table absent}}
+                                    (select-keys members [shut-action-eid]))))
+                          (testing "control: an action test of a Model the user reads has subject_id and no table"
+                            (is (=? {open-action-eid {:status "readable" :subject_id open-action :table absent}}
+                                    (select-keys members [open-action-eid]))))
+                          (testing "control: a transform test the user can read has subject_id and no table"
+                            (is (=? {transform-eid {:status "readable" :subject_id transform-id :table absent}}
+                                    (select-keys members [transform-eid]))))))
+                      (testing "a transform test the user cannot read has neither subject_id nor table"
+                        (doseq [members (mt/with-no-data-perms-for-all-users! (members-of))]
+                          (is (=? {transform-eid {:status "unreadable" :subject_id absent :table absent}}
+                                  (select-keys members [transform-eid]))))))))))))))))

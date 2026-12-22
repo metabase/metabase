@@ -610,13 +610,16 @@
                    :members           [{:status "missing" :position 0}]}
                   (mt/user-http-request :crowberto :get 200 (run-path suite-id run-id)))))
         (testing "a run of another suite is a 404"
-          (mt/user-http-request :crowberto :get 404 (run-path suite-id other-run)))
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 (run-path suite-id other-run)))))
         (testing "a run that does not exist is a 404"
           (let [no-run (inc (t2/select-one-fn :max-id [:model/TestSuiteRun [[:max :id] :max-id]]))]
-            (mt/user-http-request :crowberto :get 404 (run-path suite-id no-run))))
+            (is (= "Not found."
+                   (mt/user-http-request :crowberto :get 404 (run-path suite-id no-run))))))
         (testing "a suite that does not exist is a 404"
           (let [no-suite (inc (t2/select-one-fn :max-id [:model/TestSuite [[:max :id] :max-id]]))]
-            (mt/user-http-request :crowberto :get 404 (run-path no-suite run-id))))
+            (is (= "Not found."
+                   (mt/user-http-request :crowberto :get 404 (run-path no-suite run-id))))))
         (testing "a user who cannot enter Data Studio cannot read the run"
           (mt/user-http-request :rasta :get 403 (run-path suite-id run-id)))
         (testing "a Data Studio user can"
@@ -636,7 +639,7 @@
                                                                        :status         :error
                                                                        :error          {:message "SECRET_MARKER"}}]}]
       (let [one-run (mt/user-http-request :crowberto :get 200 (str (runs-path suite-id) "/" run-id))]
-        (testing "premise: the run and its member are returned"
-          (is (=? {:id run-id :members [{:status "error" :position 0}]} one-run)))
         (testing "the error of a member whose test is gone is withheld, even from the admin who started the run"
-          (is (not (contains? (first (:members one-run)) :error))))))))
+          (is (=? {:id      run-id
+                   :members [{:status "error" :position 0 :error (symbol "nil #_\"key is not present.\"")}]}
+                  one-run)))))))

@@ -62,14 +62,12 @@
   (data-testing.runner/validate-test :segment (testable-segment segment-id) definition))
 
 (defmethod data-testing.test-type/spec :segment [_test-type]
-  {:model               :model/SegmentTest
-   :subject-key         :segment_id
-   :table-subject-model :model/Segment
-   :run-topics          {:start   :event/segment-test-run-start
-                         :timeout :event/segment-test-run-timeout}
+  {:model      :model/SegmentTest
+   :run-topics {:start   :event/segment-test-run-start
+                :timeout :event/segment-test-run-timeout}
    ;; A suite records a typed refusal of the subject as the member's refusal, for a caller who may run the test.
-   :subject             #(testable-segment (:segment_id %))
-   :untested            data-testing.db/untested-segments})
+   :subject    #(testable-segment (:segment_id %))
+   :untested   data-testing.db/untested-segments})
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
@@ -118,14 +116,10 @@
   [segment]
   (data-testing.models/query-database-id (:definition segment)))
 
-(methodical/defmethod t2/batched-hydrate [:model/SegmentTest :table]
-  "Add the Table of each test's segment."
-  [_model k segment-tests]
-  (data-testing.models/with-subject-tables k segment-tests :segment_id :model/Segment))
-
 (defmethod data-testing.models/saved-test-spec :model/SegmentTest [_model]
   {:test-type                :segment
    :subject-key              :segment_id
+   :table-subject-model      :model/Segment
    :subject                  data-testing.db/segment
    :subjects                 data-testing.db/segments-by-ids
    :database-id              segment-database-id
