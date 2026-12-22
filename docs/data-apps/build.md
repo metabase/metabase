@@ -275,6 +275,47 @@ Allow only sites that you trust, because the app can send a site any data that t
 
 Requests to external sites goes from the browser of the person who opens the app, not from Metabase. So that person's browser must be able to reach the site, and **the app has no safe place for an API key**: a key in the app's code goes into the app's bundle, and the bundle goes to your repository and to _each person who opens the app._
 
+## Let people download part of an app as a PDF
+
+Ask your agent for a button that downloads part of the app, like a report, as a PDF. For example:
+
+```text
+Add a "Download PDF" button to the orders-overview app that saves the monthly report section as monthly-report.pdf.
+```
+
+The app's sandbox blocks what PDF libraries need to create and download a file. Instead, your agent can use the `exportToPdf` function from the modular embedding SDK:
+
+```tsx
+import { exportToPdf } from "@metabase/embedding-sdk-react/data-app";
+import { useRef } from "react";
+
+export function MonthlyReport() {
+  const reportRef = useRef<HTMLDivElement>(null);
+
+  const handleDownload = async () => {
+    if (reportRef.current) {
+      await exportToPdf(reportRef.current, { fileName: "monthly-report.pdf" });
+    }
+  };
+
+  return (
+    <div>
+      <button type="button" onClick={handleDownload}>
+        Download PDF
+      </button>
+      <div ref={reportRef}>
+        <section>Revenue</section>
+        <section>Orders</section>
+      </div>
+    </div>
+  );
+}
+```
+
+The PDF is an image of the element that you pass to `exportToPdf`, so people can't select its text. Metabase splits long content into pages between the element's children, or between the rows of a Metabase table.
+
+Call `exportToPdf` from a click handler. If the person hasn't just clicked something, `exportToPdf` throws an error.
+
 ## Have fun
 
 Ask your agent for any style you like. You can even travel through time:
