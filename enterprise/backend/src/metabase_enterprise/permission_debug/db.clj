@@ -145,17 +145,26 @@
                                            :group_id [:in group-ids] :object [:in %])
                         objects)))
 
+(def ^:private table-with-database-select
+  "The `:id`, `:db_id`, `:schema`, `:name` (the display name) and `:db_name` of Tables."
+  {:select [:t.id :t.db_id :t.schema [:t.display_name :name] [:db.name :db_name]]
+   :from   [[(t2/table-name :model/Table) :t]]
+   :join   [[:metabase_database :db] [:= :t.db_id :db.id]]})
+
 (mu/defn tables-with-database
   "The `:id`, `:db_id`, `:schema`, `:name` (the display name) and `:db_name` of the Tables with `table-ids`, in ID
-  order. The ids are read in partitions, as a check of a Database gives all its Tables."
+  order. The ids are read in partitions."
   [table-ids :- [:set ::lib.schema.id/table]]
   (when (seq table-ids)
-    (sort-by :id (mdb/select-batched
-                  #(t2/query {:select [:t.id :t.db_id :t.schema [:t.display_name :name] [:db.name :db_name]]
-                              :from   [[(t2/table-name :model/Table) :t]]
-                              :join   [[:metabase_database :db] [:= :t.db_id :db.id]]
-                              :where  [:in :t.id %]})
-                  (vec table-ids)))))
+    (sort-by :id (mdb/select-batched #(t2/query (assoc table-with-database-select :where [:in :t.id %]))
+                                     (vec table-ids)))))
+
+(mu/defn active-tables-of-database
+  "The active Tables of the Database with `database-id`, as [[tables-with-database]] gives them."
+  [database-id :- ::lib.schema.id/database]
+  (t2/query (assoc table-with-database-select
+                   :where    [:and [:= :t.db_id database-id] [:= :t.active true]]
+                   :order-by [[:t.id :asc]])))
 
 (mu/defn active-table-ids-of-database
   "The ids of the active Tables of the Database with `database-id`."
@@ -194,6 +203,21 @@
                                                  :group_id [:in %]
                                                  :db_id    [:in database-ids])
                                      (vec group-ids)))))
+
+(mu/defn unrestricted-view-data-groups
+  "The set of `[database-id group-id]` of the groups with `group-ids` that have a Database-level row of unrestricted
+  View data on the Databases with `database-ids`. Enforcement of connection impersonation reads the same rows: such a
+  group lifts the impersonation of another group. The group ids are read in partitions."
+  [group-ids    :- [:sequential ms/PositiveInt]
+   database-ids :- [:set ::lib.schema.id/database]]
+  (when (seq database-ids)
+    (set (mdb/select-batched #(t2/select-fn-vec (juxt :db_id :group_id) [:model/DataPermissions :db_id :group_id]
+                                                :group_id   [:in %]
+                                                :db_id      [:in database-ids]
+                                                :table_id   nil
+                                                :perm_type  :perms/view-data
+                                                :perm_value :unrestricted)
+                             (vec group-ids)))))
 
 (mu/defn routers
   "The DatabaseRouters of the Databases with `database-ids`, each with its `:name`, in Database id order. The ids are

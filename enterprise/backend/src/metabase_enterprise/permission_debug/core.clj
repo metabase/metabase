@@ -21,10 +21,9 @@
   collection-reasons
   database-reasons
   group-collection-reasons
-  group-table-reasons
+  single-table-reasons
   subject-group
   subject-groups-named
   subject-user
   subject-users-named
-  table-reasons
   user-routes])

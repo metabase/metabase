@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.permission-debug.db :as permission-debug.db]
+   [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -17,6 +18,8 @@
                  :model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "x"}
                  :model/DatabaseRouter _ {:database_id db-2 :user_attribute "y"}
                  :model/DatabaseRouter _ {:database_id db-3 :user_attribute "z"}]
+    (doseq [group-id [group-1 group-2 group-3]]
+      (perms/set-database-permission! group-id (mt/id) :perms/view-data :unrestricted))
     (let [table-ids (set (t2/select-pks-vec :model/Table :db_id (mt/id)))
           field-ids (set (take 5 (t2/select-pks-vec :model/Field :table_id [:in table-ids])))
           db-ids    #{(mt/id) db-2 db-3}]
@@ -24,7 +27,9 @@
         (doseq [[label f] {"tables"         #(permission-debug.db/tables-with-database table-ids)
                            "field labels"   #(permission-debug.db/field-labels field-ids)
                            "impersonations" #(permission-debug.db/impersonations #{group-1 group-2 group-3} db-ids)
-                           "routers"        #(permission-debug.db/routers db-ids)}]
+                           "routers"        #(permission-debug.db/routers db-ids)
+                           "unrestricted"   #(permission-debug.db/unrestricted-view-data-groups
+                                              [group-1 group-2 group-3] #{(mt/id)})}]
           (testing label
             (is (< 2 (count (f))))
             (is (= (f) (mt/with-partition-size 2 (f))))

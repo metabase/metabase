@@ -641,14 +641,16 @@
       (perms/set-table-permission! group (mt/id :venues) :perms/view-data :legacy-no-self-service)
       (perms/set-table-permission! (perms/all-users-group) (mt/id :venues) :perms/view-data :blocked)
       (testing "a blocked View data of All Users overrides a legacy View data of the group"
-        (is (=? {:view-data {:value "legacy-no-self-service" :with-baseline "blocked"}}
-                (reasons/group-table-reasons group (mt/id :venues))))
+        (is (=? {:effective     {:view-data {(mt/id :venues) :legacy-no-self-service}}
+                 :with-baseline {:view-data {(mt/id :venues) :blocked}}}
+                (reasons/single-table-reasons {:group group} (mt/id :venues))))
         (is (= :blocked (get-in (reasons/database-reasons {:group group} (mt/id))
                                 [:with-baseline :view-data (mt/id :venues)]))))
       (testing "but not an unrestricted View data of the group"
         (perms/set-table-permission! group (mt/id :venues) :perms/view-data :unrestricted)
-        (is (=? {:view-data {:value "unrestricted" :with-baseline "unrestricted"}}
-                (reasons/group-table-reasons group (mt/id :venues))))))))
+        (is (=? {:effective     {:view-data {(mt/id :venues) :unrestricted}}
+                 :with-baseline {:view-data {(mt/id :venues) :unrestricted}}}
+                (reasons/single-table-reasons {:group group} (mt/id :venues))))))))
 
 (deftest group-with-baseline-without-a-row-agrees-with-enforcement-test
   (mt/with-no-data-perms-for-all-users!
@@ -664,8 +666,9 @@
                         (mt/id :venues))]
         (testing "a missing View data row of All Users does not block the group's legacy View data"
           (is (= :legacy-no-self-service person))
-          (is (=? {:view-data {:value "legacy-no-self-service" :with-baseline (name person)}}
-                  (reasons/group-table-reasons group (mt/id :venues))))
+          (is (=? {:effective     {:view-data {(mt/id :venues) :legacy-no-self-service}}
+                   :with-baseline {:view-data {(mt/id :venues) person}}}
+                  (reasons/single-table-reasons {:group group} (mt/id :venues))))
           (is (= person (get-in (reasons/database-reasons {:group group} (mt/id))
                                 [:with-baseline :view-data (mt/id :venues)]))))))))
 
@@ -698,6 +701,16 @@
                                                      (assoc :perm_value :query-builder-and-native)))))
           (is (true? (person-native?)))
           (is (= {:value true :with-baseline true} (group-native))))))))
+
+(deftest admin-in-an-impersonated-group-test
+  (testing "the connection impersonation of a group is not in effect for an admin in it"
+    (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "Analysts"}
+                   :model/User {user-id :id} {:is_superuser true}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                   :model/ConnectionImpersonation _ {:group_id group-id :db_id (mt/id) :attribute "db_role"}]
+      (is (=? {:impersonations [{:group-id group-id :enforced? false}]
+               :refusals       empty?}
+              (reasons/table-reasons user-id [(mt/id :venues)]))))))
 
 (deftest table-reasons-statement-count-test
   (mt/with-no-data-perms-for-all-users!

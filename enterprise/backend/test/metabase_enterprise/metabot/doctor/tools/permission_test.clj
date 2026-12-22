@@ -165,6 +165,38 @@
                    (line-with out "- \"Analysts\"")))
             (is (not (line-with out "A member without the login attribute gets an error")))))))))
 
+(deftest person-policy-lifted-by-a-group-test
+  (testing "a policy not in effect for a person names the group that lifts it, not another group of the person"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {plain-id :id :as plain} {:name "Aaa Plain"}
+                     :model/PermissionsGroup {limited-id :id :as limited} {:name "Limited"}
+                     :model/PermissionsGroup {open-id :id :as open} {:name "Open"}
+                     :model/User {user-id :id} {:login_attributes {"category" "1" "db_role" "reader"}}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id plain-id}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id limited-id}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id open-id}]
+        (let [opened-by (str "\"Open\" (id " open-id ") opens the ")
+              targets   [{:database_id (mt/id)} {:table_id (mt/id :venues)}]]
+          (perms/set-database-permission! limited (mt/id) :perms/view-data :unrestricted)
+          (perms/set-database-permission! open (mt/id) :perms/view-data :unrestricted)
+          (testing "row and column security"
+            (mt/with-temp [:model/Sandbox _ (category-sandbox limited-id)]
+              (doseq [target targets]
+                (is (line-with (run-tool (assoc target :user_id user-id))
+                               (str ": not in effect, " opened-by "table"))
+                    (str target)))))
+          (testing "connection impersonation, which unrestricted View data on one table only does not lift"
+            (perms/set-table-permission! plain (mt/id :venues) :perms/view-data :unrestricted)
+            (mt/with-temp [:model/ConnectionImpersonation _ {:group_id limited-id :db_id (mt/id) :attribute "db_role"}]
+              (doseq [target targets]
+                (is (line-with (run-tool (assoc target :user_id user-id))
+                               (str " (set), not in effect, " opened-by "database"))
+                    (str target)))
+              (testing "and is in effect when only that group is left"
+                (perms/set-database-permission! open (mt/id) :perms/view-data :blocked)
+                (doseq [target targets]
+                  (is (line-with (run-tool (assoc target :user_id user-id)) " (set), in effect") (str target)))))))))))
+
 (deftest group-on-published-table-test
   (testing "a group that reads the collection a table is published into gets Create queries on the table"
     (mt/with-premium-features #{:advanced-permissions :sandboxes :library}
