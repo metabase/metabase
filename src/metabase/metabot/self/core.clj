@@ -141,7 +141,10 @@
     :start                 {:type :start
                             :id   (:messageId chunk)}
     :usage                 chunk
-    :error                 chunk
+    ;; Provider adapters emit `{:type :error :errorText "..."}`; `format-error-line` reads `{:error {:message ...}}`.
+    :error                 (if (:error chunk)
+                             chunk
+                             {:type :error :error {:message (:errorText chunk)}})
     :text-start            {:type :text
                             :id   (:id chunk)
                             :text (->> (map :delta chunks)

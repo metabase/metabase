@@ -437,3 +437,17 @@
              (openai/openai-raw {:model     "gpt-4.1-mini"
                                  :input     [{:role :user :content "hi"}]
                                  :ai-proxy? true})))))))
+
+(deftest ^:parallel openai-response-failed-reaches-wire-and-persistence-test
+  (testing "a response.failed error flows through to both the wire line and the persisted turn error"
+    ;; Regression guard: once collected into a part (via aisdk-chunks->part), the AI SDK v5 `:errorText`
+    ;; chunk must become an `{:error {:message ...}}` part, which is what self.core/format-error-line and
+    ;; metabot.api's finalize-turn `(:error part)` lookup both read.
+    (let [raw   [{:type "response.created" :response {:id "resp_1" :model "gpt-5.5"}}
+                 {:type "response.failed"  :response {:id "resp_1" :error {:code "server_error" :message "boom"}}}]
+          parts (into [] (comp (openai/openai->aisdk-chunks-xf) (self.core/aisdk-xf)) raw)
+          err   (m/find-first #(= :error (:type %)) parts)]
+      (testing "persistence picks up a non-nil error payload"
+        (is (=? {:message "boom"} (:error err))))
+      (testing "wire serializer emits the message (not an empty string)"
+        (is (= "3:\"boom\"" (self.core/format-error-line err)))))))
