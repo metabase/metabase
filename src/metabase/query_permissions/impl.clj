@@ -64,8 +64,14 @@
 ;;    native-query-perms              legacy-mbql-required-perms
 ;;                                                  |
 ;;                         no source card  <--------+------> has source card
-;;                                 ↓                            ↓
-;;           {:perms/view-data {table-id :unrestricted}}  source-card-read-perms
+;;                                 ↓                              |
+;;           {:perms/view-data {table-id :unrestricted}}          |
+;;                                                                |
+;;                                              reads only <------+------> reads more than
+;;                                         the source card                 the source card
+;;                                                ↓                              ↓
+;;                                      source-card-read-perms          preprocess, walk every
+;;                                                                          stage and join
 ;;
 
 (mr/def ::query
@@ -274,6 +280,23 @@
      :perms/view-data      :unrestricted}
     {:perms/create-queries {0 :query-builder}}))
 
+(defn- source-card-only-card-id
+  "The ID of the source Card if it supplies all the data read by this MBQL 5 query. Returns nil if the query
+  references other data or cannot be inspected."
+  [query]
+  (try
+    (mu/disable-enforcement
+      (when-let [card-id (lib/primary-source-card-id query)]
+        (when (and (= #{card-id} (lib/all-source-card-ids query))
+                   (empty? (lib/all-source-table-ids query))
+                   (not (lib/any-native-stage? query))
+                   (empty? (lib/all-implicitly-joined-field-ids query))
+                   (empty? (lib/all-segment-ids query))
+                   (empty? (lib/all-measure-ids query)))
+          card-id)))
+    (catch Throwable _
+      nil)))
+
 (defn- legacy-mbql-required-perms
   ([query options]
    (legacy-mbql-required-perms nil query options))
@@ -286,13 +309,13 @@
                                  (when (qp.store/initialized?)
                                    (qp.store/metadata-provider)))
            query (mbql.normalize/normalize query)]
-       ;; if we are using a Card as our source, our perms are that Card's (i.e. that Card's Collection's) read perms
+       ;; Collection read permission suffices only when the source Card supplies all the data.
        (if-let [source-card-id (some-> query
                                        not-empty
                                        (->> (lib-be/normalize-query metadata-provider))
-                                       lib/primary-source-card-id)]
+                                       source-card-only-card-id)]
          {:paths (source-card-read-perms source-card-id)}
-         ;; otherwise if there's no source card then calculate perms based on the Tables referenced in the query
+         ;; Check everything the query adds alongside its source Card, including joins.
          (let [query                                                (cond-> query
                                                                       (not already-preprocessed?) preprocess-query)
                {:keys [table-ids table-query-ids card-ids native?]} (query->source-ids query)]
