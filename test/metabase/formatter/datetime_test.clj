@@ -187,6 +187,21 @@
             (is (= "7/16/2020"
                    (fmt-part {:date_style "M/D/YYYY"})))))))))
 
+(deftest format-temporal-str-month-and-quarter-numeric-date-style-test
+  (mt/with-temporary-setting-values [site-locale "en"
+                                     custom-formatting nil]
+    (doseq [[date-style month-result quarter-result]
+            [["M/D/YYYY"   "7-2020"  "Q3 - 2020"]
+             ["D/M/YYYY"   "7-2020"  "Q3 - 2020"]
+             ["YYYY/M/D"   "2020-7"  "2020 - Q3"]
+             ["YYYY/MM/DD" "2020-07" "2020 - Q3"]]]
+      (testing (str "Date style: " date-style)
+        (doseq [[unit result] [[:month month-result] [:quarter quarter-result]]]
+          (is (= result
+                 (format-with-colname-key {:name "created_at" :unit unit}
+                                          {:date_style     date-style
+                                           :date_separator "-"}))))))))
+
 (deftest format-temporal-str-column-viz-settings-custom-fmt-test
   (testing "Custom Formatting options are respected as defaults."
     ;; NOTE - format-temporal-str gets global settings from the `:qp/global-column-settings`

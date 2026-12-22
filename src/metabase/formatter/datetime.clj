@@ -145,13 +145,23 @@
      " - "
      (reformat-temporal-str timezone-id end-temporal-str (post-process-date-style date-style viz-settings)))))
 
+(def ^:private numeric-date-style->month-style
+  {"M/D/YYYY"   "M/YYYY"
+   "D/M/YYYY"   "M/YYYY"
+   "YYYY/M/D"   "YYYY/M"
+   "YYYY/MM/DD" "YYYY/MM"})
+
+(def ^:private year-first-date-styles
+  #{"YYYY/M/D" "YYYY/MM/DD"})
+
 (defmethod format-timestring :month [timezone-id temporal-str _col {:keys [date-style] :as viz-settings}]
   (reformat-temporal-str timezone-id temporal-str
-                         (-> (or date-style "MMMM, yyyy")
+                         (-> (or (numeric-date-style->month-style date-style) date-style "MMMM, yyyy")
                              (post-process-date-style viz-settings))))
 
-(defmethod format-timestring :quarter [timezone-id temporal-str _col _viz-settings]
-  (reformat-temporal-str timezone-id temporal-str "QQQ - yyyy"))
+(defmethod format-timestring :quarter [timezone-id temporal-str _col {:keys [date-style]}]
+  (reformat-temporal-str timezone-id temporal-str
+                         (if (year-first-date-styles date-style) "yyyy - QQQ" "QQQ - yyyy")))
 
 (defmethod format-timestring :year [timezone-id temporal-str _col _viz-settings]
   (reformat-temporal-str timezone-id temporal-str "YYYY"))
