@@ -179,7 +179,8 @@
   - A query from the archive that itself names archive content cannot read a column of this instance that is sensitive,
     retired or inactive: the test is an `error` when the query is its subject's, and `refused` when it is that of a
     card, segment or measure that the subject uses. A query that names none can, as it then resolves on this instance
-    alone.
+    alone. A card whose result metadata names such a column, and also a table that an archive transform writes, makes
+    the test `refused` too.
   - Archive content that a subject uses but that does not import makes its test `refused`, with the import's
     message. Archive content that no subject uses is not read.
   - A segment or measure on a table that neither this instance nor an archive transform has makes the test of a

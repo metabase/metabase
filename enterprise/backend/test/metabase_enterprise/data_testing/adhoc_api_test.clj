@@ -2329,6 +2329,68 @@
                                                       [(people-with-a-nameless)]
                                                       (one-row "adhoc_hidden_archive"))})))))))))))))))
 
+(deftest adhoc-run-archive-model-metadata-names-archive-table-test
+  (testing (str "an archive model whose query names no archive content, and whose result metadata names a table that only "
+                "an archive transform writes, is read")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [schema    (:schema (data-testing.test-util/table-ref :people))
+              target    [(:name (mt/db)) schema "adhoc_named"]
+              model-eid "adhocMetadataModel001"
+              people    (people-with-a-nameless)
+              named     (people-with-a-nameless "adhoc_named")
+              mapped    (fn [column-name base-type]
+                          {:name         column-name
+                           :display_name column-name
+                           :base_type    base-type
+                           :field_ref    ["field" column-name {:base-type base-type}]
+                           :id           (conj target column-name)
+                           :table_id     target})
+              cases     {"SQL model with columns mapped to the table"
+                         {:query    {:lib/type "mbql/query"
+                                     :database (:name (mt/db))
+                                     :stages   [{:lib/type "mbql.stage/native"
+                                                 :native   (str "SELECT id, name FROM "
+                                                                (data-testing.test-util/qualified schema "adhoc_named")
+                                                                " WHERE name IS NOT NULL")}]}
+                          :metadata [(mapped "id" "type/Integer") (mapped "name" "type/Text")]
+                          :input    named}
+                         "MBQL model with a foreign key to the table"
+                         {:query    (mbql-stage (named-people-stage (:name (data-testing.test-util/table-ref :people))))
+                          :metadata [{:name               "id"
+                                      :display_name       "Id"
+                                      :semantic_type      "type/FK"
+                                      :fk_target_field_id (conj target "id")}
+                                     {:name "name" :display_name "Name"}]
+                          :input    people}}]
+          (doseq [[case-name {:keys [query metadata input]}] cases]
+            (testing case-name
+              (is (= {"adhocMetadataTest0001" "passed" "adhocMetadataTest0002" "passed"}
+                     (update-vals
+                      (group-by :entity_id
+                                (:results
+                                 (post-archive
+                                  :crowberto 200
+                                  {"collections/transforms/writer.yaml"
+                                   (query-transform "adhocMetadataWriter01" "adhoc_named"
+                                                    (:query (:source (transform-entity))))
+                                   "collections/c/model.yaml"
+                                   (assoc (card-entity model-eid "model" query) :result_metadata metadata)
+                                   "collections/transforms/reader.yaml"
+                                   (query-transform "adhocMetadataReader01" "adhoc_reads_model"
+                                                    (mbql-stage {:source-card model-eid}))
+                                   "collections/tests/reader.yaml"
+                                   (test-entity "adhocMetadataTest0001" "adhocMetadataReader01" [input]
+                                                [(only-named-people "card" "adhoc_reads_model")])
+                                   ;; Declares the columns of the table, which gives the archive's table its columns.
+                                   "collections/transforms/reads_table.yaml"
+                                   (query-transform "adhocMetadataReader02" "adhoc_reads_table"
+                                                    (mbql-stage (named-people-stage "adhoc_named")))
+                                   "collections/tests/reads_table.yaml"
+                                   (test-entity "adhocMetadataTest0002" "adhocMetadataReader02" [named]
+                                                [(only-named-people "card" "adhoc_reads_table")])})))
+                      (fn [[{:keys [status error]}]] (if error [status (:message error)] status))))))))))))
+
 (deftest adhoc-run-instance-query-subjects-read-archive-content-test
   (testing "a card, segment or measure that only this instance has reads the archive's version of content that both hold"
     (mt/test-driver :postgres
