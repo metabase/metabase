@@ -113,9 +113,9 @@
             ;; this, such turns finalize as `:finished true :error nil` — indistinguishable
             ;; from a clean success.
             thrown     (volatile! nil)
-            ;; In dev mode, emit usage parts in the SSE stream for debugging/benchmarking.
+            ;; Eval-only build: the eval harness reads each model call's running usage from the stream.
             xf         (comp (u/tee-xf parts-atom)
-                             (self.core/aisdk-line-xf {:emit-usage? config/is-dev?
+                             (self.core/aisdk-line-xf {:emit-usage? true
                                                        :external-id external-id}))]
         (try
           (transduce xf

@@ -342,7 +342,9 @@
             :finish      result ;; Don't emit here, we emit in completion arity
             :usage       (do
                            (vreset! usage (:usage part))
-                           result)
+                           (cond-> result
+                             emit-usage? (rf (format-data-line {:data-type "usage"
+                                                                :data      (select-keys part [:model :usage])}))))
             ;; Pass through unknown types as data
             (rf result (format-data-line part)))))))))
 
