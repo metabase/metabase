@@ -59,8 +59,11 @@
   (testing "files whose entities lack their identity are schema errors, not files of one entity"
     (doseq [[model fields missing-key] [["Collection" {} :entity_id]
                                         ["Database" {} :name]
-                                        ["Table" {:db_id "Data" :schema "public"} :name]]]
-      (testing model
+                                        ["Table" {:db_id "Data" :schema "public"} :name]
+                                        ["Table" {:schema "public" :name "orders"} :db_id]
+                                        ["Field" {:name "total" :base_type "type/Integer" :database_type "INTEGER"} :table_id]
+                                        ["FieldValues" {:type "full" :values []} :field_id]]]
+      (testing (str model " without " missing-key)
         (let [paths                     ["a.yaml" "b.yaml"]
               text                      (serialization/yaml-content (assoc fields :serdes/meta [{:model model}]))
               {:keys [errors] ks :keys} (ingestion-of (into {} (map #(vector (str "collections/" %) text)) paths))]
@@ -69,6 +72,19 @@
           (doseq [e errors]
             (is (serialization/schema-error? e))
             (is (contains? (:error (ex-data e)) missing-key))))))))
+
+(deftest ^:parallel duplicate-schemaless-table-test
+  (let [paths   ["collections/a.yaml" "collections/b.yaml"]
+        table   {:db_id "Data" :name "orders" :serdes/meta [{:model "Table"}]}
+        invalid (assoc table :active "x")]
+    (is (thrown-with-msg? Exception #":active" (serialization/check-entity :model/Table (dissoc invalid :serdes/meta)))
+        "premise: the invalid Table has a schema error outside its identity")
+    (doseq [[description tables] {"two files of a Table without a schema"             [table table]
+                                  "two files of it, one with an unrelated schema error" [table invalid]}]
+      (testing description
+        (let [{:keys [errors]} (ingestion-of (zipmap paths (map serialization/yaml-content tables)))]
+          (is (= paths (map (comp :file ex-data) errors)))
+          (is (every? serialization/duplicate-entity-error? errors)))))))
 
 (deftest ^:parallel many-duplicate-files-test
   (testing "the cause names at most five files, and gives the number of the others"

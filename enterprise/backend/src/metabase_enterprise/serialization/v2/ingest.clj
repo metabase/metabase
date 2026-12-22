@@ -98,24 +98,29 @@
       (serialization/duplicate-entity-error (format "More than one file holds %s: %s" entity path) path k cause))))
 
 (defn- missing-identity-error
-  "The schema error of `file`, under `root-dir`, when its entity has the key `k` because it lacks its identity, like a
-  Collection with no entity id. Otherwise nil."
-  [root-dir [model ref] file]
-  (when (nil? (if (vector? ref) (peek ref) ref))
-    (try
-      (run! #(serialization/check-entity model (serialization/external-entity model %))
-            (serialization/loaded-entities model [(read-entity file)]))
-      (catch Exception e
-        (when-not (serialization/schema-error? e)
-          (throw e))
-        (log/warn (u/strip-error e "Error reading file during ingestion"))
-        (ex-info (ex-message e) (assoc (ex-data e) :file (relative-path root-dir file)) (ex-cause e))))))
+  "The schema error of `file`, under `root-dir`, an entity of `model`, when it lacks an identity column that the schema
+  requires, like a Collection with no entity id or a Table with no Database. Otherwise nil."
+  [root-dir model file]
+  (let [entity  (read-entity file)
+        missing (remove #(some? (get entity %)) (serialization/identity-columns model))]
+    (when (seq missing)
+      (try
+        (run! #(serialization/check-entity model (serialization/external-entity model %))
+              (serialization/loaded-entities model [entity]))
+        nil
+        (catch Exception e
+          (when-not (serialization/schema-error? e)
+            (throw e))
+          (let [{:keys [error]} (ex-data e)]
+            (when (and (map? error) (some #(contains? error %) missing))
+              (log/warn (u/strip-error e "Error reading file during ingestion"))
+              (ex-info (ex-message e) (assoc (ex-data e) :file (relative-path root-dir file)) (ex-cause e)))))))))
 
 (defn- shared-key-errors
   "The errors of the `files` under `root-dir`, two or more, whose entities all have the key `k`. Entities that lack their
   identity share a key without being the same entity."
-  [root-dir k files]
-  (let [error-of (into {} (keep (fn [file] (some->> (missing-identity-error root-dir k file) (vector file)))) files)
+  [root-dir [model :as k] files]
+  (let [error-of (into {} (keep (fn [file] (some->> (missing-identity-error root-dir model file) (vector file)))) files)
         same     (remove error-of files)]
     (into (vec (vals error-of))
           (when (seq same)
