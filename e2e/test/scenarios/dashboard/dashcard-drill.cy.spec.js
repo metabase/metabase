@@ -87,9 +87,7 @@ describe("scenarios > dashboard > dashboard drill", () => {
       H.filterWidget().should("contain", "2 selections");
 
       cy.findByTestId("dashcard").findByText(questionDetails.name).click();
-      cy.findByTestId("qb-filters-panel")
-        .findByText("Rating is equal to 2 selections")
-        .should("be.visible");
+      H.filterPill("Rating = 5, 4").should("be.visible");
 
       // Sample review body
       H.queryBuilderMain()
@@ -107,7 +105,7 @@ describe("scenarios > dashboard > dashboard drill", () => {
 
       cy.findByTestId("qb-filters-panel").within(() => {
         H.filterPill("Reviewer is xavier").should("be.visible");
-        cy.findByText("Rating is equal to 2 selections").should("be.visible");
+        H.filterPill("Rating = 5, 4").should("be.visible");
       });
 
       // xavier's review
@@ -449,7 +447,7 @@ describe("scenarios > dashboard > dashboard drill", () => {
 
       H.assertQueryBuilderRowCount(2);
 
-      postDrillAssertion("ID is 2 selections");
+      H.filterPill("ID = 1, 2").should("be.visible");
 
       cy.log("Products filter (metabase#11503-2)");
       H.visitDashboard(ORDERS_DASHBOARD_ID);
@@ -467,7 +465,7 @@ describe("scenarios > dashboard > dashboard drill", () => {
 
       H.assertQueryBuilderRowCount(191);
 
-      postDrillAssertion("Product → ID is 2 selections");
+      H.filterPill("Product → ID = 1, 2").should("be.visible");
     });
 
     function setFilterValue(filterName) {
@@ -475,19 +473,6 @@ describe("scenarios > dashboard > dashboard drill", () => {
       cy.findByPlaceholderText("Enter an ID").type("1,2,");
       cy.button("Add filter").click();
       cy.findByText("2 selections");
-    }
-
-    function postDrillAssertion(filterName) {
-      cy.findByTestId("qb-filters-panel").findByText(filterName).click();
-      H.popover().within(() => {
-        // eslint-disable-next-line metabase/no-unsafe-element-filtering
-        cy.findAllByRole("combobox")
-          .last()
-          .parent()
-          .should("contain", "1")
-          .and("contain", "2");
-        cy.button("Update filter").should("be.visible");
-      });
     }
   });
 });
