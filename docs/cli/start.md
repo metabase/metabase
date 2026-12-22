@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "Metabase CLI command reference"
 summary: "Each mb command, with its arguments, flags, examples, and the Metabase features it needs."
 ---
@@ -8,7 +9,7 @@ summary: "Each mb command, with its arguments, flags, examples, and the Metabase
 
 `mb` is the command-line client for Metabase. To install it and log in, see [Metabase CLI](../installation-and-operation/metabase-cli.md).
 
-These pages describe version 0.8.1 of the CLI.
+These pages describe version 0.10.1 of the CLI.
 
 Agent skills:
 
@@ -51,6 +52,7 @@ Agent skills:
 | [mb transform-job](transform-job.md)             | Manage transform jobs.                                   |
 | [mb transform-tag](transform-tag.md)             | Manage transform tags.                                   |
 | [mb test](test.md)                               | Manage data tests that check an entity\'s query.         |
+| [mb test-fixture](test-fixture.md)               | Manage test fixtures — saved input rows for data tests.  |
 | [mb test-suite](test-suite.md)                   | Manage test suites — sets of data tests run together.    |
 | [mb ci](ci.md)                                   | Check a branch, or the whole instance, the way CI does.  |
 | [mb lint](lint.md)                               | Check the instance\'s content against the lint rules.    |
@@ -74,6 +76,7 @@ Agent skills:
 | [mb uuid](uuid.md)                               | Mint random UUID v4 strings.                             |
 | [mb nano-id](nano-id.md)                         | Mint random NanoIDs, the entity IDs of Metabase content. |
 | [mb upgrade](upgrade.md)                         | Upgrade the CLI itself to the latest published release.  |
+| [mb doctor](doctor.md)                           | Check the CLI\'s setup and its connection to Metabase.   |
 | [mb skills](skills.md)                           | Read bundled skills; consult the matching one first.     |
 | [mb complete](complete.md)                       | Print the Tab completion script for a shell.             |
 
