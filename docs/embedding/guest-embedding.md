@@ -24,6 +24,7 @@ To restrict data in guest embeds for specific people or groups, use [locked para
 
 1. Go to **Embedding hub > Security**.
 2. Toggle on **Enable embedding** (called **Modular embedding** on Pro and Enterprise). The same switch covers guest embeds and modular embedding.
+3. If you don't have an embedding secret key yet, click **Generate key** under **Secret key for guest embeds**, then copy and save the key. Metabase shows it only once.
 
 ## Creating a guest embed
 
@@ -38,7 +39,7 @@ To create a guest embed:
 5. Optional: [customize the appearance of the embed](./appearance.md)
 6. Optional: [set the visibility of each parameter](#configuring-parameters).
 7. Click **Publish**.
-8. Get the code snippet that the wizard generates and add it to your app.
+8. Get the code snippet that the wizard generates and add it to your app. Replace `YOUR_EMBEDDING_SECRET` in the server code with your [embedding secret key](#generating-the-embedding-secret-key), and `YOUR_SIGNED_EMBED_TOKEN` in the HTML with a token that your server signs.
 
 ![Guest embed settings](https://cdn.metabase.com/docs/0d43813e3a4ed8c42fac8e350dde2f2bd9173bca640c80b23677dcdfd0a11464/guest-embed-settings.png?w=3012&h=2154)
 
@@ -98,7 +99,7 @@ const payload = {
 const token = jwt.sign(payload, METABASE_SECRET_KEY);
 ```
 
-Replace `YOUR_METABASE_SECRET_KEY` with your [embedding secret key](#regenerating-the-embedding-secret-key). These examples use sequential IDs — the number in the item's URL. On Pro and Enterprise plans, you can use [entity IDs](../installation-and-operation/serialization.md#entity-ids-work-with-embedding) instead; they stay the same when you [serialize](../installation-and-operation/serialization.md) content from one Metabase to another, like from staging to production. To use an entity ID, replace the sequential ID in the `resource` map with the item's entity ID, like `resource: { dashboard: "YOUR_ENTITY_ID" }`. If you don't serialize your Metabase, either ID works.
+Replace `YOUR_METABASE_SECRET_KEY` with your [embedding secret key](#generating-the-embedding-secret-key). These examples use sequential IDs — the number in the item's URL. On Pro and Enterprise plans, you can use [entity IDs](../installation-and-operation/serialization.md#entity-ids-work-with-embedding) instead; they stay the same when you [serialize](../installation-and-operation/serialization.md) content from one Metabase to another, like from staging to production. To use an entity ID, replace the sequential ID in the `resource` map with the item's entity ID, like `resource: { dashboard: "YOUR_ENTITY_ID" }`. If you don't serialize your Metabase, either ID works.
 
 ### Component attributes
 
@@ -131,7 +132,7 @@ Parameters on a guest embed start out **Disabled**: the widget is hidden, and no
 
 Locked parameters are how you restrict data in a guest embed. Your server puts the value in the `params` object of the token it signs, and Metabase applies the filter before anything reaches the browser.
 
-Your app decides who sees what, not Metabase. Metabase doesn't know who's viewing a guest embed, so your server code has to look up the viewer (for example, the customer's ID in your app's session) and put that value in the token. What Metabase does is check the token: it only loads a guest embed whose JWT is [signed with your embedding secret key](#regenerating-the-embedding-secret-key), it rejects a token that leaves out a locked parameter, and it rejects a value for a locked parameter that comes from the page (like `initial-parameters`, a widget, or the URL) instead of the token. So as long as your secret key stays on your server, a viewer can't change or remove a locked value.
+Your app decides who sees what, not Metabase. Metabase doesn't know who's viewing a guest embed, so your server code has to look up the viewer (for example, the customer's ID in your app's session) and put that value in the token. What Metabase does is check the token: it only loads a guest embed whose JWT is [signed with your embedding secret key](#generating-the-embedding-secret-key), it rejects a token that leaves out a locked parameter, and it rejects a value for a locked parameter that comes from the page (like `initial-parameters`, a widget, or the URL) instead of the token. So as long as your secret key stays on your server, a viewer can't change or remove a locked value.
 
 - For the walkthrough, check out [Restrict data on guest embeds](./parameters.md#restrict-data-on-guest-embeds).
 - For the rules Metabase applies to `params`, check out [Params in a signed token](./parameters-reference.md#params-in-a-signed-token).
@@ -309,12 +310,13 @@ Admins can find a list of embedded items in **Embedding hub > Security** under *
 
 Metabase adds the banner to guest embeds (both charts and dashboards) on the OSS and Starter plans. To remove the banner, upgrade to a [Pro](https://www.metabase.com/product/pro) or [Enterprise](https://www.metabase.com/product/enterprise) plan.
 
-## Regenerating the embedding secret key
+## Generating the embedding secret key
 
-Your embedding secret key is used to sign JWTs for all of your embeds. If you don't have a key yet, Metabase generates one for you when you turn on embedding.
+Your embedding secret key is used to sign JWTs for all of your embeds.
 
 1. Go to **Embedding hub > Security**.
-2. Under **Secret key for guest embeds**, click **Regenerate key**.
+2. Under **Secret key for guest embeds**, click **Generate key** (or **Regenerate key**).
+3. Copy the key from the dialog and store it somewhere safe. Metabase shows it only once.
 
 This key is shared across all guest embeds. Whoever has access to this key could get access to all embedded artifacts, so keep this key secure. If you regenerate this key, you'll need to update your server code with the new key.
 
@@ -354,7 +356,7 @@ When a visitor views your page:
 
 For interactive filters, you can pass initial parameter values via the `initial-parameters` attribute. When a visitor changes a filter, the web component handles the update automatically.
 
-The signed JWT is generated using your [Metabase secret key](#regenerating-the-embedding-secret-key). The secret key tells Metabase that the request can be trusted. Note that this secret key is shared for all guest embeds, so whoever has access to that key will have access to all embedded artifacts.
+The signed JWT is generated using your [Metabase secret key](#generating-the-embedding-secret-key). The secret key tells Metabase that the request can be trusted. Note that this secret key is shared for all guest embeds, so whoever has access to that key will have access to all embedded artifacts.
 
 If you want to embed charts with additional interactive features, like [drill-down](../questions/visualizations/drill-through.md) and [self-service querying](../questions/query-builder/editor.md), see [Modular embedding](./modular-embedding.md).
 

@@ -7,8 +7,6 @@ summary: A step-by-step guide to using an AI coding agent to build a data app wi
 
 ![Store Explorer, an example data app with totals for revenue, orders, and customers, and charts of revenue by month and by product category](https://cdn.metabase.com/docs/1a74b95376fd1b87fdf134e8706bbc7811fc2471de0c31f05025fc23cf4ce555/store-explorer-sample-data-app.png?w=2598&h=2046)
 
-> **Beta:** Data apps are in beta.
-
 {% include plans-blockquote.html feature="Data apps" is_plural=true %}
 
 {% include youtube.html id='pawLc4bT3WE' %}
@@ -39,7 +37,7 @@ You do these steps once.
 
 ### 1. Install Node.js
 
-Install [Node.js](https://nodejs.org/) 22.12 or later. To check which version you have, run:
+Install [Node.js](https://nodejs.org/): version 22 (22.22.2 or later), version 24 (24.15 or later), or version 26 or later. To check which version you have, run:
 
 ```sh
 node --version
@@ -94,13 +92,13 @@ Skip this step if your Metabase already syncs with a Git repository.
 
 Your Metabase connects to a repository with a feature called [Git integration](../data-modeling/semantic-layer/git-integration.md), which has two modes:
 
-- **Publish from Git**: Metabase only reads from the repository. You and your agent can't change the semantic layer in Metabase. Changes come only from the repository. Use this mode for a production Metabase that people rely on.
-- **Use git-backed version control**: Metabase can also write to the repository, and you and your agent can change the semantic layer in Metabase. Use this mode if you're only trying out data apps.
+- **Read-only**: Metabase only reads from the repository. You and your agent can't change the semantic layer in Metabase. Changes come only from the repository. Use this mode for a production Metabase that people rely on.
+- **Read-write**: Metabase can also write to the repository, and you and your agent can change the semantic layer in Metabase. Use this mode if you're only trying out data apps.
 
 Choose a mode now, because each mode needs a different access token.
 
 1. Create a new repository on GitHub, GitLab, or Bitbucket, and initialize it with a README file. See [Set up a repository](../data-modeling/semantic-layer/git-integration.md#1-set-up-a-repository-to-store-your-content).
-2. Create an access token for the repository. For Publish from Git, see [Create a token for your production Metabase](../data-modeling/semantic-layer/git-integration.md#5-create-a-token-for-your-production-metabase). For Use git-backed version control, see [Create a token for your development Metabase](../data-modeling/semantic-layer/git-integration.md#2-create-a-token-for-your-development-metabase).
+2. Create an access token for the repository. For **Read-only**, see [Create a token for your production Metabase](../data-modeling/semantic-layer/git-integration.md#5-create-a-token-for-your-production-metabase). For **Read-write**, see [Create a token for your development Metabase](../data-modeling/semantic-layer/git-integration.md#2-create-a-token-for-your-development-metabase).
 3. On your Metabase, go to **Admin** > **Settings** > **Git integration**.
 4. Under **How do you want to sync with git?**, select the mode that you chose.
 5. In **Repository URL**, enter the repository's URL, for example `https://github.com/your-org/your-repo`.
@@ -138,6 +136,7 @@ The agent:
 
 - Writes the app's code in `data_apps/<slug>/`, where `<slug>` is the app's short name. The code includes the questions that the app runs.
 - Starts a preview of the app.
+- Writes [tests for the app](./build.md#test-the-app), which check that its pages and charts work.
 
 Ask for an app that uses the tables and metrics that are already in your semantic layer. If the app needs a table or a metric that isn't in your semantic layer, the agent stops and tells you what's missing.
 
@@ -165,6 +164,7 @@ Ship the app to my Metabase.
 
 The agent:
 
+- Runs the app's tests.
 - Builds the app.
 - Commits the app to the branch that your production Metabase pulls from.
 - Pushes the branch to your repository.
@@ -217,7 +217,7 @@ People in those groups can now open the app at `/apps/<slug>`. The app runs with
 
 An app can also add, edit, and delete rows in your database, with actions. Actions only work on tables in [PostgreSQL and MySQL](../data-modeling/data-actions.md#databases-that-support-data-actions) databases.
 
-> **The preview changes production data:** The preview runs the app's actions against the database that your production Metabase connects to. Try out the form on rows that you add for testing.
+> **The preview changes production data:** The preview runs the app's actions against the database that your production Metabase connects to. Try out the form on rows that you add for testing. The app's [end-to-end tests](./build.md#test-the-app) use the same database, so don't let your agent submit the form in a test unless you can afford to change that data.
 
 1. On your production Metabase, [turn on data actions](../data-modeling/data-actions.md#turn-on-data-actions-for-a-database) for the database.
 2. Do the steps in [Edit the app](#edit-the-app), and ask your agent for the form. For example:

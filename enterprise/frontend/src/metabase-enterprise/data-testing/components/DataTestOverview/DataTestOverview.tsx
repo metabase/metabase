@@ -20,7 +20,7 @@ export function DataTestOverview<K extends DataTestType>({
 }: DataTestOverviewProps<K>) {
   const definition = getDataTestTypeDefinition(testType);
   const {
-    data: test,
+    test,
     isLoading: isLoadingTest,
     error: testError,
   } = useDataTestWithPolling(definition, testId);
@@ -53,8 +53,10 @@ export function DataTestOverview<K extends DataTestType>({
     <>
       <DataTestRunSection
         lastRun={test.last_run}
+        databaseRefusal={test.database_refusal}
         description={definition.getRunDescription()}
         runsUrl={getTestRunsUrl(test)}
+        testType={testType}
         runButton={
           <DataTestRunButton
             testType={testType}

@@ -1030,7 +1030,7 @@
   (-> (select-keys card [:name :display :dataset_query :visualization_settings :type :creator_id :archived
                          :metabot_conversation_id :metabot_chart_id :result_metadata :parameters :parameter_mappings
                          :query_type :database_id :table_id :collection_position :description :cache_ttl
-                         :document_id :card_schema])
+                         :document_id])
       (update :result_metadata #(mapv (fn [col] (dissoc col :fingerprint)) %))))
 
 (deftest save-charts-same-as-one-chart-per-call-test
@@ -1598,11 +1598,7 @@
 (defn- argument-error
   "The text of the argument error for `args` at the tool boundary's check, or nil when they pass it."
   [args]
-  (try
-    (#'tools.runtime/validated-args (tools.core/declaration write-dashboard/write-dashboard-tool) args)
-    nil
-    (catch clojure.lang.ExceptionInfo e
-      (ex-message e))))
+  (:error (#'tools.runtime/check-args (tools.core/declaration write-dashboard/write-dashboard-tool) args)))
 
 (defn- published-ops
   "The JSON Schema of the `ops` argument, as the model receives it."

@@ -1,6 +1,7 @@
 ---
 title: "Metabase config file template"
 summary: A commented example config file you can copy and adapt to configure Metabase on launch.
+generated: true
 ---
 
 # Metabase config file template
@@ -159,6 +160,7 @@ config:
     enable-public-sharing: true
     enable-xrays: true
     explorations-worker-count: 2
+    fingerprint-driver-timeout-seconds: 60
     fingerprint-max-fields-per-table: 10000
     follow-up-email-sent: false
     git-sync-auto-import: false
@@ -169,6 +171,7 @@ config:
     git-sync-task-time-limit-ms: 300000
     git-sync-timeout-seconds: 60
     git-sync-token: null
+    git-sync-transforms: false
     git-sync-type: read-only
     git-sync-url: null
     google-auth-auto-create-accounts-domain: null

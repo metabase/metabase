@@ -122,11 +122,6 @@
   [op]
   (hierarchy/isa? op ::temporal))
 
-(defn compound?
-  "Returns true if `op` is a compound logical operator."
-  [op]
-  (hierarchy/isa? op ::compound))
-
 (defn multi-value?
   "Returns true if `op` is a multi-value operator."
   [op]
@@ -136,11 +131,6 @@
   "Returns true if `op` is a temporal extraction operator (e.g. :get-day-of-week)."
   [op]
   (hierarchy/isa? op ::temporal-extraction))
-
-(defn filter-operator?
-  "Returns true if `op` is any kind of filter operator."
-  [op]
-  (hierarchy/isa? op ::filter-operator))
 
 (defn arithmetic?
   "Returns true if `op` is an arithmetic operator."
@@ -153,16 +143,6 @@
   "Get the display name for an operator. Falls back to the operator name if not found."
   [op]
   (perf/get-in operator-metadata [op :display-name] (name op)))
-
-(defn arity
-  "Get the arity for an operator. Returns 1 as default if not found."
-  [op]
-  (perf/get-in operator-metadata [op :arity] 1))
-
-(defn ast-node-type
-  "Get the AST node type for an operator."
-  [op]
-  (perf/get-in operator-metadata [op :ast-node-type]))
 
 (defn eval-fn
   "Get the evaluation function for an arithmetic operator."

@@ -6,6 +6,7 @@ import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
   setupSearchEndpoints,
+  setupSearchErrorEndpoint,
   setupTableEndpoints,
   setupUserRecipientsEndpoint,
 } from "__support__/server-mocks";
@@ -13,6 +14,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   type TestRouter,
+  act,
   renderWithProviders,
   screen,
   waitFor,
@@ -305,6 +307,29 @@ describe("SearchApp", () => {
     });
   });
 
+  it("retries a failed search when the same search is opened again", async () => {
+    const { router } = await setup({ searchText: "Test" });
+
+    setupSearchErrorEndpoint({
+      status: 503,
+      message: "Search is unavailable in this worktree.",
+    });
+    act(() => router.navigate("/search?q=Ready"));
+    expect(
+      await screen.findByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+
+    setupSearchEndpoints([
+      createMockSearchResult({ id: 99, name: "Ready Card", model: "card" }),
+    ]);
+    act(() => router.navigate("/search?q=Ready"));
+
+    expect(await screen.findByText("Ready Card")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Search is unavailable in this worktree."),
+    ).not.toBeInTheDocument();
+  });
+
   describe("accessing full page search with `Enter`", () => {
     it("should only search and open full page search when a text query is entered (search-app request)", async () => {
       await setup({ searchText: "orders" });
@@ -547,6 +572,33 @@ describe("SearchApp", () => {
     );
   });
   describe("type filter", () => {
+    it("reuses the page request when no type is selected", async () => {
+      await setup({ searchText: "orders" });
+      await userEvent.click(screen.getByTestId("type-search-filter"));
+      expect(
+        await screen.findByTestId("type-filter-checkbox-group"),
+      ).toBeVisible();
+      expect(getSearchRequestUrls()).toHaveLength(1);
+      expectLastSearchRequestParam("include_model_counts", ["true"]);
+    });
+
+    it("removes only the type and paging from the search filters", async () => {
+      await setup({
+        searchText: "e",
+        searchFilters: { type: ["card"], created_at: "past30days" },
+      });
+      expectLastSearchRequestParam("include_model_counts", []);
+      await userEvent.click(screen.getByTestId("type-search-filter"));
+      expect(
+        await screen.findByTestId("type-filter-checkbox-group"),
+      ).toBeVisible();
+      expect(getSearchRequestUrls()).toHaveLength(2);
+      expectLastSearchRequestParam("context", ["type-filter"]);
+      expectLastSearchRequestParam("created_at", ["past30days"]);
+      expectLastSearchRequestParam("models", []);
+      expectLastSearchRequestParam("limit", []);
+    });
+
     it("should send the type filter from the URL as `models` and remove it with `X`", async () => {
       const { router } = await setup({
         searchText: "e",

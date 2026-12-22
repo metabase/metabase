@@ -113,6 +113,7 @@ const config = {
           {
             ...nodeProject,
             displayName: "harness-compat",
+            roots: ["<rootDir>/frontend/test/harness-compat/fixtures"],
             testMatch: [
               "<rootDir>/frontend/test/harness-compat/fixtures/**/*.fixture.js",
             ],
@@ -120,6 +121,7 @@ const config = {
           {
             ...nodeProject,
             displayName: "harness-compat-dom",
+            roots: ["<rootDir>/frontend/test/harness-compat/dom-fixtures"],
             testEnvironment: baseConfig.testEnvironment,
             setupFiles: ["<rootDir>/frontend/test/harness-compat/dom-setup.js"],
             testMatch: [

@@ -15,7 +15,7 @@ Only admins can use worktrees, but anyone with [write access to your repository]
 
 ![The Worktrees page in Data Studio, with the main branch at the top and a list of worktrees below it. One worktree is marked as your checkout.](https://cdn.metabase.com/docs/445e574a0696ef73e749a3a55501ebbfeec0ce82105ce2d0725d18fbedc37f61/worktrees.png?w=2488&h=1270)
 
-Worktrees are part of [Git integration](./git-integration.md). They're only available when your Metabase is set to **Use git-backed version control**. To switch to **Publish from Git**, you must delete your worktrees first.
+Worktrees are part of [Git integration](./git-integration.md). They're only available when your Metabase is set to **Read-write**. To switch to **Read-only**, you must delete your worktrees first.
 
 ## Create a worktree
 
@@ -58,7 +58,7 @@ Metabase commits your changes to the worktree's branch. To merge your changes in
 1. In your Git repository, open a pull request from the worktree's branch to the main branch.
 2. Review the changes and merge the pull request.
 
-After you merge, check out the main branch in Metabase and pull the changes. A production Metabase set to **Publish from Git** [pulls the merged changes automatically](./git-integration.md#pulling-changes-automatically).
+After you merge, check out the main branch in Metabase and pull the changes. A production Metabase set to **Read-only** [pulls the merged changes automatically](./git-integration.md#pulling-changes-automatically).
 
 ## Delete a worktree
 

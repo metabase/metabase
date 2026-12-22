@@ -95,8 +95,7 @@
   {:audit     (audit.spec/skipped-columns model)
    :revisions (into #{}
                     (filter #{:view_count :last_used_at :last_viewed_at :cache_invalidated_at :collection_position
-                              :entity_id :position :last_checkpoint_value :target_table_id :table_dependencies
-                              :dimensions :dimension_mappings})
+                              :entity_id :position :last_checkpoint_value :target_table_id :table_dependencies})
                     (:skip (revisions.spec/spec model)))})
 
 (deftest ignored-columns-record-nothing-test
@@ -123,9 +122,7 @@
                               :position             1
                               :last_checkpoint_value "5"
                               :target_table_id      table-id
-                              :table_dependencies   []
-                              :dimensions           []
-                              :dimension_mappings   []}
+                              :table_dependencies   []}
                   unknown    (atom #{})]
               (doseq [[model id] [[:model/Card card-id] [:model/Dashboard dash-id] [:model/Document doc-id]
                                   [:model/Transform transform-id] [:model/Measure measure-id]]

@@ -8,6 +8,7 @@
   under a key not yet in effect, which that model's strict read rejects."
   (:require
    [clojure.string :as str]
+   [java-time.api :as t]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.format :as app-db.format]
    [metabase.app-db.query :as mdb.query]
@@ -18,7 +19,8 @@
    [toucan2.jdbc.options :as t2.jdbc.options])
   (:import
    (clojure.lang ExceptionInfo)
-   (java.sql Blob Connection SQLException)))
+   (java.sql Blob Connection SQLException)
+   (java.time LocalDateTime OffsetDateTime)))
 
 (set! *warn-on-reflection* true)
 
@@ -107,6 +109,19 @@
     fetch-size                :- ms/PositiveInt]
    (let [compiled (mdb.query/compile sql-args-or-honey-sql-map)]
      (streaming-reducible (fn [conn] (t2/reducible-query conn compiled)) fetch-size))))
+
+(mu/defn application-database-details :- [:map
+                                          [:database    [:map [:name :string] [:version :string]]]
+                                          [:jdbc-driver [:map [:name :string] [:version :string]]]]
+  "The product and the JDBC driver of the application database, with their versions, from the JDBC metadata of a
+  connection to it."
+  []
+  (t2/with-connection [^Connection conn]
+    (let [metadata (.getMetaData conn)]
+      {:database    {:name    (.getDatabaseProductName metadata)
+                     :version (.getDatabaseProductVersion metadata)}
+       :jdbc-driver {:name    (.getDriverName metadata)
+                     :version (.getDriverVersion metadata)}})))
 
 ;;; ------------------------------------------------- Batched reads --------------------------------------------------
 
@@ -739,6 +754,32 @@
   ;; for MySQL, cast(current_timestamp AS char); for H2 & Postgres, cast(current_timestamp AS text)
   (let [cast-form [:cast [:current-timestamp] (if (= db-type :mysql) :char :text)]]
     (:timestamp (t2/query-one {:select [[cast-form :timestamp]]}))))
+
+(mu/defn current-timestamp :- (ms/InstanceOfClass OffsetDateTime)
+  "The app database's time now, at its best precision, as an `OffsetDateTime`. A time read here and a `created_at`
+  that the app database stamped are times of one clock, whatever the clock of this server reads.
+
+  On Postgres this is the time of the statement, because `now()` there is the start of the transaction. On H2 the
+  value is fixed for a transaction: every read in one transaction gives the time of its start.
+
+  H2 and MySQL give this time with no zone, as the local time of the session. It gets its instant the way the
+  `created_at` of a row gets one:
+
+  - On H2 a `created_at` is the column default `LOCALTIMESTAMP`, which H2 stores with the zone of the session.
+    The cast here is the same conversion.
+  - On MySQL [[metabase.app-db.jdbc-protocols]] reads a `TIMESTAMP` as a local time in the zone of this JVM. The
+    conversion here is the same one.
+
+  In the hour that a zone repeats in autumn, a local time is two instants. Both sides then take the earlier one,
+  so the difference between two times is right unless the clock change is between them."
+  []
+  (let [now (:now (t2/query-one {:select [[(case (mdb.connection/db-type)
+                                             :postgres [:statement_timestamp]
+                                             :h2       [:cast [:current-timestamp] :timestamp-with-time-zone]
+                                             [:current-timestamp])
+                                           :now]]}))]
+    (cond-> now
+      (instance? LocalDateTime now) (t/offset-date-time (t/zone-id)))))
 
 (def ^:private unmigrated-settings-where
   [:and [:= :value_with_aad nil] [:not= :value nil] [:not= :value ""]])

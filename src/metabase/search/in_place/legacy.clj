@@ -1,4 +1,4 @@
-(ns metabase.search.in-place.legacy
+(ns ^{:deprecated "0.67.0"} metabase.search.in-place.legacy
   (:require
    [clojure.string :as str]
    [flatland.ordered.map :as ordered-map]
@@ -318,7 +318,8 @@
   [:id :name :description :archived :created_at :updated_at])
 
 (def ^:private bookmark-col
-  "Case statement to return boolean values of `:bookmark` for Card, Collection and Dashboard."
+  "Case statement to return boolean values of `:bookmark` for the models whose query joins their bookmark table as
+  `:bookmark`."
   [[:case [:not= :bookmark.id nil] true :else false] :bookmark])
 
 (defn- dashboardcard-count-col
@@ -369,11 +370,11 @@
 
 (defmethod columns-for-model "document"
   [_]
-  [:id :name :archived :created_at :updated_at :collection_id :creator_id :document])
+  [:id :name :archived :created_at :updated_at :collection_id :creator_id :document bookmark-col])
 
 (defmethod columns-for-model "exploration"
   [_]
-  [:id :name :description :archived :created_at :updated_at :collection_id :creator_id])
+  [:id :name :description :archived :created_at :updated_at :collection_id :creator_id bookmark-col])
 
 (defmethod columns-for-model "transform"
   [_]
@@ -569,6 +570,10 @@
 (defmethod search-query-for-model "exploration"
   [model search-ctx]
   (-> (base-query-for-model "exploration" search-ctx)
+      (sql.helpers/left-join [(t2/table-name :model/ExplorationBookmark) :bookmark]
+                             [:and
+                              [:= :bookmark.exploration_id :exploration.id]
+                              [:= :bookmark.user_id (:current-user-id search-ctx)]])
       (add-collection-join-and-where-clauses model search-ctx)))
 
 (defmethod search-query-for-model "transform"
@@ -686,7 +691,7 @@
 
       (= (count models) 1)
       (merge (search-query-for-model (first models) search-ctx)
-             {:limit search.config/*db-max-results*})
+             {:limit (search.config/db-fetch-limit)})
 
       :else
       (let [model-queries (vec (for [model models
@@ -698,7 +703,7 @@
         (cond-> {:select   [:*]
                  :from     [[^:allow-subquery {:union-all queries} :alias_is_required_by_sql_but_not_needed_here]]
                  :order-by order-clause
-                 :limit    search.config/*db-max-results*}
+                 :limit    (search.config/db-fetch-limit)}
           (seq ctes) (assoc :with ctes))))))
 
 (defmethod search.engine/score :search.engine/in-place [search-ctx result]

@@ -115,30 +115,27 @@
   [driver conn]
   (sql-jdbc.execute/is-conn-open? (sql-jdbc.execute/try-ensure-open-conn! driver conn) :check-valid? true))
 
-(defn- probe-error-or-abort!
-  [e probe-abort-error]
-  (let [cleanup? (boolean (::probe-cleanup-failed (ex-data e)))]
-    (when-let [abort (when probe-abort-error (probe-abort-error e cleanup?))]
-      (throw abort))
-    (if cleanup? (ex-cause e) e)))
+(defn- probe-error
+  [e]
+  (if (::probe-cleanup-failed (ex-data e)) (ex-cause e) e))
 
 (defn- recovery-probe-allows-table?
   "Whether the probe completes or is canceled on the connection that replaced the closed `conn`."
-  [driver conn sql-args probe-abort-error]
+  [driver conn sql-args]
   (try
     (execute-select-probe-query driver (sql-jdbc.execute/try-ensure-open-conn! driver conn) sql-args)
     true
     (catch Throwable e
-      (driver/query-canceled? driver (probe-error-or-abort! e probe-abort-error)))))
+      (driver/query-canceled? driver (probe-error e)))))
 
 (defmethod sql-jdbc.sync.interface/have-select-privilege? :sql-jdbc
   [driver ^Connection outer-conn table-schema table-name
-   & {:keys [retry? reuse-connection? probe-abort-error], :as options}]
+   & {:keys [retry?], :as options}]
   ;; Query completes = we have SELECT privileges
   ;; Query throws some sort of no permissions exception = no SELECT privileges
   (let [sql-args (simple-select-probe-query driver table-schema table-name)
         ;; An open listing result set must survive even if the probe connection closes.
-        conn (sql-jdbc.execute/try-ensure-open-conn! driver outer-conn :force-context-local? (not reuse-connection?))]
+        conn (sql-jdbc.execute/try-ensure-open-conn! driver outer-conn :force-context-local? true)]
     (log/debugf "have-select-privilege? sql-jdbc: Checking for SELECT privileges for %s"
                 (pr-table table-schema table-name))
     (try
@@ -156,7 +153,7 @@
           (try (when-not (.getAutoCommit conn)
                  (.rollback conn))
                (catch Throwable _))
-          (let [error  (probe-error-or-abort! e probe-abort-error)
+          (let [error  (probe-error e)
                 allow? (driver/query-canceled? driver error)]
             (if allow?
               (log/infof "%s: Assuming SELECT privileges: query was canceled" (pr-table table-schema table-name))
@@ -171,7 +168,7 @@
                                                               (assoc options :retry? true))
 
               (database-reachable? driver conn)
-              (recovery-probe-allows-table? driver conn sql-args probe-abort-error)
+              (recovery-probe-allows-table? driver conn sql-args)
 
               :else
               (throw error))))))))
@@ -207,11 +204,6 @@
   (jdbc-get-tables driver metadata db-name-or-nil schema-or-nil "%"
                    ["TABLE" "PARTITIONED TABLE" "VIEW" "FOREIGN TABLE" "MATERIALIZED VIEW"
                     "EXTERNAL TABLE" "DYNAMIC_TABLE"]))
-
-(defn db-tables
-  "Compatibility wrapper for drivers calling `sql-jdbc.describe-database/db-tables` directly."
-  [driver ^DatabaseMetaData metadata ^String schema-or-nil ^String db-name-or-nil]
-  (sql-jdbc.sync.interface/db-tables driver metadata schema-or-nil db-name-or-nil))
 
 (defn- build-privilege-map
   "Build a nested map of schema -> table -> set of permissions from current user table privileges.
@@ -373,3 +365,41 @@
                     exclusion-patterns] (when (some? schema-filter-prop)
                                           (driver.s/db-details->schema-filter-patterns (:name schema-filter-prop) database))]
                (reduce rf init (sql-jdbc.sync.interface/active-tables driver conn inclusion-patterns exclusion-patterns)))))))))})
+
+(def row-count-estimates-timeout-seconds
+  "The time limit, in seconds, of a driver's row count estimate query."
+  15)
+
+(mu/defn row-count-estimates :- [:map-of [:or :string [:sequential [:maybe :string]]] pos-int?]
+  "A map of `(row-key row)` to the count `(row-count row)` of each of `rows`, without the rows whose count is nil or 0.
+  An estimate of 0 counts as none, as on Postgres."
+  [row-key   :- ifn?
+   row-count :- ifn?
+   rows      :- [:sequential :map]]
+  (into {}
+        (keep (fn [row]
+                (let [n (row-count row)]
+                  (when (some-> n pos?)
+                    [(row-key row) (long n)]))))
+        rows))
+
+(mu/defn with-row-count-estimates
+  "`tables` with the `:estimated_row_count` of each table: its value under `(table-key table)` in the map that
+  `(read-estimates)` returns, or nil. When `driver` does not support `:metadata/table-row-count-estimates`, returns
+  `tables` unchanged without calling `read-estimates`. When the read fails, logs the failure with `where`, which names
+  the owner of the tables, such as `database sales`, and returns `tables` without the key, so that sync keeps the
+  stored estimates."
+  [driver         :- :keyword
+   where          :- [:maybe :string]
+   read-estimates :- ifn?
+   table-key      :- ifn?
+   tables         :- [:fn {:error/message "a collection or reducible of table maps"}
+                      #(or (coll? %) (instance? clojure.lang.IReduceInit %))]]
+  (if-let [estimates (when (driver/database-supports? driver :metadata/table-row-count-estimates nil)
+                       (try
+                         (read-estimates)
+                         (catch Exception e
+                           (log/warnf e "Could not read the row count estimates of the tables of %s" where)
+                           nil)))]
+    (eduction (map #(assoc % :estimated_row_count (get estimates (table-key %)))) tables)
+    tables))

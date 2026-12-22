@@ -1,4 +1,4 @@
-(ns metabase.search.in-place.search-model
+(ns ^{:deprecated "0.67.0"} metabase.search.in-place.search-model
   "Per-search-model facts shared by the in-place engine's namespaces.
 
   These live here rather than in [[metabase.search.in-place.legacy]] because
@@ -30,6 +30,11 @@
            :description]
     search-native-query
     (conj :dataset_query)))
+
+(defmethod searchable-columns "collection"
+  [_ _]
+  [:name
+   :description])
 
 (defmethod searchable-columns "card"
   [_ search-native-query]

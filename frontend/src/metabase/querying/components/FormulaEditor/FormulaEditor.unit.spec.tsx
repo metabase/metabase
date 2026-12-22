@@ -422,7 +422,7 @@ describe("FormulaEditor analytics", () => {
     ]);
   });
 
-  it("tracks each try of an edited formula, invalid and then valid", async () => {
+  it("tracks an invalid try of an edited formula and leaves the tracking of a valid one to the caller", async () => {
     const trackSimpleEvent = setupTracking();
     const { view, onSubmit } = await setup({
       query: createDoubledTotalQuery(),
@@ -443,14 +443,6 @@ describe("FormulaEditor analytics", () => {
           triggered_from: "table",
           event_detail: "edit",
           result: "invalid",
-        },
-      ],
-      [
-        {
-          event: "formula_bar_submitted",
-          triggered_from: "table",
-          event_detail: "edit",
-          result: "success",
         },
       ],
     ]);

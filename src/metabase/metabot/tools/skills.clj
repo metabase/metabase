@@ -19,31 +19,29 @@
   "The failure repeats at most this many characters of the requested ID, which the model supplies."
   100)
 
-(defn- loadable-skill-ids
-  "The IDs of the skills the current request may load, sorted."
-  []
-  (->> (skills/all-skills)
-       (filter skills/skill-loadable?)
-       (map (comp name :id))
-       sort
-       vec))
-
-(defn- not-loadable-text
-  "The sentence saying that the skill `id` can't be loaded here, without the skills that can."
-  [id]
-  (str "No skill with ID " (pr-str (llm-shape/truncate id max-echoed-id-chars)) " can be loaded here."))
+(defn- availability-text []
+  (let [loadable (->> (skills/all-skills)
+                      (filter skills/skill-loadable?)
+                      (map (comp name :id))
+                      sort)]
+    (if (seq loadable)
+      (str "Skill IDs you can load: " (str/join ", " loadable) ".")
+      "No skills can be loaded here.")))
 
 (tools/defrecoverable unknown-skill!
   "No skill has the requested ID, or the current request may not load it."
-  {:payload [:map {:closed true}
-             [:id       :string]
-             [:loadable [:sequential :string]]]}
-  [{:keys [id loadable]}]
-  ;; A missing skill and a hidden one get the same sentence, so the reply reveals nothing about hidden skills
-  {:message  (str (not-loadable-text id) " "
-                  (if (seq loadable)
-                    (str "Skill IDs you can load: " (str/join ", " loadable) ".")
-                    "No skills can be loaded here."))
+  {:payload [:map {:closed true} [:id :string]]}
+  [{:keys [id]}]
+  ;; A missing skill and a hidden one get the same sentence, so the reply reveals nothing about hidden skills.
+  {:message  (str "No skill with ID " (pr-str (llm-shape/truncate id max-echoed-id-chars)) " can be loaded here.")
+   :recovery []})
+
+(tools/defrecoverable already-inlined!
+  "The model asked to load instructions it already has."
+  {:payload [:map {:closed true} [:id :string]]}
+  [{:keys [id]}]
+  {:message  (str "The instructions for " (pr-str id) " are already in the system prompt. "
+                  "Follow them now without loading this skill again.")
    :recovery []})
 
 (def ^:private skill-id-schema
@@ -59,11 +57,13 @@
 
   (handle [_ {:keys [id]} _ctx]
     (let [skill (skills/get-skill-by-id-string id)]
+      (when (some-> skill skills/skill-inlined?)
+        (already-inlined! {:id id}))
       (when-not (some-> skill skills/skill-loadable?)
         (if skill
           (log/info "Skill not available to current request" {:id id})
           (log/info "Unknown skill requested by load_skill"))
-        (unknown-skill! {:id id :loadable (loadable-skill-ids)}))
+        (unknown-skill! {:id id}))
       {:output (format "<skill id=\"%s\">\n%s\n</skill>"
                        (name (:id skill))
                        (metabot.u/apply-application-name (:body skill)))}))
@@ -77,19 +77,19 @@
            ;; The dialect preload's synthetic call sends `ids` too (`skills/dialect-preload-parts`)
            :args [:map {:closed true}
                   [:ids [:sequential {:min 1 :error/message "must be an array of at least one skill id"}
-                         skill-id-schema]]]))
+                         skill-id-schema]]]
+           ;; the same skills in another order, or one twice, are the same call
+           :metabot/retry-args-fn #(update % :ids set)))
 
   (batched-args [_ {:keys [ids]}]
     (mapv (fn [id] {:id id}) ids))
 
   (compose [_ entries _ctx]
-    ;; Only the first failure lists the loadable skills, so they appear once and survive the runtime's length limit
-    (let [first-failed (u/index-of :failed? entries)]
-      {:output (str/join "\n\n" (map-indexed (fn [i {:keys [failed? output error]}]
-                                               (if (and failed? (not= i first-failed))
-                                                 (not-loadable-text (get-in error [:data :id]))
-                                                 output))
-                                             entries))})))
+    ;; Attach the list to the first failure so it survives truncation even if inlined skills come first.
+    (let [unknown? (some #(= ::unknown-skill (get-in % [:error :code])) entries)
+          outputs  (cond-> (mapv :output entries)
+                     unknown? (update (u/index-of :failed? entries) str " " (availability-text)))]
+      {:output (str/join "\n\n" outputs)})))
 
 (def load-skill-tool
   "`load_skill`: one skill through [[tools/handle]], several through [[tools/run-batched]]."
