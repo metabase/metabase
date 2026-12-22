@@ -1200,15 +1200,15 @@
 ;; automatic or user-created statistics. A column with several statistics gets the one that read the most rows.
 (mu/defmethod driver/table-statistics :sqlserver :- ::driver/table-statistics.result
   [_driver database table fields {:keys [want]}]
-  (let [rows     (when (or (empty? want) (contains? want :fingerprint))
+  (let [rows     (when (driver/table-statistics-wants? want :fingerprint)
                    (filterv fresh-statistic? (statistics-rows database table)))
         by-name  (u/index-by :column-name (sort-by #(or (:rows-sampled %) 0) rows))
+        ;; the origin differs between statistics, and the shared answer takes one origin
         by-field (into {}
-                       (keep (fn [{:keys [id] field-name :name}]
-                               (when-let [statistic (by-name field-name)]
-                                 (when-let [fingerprint (column-fingerprint statistic)]
-                                   [id {:fingerprint fingerprint :origin (statistic-origin statistic)}]))))
-                       fields)]
+                       (map (fn [[origin column-stats]]
+                              (driver/table-statistics-field-answers fields (into {} column-stats) column-fingerprint
+                                                                     origin)))
+                       (group-by (comp statistic-origin val) by-name))]
     (cond-> {}
       (seq by-field) (assoc :fields by-field))))
 
