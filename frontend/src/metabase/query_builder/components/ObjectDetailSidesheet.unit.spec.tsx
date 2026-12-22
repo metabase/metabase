@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import {
   setupActionsEndpoints,
+  setupAdhocQueryEndpoint,
   setupDatabasesEndpoints,
   setupExecuteActionEndpoint,
   setupTableEndpoints,
@@ -21,11 +22,16 @@ import {
   waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
+import {
+  AFTER_RULE,
+  BEFORE_RULE,
+  createRequiredFilterRule,
+} from "metabase/querying/required-filter/test-utils";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { Field, WritebackAction } from "metabase-types/api";
+import type { Card, Field, Table, WritebackAction } from "metabase-types/api";
 import {
   createMockActionParameter,
   createMockCard,
@@ -34,6 +40,7 @@ import {
   createMockImplicitQueryAction,
 } from "metabase-types/api/mocks";
 import {
+  PRODUCTS,
   PRODUCTS_ID,
   SAMPLE_DB_ID,
   createOrdersTable,
@@ -93,12 +100,20 @@ interface SetupOpts {
   hideOrdersTable?: boolean;
   isModel?: boolean;
   actions?: WritebackAction[];
+  productsTableOpts?: Partial<Table>;
+  cardOverrides?: Partial<Card>;
+  originalCard?: Card;
+  zoomedRowObjectId?: string;
 }
 
 function setup({
   hideOrdersTable = false,
   isModel = false,
   actions = [],
+  productsTableOpts,
+  cardOverrides,
+  originalCard,
+  zoomedRowObjectId,
 }: SetupOpts = {}) {
   mockIsModel = isModel;
   setupDatabasesEndpoints(
@@ -112,7 +127,10 @@ function setup({
       : [],
   );
   setupActionsEndpoints(actions);
-  const productsId = checkNotNull(findField(PRODUCTS_TABLE.fields, "ID"));
+  const productsTable = productsTableOpts
+    ? createProductsTable(productsTableOpts)
+    : PRODUCTS_TABLE;
+  const productsId = checkNotNull(findField(productsTable.fields, "ID"));
   const ordersProductId = {
     ...checkNotNull(findField(ORDERS_TABLE.fields, "PRODUCT_ID")),
     table: ORDERS_TABLE,
@@ -121,7 +139,7 @@ function setup({
     ...checkNotNull(findField(REVIEWS_TABLE.fields, "PRODUCT_ID")),
     table: REVIEWS_TABLE,
   };
-  setupTableEndpoints(PRODUCTS_TABLE, [
+  setupTableEndpoints(productsTable, [
     {
       origin: ordersProductId,
       // Unjustified type cast. FIXME
@@ -144,25 +162,28 @@ function setup({
   setupForeignKeyCountQueryEndpoints();
 
   const ROW_ID_INDEX = 0;
+  const card = createMockCard({
+    ...(isModel && { id: MODEL_ID, type: "model", can_write: true }),
+    dataset_query: Lib.toJsQuery(
+      Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+      }),
+    ),
+    ...cardOverrides,
+  });
   const state = createMockState({
     entities: createMockEntitiesState({
       tables: [
-        PRODUCTS_TABLE,
+        productsTable,
         hideOrdersTable ? HIDDEN_ORDERS_TABLE : ORDERS_TABLE,
         REVIEWS_TABLE,
       ],
     }),
     qb: createMockQueryBuilderState({
-      card: createMockCard({
-        ...(isModel && { id: MODEL_ID, type: "model", can_write: true }),
-        dataset_query: Lib.toJsQuery(
-          Lib.createTestQuery(SAMPLE_PROVIDER, {
-            stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
-          }),
-        ),
-      }),
-      // Unjustified type cast. FIXME
-      zoomedRowObjectId: testDataset.rows[0][ROW_ID_INDEX] as string,
+      card,
+      originalCard: originalCard ?? null,
+      zoomedRowObjectId:
+        zoomedRowObjectId ?? String(testDataset.rows[0][ROW_ID_INDEX]),
       queryResults: [
         createMockDataset({
           data: testDataset,
@@ -175,17 +196,31 @@ function setup({
   });
 }
 
+function isProductRowQuery(body: string) {
+  return body.includes(`"source-table":${PRODUCTS_ID}`);
+}
+
 function setupForeignKeyCountQueryEndpoints() {
-  fetchMock.post({
-    name: "ordersCountQuery",
-    url: "path:/api/dataset",
-    response: createMockDataset({
-      status: "completed",
-      data: {
-        rows: [[FK_RECORDS_COUNT]],
-      },
-    }),
-  });
+  setupAdhocQueryEndpoint(
+    (call) => {
+      if (isProductRowQuery(String(call.options.body))) {
+        return createMockDataset({
+          status: "completed",
+          data: {
+            cols: testDataset.cols,
+            rows: [testDataset.rows[0]],
+          },
+        });
+      }
+      return createMockDataset({
+        status: "completed",
+        data: {
+          rows: [[FK_RECORDS_COUNT]],
+        },
+      });
+    },
+    { name: "ordersCountQuery" },
+  );
 }
 
 function findField(fields: Field[] | undefined, name: string) {
@@ -258,4 +293,50 @@ describe("ObjectDetailSidesheet", () => {
 
     await waitFor(() => expect(mockRunQuestionQuery).toHaveBeenCalledTimes(1));
   });
+
+  it.each([
+    {
+      label: "passes question-id for a pre-existing saved question",
+      createdAt: BEFORE_RULE,
+      expectsQuestionId: true,
+    },
+    {
+      label: "omits question-id for a saved question created after the rule",
+      createdAt: AFTER_RULE,
+      expectsQuestionId: false,
+    },
+  ])(
+    "$label when fetching a deep-linked row not in results",
+    async ({ createdAt, expectsQuestionId }) => {
+      const savedCard = createMockCard({
+        id: 55,
+        created_at: createdAt,
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestQuery(SAMPLE_PROVIDER, {
+            stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+          }),
+        ),
+      });
+
+      setup({
+        productsTableOpts: createRequiredFilterRule({
+          tableId: PRODUCTS_ID,
+          fieldId: PRODUCTS.CREATED_AT,
+        }),
+        cardOverrides: savedCard,
+        originalCard: savedCard,
+        zoomedRowObjectId: "999",
+      });
+
+      await waitFor(() => {
+        const rowCalls = fetchMock.callHistory
+          .calls("path:/api/dataset")
+          .filter((call) => isProductRowQuery(String(call.options.body)));
+        expect(rowCalls).toHaveLength(1);
+        expect(new URL(rowCalls[0].url).searchParams.get("question-id")).toBe(
+          expectsQuestionId ? "55" : null,
+        );
+      });
+    },
+  );
 });

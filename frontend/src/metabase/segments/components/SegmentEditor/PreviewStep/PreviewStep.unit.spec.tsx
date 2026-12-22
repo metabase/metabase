@@ -1,19 +1,21 @@
 import fetchMock from "fetch-mock";
 
-import { createMockMetadata } from "__support__/metadata";
-import { setupCardDataset } from "__support__/server-mocks";
+import {
+  getCallFirstStageFilters,
+  setupAdhocQueryEndpoint,
+  setupCardDataset,
+} from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, screen } from "__support__/ui";
-import { getFirstStageFilters } from "metabase/detail-view/test-utils";
 import {
-  createRequiredFilterDatabase,
+  createRequiredFilterFixture,
   defaultFilterMatcher,
 } from "metabase/querying/required-filter/test-utils";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import type { Database, Table } from "metabase-types/api";
-import { ORDERS, ORDERS_ID } from "metabase-types/api/mocks/presets";
+import type { Table } from "metabase-types/api";
+import { ORDERS } from "metabase-types/api/mocks/presets";
 
 import { PreviewStep } from "./PreviewStep";
 
@@ -29,28 +31,57 @@ const TOTAL_FILTER = [
 
 type SetupOpts = {
   ordersOpts?: Partial<Table>;
+  withCreatedAtFilter?: boolean;
+  datasetError?: boolean;
 };
 
-function setup({ ordersOpts }: SetupOpts = {}) {
-  const database: Database = createRequiredFilterDatabase(ordersOpts);
-  const metadata = createMockMetadata({ databases: [database] });
-  const provider = Lib.metadataProvider(database.id, metadata);
-  const tableQuery = Lib.queryFromTableOrCardMetadata(
-    provider,
-    checkNotNull(Lib.tableOrCardMetadata(provider, ORDERS_ID)),
-  );
+function setup({
+  ordersOpts,
+  withCreatedAtFilter = false,
+  datasetError = false,
+}: SetupOpts = {}) {
+  const { database, tableQuery } = createRequiredFilterFixture(ordersOpts);
   const total = checkNotNull(
     Lib.filterableColumns(tableQuery, 0).find(
       (column) => Lib.displayInfo(tableQuery, 0, column).name === "TOTAL",
     ),
   );
-  const segmentQuery = Lib.filter(
+  let segmentQuery = Lib.filter(
     tableQuery,
     0,
     Lib.numberFilterClause({ operator: ">", column: total, values: [10] }),
   );
+  if (withCreatedAtFilter) {
+    const createdAt = checkNotNull(
+      Lib.filterableColumns(segmentQuery, 0).find(
+        (column) =>
+          Lib.displayInfo(segmentQuery, 0, column).name === "CREATED_AT",
+      ),
+    );
+    segmentQuery = Lib.filter(
+      segmentQuery,
+      0,
+      Lib.relativeDateFilterClause({
+        column: createdAt,
+        value: -7,
+        unit: "day",
+        offsetValue: null,
+        offsetUnit: null,
+        options: {},
+      }),
+    );
+  }
 
-  setupCardDataset({ dataset: { data: { rows: [[7]] } } });
+  if (datasetError) {
+    setupAdhocQueryEndpoint(
+      new Response(JSON.stringify({ message: "Query failed" }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  } else {
+    setupCardDataset({ dataset: { data: { rows: [[7]] } } });
+  }
   renderWithProviders(<PreviewStep query={segmentQuery} stageIndex={0} />, {
     storeInitialState: createMockState({
       entities: createMockEntitiesState({ databases: [database] }),
@@ -60,7 +91,7 @@ function setup({ ordersOpts }: SetupOpts = {}) {
 
 function getCountQueryFilters() {
   const [call] = fetchMock.callHistory.calls("dataset-post");
-  return getFirstStageFilters(JSON.parse(String(call.options.body)));
+  return getCallFirstStageFilters(call);
 }
 
 describe("PreviewStep", () => {
@@ -74,6 +105,29 @@ describe("PreviewStep", () => {
       TOTAL_FILTER,
       defaultFilterMatcher(ORDERS.CREATED_AT),
     ]);
+  });
+
+  it("does not add a default filter when the segment already filters on the required field", async () => {
+    setup({ withCreatedAtFilter: true });
+
+    expect(await screen.findByText("7 rows")).toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    expect(getCountQueryFilters()).toEqual([
+      TOTAL_FILTER,
+      [
+        "time-interval",
+        expect.anything(),
+        ["field", expect.anything(), ORDERS.CREATED_AT],
+        -7,
+        "day",
+      ],
+    ]);
+  });
+
+  it("shows an error message when the count query fails", async () => {
+    setup({ datasetError: true });
+
+    expect(await screen.findByText("Query failed")).toBeInTheDocument();
   });
 
   it("shows that the table needs a filter, disables Preview and sends no query when the rule has no default value", () => {

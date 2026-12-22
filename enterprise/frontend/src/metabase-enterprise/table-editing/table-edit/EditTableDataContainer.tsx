@@ -3,10 +3,12 @@ import { useCallback, useMemo } from "react";
 import { msgid, ngettext, t } from "ttag";
 
 import { useGetDatabaseQuery, useGetTableQuery } from "metabase/api";
+import { getErrorMessage } from "metabase/api/utils";
 import {
   BulkActionBar,
   BulkActionButton,
 } from "metabase/common/components/BulkActionBar";
+import { EmptyState } from "metabase/common/components/EmptyState";
 import { GenericError } from "metabase/common/components/ErrorPages";
 import { getUserIsAdmin } from "metabase/current-user";
 import { RequiredFilterEmptyState } from "metabase/querying/required-filter";
@@ -57,6 +59,8 @@ export const EditTableDataContainer = () => {
 
   const {
     data: rawDataset,
+    metadataError,
+    refetchMetadata,
     isLoading,
     isFetching,
     tableQuestion,
@@ -198,33 +202,52 @@ export const EditTableDataContainer = () => {
       />
       <Box pos="relative" className={S.gridWrapper}>
         <EditTableDataOverlay {...loadingOverlayProps} />
-        {tableQuestion && requiredFilter?.violation && (
-          <RequiredFilterEmptyState
-            query={tableQuestion.query()}
-            violation={requiredFilter.violation}
-          />
+        {metadataError !== undefined && (
+          <Stack h="100%" justify="center" align="center" p="lg">
+            <EmptyState
+              title={t`Could not load table metadata`}
+              message={getErrorMessage(
+                metadataError,
+                t`An error occurred while loading this table.`,
+              )}
+              action={t`Retry`}
+              onActionClick={refetchMetadata}
+            />
+          </Stack>
         )}
-        {datasetData && (
-          <EditTableDataGrid
-            handleRowUpdate={handleRowUpdate}
-            updateFormDescription={updateFormDescription}
-            data={datasetData}
-            getColumnSortDirection={getColumnSortDirection}
-            onColumnSort={handleChangeColumnSort}
-            onRowExpandClick={handleExpandRow}
-            rowSelection={rowSelection}
-            onRowSelectionChange={setRowSelection}
-          />
-        )}
+        {metadataError === undefined &&
+          tableQuestion &&
+          requiredFilter?.violation && (
+            <RequiredFilterEmptyState
+              query={tableQuestion.query()}
+              violation={requiredFilter.violation}
+            />
+          )}
+        {metadataError === undefined &&
+          !requiredFilter?.violation &&
+          datasetData && (
+            <EditTableDataGrid
+              handleRowUpdate={handleRowUpdate}
+              updateFormDescription={updateFormDescription}
+              data={datasetData}
+              getColumnSortDirection={getColumnSortDirection}
+              onColumnSort={handleChangeColumnSort}
+              onRowExpandClick={handleExpandRow}
+              rowSelection={rowSelection}
+              onRowSelectionChange={setRowSelection}
+            />
+          )}
       </Box>
 
-      {rawDataset && (
-        <Flex className={S.gridFooter}>
-          <Text fw="bold" size="md" c="inherit" component="span">
-            {getRowCountMessage(rawDataset)}
-          </Text>
-        </Flex>
-      )}
+      {metadataError === undefined &&
+        !requiredFilter?.violation &&
+        rawDataset && (
+          <Flex className={S.gridFooter}>
+            <Text fw="bold" size="md" c="inherit" component="span">
+              {getRowCountMessage(rawDataset)}
+            </Text>
+          </Flex>
+        )}
 
       <BulkActionBar
         opened={selectedRowIndices.length > 0 && !deleteBulkRequested}

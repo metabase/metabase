@@ -1,8 +1,9 @@
 import { useMemo } from "react";
 import { P, match } from "ts-pattern";
-import { t } from "ttag";
+import { msgid, ngettext, t } from "ttag";
 
 import { skipToken, useGetAdhocQueryQuery } from "metabase/api";
+import { getErrorMessage } from "metabase/api/utils";
 import { Link } from "metabase/common/components/Link";
 import { useQuestionFromOptsBuilder } from "metabase/metadata-store";
 import {
@@ -44,15 +45,20 @@ function PreviewQuery({ query, stageIndex }: PreviewQueryProps) {
         : undefined,
     [previewQuery, stageIndex],
   );
-  const { data, isFetching } = useGetAdhocQueryQuery(
+  const { data, error, isFetching } = useGetAdhocQueryQuery(
     countQuery ? Lib.toJsQuery(countQuery) : skipToken,
   );
-  const count = data?.data?.rows?.[0]?.[0];
+  const queryError = getPreviewError(error, data);
+  const count =
+    queryError === undefined ? data?.data?.rows?.[0]?.[0] : undefined;
 
   const buildQuestion = useQuestionFromOptsBuilder();
-  const previewUrl = Urls.newQuestion(
-    buildQuestion({ dataset_query: Lib.toJsQuery(previewQuery.query) }),
-  );
+  const previewUrl =
+    previewQuery.type === "query"
+      ? Urls.newQuestion(
+          buildQuestion({ dataset_query: Lib.toJsQuery(previewQuery.query) }),
+        )
+      : undefined;
 
   return (
     <ClauseStep>
@@ -64,13 +70,24 @@ function PreviewQuery({ query, stageIndex }: PreviewQueryProps) {
           />
         )}
         <Flex gap="lg" align="center">
-          {match({ isFetching, count })
+          {match({ isFetching, queryError, count })
             .with({ isFetching: true }, () => <Loader />)
-            .with({ isFetching: false, count: P.nonNullable }, () => (
+            .with(
+              { isFetching: false, queryError: P.string },
+              ({ queryError }) => (
+                <Text c="feedback-negative">{queryError}</Text>
+              ),
+            )
+            .with({ isFetching: false, count: P.number }, ({ count }) => (
+              <Text fw="bold">
+                {ngettext(msgid`${count} row`, `${count} rows`, count)}
+              </Text>
+            ))
+            .with({ isFetching: false, count: P.nonNullable }, ({ count }) => (
               <Text fw="bold">{t`${count} rows`}</Text>
             ))
             .otherwise(() => null)}
-          {previewQuery.type === "needs-value" ? (
+          {previewUrl === undefined ? (
             <Button variant="filled" disabled>
               {t`Preview`}
             </Button>
@@ -92,4 +109,17 @@ function PreviewQuery({ query, stageIndex }: PreviewQueryProps) {
       </Stack>
     </ClauseStep>
   );
+}
+
+function getPreviewError(
+  error: unknown,
+  data: { status?: string; error?: unknown } | undefined,
+): string | undefined {
+  if (error !== undefined) {
+    return getErrorMessage(error, t`Could not preview segment`);
+  }
+  if (data?.status === "failed") {
+    return getErrorMessage(data.error, t`Could not preview segment`);
+  }
+  return undefined;
 }
