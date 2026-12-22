@@ -32,6 +32,7 @@ To develop your Metabase content with an agent, we've put together a set of tool
 - [**Metabase CLI**](../installation-and-operation/metabase-cli.md): a command-line client (`mb`) your agent uses to create content directly in your Metabase. Use the CLI with the [`/metabase-cli` skill](https://github.com/metabase/agent-skills/tree/main/skills/metabase-cli).
 - [**Metabase Representation Format**](https://github.com/metabase/representations): the YAML schema and spec for every Metabase entity (questions, dashboards, collections, transforms, and so on). This is the format your content takes once you version it as files.
 - [**Remote Sync**](../data-modeling/semantic-layer/remote-sync.md): push content from a Read-write Metabase into a git repo, and pull it into a Read-only Metabase in production.
+- [**Data tests**](../data-modeling/tools/data-tests.md): tests that your agent writes to check that your metrics, segments, measures, data actions, and transforms return what you expect.
 
 ## Initial setup
 
@@ -119,19 +120,37 @@ In your development Metabase, [create a new branch](../data-modeling/semantic-la
 
 Run the `/metabase-cli` skill and prompt the agent to build your questions and dashboards in a [synced collection](../data-modeling/semantic-layer/remote-sync.md#syncing-other-collections). The agent creates the content directly in your development Metabase.
 
-### 4. Verify the content in your development Metabase
+### 4. Ask the agent to write tests for the content
+
+Ask the agent to write [data tests](../data-modeling/tools/data-tests.md) for the items that your content depends on, like metrics, segments, and transforms. A test runs an item on a few rows of test data and checks the result, so you find out when a later change breaks the item. For example:
+
+```text
+/metabase-cli Write a test for the Open tickets segment. Check that the segment keeps open tickets, and leaves out closed and resolved tickets. Run the test and fix the test until it passes.
+```
+
+The agent creates the tests in your development Metabase. Remote Sync pushes the tests to your repo along with the items that they test. Tests need some database setup first. See [Prerequisites and permissions for data tests](../data-modeling/tools/data-tests.md#prerequisites-and-permissions-for-data-tests).
+
+### 5. Verify the content in your development Metabase
 
 Open your development Metabase and confirm the dashboard renders correctly and the questions return expected results. Make any changes you want, either in the UI or via the agent.
 
-### 5. If you make any changes in your Metabase, push the new content to the branch
+### 6. If you make any changes in your Metabase, push the new content to the branch
 
 To commit the work, [push the change from your Metabase](../data-modeling/semantic-layer/remote-sync.md#committing-and-pushing-your-changes). If you don't push your changes from your Metabase to your repo, you could lose work the next time you pull changes into that Metabase.
 
-### 6. Open a pull request
+### 7. Open a pull request
 
-Open a pull request so your team can review the YAML diff. They can also use Remote Sync to pull the branch into a development Metabase and see the changes live.
+Open a pull request so your team can review the YAML diff. Your team can also use Remote Sync to pull the branch into a development Metabase and see the changes live.
 
-### 7. Merge the PR so production picks up the changes
+To test the branch before you merge it, run this command in your local checkout of the branch:
+
+```sh
+mb ci run --base main
+```
+
+The CLI runs the tests of every item that the branch changed, on your development Metabase, and checks all the content in that Metabase for broken references. You can run the same command in your CI, against a Metabase that holds the branch's content.
+
+### 8. Merge the PR so production picks up the changes
 
 If you've enabled [auto-sync](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-automatically), your production Metabase (in Read-only mode) will pull the new main branch automatically on its next interval.
 
@@ -146,6 +165,7 @@ Since the agent uses the CLI to create content directly in Metabase, to undo cha
 
 - [Remote Sync](../data-modeling/semantic-layer/remote-sync.md)
 - [Metabase CLI](../installation-and-operation/metabase-cli.md)
+- [Data tests](../data-modeling/tools/data-tests.md)
 - [Data apps](../data-apps/start.md): custom apps that your agent builds on your semantic layer, and ships with Remote Sync.
 - [Metabase Representation Format](https://github.com/metabase/representations)
 - [Agent skills](https://github.com/metabase/agent-skills)
