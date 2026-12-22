@@ -15,7 +15,8 @@
 (def ^:private segment-id 100)
 (def ^:private other-segment-id 101)
 
-(def ^:private thirty-days {:type "relative-date", :value -30, :unit "day"})
+(def ^:private thirty-days
+  {:type "filter", :operator "time-interval", :args [-30 "day"]})
 
 ;;; The default segment filters on `created_at`, so it doubles as the "only filter is inside a segment" case.
 (def ^:private base-provider
@@ -192,16 +193,14 @@
       (is (=? {:query {:stages [{:filters [[:segment {} segment-id]
                                            [:relative-time-interval {} created-at-ref -3 :month -1 :year]]}]}}
               (lib/apply-new-query-defaults
-               (orders-query (provider {:required-filter-default {:type         "relative-date"
-                                                                  :value        -3
-                                                                  :unit         "month"
-                                                                  :offset_value -1
-                                                                  :offset_unit  "year"}}))))))
-    (testing "include_current passes through"
+               (orders-query (provider {:required-filter-default {:type     "filter"
+                                                                  :operator "relative-time-interval"
+                                                                  :args     [-3 "month" -1 "year"]}}))))))
+    (testing "include-current passes through"
       (is (=? {:query {:stages [{:filters [[:segment {} segment-id]
                                            [:time-interval {:include-current true} created-at-ref -30 :day]]}]}}
               (lib/apply-new-query-defaults
-               (orders-query (provider {:required-filter-default (assoc thirty-days :include_current true)}))))))
+               (orders-query (provider {:required-filter-default (assoc thirty-days :options {:include-current true})}))))))
     (testing "no default value: the segment is added, no filter, and the field needs a value"
       (let [mp     (provider {:required-filter-default nil})
             result (lib/apply-new-query-defaults (orders-query mp))]
@@ -209,15 +208,69 @@
                  :needs-value {:table {:id (meta/id :orders)}
                                :field {:id (meta/id :orders :created-at)}}}
                 result))))
-    (testing "a default on a field that is not temporal: the field needs a value"
+    (testing "a relative-date default on a field that is not temporal: the field needs a value"
       (let [mp (provider {:required-filter-field-id (meta/id :orders :quantity)})]
         (is (=? {:query       {:stages [{:filters [[:segment {} segment-id]]}]}
                  :needs-value {:field {:id (meta/id :orders :quantity)}}}
                 (lib/apply-new-query-defaults (orders-query mp))))))
-    (testing "a default on a time field: the field needs a value"
+    (testing "a relative-date default on a time field: the field needs a value"
       (let [mp (provider {} [{:id (meta/id :orders :created-at), :effective-type :type/Time}])]
         (is (=? {:query       {:stages [{:filters [[:segment {} segment-id]]}]}
                  :needs-value {:field {:id (meta/id :orders :created-at)}}}
+                (lib/apply-new-query-defaults (orders-query mp))))))
+    (testing "a numeric filter default on a numeric field applies cleanly"
+      (let [qty-id (meta/id :orders :quantity)
+            mp     (provider {:required-filter-field-id qty-id
+                              :required-filter-default  {:type "filter", :operator ">", :args [10]}})]
+        (is (=? {:query {:stages [{:filters [[:segment {} segment-id]
+                                             [:> {} [:field {} qty-id] 10]]}]}}
+                (lib/apply-new-query-defaults (orders-query mp))))))
+    (testing "a multi-value string filter default normalizes = to :in and != to :not-in"
+      (let [cat-id (meta/id :products :category)
+            mp-in  (lib.tu/merged-mock-metadata-provider
+                    base-provider
+                    {:tables [{:id                       (meta/id :products)
+                               :required-filter-field-id cat-id
+                               :required-filter-default  {:type     "filter"
+                                                          :operator "="
+                                                          :args     ["Widget" "Gizmo"]}}]})
+            mp-not (lib.tu/merged-mock-metadata-provider
+                    base-provider
+                    {:tables [{:id                       (meta/id :products)
+                               :required-filter-field-id cat-id
+                               :required-filter-default  {:type     "filter"
+                                                          :operator "!="
+                                                          :args     ["Widget" "Gizmo"]}}]})]
+        (is (=? {:query {:stages [{:filters [[:in {} [:field {} cat-id] "Widget" "Gizmo"]]}]}}
+                (lib/apply-new-query-defaults (lib/query mp-in (lib.metadata/table mp-in (meta/id :products))))))
+        (is (=? {:query {:stages [{:filters [[:not-in {} [:field {} cat-id] "Widget" "Gizmo"]]}]}}
+                (lib/apply-new-query-defaults (lib/query mp-not (lib.metadata/table mp-not (meta/id :products))))))))
+    (testing "a string contains filter default with case-sensitive option applies cleanly"
+      (let [cat-id (meta/id :products :category)
+            mp     (lib.tu/merged-mock-metadata-provider
+                    base-provider
+                    {:tables [{:id                       (meta/id :products)
+                               :required-filter-field-id cat-id
+                               :required-filter-default  {:type     "filter"
+                                                          :operator "contains"
+                                                          :args     ["Widget"]
+                                                          :options  {:case-sensitive false}}}]})]
+        (is (=? {:query {:stages [{:filters [[:contains {:case-sensitive false} [:field {} cat-id] "Widget"]]}]}}
+                (lib/apply-new-query-defaults (lib/query mp (lib.metadata/table mp (meta/id :products))))))))
+    (testing "a boolean filter default on a boolean field applies cleanly"
+      (let [qty-id (meta/id :orders :quantity)
+            mp     (provider {:required-filter-field-id qty-id
+                              :required-filter-default  {:type "filter", :operator "=", :args [true]}}
+                             [{:id qty-id, :base-type :type/Boolean, :effective-type :type/Boolean}])]
+        (is (=? {:query {:stages [{:filters [[:segment {} segment-id]
+                                             [:= {} [:field {} qty-id] true]]}]}}
+                (lib/apply-new-query-defaults (orders-query mp))))))
+    (testing "an is-null / not-null default on any field applies cleanly"
+      (let [qty-id (meta/id :orders :quantity)
+            mp     (provider {:required-filter-field-id qty-id
+                              :required-filter-default  {:type "filter", :operator "not-null", :args []}})]
+        (is (=? {:query {:stages [{:filters [[:segment {} segment-id]
+                                             [:not-null {} [:field {} qty-id]]]}]}}
                 (lib/apply-new-query-defaults (orders-query mp))))))
     (testing "a query that already has the default segment on stage 0 does not get a duplicate segment"
       (let [mp (provider)]
@@ -249,6 +302,52 @@
                                                  [(lib/= (field mp :products :id)
                                                          (field mp :orders :product-id))])))]
         (is (= {:query query} (lib/apply-new-query-defaults query)))))))
+
+(deftest ^:parallel valid-required-filter-default-matrix-test
+  (let [field-for (fn [effective-type]
+                    {:lib/type       :metadata/column
+                     :id             42
+                     :name           "COL"
+                     :base-type      effective-type
+                     :effective-type effective-type})]
+    (doseq [[desc effective-type default expected-op]
+            [["date time-interval" :type/Date {:type "filter" :operator "time-interval" :args [-7 "day"]} :time-interval]
+             ["date specific =" :type/Date {:type "filter" :operator "=" :args ["2026-12-21"]} :=]
+             ["date between" :type/Date {:type "filter" :operator "between" :args ["2026-01-01" "2026-12-31"]} :between]
+             ["datetime specific iso" :type/DateTime {:type "filter" :operator ">" :args ["2026-12-21T10:30:00"]} :>]
+             ["datetime date-only literal" :type/DateTime {:type "filter" :operator "=" :args ["2026-12-21"]} :=]
+             ["time >" :type/Time {:type "filter" :operator ">" :args ["09:00:00"]} :>]
+             ["time between" :type/Time {:type "filter" :operator "between" :args ["09:00" "17:00"]} :between]
+             ["time is-null" :type/Time {:type "filter" :operator "is-null" :args []} :is-null]
+             ["boolean = false" :type/Boolean {:type "filter" :operator "=" :args [false]} :=]
+             ["boolean is-null" :type/Boolean {:type "filter" :operator "is-null" :args []} :is-null]
+             ["number between" :type/Float {:type "filter" :operator "between" :args [1.5 9.5]} :between]
+             ["number multi-value = normalizes to :in" :type/Integer {:type "filter" :operator "=" :args [1 2]} :in]
+             ["text contains" :type/Text {:type "filter" :operator "contains" :args ["abc"]} :contains]
+             ["text-like =" :type/TextLike {:type "filter" :operator "=" :args ["OPEN"]} :=]
+             ["text-like is-empty" :type/TextLike {:type "filter" :operator "is-empty" :args []} :is-empty]
+             ["unknown type not-null" :type/UUID {:type "filter" :operator "not-null" :args []} :not-null]]]
+      (testing (str "accepts " desc)
+        (is (true? (lib/valid-required-filter-default-for-type? effective-type default)))
+        (is (= expected-op (first (lib/required-filter-default-clause (field-for effective-type) default))))))
+    (doseq [[desc effective-type default]
+            [["date with garbage literal" :type/Date {:type "filter" :operator "=" :args ["garbage"]}]
+             ["date with time literal" :type/Date {:type "filter" :operator ">" :args ["09:00"]}]
+             ["date with datetime literal" :type/Date {:type "filter" :operator "=" :args ["2026-12-21T10:30:00"]}]
+             ["date with >=" :type/Date {:type "filter" :operator ">=" :args ["2026-12-21"]}]
+             ["date with !=" :type/Date {:type "filter" :operator "!=" :args ["2026-12-21"]}]
+             ["time with date literal" :type/Time {:type "filter" :operator ">" :args ["2026-12-21"]}]
+             ["time with =" :type/Time {:type "filter" :operator "=" :args ["09:00"]}]
+             ["time with >=" :type/Time {:type "filter" :operator ">=" :args ["09:00"]}]
+             ["boolean with !=" :type/Boolean {:type "filter" :operator "!=" :args [true]}]
+             ["boolean with two args" :type/Boolean {:type "filter" :operator "=" :args [true false]}]
+             ["text-like with contains" :type/TextLike {:type "filter" :operator "contains" :args ["OPEN"]}]
+             ["text-like with starts-with" :type/TextLike {:type "filter" :operator "starts-with" :args ["O"]}]
+             ["number with string arg" :type/Integer {:type "filter" :operator ">" :args ["10"]}]
+             ["legacy relative-date shape" :type/DateTime {:type "relative-date" :value -30 :unit "day"}]]]
+      (testing (str "rejects " desc)
+        (is (false? (lib/valid-required-filter-default-for-type? effective-type default)))
+        (is (nil? (lib/required-filter-default-clause (field-for effective-type) default)))))))
 
 (deftest ^:parallel apply-new-query-defaults-satisfies-the-rule-test
   (let [mp (provider)]

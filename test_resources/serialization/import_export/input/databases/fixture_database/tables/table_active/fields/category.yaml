@@ -1,0 +1,13 @@
+name: CATEGORY
+display_name: Category
+visibility_type: normal
+table_id:
+- Fixture Database
+- null
+- TABLE_ACTIVE
+database_type: VARCHAR
+base_type: type/Text
+position: 0
+database_position: 0
+serdes/meta:
+- model: Field

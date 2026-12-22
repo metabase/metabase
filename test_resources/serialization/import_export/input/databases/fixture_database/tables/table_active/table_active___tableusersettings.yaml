@@ -6,6 +6,19 @@ data_source_set: true
 description_set: true
 field_order: alphabetical
 is_published: true
+required_filter_default:
+  args:
+  - Widget
+  operator: contains
+  options:
+    case-sensitive: false
+  type: filter
+required_filter_field_id:
+- Fixture Database
+- null
+- TABLE_ACTIVE
+- CATEGORY
+required_filter_set: true
 show_in_getting_started: true
 table_id:
 - Fixture Database

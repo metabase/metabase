@@ -284,8 +284,8 @@
           (testing "applies the default range of the required filter and the default segment"
             (mt/user-http-request :crowberto :put 200 (str "table/" table-id)
                                   {:required_filter_field_id (mt/id :orders :created_at)
-                                   :required_filter_default  {:type "relative-date" :value -30 :unit "day"
-                                                              :offset_value (- years) :offset_unit "year"}
+                                   :required_filter_default  {:type "filter" :operator "relative-time-interval"
+                                                              :args [-30 "day" (- years) "year"]}
                                    :default_segment_id       segment-id})
             (let [{{:keys [cols rows]} :data} (mt/user-http-request :rasta :get 202 path)
                   column                      (fn [col-name] (u/index-of #(= col-name (:name %)) cols))
@@ -2065,7 +2065,7 @@
               (is (= "Main name" (user-table-fn :display_name table-id))))))))))
 
 (def ^:private past-30-days
-  {:type "relative-date" :value -30 :unit "day"})
+  {:type "filter" :operator "time-interval" :args [-30 "day"]})
 
 (defn- segment-definition
   "A Segment definition on the Table with `table-id` of the Database with `db-id`."
@@ -2098,17 +2098,17 @@
                   (mt/user-http-request :crowberto :get 200 path)))))
       (let [set-at (user-table-fn :required_filter_set_at table-id)]
         (testing "a change of the default alone leaves the time the field was set"
-          (put! {:required_filter_default {:type "relative-date" :value -7 :unit "week"}})
+          (put! {:required_filter_default {:type "filter" :operator "time-interval" :args [-7 "week"]}})
           (put! {:required_filter_field_id date-id})
           (is (= set-at (user-table-fn :required_filter_set_at table-id))))
         (testing "a change of the field moves the time"
           (is (=? {:required_filter_field_id other-date
-                   :required_filter_default  {:type "relative-date" :value -7 :unit "week"}}
+                   :required_filter_default  {:type "filter" :operator "time-interval" :args [-7 "week"]}}
                   (put! {:required_filter_field_id other-date})))
           (is (not= set-at (user-table-fn :required_filter_set_at table-id)))))
       (testing "a default takes the offset and include-current parts of a relative date"
-        (doseq [default [{:type "relative-date" :value -30 :unit "day" :include_current true}
-                         {:type "relative-date" :value -30 :unit "day" :offset_value -7 :offset_unit "day"}]]
+        (doseq [default [{:type "filter" :operator "time-interval" :args [-30 "day"] :options {:include-current true}}
+                         {:type "filter" :operator "relative-time-interval" :args [-30 "day" -7 "day"]}]]
           (is (=? {:required_filter_default default}
                   (put! {:required_filter_default default})))))
       (testing "the client cannot set the time"
@@ -2137,6 +2137,8 @@
                  :model/Table   {other-table :id}  {:db_id (mt/id)}
                  :model/Field   {date-id :id}      {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime}
                  :model/Field   {text-id :id}      {:table_id table-id :base_type :type/Text :effective_type :type/Text}
+                 :model/Field   {num-id :id}       {:table_id table-id :base_type :type/Integer :effective_type :type/Integer}
+                 :model/Field   {bool-id :id}      {:table_id table-id :base_type :type/Boolean :effective_type :type/Boolean}
                  :model/Field   {time-id :id}      {:table_id table-id :base_type :type/Time :effective_type :type/Time}
                  :model/Field   {unix-id :id}      {:table_id          table-id
                                                     :base_type         :type/Integer
@@ -2159,34 +2161,59 @@
                            ["a field that does not exist" {:required_filter_field_id Integer/MAX_VALUE}]
                            ["a segment of another table" {:default_segment_id foreign-seg}]
                            ["an archived segment"        {:default_segment_id archived-seg}]
+                           ["the removed legacy relative-date shape"
+                            {:required_filter_field_id date-id :required_filter_default {:type "relative-date" :value -30 :unit "day"}}]
                            ["a default of an unknown type"
                             {:required_filter_field_id date-id :required_filter_default {:type "user-attribute" :value "org"}}]
-                           ["a default without a unit"
-                            {:required_filter_field_id date-id :required_filter_default {:type "relative-date" :value -30}}]
-                           ["a default without a value"
-                            {:required_filter_field_id date-id :required_filter_default {:type "relative-date" :unit "day"}}]
-                           ["a default with an unknown unit"
-                            {:required_filter_field_id date-id :required_filter_default {:type "relative-date" :value -30 :unit "fortnight"}}]
-                           ["a default with an offset value and no offset unit"
+                           ["a time field with date literal"
+                            {:required_filter_field_id time-id :required_filter_default {:type "filter" :operator ">" :args ["2026-12-21"]}}]
+                           ["a boolean field with !="
+                            {:required_filter_field_id bool-id :required_filter_default {:type "filter" :operator "!=" :args [true]}}]
+                           ["a default with an unknown operator"
+                            {:required_filter_field_id date-id :required_filter_default {:type "filter" :operator "and" :args []}}]
+                           ["a time-interval default without a unit"
+                            {:required_filter_field_id date-id :required_filter_default {:type "filter" :operator "time-interval" :args [-30]}}]
+                           ["a time-interval default with an unknown unit"
+                            {:required_filter_field_id date-id :required_filter_default {:type "filter" :operator "time-interval" :args [-30 "fortnight"]}}]
+                           ["a relative-time-interval default with wrong arg count"
                             {:required_filter_field_id date-id
-                             :required_filter_default  (assoc past-30-days :offset_value -7)}]
-                           ["a default with an offset unit and no offset value"
-                            {:required_filter_field_id date-id
-                             :required_filter_default  (assoc past-30-days :offset_unit "day")}]
+                             :required_filter_default  {:type "filter" :operator "relative-time-interval" :args [-30 "day" -7]}}]
                            ["a relative date default on a text field"
                             {:required_filter_field_id text-id :required_filter_default past-30-days}]
                            ["a relative date default on a time field"
                             {:required_filter_field_id time-id :required_filter_default past-30-days}]
-                           ["a default with an offset and include_current"
+                           ["a string-only operator on a numeric field"
+                            {:required_filter_field_id num-id
+                             :required_filter_default  {:type "filter" :operator "contains" :args ["foo"]}}]
+                           ["a numeric comparison with string args on a numeric field"
+                            {:required_filter_field_id num-id
+                             :required_filter_default  {:type "filter" :operator ">" :args ["abc"]}}]
+                           ["a boolean field with non-boolean equality args"
+                            {:required_filter_field_id bool-id
+                             :required_filter_default  {:type "filter" :operator "=" :args ["true"]}}]
+                           ["a relative-time-interval with include-current"
                             {:required_filter_field_id date-id
-                             :required_filter_default  (assoc past-30-days
-                                                              :offset_value -7 :offset_unit "day" :include_current true)}]
+                             :required_filter_default  {:type "filter" :operator "relative-time-interval"
+                                                        :args [-30 "day" -7 "day"] :options {:include-current true}}}]
+                           ["an equality filter with case-sensitive option"
+                            {:required_filter_field_id text-id
+                             :required_filter_default  {:type "filter" :operator "=" :args ["US"] :options {:case-sensitive false}}}]
                            ["a default without a required field" {:required_filter_default past-30-days}]]]
         (testing (str "PUT rejects " desc)
-          (mt/user-http-request :crowberto :put 400 path body)
+          (let [resp (mt/user-http-request :crowberto :put 400 path body)]
+            (is (or (string? resp) (map? resp))))
           (is (=? {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
                   (t2/select-one :model/Table :id table-id)))
           (is (nil? (t2/select-one-fn :default_segment_id :model/TableUserSettings :table_id table-id)))))
+      (testing "PUT accepts filter defaults matching text, numeric, boolean, and time fields"
+        (doseq [[field-id default]
+                [[text-id {:type "filter" :operator "contains" :args ["vip"] :options {:case-sensitive false}}]
+                 [num-id  {:type "filter" :operator "between" :args [10 50]}]
+                 [bool-id {:type "filter" :operator "=" :args [true]}]
+                 [time-id {:type "filter" :operator ">" :args ["09:00"]}]]]
+          (is (=? {:required_filter_field_id field-id :required_filter_default default}
+                  (mt/user-http-request :crowberto :put 200 path {:required_filter_field_id field-id
+                                                                  :required_filter_default  default})))))
       (testing "PUT matches a default by the effective type of the field"
         (is (=? {:required_filter_field_id unix-id :required_filter_default past-30-days}
                 (mt/user-http-request :crowberto :put 200 path {:required_filter_field_id unix-id
@@ -2198,6 +2225,28 @@
         (mt/user-http-request :crowberto :put 400 path {:required_filter_field_id nil
                                                         :required_filter_default  past-30-days})
         (is (= unix-id (user-table-fn :required_filter_field_id table-id)))))))
+
+(deftest required-filter-default-redacted-for-sensitive-and-inactive-fields-test
+  (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id)}
+                 :model/Field {text-id :id}  {:table_id table-id :base_type :type/Text :effective_type :type/Text}]
+    (let [secret-default {:type "filter" :operator "=" :args ["VIP-secret-account-123"]}
+          table-path     (str "table/" table-id)
+          qm-path        (str table-path "/query_metadata")
+          db-meta-path   (str "database/" (mt/id) "/metadata")]
+      (mt/user-http-request :crowberto :put 200 table-path {:required_filter_field_id text-id
+                                                            :required_filter_default  secret-default})
+      (doseq [[label field-update] [["sensitive" {:visibility_type :sensitive}]
+                                    ["inactive"  {:active false :visibility_type :normal}]]]
+        (t2/update! :model/Field :id text-id field-update)
+        (testing (str "when the required field becomes " label ", non-admins never receive the literal default")
+          (is (nil? (:required_filter_default (mt/user-http-request :rasta :get 200 table-path))))
+          (is (nil? (:required_filter_default (mt/user-http-request :rasta :get 200 qm-path))))
+          (let [db-table (some #(when (= table-id (:id %)) %)
+                               (:tables (mt/user-http-request :rasta :get 200 db-meta-path)))]
+            (is (nil? (:required_filter_default db-table)))))
+        (testing (str "when the required field becomes " label ", admins still see the stored default")
+          (is (= secret-default (:required_filter_default (mt/user-http-request :crowberto :get 200 table-path))))
+          (is (= secret-default (:required_filter_default (mt/user-http-request :crowberto :get 200 qm-path)))))))))
 
 (deftest required-filter-update-after-field-deleted-test
   (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id)}
@@ -2244,7 +2293,7 @@
           (doseq [[desc body] [["sets the rule"         {:required_filter_field_id date-id
                                                          :required_filter_default  past-30-days
                                                          :default_segment_id       segment-id}]
-                               ["changes the default"   {:required_filter_default {:type "relative-date" :value -7 :unit "day"}}]
+                               ["changes the default"   {:required_filter_default {:type "filter" :operator "time-interval" :args [-7 "day"]}}]
                                ["clears the segment"    {:default_segment_id nil}]
                                ["clears the rule, its last setting" {:required_filter_field_id nil}]]]
             (testing (str "the audit log records a Table update that " desc)
@@ -2307,7 +2356,7 @@
                     rule-keys       [:required_filter_field_id :required_filter_default :required_filter_set_at]
                     get-in-worktree #(mt/user-http-request :crowberto :get 200 path opts)
                     get-main        #(mt/user-http-request :crowberto :get 200 path)
-                    past-7-days     {:type "relative-date" :value -7 :unit "day"}]
+                    past-7-days     {:type "filter" :operator "time-interval" :args [-7 "day"]}]
                 (testing "a worktree that clears a rule it does not have keeps following the main app"
                   (mt/user-http-request :crowberto :put 200 path opts {:required_filter_field_id nil})
                   (mt/user-http-request :crowberto :put 200 path {:required_filter_field_id date-id

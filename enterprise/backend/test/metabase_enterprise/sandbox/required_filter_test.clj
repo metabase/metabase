@@ -20,9 +20,9 @@
   (testing "a user in a sandbox on orders whose question leaves created_at out"
     (met/with-gtaps! {:gtaps {:orders {:query (mt/mbql-query orders {:fields [$id $user_id $product_id $total]})}}}
       (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_field_id (mt/id :orders :created_at)
-                                                             :required_filter_default  {:type  "relative-date"
-                                                                                        :value -30
-                                                                                        :unit  "day"}
+                                                             :required_filter_default  {:type     "filter"
+                                                                                        :operator "time-interval"
+                                                                                        :args     [-30 "day"]}
                                                              :required_filter_set_at   (t/offset-date-time)}
         (testing "reads no required filter in the query metadata of orders"
           (is (=? {:required_filter_field_id nil
@@ -41,7 +41,7 @@
             (is (=? {:status    "completed"
                      :row_count 1}
                     (mt/user-http-request :rasta :post 202 (format "card/%d/query" (:id card)))))))
-        (let [default {:type "relative-date" :value -30 :unit "day"}]
+        (let [default {:type "filter" :operator "time-interval" :args [-30 "day"]}]
           (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_default default}
             (testing (str "with the default " (pr-str default) " gets the same message from the table data and from "
                           "an x-ray of orders")
@@ -67,7 +67,7 @@
                               :people   {:query (mt/mbql-query people)}}}
       (let [rule      (fn [table]
                         {:required_filter_field_id (mt/id table :created_at)
-                         :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
+                         :required_filter_default  {:type "filter" :operator "time-interval" :args [-30 "day"]}
                          :required_filter_set_at   (t/offset-date-time)})
             count-for (fn [people-rule]
                         (mt/with-temp-vals-in-db :model/Table (mt/id :orders) (rule :orders)

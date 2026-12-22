@@ -314,7 +314,7 @@
   [{:keys [operator options args] :or {options {}}}]
   (expression-clause operator args options))
 
-(defn- expression-clause-with-in
+(defn expression-clause-with-in
   "Like [[expression-clause]], but also auto-converts `:=` and `:!=` to `:in` and `:not-in` when there are more than 2
   arguments."
   [operator args options]

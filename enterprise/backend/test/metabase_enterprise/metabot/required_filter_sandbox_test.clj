@@ -58,7 +58,7 @@
                       :definition (-> (lib/query mp orders)
                                       (lib/filter (lib/> quantity 4)))}]
         (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
-                           :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
+                           :required_filter_default  {:type "filter" :operator "time-interval" :args [-30 "day"]}
                            :default_segment_id       segment-id})
         (let [rule (fn [segment-ref]
                      {:note            (str "New queries on this table need a filter on a column the user cannot "
@@ -103,7 +103,7 @@
 (deftest ^:synchronized sandboxed-required-field-gets-no-default-filter-test
   (met/with-gtaps! {:gtaps {:orders {:query (orders-without-created-at)}}}
     (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
-                       :required_filter_default  {:type "relative-date" :value -30 :unit "day"}})
+                       :required_filter_default  {:type "filter" :operator "time-interval" :args [-30 "day"]}})
     ;; the sandbox runs on a copy of the Database, which has the name of the original
     (t2/update! :model/Database :id (mt/id) {:name "Sandboxed copy"})
     (testing "construct_notebook_query rejects without naming created_at"

@@ -24,6 +24,45 @@
   [tables]
   tables)
 
+(defenterprise filter-tables-by-data-model-perms
+  "Given a list of tables, removes the ones for which the current user does not have data model editing permissions.
+  Admin-only without the advanced-permissions feature. Data model reads, sensitive fields and FK targets rely on this
+  filter alone, so it must keep nothing the user cannot edit."
+  metabase-enterprise.advanced-permissions.common
+  [tables]
+  (if (mi/superuser?) tables (empty tables)))
+
+(defn- redact-hidden-required-filter-defaults
+  "`tables` with `:required_filter_default` set to nil when the required field is sensitive, retired, or inactive and
+  the current user cannot edit the Table's data model, so literal default values of hidden fields never leak."
+  [tables]
+  (let [tables       (vec tables)
+        with-default (filterv #(and (:required_filter_field_id %) (some? (:required_filter_default %))) tables)]
+    (if (empty? with-default)
+      tables
+      (let [editable-ids (into #{} (map :id) (filter-tables-by-data-model-perms with-default))
+            to-check     (remove #(contains? editable-ids (:id %)) with-default)]
+        (if (empty? to-check)
+          tables
+          (let [fields-by-id (warehouse-schema.db/fields-by-ids (into [] (map :required_filter_field_id) to-check))
+                hidden?      (fn [{:keys [id required_filter_field_id required_filter_default]}]
+                               (and (some? required_filter_default)
+                                    required_filter_field_id
+                                    (not (contains? editable-ids id))
+                                    (let [field (get fields-by-id required_filter_field_id)]
+                                      (or (nil? field)
+                                          (not (:active field))
+                                          (contains? #{:sensitive :retired} (keyword (:visibility_type field)))))))]
+            (mapv #(cond-> % (hidden? %) (assoc :required_filter_default nil)) tables)))))))
+
+(defn redact-required-filters
+  "`tables` with sandboxed required filters hidden and literal defaults on sensitive, retired, or inactive required
+  fields redacted for users who cannot edit the Table's data model."
+  [tables]
+  (-> tables
+      hide-sandboxed-required-filters
+      redact-hidden-required-filter-defaults))
+
 (defn- shape-table [table]
   (-> table
       (update :db dissoc :router_database_id)
@@ -33,7 +72,7 @@
 (defn present-table
   "Given a table, shape it for the API."
   [table]
-  (first (hide-sandboxed-required-filters [(shape-table table)])))
+  (first (redact-required-filters [(shape-table table)])))
 
 (defn present-tables
   "Given tables, shape each for the API like [[present-table]], reading the readability of all their Collections at
@@ -42,7 +81,7 @@
   (let [readable-ids (into #{}
                            (comp (filter mi/can-read?) (map :id))
                            (t2/hydrate (into [] (comp (keep :collection) (distinct)) tables) :can_read))]
-    (hide-sandboxed-required-filters
+    (redact-required-filters
      (mapv (fn [table]
              (-> table
                  (update :db dissoc :router_database_id)
@@ -57,14 +96,6 @@
               (if (seq values)
                 (update field :values field-values/field-values->pairs)
                 field)))))
-
-(defenterprise filter-tables-by-data-model-perms
-  "Given a list of tables, removes the ones for which the current user does not have data model editing permissions.
-  Admin-only without the advanced-permissions feature. Data model reads, sensitive fields and FK targets rely on this
-  filter alone, so it must keep nothing the user cannot edit."
-  metabase-enterprise.advanced-permissions.common
-  [tables]
-  (if (mi/superuser?) tables (empty tables)))
 
 (defn check-data-model-perms
   "Return `table`, or throw a 403 unless the current user has data model editing permissions for it."
@@ -125,7 +156,7 @@
            tables (filter can-access-table-for-query-metadata? tables)
            sensitive-table-ids (sensitive-fields-table-ids include-sensitive-fields? tables)
            tables (t2/hydrate tables [:fields [:target :has_field_values] :has_field_values :dimensions :name_field] :segments :measures :metrics :default_segment_id)]
-       (hide-sandboxed-required-filters
+       (redact-required-filters
         (for [table tables
               :let [excluded-visibility-types (cond-> #{}
                                                 (not include-hidden-fields?)
@@ -276,6 +307,6 @@
          hydration-keys   (cond-> [:collection :default_segment_id]
                             (premium-features/any-transforms-enabled?)   (conj :transform)
                             include-measures? (conj :measures))]
-     (hide-sandboxed-required-filters
+     (redact-required-filters
       (map #(update % :collection nil-if-unreadable)
            (apply t2/hydrate filtered-tables hydration-keys))))))
