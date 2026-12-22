@@ -1,4 +1,9 @@
-import { getPreExistingQuestionId } from "metabase/querying/required-filter";
+import { useCallback, useMemo } from "react";
+
+import {
+  getPreExistingQuestionId,
+  getRequiredFilterState,
+} from "metabase/querying/required-filter";
 import * as Lib from "metabase-lib";
 import type { DatasetQuery } from "metabase-types/api";
 
@@ -28,16 +33,32 @@ export function useQueryEditor({
   const { question, setQuestion, setParameterValues, parameterValues } =
     useQueryQuestion(query, uiOptions, onChangeQuery);
   const { isLoading, error } = useQueryMetadata(question);
-  const editedQuestionId = getPreExistingQuestionId(
-    uiOptions?.requiredFilter?.originalQuestion,
+  const requiredFilterOptions = uiOptions?.requiredFilter;
+  const requiredFilter = useMemo(
+    () =>
+      requiredFilterOptions
+        ? getRequiredFilterState(
+            question,
+            requiredFilterOptions.originalQuestion,
+          )
+        : undefined,
+    [question, requiredFilterOptions],
+  );
+  const editedQuestionId = useMemo(
+    () =>
+      getPreExistingQuestionId(
+        requiredFilterOptions?.originalQuestion,
+        question,
+      ),
+    [requiredFilterOptions?.originalQuestion, question],
   );
   const {
     result,
     rawSeries,
-    isRunnable,
+    isRunnable: isQueryRunnable,
     isRunning,
     isResultDirty,
-    runQuery,
+    runQuery: runQueryResults,
     cancelQuery,
   } = useQueryResults(
     question,
@@ -46,6 +67,13 @@ export function useQueryEditor({
     onRunQueryStart,
     editedQuestionId,
   );
+  const isRunnable = isQueryRunnable && !requiredFilter?.violation;
+  const runQuery = useCallback(async () => {
+    if (requiredFilter?.violation != null) {
+      return;
+    }
+    await runQueryResults();
+  }, [requiredFilter?.violation, runQueryResults]);
   const {
     selectedText,
     openModal,
@@ -64,6 +92,7 @@ export function useQueryEditor({
 
   return {
     question,
+    requiredFilter,
     editedQuestionId,
     error,
     result,

@@ -5,6 +5,7 @@ import { createMockMetadata } from "__support__/metadata";
 import {
   type CollectionEndpoints,
   findRequests,
+  setupAuditInfoEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
@@ -31,6 +32,7 @@ import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import type { SaveQuestionProps } from "metabase/common/components/SaveQuestionForm/types";
 import { SaveQuestionModal } from "metabase/common/components/SaveQuestionModal";
 import { QUESTION_NAME_MAX_LENGTH } from "metabase/common/utils/card";
+import { createPreExistingRequiredFilterQuestion } from "metabase/querying/required-filter/test-utils";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
@@ -1379,6 +1381,135 @@ describe("SaveQuestionModal", () => {
           });
         });
       });
+    });
+  });
+
+  describe("required filter on pre-existing unfiltered question", () => {
+    beforeEach(() => {
+      setupAuditInfoEndpoint();
+    });
+
+    function createPreExistingUnfilteredQuestion({
+      canWrite = true,
+    }: { canWrite?: boolean } = {}) {
+      const { tableQuery, originalQuestion, provider } =
+        createPreExistingRequiredFilterQuestion({
+          ordersOpts: { required_filter_default: null },
+          card: {
+            name: "Old Orders",
+            description: "Created before required filter",
+            collection_id: 1,
+            can_write: canWrite,
+            display: "table",
+            visualization_settings: {},
+            type: "question",
+          },
+        });
+      return { baseQuery: tableQuery, originalQuestion, provider };
+    }
+
+    it("disables 'Save as new question' while keeping replace enabled when editing the query without the required filter", async () => {
+      const { baseQuery, originalQuestion } =
+        createPreExistingUnfilteredQuestion({ canWrite: true });
+      const editedQuestion = originalQuestion
+        .setQuery(Lib.limit(baseQuery, 0, 10))
+        .markDirty();
+
+      const { onSaveMock, onCreateMock } = await setup(
+        editedQuestion,
+        originalQuestion,
+      );
+
+      const replaceRadio = screen.getByRole("radio", {
+        name: /Replace original question, "Old Orders"/,
+      });
+      const saveAsNewRadio = screen.getByRole("radio", {
+        name: "Save as new question",
+      });
+
+      expect(replaceRadio).toBeChecked();
+      expect(replaceRadio).toBeEnabled();
+      expect(saveAsNewRadio).toBeDisabled();
+      expect(saveAsNewRadio).toHaveAccessibleDescription(
+        "Add a filter on Created At to save as a new question",
+      );
+
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(onSaveMock).toHaveBeenCalledTimes(1));
+      expect(onCreateMock).not.toHaveBeenCalled();
+    });
+
+    it("keeps 'Save as new question' enabled when only display settings changed (query unchanged)", async () => {
+      const { originalQuestion } = createPreExistingUnfilteredQuestion({
+        canWrite: true,
+      });
+      const displayOnlyEdit = originalQuestion.setDisplay("bar").markDirty();
+
+      const { onCreateMock } = await setup(displayOnlyEdit, originalQuestion);
+
+      const saveAsNewRadio = screen.getByRole("radio", {
+        name: "Save as new question",
+      });
+      expect(saveAsNewRadio).toBeEnabled();
+
+      await userEvent.click(saveAsNewRadio);
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(onCreateMock).toHaveBeenCalledTimes(1));
+    });
+
+    it("enables 'Save as new question' once the edited query includes a filter on the required column", async () => {
+      const { originalQuestion, provider } =
+        createPreExistingUnfilteredQuestion({ canWrite: true });
+      const filteredQuery = Lib.createTestQuery(provider, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            filters: [
+              {
+                type: "operator",
+                operator: "not-null",
+                args: [{ type: "column", name: "CREATED_AT" }],
+              },
+            ],
+          },
+        ],
+      });
+      const filteredQuestion = originalQuestion
+        .setQuery(filteredQuery)
+        .markDirty();
+
+      const { onCreateMock } = await setup(filteredQuestion, originalQuestion);
+
+      const saveAsNewRadio = screen.getByRole("radio", {
+        name: "Save as new question",
+      });
+      expect(saveAsNewRadio).toBeEnabled();
+
+      await userEvent.click(saveAsNewRadio);
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(onCreateMock).toHaveBeenCalledTimes(1));
+    });
+
+    it("disables submit with an explanation in create-only mode when editing a read-only pre-existing unfiltered question", async () => {
+      const { baseQuery, originalQuestion } =
+        createPreExistingUnfilteredQuestion({ canWrite: false });
+      const editedQuestion = originalQuestion
+        .setQuery(Lib.limit(baseQuery, 0, 10))
+        .markDirty();
+
+      const { onCreateMock } = await setup(editedQuestion, originalQuestion);
+
+      expect(
+        screen.getByText(
+          "Add a filter on Created At to save as a new question",
+        ),
+      ).toBeInTheDocument();
+
+      const saveButton = screen.getByRole("button", { name: "Save" });
+      expect(saveButton).toBeDisabled();
+
+      await userEvent.click(saveButton);
+      expect(onCreateMock).not.toHaveBeenCalled();
     });
   });
 });

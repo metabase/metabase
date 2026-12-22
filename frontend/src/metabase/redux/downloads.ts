@@ -460,7 +460,7 @@ const getAdHocQuestionParams = (
   method: "POST",
   url: `/api/dataset/${type}`,
   params:
-    editedQuestionId != null
+    editedQuestionId !== undefined
       ? new URLSearchParams({ "question-id": String(editedQuestionId) })
       : undefined,
   body: {

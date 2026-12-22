@@ -11,17 +11,19 @@ import { getAvailableOptions, getOptionType, setOptionType } from "./utils";
 interface DateOperatorPickerProps {
   value?: DatePickerValue;
   availableOperators: DatePickerOperator[];
+  allowClear?: boolean;
   onChange: (value: DatePickerValue | undefined) => void;
 }
 
 export function DateOperatorPicker({
   value,
   availableOperators,
+  allowClear = true,
   onChange,
 }: DateOperatorPickerProps) {
   const options = useMemo(() => {
-    return getAvailableOptions(availableOperators);
-  }, [availableOperators]);
+    return getAvailableOptions(availableOperators, allowClear);
+  }, [availableOperators, allowClear]);
 
   const optionType = useMemo(() => {
     return getOptionType(value);

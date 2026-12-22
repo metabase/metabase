@@ -1,4 +1,4 @@
-import fetchMock, { type UserRouteConfig } from "fetch-mock";
+import fetchMock, { type CallLog, type UserRouteConfig } from "fetch-mock";
 
 import type {
   CardQueryMetadata,
@@ -11,7 +11,7 @@ import type {
 } from "metabase-types/api";
 import type { MockDatasetOpts } from "metabase-types/api/mocks";
 import { createMockDataset } from "metabase-types/api/mocks";
-import { isObject } from "metabase-types/guards";
+import { isObject, isUnknownArray } from "metabase-types/guards";
 
 import type { MockResponse } from "./types";
 import { parseRequestBody } from "./util";
@@ -168,4 +168,32 @@ export function setupParameterRemappingEndpoint(remappings: FieldValue[]) {
       remappings.find(([remappedValue]) => remappedValue === value) ?? [value]
     );
   });
+}
+
+/** The first-stage filters of an ad-hoc query request body. */
+export function getFirstStageFilters(query: unknown): unknown[] {
+  if (
+    !isObject(query) ||
+    !("stages" in query) ||
+    !isUnknownArray(query.stages)
+  ) {
+    return [];
+  }
+
+  const [stage] = query.stages;
+  if (
+    !isObject(stage) ||
+    !("filters" in stage) ||
+    !isUnknownArray(stage.filters)
+  ) {
+    return [];
+  }
+
+  return stage.filters;
+}
+
+/** Parses an ad-hoc dataset CallLog body as unknown and returns its first-stage filters. */
+export function getCallFirstStageFilters(call: CallLog): unknown[] {
+  const query: unknown = JSON.parse(String(call.options.body));
+  return getFirstStageFilters(query);
 }

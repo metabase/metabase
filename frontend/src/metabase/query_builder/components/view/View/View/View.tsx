@@ -22,7 +22,6 @@ import QueryBuilderS from "metabase/css/query_builder.module.css";
 import { HasResultsAlertPrompt } from "metabase/notifications/HasResultsAlertPrompt";
 import { hasPrimarySource } from "metabase/querying/common/utils";
 import { MetricEditor } from "metabase/querying/metrics/components/MetricEditor";
-import { getPreExistingQuestionId } from "metabase/querying/required-filter";
 import { connect, useDispatch, useSelector } from "metabase/redux";
 import { updateQuestionCard } from "metabase/redux/cards";
 import { questionUpdated } from "metabase/redux/query-builder";
@@ -38,7 +37,10 @@ import {
   setArchivedQuestion,
 } from "../../../../actions";
 import { SIDEBAR_SIZES } from "../../../../constants";
-import { getRequiredFilterState } from "../../../../store/selectors";
+import {
+  getPreExistingQuestionId,
+  getRequiredFilterState,
+} from "../../../../store/selectors";
 import { DatasetEditor } from "../../../DatasetEditor";
 import { QueryModals } from "../../../QueryModals";
 import { SavedQuestionIntroModal } from "../../../SavedQuestionIntroModal";
@@ -176,6 +178,7 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
       isShowingSnippetSidebar,
     } = props;
     const requiredFilter = useSelector(getRequiredFilterState);
+    const editedQuestionId = useSelector(getPreExistingQuestionId);
 
     // no question yet means we are still initializing, so keep it simple
     if (!question) {
@@ -209,7 +212,7 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
                 !isDirty && <HasResultsAlertPrompt question={question} />
               }
               requiredFilter={requiredFilter}
-              editedQuestionId={getPreExistingQuestionId(originalQuestion)}
+              editedQuestionId={editedQuestionId}
               onChange={updateQuestion}
               onCreate={async (question) => {
                 const result = await onCreate(question);

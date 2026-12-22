@@ -465,9 +465,34 @@ describe("runQuestionQuery", () => {
         queryResults: [createMockDataset()],
       }),
     });
-    const dispatch = jest.fn();
+    const dispatch = jest.fn<unknown, [unknown]>();
 
     await runQuestionQuery()(dispatch, () => state);
+
+    expect(dispatch).toHaveBeenCalledWith({ type: CLEAR_QUERY_RESULT });
+    expect(
+      fetchMock.callHistory.calls("path:/api/dataset", { method: "POST" }),
+    ).toHaveLength(0);
+  });
+
+  it("also blocks overrideWithQuestion when it misses its Table's required filter", async () => {
+    setupCardDataset();
+    const database = createRequiredFilterDatabase();
+    const metadata = createMockMetadata({ databases: [database] });
+    const overrideQuestion = new Question(ORDERS_CARD, metadata);
+    const state = createMockState({
+      entities: createMockEntitiesState({ databases: [database] }),
+      qb: createMockQueryBuilderState({
+        card: null,
+        queryResults: [createMockDataset()],
+      }),
+    });
+    const dispatch = jest.fn<unknown, [unknown]>();
+
+    await runQuestionQuery({ overrideWithQuestion: overrideQuestion })(
+      dispatch,
+      () => state,
+    );
 
     expect(dispatch).toHaveBeenCalledWith({ type: CLEAR_QUERY_RESULT });
     expect(

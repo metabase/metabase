@@ -4,7 +4,10 @@ import { t } from "ttag";
 
 import { isAbortError } from "metabase/api/client";
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
-import { getPreExistingQuestionId } from "metabase/querying/required-filter";
+import {
+  getPreExistingQuestionId,
+  getRequiredFilterState as getRequiredFilterStateForQuestion,
+} from "metabase/querying/required-filter";
 import { runQuestionQuery as apiRunQuestionQuery } from "metabase/querying/run-query";
 import { syncVizSettingsWithSeries } from "metabase/querying/viz-settings/utils/sync-viz-settings";
 import { createThunkAction } from "metabase/redux";
@@ -38,7 +41,6 @@ import {
   getOriginalQuestionWithParameterValues,
   getQueryResults,
   getQuestion,
-  getRequiredFilterState,
   getTimeoutId,
   toMetabotCardBaseline,
 } from "../store/selectors";
@@ -134,21 +136,23 @@ export const runQuestionQuery = ({
   overrideWithQuestion?: Question | null;
 } = {}) => {
   return async (dispatch: Dispatch, getState: GetState) => {
-    const missesRequiredFilter =
-      overrideWithQuestion == null &&
-      getRequiredFilterState(getState())?.violation != null;
-    if (missesRequiredFilter) {
+    const state = getState();
+    const question = overrideWithQuestion
+      ? overrideWithQuestion
+      : getQuestion(state);
+    const originalQuestion = getOriginalQuestion(state);
+
+    if (
+      question !== undefined &&
+      getRequiredFilterStateForQuestion(question, originalQuestion).violation !=
+        null
+    ) {
       dispatch(cancelQuery());
       dispatch(clearQueryResult());
       return;
     }
 
     dispatch(loadStartUIControls());
-
-    const question = overrideWithQuestion
-      ? overrideWithQuestion
-      : getQuestion(getState());
-    const originalQuestion = getOriginalQuestion(getState());
 
     if (!question) {
       return;
@@ -182,7 +186,7 @@ export const runQuestionQuery = ({
       signal: cancelQueryController.signal,
       ignoreCache: ignoreCache,
       isDirty: isQueryDirty,
-      editedQuestionId: getPreExistingQuestionId(originalQuestion),
+      editedQuestionId: getPreExistingQuestionId(originalQuestion, question),
     })
       .then((queryResults) => dispatch(queryCompleted(question, queryResults)))
       .catch((error) => dispatch(queryErrored(startTime, error)));
