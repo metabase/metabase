@@ -238,6 +238,12 @@ export async function openClause(step: HTMLElement, name: string) {
   return input;
 }
 
+export async function openNewClause(step: HTMLElement) {
+  await userEvent.click(within(step).getAllByLabelText("add icon")[0]);
+  await userEvent.click(await screen.findByText("Custom Expression"));
+  return screen.findByTestId("custom-expression-query-editor");
+}
+
 export async function typeFormula(input: HTMLElement, formula: string) {
   await userEvent.clear(input);
   await userEvent.click(input);

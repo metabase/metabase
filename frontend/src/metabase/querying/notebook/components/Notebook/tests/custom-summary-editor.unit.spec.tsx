@@ -12,6 +12,7 @@ import {
   getClauseNames,
   getSummarizeStep,
   openClause,
+  openNewClause,
   queryEditor,
   run,
   setup,
@@ -21,6 +22,8 @@ import {
 registerVisualizations();
 
 describe("Notebook > custom summary editor", () => {
+  afterEach(() => jest.useRealTimers());
+
   it("should close an unchanged custom summary on Done, or when its open pill is clicked again", async () => {
     const { onUpdateQuestion } = setup();
 
@@ -60,27 +63,27 @@ describe("Notebook > custom summary editor", () => {
     expect(reopenedInput).toHaveValue("Sum([Subtotal]) / Count()");
   });
 
-  it("should ask before the New summary pill closes a draft with a formula, and keep a step removal that the dialog asks about while a pill click waits for a double-click", async () => {
-    const { getUpdatedQuery } = setup();
-    const getDraftPill = () =>
-      within(getSummarizeStep()).getByText("New summary");
-
-    await userEvent.click(
-      within(getSummarizeStep()).getAllByLabelText("add icon")[0],
-    );
-    await userEvent.click(await screen.findByText("Custom Expression"));
-    const input = await screen.findByTestId("custom-expression-query-editor");
+  it("should ask before the New summary pill closes a draft with a formula, and keep the draft on Keep editing", async () => {
+    setup();
+    const input = await openNewClause(getSummarizeStep());
     await typeFormula(input, "Count()");
 
-    await userEvent.click(getDraftPill());
+    await userEvent.click(within(getSummarizeStep()).getByText("New summary"));
     await userEvent.click(
       await screen.findByRole("button", { name: "Keep editing" }),
     );
-    expect(input).toHaveValue("Count()");
 
-    // the removal opens the dialog while the pill click still waits for a double-click
+    expect(input).toHaveValue("Count()");
+  });
+
+  it("should keep a step removal that the dialog asks about while a New summary click waits for a double-click", async () => {
+    const { getUpdatedQuery } = setup();
+    await typeFormula(await openNewClause(getSummarizeStep()), "Count()");
+
     jest.useFakeTimers();
-    fireEvent.click(getDraftPill(), { detail: 1 });
+    fireEvent.click(within(getSummarizeStep()).getByText("New summary"), {
+      detail: 1,
+    });
     fireEvent.click(
       within(getSummarizeStep()).getByRole("img", { name: "Remove step" }),
     );
@@ -93,6 +96,31 @@ describe("Notebook > custom summary editor", () => {
     await waitFor(() =>
       expect(Lib.aggregations(getUpdatedQuery(), 0)).toEqual([]),
     );
+  });
+
+  it("should keep a new summary open when a click on its pill ends a rename", async () => {
+    setup();
+    await openNewClause(getSummarizeStep());
+    const pill = within(getSummarizeStep()).getByRole("group", {
+      name: "New summary",
+    });
+    act(() => pill.focus());
+    await userEvent.keyboard("{F2}");
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Rename New summary" }),
+      "Orders",
+    );
+
+    // a press on the pill around the name field moves the focus to the pill
+    jest.useFakeTimers();
+    fireEvent.mouseDown(pill);
+    act(() => pill.focus());
+    fireEvent.click(pill, { detail: 1 });
+    act(() => jest.advanceTimersByTime(300));
+
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(queryEditor()).toBeInTheDocument();
+    expect(pill).toHaveAccessibleName("Orders");
   });
 
   it("should not name a summary that had no custom name", async () => {

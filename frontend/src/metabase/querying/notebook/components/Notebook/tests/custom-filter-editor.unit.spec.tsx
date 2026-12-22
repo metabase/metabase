@@ -11,6 +11,7 @@ import {
   getClauseNames,
   getFilterStep,
   openClause,
+  openNewClause,
   queryEditor,
   run,
   setup,
@@ -336,15 +337,10 @@ describe("Notebook > new custom filter", () => {
 
   it("should close an empty new filter from its pill at once, and ask first when it has a formula", async () => {
     const { onUpdateQuestion } = setup();
-    const openDraft = async () => {
-      await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));
-      await userEvent.click(await screen.findByText("Custom Expression"));
-      return screen.findByTestId("custom-expression-query-editor");
-    };
     const clickDraftPill = () =>
       userEvent.click(within(getFilterStep()).getByText("New filter"));
 
-    await openDraft();
+    await openNewClause(getFilterStep());
     expect(
       within(getFilterStep()).queryByRole("group", { name: "New filter" }),
     ).not.toBeInTheDocument();
@@ -352,7 +348,7 @@ describe("Notebook > new custom filter", () => {
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
 
-    await typeFormula(await openDraft(), "[Discount] > 0");
+    await typeFormula(await openNewClause(getFilterStep()), "[Discount] > 0");
     await clickDraftPill();
     await userEvent.click(
       await screen.findByRole("button", { name: "Discard changes" }),
@@ -456,17 +452,12 @@ describe("Notebook > custom filter pills from the keyboard", () => {
 });
 
 describe("Notebook > custom filter editor > Ask AI", () => {
-  async function openNewFilter() {
-    await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));
-    await userEvent.click(await screen.findByText("Custom Expression"));
-  }
-
   it("should ask AI for a filter, and add the generated filter on Done", async () => {
     const { query, aiRequests, answerAi, getUpdatedQuery } = setup({
       hasAi: true,
     });
 
-    await openNewFilter();
+    await openNewClause(getFilterStep());
     await askAi("orders with a discount");
     expect(aiRequests).toEqual([
       expect.objectContaining({
@@ -497,7 +488,7 @@ describe("Notebook > custom filter editor > Ask AI", () => {
   it("should keep the prompt when AI answers with an expression that isn't a filter", async () => {
     const { answerAi, onUpdateQuestion } = setup({ hasAi: true });
 
-    await openNewFilter();
+    await openNewClause(getFilterStep());
     await askAi("the discount");
     await answerAi({
       status: "generated",

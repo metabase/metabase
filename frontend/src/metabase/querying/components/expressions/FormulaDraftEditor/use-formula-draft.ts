@@ -32,7 +32,6 @@ export type FormulaDraftQuery = {
 export type FormulaDraftPreview = {
   show: (query: Lib.Query) => void;
   discard: () => void;
-  commit: () => void;
   close: () => void;
   setDraftRefresh: (refresh: (() => void) | null) => void;
 };
