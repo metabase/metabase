@@ -93,6 +93,15 @@ const toPillColumn = (
   };
 };
 
+// Lib's typed filter builders write multi-value `=` and `!=` as `in` and `not-in`
+const OPERATOR_ALIASES = new Map<
+  Lib.ExpressionOperator,
+  Lib.ExpressionOperator
+>([
+  ["in", "="],
+  ["not-in", "!="],
+]);
+
 const toParts = (
   query: Lib.Query,
   stageIndex: number,
@@ -116,7 +125,10 @@ const toParts = (
     return null;
   }
   const { column, filterColumn } = toPillColumn(query, stageIndex, columnArg);
-  const columnOperator = findOperator(column, operator);
+  const columnOperator = findOperator(
+    column,
+    OPERATOR_ALIASES.get(operator) ?? operator,
+  );
   const values = valueArgs.map(readValue).filter(isNotNull);
   const isSimple =
     columnOperator &&

@@ -114,21 +114,22 @@ describe("QueryFilterBar adapter", () => {
 
   it("shows the table of an implicitly joined column in an opaque pill", () => {
     const query = createQuery();
-    const { query: filteredQuery, filter } = createQueryWithNumberFilter({
+    const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));
+    const filter = toFilterClause(
       query,
-      column: columnFinder(query, Lib.filterableColumns(query, 0))(
-        "PRODUCTS",
-        "ID",
-      ),
-      values: [1, 2],
-    });
+      0,
+      Lib.expressionClause(">", [
+        findColumn("PRODUCTS", "ID"),
+        findColumn("ORDERS", "TOTAL"),
+      ]),
+    );
 
-    expect(
-      createQueryAdapter(filteredQuery, [0]).tree(0).toPill(filter),
-    ).toMatchObject({
-      type: "opaque",
-      displayName: "Product → ID is 2 selections",
-    });
+    expect(createQueryAdapter(query, [0]).tree(0).toPill(filter)).toMatchObject(
+      {
+        type: "opaque",
+        displayName: "Product → ID is greater than Total",
+      },
+    );
   });
 
   it("shows a custom expression filter as opaque with the function icon", () => {

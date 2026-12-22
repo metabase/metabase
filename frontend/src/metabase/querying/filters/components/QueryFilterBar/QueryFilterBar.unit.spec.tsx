@@ -72,6 +72,7 @@ import {
   createQueryWithExcludeDateFilter,
   createQueryWithNumberFilter,
   createQueryWithSpecificDateFilter,
+  createQueryWithStringFilter,
   createQueryWithTimeFilter,
   createSummarizedQuery,
   findStringColumn,
@@ -321,6 +322,24 @@ describe("QueryFilterBar", () => {
     await userEvent.keyboard("{Enter}");
 
     expect(getFilterNames(getNewQuery(), 0)).toEqual(["Tax is greater than 5"]);
+  });
+
+  it("shows multi-value filters from the filter picker as editable pills", async () => {
+    const { query: numberQuery } = createQueryWithNumberFilter({
+      operator: "=",
+      values: [1, 2],
+    });
+    const { query } = createQueryWithStringFilter({
+      query: numberQuery,
+      operator: "!=",
+      values: ["a", "b"],
+    });
+    await setup({ query });
+
+    expect(getPillTexts()).toEqual([
+      "Total=1, 2",
+      "Product → Descriptionis nota, b",
+    ]);
   });
 
   it("orders the values of a range typed from high to low", async () => {
