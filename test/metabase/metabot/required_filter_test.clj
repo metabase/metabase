@@ -230,3 +230,23 @@
       (is (= (mt/with-dynamic-fn-redefs [tools.browse/attach-new-query-rules identity]
                (statements))
              (statements))))))
+
+(deftest ^:synchronized default-segment-id-test
+  (do-with-orders-rule!
+   past-30-days
+   (fn [segment-id]
+     (let [query    (orders-query ["segment" {} (get-in (get-fields! (mt/id :orders))
+                                                        [:new_query_rule :default_segment :id])])
+           expected (into [[:segment {} segment-id]] (default-filters))]
+       (testing "construct_notebook_query takes the default segment by the id in the Table details"
+         (is (=? expected (lib/filters (:query (construct! query))))))
+       (testing "execute_query takes the default segment by the id in the Table details, and runs"
+         (let [session-id (str (random-uuid))
+               outcome    (execute-query! session-id query)
+               handle     (-> outcome mcp-text v2.tu/strip-data-boundary str/split-lines first json/decode+kw
+                              :query_handle)
+               stored     (mt/with-current-user (mt/user->id :rasta)
+                            (:query (v2.queries/resolve-query-handle! session-id (mt/user->id :rasta) handle)))]
+           (is (not (mcp-error? outcome)))
+           (is (=? expected
+                   (lib/filters (lib/query (lib-be/application-database-metadata-provider (mt/id)) stored))))))))))
