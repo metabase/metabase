@@ -20,7 +20,7 @@ export function DataTestOverview<K extends DataTestType>({
 }: DataTestOverviewProps<K>) {
   const definition = getDataTestTypeDefinition(testType);
   const {
-    data: test,
+    test,
     isLoading: isLoadingTest,
     error: testError,
   } = useDataTestWithPolling(definition, testId);

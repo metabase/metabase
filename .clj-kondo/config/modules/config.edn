@@ -3042,6 +3042,7 @@
    :ns-prefix "metabase.settings-rest"
    :api  #{metabase.settings-rest.api}
    :uses #{api
+           channel
            permissions
            settings
            util}}
@@ -4691,11 +4692,13 @@
            api-scope
            app-db
            channel
+           dashboards
            driver
            global-system
            logger
            metabot
            notification
+           parameters
            permissions
            premium-features
            pulse
@@ -5051,6 +5054,7 @@
            api
            app-db
            appearance
+           channel
            collections
            lib.schema
            logger

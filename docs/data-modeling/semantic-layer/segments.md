@@ -90,4 +90,5 @@ When using [Git integration](./git-integration.md):
 
 - [Library](./library.md)
 - [Measures](./measures.md)
+- [Data tests](../tools/tests.md)
 - [SQL snippets](../../questions/native-editor/snippets.md)

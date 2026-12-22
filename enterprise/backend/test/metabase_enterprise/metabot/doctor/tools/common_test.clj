@@ -128,3 +128,31 @@
   (testing "a long value that is cut is replaced"
     (let [token (apply str (repeat 1000 "aB3+/="))]
       (is (= "token [redacted]..." (redact (str "token " (subs token 0 4000) "...") [token]))))))
+
+(deftest ^:parallel capped-lines-test
+  (testing "lines over the cap end with a count of the rest"
+    (is (= ["a" "b" "(2 more tables)"] (doctor.common/capped-lines ["a" "b" "c" "d"] 2 "tables"))))
+  (testing "lines within the cap stay as they are"
+    (is (= ["a" "b"] (doctor.common/capped-lines ["a" "b"] 2 "tables")))))
+
+(deftest ^:parallel candidate-lines-test
+  (testing "the first matches, then a line when more match, then how to call again"
+    (let [lines (doctor.common/candidate-lines "Things that match:" (mapv #(str "id " %) (range 12))
+                                               "Call again with the id.")]
+      (is (= "Things that match:" (first lines)))
+      (is (= doctor.common/max-candidates (count (filter #(str/starts-with? % "- ") lines))))
+      (is (= ["More than 10 match." "Call again with the id."] (take-last 2 lines)))))
+  (testing "no line about more when all are listed"
+    (is (= ["T:" "- 1" "- 2" "Again."] (doctor.common/candidate-lines "T:" ["1" "2"] "Again.")))))
+
+(deftest ^:parallel more-line-test
+  (is (= "(3 more filters)" (doctor.common/more-line 13 10 "filters")))
+  (is (nil? (doctor.common/more-line 10 10 "filters"))))
+
+(deftest ^:parallel qualified-name-test
+  (is (= "\"PUBLIC\".\"ORDERS\"" (doctor.common/qualified-name "PUBLIC" "ORDERS")))
+  (is (= "\"PUBLIC\".\"ORDERS\".\"ID\"" (doctor.common/qualified-name "PUBLIC" "ORDERS" "ID")))
+  (testing "a table with no schema"
+    (is (= "\"ORDERS\"" (doctor.common/qualified-name nil "ORDERS"))))
+  (testing "a name cannot add a line or close its quotes"
+    (is (= "\"a\\nb\".\"c\\\"d\"" (doctor.common/qualified-name "a\nb" "c\"d")))))

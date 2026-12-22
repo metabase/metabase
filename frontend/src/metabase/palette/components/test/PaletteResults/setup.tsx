@@ -73,6 +73,14 @@ const TestComponent = ({
 
   return (
     <>
+      <button
+        aria-label="Hide palette"
+        onClick={() => query.setVisualState(VisualState.hidden)}
+      />
+      <button
+        aria-label="Show palette"
+        onClick={() => query.setVisualState(VisualState.showing)}
+      />
       <PaletteModals isLoggedIn={isLoggedIn} />
       <PaletteResults
         locationQuery={locationQuery}

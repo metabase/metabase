@@ -48,6 +48,35 @@ describe("LimitStep", () => {
     expect(screen.getByDisplayValue(String(DEFAULT_LIMIT))).toBeInTheDocument();
   });
 
+  it("keeps an existing zero limit read-only on an ungrouped summary", () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [{ type: "operator", operator: "count", args: [] }],
+          limit: 0,
+        },
+      ],
+    });
+    setup(createMockNotebookStep({ query }));
+
+    expect(screen.getByDisplayValue("0")).toHaveAttribute("readonly");
+  });
+
+  it("lets users change an existing zero limit on a detail query", () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [{ source: { type: "table", id: ORDERS_ID }, limit: 0 }],
+    });
+    const { getNextQuery } = setup(createMockNotebookStep({ query }));
+    const input = screen.getByDisplayValue("0");
+
+    expect(input).not.toHaveAttribute("readonly");
+    fireEvent.change(input, { target: { value: "1" } });
+    fireEvent.blur(input);
+
+    expect(Lib.currentLimit(getNextQuery(), 0)).toBe(1);
+  });
+
   it("should set the limit", () => {
     const { getNextQuery } = setup();
     const limitInput = screen.getByPlaceholderText("Enter a limit");

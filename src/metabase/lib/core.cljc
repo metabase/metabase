@@ -89,6 +89,7 @@
    [metabase.lib.metric :as lib.metric]
    [metabase.lib.native :as lib.native]
    [metabase.lib.normalize :as lib.normalize]
+   [metabase.lib.notebook :as lib.notebook]
    [metabase.lib.options :as lib.options]
    [metabase.lib.order-by :as lib.order-by]
    [metabase.lib.page]
@@ -203,6 +204,7 @@
          metabase.lib.metadata.result-metadata/keep-me
          lib.metric/keep-me
          lib.native/keep-me
+         lib.notebook/keep-me
          lib.normalize/keep-me
          lib.options/keep-me
          lib.order-by/keep-me
@@ -1628,6 +1630,11 @@
   order-by-clause
   order-bys
   orderable-columns]
+ [lib.notebook
+  hidden-clauses
+  remove-redundant-clauses
+  single-row-summary?
+  step-restriction]
  [lib.normalize
   normalize
   ->normalized-stage-metadata]

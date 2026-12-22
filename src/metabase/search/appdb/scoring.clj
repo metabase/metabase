@@ -7,9 +7,11 @@
    [metabase.search.scoring :as search.scoring]))
 
 (defn all-scores
-  "Score stats for each scorer"
+  "Return a lazy sequence of score contributions for an AppDB result."
   [weights scorers index-row]
-  (search.scoring/all-scores weights scorers index-row))
+  ;; Avoid retaining the serialized document alongside the decoded result.
+  (let [scores (dissoc index-row :legacy_input)]
+    (lazy-seq (search.scoring/all-scores weights scorers scores))))
 
 (defn- view-count-expr [view-count-percentiles]
   (let [cases (for [[sm v] view-count-percentiles]
@@ -27,6 +29,14 @@
       [:collate title "utf8mb4_bin"]
       title)))
 
+(defn- scored-at
+  "The time that the recency scores of `search-ctx` count from: its `:scored-at`, else the database's current time."
+  [search-ctx]
+  (if-let [t (:scored-at search-ctx)]
+    ;; H2 can't tell a parameter's type from its use. MySQL has no type of this name, and needs none.
+    (if (= :mysql (mdb/db-type)) t [:cast t :timestamp-with-time-zone])
+    [:now]))
+
 (defn base-scorers
   "The default constituents of the search ranking scores. `view-count-percentiles` maps each model to its view-count
   percentile (see `metabase.search.db/view-count-percentile-rows`)."
@@ -39,10 +49,12 @@
      :view-count   (view-count-expr view-count-percentiles)
      :pinned       (search.scoring/truthy :pinned)
      :bookmarked   (search.scoring/bookmark-membership-expr search-ctx)
-     :recency      (search.scoring/inverse-duration [:coalesce :last_viewed_at :model_updated_at] [:now] search.config/stale-time-in-days)
+     :recency      (search.scoring/inverse-duration [:coalesce :last_viewed_at :model_updated_at]
+                                                    (scored-at search-ctx)
+                                                    search.config/stale-time-in-days)
      :user-recency (search.scoring/inverse-duration
                     (search.scoring/user-recency-expr search-ctx search.scoring/joined-recency-timestamp)
-                    [:now] search.config/stale-time-in-days)
+                    (scored-at search-ctx) search.config/stale-time-in-days)
      :dashboard    (search.scoring/size :dashboardcard_count search.config/dashboard-count-ceiling)
      :model        (search.scoring/model-rank-expr search-ctx)
      :mine         (search.scoring/equal :search_index.creator_id (:current-user-id search-ctx))

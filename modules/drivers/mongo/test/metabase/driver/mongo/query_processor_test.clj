@@ -18,6 +18,7 @@
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.date-time-zone-functions-test :as qp.datetime-test]
    [metabase.query-processor.pivot :as qp.pivot]
+   [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.test :as mt]
@@ -60,6 +61,17 @@
            [{}]
            [{"expression_2~share" {"$divide" ["$count-where-141638" "$count-141639"]}}
             {"expression_2" {"$multiply" [2 "$expression_2~share"]}}]]))))
+
+(deftest ^:parallel zero-limit-compilation-test
+  (qp.store/with-metadata-provider meta/metadata-provider
+    (binding [driver/*driver* :mongo]
+      (let [query              (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                   (lib/aggregate (lib/count)))
+            zero-limit-query   (mongo.qp/mbql->native (assoc-in query [:stages 0 :limit] 0))
+            positive-limit-query (mongo.qp/mbql->native (lib/limit query 1))]
+        (is (= ["count"] (:projections zero-limit-query) (:projections positive-limit-query)))
+        (is (= {"$match" {"$expr" {"$eq" [1 0]}}} (last (:query zero-limit-query))))
+        (is (= {"$limit" 1} (last (:query positive-limit-query))))))))
 
 (deftest relative-datetime-test
   (mt/test-driver :mongo
