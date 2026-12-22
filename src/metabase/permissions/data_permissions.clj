@@ -579,10 +579,10 @@
   #{})
 
 (defenterprise enforced-sandboxes-for-groups
-  "Those of `sandboxes`, Sandboxes of the groups with `group-ids` on the Tables of `table->db`, that are enforced for a
-  user in exactly those groups. Empty on OSS instances."
+  "Those of `sandboxes`, Sandboxes of the groups with `group-ids`, each with the `:db_id` of its Table, that are
+  enforced for a user in exactly those groups. Empty on OSS instances."
   metabase-enterprise.sandbox.api.util
-  [_sandboxes _group-ids _table->db]
+  [_sandboxes _group-ids]
   #{})
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}

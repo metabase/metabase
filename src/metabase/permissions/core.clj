@@ -51,6 +51,7 @@
  [metabase.permissions.db
   group-tenant-flags
   groups-by-ids
+  held-permission-pairs
   select-tables-and-groups-granting-perm]
  [metabase.permissions.data-permissions
   at-least-as-permissive?

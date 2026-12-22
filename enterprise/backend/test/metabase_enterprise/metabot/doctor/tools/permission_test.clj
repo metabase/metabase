@@ -223,6 +223,21 @@
             (is (= "Create queries: no"
                    (line-with (run-tool {:group "Readers" :table_id (mt/id :venues)}) "Create queries:")))))))))
 
+(deftest group-on-table-published-into-the-root-collection-test
+  (testing "a group that reads the root collection gets Create queries on a table published into it"
+    (mt/with-premium-features #{:advanced-permissions :sandboxes :library}
+      (mt/with-no-data-perms-for-all-users!
+        (mt/with-non-admin-groups-no-root-collection-perms
+          (mt/with-temp [:model/PermissionsGroup group {:name "Readers"}
+                         :model/TableUserSettings _ {:table_id      (mt/id :venues)
+                                                     :is_published  true
+                                                     :collection_id nil}]
+            (let [create-queries #(line-with (run-tool {:group "Readers" :table_id (mt/id :venues)})
+                                             "Create queries:")]
+              (is (= "Create queries: no" (create-queries)))
+              (perms/grant-collection-read-permissions! group collection/root-collection)
+              (is (= "Create queries: query builder" (create-queries))))))))))
+
 (deftest scoped-api-key-test
   (testing "an Administrators API key with a scope is refused outside its endpoints: no full access"
     (mt/with-temp [:model/User {user-id :id} {:type         :api-key

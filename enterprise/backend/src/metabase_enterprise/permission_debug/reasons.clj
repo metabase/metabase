@@ -59,38 +59,31 @@
   "Collection access levels, the most permissive lowest."
   {:read-and-write 0 :read 1 :none 2})
 
-(defn- collections-group-reads
-  "The access, `:read-and-write`, `:read` or `:none`, that each group of `group-ids` gives on each of the Collections
-  with `collection-ids` (nil: the root Collection), as `{collection-id {group-id access}}`, from one query."
-  [group-ids collection-ids]
-  (let [paths  (into {}
-                     (map (fn [collection-id]
-                            (let [target (or collection-id {:metabase.collections.models.collection.root/is-root? true
-                                                            :namespace                                            nil})]
-                              [collection-id [(perms/collection-readwrite-path target)
-                                              (perms/collection-read-path target)]])))
-                     collection-ids)
-        grants (set (when (seq paths)
-                      (permission-debug.db/collection-grant-objects (set group-ids) (into [] (mapcat val) paths))))]
-    (update-vals paths
-                 (fn [[writes reads]]
-                   (into {}
-                         (map (fn [group-id]
-                                [group-id (cond
-                                            (grants [group-id writes]) :read-and-write
-                                            (grants [group-id reads])  :read
-                                            :else                      :none)]))
-                         group-ids)))))
+(def ^:private root-collection
+  "What stands for the root Collection in the functions of the permissions module that take a Collection or its id."
+  {:metabase.collections.models.collection.root/is-root? true, :namespace nil})
 
 (defn- collection-group-reads
-  "The access that each group of `group-ids` gives on `collection`, a Collection row (nil: the root Collection), as
-  `{group-id access}`. The Data Analysts group has no Permissions row for a Collection of transforms: its members write
-  each of them, so the group gives `:read-and-write` there."
+  "The access, `:read-and-write`, `:read` or `:none`, that each group of `group-ids` gives on `collection`, a Collection
+  row (nil: the root Collection), as `{group-id access}`. The Data Analysts group has no Permissions row for a
+  Collection of transforms: its members write each of them, so the group gives `:read-and-write` there."
   [group-ids {collection-id :id, collection-namespace :namespace}]
-  (let [analysts-id (when (= collection/transforms-ns (some-> collection-namespace keyword))
+  (let [target      (or collection-id root-collection)
+        writes      (perms/collection-readwrite-path target)
+        reads       (perms/collection-read-path target)
+        grants      (if (seq group-ids)
+                      (perms/held-permission-pairs (vec group-ids) [writes reads])
+                      #{})
+        analysts-id (when (= collection/transforms-ns (some-> collection-namespace keyword))
                       (:id (perms/data-analyst-group)))]
-    (m/map-kv-vals (fn [group-id access] (if (= group-id analysts-id) :read-and-write access))
-                   (get (collections-group-reads group-ids [collection-id]) collection-id))))
+    (into {}
+          (map (fn [group-id]
+                 [group-id (cond
+                             (= group-id analysts-id)   :read-and-write
+                             (grants [group-id writes]) :read-and-write
+                             (grants [group-id reads])  :read
+                             :else                      :none)]))
+          group-ids)))
 
 (defn- collection-summary
   "The id and name of `collection`, a Collection row (nil: the root Collection), and whether it is someone's
@@ -187,13 +180,13 @@
 
 (defn- table-entry
   "One Table's entry: what each group gives for each kind of table permission, and its Sandboxes. `user-values` is
-  `{perm-type {table-id value}}`, what the person has on each Table."
+  `{kind {table-id value}}`, what the person has on each Table."
   [groups names user-values group-values sandboxes {:keys [id] :as table}]
   (let [permissions (into {}
                           (map (fn [[kind perm-type]]
-                                 (let [effective (get-in user-values [perm-type id])]
+                                 (let [effective (get-in user-values [kind id])]
                                    [kind {:value  (name effective)
-                                          :groups (by-group groups names #(get-in group-values [perm-type % id])
+                                          :groups (by-group groups names #(get-in group-values [kind % id])
                                                             effective
                                                             (perms/least-permissive-data-perms-value perm-type))}])))
                           table-permission-types)]
@@ -362,11 +355,12 @@
   that read the Collection. On such a Table, a user who reads the Collection gets `:query-builder` for Create
   queries when the grants give no access, as `perms/table-permissions-for-user` answers it."
   [group-ids table->db]
-  (let [table->collection (perms/published-table-collection-ids (filterv pos-int? (keys table->db)))
-        reads             (collections-group-reads group-ids (distinct (vals table->collection)))]
-    (update-vals table->collection
-                 (fn [collection-id]
-                   (into #{} (remove #(= :none (get-in reads [collection-id %]))) group-ids)))))
+  (let [table->target (update-vals (perms/published-table-collection-ids (vec (keys table->db)))
+                                   #(or % root-collection))
+        grants        (perms/collection-read-grants (vec group-ids) (into [] (distinct) (vals table->target)))]
+    (update-vals table->target
+                 (fn [target]
+                   (into #{} (filter #(contains? grants [% target])) group-ids)))))
 
 (defn- with-published
   "`values`, `{table-id value}` of `perm-type` that the groups with `group-ids` give together, with `:query-builder` for
@@ -384,22 +378,17 @@
     values))
 
 (defn- values-by-group
-  "`{perm-type {group-id {table-id value}}}`: what each group of `group-ids` gives alone on each Table of `table->db`,
+  "`{kind {group-id {table-id value}}}`: what each group of `group-ids` gives alone on each Table of `table->db`,
   with the Create queries access of a published Table by `readers` of [[published-readers]]."
   [group-ids table->db readers]
   (let [pairs (for [group-id group-ids, table-id (keys table->db)] [group-id table-id])]
     (into {}
-          (map (fn [perm-type]
-                 [perm-type (m/map-kv-vals #(with-published %2 perm-type [%1] readers)
-                                           (reduce-kv assoc-in
-                                                      (zipmap group-ids (repeat {}))
-                                                      (perms/group-table-permissions pairs perm-type table->db)))]))
-          (vals table-permission-types))))
-
-(defn- by-kind
-  "`values-by-type`, `{perm-type x}`, keyed by the kinds of [[table-permission-types]] instead."
-  [values-by-type]
-  (into {} (map (fn [[kind perm-type]] [kind (get values-by-type perm-type)])) table-permission-types))
+          (map (fn [[kind perm-type]]
+                 [kind (m/map-kv-vals #(with-published %2 perm-type [%1] readers)
+                                      (reduce-kv assoc-in
+                                                 (zipmap group-ids (repeat {}))
+                                                 (perms/group-table-permissions pairs perm-type table->db)))]))
+          table-permission-types)))
 
 (defn- person-reasons
   "What a check of the User with `user-id` reads on `tables`, rows of [[permission-debug.db/tables-with-database]], and
@@ -407,8 +396,8 @@
   still shows its impersonations and routing. `policy-table?` answers for a Table id if the check shows the row and
   column security on it. Call it with the User as the current user.
 
-  `:groups` are the User's groups and `:names` their names; `:group-values`, `{perm-type {group-id {table-id value}}}`,
-  what each gives alone; `:user-values`, `{perm-type {table-id value}}`, what the User has; and `:policies`, the
+  `:groups` are the User's groups and `:names` their names; `:group-values`, `{kind {group-id {table-id value}}}`,
+  what each gives alone; `:user-values`, `{kind {table-id value}}`, what the User has; and `:policies`, the
   [[policy-reasons]] with the `:routes`."
   [user-id tables database-ids policy-table?]
   (let [groups         (permission-debug.db/user-groups user-id)
@@ -422,10 +411,8 @@
     {:groups       groups
      :names        names
      :group-values group-values
-     :user-values  (into {}
-                         (map (fn [perm-type]
-                                [perm-type (perms/table-permissions-for-user user-info perm-type table->db)]))
-                         (vals table-permission-types))
+     :user-values  (update-vals table-permission-types
+                                #(perms/table-permissions-for-user user-info % table->db))
      :policies     (assoc (with-role-refusals
                             (policy-reasons
                              {:group-ids                  group-ids
@@ -548,7 +535,7 @@
   "For each group of `group-ids`, its label and `:values`, `{kind {table-id value}}`, from `values`."
   [values names group-ids]
   (mapv (fn [group-id]
-          (assoc (group-label names group-id) :values (by-kind (update-vals values #(get % group-id)))))
+          (assoc (group-label names group-id) :values (update-vals values #(get % group-id))))
         group-ids))
 
 (defn- native-allowed?
@@ -575,10 +562,9 @@
         readers        (published-readers ids table->db)
         values         (values-by-group ids table->db readers)
         sandboxes      (permission-debug.db/sandboxes (set ids) #{database-id})
-        enforced       (perms/enforced-sandboxes-for-groups sandboxes ids
-                                                            (into {} (map (juxt :table_id :db_id)) sandboxes))
+        enforced       (perms/enforced-sandboxes-for-groups sandboxes ids)
         impersonations (permission-debug.db/impersonations (set ids) #{database-id})]
-    (merge {:effective     (by-kind (update-vals values #(get % (:id group))))
+    (merge {:effective     (update-vals values #(get % (:id group)))
             :baseline      (some->> baseline :id (group-label names))
             :with-baseline (when baseline
                              (into {}
@@ -605,7 +591,7 @@
 (defn- person-answer
   "The [[person-reasons]] `reasons` in the shape of [[database-reasons]]."
   [{:keys [groups names user-values group-values policies]}]
-  (merge {:effective (by-kind user-values)
+  (merge {:effective user-values
           :groups    (group-values-by-kind group-values names (map :id groups))}
          policies))
 

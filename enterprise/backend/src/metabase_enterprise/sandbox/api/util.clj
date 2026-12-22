@@ -60,12 +60,12 @@
         []))))
 
 (defenterprise enforced-sandboxes-for-groups
-  "Enterprise version. Those of `sandboxes`, Sandboxes of the groups with `group-ids` on the Tables of `table->db`,
-  that are enforced for a user in exactly those groups, by the rule of [[enforced-sandboxes-for-user]]."
+  "Enterprise version. Those of `sandboxes`, Sandboxes of the groups with `group-ids`, each with the `:db_id` of its
+  Table, that are enforced for a user in exactly those groups, by the rule of [[enforced-sandboxes-for-user]]."
   :feature :none
-  [sandboxes group-ids table->db]
+  [sandboxes group-ids]
   (when (seq sandboxes)
-    (let [sandboxes (map #(assoc % :table {:db_id (table->db (:table_id %))}) sandboxes)]
+    (let [sandboxes (map #(assoc % :table {:db_id (:db_id %)}) sandboxes)]
       (set (enforced-sandboxes sandboxes
                                (set group-ids)
                                (group-by :group_id sandboxes)

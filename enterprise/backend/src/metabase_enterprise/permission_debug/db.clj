@@ -135,16 +135,6 @@
              :id [:in (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id user-id)]
              {:order-by [[:id :asc]]}))
 
-(mu/defn collection-grant-objects
-  "The `[group-id object]` pairs of the Permissions rows of the groups with `group-ids` on the Collection permission
-  paths `objects`."
-  [group-ids :- [:set ms/PositiveInt]
-   objects   :- [:sequential :string]]
-  (when (seq group-ids)
-    (mdb/select-batched #(t2/select-fn-vec (juxt :group_id :object) :model/Permissions
-                                           :group_id [:in group-ids] :object [:in %])
-                        objects)))
-
 (def ^:private table-with-database-select
   "The `:id`, `:db_id`, `:schema`, `:name` (the display name) and `:db_name` of Tables."
   {:select [:t.id :t.db_id :t.schema [:t.display_name :name] [:db.name :db_name]]

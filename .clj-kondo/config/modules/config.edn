@@ -4802,7 +4802,6 @@
                     :model/Database
                     :model/DatabaseRouter
                     :model/Field
-                    :model/Permissions
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
                     :model/Sandbox

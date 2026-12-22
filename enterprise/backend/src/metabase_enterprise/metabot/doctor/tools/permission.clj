@@ -520,16 +520,13 @@
                      "that scope and refuses it on all other endpoints, so it reads no data and no collections, whatever "
                      "its groups give.")]
 
-               (and (= :user kind) (:is_superuser found))
-               (concat (admin-lines (subject-line)
-                                    (some->> target :database :id (permission-debug/user-routes (:id found))))
-                       [(unlisted-note target)])
-
-               (and (= :group kind) (= "admin" (:magic_group_type found)))
-               (concat (admin-lines (subject-line) nil) [(unlisted-note target)])
-
                :else
-               (concat [(subject-line)] (target-lines [kind found] target) [(unlisted-note target)]))))))
+               (concat (if (or (:is_superuser found) (= "admin" (:magic_group_type found)))
+                         (admin-lines (subject-line)
+                                      (when (= :user kind)
+                                        (some->> target :database :id (permission-debug/user-routes (:id found)))))
+                         (cons (subject-line) (target-lines [kind found] target)))
+                       [(unlisted-note target)]))))))
 
 (defrecord PermissionStatusTool []
   tools/Tool
