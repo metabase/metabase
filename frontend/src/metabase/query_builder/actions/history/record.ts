@@ -50,8 +50,8 @@ export const recordQuestionChange =
   };
 
 /**
- * Sets the value of a SQL variable widget as an undoable change. Changes to one widget make one step
- * while each comes within `UNDO_HISTORY_COALESCE_WINDOW_MS` of the one before.
+ * Sets the value of a SQL variable widget as an undoable change. A text widget sets the value on
+ * each key press, so the changes to one widget are coalesced into one step.
  */
 export const setParameterValueFromWidget =
   (parameterId: ParameterId, value: ParameterValueOrArray | null) =>
