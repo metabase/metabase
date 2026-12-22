@@ -81,6 +81,7 @@
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.settings.core :as setting]
    [metabase.transforms.core :as transforms]
@@ -1152,3 +1153,30 @@
   (teardown-workspace-databases! id)
   (workspace/delete-workspace! id)
   nil)
+
+(def ^:private h2-password-pattern
+  "The value of the `PASSWORD` option of an H2 connection string, where the H2 driver puts the password of the user of
+  a workspace."
+  #"(?i)(?:^|;)PASSWORD=([^;]*)")
+
+(mu/defn isolation-passwords :- [:vector :string]
+  "The password of the isolated database user of each WorkspaceDatabase: Metabase makes it, creates the user in the
+  warehouse with it, and connects with it. An H2 database holds it in the `PASSWORD` option of its connection string.
+  The details of a row that cannot be read, for example because they do not decrypt, are left out, so one bad row does
+  not stop the read of the others. It does not check the current user."
+  []
+  (let [decode (:out (mi/transform-encrypted-json "workspace_database.database_details"))]
+    (into []
+          (keep (fn [{:keys [id database_details]}]
+                  (try
+                    (let [{:keys [password db] :as details} (some-> database_details decode)]
+                      (when (map? details)
+                        (cond
+                          (string? password) password
+                          (string? db)       (second (re-find h2-password-pattern db)))))
+                    (catch Throwable e
+                      ;; debug: the doctor reads each row on each tool call, and a warning would show again in each
+                      ;; `read_logs` output
+                      (log/debugf e "Cannot read the database details of WorkspaceDatabase %d" id)
+                      nil))))
+          (ws.db/workspace-databases-with-details))))

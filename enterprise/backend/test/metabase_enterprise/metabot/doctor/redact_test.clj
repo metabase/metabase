@@ -207,6 +207,18 @@
                      "db password pg-secret-password refused; token " slack-token "; "
                      "admin rasta@metabase.com"))))))))
 
+(deftest secret-values-workspace-test
+  (testing "the password of the isolated user of a workspace database is in the values, and its user name is not"
+    (mt/with-temp [:model/Workspace         {ws-id :id} {}
+                   :model/Database          {db-id :id} {}
+                   :model/WorkspaceDatabase _           {:workspace_id     ws-id
+                                                         :database_id      db-id
+                                                         :database_details {:user     "mb_isolation_ws_user"
+                                                                            :password "ws-isolation-pa55"}}]
+      (let [values (set (redact/secret-values))]
+        (is (contains? values "ws-isolation-pa55"))
+        (is (not (contains? values "mb_isolation_ws_user")))))))
+
 (deftest secret-values-user-name-test
   (testing "an SMTP user name is not a secret, also when the settings tool does not show it"
     (mt/with-premium-features #{:cloud-custom-smtp}

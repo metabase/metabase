@@ -182,6 +182,12 @@
                                                        {:order-by [[:id :asc]]})
                                            workspace-ids))))
 
+(mu/defn workspace-databases-with-details
+  "The id and the connection details of every WorkspaceDatabase, as the app DB stores them: the details are encrypted
+  JSON text. It reads the table, not the WorkspaceDatabase model, so the caller decrypts each row by itself."
+  []
+  (t2/select [(t2/table-name :model/WorkspaceDatabase) :id :database_details]))
+
 (mu/defn workspace-database-ids-with-status
   "The ids of the WorkspaceDatabases of the Workspace with `workspace-id` whose status is `status`."
   [workspace-id :- ms/PositiveInt
