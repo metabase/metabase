@@ -86,35 +86,34 @@ import {
   parseSlashCommand,
 } from "./utils";
 
-export const {
-  addAgentTextDelta,
-  addAgentMessage,
-  addDeveloperMessage,
-  addUserMessage,
-  setIsProcessing,
-  setConversationSnapshot,
-  setConversationTitle,
-  setNavigateToPath,
-  dashboardSaved,
-  setProfileOverride,
-  reasoningStart,
-  reasoningDelta,
-  toolCallStart,
-  toolCallArgs,
-  toolCallEnd,
-  toolCallTitled,
-  toolCallSearchResults,
-  setMetabotReqIdOverride,
-  setDebugMode,
-  createAgent,
-  destroyAgent,
-  attachAgentToConversation,
-  startNewConversation,
-  addSuggestedCodeEdit,
-  removeSuggestedCodeEdit,
-  setIsPollingForTitle,
-  markChartSaved,
-} = metabot.actions;
+export const addAgentTextDelta = metabot.actions.addAgentTextDelta;
+export const addAgentMessage = metabot.actions.addAgentMessage;
+export const addDeveloperMessage = metabot.actions.addDeveloperMessage;
+export const addUserMessage = metabot.actions.addUserMessage;
+export const setIsProcessing = metabot.actions.setIsProcessing;
+export const setConversationSnapshot = metabot.actions.setConversationSnapshot;
+export const setConversationTitle = metabot.actions.setConversationTitle;
+export const setNavigateToPath = metabot.actions.setNavigateToPath;
+export const dashboardSaved = metabot.actions.dashboardSaved;
+export const setProfileOverride = metabot.actions.setProfileOverride;
+export const reasoningStart = metabot.actions.reasoningStart;
+export const reasoningDelta = metabot.actions.reasoningDelta;
+export const toolCallStart = metabot.actions.toolCallStart;
+export const toolCallArgs = metabot.actions.toolCallArgs;
+export const toolCallEnd = metabot.actions.toolCallEnd;
+export const toolCallTitled = metabot.actions.toolCallTitled;
+export const toolCallSearchResults = metabot.actions.toolCallSearchResults;
+export const setMetabotReqIdOverride = metabot.actions.setMetabotReqIdOverride;
+export const setDebugMode = metabot.actions.setDebugMode;
+export const createAgent = metabot.actions.createAgent;
+export const destroyAgent = metabot.actions.destroyAgent;
+export const attachAgentToConversation =
+  metabot.actions.attachAgentToConversation;
+export const startNewConversation = metabot.actions.startNewConversation;
+export const addSuggestedCodeEdit = metabot.actions.addSuggestedCodeEdit;
+export const removeSuggestedCodeEdit = metabot.actions.removeSuggestedCodeEdit;
+export const setIsPollingForTitle = metabot.actions.setIsPollingForTitle;
+export const markChartSaved = metabot.actions.markChartSaved;
 
 const TITLE_POLL_INTERVAL_MS = 1500;
 const TITLE_POLL_MAX_ATTEMPTS = 40;

@@ -697,14 +697,12 @@ function maybeCombineDataset(
 const { _addColumn, _handleDrop, _removeColumn, _resetVisualizer } =
   visualizerSlice.actions;
 
-export const {
-  setTitle,
-  updateSettings,
-  removeDataSource,
-  setDisplay,
-  setDraggedItem,
-  setHoveredItems,
-} = visualizerSlice.actions;
+export const setTitle = visualizerSlice.actions.setTitle;
+export const updateSettings = visualizerSlice.actions.updateSettings;
+export const removeDataSource = visualizerSlice.actions.removeDataSource;
+export const setDisplay = visualizerSlice.actions.setDisplay;
+export const setDraggedItem = visualizerSlice.actions.setDraggedItem;
+export const setHoveredItems = visualizerSlice.actions.setHoveredItems;
 
 export const reducer = undoable(visualizerSlice.reducer, {
   filter: combineFilters(
