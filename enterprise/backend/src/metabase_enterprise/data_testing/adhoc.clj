@@ -444,7 +444,8 @@
   "The health of each transform that the TransformTests among `tests`, archive tests sorted by file, ran against, in
   the order of their files, given each test's run `results` in the same order, `subject-by-eid`, the transforms by
   entity id, `archived`, the archive's transforms by entity id, whose files name an archive subject, and the
-  `fixtures` their inputs name. Card, segment and measure tests get no health."
+  `fixtures` their inputs name. An archive transform that the run could not import gets that error's own message as its
+  reason. Card, segment and measure tests get no health."
   [tests              :- [:sequential ::entity]
    results            :- [:sequential :map]
    subject-by-eid     :- [:map-of :string ::subject]
@@ -455,21 +456,26 @@
   (let [pairs (map vector tests results)]
     (into []
           (keep (fn [eid]
-                  (let [{:keys [from transform]} (subject-by-eid eid)]
-                    (when transform
+                  (let [{:keys [from transform error]} (subject-by-eid eid)
+                        subject (cond-> {:entity_id eid :name (:name (or transform (archived eid))) :from from}
+                                  (= :archive from) (assoc :file (::file (archived eid))))
+                        own     (filter #(= eid (:transform_id (first %))) pairs)]
+                    (cond
+                      transform
                       (data-testing.health/subject-health!
-                       (cond-> {:entity_id eid :name (:name transform) :from from}
-                         (= :archive from) (assoc :file (::file (archived eid))))
+                       subject
                        transform
-                       (for [[entity result] pairs
-                             :when (= eid (:transform_id entity))
-                             :let  [passed? (= :passed (:status result))]]
+                       (for [[entity result] own
+                             :let [passed? (= :passed (:status result))]]
                          {:entity_id  (:entity_id entity)
                           :name       (:name entity)
                           :passed?    passed?
                           :definition (when passed? (test-definition entity fixtures))})
                        privilege-verdicts
-                       deadline)))))
+                       deadline)
+
+                      error
+                      (data-testing.health/unimported subject (map first own) error)))))
           (distinct (keep :transform_id tests)))))
 
 (def ^:private run-test-models

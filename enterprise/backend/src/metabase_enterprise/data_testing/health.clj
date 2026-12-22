@@ -152,6 +152,15 @@
                 (tru "The request''s time for health, {0} seconds, ran out before this transform was measured."
                      (quot time-budget-ms 1000))))
 
+(mu/defn unimported :- ::data-testing.schema/adhoc-run.health
+  "The health of the archive transform named `subject`, which the run could not import, and its `tests`, each with its
+  `:entity_id`: no catch rate, with the run's own error `message` as the reason. The code is `baseline-not-green`, as
+  its tests did not run."
+  [subject :- ::data-testing.schema/adhoc-run.health-subject
+   tests   :- [:sequential [:map [:entity_id :string]]]
+   message :- :string]
+  (not-measured subject tests "baseline-not-green" message))
+
 (mu/defn catch-rate :- [:maybe number?]
   "The share of the mutants that ran and were killed or survived that were killed; nil when none were."
   [killed   :- :int

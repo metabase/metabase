@@ -14,7 +14,9 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.compress :as u.compress]
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.yaml :as yaml]))
 
 (set! *warn-on-reflection* true)
 
@@ -201,3 +203,84 @@
                      :reason {:code    "control-not-green"
                               :message "The tests could not run: Data tests require a writable connection."}}
                     (named-people-health!)))))))))
+
+(defn- post-health
+  "The response of the ad hoc run endpoint, with test health, to an archive of `entities`, a map from a path to an
+  entity."
+  [entities]
+  (mt/user-http-request :crowberto :post 200 "ee/data-test-run/adhoc"
+                        {:request-options {:headers {"content-type" "multipart/form-data"}}}
+                        [[:file (u.compress/tgz-bytes
+                                 (into {}
+                                       (map (fn [[path entity]]
+                                              [(str "export/" path)
+                                               (.getBytes ^String (yaml/generate-string entity) "UTF-8")]))
+                                       entities))]
+                         [:health "true"]]))
+
+(defn- transform-file
+  "A Transform of [[named-people-sql]] as an export writes it, with the entity id `eid`, of the Database `db-name`."
+  [eid db-name]
+  {:name        eid
+   :entity_id   eid
+   :creator_id  "someone@example.com"
+   :source      {:type  "query"
+                 :query {:lib/type "mbql/query"
+                         :database db-name
+                         :stages   [{:lib/type "mbql.stage/native" :native (named-people-sql)}]}}
+   :target      {:type     "table"
+                 :database db-name
+                 :schema   (:schema (data-testing.test-util/table-ref :people))
+                 :name     "health_people"}
+   :tags        []
+   :indexes     []
+   :serdes/meta [{:model "Transform"}]})
+
+(defn- test-file
+  "A TransformTest as an export writes it, with the entity id `eid`, of the transform `subject-eid`: of Bob, the output
+  is the row `expected`."
+  [eid subject-eid expected]
+  {:name         eid
+   :entity_id    eid
+   :creator_id   "someone@example.com"
+   :transform_id subject-eid
+   :inputs       [{:table   (data-testing.test-util/table-ref :people)
+                   :format  "rows"
+                   :columns (data-testing.test-util/id+name)
+                   :rows    [{"id" 2 "name" "Bob"}]}]
+   :expectations [{:type    "equals"
+                   :name    "the output"
+                   :format  "rows"
+                   :columns (data-testing.test-util/id+name)
+                   :rows    [expected]}]
+   :serdes/meta  [{:model "TransformTest"}]})
+
+(deftest unimportable-transform-gets-a-reason-test
+  (testing "an archive transform that does not import gets a health entry with the reason it has no catch rate"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [db-name  (:name (mt/db))
+              bob      {"id" 2 "name" "Bob"}
+              response (post-health
+                        {"collections/transforms/a.yaml"   (transform-file "healthImports00000001" db-name)
+                         "collections/transforms/a/t.yaml" (test-file "healthTestPasses00001" "healthImports00000001" bob)
+                         "collections/transforms/b.yaml"   (transform-file "healthTestFails000001" db-name)
+                         "collections/transforms/b/t.yaml" (test-file "healthTestFails000002" "healthTestFails000001"
+                                                                      {"id" 2 "name" "Ann"})
+                         "collections/transforms/c.yaml"   (transform-file "healthNoImport0000001" "no such database")
+                         "collections/transforms/c/t.yaml" (test-file "healthTestErrors00001" "healthNoImport0000001" bob)})
+              entry    (fn [eid] (some #(when (= eid (get-in % [:subject :entity_id])) %) (:health response)))]
+          (is (= ["passed" "failed" "error"] (map :status (:results response))))
+          (is (=? {:error {:message #"(?s).*\"no such database\".*"}} (last (:results response))))
+          (testing "control: a transform that imports gets an entry, with a reason when its test fails"
+            (is (=? {:status "measured"} (entry "healthImports00000001")))
+            (is (=? {:status "not_measured" :reason {:code "baseline-not-green"}} (entry "healthTestFails000001"))))
+          (is (=? {:subject {:entity_id "healthNoImport0000001"
+                             :name      "healthNoImport0000001"
+                             :from      "archive"
+                             :file      "collections/transforms/c.yaml"}
+                   :tests   ["healthTestErrors00001"]
+                   :status  "not_measured"
+                   :reason  {:code    "baseline-not-green"
+                             :message (get-in (last (:results response)) [:error :message])}}
+                  (entry "healthNoImport0000001"))))))))
