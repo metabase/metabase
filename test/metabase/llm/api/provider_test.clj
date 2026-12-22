@@ -159,6 +159,7 @@
                   {:id "anthropic/claude-opus-5-5" :display_name "Claude Opus 5.5"}
                   {:id "anthropic/claude-opus-5" :display_name "Claude Opus 5"}
                   {:id "anthropic/claude-opus-4-6" :display_name "Claude Opus 4.6"}
+                  {:id "anthropic/claude-sonnet-5-6" :display_name "Claude Sonnet 5.6"}
                   {:id "anthropic/claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}
                   {:id "anthropic/claude-sonnet-5" :display_name "Claude Sonnet 5"}
                   {:id "anthropic/claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}
@@ -1485,6 +1486,7 @@
                               {:id "anthropic/claude-opus-5-5" :display_name "Claude Opus 5.5"}
                               {:id "anthropic/claude-opus-5" :display_name "Claude Opus 5"}
                               {:id "anthropic/claude-opus-4-6" :display_name "Claude Opus 4.6"}
+                              {:id "anthropic/claude-sonnet-5-6" :display_name "Claude Sonnet 5.6"}
                               {:id "anthropic/claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}
                               {:id "anthropic/claude-sonnet-5" :display_name "Claude Sonnet 5"}
                               {:id "anthropic/claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}

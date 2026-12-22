@@ -91,6 +91,7 @@
                        "claude-opus-4-8"              32000
                        "claude-opus-4-7"              32000
                        "claude-opus-4-6"              32000
+                       "claude-sonnet-5-6"            32000
                        "claude-sonnet-5-5"            32000
                        "claude-sonnet-5"              32000
                        "claude-sonnet-4-6"            32000
@@ -144,6 +145,7 @@
                        "claude-opus-4-8"              32000
                        "claude-opus-4-7"              32000
                        "claude-opus-4-6"              32000
+                       "claude-sonnet-5-6"            32000
                        "claude-sonnet-5-5"            32000
                        "claude-sonnet-5"              32000
                        "claude-sonnet-4-6"            32000
@@ -174,6 +176,7 @@
                        "claude-opus-5-5"              32000
                        "claude-opus-5"                32000
                        "claude-opus-4-6"              32000
+                       "claude-sonnet-5-6"            32000
                        "claude-sonnet-5-5"            32000
                        "claude-sonnet-5"              32000
                        "claude-sonnet-4-6"            32000

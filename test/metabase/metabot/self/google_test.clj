@@ -86,6 +86,7 @@
       "anthropic/claude-opus-5-5"           1000000
       "anthropic/claude-opus-5"             1000000
       "anthropic/claude-opus-4-6"           1000000
+      "anthropic/claude-sonnet-5-6"         1000000
       "anthropic/claude-sonnet-5-5"         1000000
       "anthropic/claude-sonnet-5"           1000000
       "anthropic/claude-sonnet-4-6"         1000000

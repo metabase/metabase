@@ -713,6 +713,7 @@
                   (body {:model model :tools tools :tool_choice "required"}))))))
     (testing "Opus/Sonnet >=5.5 and Fable/Mythos >=5.1 get auto tool choice and keep thinking"
       (doseq [model ["claude-opus-5-5" "claude-sonnet-5-5" "anthropic.claude-sonnet-5-5" "claude-opus-5.5"
+                     "claude-sonnet-5-6" "anthropic.claude-sonnet-5-6"
                      "claude-opus-5-5-20261005" "claude-sonnet-5-5-2026-10-05"
                      "claude-fable-5-1" "anthropic.claude-fable-5-1" "claude-fable-5-1-prod" "claude-fable-5.1-prod"
                      "claude-mythos-5-1"]]
@@ -966,8 +967,8 @@
 
 (deftest ^:parallel supported-models-test
   (testing "whitelisted models are supported"
-    (doseq [id ["claude-fable-5" "claude-opus-5-5" "claude-opus-5" "claude-opus-4-8" "claude-sonnet-5-5" "claude-sonnet-5"
-                "claude-haiku-5-5" "claude-haiku-4-5-20251001"]]
+    (doseq [id ["claude-fable-5" "claude-opus-5-5" "claude-opus-5" "claude-opus-4-8" "claude-sonnet-5-6" "claude-sonnet-5-5"
+                "claude-sonnet-5" "claude-haiku-5-5" "claude-haiku-4-5-20251001"]]
       (is (contains? claude/supported-models id) id)))
   (testing "non-whitelisted models are not supported"
     (doseq [id ["claude-3-5-sonnet-20241022" "claude-opus-4-0" "claude-sonnet-4-20250514" "claude-opus-4-1-20250805"]]
@@ -1004,7 +1005,7 @@
   (testing "sampling parameters were removed starting with Opus 4.7, Sonnet 5, Haiku 5, and on Fable models"
     (doseq [model ["claude-opus-4-7" "claude-opus-4-8" "claude-opus-4-8-20260415"
                    "claude-opus-5" "claude-opus-5-0" "claude-opus-5-5"
-                   "claude-sonnet-5" "claude-sonnet-5-0" "claude-sonnet-5-5" "claude-sonnet-6"
+                   "claude-sonnet-5" "claude-sonnet-5-0" "claude-sonnet-5-5" "claude-sonnet-5-6" "claude-sonnet-6"
                    "claude-fable-5" "claude-fable-5-1" "claude-mythos-5-1"
                    "claude-haiku-5-5" "anthropic.claude-haiku-5-5"
                    ;; an Azure deployment name without a version
