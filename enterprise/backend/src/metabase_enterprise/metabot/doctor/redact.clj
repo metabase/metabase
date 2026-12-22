@@ -166,7 +166,19 @@
 
   The start of a value before a `...`, where a text was cut, is a match too, from [[min-cut-length]] characters on.
   All matches are found in the original text, before any replacement, and matches that overlap are replaced as one,
-  so no part of a value stays and no `[redacted]` is changed."
+  so no part of a value stays and no `[redacted]` is changed.
+
+  It redacts the finished output of a tool, so each rule matches a value after a change that a step before it made:
+
+  - The URL-encoded forms: a driver or Metabase writes a value into a URL, for example the key pair passphrase in the
+    JDBC URL of Snowflake, or a webhook auth value in a query param.
+  - The start before a `...`: TaskHistory stores each string of its details cut, the log buffer cuts long messages and
+    lines, and [[metabase-enterprise.metabot.doctor.tools.common/error-text]] and `read_logs` cut their texts.
+  - The JSON form: `task_history` encodes each row as JSON, which escapes a `\"` or a `\\` in a value.
+  - Whitespace that matches any whitespace: `error-text` joins the lines of an error, and `read_logs` indents the
+    lines of an event after its first line.
+
+  A tool step that changes a value in another way needs a rule here."
   [values :- [:maybe [:sequential [:maybe :string]]]]
   (let [values   (into []
                        (comp (keep u/trimmed-string)
