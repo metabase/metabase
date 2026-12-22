@@ -310,12 +310,8 @@
       (mt/with-temporary-setting-values [llm-providers []]
         (mt/with-temporary-raw-setting-values [llm-metabot-provider nil
                                                llm-mini-model nil]
-          ;; Metabot runs on a model other than the mini model, so the mini-model fallback can't give the same answer
-          ;; and hide whether the mini model was recorded.
           (mt/user-http-request :crowberto :post 200 "llm/providers"
-                                {:type   "anthropic"
-                                 :model  "claude-sonnet-4-6"
-                                 :config {:api-key "sk-ant-valid"}})
+                                {:type "anthropic" :config {:api-key "sk-ant-valid"}})
           (is (= {:api-key "sk-ant-valid" :mini-model "claude-haiku-5-5"} (stored-config "anthropic")))
           (is (= "anthropic/claude-haiku-5-5" (metabot.settings/llm-mini-model)))))))
   (testing "one whose listing leaves it out runs them on the Metabot model, not on a guess the account cannot serve"
@@ -325,12 +321,10 @@
         (mt/with-temporary-raw-setting-values [llm-metabot-provider nil
                                                llm-mini-model nil]
           (mt/user-http-request :crowberto :post 200 "llm/providers"
-                                {:type   "anthropic"
-                                 :model  "claude-sonnet-4-6"
-                                 :config {:api-key "sk-ant-valid"}})
+                                {:type "anthropic" :config {:api-key "sk-ant-valid"}})
           (is (= {:api-key "sk-ant-valid"} (stored-config "anthropic")))
           (is (nil? (setting/db-stored-value :llm-mini-model)))
-          (is (= "anthropic/claude-sonnet-4-6" (metabot.settings/llm-mini-model))))))))
+          (is (= "anthropic/claude-sonnet-5-5" (metabot.settings/llm-mini-model))))))))
 
 (deftest update-relists-the-mini-model-test
   (testing "editing a connection asks its listing again, and the form echoing the old answer back does not keep it"
