@@ -9,7 +9,7 @@ summary: Check that a query transform produces the output you expect by running 
 
 _Data Studio > Data transformation > [transform name] > Tests_
 
-A transform test runs your transform on test data you provide, then checks the output against what you expected. Your actual data tables aren't touched: Metabase loads the test data into temporary tables, swaps them in for the tables your transform reads, and drops them once the test is done.
+A transform test runs your transform on test data you provide, then checks the output against what you expected. Your actual data tables aren't touched: Metabase loads the test data into temporary tables, swaps the temporary tables in for the tables your transform reads, and drops the temporary tables once the test is done.
 
 Use transform tests to verify that your transforms work as expected, and to catch problems before a scheduled job writes wrong data to your warehouse.
 
@@ -17,7 +17,7 @@ Use transform tests to verify that your transforms work as expected, and to catc
 
 Transform tests are supported on a subset of [databases that support transforms](./transforms-overview.md#databases-that-support-transforms): ClickHouse, MotherDuck, MySQL/MariaDB, PostgreSQL, Redshift, and SQL Server. You can test [query-based transforms](query.md), but not currently [Python transforms](python.md).
 
-Tests run on the database's main connection, so the main connection's login needs the [minimum database privileges](../../databases/users-roles-privileges.md#minimum-database-privileges), plus the privilege to create temporary tables. A test's inputs and checks can be SQL that runs as that login, so we recommend a login that can't insert, update, or delete rows in your tables.
+Tests run on the database's main connection. The main connection's login needs the [minimum database privileges](../../databases/users-roles-privileges.md#minimum-database-privileges), plus the privilege to create temporary tables. We recommend a login that can't insert, update, or delete rows in your tables, because a test's inputs and checks can run SQL as that login.
 
 You can't test a transform on a database that uses [database routing](../../permissions/database-routing.md).
 
@@ -44,7 +44,7 @@ For example, here's a prompt for a transform on an **Orders** table that has a *
 > that keeps only orders with a positive discount. Add a test to
 > check that only orders with a discount are returned, and that all
 > of them are in the result. Also add tests for any edge cases that apply.
-> Add it to a new folder called "Warehouse." Run the test and iterate
+> Add the transform to a new folder called "Warehouse." Run the test and iterate
 > if necessary until the tests pass.
 
 Using this prompt, the agent creates a transform that writes a table with the same columns as **Orders**, and a test with:
@@ -83,9 +83,71 @@ For example, the check _no order without a positive discount_ is a query that se
 
 In a check's query, use the real names of your tables. When the test runs, Metabase swaps in the test's inputs for the tables that the transform reads, and the test's output for the table that the transform writes to.
 
-A check for exact rows passes only if the output has the same rows, each the same number of times. The check compares only the columns that you list or that its query returns, so it won't catch unexpected extra columns in the output. Each of those columns must match the name of an output column, ignoring case. If the query computes a column, use `AS` to give it the name of the output column.
+A check for exact rows passes only if the output has the same rows, each the same number of times. The check compares only the columns that you list or that the check's query returns, so the check won't catch unexpected extra columns in the output. Each of those columns must match the name of an output column, ignoring case. If the query computes a column, use `AS` to give the computed column the name of the output column.
 
 If a query returns values of a different type than the output column, the result depends on your database. To avoid surprises, cast the values to the output column's type.
+
+## What a transform test looks like
+
+Behind the scenes, a test is a JSON document that the CLI sends to Metabase. To check what an agent wrote, you can read any test's JSON:
+
+```sh
+mb test get --id transform-test:YOUR_TEST_ID --full --json
+```
+
+Say you have a transform like the one in the example prompt. The transform keeps the orders in the `public.orders` table with a **Discount** over zero, and writes those orders to a table named `public.discounted_orders`. Here's a small test for that transform, on a PostgreSQL database:
+
+```json
+{
+  "name": "keeps only orders with a positive discount",
+  "inputs": [
+    {
+      "table": { "schema": "public", "name": "orders" },
+      "format": "rows",
+      "columns": [
+        { "name": "id", "cast_type": "INTEGER" },
+        { "name": "discount", "cast_type": "DOUBLE PRECISION" }
+      ],
+      "rows": [
+        { "id": 1, "discount": 0 },
+        { "id": 2, "discount": 0.0001 },
+        { "id": 3, "discount": -2 },
+        { "id": 4, "discount": 80 },
+        { "id": 5, "discount": null }
+      ]
+    }
+  ],
+  "expectations": [
+    {
+      "type": "equals",
+      "name": "orders 2 and 4 only",
+      "format": "rows",
+      "columns": [{ "name": "id", "cast_type": "INTEGER" }],
+      "rows": [{ "id": 2 }, { "id": 4 }]
+    },
+    {
+      "type": "empty",
+      "name": "no order without a positive discount",
+      "sql": "SELECT * FROM public.discounted_orders WHERE discount IS NULL OR discount <= 0"
+    }
+  ]
+}
+```
+
+- **`inputs`**: The test has one input, with test data that stands in for the **Orders** table. `columns` lists the columns that the transform reads from the table. `cast_type` is the SQL type that Metabase casts each value to. The type names depend on your database. For example, PostgreSQL uses `DOUBLE PRECISION`, and MySQL uses `DOUBLE`.
+- **`expectations`**: This test has two checks. The first check requires the output to be exactly orders 2 and 4, and compares only the `id` column. The second check is a query that must return no rows. The query reads the output from `public.discounted_orders`, the table that the transform writes to.
+
+Usually, your AI agent creates and runs tests for you, with the commands below. To create and run this test yourself, save the JSON as `test.json`, and create the test. The CLI replies with the new test's ID, like `Created transform-test:12`:
+
+```sh
+mb test create --id transform:YOUR_TRANSFORM_ID --file test.json
+```
+
+Then run the test:
+
+```sh
+mb test run --id transform-test:YOUR_TEST_ID
+```
 
 ## Run a test
 
@@ -101,7 +163,7 @@ You can also run a test from the transform's **Tests** tab: click the **...** me
 A test run can end with one of these statuses:
 
 - **Passed**: every check passed.
-- **Failed**: at least one check didn't pass, including a check that couldn't run, for example because its SQL query has a mistake.
+- **Failed**: at least one check didn't pass, including a check that couldn't run, for example because the check's SQL query has a mistake.
 - **Error**: the test itself couldn't finish, for example because the database couldn't load the test data or run the transform's query.
 - **Timeout**: the run took too long and Metabase stopped it.
 
@@ -119,7 +181,7 @@ On a test's **Overview** tab, you'll see the status of the last run and the test
 
 You can have CI run your transform tests before changes reach production. For example, a GitHub Action can start a temporary Metabase instance in Docker, import the content from the pull request's commit, and use the Metabase CLI to run every test.
 
-If you use [Remote Sync](../semantic-layer/remote-sync.md), your transform tests are exported to your Git repository along with the transforms they test, so CI can import and run them.
+If you use [Remote Sync](../semantic-layer/remote-sync.md), your transform tests are exported to your Git repository along with the transforms they test, so CI can import and run the tests.
 
 ## Further reading
 
