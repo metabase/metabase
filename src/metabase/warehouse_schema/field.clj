@@ -96,33 +96,31 @@
                                :has-field-values has-field-values}))
 
 (defn- with-table-and-effective-filtering
-  "`fields` with the `:table_schema` and `:table_name` of their Table, `:effective_has_field_values`, the Filtering
-  that a filter on the Field uses, and `:inferred_has_field_values`, the Filtering that it uses when
-  `has_field_values` is not set."
-  [fields]
-  (let [tables (warehouse-schema.db/tables-by-ids (vec (distinct (map :table_id fields))))]
-    (mapv (fn [{:keys [table_id has_field_values] :as field}]
-            (assoc field
-                   :table_schema               (get-in tables [table_id :schema])
-                   :table_name                 (get-in tables [table_id :name])
-                   :effective_has_field_values (inferred-filtering field has_field_values)
-                   :inferred_has_field_values  (inferred-filtering field nil)))
-          fields)))
+  "`fields` with the `:table_schema` and `:table_name` of their Table in `tables`, a map of Tables by id,
+  `:effective_has_field_values`, the Filtering that a filter on the Field uses, and `:inferred_has_field_values`, the
+  Filtering that it uses when `has_field_values` is not set."
+  [fields tables]
+  (mapv (fn [{:keys [table_id has_field_values] :as field}]
+          (assoc field
+                 :table_schema               (get-in tables [table_id :schema])
+                 :table_name                 (get-in tables [table_id :name])
+                 :effective_has_field_values (inferred-filtering field has_field_values)
+                 :inferred_has_field_values  (inferred-filtering field nil)))
+        fields))
 
 (mu/defn filter-settings :- [:sequential ::filter-settings]
   "The filter settings of the Fields with `field-ids`, also of inactive and hidden Fields, in id order: their name,
   Table, types, `:has_field_values` as stored, `:effective_has_field_values`, `:inferred_has_field_values`,
   `:visibility_type`, `:active`, `:preview_display` and `:fk_target_field_id`."
   [field-ids :- [:sequential ::lib.schema.id/field]]
-  (if (seq field-ids)
-    (with-table-and-effective-filtering (warehouse-schema.db/fields-filter-settings (vec (distinct field-ids))))
-    []))
+  (let [fields (warehouse-schema.db/fields-filter-settings field-ids)]
+    (with-table-and-effective-filtering fields (warehouse-schema.db/tables-by-ids (mapv :table_id fields)))))
 
 (mu/defn table-filter-settings :- [:sequential ::filter-settings]
-  "The filter settings, as [[filter-settings]] gives them, of every Field of the Table with `table-id`, also of inactive
-  and hidden Fields, in database order."
-  [table-id :- ::lib.schema.id/table]
-  (with-table-and-effective-filtering (warehouse-schema.db/table-fields-filter-settings table-id)))
+  "The filter settings, as [[filter-settings]] gives them, of every Field of `table`, also of inactive and hidden
+  Fields, in database order."
+  [{table-id :id :as table} :- [:map [:id ::lib.schema.id/table] [:schema [:maybe :string]] [:name :string]]]
+  (with-table-and-effective-filtering (warehouse-schema.db/table-fields-filter-settings table-id) {table-id table}))
 
 (mu/defn stored-values-status
   "The state of the full stored list of values of the Field `field`, a map with the columns of [[filter-settings]]:

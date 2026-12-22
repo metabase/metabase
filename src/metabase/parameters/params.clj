@@ -380,14 +380,17 @@
 
 (mu/defn- mapping->param-dashcard-info :- ::param-dashcard-info
   "Build the `param-dashcard-info` for a parameter `mapping` on `dashcard`, resolving `:param-target-field-id` when the
-  target is already field-id-based."
-  [dashcard :- :metabase.dashboards.schema/dashboard-card
-   mapping  :- ::parameters.schema/parameter-mapping-with-dashcard]
-  (let [card (find-card-for-mapping dashcard mapping)]
-    {:dashcard              dashcard
-     :param-mapping         mapping
-     :param-target-field-id (when (:target mapping)
-                              (param-target->field-id (:target mapping) card))}))
+  target is already field-id-based. `card` is the Card that the mapping filters, as [[find-card-for-mapping]] gives it."
+  ([dashcard :- :metabase.dashboards.schema/dashboard-card
+    mapping  :- ::parameters.schema/parameter-mapping-with-dashcard]
+   (mapping->param-dashcard-info dashcard mapping (find-card-for-mapping dashcard mapping)))
+  ([dashcard :- :metabase.dashboards.schema/dashboard-card
+    mapping  :- ::parameters.schema/parameter-mapping-with-dashcard
+    card     :- [:maybe :metabase.queries.schema/card]]
+   {:dashcard              dashcard
+    :param-mapping         mapping
+    :param-target-field-id (when (:target mapping)
+                             (param-target->field-id (:target mapping) card))}))
 
 (mu/defn- preload-param-filterable-columns! :- :nil
   "Bulk-load up front the metadata that the per-Card [[filterable-columns-for-query]] computations (run lazily by
@@ -445,23 +448,27 @@
 (defn- normalize-target [target]
   (try (lib/normalize ::lib.schema.parameter/target target) (catch Exception _ nil)))
 
+(defn- normalized-target-kind
+  "The [[mapping-target-kind]] of the normalized `target`, or `:unknown` when it is nil."
+  [target]
+  (cond
+    (nil? target)                                    :unknown
+    (lib/parameter-target-template-tag-name target) (if (= :variable (first target)) :sql-variable :field-filter)
+    (lib/parameter-target-expression-name target)   :expression
+    (= :dimension (first target))                    :column
+    :else                                            :unknown))
+
 (mu/defn mapping-target-kind :- ::mapping-target-kind
   "What the parameter `target` of a dashcard mapping points at: `:column` (a column of the query), `:expression` (a
   custom column of the query), `:field-filter` or `:sql-variable` (a field filter or a basic variable of a SQL
   question), or `:unknown`."
   [target :- [:maybe ::lib.schema.parameter/target]]
-  (let [target (normalize-target target)]
-    (cond
-      (nil? target)                                    :unknown
-      (lib/parameter-target-template-tag-name target) (if (= :variable (first target)) :sql-variable :field-filter)
-      (lib/parameter-target-expression-name target)   :expression
-      (= :dimension (first target))                    :column
-      :else                                            :unknown)))
+  (normalized-target-kind (normalize-target target)))
 
-(defn- mapping-target-column-name
-  "The name of the custom column, or of the column by name, that the parameter `target` names, or nil."
+(defn- normalized-target-column-name
+  "The name of the custom column, or of the column by name, that the normalized `target` names, or nil."
   [target]
-  (when-let [target (normalize-target target)]
+  (when target
     (or (lib/parameter-target-expression-name target)
         (lib/parameter-target-field-name target))))
 
@@ -479,19 +486,22 @@
   [dashcard-mappings :- [:sequential [:tuple :metabase.dashboards.schema/dashboard-card
                                       ::parameters.schema/parameter-mapping-with-dashcard]]]
   (lib-be/with-metadata-provider-cache
-    (let [infos (mapv (fn [[dashcard mapping]] (mapping->param-dashcard-info dashcard mapping)) dashcard-mappings)]
+    (let [cards (mapv (fn [[dashcard mapping]] (find-card-for-mapping dashcard mapping)) dashcard-mappings)
+          infos (mapv (fn [[dashcard mapping] card] (mapping->param-dashcard-info dashcard mapping card))
+                      dashcard-mappings cards)]
       (preload-param-filterable-columns! infos)
       (first
-       (reduce (fn [[targets ctx] {:keys [param-mapping] :as info}]
+       (reduce (fn [[targets ctx] [{:keys [param-mapping] :as info} card]]
                  (let [ctx      (field-id-into-context-rf (assoc ctx :param-id->field-ids {}) info)
-                       field-id (first (get-in ctx [:param-id->field-ids (:parameter_id param-mapping)]))]
-                   [(conj targets {:kind        (mapping-target-kind (:target param-mapping))
+                       field-id (first (get-in ctx [:param-id->field-ids (:parameter_id param-mapping)]))
+                       target   (normalize-target (:target param-mapping))]
+                   [(conj targets {:kind        (normalized-target-kind target)
                                    :field-id    field-id
-                                   :column-name (mapping-target-column-name (:target param-mapping))
-                                   :card        (find-card-for-mapping (:dashcard info) param-mapping)})
+                                   :column-name (normalized-target-column-name target)
+                                   :card        card})
                     ctx]))
                [[] empty-field-id-context]
-               infos)))))
+               (map vector infos cards))))))
 
 (mu/defn dashboard-param->field-ids :- [:set ::lib.schema.id/field]
   "Return field ids mapped to the parameter. `dashcard` and `card` must be present for each mapping."

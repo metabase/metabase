@@ -16,7 +16,6 @@
    [metabase.metabot.tools.core :as tools]
    [metabase.parameters.custom-values :as custom-values]
    [metabase.parameters.params :as params]
-   [metabase.queries.core :as queries]
    [metabase.util :as u]
    [metabase.warehouse-schema.core :as warehouse-schema]
    [metabase.warehouse-schema.field :as schema.field]))
@@ -189,7 +188,7 @@
 (defn- table-status [table-id column]
   (let [table  (tools/with-entity {:kind :table :id table-id}
                  (api/check-404 (warehouse-schema/table table-id)))
-        fields (schema.field/table-filter-settings table-id)]
+        fields (schema.field/table-filter-settings table)]
     (if-not column
       (table-lines table fields)
       (let [found (matches column fields :name :display_name)]
@@ -214,7 +213,7 @@
   filters each card of a dashcard by its own mapping."
   [dashboard]
   (vec (for [dashcard (:dashcards dashboard)
-             :when    (and (:card_id dashcard) (nil? (:action_id dashcard)) (:card dashcard))
+             :when    (and (nil? (:action_id dashcard)) (:card dashcard))
              card     (cons (:card dashcard) (:series dashcard))]
          [dashcard card])))
 
@@ -226,25 +225,26 @@
   "Where the values of `parameter` come from. A widget that offers no list (`no-list-widget`, as [[no-list-widget]]
   gives it) offers no values, whatever the source."
   [{:keys [values_source_type values_source_config]} no-list-widget]
-  (case (if no-list-widget ::no-list (some-> values_source_type keyword))
-    ::no-list    (str "none, the widget is " no-list-widget
-                      (when values_source_type (str ", which does not use its values source " (name values_source_type))))
-    nil          "from the connected columns"
-    :static-list (str "from a fixed list of " (count (:values values_source_config)) " values")
-    :card        (if-let [card-id (:card_id values_source_config)]
-                   (let [fallback (custom-values/card-source-fallback values_source_config)]
-                     (if (= :not-found fallback)
-                       (str "from question id " card-id ", which does not exist")
-                       (let [{:keys [name collection_id]} (queries/card-summary card-id)]
-                         (str "from the question " (doctor.common/quoted-name name) " (id " card-id "), in collection "
-                              (if collection_id (str "id " collection_id) "\"root\"")
+  (if no-list-widget
+    (str "none, the widget is " no-list-widget
+         (when values_source_type (str ", which does not use its values source " (name values_source_type))))
+    (case (some-> values_source_type keyword)
+      nil          "from the connected columns"
+      :static-list (str "from a fixed list of " (count (:values values_source_config)) " values")
+      :card        (if-let [card-id (:card_id values_source_config)]
+                     (let [{:keys [card fallback]} (custom-values/card-source-status values_source_config)]
+                       (if-not card
+                         (str "from question id " card-id ", which does not exist")
+                         (str "from the question " (doctor.common/quoted-name (:name card)) " (id " card-id
+                              "), in collection "
+                              (if-let [collection-id (:collection_id card)] (str "id " collection-id) "\"root\"")
                               (case fallback
                                 :archived        ", in the trash: the filter uses the connected columns instead"
                                 :no-value-column (str ", whose query no longer returns the column of the values "
                                                       "source: the filter uses the connected columns instead")
-                                nil)))))
-                   "from a question that is not set")
-    (str "from " (name values_source_type))))
+                                nil))))
+                     "from a question that is not set")
+      (str "from " (name values_source_type)))))
 
 (defn- default-text [{:keys [default]}]
   (if (or (nil? default) (and (coll? default) (empty? default))) "none" "set"))
@@ -326,18 +326,19 @@
   [pairs]
   (let [targets (params/dashcard-mapping-targets pairs)
         fields  (u/index-by :id (schema.field/filter-settings (vec (keep :field-id targets))))
-        groups  (->> (map (fn [[dashcard] target] (update target :card #(card-text dashcard %))) pairs targets)
-                     (group-by (fn [{:keys [kind field-id column-name]}]
-                                 (if (get fields field-id) [:field field-id] [kind column-name])))
-                     (sort-by (fn [[[kind id-or-name]]]
-                                (let [field (when (= :field kind) (get fields id-or-name))]
-                                  [(if (= :list (:effective_has_field_values field)) 1 0) (str kind)]))))
-        ;; a group of a Field is keyed by `[:field field-id]`, any other by `[kind column-name]`
-        group-line (fn [[[kind id-or-name] entries]]
+        groups  (->> (map (fn [[dashcard] {:keys [field-id] :as target}]
+                            (assoc target :field (get fields field-id) :card (card-text dashcard (:card target))))
+                          pairs targets)
+                     (group-by (fn [{:keys [field kind] target-name :column-name}]
+                                 (if field [field] [kind target-name])))
+                     vals
+                     (sort-by (fn [[{:keys [field kind]}]]
+                                [(if (= :list (:effective_has_field_values field)) 1 0) (str (if field :field kind))])))
+        group-line (fn [[{:keys [field kind] target-name :column-name} :as entries]]
                      (let [cards (doctor.common/capped-lines (map :card entries) max-cards "cards")]
                        (str "- "
-                            (if-let [field (when (= :field kind) (get fields id-or-name))]
-                              (str "Column " (column-name field) " (field id " id-or-name
+                            (if field
+                              (str "Column " (column-name field) " (field id " (:id field)
                                    ", table id " (:table_id field)
                                    "): Filtering " (with-label (:effective_has_field_values field) filtering-labels)
                                    ", Visibility " (some-> (:visibility_type field) name)
@@ -345,10 +346,10 @@
                               (case kind
                                 :sql-variable "A basic SQL variable, no column"
                                 :field-filter "A SQL field filter whose column is not found"
-                                :expression   (str "The custom column " (doctor.common/quoted-name id-or-name)
+                                :expression   (str "The custom column " (doctor.common/quoted-name target-name)
                                                    " of the card, which is not a table column")
                                 :column       (str "A column"
-                                                   (some->> id-or-name doctor.common/quoted-name (str " "))
+                                                   (some->> target-name doctor.common/quoted-name (str " "))
                                                    " that is not found in a table")
                                 "A target that is not understood"))
                             ". Cards: " (str/join ", " cards))))]

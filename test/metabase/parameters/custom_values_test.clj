@@ -373,25 +373,28 @@
                     nil
                     (constantly mock-default-result))))))))))
 
-(deftest ^:parallel card-source-fallback-test
-  (testing "why a filter does not take its values from its source Card"
+(deftest ^:parallel card-source-status-test
+  (testing "the source Card of a filter, and why the filter does not take its values from it"
     (let [mp          (mt/metadata-provider)
-          venues-name [:field (mt/id :venues :name) nil]]
-      (mt/with-temp [:model/Card {card-id :id} (mt/card-with-source-metadata-for-query
-                                                (lib/query mp (lib.metadata/table mp (mt/id :venues))))
+          venues-name [:field (mt/id :venues :name) nil]
+          fallback    (comp :fallback custom-values/card-source-status)]
+      (mt/with-temp [:model/Collection {collection-id :id} {}
+                     :model/Card {card-id :id} (assoc (mt/card-with-source-metadata-for-query
+                                                       (lib/query mp (lib.metadata/table mp (mt/id :venues))))
+                                                      :name          "Source"
+                                                      :collection_id collection-id)
                      :model/Card {archived-id :id} {:archived true}]
-        (testing "nil when the Card returns the column of the values source"
-          (is (nil? (custom-values/card-source-fallback {:card_id card-id :value_field venues-name}))))
+        (testing "the name and collection of the Card, and no fallback when the Card returns the column"
+          (is (= {:card {:name "Source" :collection_id collection-id} :fallback nil}
+                 (custom-values/card-source-status {:card_id card-id :value_field venues-name}))))
         (testing ":no-value-column when the Card no longer returns the column"
           (is (= :no-value-column
-                 (custom-values/card-source-fallback {:card_id     card-id
-                                                      :value_field [:field (mt/id :checkins :date) nil]}))))
+                 (fallback {:card_id card-id :value_field [:field (mt/id :checkins :date) nil]}))))
         (testing ":archived when the Card is in the trash"
-          (is (= :archived
-                 (custom-values/card-source-fallback {:card_id archived-id :value_field venues-name}))))
-        (testing ":not-found when the Card does not exist"
-          (is (= :not-found
-                 (custom-values/card-source-fallback {:card_id Integer/MAX_VALUE :value_field venues-name}))))))))
+          (is (= :archived (fallback {:card_id archived-id :value_field venues-name}))))
+        (testing ":not-found and no Card when the Card does not exist"
+          (is (= {:card nil :fallback :not-found}
+                 (custom-values/card-source-status {:card_id Integer/MAX_VALUE :value_field venues-name}))))))))
 
 (deftest ^:parallel parameter->values-input-box-test
   (testing "a parameter whose widget is an Input box offers no values, whatever its source"

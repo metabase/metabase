@@ -215,17 +215,23 @@
         {:query query}
         {:fallback :no-value-column}))))
 
-(mu/defn card-source-fallback :- [:maybe [:enum :not-found :archived :no-value-column]]
-  "Why a filter with the values source `config`, a Card, does not take its values from the Card, or nil when it does:
+(mu/defn card-source-status :- [:map {:closed true}
+                                [:card     [:maybe [:map {:closed true}
+                                                    [:name          :string]
+                                                    [:collection_id [:maybe ::lib.schema.id/collection]]]]]
+                                [:fallback [:maybe [:enum :not-found :archived :no-value-column]]]]
+  "The source Card of a filter with the values source `config`: `:card`, its `:name` and `:collection_id`, or nil when
+  it does not exist, and `:fallback`, why the filter does not take its values from the Card, or nil when it does:
   `:not-found` when the Card does not exist, `:archived` when it is in the trash, `:no-value-column` when its query no
   longer returns the column of the values source. For the last two the filter uses its connected columns instead. Reads
   the app DB only, and does not run the Card."
   [config :- ::parameters.schema/values-source-config]
   (let [card (some-> (:card_id config) parameters.db/card)]
-    (cond
-      (nil? card)                   :not-found
-      (nil? (:value_field config))  (if (:archived card) :archived :no-value-column)
-      :else                         (:fallback (card-source card (:value_field config))))))
+    {:card     (some-> card (select-keys [:name :collection_id]))
+     :fallback (cond
+                 (nil? card)                  :not-found
+                 (nil? (:value_field config)) (if (:archived card) :archived :no-value-column)
+                 :else                        (:fallback (card-source card (:value_field config))))}))
 
 (def ^:private input-box-by-default-types
   "Parameter types whose widget is an Input box unless `values_query_type` says otherwise.
