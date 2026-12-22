@@ -20,6 +20,7 @@ import {
   getDatabaseFocusPermissionsUrl,
   getDatabasesBasePath,
   getGroupsDataPermissionEditor,
+  getHasLoadedDatabaseDataPermissions,
   getIsLoadingDatabaseTables,
   getLoadingDatabaseTablesError,
   getOrderedGroups,
@@ -81,6 +82,9 @@ export function DatabasesPermissionsPage() {
   // row for each group, under the database's name
   const { data: databases } = useListDatabasesQuery();
   const orderedGroups = useSelector(getOrderedGroups);
+  const hasLoadedDatabasePermissions = useSelector((state) =>
+    getHasLoadedDatabaseDataPermissions(state, dataRouteParams.databaseId),
+  );
 
   const { loading: isLoading } = useAsync(async () => {
     if (dataRouteParams.databaseId) {
@@ -134,9 +138,12 @@ export function DatabasesPermissionsPage() {
     PLUGIN_ADVANCED_PERMISSIONS.shouldShowViewDataColumn &&
     !!permissionEditor?.hasLegacyNoSelfServiceValueInPermissionGraph;
 
-  // While its tables load, the database has no permissions to show
+  // The database's permissions are refetched on every visit, but only the
+  // first load has nothing to show. While its tables load, the database has no
+  // permissions to show either.
   const isEditorPending =
-    isLoading || (dataRouteParams.databaseId != null && isSidebarLoading);
+    dataRouteParams.databaseId != null &&
+    ((isLoading && !hasLoadedDatabasePermissions) || isSidebarLoading);
   const databaseName = databases?.data.find(
     (db) => db.id === dataRouteParams.databaseId,
   )?.name;

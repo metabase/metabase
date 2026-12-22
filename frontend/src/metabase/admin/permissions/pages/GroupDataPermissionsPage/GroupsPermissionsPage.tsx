@@ -17,6 +17,7 @@ import {
   getGroupFocusPermissionsUrl,
   getGroupsBasePath,
   getGroupsSidebar,
+  getHasLoadedGroupDataPermissions,
   getIsLoadingDatabaseTables,
   getLoadingDatabaseTablesError,
   loadDataPermissionsForGroup,
@@ -63,6 +64,9 @@ export function GroupsPermissionsPage() {
       await dispatch(loadDataPermissionsForGroup(groupRouteParams.groupId));
     }
   }, [groupRouteParams.groupId]);
+  const hasLoadedGroupPermissions = useSelector((state) =>
+    getHasLoadedGroupDataPermissions(state, groupRouteParams.groupId),
+  );
 
   const permissionEditor = useSelector((state) =>
     getDatabasesPermissionEditor(state, { params }),
@@ -135,8 +139,14 @@ export function GroupsPermissionsPage() {
     PLUGIN_ADVANCED_PERMISSIONS.shouldShowViewDataColumn &&
     !!permissionEditor?.hasLegacyNoSelfServiceValueInPermissionGraph;
 
-  // While its tables load, the editor of a database has no permissions to show
-  const isEditorPending = isLoading || isEditorLoading;
+  // The group's permissions are refetched on every visit, but only the first
+  // load has nothing to show. While its tables load, the editor of a database
+  // has no permissions to show either.
+  const isEditorPending =
+    (groupRouteParams.groupId != null &&
+      isLoading &&
+      !hasLoadedGroupPermissions) ||
+    isEditorLoading;
   const groupName = sidebar.entityGroups
     .flat()
     .find((item) => item.id === groupRouteParams.groupId)?.name;
