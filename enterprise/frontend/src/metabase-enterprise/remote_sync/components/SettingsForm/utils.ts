@@ -74,8 +74,8 @@ function getInitialSyncCustomViz(
   if (settings["git-sync-enabled"]) {
     return Boolean(settings["git-sync-custom-viz"]);
   }
-  // A new setup starts it off when plugins were uploaded here: syncing them
-  // before they're pushed would let a forced pull delete them.
+  // A new setup starts it off when plugins with a stored bundle exist: syncing
+  // them before they're pushed would let a forced pull delete them.
   return !hasBundledCustomViz;
 }
 
