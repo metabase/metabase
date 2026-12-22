@@ -305,7 +305,7 @@
 (deftest create-records-whether-the-listing-offered-the-mini-model-test
   (testing "a connection whose listing includes its type's mini model runs quick tasks on it"
     (mt/with-dynamic-fn-redefs [metabot.self/list-models
-                                (fn [& _] {:models [{:id "claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}
+                                (fn [& _] {:models [{:id "claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}
                                                     {:id "claude-haiku-5-5" :display_name "Claude Haiku 5.5"}]})]
       (mt/with-temporary-setting-values [llm-providers []]
         (mt/with-temporary-raw-setting-values [llm-metabot-provider nil
@@ -316,7 +316,7 @@
           (is (= "anthropic/claude-haiku-5-5" (metabot.settings/llm-mini-model)))))))
   (testing "one whose listing leaves it out runs them on the Metabot model, not on a guess the account cannot serve"
     (mt/with-dynamic-fn-redefs [metabot.self/list-models
-                                (fn [& _] {:models [{:id "claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}]})]
+                                (fn [& _] {:models [{:id "claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}]})]
       (mt/with-temporary-setting-values [llm-providers []]
         (mt/with-temporary-raw-setting-values [llm-metabot-provider nil
                                                llm-mini-model nil]
