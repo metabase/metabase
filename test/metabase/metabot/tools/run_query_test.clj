@@ -34,10 +34,13 @@
    [metabase.query-processor.reducible :as qp.reducible]
    [metabase.query-processor.util.persisted-cache :as qp.persistence]
    [metabase.search.entity-retrieval.core :as entity-retrieval]
+   [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
 
 (def ^:private chat-tools
   "These tools appear alongside `run_query` in its recovery steps.
@@ -1384,14 +1387,17 @@
   "Call `f` with the ID of a conversation of rasta's own, as rasta, with query and SQL execution on and every Metabot
    permission granted."
   [f]
-  (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)}]
-    (mt/with-temporary-setting-values [llm-providers                    llm.tu/default-connections
-                                       llm-metabot-provider             "openrouter/anthropic/claude-haiku-4-5"
-                                       metabot-query-execution-enabled? true
-                                       metabot-sql-execution-enabled?   true]
-      (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
-        (mt/with-current-user (mt/user->id :rasta)
-          (f conversation-id))))))
+  (let [state (#'setting.cache/new-state)]
+    ;; A reload on another connection can't see the temporary settings in this transaction.
+    (mt/with-dynamic-fn-redefs [setting.cache/current-state (constantly state)]
+      (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)}]
+        (mt/with-temporary-setting-values [llm-providers                    llm.tu/default-connections
+                                           llm-metabot-provider             "openrouter/anthropic/claude-haiku-4-5"
+                                           metabot-query-execution-enabled? true
+                                           metabot-sql-execution-enabled?   true]
+          (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+            (mt/with-current-user (mt/user->id :rasta)
+              (f conversation-id))))))))
 
 (defn- run-viewing-turn!
   "Run a Chat turn as the current user in `conversation-id`, with `item` on screen and `state` from the turns before.
@@ -1476,12 +1482,16 @@
                                                                      {:edits [{:old_string (str (dec %))
                                                                                :new_string (str %)}]})
                                                          (range 1 10))
-                                                   (run-call shown-id))))
-             later-turn (run-viewing-turn! conversation-id item (:state edit-turn) (fn [_] [(run-call @edited-id)]))]
+                                                   (run-call shown-id))))]
          (testing "a run after the edits in the same response runs the last edit's SQL"
            (is (= last-rows (data-lines (:output (:run edit-turn)))) (:output (:run edit-turn))))
-         (testing "a run in a later turn runs the last edit's SQL"
-           (is (= last-rows (data-lines (:output (:run later-turn)))) (:output (:run later-turn)))))))))
+         (testing "a later turn runs the last edit's SQL even after another thread reloads settings"
+           ;; A plain thread reloads committed settings without inheriting this conversation's transaction.
+           (let [reload (java.util.concurrent.FutureTask. ^Callable setting.cache/restore-cache!)]
+             (.start (Thread. reload))
+             (.get reload 10 java.util.concurrent.TimeUnit/SECONDS))
+           (let [later-turn (run-viewing-turn! conversation-id item (:state edit-turn) (fn [_] [(run-call @edited-id)]))]
+             (is (= last-rows (data-lines (:output (:run later-turn)))) (:output (:run later-turn))))))))))
 
 (deftest run-query-after-a-failed-edit-runs-the-unchanged-sql-test
   (do-with-sql-conversation!
