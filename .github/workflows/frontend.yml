@@ -193,7 +193,7 @@ jobs:
         id: fe-tests
         run: |
           rm -f "$UNIT_TEST_RESULTS_FILE" "$JEST_JUNIT_OUTPUT_DIR/$JEST_JUNIT_OUTPUT_NAME"
-          bun run test-unit-jest --silent --shard=${{ matrix.shard }}/${{ env.SHARDS }} --json --outputFile="$UNIT_TEST_RESULTS_FILE"
+          bash .github/scripts/run-jest-with-diagnostics.sh bun run test-unit-jest --silent --shard=${{ matrix.shard }}/${{ env.SHARDS }} --json --outputFile="$UNIT_TEST_RESULTS_FILE"
         # Ordinary assertion failures can be quarantined, but runner failures cannot.
         continue-on-error: true
       - name: Check unit test results
@@ -239,6 +239,8 @@ jobs:
         run: bun run test-ci-scripts
       - name: Run create-backport tests
         run: ./.github/actions/create-backport/create-backport-test.sh
+      - name: Run Jest crash diagnostics tests
+        run: bash .github/scripts/jest-crash-diagnostics-test.sh
 
   # The custom-viz package is an isolated Bun workspace under
   # enterprise/frontend/src/custom-viz
