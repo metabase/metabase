@@ -18,6 +18,7 @@
    [metabase.actions.models :as actions.models]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.dependencies.core :as dependencies]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -25,6 +26,7 @@
    [metabase.queries.models.card :as card]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.segments.models.segment :as segment]
+   [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.transforms.models.transform :as transform.model]
    [metabase.util :as u]
@@ -895,8 +897,14 @@
                                                   (range n)))]
     (try
       (deps.test/synchronously-run-dependency-job!)
-      (count (remove #(re-find #"(?i)table_remapping" %)
-                     (deps.test/app-db-statements deps.test/run-analysis-finding-job!)))
+      ;; Keep the once-a-minute settings poll outside the statement count.
+      (setting/restore-cache-if-needed! :force-check? true)
+      (u/prog1 (count (remove #(re-find #"(?i)table_remapping" %)
+                              (deps.test/app-db-statements deps.test/run-analysis-finding-job!)))
+        (is (= (set ids)
+               (t2/select-fn-set :entity_id :model/AnalysisFinding
+                                 :entity_type (dependencies/model-type model) :entity_id [:in ids]))
+            "Every new test has an analysis finding"))
       (finally
         (t2/delete! model :id [:in ids])))))
 
