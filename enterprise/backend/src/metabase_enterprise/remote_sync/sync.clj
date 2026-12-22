@@ -13,6 +13,7 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]))
 
@@ -209,9 +210,9 @@
 (defn- switches-to-turn-on
   "The quoted labels of the switches that turn on the synced filter options that `new-opts` turns on and `opts` doesn't."
   [opts new-opts]
-  (str/join ", " (for [[k label] synced-opt->switch
-                       :when     (and (k new-opts) (not (k opts)))]
-                   (str "\"" label "\""))))
+  (let [turned-on (filter #(and (new-opts %) (not (opts %))) (keys synced-opt->switch))
+        labels    (map #(str "\"" (synced-opt->switch %) "\"") turned-on)]
+    (u/build-sentence labels :stop? false)))
 
 (defn- pull-tip!
   "Pulls the content of `tip`, the fetched version at the tip of the branch, into the app DB with the options of
