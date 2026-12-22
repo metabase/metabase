@@ -254,16 +254,28 @@
               (lib/update-query-stage query 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols))))))
       query))
 
+(defn- parameter-error?
+  "Whether `e` or one of its causes reports a parameter value that is missing or invalid."
+  [e]
+  (some (comp #{qp.error-type/invalid-parameter qp.error-type/missing-required-parameter} :type ex-data)
+        (u/full-exception-chain e)))
+
 (mu/defn- sandbox->query :- ::lib.schema/query
   "Get the query associated with a `sandbox`."
   [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable
    {card-id :card_id, :as sandbox} :- ::sandbox]
-  (-> ((if card-id
-         card-sandbox->query
-         table-sandbox->query) metadata-providerable sandbox)
-      (ensure-native-queries-have-metadata card-id)
-      (assoc-in [:middleware :disable-remaps?] true)
-      preprocess-query))
+  (try
+    (-> ((if card-id
+           card-sandbox->query
+           table-sandbox->query) metadata-providerable sandbox)
+        (ensure-native-queries-have-metadata card-id)
+        (assoc-in [:middleware :disable-remaps?] true)
+        preprocess-query)
+    (catch clojure.lang.ExceptionInfo e
+      ;; the parameters of a sandbox get their values from the user's attributes
+      (throw (if (parameter-error? e)
+               (ex-info (ex-message e) (assoc (ex-data e) :access-policy-error? true) e)
+               e)))))
 
 (defn- project-only-columns-from-original-table
   "A sandbox query is only allowed to return columns returned by the original table. If the sandbox query returns

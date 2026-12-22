@@ -249,6 +249,25 @@
                              {:result_metadata nil}
       (check-access-rules-refusal! (count-query "VENUES") "different types"))))
 
+(deftest construct-tools-refuse-invalid-native-sandbox-parameter-test
+  (met/with-gtaps! {:gtaps      {:venues {:query      (-> (lib/native-query
+                                                           (mt/metadata-provider)
+                                                           "SELECT ID, NAME FROM VENUES WHERE CATEGORY_ID = {{cat}}")
+                                                          (lib/with-template-tags
+                                                            {"cat" {:name "cat" :display-name "cat" :type :number}}))
+                                          :remappings {:cat ["variable" ["template-tag" "cat"]]}}}
+                    :attributes {"cat" "secret"}}
+    (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
+    (let [card-id (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues))
+          cols    (mt/with-test-user :crowberto
+                    (mt/cols (qp/process-query (lib/native-query (mt/metadata-provider)
+                                                                 "SELECT ID, NAME FROM VENUES"))))]
+      ;; without stored metadata, the sandbox runs its query to find its columns, and that fails first
+      (doseq [metadata [nil cols]]
+        (testing (if metadata "the sandbox's columns are known" "the sandbox's columns are not known")
+          (mt/with-temp-vals-in-db :model/Card card-id {:result_metadata metadata}
+            (check-access-rules-refusal! (count-query "VENUES") "cat" "secret")))))))
+
 (deftest construct-tools-refuse-access-rules-without-their-feature-test
   (testing "sandboxing"
     (met/with-gtaps! {:gtaps {:venues {}}}
@@ -261,7 +280,25 @@
       (mt/with-temp-vals-in-db :model/User (mt/user->id :rasta) {:login_attributes {"db_name" "destination"}}
         (mt/with-premium-features #{}
           (mt/with-test-user :rasta
-            (check-access-rules-refusal! (venues-query) "Database Routing" "paid feature")))))))
+            (check-access-rules-refusal! (venues-query) "Database Routing" "paid feature"))))))
+  (testing "connection impersonation"
+    (mt/with-premium-features #{:advanced-permissions}
+      (mt/with-no-data-perms-for-all-users!
+        (mt/with-temp [:model/ConnectionImpersonation _ {:db_id     (mt/id)
+                                                         :group_id  (:id (perms/all-users-group))
+                                                         :attribute "db_role"}]
+          (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :unrestricted)
+          (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/create-queries :query-builder)
+          (mt/with-temp-vals-in-db :model/User (mt/user->id :rasta) {:login_attributes {"db_role" "a_role"}}
+            (mt/with-premium-features #{}
+              (mt/with-test-user :rasta
+                (check-access-rules-refusal! (venues-query) "Advanced Permissions" "paid feature")))
+            (mt/with-premium-features #{}
+              (mt/with-test-user :crowberto
+                (is (map? (get-in (test-util/call-tool construct/construct-notebook-query-tool
+                                                       {:query (venues-query) :reasoning "venues"})
+                                  [:structured-output :query]))
+                    "an admin still builds the query")))))))))
 
 (deftest construct-tools-check-source-card-permissions-test
   (mt/with-premium-features #{:advanced-permissions}
