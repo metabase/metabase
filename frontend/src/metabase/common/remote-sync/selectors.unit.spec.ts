@@ -23,10 +23,16 @@ const DEFAULT_WORKTREE = createMockRemoteSyncWorktree({
 type SetupOpts = {
   type: RemoteSyncType;
   isBranchReadOnly: boolean;
+  areWorktreesReadOnly?: boolean;
   worktree: RemoteSyncWorktree;
 };
 
-function setup({ type, isBranchReadOnly, worktree }: SetupOpts) {
+function setup({
+  type,
+  isBranchReadOnly,
+  areWorktreesReadOnly = false,
+  worktree,
+}: SetupOpts) {
   return createMockState({
     currentUser: createMockUser({ is_superuser: true, worktree }),
     settings: mockSettings(
@@ -35,6 +41,7 @@ function setup({ type, isBranchReadOnly, worktree }: SetupOpts) {
         "git-sync-branch": "main",
         "git-sync-type": type,
         "git-sync-branch-read-only": isBranchReadOnly,
+        "git-sync-worktrees-read-only": areWorktreesReadOnly,
       }),
     ),
   });
@@ -88,6 +95,28 @@ describe("remote sync selectors", () => {
       const state = setup({ type, isBranchReadOnly, worktree });
 
       expect(getCurrentBranch(state)).toBe(branch);
+      expect(getIsCurrentWorktreeReadOnly(state)).toBe(isReadOnly);
+      expect(getCanPush(state)).toBe(canPush);
+    },
+  );
+
+  it.each([
+    { worktree: DEFAULT_WORKTREE, isReadOnly: false, canPush: true },
+    {
+      worktree: createMockRemoteSyncWorktree({ branch: "feature" }),
+      isReadOnly: true,
+      canPush: false,
+    },
+  ])(
+    "keeps only worktrees other than the default one read-only when worktrees are read-only: $worktree.is_default",
+    ({ worktree, isReadOnly, canPush }) => {
+      const state = setup({
+        type: "read-write",
+        isBranchReadOnly: false,
+        areWorktreesReadOnly: true,
+        worktree,
+      });
+
       expect(getIsCurrentWorktreeReadOnly(state)).toBe(isReadOnly);
       expect(getCanPush(state)).toBe(canPush);
     },

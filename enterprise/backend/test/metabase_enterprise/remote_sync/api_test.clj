@@ -1184,6 +1184,34 @@
                                                                     main-opts
                                                                     {:new_branch "other" :message "Stash"}))))))))))))))
 
+(deftest read-only-worktrees-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (do-with-pulled-worktree!
+           card
+           (fn [worktree-id wt-card]
+             (mt/with-temporary-setting-values [git-sync-worktrees-read-only true]
+               (let [opts    (worktree.tu/worktree-request-options worktree-id)
+                     message "Synced content is read-only in worktrees, so a worktree cannot push."]
+                 (testing "a worktree keeps synced content read-only and cannot push"
+                   (mt/user-http-request :crowberto :put 403 (str "card/" (:id wt-card)) opts {:name "Worktree edit"})
+                   (is (= message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" opts {})))
+                   (is (= message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/stash" opts
+                                                        {:new_branch "other" :message "Stash"}))))
+                 (testing "a worktree pulls its branch"
+                   (rename-remotely! url "feature" card "Renamed on feature")
+                   (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" opts
+                                                                 {:force true})]
+                     (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id opts)))
+                     (is (= "Renamed on feature" (:name (worktree-card worktree-id card))))))
+                 (testing "the main app edits synced content and pushes"
+                   (mt/user-http-request :crowberto :put 200 (str "card/" (:id card)) {:name "Main edit"})
+                   (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export" {})]
+                     (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))))))))))))
+
 (deftest worktree-pulls-its-branch-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
