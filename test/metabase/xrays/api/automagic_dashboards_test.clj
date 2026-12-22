@@ -707,6 +707,37 @@
                                                 :model-pk    model-pk})]
               (cards-have-filters? (:dashcards dash) pk-filters))))))))
 
+(deftest required-filter-defaults-linked-dashboard-test
+  (with-rollback-only-transaction
+    (mt/with-temp [:model/Card    {model-id :id}
+                   (mt/card-with-metadata {:type :model, :dataset_query (mt/mbql-query products)})
+                   :model/Segment {segment-id :id}
+                   {:definition (segment-definition (mt/id :orders) (mt/id :orders :quantity) 4)}]
+      (let [model-index       (first (model-index/create-model-indexes! [{:model-id   model-id
+                                                                          :pk-ref     (mt/$ids :products $id)
+                                                                          :value-ref  (mt/$ids :products $title)
+                                                                          :creator-id (mt/user->id :crowberto)}]))
+            linked-dashboard! #(mt/user-http-request :crowberto :get %
+                                                     (format "automagic-dashboards/model_index/%d/primary_key/1"
+                                                             (:id model-index)))]
+        (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
+                           :required_filter_default  required-filter-default
+                           :default_segment_id       segment-id})
+        (testing (str "every card on orders gets the filter on the record and the default filter, and not the "
+                      "default segment")
+          (let [card-filters (orders-card-filters (linked-dashboard! 200))]
+            (is (seq card-filters))
+            (doseq [filters card-filters]
+              (is (=? [["=" {} ["field" {} (mt/id :orders :product_id)] 1]]
+                      (filter #(= "=" (first %)) filters)))
+              (is (=? [(default-created-at-filter)]
+                      (created-at-filters filters)))
+              (is (not (has-segment? filters segment-id))))))
+        (testing "no default value: a 400 that names the Table and the field"
+          (set-orders-rule! {:required_filter_default nil})
+          (is (= "Queries on Orders need a filter on Created At."
+                 (linked-dashboard! 400))))))))
+
 (defn- linked-pk-filter-values
   "For every query card in `dashcards` (MBQL 5 over the wire), the value its `=` filter on one of `fk-field-ids`
   compares against, or nil when it has no such filter."

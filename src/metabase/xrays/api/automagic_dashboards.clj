@@ -301,8 +301,9 @@
                                         mp    (lib-be/application-database-metadata-provider (:db_id table))]
                                     (automagic-dashboards.core/automagic-analysis
                                      table
-                                     {:show         :all
-                                      :query-filter [(lib/= (lib.metadata/field mp linked-field-id) model-pk)]})))
+                                     {:show           :all
+                                      :query-filter   [(lib/= (lib.metadata/field mp linked-field-id) model-pk)]
+                                      :query-defaults :required-filter})))
                                 linked-tables)
           seed-dashboard   (-> (first child-dashboards)
                                (merge
