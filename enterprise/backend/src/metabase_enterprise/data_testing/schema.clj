@@ -969,14 +969,14 @@
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
     (assoc suite-properties
-           :members [:and
+           :members [:and {:default []}
                      [:sequential [:ref ::external-test-suite-member]]
                      [:fn {:error/fn (fn [{members :value} _options]
                                        (str "names the same test more than once: "
                                             (str/join ", " (repeated-tests members))))}
                       #(empty? (repeated-tests %))]])
-    {:required [:entity_id :name :creator_id]
-     :optional [:description :members :serdes/meta]})])
+    {:required [:entity_id :name :creator_id :members]
+     :optional [:description :serdes/meta]})])
 
 (mr/def ::external-card-test
   "A CardTest as serialization writes it, with references in place of ids."

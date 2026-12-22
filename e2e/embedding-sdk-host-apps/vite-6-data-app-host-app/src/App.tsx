@@ -8,6 +8,8 @@ import { useEffect, useRef, useState } from "react";
 
 const ORDERS_TABLE_ID = 5;
 
+// This app has no repository to hold a question, so it defines the deprecated
+// table query of an app built for Metabase 65 or 66.
 const OrdersQuery = defineQuery({
   source: { type: "table", id: ORDERS_TABLE_ID },
 });

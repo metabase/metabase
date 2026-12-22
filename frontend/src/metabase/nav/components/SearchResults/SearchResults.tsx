@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect } from "react";
 import { t } from "ttag";
 
+import { getErrorMessage } from "metabase/api/utils/errors";
 import { SearchResult } from "metabase/common/components/SearchResult/SearchResult";
 import { useListKeyboardNavigation } from "metabase/common/hooks/use-list-keyboard-navigation";
 import { useNavigate } from "metabase/router";
@@ -23,6 +24,7 @@ type ListItem = SearchResultType | typeof FOOTER_ITEM;
 
 type RenderFooterOpts = {
   total: number;
+  isTotalCapped: boolean;
   isSelected: boolean;
 };
 
@@ -46,11 +48,12 @@ export function SearchResults({
   onFooterSelect,
 }: SearchResultsProps) {
   const navigate = useNavigate();
-  const { results, total, isLoading } = useDebouncedSearch({
-    searchText,
-    models,
-    context,
-  });
+  const { results, total, isTotalCapped, isLoading, error } =
+    useDebouncedSearch({
+      searchText,
+      models,
+      context,
+    });
 
   const handleEnter = (item: ListItem) => {
     if (item === FOOTER_ITEM) {
@@ -78,6 +81,19 @@ export function SearchResults({
 
   if (isLoading) {
     return <SearchLoadingSpinner />;
+  }
+
+  if (error != null) {
+    return (
+      <SearchEmptyState
+        message={getErrorMessage(
+          error,
+          t`Search is unavailable. Try again shortly.`,
+        )}
+        icon="warning"
+        data-testid="search-results-error-state"
+      />
+    );
   }
 
   if (results.length === 0) {
@@ -118,7 +134,11 @@ export function SearchResults({
       </Box>
       {renderFooter && (
         <Box ref={getRef(FOOTER_ITEM)}>
-          {renderFooter({ total, isSelected: selectedItem === FOOTER_ITEM })}
+          {renderFooter({
+            total,
+            isTotalCapped,
+            isSelected: selectedItem === FOOTER_ITEM,
+          })}
         </Box>
       )}
     </Stack>

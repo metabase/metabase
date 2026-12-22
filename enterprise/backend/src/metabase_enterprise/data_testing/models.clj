@@ -278,7 +278,8 @@
   [model k saved-tests]
   (let [{:keys [subject-key remote-sync-guard?]} (saved-test-spec model)
         refused?                                 (boolean (and remote-sync-guard?
-                                                               (remote-sync/current-worktree-read-only?)))]
+                                                               (remote-sync/current-worktree-read-only?)
+                                                               (remote-sync/transforms-synced?)))]
     (vec (assoc-subject-answers saved-tests k
                                 {:subject-key   subject-key
                                  :subjects      (subjects-of model saved-tests)

@@ -10,6 +10,7 @@ import {
   createMockDataApp,
   createMockDataAppGroup,
   createMockDataAppGroupPermissionWarning,
+  createMockDataAppMissingAction,
   createMockDataAppMissingTable,
 } from "metabase-types/api/mocks";
 
@@ -111,6 +112,29 @@ describe("DataAppGroupSidebar", () => {
       "href",
       "/admin/permissions/data/database/1/schema/public/table/10",
     );
+  });
+
+  it("lists the actions the group can't run without a section for tables it can all view", async () => {
+    setup({
+      group: createMockDataAppGroup({ id: 4, name: "Finance" }),
+      warnings: [
+        createMockDataAppGroupPermissionWarning({
+          group_id: 4,
+          missing_tables: [],
+          missing_actions: [
+            createMockDataAppMissingAction({ name: "Refund order" }),
+          ],
+        }),
+      ],
+    });
+
+    const section = await screen.findByRole("region", {
+      name: "Missing actions",
+    });
+    expect(within(section).getByText("Refund order")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Missing tables" }),
+    ).not.toBeInTheDocument();
   });
 
   it("closes", async () => {

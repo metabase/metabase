@@ -1,4 +1,45 @@
-import { buildAutoReleaseSkipMessage, formatJobResults } from "./slack";
+import type { ChatPostMessageArguments } from "@slack/web-api";
+
+import {
+  buildAutoReleaseSkipMessage,
+  formatJobResults,
+  sendPreReleaseMessage,
+} from "./slack";
+
+const mockPostMessage = jest
+  .fn<Promise<{ ts: string }>, [ChatPostMessageArguments]>()
+  .mockResolvedValue({ ts: "123.456" });
+
+jest.mock("@slack/web-api", () => ({
+  WebClient: class {
+    conversations = {
+      list: async () => ({ channels: [{ name: "releases", id: "C123" }] }),
+    };
+    chat = {
+      postMessage: (args: ChatPostMessageArguments) => mockPostMessage(args),
+    };
+  },
+}));
+
+it("announces a release without a GitHub milestone lookup", async () => {
+  await sendPreReleaseMessage({
+    owner: "metabase",
+    repo: "metabase",
+    version: "v0.65.9",
+    runId: "12345",
+    releaseSha: "abc1234",
+    channelName: "releases",
+    userName: "release-operator",
+  });
+
+  expect(mockPostMessage).toHaveBeenCalledWith({
+    channel: "C123",
+    text: [
+      ":rocket: *65.9 Release* :rocket:",
+      "<https://github.com/metabase/metabase/commit/abc1234|_:merged: Release Commit_> - <https://github.com/metabase/metabase/actions/runs/12345|_🏗️ CI Build_> - started from metabase/metabase by @release-operator",
+    ].join("\n"),
+  });
+});
 
 describe("buildAutoReleaseSkipMessage", () => {
   const baseArgs = {

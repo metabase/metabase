@@ -1,4 +1,4 @@
-(ns metabase.search.in-place.filter
+(ns ^{:deprecated "0.67.0"} metabase.search.in-place.filter
   "Build in-place search predicates for each searchable model.
   Every search applies the archive predicate.
   Optional filters restrict results to models that implement them."

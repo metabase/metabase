@@ -7,9 +7,11 @@ import type {
 import {
   type DynamicQueryInput,
   type QueryInput,
+  type SourceQueryInput,
   isMeasureReference,
   isMetricReference,
   isNamedAggregation,
+  isQuestionDefinition,
   isTableInput,
 } from "./input-guards";
 import type {
@@ -90,7 +92,7 @@ function getFieldResultColumnNames(
 }
 
 function getStageResultColumnNames(
-  stage: QueryInput | DynamicQueryInput | undefined,
+  stage: SourceQueryInput | DynamicQueryInput | undefined,
   inputNames: string[],
 ): string[] {
   if (stage === undefined) {
@@ -113,12 +115,23 @@ function getStageResultColumnNames(
   return fieldNames.length > 0 ? fieldNames : inputNames;
 }
 
+function getStaticResultColumnNames(query: QueryInput): string[] {
+  if (isQuestionDefinition(query)) {
+    return Object.values(query.columns ?? {}).map(({ name }) => name);
+  }
+
+  return getStageResultColumnNames(
+    query,
+    getSourceResultColumnNames(query.source),
+  );
+}
+
 export function getQueryResultColumnNames(
   query: QueryInput,
   dynamicQuery?: DynamicQueryInput,
 ): string[] {
   return getStageResultColumnNames(
     dynamicQuery,
-    getStageResultColumnNames(query, getSourceResultColumnNames(query.source)),
+    getStaticResultColumnNames(query),
   );
 }

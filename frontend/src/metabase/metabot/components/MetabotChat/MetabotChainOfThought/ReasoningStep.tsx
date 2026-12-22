@@ -42,7 +42,7 @@ export const ReasoningStep = ({
           className={cx(S.chevron, open && S.chevronOpen)}
         />
       </UnstyledButton>
-      <Collapse in={open}>
+      <Collapse expanded={open}>
         <div className={cx(S.reasoningBody, S.nested, Animation.fadeIn)}>
           <AIMarkdown isStreaming={active}>{text}</AIMarkdown>
         </div>

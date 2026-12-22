@@ -50,7 +50,7 @@ While Metabase is prepping the migration, click on the **Go to Metabase Store** 
 
 Choose your plan: [Starter](https://www.metabase.com/product/starter) or [Pro](https://www.metabase.com/product/pro). You can choose monthly or annual billing (annual will save you 10%).
 
-Choose your deployment: you can specify your DNS alias and select your hosting region.
+Choose your deployment: you can specify your instance URL and select your hosting region.
 
 Enter your payment information.
 

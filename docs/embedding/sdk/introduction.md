@@ -117,6 +117,7 @@ Start with one of the quickstarts, then see these pages for more info on compone
 - [Plugins](./plugins.md)
 - [Configure your embeds](../config.md)
 - [Customize loading, error, and empty states](./loading-and-errors.md)
+- [Test components that use the SDK](./testing.md)
 - [Versioning](./version.md)
 - [Notes on Next.js](./next-js.md)
 

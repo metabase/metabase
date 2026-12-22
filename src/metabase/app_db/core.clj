@@ -102,6 +102,7 @@
   update-partition-size
   with-conflict-retry]
  [mdb.db
+  application-database-details
   create-batched!
   current-timestamp
   current-timestamp-string

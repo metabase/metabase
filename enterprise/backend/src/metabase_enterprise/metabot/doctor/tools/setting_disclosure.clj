@@ -76,7 +76,6 @@
    :embedding-app-origin                               :show
    :embedding-app-origins-interactive                  :show
    :embedding-app-origins-sdk                          :show
-   :embedding-secret-key                               :secret
    :entity-id-translation-counter                      :withheld
    :experimental-search-weight-overrides               :show
    :git-sync-branch                                    :show

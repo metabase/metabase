@@ -102,6 +102,104 @@ describe("useAction", () => {
   });
 });
 
+describe("useAction on the SDK bundle of Metabase 66", () => {
+  beforeEach(() => {
+    window.METABASE_EMBEDDING_SDK_BUNDLE_BUILD_INFO = { version: "v1.66.3" };
+  });
+
+  afterEach(() => {
+    window.METABASE_EMBEDDING_SDK_BUNDLE_BUILD_INFO = undefined;
+  });
+
+  it("refuses a definition, naming the version it needs", async () => {
+    const { executeAction } = setupDefinition(UPDATE_ORDER);
+
+    await userEvent.click(screen.getByText("execute"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("error")).toHaveTextContent(
+        "This app needs Metabase 67 or later. This instance serves v1.66.3.",
+      ),
+    );
+    expect(executeAction).not.toHaveBeenCalled();
+  });
+
+  it("runs the table action of an app built for that version", async () => {
+    const { executeAction } = setupDefinition(TABLE_UPDATE_ORDER);
+
+    await userEvent.click(screen.getByText("execute"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("result")).toHaveTextContent(
+        '"rows-updated":1',
+      ),
+    );
+    expect(executeAction).toHaveBeenCalled();
+  });
+});
+
+const UPDATE_ORDER = {
+  entityId: "updateOrderEntity0001",
+  kind: "row/update",
+  parameters: { id: { jsType: "number", required: true } },
+} as const;
+
+const TABLE_UPDATE_ORDER = {
+  entityId: "updateOrderEntity0001",
+  kind: "row/update",
+  table: {
+    type: "table",
+    id: 1,
+    fields: {
+      id: {
+        type: "column",
+        fieldId: 100,
+        tableId: 1,
+        name: "ID",
+        slug: "id",
+        jsType: "number",
+      },
+    },
+  },
+} as const;
+
+type UpdateOrder = typeof UPDATE_ORDER | typeof TABLE_UPDATE_ORDER;
+
+function setupDefinition(action: UpdateOrder) {
+  const executeAction = jest.fn(() => async () => ({ "rows-updated": 1 }));
+  const { state } = setupSdkState();
+
+  renderWithSDKProviders(<DefinitionComponent action={action} />, {
+    metabaseEmbeddingSdkBundleExports: { executeAction, getLoginStatus },
+    storeInitialState: state,
+    componentProviderProps: {
+      authConfig: createMockSdkConfig(),
+    },
+  });
+
+  return { executeAction };
+}
+
+const DefinitionComponent = ({ action }: { action: UpdateOrder }) => {
+  const { execute, result, error } = useAction(action);
+
+  const onExecute = async () => {
+    try {
+      await execute({ id: 1 });
+    } catch {
+      // captured into error state; the test reads from there
+    }
+  };
+
+  return (
+    <div>
+      <button onClick={onExecute}>execute</button>
+      <div data-testid="result">{result ? JSON.stringify(result) : "null"}</div>
+      <div data-testid="error">{error ? (error.data.message ?? "") : ""}</div>
+    </div>
+  );
+};
+
 type SetupProps = {
   actionId?: SdkActionId | null;
   status?: number;

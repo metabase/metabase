@@ -1,6 +1,0 @@
-creator_id: user@example.com
-definition: text
-entity_id: earlier_0000000000019
-term: Term 1
-serdes/meta:
-- model: Glossary

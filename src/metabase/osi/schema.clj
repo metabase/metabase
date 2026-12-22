@@ -77,6 +77,8 @@
   "An OsiAiContext as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
-    (assoc properties :entity_local_id [:or :string ::lib.schema.id/table])
-    {:required [:entity_type :entity_local_id :ai_context]
-     :optional [:entity_id :serdes/meta]})])
+    (assoc properties
+           :entity_local_id [:or :string ::lib.schema.id/table]
+           :entity_id       ::models.schema/external-child-entity-id)
+    {:required [:entity_type :entity_local_id :ai_context :entity_id]
+     :optional [:serdes/meta]})])

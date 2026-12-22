@@ -43,6 +43,8 @@ const TooltipImpl = forwardRef<HTMLDivElement, TooltipProps>(
       transitionProps,
       mod,
       yieldToOthers = false,
+      disabled,
+      opened,
       ...rest
     } = useProps("Tooltip", {}, props);
     const contextTarget = useContext(TooltipPortalTargetContext);
@@ -61,7 +63,7 @@ const TooltipImpl = forwardRef<HTMLDivElement, TooltipProps>(
       isEnteringInstantly,
       transitionProps: resolvedTransitionProps,
     } = useTooltipVisibility(transitionProps, {
-      isControlled: rest.opened !== undefined,
+      isControlled: opened !== undefined,
       yieldsToOthers: yieldToOthers,
     });
 
@@ -71,10 +73,10 @@ const TooltipImpl = forwardRef<HTMLDivElement, TooltipProps>(
       <MantineTooltip
         {...rest}
         {...tooltipProps}
-        // The delay only gives the pointer time to reach the tooltip. Mantine
-        // still opens a disabled one invisibly, and while open it takes the
-        // Escape key, so it shouldn't linger.
-        closeDelay={rest.disabled ? 0 : rest.closeDelay}
+        // Mantine's `disabled` stops tracking hover and focus, so a tooltip
+        // enabled under a resting pointer wouldn't open until it re-entered.
+        // Holding it closed keeps the tracking, and its Escape handling stays off.
+        opened={disabled ? false : opened}
         label={<div {...labelProps}>{label}</div>}
         mod={[
           {

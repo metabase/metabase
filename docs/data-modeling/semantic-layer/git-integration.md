@@ -356,7 +356,7 @@ Everything an item in the Library needs must be synced too. For example, Metabas
 
 ## What Metabase syncs
 
-Git integration uses the same serialization format as the [Metabase CLI serialization feature](../../installation-and-operation/serialization.md), storing your content as YAML files in your Git repository.
+Git integration uses the same format as [serialization](../../installation-and-operation/serialization.md), storing your content as YAML files in your Git repository.
 
 **What syncs:**
 
@@ -419,6 +419,8 @@ If the branch changed since your last sync, Metabase asks how to handle the bran
 - **Merge the branch changes and push.** If there are merge conflicts, Metabase lists the content that changed in both your Metabase and the repository.
 - **Overwrite the branch with your content.** Metabase replaces the branch's content with yours, and lists the branch changes that the push discards.
 
+To push from the command line, use the Metabase CLI's [`mb git-sync export`](../../cli/git-sync.md#mb-git-sync-export) command.
+
 ## Pulling changes from Git
 
 You can pull changes in either mode.
@@ -428,6 +430,8 @@ If your Metabase is set to **Read-write**, click the branch name at the top of t
 If you're in a worktree, Metabase pulls from the worktree's branch. Otherwise, Metabase pulls from the main branch.
 
 If your Metabase is set to **Read-only**, go to **Admin** > **Settings** > **Git integration**, expand **Advanced**, and click **Pull changes now**.
+
+To pull from the command line, use the Metabase CLI's [`mb git-sync import`](../../cli/git-sync.md#mb-git-sync-import) command.
 
 If changes don't appear after pulling:
 
@@ -443,6 +447,14 @@ If you have changes you haven't pushed when you pull, Metabase asks what to do w
 - **Discard my changes.** Metabase pulls the latest content and discards the changes you haven't pushed.
 
 When in doubt, keep your changes. That way you won't lose any work.
+
+### Switching to Read-only discards unpushed changes
+
+> **Switching your Metabase from Read-write to Read-only discards synced changes you haven't pushed.** To keep your changes, [push them](#pushing-changes-to-git) before you switch.
+
+When you save the switch to **Read-only**, Metabase pulls from your main branch and replaces your synced content with the content on the branch. Metabase warns you that existing content may be overwritten, but doesn't offer to keep your changes.
+
+If you have [worktrees](./worktrees.md), you need to [delete them](./worktrees.md#delete-a-worktree) before you can switch. Deleting a worktree also discards its unpushed changes.
 
 ### Pulling changes automatically
 

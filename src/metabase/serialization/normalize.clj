@@ -18,7 +18,8 @@
       (throw e))))
 
 (defn- normalize-entity
-  "`entity`, an entity of `model`, decoded by the `:schema` of its spec, without what an export leaves out."
+  "`entity`, an entity of `model`, decoded by the `:schema` of its spec, which fills in the defaults that an import
+  sets, without what an export leaves out."
   [model entity]
   (->> (serialization.entity/external-entity model entity)
        (decode-entity model)

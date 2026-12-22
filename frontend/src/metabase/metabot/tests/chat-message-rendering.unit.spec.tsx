@@ -62,6 +62,7 @@ const setup = (
       debug={false}
       readonly={false}
       conversationId="convo-1"
+      metabotName="Metabot"
       size="md"
       setFeedbackMessage={() => {}}
       submittedFeedback={undefined}

@@ -1,6 +1,0 @@
-creator_id: user@example.com
-entity_id: denormalized_00000024
-icon: star
-name: Timeline archived
-serdes/meta:
-- model: Timeline

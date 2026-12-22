@@ -109,7 +109,8 @@ export const trackFulfilledSearch = (
   duration: number,
   requestId: string,
 ) => {
-  if (!args.q?.trim()) {
+  // Opening a filter does not represent a new search by the user.
+  if (!args.q?.trim() || args.context === "type-filter") {
     return;
   }
 

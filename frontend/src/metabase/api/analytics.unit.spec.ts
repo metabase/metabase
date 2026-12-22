@@ -76,6 +76,19 @@ describe("trackFulfilledSearch", () => {
     expect(mockTrackSchemaEvent).not.toHaveBeenCalled();
   });
 
+  it("skips the type filter's request, which lists types without searching", async () => {
+    trackFulfilledSearch(
+      makeRequest({ context: "type-filter" }),
+      makeResponse(),
+      10,
+      "req-1",
+    );
+
+    await flushMicrotasks();
+
+    expect(mockTrackSchemaEvent).not.toHaveBeenCalled();
+  });
+
   it("debounces a document search until the settle window elapses", async () => {
     const request = makeRequest({ context: "document" });
     registerSearchStarted(request, "req-1");

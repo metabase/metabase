@@ -26,10 +26,14 @@
   []
   (t2/select :model/ConnectionImpersonation {:order-by [[:id :asc]]}))
 
-(mu/defn impersonations-for-groups
-  "The ConnectionImpersonations of the groups with `group-ids`."
-  [group-ids :- [:set ms/PositiveInt]]
-  (app-db/select-batched #(t2/select :model/ConnectionImpersonation :group_id [:in %]) group-ids))
+(mu/defn impersonation-exists-for-user?
+  "Whether any group of the User with `user-id` has a ConnectionImpersonation."
+  [user-id :- ::lib.schema.id/user]
+  (t2/exists? :model/ConnectionImpersonation
+              {:where [:in :group_id ^:allow-subquery
+                       {:select [:group_id]
+                        :from   [(t2/table-name :model/PermissionsGroupMembership)]
+                        :where  [:= :user_id user-id]}]}))
 
 (mu/defn impersonations-for-groups-and-database
   "The ConnectionImpersonations of the groups with `group-ids` on the Database with `database-id`."

@@ -85,7 +85,6 @@ const SCALE_PROPS_TO_SCALES = {
   ml: Object.keys(SPACING_SCALE),
   mr: Object.keys(SPACING_SCALE),
   gap: Object.keys(SPACING_SCALE),
-  gutter: Object.keys(SPACING_SCALE),
   spacing: Object.keys(SPACING_SCALE),
 } as const;
 
@@ -302,11 +301,18 @@ describe("theme scales", () => {
       }
     });
 
+    it("keeps collapsed Collapse content mounted with display: none, as in Mantine 8", () => {
+      const components = getThemeOverrides().components ?? {};
+      expect(
+        getExtendedComponentTheme(components.Collapse).defaultProps,
+      ).toMatchObject({ keepMountedMode: "display-none" });
+    });
+
     it("preserves Mantine defaults affected by the spacing scale", () => {
       const components = getThemeOverrides().components ?? {};
       const expectedDefaults = {
         Card: { padding: "lg" },
-        Grid: { gutter: "lg" },
+        Grid: { gap: "lg" },
         Group: { gap: "lg" },
         SimpleGrid: { spacing: "lg" },
         Stack: { gap: "lg" },

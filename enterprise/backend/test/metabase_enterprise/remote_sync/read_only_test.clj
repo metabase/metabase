@@ -151,47 +151,49 @@
         (is (= "Renamed" (t2/select-one-fn :name :model/Card :id (:id other))))))))
 
 (deftest always-synced-namespace-root-test
-  (mt/with-model-cleanup [:model/Collection]
-    (let [root-can-write #(:can_write (apply mt/user-http-request :crowberto :get 200 "collection/root"
-                                             (when % [:namespace %])))
-          create-folder  #(mt/user-http-request :crowberto :post %1 "collection"
-                                                (cond-> {:name "New folder"} %2 (assoc :namespace %2)))]
-      (doseq [collection-namespace ["transforms" "snippets" "data-actions" "data-apps"]]
-        (testing (str "the root of the " collection-namespace " namespace")
-          (testing "is read-only where synced content is read-only"
-            (remote-sync.tu/with-remote-sync [url :read-only]
-              (is (false? (root-can-write collection-namespace)))
-              (create-folder 403 collection-namespace)))
-          (testing "is writable where synced content can be changed"
-            (remote-sync.tu/with-remote-sync [url :read-write]
-              (is (true? (root-can-write collection-namespace)))
-              (create-folder 200 collection-namespace)))))
-      (testing "the root of the default namespace stays writable where synced content is read-only"
-        (remote-sync.tu/with-remote-sync [url :read-only]
-          (is (true? (root-can-write nil)))
-          (create-folder 200 nil))))))
+  (collections.tu/with-library-synced
+    (mt/with-model-cleanup [:model/Collection]
+      (let [root-can-write #(:can_write (apply mt/user-http-request :crowberto :get 200 "collection/root"
+                                               (when % [:namespace %])))
+            create-folder  #(mt/user-http-request :crowberto :post %1 "collection"
+                                                  (cond-> {:name "New folder"} %2 (assoc :namespace %2)))]
+        (doseq [collection-namespace ["transforms" "snippets" "data-actions" "data-apps"]]
+          (testing (str "the root of the " collection-namespace " namespace")
+            (testing "is read-only where synced content is read-only"
+              (remote-sync.tu/with-remote-sync [url :read-only]
+                (is (false? (root-can-write collection-namespace)))
+                (create-folder 403 collection-namespace)))
+            (testing "is writable where synced content can be changed"
+              (remote-sync.tu/with-remote-sync [url :read-write]
+                (is (true? (root-can-write collection-namespace)))
+                (create-folder 200 collection-namespace)))))
+        (testing "the root of the default namespace stays writable where synced content is read-only"
+          (remote-sync.tu/with-remote-sync [url :read-only]
+            (is (true? (root-can-write nil)))
+            (create-folder 200 nil)))))))
 
 (deftest content-writable-collection-ids-always-synced-namespace-root-test
-  (mt/with-test-user :crowberto
-    (let [root-can-write #(:can_write (apply mt/user-http-request :crowberto :get 200 "collection/root"
-                                             (when % [:namespace %])))
-          root-writable? #(contains? (collection/content-writable-collection-ids
-                                      [nil] {:root-namespace (some-> % keyword)})
-                                     nil)]
-      (doseq [collection-namespace ["transforms" "snippets" "data-actions" "data-apps"]]
-        (testing (str "the root of the " collection-namespace " namespace")
-          (testing "is not among the content-writable ids where synced content is read-only, as its can_write says"
-            (remote-sync.tu/with-remote-sync [url :read-only]
-              (is (false? (root-can-write collection-namespace)))
-              (is (false? (root-writable? collection-namespace)))))
-          (testing "is among them where synced content can be changed"
-            (remote-sync.tu/with-remote-sync [url :read-write]
-              (is (true? (root-can-write collection-namespace)))
-              (is (true? (root-writable? collection-namespace)))))))
-      (testing "the root of the default namespace stays among them where synced content is read-only"
-        (remote-sync.tu/with-remote-sync [url :read-only]
-          (is (true? (root-can-write nil)))
-          (is (true? (root-writable? nil))))))))
+  (collections.tu/with-library-synced
+    (mt/with-test-user :crowberto
+      (let [root-can-write #(:can_write (apply mt/user-http-request :crowberto :get 200 "collection/root"
+                                               (when % [:namespace %])))
+            root-writable? #(contains? (collection/content-writable-collection-ids
+                                        [nil] {:root-namespace (some-> % keyword)})
+                                       nil)]
+        (doseq [collection-namespace ["transforms" "snippets" "data-actions" "data-apps"]]
+          (testing (str "the root of the " collection-namespace " namespace")
+            (testing "is not among the content-writable ids where synced content is read-only, as its can_write says"
+              (remote-sync.tu/with-remote-sync [url :read-only]
+                (is (false? (root-can-write collection-namespace)))
+                (is (false? (root-writable? collection-namespace)))))
+            (testing "is among them where synced content can be changed"
+              (remote-sync.tu/with-remote-sync [url :read-write]
+                (is (true? (root-can-write collection-namespace)))
+                (is (true? (root-writable? collection-namespace)))))))
+        (testing "the root of the default namespace stays among them where synced content is read-only"
+          (remote-sync.tu/with-remote-sync [url :read-only]
+            (is (true? (root-can-write nil)))
+            (is (true? (root-writable? nil)))))))))
 
 (deftest library-api-test
   (collections.tu/with-library-synced
@@ -210,26 +212,27 @@
           (is (true? (mi/can-write? (t2/hydrate daily :can_write)))))))))
 
 (deftest archived-synced-content-stays-read-only-test
-  (mt/with-temp [:model/Collection         synced   {:name "Synced" :is_remote_synced true :location "/"}
-                 :model/Collection         archived {:name             "Archived child"
-                                                     :location         (str "/" (:id synced) "/")
-                                                     :is_remote_synced true
-                                                     :archived         true}
-                 :model/Card               card     {:name "Card in archived child" :collection_id (:id archived)
-                                                     :archived true :archived_directly false}
-                 :model/NativeQuerySnippet snippet  {:name "Archived snippet" :content "1" :archived true}]
-    (mt/with-current-user (mt/user->id :crowberto)
-      (testing "on read-only instance, archived content that unarchiving would sync can't be written"
-        (remote-sync.tu/with-remote-sync [url :read-only]
-          (is (false? (mi/can-write? (t2/hydrate archived :can_write))))
-          (is (false? (mi/can-write? (t2/hydrate card :can_write))))
-          (is (false? (mi/can-write? (t2/hydrate snippet :can_write))))
-          (is (false? (mi/can-update? (t2/hydrate snippet :can_write) {:archived false})))))
-      (testing "on read-write instance, it can"
-        (remote-sync.tu/with-remote-sync [url :read-write]
-          (is (true? (mi/can-write? (t2/hydrate archived :can_write))))
-          (is (true? (mi/can-write? (t2/hydrate card :can_write))))
-          (is (true? (mi/can-update? (t2/hydrate snippet :can_write) {:archived false}))))))))
+  (collections.tu/with-library-synced
+    (mt/with-temp [:model/Collection         synced   {:name "Synced" :is_remote_synced true :location "/"}
+                   :model/Collection         archived {:name             "Archived child"
+                                                       :location         (str "/" (:id synced) "/")
+                                                       :is_remote_synced true
+                                                       :archived         true}
+                   :model/Card               card     {:name "Card in archived child" :collection_id (:id archived)
+                                                       :archived true :archived_directly false}
+                   :model/NativeQuerySnippet snippet  {:name "Archived snippet" :content "1" :archived true}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (testing "on read-only instance, archived content that unarchiving would sync can't be written"
+          (remote-sync.tu/with-remote-sync [url :read-only]
+            (is (false? (mi/can-write? (t2/hydrate archived :can_write))))
+            (is (false? (mi/can-write? (t2/hydrate card :can_write))))
+            (is (false? (mi/can-write? (t2/hydrate snippet :can_write))))
+            (is (false? (mi/can-update? (t2/hydrate snippet :can_write) {:archived false})))))
+        (testing "on read-write instance, it can"
+          (remote-sync.tu/with-remote-sync [url :read-write]
+            (is (true? (mi/can-write? (t2/hydrate archived :can_write))))
+            (is (true? (mi/can-write? (t2/hydrate card :can_write))))
+            (is (true? (mi/can-update? (t2/hydrate snippet :can_write) {:archived false})))))))))
 
 (deftest table-write-check-loads-publication-columns-test
   (mt/with-temp [:model/Collection synced    {:name "Synced" :is_remote_synced true :location "/"}

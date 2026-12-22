@@ -64,6 +64,8 @@ export type {
   MetabaseDynamicColumn,
   MetabaseDynamicQuery,
   MetabaseOrderBy,
+  MetabaseQueryColumn,
+  MetabaseQueryDefinition,
   MetabaseQueryOptions,
   MetabaseQueryObject,
   MetabaseOrderByDirection,
@@ -74,9 +76,11 @@ export type {
 export type {
   ActionDefinition,
   ActionKindFromDefinition,
+  ActionParameterDefinition,
   ActionParametersFromDefinition,
   DefinedAction,
   ImplicitActionDefinition,
+  TableActionDefinition,
 } from "./hooks/public/use-action";
 export type {
   DataAppFactory,

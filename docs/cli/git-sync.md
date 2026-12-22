@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb git-sync"
 summary: "Sync Metabase content with a git remote."
 ---
@@ -15,6 +16,7 @@ Every command on this page needs `remoteSync` (token remote_sync).
 Agent skills:
 
 - `mb skills get git-sync`: import/export round-trip and dirty checks
+- `mb skills get serialization`: lint a branch\'s files before an import
 
 Only admins can run these commands: the server refuses anyone else (exit 1). The tracked branch is a setting only admins see, so a command that needs it refuses first (exit 2) when it can\'t read one.
 

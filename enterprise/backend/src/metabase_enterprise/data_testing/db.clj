@@ -79,7 +79,8 @@
                                              {:select [1]
                                               :from   [[(t2/table-name test-model) :saved_test]]
                                               :where  [:= (u/qualified-key :saved_test subject-key) :subject.id]}]]]
-                               synced-only? (conj (remote-sync/synced-filter-clause subject-model :subject nil)))
+                               synced-only? (conj (remote-sync/synced-filter-clause subject-model :subject {:library-synced?    (remote-sync/library-synced?)
+                                                                                                            :transforms-synced? (remote-sync/transforms-synced?)})))
                    :order-by [[:subject.id :asc]]})))
 
 (mu/defn untested-transforms :- [:sequential ::untested-subject]

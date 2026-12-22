@@ -1,12 +1,13 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb field"
-summary: "Manage Metabase fields."
+summary: "Manage fields."
 ---
 
 # mb field
 
-Manage Metabase fields.
+Manage fields.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
@@ -111,13 +112,14 @@ Each row is a distinct pair of a value of `<id>` and the value of `<search-id>` 
 mb field search <id> <search-id> [flags]
 ```
 
-| Argument or flag   | Description                                                                                       |
-| ------------------ | ------------------------------------------------------------------------------------------------- |
-| `<id>`             | Field id whose values are answered.                                                               |
-| `<search-id>`      | Field id whose values are searched.                                                               |
-| `--limit <value>`  | Max items to return; required without \--value (with it, default: as many as fit the output cap). |
-| `--offset <value>` | Start at this item index; pass the previous run\'s `next_offset` to continue. Default: `0`.       |
-| `--value <value>`  | Text the searched values must contain (case-insensitive).                                         |
+| Argument or flag  | Description                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------- |
+| `<id>`            | Field id whose values are answered.                                                               |
+| `<search-id>`     | Field id whose values are searched.                                                               |
+| `--limit <value>` | Max items to return; required without \--value (with it, default: as many as fit the output cap). |
+| `--value <value>` | Text the searched values must contain (case-insensitive).                                         |
+
+Also takes the [list](start.md#list-flags) flags.
 
 Examples:
 

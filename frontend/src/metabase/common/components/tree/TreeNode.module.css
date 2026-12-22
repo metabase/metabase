@@ -1,5 +1,7 @@
 /* Zero specificity: the consumers that restyle a node (the admin tree, the navbar sidebar) override these with plain classes */
 :where(.root) {
+  display: flex;
+  align-items: center;
   padding-left: calc((var(--tree-depth) + 0.5) * 1rem);
   color: var(--mb-color-core-brand);
 }

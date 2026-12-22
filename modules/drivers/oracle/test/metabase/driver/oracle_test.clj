@@ -984,6 +984,65 @@
                (mt/formatted-rows [int str] result)
                (mt/formatted-rows [int str] (qp/process-query native-query))))))))
 
+(deftest table-row-count-estimates-test
+  (mt/test-driver :oracle
+    (let [database (lib.metadata/database (mt/metadata-provider))
+          venues   (t2/select-one :model/Table :id (mt/id :venues))
+          describe #(into [] (:tables (driver/describe-database :oracle database)))
+          find     (fn [tables] (m/find-first (comp #{(:name venues)} :name) tables))]
+      (testing "describe-database gives venues its row count estimate, from the statistics in ALL_TABLES"
+        (jdbc/execute! (sql-jdbc.conn/db->pooled-connection-spec database)
+                       ;; quoted, since DBMS_STATS makes an unquoted name upper case
+                       ["BEGIN DBMS_STATS.GATHER_TABLE_STATS(?, ?); END;"
+                        (str \" (:schema venues) \") (str \" (:name venues) \")])
+        (is (= 100 (:estimated_row_count (find (describe))))))
+      (testing "when the estimates cannot be read, the tables come without them"
+        (mt/with-dynamic-fn-redefs [oracle/query-row-count-estimates (fn [_driver _conn] (throw (ex-info "no estimates" {})))]
+          (let [tables (describe)]
+            (is (seq tables))
+            (is (not-any? #(contains? % :estimated_row_count) tables))))))))
+
+(deftest row-count-estimates-left-out-tables-test
+  (mt/test-driver :oracle
+    (let [database  (lib.metadata/database (mt/metadata-provider))
+          spec      (sql-jdbc.conn/db->pooled-connection-spec database)
+          owner     (:schema (t2/select-one :model/Table :id (mt/id :venues)))
+          temporary "ROW_COUNT_ESTIMATES_TEMPORARY"
+          estimates #(sql-jdbc.execute/do-with-connection-with-options
+                      :oracle database nil
+                      (fn [conn] (#'oracle/query-row-count-estimates :oracle conn)))]
+      (testing "The tables of the excluded system schemas are left out"
+        (testing "premise: SYS has tables with statistics"
+          (is (seq (jdbc/query spec ["SELECT table_name FROM all_tables WHERE owner = 'SYS' AND num_rows > 0"]))))
+        (is (not-any? (set (sql-jdbc.sync/excluded-schemas :oracle)) (map first (keys (estimates))))))
+      (testing "Temporary tables are left out"
+        (jdbc/execute! spec [(format "CREATE GLOBAL TEMPORARY TABLE \"%s\".\"%s\" (x NUMBER) ON COMMIT PRESERVE ROWS"
+                                     owner temporary)])
+        (try
+          ;; shared statistics, which ALL_TABLES shows to every session; quoted, since DBMS_STATS makes an unquoted
+          ;; name upper case
+          (jdbc/execute! spec ["BEGIN DBMS_STATS.SET_TABLE_PREFS(?, ?, 'GLOBAL_TEMP_TABLE_STATS', 'SHARED'); END;"
+                               (str \" owner \") (str \" temporary \")])
+          (jdbc/execute! spec ["BEGIN DBMS_STATS.SET_TABLE_STATS(?, ?, numrows => 10); END;"
+                               (str \" owner \") (str \" temporary \")])
+          (testing "premise: the temporary table has statistics"
+            (is (seq (jdbc/query spec ["SELECT 1 FROM all_tables WHERE owner = ? AND table_name = ? AND num_rows = 10"
+                                       owner temporary]))))
+          (is (not (contains? (estimates) [owner temporary])))
+          (finally
+            (jdbc/execute! spec [(format "DROP TABLE \"%s\".\"%s\"" owner temporary)])))))))
+
+(deftest row-count-estimates-query-time-limit-test
+  (let [options (atom nil)]
+    (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db _sql-params & [opts]] (reset! options opts) [])]
+      (#'oracle/query-row-count-estimates :oracle nil))
+    (testing "The query is sent with a 15 second limit"
+      (is (= 15 (:timeout @options))))))
+
+(deftest ^:parallel table-row-count-estimates-feature-test
+  (testing "Oracle declares row count estimates"
+    (is (true? (driver/database-supports? :oracle :metadata/table-row-count-estimates nil)))))
+
 (deftest ^:parallel discrete-percentile-test
   (sql.qp-test-util/test-percentile-sql {:engine :oracle}
                                         (assoc sql.qp-test-util/standard-percentile-sql

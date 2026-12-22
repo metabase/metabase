@@ -38,11 +38,20 @@
 
 ;;; ------------------------------------------------ Transform ------------------------------------------------
 
+(mu/defn synced-transforms-clause :- [:fn vector?]
+  "The clause over the Transform table selecting the transforms remote sync syncs: all while transforms sync, else none."
+  [_alias :- :keyword
+   opts   :- ::remote-sync.schema/synced-filter-opts]
+  [:= 1 (if (:transforms-synced? opts) 1 0)])
+
 (mu/defn synced-transform-tags-clause :- [:fn vector?]
-  "The clause over the TransformTag table aliased `alias` selecting the tags remote sync syncs, all but the built-in ones."
+  "The clause over the TransformTag table aliased `alias` selecting the tags remote sync syncs: while transforms sync,
+  all but the built-in ones, else none."
   [alias :- :keyword
-   _opts :- ::remote-sync.schema/synced-filter-opts]
-  [:= (u/qualified-key alias :built_in_type) nil])
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  (if (:transforms-synced? opts)
+    [:= (u/qualified-key alias :built_in_type) nil]
+    [:= 1 0]))
 
 (mu/defn tag-entity-ids :- [:set :string]
   "Those of the `entity-ids` some TransformTag has."

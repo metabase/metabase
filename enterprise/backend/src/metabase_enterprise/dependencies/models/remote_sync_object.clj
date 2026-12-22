@@ -6,6 +6,7 @@
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.config.core :as config]
+   [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -29,10 +30,12 @@
 
 (mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
   "Up to `batch-size` rows of `model` that remote sync syncs whose RemoteSyncObject is missing, counts a write or was
-  exported by another version, outdated ones last, with the `stale` count the job clears afterwards."
+  exported by another version, outdated ones last, with the `stale` count the job clears afterwards; `opts` say what
+  syncs."
   [model      :- :keyword
-   batch-size :- ms/PositiveInt]
-  (dependencies.db/take-pending-remote-sync-objects! model batch-size current-version))
+   batch-size :- ms/PositiveInt
+   opts       :- ::remote-sync.schema/synced-filter-opts]
+  (dependencies.db/take-pending-remote-sync-objects! model batch-size current-version opts))
 
 (mu/defn store-remote-sync-objects!
   "Store what the job exported of the rows of `model`, `id->columns`, clearing the `stale` count `id->stale` gives each
@@ -64,8 +67,9 @@
 
 (mu/defn mark-remote-sync-objects-stale!
   "Mark the RemoteSyncObjects of the rows `model->ids` stale, so the job exports them again."
-  [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
-  (dependencies.db/mark-remote-sync-objects-stale! model->ids))
+  [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]
+   opts       :- ::remote-sync.schema/synced-filter-opts]
+  (dependencies.db/mark-remote-sync-objects-stale! model->ids opts))
 
 (mu/defn mark-all-remote-sync-objects-stale!
   "Mark every RemoteSyncObject stale, so the job exports every row again."
