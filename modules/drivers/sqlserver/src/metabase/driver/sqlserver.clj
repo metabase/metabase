@@ -39,7 +39,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.util.memoize :as memoize]
-   [metabase.util.performance :refer [empty? mapv get-in not-empty]]
+   [metabase.util.performance :refer [empty? every? mapv get-in not-empty]]
    [next.jdbc :as next.jdbc])
   (:import
    (com.microsoft.sqlserver.jdbc ISQLServerConnection)
@@ -89,6 +89,7 @@
                               :workspace                              true
                               :table-privileges                       true
                               :stage-ctes                             true
+                              :table-statistics                       true
                               :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:sqlserver feature] [_driver _feature _db] supported?))
 
@@ -1120,6 +1121,96 @@
   (sql-jdbc.sync/with-row-count-estimates driver (str "database " (.getCatalog conn))
     #(query-row-count-estimates conn) (juxt :schema :name)
     (apply (get-method sql-jdbc.sync/active-tables :sql-jdbc) driver conn args)))
+
+;;; ------------------------------------------------ Table statistics -----------------------------------------------
+
+(def ^:private max-statistics-modified-fraction
+  "The largest fraction of a statistic's rows that may have changed since the statistic was last updated, for the
+  statistic to be used."
+  0.1)
+
+(def ^:private statistics-query
+  "The SQL of [[statistics-rows]], with the parameters schema and table name."
+  (str "SELECT c.name AS column_name, sp.rows, sp.rows_sampled, sp.modification_counter,"
+       " x.distinct_count, x.null_rows"
+       " FROM sys.stats s"
+       ;; the first key column of an index: for a clustered index, `stats_column_id` follows the order of the table's
+       ;; columns, not of the key
+       " LEFT JOIN sys.index_columns ic ON ic.object_id = s.object_id AND ic.index_id = s.stats_id"
+       " AND ic.key_ordinal = 1"
+       " JOIN sys.stats_columns sc ON sc.object_id = s.object_id AND sc.stats_id = s.stats_id"
+       " AND ((ic.column_id IS NULL AND sc.stats_column_id = 1) OR sc.column_id = ic.column_id)"
+       " JOIN sys.columns c ON c.object_id = sc.object_id AND c.column_id = sc.column_id"
+       " CROSS APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) sp"
+       " CROSS APPLY (SELECT SUM(CASE WHEN h.range_high_key IS NULL THEN 0"
+       "                         ELSE h.distinct_range_rows + 1 END) AS distinct_count,"
+       "                     SUM(CASE WHEN h.range_high_key IS NULL THEN h.equal_rows ELSE 0 END) AS null_rows"
+       "              FROM sys.dm_db_stats_histogram(s.object_id, s.stats_id) h) x"
+       ;; a filtered statistic covers only some of the rows
+       " WHERE s.object_id = OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?)) AND s.has_filter = 0"
+       ;; the change counter of a memory-optimized table starts again at 0 when the database restarts
+       " AND ISNULL(OBJECTPROPERTY(s.object_id, 'TableIsMemoryOptimized'), 0) = 0"))
+
+(mu/defn- statistics-rows :- [:sequential :map]
+  "One row for each statistic of `table` that has no filter, with kebab-case keys: `:column-name`, the column its
+  histogram is on; `:rows`, the table's rows when the statistic was updated; `:rows-sampled`; `:modification-counter`,
+  the changes to that column since; and from the histogram, `:distinct-count`, the distinct values that are not NULL,
+  and `:null-rows`, the rows that are NULL. None for a memory-optimized table."
+  [database :- :map
+   table    :- :map]
+  (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec database)
+              [statistics-query (:schema table) (:name table)]
+              {:timeout     sql-jdbc.sync/table-statistics-timeout-seconds
+               :identifiers u/->kebab-case-en}))
+
+(mu/defn- fresh-statistic? :- :boolean
+  "Whether a statistic has rows and at most [[max-statistics-modified-fraction]] of them changed since it was updated."
+  [{:keys [rows modification-counter]} :- :map]
+  (boolean (and (some-> rows pos?)
+                (<= (or modification-counter 0) (* max-statistics-modified-fraction rows)))))
+
+(mu/defn- ->long :- [:maybe :int]
+  "`n` rounded to a long, or nil when it is nil or outside the range of a long."
+  [n :- [:maybe number?]]
+  (when (and n (<= Long/MIN_VALUE n Long/MAX_VALUE))
+    (if (integer? n) (long n) (Math/round (double n)))))
+
+(mu/defn- column-fingerprint :- [:maybe ::driver/table-statistics.fingerprint]
+  "The partial fingerprint of a column from its statistic. The histogram's distinct count does not count NULL, and a
+  fingerprint does, so a column with NULLs gets one more. The row counts of a sampled statistic are scaled estimates,
+  so they are rounded. Nil when a number is missing or outside the range of a long, when the NULL rows are more than
+  the rows, or when the distinct count is more than the rows that are not NULL."
+  [{:keys [rows distinct-count null-rows]} :- :map]
+  (let [[rows distinct-count nulls :as numbers] (map ->long [rows distinct-count null-rows])]
+    (when (and (every? some? numbers)
+               (pos? rows)
+               (<= nulls rows)
+               (<= distinct-count (- rows nulls)))
+      {:global (cond-> {:nil% (/ (double nulls) rows)}
+                 (pos? distinct-count) (assoc :distinct-count (+ distinct-count (if (pos? nulls) 1 0))))})))
+
+(mu/defn- statistic-origin :- ::driver/table-statistics.origin
+  "The origin of the answer from a statistic. A statistic built from all the rows still estimates its distinct counts.
+  `last_updated` has no time zone, so the origin has no `:collected-at`."
+  [{:keys [rows rows-sampled]} :- :map]
+  {:source :catalog
+   :kind   (if (some-> rows-sampled (< rows)) :sampled :estimate)})
+
+;; Only the first column of a statistic has a histogram: the first key column of each index, and the columns with
+;; automatic or user-created statistics. A column with several statistics gets the one that read the most rows.
+(mu/defmethod driver/table-statistics :sqlserver :- ::driver/table-statistics.result
+  [_driver database table fields {:keys [want]}]
+  (let [rows     (when (driver/table-statistics-wants? want :fingerprint)
+                   (filterv fresh-statistic? (statistics-rows database table)))
+        by-name  (u/index-by :column-name (sort-by #(or (:rows-sampled %) 0) rows))
+        ;; the origin differs between statistics, and the shared answer takes one origin
+        by-field (into {}
+                       (map (fn [[origin column-stats]]
+                              (driver/table-statistics-field-answers fields (into {} column-stats) column-fingerprint
+                                                                     origin)))
+                       (group-by (comp statistic-origin val) by-name))]
+    (cond-> {}
+      (seq by-field) (assoc :fields by-field))))
 
 ;; From the dox:
 ;;
