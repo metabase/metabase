@@ -74,16 +74,11 @@
 (defn- write-plugin-files!
   "Write a plugin's YAML and its `files` (path -> bytes or string) into `dir` under `custom_viz_plugins`."
   [dump-dir dir yaml-fields files]
-  (let [plugin-dir (io/file dump-dir "custom_viz_plugins" dir)]
-    (.mkdirs plugin-dir)
-    (spit (io/file plugin-dir "custom_viz_plugin.yaml")
-          (yaml/generate-string (merge {:serdes/meta [{:model "CustomVizPlugin"}]
-                                        :files       (vec (sort (keys (plugin-files "_"))))}
-                                       yaml-fields)))
-    (doseq [[path content] files
-            :let [f (io/file plugin-dir ^String path)]]
-      (io/make-parents f)
-      (io/copy content f))))
+  (let [yaml-text (yaml/generate-string (merge {:serdes/meta [{:model "CustomVizPlugin"}]
+                                                :files       (vec (sort (keys (plugin-files "_"))))}
+                                               yaml-fields))]
+    (ts/write-files (io/file dump-dir "custom_viz_plugins" dir)
+                     (merge {"custom_viz_plugin.yaml" yaml-text} files))))
 
 (deftest export-writes-the-yaml-and-the-served-files-test
   (mt/with-model-cleanup [:model/CustomVizPlugin]

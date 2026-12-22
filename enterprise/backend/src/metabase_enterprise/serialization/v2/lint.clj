@@ -16,6 +16,8 @@
   "The rule of each `::v2.schema/lint-rule-id`."
   {:read-error          {:severity    :error
                          :description "The file does not read as an entity of a model that serialization supports."}
+   :duplicate-entity    {:severity    :error
+                         :description "Another file holds the same entity."}
    :schema-error        {:severity    :error
                          :description "The entity does not match the schema of its model."}
    :missing-entity      {:severity    :error

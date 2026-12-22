@@ -375,6 +375,7 @@
   Errors:
 
   - `read-error`: the file does not read as an entity of a model that serialization supports.
+  - `duplicate-entity`: another file in the archive holds the same entity.
   - `schema-error`: the entity does not match the schema of its model.
   - `missing-entity`: the entity refers to an entity id that no file in the archive has.
 
@@ -406,8 +407,8 @@
 
   Outputs a `.tar.gz` file with the files of the archive, each entity file as /export writes it: decoded by the schema of
   its model, which drops the keys the schema does not declare and normalizes queries, and without the values an export
-  leaves out. The other files are unchanged. Fails with a 422 when an entity file does not read or does not match the
-  schema of its model.
+  leaves out. The other files are unchanged. Fails with a 422 when an entity file does not read, does not match the
+  schema of its model, or holds the same entity as another file.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required)."
@@ -420,7 +421,9 @@
   (let [archive (try
                   (do-with-unpacked file normalized-archive)
                   (catch Exception e
-                    (throw (if (or (serialization/read-error? e) (serialization/schema-error? e))
+                    (throw (if (or (serialization/read-error? e)
+                                   (serialization/duplicate-entity-error? e)
+                                   (serialization/schema-error? e))
                              (ex-info (ex-message e) {:status-code 422} e)
                              e))))]
     (sr/streaming-response {:content-type "application/gzip"

@@ -18,7 +18,8 @@
   ;; This is written as a protocol since overriding it with [[reify]] is useful for testing.
   (ingest-list
     [this]
-    "Return a reducible stream of the `[model ref]` keys of the entities in the dump, in no particular order.")
+    "Return a reducible stream of the `[model ref]` keys of the entities in the dump, in no particular order. Leaves
+    out the files that [[ingest-errors]] reports.")
 
   (ingest-many
     [this ks]
@@ -67,21 +68,32 @@
       (swap! errors conj (read-error root-dir file e))
       nil)))
 
+(def ^:private max-listed-paths
+  "The most paths that the error of a file lists when several files hold its entity. Each of those files has an error, so
+  without a limit the text of all the errors grows with the square of the number of files."
+  5)
+
 (defn- duplicate-errors
   "Takes the `files` under `root-dir` that hold the entity with the key `k`. Logs a warning that names them, and
-  returns a [[read-error]] for each file."
-  [root-dir k files]
-  (let [paths (sort (map #(relative-path root-dir %) files))
-        cause (ex-info (format "The files %s hold the same entity" (str/join ", " paths)) {:key k :files paths})]
-    (log/warn (u/strip-error cause "Error reading file during ingestion"))
-    (for [file (sort-by #(relative-path root-dir %) files)]
-      (read-error root-dir file cause))))
+  returns a [[serialization/duplicate-entity-error]] for each file."
+  [root-dir [model ref :as k] files]
+  (let [paths  (sort (map #(relative-path root-dir %) files))
+        entity (str (name model) " " (pr-str ref))
+        others (- (count paths) max-listed-paths)
+        cause  (ex-info (format "The files %s%s hold the same entity"
+                                (str/join ", " (take max-listed-paths paths))
+                                (if (pos? others) (format " and %d more" others) ""))
+                        {:key k})]
+    (log/warnf "More than one file holds an entity: %s is in %s" entity (str/join ", " paths))
+    (for [path paths]
+      (serialization/duplicate-entity-error (format "More than one file holds %s: %s" entity path) path cause))))
 
 (defn- ingest-all
   "Returns {:entities {key File}, :errors [Exception...]}.
   Dotfiles are silently skipped (editor temp files, see #41567).
   Non-dotfile YAML parse failures are collected in :errors.
-  Entities appearing in more than one file are left out of :entities, and the corresponding files appear in :errors."
+  Entities appearing in more than one file are left out of :entities, and :errors has an exception for each of their
+  files."
   [^File root-dir]
   (let [errors   (atom [])
         files-of (group-by first (for [^File file (file-seq root-dir)
@@ -89,13 +101,13 @@
                                        :let  [k (file-key! root-dir file errors)]
                                        :when k]
                                    [k file]))]
-    {:entities (into {} (for [[k [[_ file] & more]] files-of
-                              :when (empty? more)]
-                          [k file]))
-     :errors   (into @errors (mapcat (fn [[k key-files]]
-                                       (when (next key-files)
-                                         (duplicate-errors root-dir k (map second key-files)))))
-                     files-of)}))
+    (reduce-kv (fn [result k key-files]
+                 (let [files (map second key-files)]
+                   (if (next files)
+                     (update result :errors into (duplicate-errors root-dir k files))
+                     (assoc-in result [:entities k] (first files)))))
+               {:entities {}, :errors @errors}
+               files-of)))
 
 (defn- populate-cache! [cache errors-atom ingest-fn]
   (when-not @cache
@@ -130,7 +142,8 @@
           ks))
 
   (ingest-errors [_]
-    (cond-> (or @errors-atom []) settings-error (conj settings-error)))
+    (populate-cache! cache errors-atom #(ingest-all root-dir))
+    (cond-> @errors-atom settings-error (conj settings-error)))
 
   (ingest-path [_ k]
     (populate-cache! cache errors-atom #(ingest-all root-dir))

@@ -52,8 +52,8 @@
 
 (defn load-metabase!
   "Loads the entities of `ingestion`, any Ingestable, into the app DB, returning `{:seen keys :errors errors}`: the
-  `[model ref]` keys it read, and with `continue-on-error` the errors of the files it could not read and the
-  entities it could not load, which it leaves out."
+  `[model ref]` keys it read, and with `continue-on-error` the errors of the files that ingestion reported
+  and the entities it could not load, which it leaves out."
   [ingestion & {:keys [continue-on-error reindex?]
                 :or   {continue-on-error false
                        reindex?          true}}]

@@ -199,30 +199,25 @@
 
 (deftest lint-duplicate-entity-test
   (mt/with-premium-features #{:serialization}
-    (testing "two files with one entity id are two read errors"
-      (let [detail (str "The files " collection-path ", " copy-path " hold the same entity")]
-        (is (= {:status  "failed"
-                :summary {:errors 2 :warnings 0 :files 3}
-                :results [{:rule_id "read-error"
-                           :file    collection-path
-                           :message (str "Failed to read file: " collection-path)
-                           :detail  detail}
-                          {:rule_id "read-error"
-                           :file    copy-path
-                           :message (str "Failed to read file: " copy-path)
-                           :detail  detail}]}
-               (select-keys (ts/post-archive 200 "lint" duplicate-files) [:status :summary :results])))))))
+    (testing "two files with one entity id are two errors"
+      (is (=? {:status  "failed"
+               :summary {:errors 2 :warnings 0 :files 3}
+               :rules   {:duplicate-entity {:severity "error"}}
+               :results [{:rule_id "duplicate-entity" :file collection-path}
+                         {:rule_id "duplicate-entity" :file copy-path}]}
+              (ts/post-archive 200 "lint" duplicate-files))))))
 
 (deftest import-duplicate-entity-test
-  (testing "an import of two files of one entity fails, naming both, and takes nothing"
+  (testing "an import of two files of one entity fails, names both, and loads nothing"
     (do-in-empty-app-db
      (let [log (import-log 500 "?reindex=false" duplicate-files)]
        (is (str/includes? log (str "Failed to read 2 file(s) during ingestion: " collection-path ", " copy-path)))
        (is (not (t2/exists? :model/Collection :entity_id [:in [first-id second-id]]))))))
-  (testing "an import with `continue_on_error` takes neither file of the entity, and takes the rest"
+  (testing "an import with `continue_on_error` loads neither file of the entity, and loads the rest"
     (do-in-empty-app-db
      (let [log (import-log 200 "?reindex=false&continue_on_error=true" duplicate-files)]
-       (is (str/includes? log (str "The files " collection-path ", " copy-path " hold the same entity")))
+       (is (str/includes? log (format "More than one file holds an entity: Collection \"%s\" is in %s, %s"
+                                      first-id collection-path copy-path)))
        (is (not (t2/exists? :model/Collection :entity_id first-id)))
        (is (t2/exists? :model/Collection :entity_id second-id))))))
 
@@ -232,6 +227,12 @@
       (doseq [text [(collection-file {:name 1}) "name: [" "name: First"]]
         (testing text
           (is (string? (ts/post-archive 422 "normalize" {collection-path text}))))))))
+
+(deftest normalize-duplicate-entity-test
+  (mt/with-premium-features #{:serialization}
+    (testing "normalize refuses two files of one entity, and names the entity"
+      (is (= (format "More than one file holds Collection \"%s\": %s" first-id collection-path)
+             (ts/post-archive 422 "normalize" duplicate-files))))))
 
 (deftest permissions-test
   (let [endpoints ["export" "import" "lint" "normalize"]]

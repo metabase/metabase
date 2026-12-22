@@ -91,6 +91,8 @@
  [serialization.lint
   lint-all]
  [serialization.error
+  duplicate-entity-error
+  duplicate-entity-error?
   error-type
   load-error?
   missing-entity-error?
