@@ -125,9 +125,15 @@
                        {:description "Serialized bytes of query results written to the results cache."})
    (prometheus/histogram :metabase-app-db/cluster-lock-body-ms
                          {:description (str "Duration in milliseconds that the body of a cluster lock ran. "
-                                            "The lock can be held for longer, until an enclosing transaction ends.")
-                          ;; bodies should stay under 1s, and never pass 10s
-                          :buckets     [10 100 500 1000 5000 10000 30000 60000 300000 600000 3600000]})
+                                            "The lock can be held for longer, until an enclosing transaction ends. "
+                                            "Each attempt of a retried body counts, and so does each nested lock.")
+                          :buckets     [100       ; above this, a quick body is creeping towards the target
+                                        1000      ; the target, and how long one attempt to take a lock waits by default
+                                        10000     ; the limit: a waiter with the default retries has given up
+                                        60000     ; one attempt to take a workspace lock has timed out
+                                        300000    ; about when a waiter for a workspace lock gives up
+                                        ;; by default, about when the connection pool closes a detached lock's connection
+                                        3600000]})
    (prometheus/histogram :metabase-remote-sync/export-duration-ms
                          {:description "Duration in milliseconds that remote-sync exports took."
                           ;; 1ms -> 10minutes

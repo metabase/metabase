@@ -305,7 +305,7 @@
                     (mt/with-log-messages-for-level [messages [metabase.app-db.cluster-lock :debug]]
                       (thunk)
                       (into [] (keep (fn [{:keys [level message]}]
-                                       (when-let [[_ lock-names suffix] (re-find #"^Cluster lock (.*): body ran for [^,]*(.*)$" message)]
+                                       (when-let [[_ lock-names suffix] (re-find #"^Cluster lock (.*): body ran for [^,]* \(\d+ ms\)(.*)$" message)]
                                          [level lock-names suffix])))
                             (messages))))]
     (testing "the log level rises with the time the body ran"
@@ -315,6 +315,11 @@
         1000  :info
         9999  :info
         10000 :warn))
+    (testing "the message has the exact milliseconds next to the rounded duration"
+      (mt/with-log-messages-for-level [messages [metabase.app-db.cluster-lock :warn]]
+        (#'sut/report-body! ["test/a"] false 72345.6)
+        (is (= ["Cluster lock test/a: body ran for 1.2 mins (72345 ms)"]
+               (map :message (messages))))))
     (doseq [[macro-name hold! suffix]
             [["with-cluster-lock" #(sut/with-cluster-lock ::reported (%)) ""]
              ["with-detached-cluster-lock" #(sut/with-detached-cluster-lock {:lock ::reported} (%))

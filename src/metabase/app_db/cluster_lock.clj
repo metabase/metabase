@@ -327,9 +327,10 @@
   [lock-names own-connection? body-ms]
   (analytics/observe! :metabase-app-db/cluster-lock-body-ms body-ms)
   ;; a function, so that a message that isn't logged isn't built while the lock is held
-  (let [message #(format "Cluster lock %s: body ran for %s%s"
+  (let [message #(format "Cluster lock %s: body ran for %s (%d ms)%s"
                          (str/join ", " lock-names)
                          (u/format-milliseconds body-ms)
+                         (long body-ms)
                          (if own-connection? ", with the lock on its own connection" ""))]
     (cond
       (>= body-ms excessive-body-ms) (log/warn (message))
