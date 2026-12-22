@@ -2,6 +2,7 @@
 title: Contributing to Metabase
 redirect_from:
   - /docs/latest/developers-guide/contributing
+nav: false
 ---
 
 # Contributing to Metabase

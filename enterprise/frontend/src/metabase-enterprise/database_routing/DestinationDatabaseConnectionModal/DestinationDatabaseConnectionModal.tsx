@@ -29,7 +29,7 @@ export const DestinationDatabaseConnectionModal = () => {
   const navigate = useNavigate();
 
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Admin settings
-  const { url: docsUrl } = useDocsUrl("permissions/database-routing");
+  const { url: docsUrl } = useDocsUrl("databases/database-routing");
 
   const primaryDbReq = useGetDatabaseQuery(paramIdToGetQuery(databaseId));
   const destinationDbReq = useGetDatabaseQuery(

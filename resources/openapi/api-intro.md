@@ -7,7 +7,7 @@ Check out an introduction to the [Metabase API](https://www.metabase.com/learn/m
 
 ## API keys
 
-Create keys to authenticate programmatic requests to your Metabase. See [API keys](./people-and-groups/api-keys).
+Create keys to authenticate programmatic requests to your Metabase. See [API keys](./authentication/api-keys).
 
 ## API changelog
 
