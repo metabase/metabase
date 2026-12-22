@@ -78,6 +78,7 @@ export type CohortsAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
   /** The event that counts as coming back. `null` when any event does. */
   "cohorts.return": AnalysisEvent | null;
   "cohorts.return_rule": CohortsReturnRule;
+  "cohorts.show_empty_periods": boolean;
 };
 
 type AnalysisDisplayInfoByKind = {

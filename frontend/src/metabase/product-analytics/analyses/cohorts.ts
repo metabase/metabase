@@ -9,7 +9,10 @@ import type {
 } from "metabase-types/api";
 
 import { findColumnByUniqueKey } from "../columns";
-import { CohortsSetupSettings } from "../components/CohortsSetupSettings";
+import {
+  CohortsAdvancedSettings,
+  CohortsSetupSettings,
+} from "../components/CohortsSetupSettings";
 
 import type { AnalysisConfig, ToolbarOptions } from "./types";
 
@@ -79,6 +82,7 @@ const describeReturn = (
 export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
   options: COHORTS_OPTIONS,
   SetupSettings: CohortsSetupSettings,
+  AdvancedSettings: CohortsAdvancedSettings,
   getTitle: () => t`Do people keep coming back?`,
   getDisplay: () => "cohort",
   getVizSettings: () => ({

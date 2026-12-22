@@ -275,6 +275,7 @@ describe("fromTableMetadata", () => {
       "cohorts.start": null,
       "cohorts.return": null,
       "cohorts.return_rule": "exactly",
+      "cohorts.show_empty_periods": false,
     });
   });
 
@@ -318,6 +319,7 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
         "cohorts.start": { ...getEvent(200), name: "Big order" },
         "cohorts.return": getEvent(300),
         "cohorts.return_rule": "or-later",
+        "cohorts.show_empty_periods": true,
         "display.settings": { "cohort.value_format": "counts" },
       },
     });
@@ -340,6 +342,7 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
       "display.colors",
       "cohorts.start",
       "cohorts.return",
+      "cohorts.show_empty_periods",
     ]);
 
     expect(
@@ -998,6 +1001,11 @@ describe("buildQuery for Cohorts", () => {
       "return rule",
       { "cohorts.return_rule": "exactly" },
       { "cohorts.return_rule": "or-later" },
+    ],
+    [
+      "periods after the last event",
+      { "cohorts.show_empty_periods": false },
+      { "cohorts.show_empty_periods": true },
     ],
   ])(
     "builds a query that depends on the %s",
