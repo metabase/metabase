@@ -21,14 +21,48 @@ const setup = () => {
     editor.commands.setNodeSelection(0);
     editor.commands.deleteSelection();
   };
-  return { editor, removeFirstPill };
+  const pressUndo = () =>
+    editor.view.dom.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "z",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  const fireHistoryInput = (inputType: string) => {
+    const event = new InputEvent("beforeinput", {
+      inputType,
+      bubbles: true,
+      cancelable: true,
+    });
+    editor.view.dom.dispatchEvent(event);
+    return event;
+  };
+  return { editor, removeFirstPill, pressUndo, fireHistoryInput };
 };
 
 describe("undo", () => {
-  it("brings back a removed pill with its filter", () => {
-    const { editor, removeFirstPill } = setup();
+  it("does not undo on Ctrl+Z", () => {
+    const { editor, removeFirstPill, pressUndo } = setup();
     removeFirstPill();
-    editor.commands.undo();
-    expect(getTokensByTree(editor)[0][0]).toBe(A);
+    const tokens = getTokensByTree(editor);
+
+    pressUndo();
+
+    expect(getTokensByTree(editor)).toEqual(tokens);
+  });
+
+  it.each(["historyUndo", "historyRedo"])(
+    "blocks the browser's %s",
+    (inputType) => {
+      const { fireHistoryInput } = setup();
+      expect(fireHistoryInput(inputType).defaultPrevented).toBe(true);
+    },
+  );
+
+  it("lets other input through", () => {
+    const { fireHistoryInput } = setup();
+    expect(fireHistoryInput("insertText").defaultPrevented).toBe(false);
   });
 });

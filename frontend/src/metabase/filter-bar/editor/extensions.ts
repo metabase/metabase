@@ -1,5 +1,4 @@
 import type { AnyExtension } from "@tiptap/core";
-import { UndoRedo } from "@tiptap/extensions";
 
 import type { EditorContext } from "./context";
 import { createDraftKeys } from "./draft/plugins/keys";
@@ -17,6 +16,7 @@ import { createDeleteSelection } from "./plugins/delete-selection";
 import { createErrorHighlight } from "./plugins/error-highlight";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
+import { createNoUndo } from "./plugins/no-undo";
 import { createParens } from "./plugins/parens";
 import { createPrompt } from "./plugins/prompt";
 import { createSelectionBounds } from "./plugins/selection";
@@ -41,7 +41,7 @@ export const createEditorExtensions = <F>({
   return [
     createEditorContext(context),
     ...createNodesDefinitions({ inputClassName, nodeViews }),
-    UndoRedo,
+    createNoUndo(),
     createDeleteSelection(),
     createFilterBarKeys(),
     createParens(),
