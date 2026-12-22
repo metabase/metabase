@@ -58,13 +58,9 @@ const HOTKEY_OPTIONS = { preventDefault: false };
  * with `UNDO_HISTORY_PASSTHROUGH_PROPS` propagates keys press to the page while it is empty.
  */
 export function UndoHistoryShortcuts() {
-  const history = useUndoHistory();
+  const { canUndo, canRedo, undo, redo } = useUndoHistory();
 
   const hotkeys = useMemo((): HotkeyItem[] => {
-    if (history === null) {
-      return [];
-    }
-    const { canUndo, canRedo, undo, redo } = history;
     // The default action is blocked also when there is nothing to undo: the browser undo is document-wide and
     // would change a text field that does not have focus.
     const handle =
@@ -83,7 +79,7 @@ export function UndoHistoryShortcuts() {
       ["mod+shift+Z", handle(canRedo, redo), HOTKEY_OPTIONS],
       ["ctrl+Y", handle(canRedo, redo), HOTKEY_OPTIONS],
     ];
-  }, [history]);
+  }, [canUndo, canRedo, undo, redo]);
 
   useHotkeys(hotkeys, [], true);
 

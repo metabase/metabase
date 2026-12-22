@@ -51,7 +51,13 @@ export function UndoHistoryProvider({
   );
 }
 
-/** The undo history of the page, or `null` outside an `UndoHistoryProvider`. */
-export function useUndoHistory(): UndoHistoryContextValue | null {
-  return useContext(UndoHistoryContext);
+/** The undo history of the page. Throws outside an `UndoHistoryProvider`. */
+export function useUndoHistory(): UndoHistoryContextValue {
+  const history = useContext(UndoHistoryContext);
+  if (history === null) {
+    throw new Error(
+      "useUndoHistory must be used within an UndoHistoryProvider",
+    );
+  }
+  return history;
 }
