@@ -76,6 +76,13 @@
   (let [value (some-> value keyword)]
     (str (name value) (when-let [label (get labels value)] (str " (\"" label "\")")))))
 
+(defn- visibility-text
+  "The Visibility `visibility-type`, with its label, and what it does when that is easy to take for a cause."
+  [visibility-type]
+  (str (with-label visibility-type visibility-labels)
+       (when (= :details-only (some-> visibility-type keyword))
+         ", which hides it only in the table of results: filters still offer it")))
+
 (defn- column-name
   "The column with its schema and table, as [[doctor.common/qualified-name]] gives it."
   [{:keys [table_schema table_name name]}]
@@ -144,7 +151,7 @@
          (when semantic_type (str ", semantic type " (name semantic_type)))
          (when fk_target_field_id (str ", a foreign key to field id " fk_target_field_id)))
     (str "Filtering: " (filtering-text field))
-    (str "Visibility: " (with-label visibility_type visibility-labels))]
+    (str "Visibility: " (visibility-text visibility_type))]
    (when (= :sensitive visibility_type)
      ["Note: A column with the Visibility \"Do not include\" is not offered in the query builder. SQL can still read it."])
    (stored-values-lines field)))
@@ -156,7 +163,7 @@
   (not-empty
    (cond-> []
      (not active)                           (conj "not active")
-     (not= :normal visibility_type)         (conj (str "Visibility " (with-label visibility_type visibility-labels)))
+     (not= :normal visibility_type)         (conj (str "Visibility " (visibility-text visibility_type)))
      (false? preview_display)               (conj "values turned off by a sync")
      (and (filtering-set? has_field_values)
           (not= inferred effective_has_field_values))
@@ -221,31 +228,6 @@
   (str (doctor.common/quoted-name name) " (id " (doctor.common/quoted-name id)
        (when type (str ", " (u/qualified-name type))) ")"))
 
-(defn- source-text
-  "Where the values of `parameter` come from. A widget that offers no list (`no-list-widget`, as [[no-list-widget]]
-  gives it) offers no values, whatever the source."
-  [{:keys [values_source_type values_source_config]} no-list-widget]
-  (if no-list-widget
-    (str "none, the widget is " no-list-widget
-         (when values_source_type (str ", which does not use its values source " (name values_source_type))))
-    (case (some-> values_source_type keyword)
-      nil          "from the connected columns"
-      :static-list (str "from a fixed list of " (count (:values values_source_config)) " values")
-      :card        (if-let [card-id (:card_id values_source_config)]
-                     (let [{:keys [card fallback]} (custom-values/card-source-status values_source_config)]
-                       (if-not card
-                         (str "from question id " card-id ", which does not exist")
-                         (str "from the question " (doctor.common/quoted-name (:name card)) " (id " card-id
-                              "), in collection "
-                              (if-let [collection-id (:collection_id card)] (str "id " collection-id) "\"root\"")
-                              (case fallback
-                                :archived        ", in the trash: the filter uses the connected columns instead"
-                                :no-value-column (str ", whose query no longer returns the column of the values "
-                                                      "source: the filter uses the connected columns instead")
-                                nil))))
-                     "from a question that is not set")
-      (str "from " (name values_source_type)))))
-
 (defn- default-text [{:keys [default]}]
   (if (or (nil? default) (and (coll? default) (empty? default))) "none" "set"))
 
@@ -278,6 +260,16 @@
          " a question that is no longer on its card, so it filters nothing (dashcards "
          (str/join ", " (distinct (map (comp :id first) pairs))) ")")))
 
+(defn- parameter-group
+  "The part of the type of `parameter` before the slash, for example \"number\" of `number/=`."
+  [parameter]
+  (some-> (:type parameter) keyword ((some-fn namespace name))))
+
+(defn- connected-to-sql-variable?
+  "Whether one of the mapping `pairs` of a filter connects it to a basic SQL variable."
+  [pairs]
+  (boolean (some #(= :sql-variable (params/mapping-target-kind (:target (second %)))) pairs)))
+
 (defn- input-box-widget?
   "Whether the widget of `parameter`, of a type with no picker of its own, is an Input box. When its
   `values_query_type` is not set, the dashboard also makes it an Input box when one of its mapping `pairs` connects it
@@ -285,14 +277,14 @@
   [parameter pairs]
   (or (custom-values/input-box? parameter)
       (and (nil? (:values_query_type parameter))
-           (boolean (some #(= :sql-variable (params/mapping-target-kind (:target (second %)))) pairs)))))
+           (connected-to-sql-variable? pairs))))
 
 (defn- no-list-widget
   "The widget of `parameter`, with the mapping `pairs`, as text when it never offers a list of values, else nil."
   [parameter pairs]
-  (let [parameter-group (some-> (:type parameter) keyword ((some-fn namespace name)))]
+  (let [group (parameter-group parameter)]
     ;; `ParameterDropdownWidget.tsx` also picks these widgets by type, before it looks at the values query type
-    (case parameter-group
+    (case group
       "date"          "a date picker"
       "temporal-unit" "a time grouping picker"
       "boolean"       "a true or false picker"
@@ -301,9 +293,49 @@
         "an Input box"
 
         ;; `ParameterDropdownWidget.tsx` gives a number filter a list only with the values query type `list`
-        (and (= "number" parameter-group)
+        (and (= "number" group)
              (= :search (some-> (:values_query_type parameter) keyword)))
         "a plain number input"))))
+
+(defn- suggests-fixed-list?
+  "Whether the number input of `parameter`, with the mapping `pairs`, suggests the values of its fixed list. Only for a
+  `parameter` that has a [[no-list-widget]]."
+  [{:keys [values_source_type values_source_config isMultiSelect] :as parameter} pairs]
+  (and (= "number" (parameter-group parameter))
+       (= :static-list (some-> values_source_type keyword))
+       (boolean (seq (:values values_source_config)))
+       ;; `ParameterDropdownWidget.tsx` gives an Input box for a basic SQL variable a text box, which suggests nothing
+       (or (= :search (some-> (:values_query_type parameter) keyword))
+           (boolean isMultiSelect)
+           (not (connected-to-sql-variable? pairs)))))
+
+(defn- source-text
+  "Where the values of `parameter`, with the mapping `pairs`, come from. A widget that offers no list offers no values,
+  whatever the source, but a number input suggests the values of a fixed list."
+  [{:keys [values_source_type values_source_config] :as parameter} pairs]
+  (if-let [widget (no-list-widget parameter pairs)]
+    (if (suggests-fixed-list? parameter pairs)
+      (str "from a fixed list of " (count (:values values_source_config))
+           " values, but only as suggestions in a number input, not as a dropdown list")
+      (str "none, the widget is " widget
+           (when values_source_type (str ", which does not use its values source " (name values_source_type)))))
+    (case (some-> values_source_type keyword)
+      nil          "from the connected columns"
+      :static-list (str "from a fixed list of " (count (:values values_source_config)) " values")
+      :card        (if-let [card-id (:card_id values_source_config)]
+                     (let [{:keys [card fallback]} (custom-values/card-source-status values_source_config)]
+                       (if-not card
+                         (str "from question id " card-id ", which does not exist")
+                         (str "from the question " (doctor.common/quoted-name (:name card)) " (id " card-id
+                              "), in collection "
+                              (if-let [collection-id (:collection_id card)] (str "id " collection-id) "\"root\"")
+                              (case fallback
+                                :archived        ", in the trash: the filter uses the connected columns instead"
+                                :no-value-column (str ", whose query no longer returns the column of the values "
+                                                      "source: the filter uses the connected columns instead")
+                                nil))))
+                     "from a question that is not set")
+      (str "from " (name values_source_type)))))
 
 (defn- dashboard-label [{:keys [id name]}]
   (str "Dashboard: " (doctor.common/quoted-name name) " (id " id ")"))
@@ -314,7 +346,7 @@
          " filters, " (count cards) " cards with data")]
    (for [{:keys [id values_query_type] :as parameter} (take max-filters parameters)
          :let [{:keys [live stale]} (mappings-of cards id)]]
-     (str "- " (filter-label parameter) ": values " (source-text parameter (no-list-widget parameter live))
+     (str "- " (filter-label parameter) ": values " (source-text parameter live)
           (when values_query_type (str ", values query type " (name values_query_type)))
           ", default " (default-text parameter)
           ", connected to " (count (connected-cards live)) " of " (count cards) " cards"
@@ -347,7 +379,7 @@
                               (str "Column " (column-name field) " (field id " (:id field)
                                    ", table id " (:table_id field)
                                    "): Filtering " (with-label (:effective_has_field_values field) filtering-labels)
-                                   ", Visibility " (some-> (:visibility_type field) name)
+                                   ", Visibility " (visibility-text (:visibility_type field))
                                    (when-not (:active field) ", not active"))
                               (case kind
                                 :sql-variable "A basic SQL variable, no column"
@@ -373,7 +405,7 @@
      [(dashboard-label dashboard)
       (str "Filter: " (filter-label parameter) (when slug (str ", slug " (doctor.common/quoted-name slug))))
       (str "Default: " (default-text parameter))
-      (str "Values: " (source-text parameter no-list))
+      (str "Values: " (source-text parameter pairs))
       (str "Values query type: " (if-let [query-type (:values_query_type parameter)]
                                    (name query-type)
                                    "not set"))

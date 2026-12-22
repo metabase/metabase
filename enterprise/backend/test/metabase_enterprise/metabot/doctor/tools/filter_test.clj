@@ -98,7 +98,10 @@
                                   "of all values\"), where not set would give none"))))
         (is (line-with out (str "- \"NAME\" (field id " (mt/id :venues :name) "): Filtering none (\"Plain input box\"), "
                                 "where not set would give search")))
-        (is (line-with out (str "- \"LATITUDE\" (field id " (mt/id :venues :latitude) "): Visibility details-only")))
+        (testing "and a Visibility that filters ignore says so"
+          (is (line-with out (str "- \"LATITUDE\" (field id " (mt/id :venues :latitude) "): Visibility details-only "
+                                  "(\"Only in detail views\"), which hides it only in the table of results: filters "
+                                  "still offer it"))))
         (is (not (line-with out "- \"PRICE\""))))
       (testing "active columns come first, so that the cut at the limit keeps them"
         (is (= ["NAME" "CATEGORY_ID" "LATITUDE" "ID"]
@@ -111,6 +114,9 @@
                  :model/Card {sql-card-id :id} {:name          "Source list"
                                                 :collection_id collection-id
                                                 :dataset_query (table-query :categories)}
+                 :model/Card {trashed-id :id} {:name          "Trashed list"
+                                               :archived      true
+                                               :dataset_query (table-query :categories)}
                  :model/Dashboard {dashboard-id :id}
                  {:name       "Sales"
                   :parameters [{:id "p1" :slug "category" :name "Category" :type :string/=}
@@ -124,7 +130,11 @@
                                {:id "p4" :slug "venue" :name "Venue" :type :string/=
                                 :values_source_type "card"
                                 :values_source_config {:card_id     sql-card-id
-                                                       :value_field [:field (mt/id :venues :name) nil]}}]}
+                                                       :value_field [:field (mt/id :venues :name) nil]}}
+                               {:id "p5" :slug "old" :name "Old" :type :string/=
+                                :values_source_type "card"
+                                :values_source_config {:card_id     trashed-id
+                                                       :value_field [:field (mt/id :categories :name) nil]}}]}
                  :model/Card {venues-id :id} {:name "Venues" :dataset_query (table-query :venues)}
                  :model/Card {categories-id :id} {:name "Categories" :dataset_query (table-query :categories)}
                  :model/Card {checkins-id :id} {:name "Checkins" :dataset_query (table-query :checkins)}
@@ -139,11 +149,17 @@
                  :model/DashboardCard {checkins-dc :id} {:dashboard_id dashboard-id :card_id checkins-id}]
     (testing "the overview lists each filter with its source and how many cards it is connected to"
       (let [out (run-tool {:dashboard_id dashboard-id})]
-        (is (str/starts-with? out (str "Dashboard: \"Sales\" (id " dashboard-id "), 4 filters, 3 cards with data")))
+        (is (str/starts-with? out (str "Dashboard: \"Sales\" (id " dashboard-id "), 5 filters, 3 cards with data")))
         (is (line-with out "- \"Category\" (id \"p1\", string/=): values from the connected columns, default none, connected to 2 of 3 cards"))
         (is (line-with out "- \"Price\" (id \"p2\", number/=): values from a fixed list of 2 values, default set, connected to 0 of 3 cards"))
         (is (line-with out (str "- \"Name\" (id \"p3\", string/=): values from the question \"Source list\" (id "
                                 sql-card-id "), in collection id " collection-id ", default none")))
+        (testing "a question in the trash: the connected columns"
+          (let [trashed (str "from the question \"Trashed list\" (id " trashed-id "), in collection \"root\", in the "
+                             "trash: the filter uses the connected columns instead")]
+            (is (line-with out (str "- \"Old\" (id \"p5\", string/=): values " trashed ", default none")))
+            (is (= (str "Values: " trashed)
+                   (line-with (run-tool {:dashboard_id dashboard-id :filter "old"}) "Values:")))))
         (testing "a question that no longer returns the column of the values source: the connected columns"
           (is (line-with out (str "- \"Venue\" (id \"p4\", string/=): values from the question \"Source list\" (id "
                                   sql-card-id "), in collection id " collection-id ", whose query no longer returns "
@@ -257,13 +273,20 @@
                  :model/Dashboard {dashboard-id :id}
                  {:name       "SQL"
                   :parameters [{:id "c" :slug "category" :name "Category" :type :number/=}
-                               {:id "n" :slug "name" :name "Name" :type :string/=}]}
+                               {:id "n" :slug "name" :name "Name" :type :string/=}
+                               {:id "x" :slug "fixed" :name "Fixed" :type :number/=
+                                :values_source_type "static-list" :values_source_config {:values [1 2]}}]}
                  :model/DashboardCard _
                  {:dashboard_id dashboard-id :card_id sql-id
                   :parameter_mappings [{:parameter_id "c" :card_id sql-id
                                         :target [:dimension [:template-tag "category"]]}
                                        {:parameter_id "n" :card_id sql-id
+                                        :target [:variable [:template-tag "name"]]}
+                                       {:parameter_id "x" :card_id sql-id
                                         :target [:variable [:template-tag "name"]]}]}]
+    (testing "a number filter connected to a basic variable is a text box, which suggests no fixed list"
+      (is (= "Values: none, the widget is an Input box, which does not use its values source static-list"
+             (line-with (run-tool {:dashboard_id dashboard-id :filter "x"}) "Values:"))))
     (testing "a field filter resolves to its column"
       (is (line-with (run-tool {:dashboard_id dashboard-id :filter "c"})
                      (str "- Column \"PUBLIC\".\"VENUES\".\"CATEGORY_ID\" (field id " (mt/id :venues :category_id)))))
@@ -369,6 +392,45 @@
         (testing "the statements of one filter do not grow with the cards it is connected to"
           (is (= two (counted))))))))
 
+(deftest dashboard-statement-count-of-different-cards-test
+  (testing "the statements of one filter do not grow with the different cards that it is connected to by column name"
+    (let [source   (fn [table]
+                     (let [query (table-query table)]
+                       {:dataset_query query :result_metadata (lib/returned-columns query)}))
+          mp       (mt/metadata-provider)
+          on       (fn [source-id] {:dataset_query (lib/query mp (lib.metadata/card mp source-id))})
+          connect  (fn [dashboard-id card-id]
+                     {:dashboard_id       dashboard-id
+                      :card_id            card-id
+                      :parameter_mappings [{:parameter_id "i" :card_id card-id
+                                            :target [:dimension [:field "ID" {:base-type :type/Integer}]]}]})
+          filters  {:parameters [{:id "i" :slug "id" :name "ID" :type :number/=}]}]
+      (mt/with-temp [:model/Card {venues :id}     (source :venues)
+                     :model/Card {categories :id} (source :categories)
+                     :model/Card {checkins :id}   (source :checkins)
+                     :model/Card {card-1 :id}     (on venues)
+                     :model/Card {card-2 :id}     (on checkins)
+                     :model/Card {card-3 :id}     (on categories)
+                     :model/Dashboard {two :id}   filters
+                     :model/Dashboard {three :id} filters
+                     :model/DashboardCard _ (connect two card-1)
+                     :model/DashboardCard _ (connect two card-2)
+                     :model/DashboardCard _ (connect three card-1)
+                     :model/DashboardCard _ (connect three card-2)
+                     :model/DashboardCard _ (connect three card-3)]
+        (let [ids     (mapv #(mt/id % :id) [:venues :checkins :categories])
+              counted (fn [dashboard-id field-ids]
+                        (t2/with-call-count [call-count]
+                          (let [out (run-tool {:dashboard_id dashboard-id})]
+                            (doseq [field-id field-ids]
+                              (is (line-with out (str "(field id " field-id ",")))))
+                          (call-count)))]
+          (counted two (take 2 ids))
+          ;; two cards, not one: columns of more than one table take one more statement, for their foreign keys. Both
+          ;; dashboards have a foreign key to a table of no card, which takes one statement for all such tables.
+          (is (= (counted two (take 2 ids))
+                 (counted three ids))))))))
+
 (deftest input-box-test
   (mt/with-temp [:model/Card {card-id :id} {:name "Old list" :dataset_query (table-query :categories) :archived true}
                  :model/Dashboard {dashboard-id :id}
@@ -396,14 +458,19 @@
                   :parameters [{:id "s" :slug "s" :name "Searched" :type :number/= :values_query_type "search"}
                                {:id "f" :slug "f" :name "Fixed" :type :number/= :values_query_type "search"
                                 :values_source_type "static-list" :values_source_config {:values [1 2]}}
+                               {:id "b" :slug "b" :name "Between" :type :number/between
+                                :values_source_type "static-list" :values_source_config {:values [1 2]}}
                                {:id "l" :slug "l" :name "Listed" :type :number/= :values_query_type "list"}
                                {:id "n" :slug "n" :name "None" :type :number/= :values_query_type "none"}
                                {:id "t" :slug "t" :name "Text" :type :string/= :values_query_type "search"}]}]
     (let [out (run-tool {:dashboard_id dashboard-id})]
-      (testing "a number filter set to Search box is a plain number input, whatever its values source"
+      (testing "a number filter set to Search box is a number input, which only suggests the values of a fixed list"
         (is (line-with out "- \"Searched\" (id \"s\", number/=): values none, the widget is a plain number input,"))
-        (is (line-with out (str "- \"Fixed\" (id \"f\", number/=): values none, the widget is a plain number input, "
-                                "which does not use its values source static-list"))))
+        (is (line-with out (str "- \"Fixed\" (id \"f\", number/=): values from a fixed list of 2 values, but only as "
+                                "suggestions in a number input, not as a dropdown list"))))
+      (testing "also when it is an Input box"
+        (is (line-with out (str "- \"Between\" (id \"b\", number/between): values from a fixed list of 2 values, but "
+                                "only as suggestions in a number input"))))
       (testing "the other settings of a number filter, and Search box on a text filter, keep their text"
         (is (line-with out "- \"Listed\" (id \"l\", number/=): values from the connected columns"))
         (is (line-with out "- \"None\" (id \"n\", number/=): values none, the widget is an Input box"))

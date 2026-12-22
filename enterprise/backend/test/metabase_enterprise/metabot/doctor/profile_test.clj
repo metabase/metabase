@@ -206,7 +206,8 @@
                   (str "A guest embed is a modular embed or a React SDK component, such as StaticDashboard, that "
                        "loads with a signed token")
                   "When the values come from the connected columns, \"Dropdown list\" and \"Search box\" don't decide"
-                  "On a number filter, \"Search box\" gives a plain number input with no list"
+                  "On a number filter, \"Search box\" gives a number input with no dropdown list"
+                  "Only \"Do not include\" hides a column from filters and the query builder"
                   "In an embed where a locked parameter limits rows, read EXIT-B1 first"
                   "Do not ask the admin for what it shows"
                   "scheduled scans and re-scans of the table or the database skip it"
