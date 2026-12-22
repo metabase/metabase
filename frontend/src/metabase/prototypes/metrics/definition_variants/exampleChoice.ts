@@ -36,7 +36,6 @@ const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
   "v8-notebook-picker": V3_EXAMPLES,
   "v8-beside-chart": V3_EXAMPLES,
   "v7-one-page": V3_EXAMPLES,
-  "v7-tabs": V3_EXAMPLES,
   "v7-step-title": V3_EXAMPLES,
   "v7-bottom-bar": V3_EXAMPLES,
   "popover-c": V3_EXAMPLES,
@@ -73,8 +72,10 @@ export function pickerExamples(variant: PrototypeVariant) {
 const CHOICES = new SessionStore<string>();
 
 /** Opens a metric as itself, even when it's named after an example. */
-export const chooseNoExample = (variant: PrototypeVariant, cardId: CardId) =>
-  CHOICES.set(`${variant}:${cardId}`, "");
+export const chooseNoExample = (
+  variant: PrototypeVariant,
+  cardId: CardId | string,
+) => CHOICES.set(`${variant}:${cardId}`, "");
 
 /** Where a saved metric's definition is kept for the session. */
 export const definitionSessionKey = (

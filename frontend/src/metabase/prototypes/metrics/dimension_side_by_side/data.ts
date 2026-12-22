@@ -438,14 +438,22 @@ export function withTimeDimension(
         dimension.kind === "date" && columnOf(dimension)?.via === undefined,
     ),
   );
-  const hasTime = dimensions.some((dimension) => dimension.kind === "date");
-  if (hasTime || ownDates.some((date) => date === undefined)) {
+  // A row that was just added has a type, but isn't a time axis yet.
+  const hasTime = dimensions.some(
+    (dimension) => dimension.kind === "date" && !isEmptyDimension(dimension),
+  );
+  if (
+    terms.length === 0 ||
+    hasTime ||
+    ownDates.some((date) => date === undefined)
+  ) {
     return dimensions;
   }
   const time: MetricDimension = {
     id: "time",
     name: "Time",
     kind: "date",
+    auto: true,
     members: Object.fromEntries(
       terms.map((term, index) => [term.id, ownDates[index]?.id ?? ""]),
     ),
@@ -578,6 +586,33 @@ export function termsOfFormula(
   });
 }
 
+/**
+ * The column each measure in the formula takes for a dimension, in the order the
+ * chart reads them. A metric that is math itself stands for its own measures.
+ */
+export function chartColumnsOf(
+  { formula }: MetricDraft,
+  members: MetricDimension["members"],
+  source: TermSource,
+): (string | undefined)[] {
+  return formula.flatMap((token) => {
+    if (token.kind !== "term") {
+      return [];
+    }
+    const termId = token.measureId;
+    // Without the term's prefix from `termsOfFormula`.
+    const columnId = members[termId]?.slice(termId.length + 1);
+    const inner = source.inner(termId);
+    if (!inner) {
+      return [columnId];
+    }
+    const shared = autoMatches(termsOfFormula(inner, source)).find(
+      ({ id }) => id === columnId,
+    );
+    return chartColumnsOf(inner, shared?.members ?? {}, source);
+  });
+}
+
 /** A new metric's dimensions, with the terms they were mapped for. */
 export type NewMetricMapping = {
   terms: Term[];
@@ -638,13 +673,21 @@ export function remapDimensions(
   terms: Term[],
 ): NewMetricMapping {
   if (!previous) {
-    return { terms, dimensions: withUniqueNames(autoMatches(terms), terms) };
+    return {
+      terms,
+      dimensions: withUniqueNames(
+        withTimeDimension(terms, autoMatches(terms)),
+        terms,
+      ),
+    };
   }
   const previousColumns = columnIdsOf(previous.dimensions);
   const removedColumns = new Set(
-    [...columnIdsOf(autoMatches(previous.terms))].filter(
-      (id) => !previousColumns.has(id),
-    ),
+    [
+      ...columnIdsOf(
+        withTimeDimension(previous.terms, autoMatches(previous.terms)),
+      ),
+    ].filter((id) => !previousColumns.has(id)),
   );
 
   const used = columnIdsOf(previous.dimensions.filter(({ auto }) => !auto));
@@ -680,8 +723,14 @@ export function remapDimensions(
       return isEmptyDimension(remapped) ? [] : [remapped];
     });
 
-  const matched = autoMatches(terms, used).filter(
+  // The Time row is made again, so a new term's date joins it, unless the
+  // author removed it or made a date row of their own.
+  const matched = withTimeDimension(terms, [
+    ...authored,
+    ...autoMatches(terms, used),
+  ]).filter(
     (match) =>
+      match.auto &&
       !Object.values(match.members).some((id) => removedColumns.has(id)) &&
       !authored.some(({ id }) => id === match.id),
   );

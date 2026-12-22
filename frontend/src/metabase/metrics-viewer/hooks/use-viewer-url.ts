@@ -210,7 +210,10 @@ export function useViewerUrl(
       const url = isPrototype
         ? `${window.location.pathname}${window.location.search}#${hash}`
         : Urls.metricsViewer(hash);
-      if (!window.location.hash) {
+      // On the New metric page, Cancel goes back one entry, which has to leave the page.
+      const isNewMetric =
+        window.location.pathname === "/data-studio/library/metrics/new";
+      if (!window.location.hash || isNewMetric) {
         navigate(url, { replace: true });
       } else {
         navigate(url);

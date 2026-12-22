@@ -60,6 +60,10 @@ const DIMENSION_ROW = "3.25rem";
 const MAX_TOP_SHARE = 2 / 3;
 const NAME_PLACEHOLDER = "Name this dimension";
 
+/** What a dimension is called after its first column, without the foreign key. */
+const columnNameOf = ({ columns, label }: Dimension) =>
+  columns[0]?.column ?? label;
+
 /**
  * Components side by side, the metric's dimensions as rows across them: one
  * row per dimension, a cell per component. Below, each component's columns
@@ -204,7 +208,21 @@ export function V5SideBySide({
     if (Object.keys(members).length === 0) {
       setDimensions(dimensions.filter(({ id }) => id !== dimension.id));
     } else {
-      replace(dimension.id, { auto: false, members });
+      // The row's first column sets its type.
+      const isOnlyColumn = member != null && Object.keys(others).length === 0;
+      const kind = isOnlyColumn ? member.kind : dimension.kind;
+      // An unnamed row is named after its first column, until the author types a name.
+      const previous = terms
+        .find(({ id }) => id === termId)
+        ?.dimensions.find(({ id }) => id === dimension.members[termId]);
+      const isNameAutomatic =
+        !dimension.name.trim() ||
+        (isOnlyColumn &&
+          previous != null &&
+          dimension.name === columnNameOf(previous));
+      const name =
+        member && isNameAutomatic ? columnNameOf(member) : dimension.name;
+      replace(dimension.id, { name, kind, auto: false, members });
     }
   };
   const handleFreeClick = (endpoint: Endpoint) => {
@@ -222,7 +240,7 @@ export function V5SideBySide({
       ...dimensions,
       {
         id: `new-${Date.now()}`,
-        name: selected.dimension.columns[0]?.column ?? selected.dimension.label,
+        name: columnNameOf(selected.dimension),
         kind: selected.dimension.kind,
         members: {
           [selected.termId]: selected.dimension.id,
@@ -259,14 +277,19 @@ export function V5SideBySide({
       }
     });
     if (dimension) {
-      replace(dimension.id, { kind: column.kind, auto: false, members });
+      replace(dimension.id, {
+        name: dimension.name.trim() ? dimension.name : columnNameOf(column),
+        kind: column.kind,
+        auto: false,
+        members,
+      });
       return;
     }
     setDimensions([
       ...dimensions,
       {
         id: `new-${Date.now()}`,
-        name: column.columns[0]?.column ?? column.label,
+        name: columnNameOf(column),
         kind: column.kind,
         members,
       },
@@ -770,6 +793,7 @@ function DimensionRow({
           >
             <ColumnPicker
               term={term}
+              terms={terms}
               dimension={dimension}
               member={member}
               taken={taken}
@@ -921,6 +945,7 @@ function ColumnName({ dimension }: { dimension: Dimension }) {
 /** The component's columns, its own first, then each foreign key's under it. */
 function ColumnPicker({
   term,
+  terms,
   dimension,
   member,
   taken,
@@ -928,14 +953,20 @@ function ColumnPicker({
   children,
 }: {
   term: Term;
+  terms: Term[];
   dimension: MetricDimension;
   member: Dimension | undefined;
   taken: Set<string>;
   onPick: (member: Dimension | null) => void;
   children: ReactNode;
 }) {
+  // The other terms' columns set the row's type. Until there's one, any column
+  // fits that another term has a match for, as under Not in this metric.
+  const hasType = Object.keys(dimension.members).some((id) => id !== term.id);
   const fits = (candidate: Dimension) =>
-    candidate.kind === dimension.kind &&
+    (hasType
+      ? candidate.kind === dimension.kind
+      : !isUnmatchable(terms, term, candidate)) &&
     (candidate.id === member?.id || !taken.has(candidate.id));
   const own = term.dimensions.filter(({ columns }) => !columns[0]?.via);
   const fks = [
@@ -944,9 +975,7 @@ function ColumnPicker({
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
   const matches = (candidate: Dimension) =>
-    (candidate.columns[0]?.column ?? candidate.label)
-      .toLowerCase()
-      .includes(query);
+    columnNameOf(candidate).toLowerCase().includes(query);
   const item = (candidate: Dimension) => (
     <Menu.Item
       key={candidate.id}
@@ -957,7 +986,7 @@ function ColumnPicker({
       }
       onClick={() => onPick(candidate)}
     >
-      {candidate.columns[0]?.column ?? candidate.label}
+      {columnNameOf(candidate)}
     </Menu.Item>
   );
   const sections = [

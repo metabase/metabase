@@ -23,7 +23,10 @@ import {
 } from "metabase/common/metrics/definition-prototype";
 import { NewMetricPage } from "metabase/metrics/pages/NewMetricPage";
 import { DefinitionVariantBar } from "metabase/prototypes/metrics/definition_variants/DefinitionVariantBar";
-import { useChosenExample } from "metabase/prototypes/metrics/definition_variants/exampleChoice";
+import {
+  chooseNoExample,
+  useChosenExample,
+} from "metabase/prototypes/metrics/definition_variants/exampleChoice";
 import { FiltersInPillNewMetric } from "metabase/prototypes/metrics/pill_filters_v3/MetricEditorPrototype";
 import type { DimensionsLayout } from "metabase/prototypes/metrics/pill_filters_v3/NewMetricSteps";
 import { useLocation, useNavigate } from "metabase/router";
@@ -36,9 +39,8 @@ const EXAMPLE_SCOPE = "new";
 /** The variants that map the dimensions while creating the metric. */
 const DIMENSIONS_LAYOUTS: Partial<Record<NewMetricVariant, DimensionsLayout>> =
   {
-    v7: "step",
+    v7: "tabs",
     "v7-one-page": "below",
-    "v7-tabs": "tabs",
     "v7-step-title": "titled-step",
     "v7-bottom-bar": "bottom-bar",
   };
@@ -94,18 +96,19 @@ export function DataStudioNewMetricPage() {
                       name: collection?.name ?? t`Our analytics`,
                     }}
                     onCancel={() => navigate(-1)}
+                    // The next new metric is blank, not the example picked here.
+                    onCancelled={() => chooseNoExample(variant, EXAMPLE_SCOPE)}
                     openedIn={openedIn}
                     onCreated={(cardId) => {
                       setDefinitionVariant(openedIn);
                       navigate(dataStudioMetricUrls.query(cardId));
                     }}
-                    renderHeader={(actions, nameInput, tabs) => (
+                    renderHeader={(actions, nameInput) => (
                       <PaneHeader
                         showAppSwitcher
                         icon="metric"
                         title={nameInput}
                         breadcrumbs={breadcrumbs}
-                        tabs={tabs}
                         actions={actions}
                       />
                     )}

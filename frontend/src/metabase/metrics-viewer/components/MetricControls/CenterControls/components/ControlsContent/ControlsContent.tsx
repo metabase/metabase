@@ -2,6 +2,8 @@ import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { getDimensionIcon } from "metabase/common/utils/columns";
+import { useOwnDimensionCategories } from "metabase/metrics-viewer/components/DimensionPickerSidebar/own-dimensions";
+import { hasSameDimensions } from "metabase/metrics-viewer/components/DimensionPickerSidebar/utils";
 import { useMetricsViewerContext } from "metabase/metrics-viewer/context";
 import type { MetricsViewerDimensionBreakoutProjectionConfig } from "metabase/metrics-viewer/types";
 import {
@@ -104,10 +106,18 @@ export function ControlsContent(props: ControlsContentProps) {
     [updateProjectionConfig],
   );
 
+  const ownCategories = useOwnDimensionCategories();
+  const ownLabel =
+    dimensionBreakout &&
+    ownCategories?.find((category) =>
+      hasSameDimensions(category, dimensionBreakout),
+    )?.name;
   const columnPickerLabel =
+    ownLabel ??
     (dimensionBreakout
       ? getDimensionBreakoutLabel(dimensionBreakout, definitions, metricSlots)
-      : null) ?? t`Select column`;
+      : null) ??
+    t`Select column`;
   const dimensionFilter = dimensionBreakout?.projectionConfig.dimensionFilter;
 
   return (

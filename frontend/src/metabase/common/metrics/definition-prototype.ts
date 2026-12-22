@@ -59,7 +59,6 @@ const POPOVER_STYLES = {
   "v8-beside-chart": "sidebar",
   v9: "sidebar",
   "v7-one-page": "pill-expression",
-  "v7-tabs": "pill-expression",
   "v7-step-title": "pill-expression",
   "v7-bottom-bar": "pill-expression",
   "popover-c": "drill",
@@ -171,15 +170,14 @@ export function useDefinitionVariant(): DefinitionVariant {
 }
 
 /**
- * The New metric page's own choice. The `v7…` values are V8 now; `v7` is
- * the one with the stepper.
+ * The New metric page's own choice. The `v7…` values are V8 now; `v7` has
+ * Definition and Dimensions as tabs.
  */
 export const NEW_METRIC_VARIANTS = [
   { value: "v7", label: "V8", iteration: 8 },
   { value: "v7-step-title", label: "V8 step title", iteration: 8 },
   { value: "v7-bottom-bar", label: "V8 bottom bar", iteration: 8 },
   { value: "v7-one-page", label: "V8 one page", iteration: 8 },
-  { value: "v7-tabs", label: "V8 tabs", iteration: 8 },
   { value: "v6", label: "V6", iteration: 6 },
   { value: "v5", label: "V5", iteration: 5 },
   { value: "filters-in-pill", label: "V4", iteration: 4 },
