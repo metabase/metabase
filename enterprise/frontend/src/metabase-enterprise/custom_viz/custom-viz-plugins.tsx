@@ -78,66 +78,6 @@ const inFlightPluginLoads = new Map<
   }
 >();
 
-// Each guest token has its own plugin list, but all embeds of an SDK page share
-// the visualizations registry: these are the mounted charts that still need a
-// display.
-const guestChartsByDisplay = new Map<VisualizationDisplay, Set<symbol>>();
-// Charts whose list lacks the display while one of the above keeps it: each is
-// told once the last of those is gone.
-const waitingChartsByDisplay = new Map<VisualizationDisplay, Set<() => void>>();
-
-/**
- * Unregisters a display that the list of a guest token no longer has, unless
- * another guest embed on the page still shows it. Returns `true` until that is
- * settled, so that the chart mounts again with its fallback.
- */
-function useReleaseGuestDisplay(
-  token: EntityToken | null | undefined,
-  display: string | undefined,
-  plugins: CustomVizPluginRuntime[] | undefined,
-): boolean {
-  const guestDisplay =
-    token && plugins && isCustomVizDisplay(display) ? display : undefined;
-  const isListed = Boolean(
-    plugins?.some((plugin) => getCustomPluginIdentifier(plugin) === display),
-  );
-  const [attempt, setAttempt] = useState(0);
-  const missingKey =
-    guestDisplay && !isListed ? `${token}:${guestDisplay}:${attempt}` : null;
-  const [settledKey, setSettledKey] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!guestDisplay) {
-      return;
-    }
-    const charts = guestChartsByDisplay.get(guestDisplay) ?? new Set();
-    if (isListed) {
-      const chart = Symbol(guestDisplay);
-      guestChartsByDisplay.set(guestDisplay, charts.add(chart));
-      setSettledKey(null);
-      return () => {
-        charts.delete(chart);
-        if (charts.size === 0) {
-          waitingChartsByDisplay.get(guestDisplay)?.forEach((retry) => retry());
-        }
-      };
-    }
-    setSettledKey(missingKey);
-    if (charts.size === 0) {
-      unregisterCustomVizDisplay(guestDisplay);
-      return;
-    }
-    const waiting = waitingChartsByDisplay.get(guestDisplay) ?? new Set();
-    const retry = () => setAttempt((count) => count + 1);
-    waitingChartsByDisplay.set(guestDisplay, waiting.add(retry));
-    return () => {
-      waiting.delete(retry);
-    };
-  }, [guestDisplay, isListed, missingKey]);
-
-  return missingKey !== null && missingKey !== settledKey;
-}
-
 /**
  * Remove a previously-loaded custom-viz display from the global
  * visualizations registry and drop its load/failure cache entries, so a
@@ -319,7 +259,6 @@ export function useAutoLoadCustomVizPlugin(
   }, [display, plugins, load]);
 
   useCustomVizDevReload(display, plugins, setLoading, onMessage, sandboxMode);
-  const isReleasing = useReleaseGuestDisplay(token, display, plugins);
 
   // `loading` state drives re-renders when async load completes.
   // Without it, the Map-based check alone wouldn't trigger a re-render.
@@ -346,11 +285,12 @@ export function useAutoLoadCustomVizPlugin(
     plugins &&
     !plugins.find((p) => `custom:${p.identifier}` === display)
   ) {
-    // another guest embed on the page may still show it
+    // Not for guests: each token has its own list, but all embeds on an SDK
+    // page share the registry, so a loaded display stays until a page reload.
     if (!token) {
       unregisterCustomVizDisplay(display);
     }
-    return { loading: isReleasing };
+    return { loading: false };
   }
 
   const matchedPlugin = needsCustomViz
