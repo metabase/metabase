@@ -89,7 +89,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['uberjar - build'] }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
@@ -100,67 +100,26 @@ jobs:
       - uses: ./.github/actions/prepare-backend
         with:
           java-version: '25'
-      - name: Build once, measure overlap and check both packers
+      - name: Build once, measure overlap and compare selective profiles
         shell: bash
         run: |
           work=$(mktemp -d -- "$RUNNER_TEMP/compact-ee.XXXXXX")
           trap 'rm -rf -- "$work"' EXIT
           stock="$PWD/target/uberjar/metabase.jar"
           staged="$work/staged.jar"
-          serial="$work/serial.jar"
-
           shadow_status=0
           bash bin/build/compact-ee-parallel.sh "$staged" 2>&1 | tee "$work/shadow.log" || shadow_status=$?
           grep -E '^(Compact EE |Reused |Classes-hot entry)' "$work/shadow.log" | tee -a "$GITHUB_STEP_SUMMARY" || true
           if (( shadow_status != 0 )); then exit "$shadow_status"; fi
 
-          export COMPACT_LAZY=true
-          TIMEFORMAT='%3R'
-          { time bash bin/build/compact-ee.sh "$stock" "$serial" 2>&3; } 3>&2 2> "$work/serial.seconds"
-          serial_seconds=$(< "$work/serial.seconds")
-          echo "Serial classes-hot repack incl. javac: $serial_seconds s" | tee -a "$GITHUB_STEP_SUMMARY"
-          java -Djava.io.tmpdir="$work" --enable-native-access=ALL-UNNAMED -cp "$stock" \
-            bin/build/CompactEe.java verify "$stock" "$serial" | tee -a "$GITHUB_STEP_SUMMARY"
-          python3 bin/build/compact-ee-benchmark.py "$stock" "$staged" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -- "$work/profiles"
+          bash bin/build/compact-ee-profiles.sh "$stock" "$work/profiles" "$staged" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
-          command -v zstd || { echo 'The transport experiment needs zstd on PATH'; exit 1; }
-          export COMPACT_NATIVE="$work/transport"
-          c++ -std=c++17 -O3 -pthread bin/build/compact-ee-transport.cpp -lz -o "$COMPACT_NATIVE"
-          stock_bytes=$(stat -c %s "$stock")
-          stock_sha=$(sha256sum < "$stock")
-          {
-            echo '### Lossless EE JAR transport (single-transfer break-even, no transfer measured)'
-            c++ --version | awk 'NR == 1'
-            python3 --version
-            "$COMPACT_NATIVE" version
-            zstd --version
-            echo "Stock: $stock_bytes bytes, SHA-256 ${stock_sha%% *}"
-            echo '| Trial | Pack (s) | Restore (s) | Archive (bytes) | Stock size (%) | Break-even (Mbps) |'
-            echo '| --- | --- | --- | --- | --- | --- |'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          wire="$work/transport.zst"
-          restored="$work/restored.jar"
-          for trial in 1 2 3; do
-            { time python3 bin/build/compact-ee-transport.py pack "$stock" "$wire" 2>&3; } 3>&2 2> "$work/pack.seconds"
-            { time python3 bin/build/compact-ee-transport.py restore "$wire" "$restored" 2>&3; } 3>&2 2> "$work/restore.seconds"
-            cmp "$stock" "$restored"
-            restored_sha=$(sha256sum < "$restored")
-            test "$restored_sha" = "$stock_sha"
-            awk -v trial="$trial" -v pack="$(< "$work/pack.seconds")" -v restore="$(< "$work/restore.seconds")" \
-              -v bytes="$(stat -c %s "$wire")" -v stock="$stock_bytes" '
-              BEGIN {
-                printf "| %d | %.3f | %.3f | %d | %.2f | %.1f |\n", trial, pack, restore, bytes,
-                  100 * bytes / stock, 8 * (stock - bytes) / (1000000 * (pack + restore))
-              }
-            ' | tee -a "$GITHUB_STEP_SUMMARY"
-            rm -- "$wire" "$restored"
-          done
-
-          awk -v serial="$serial_seconds" '
+          awk '
             /^Compact EE timing: post-stock residual:/ { residual = $6; found = 1 }
             END {
-              if (!found || residual > 10 || residual >= serial) {
-                print "Staged repack must finish within 10 s after stock and beat the same-stock serial repack" > "/dev/stderr"
+              if (!found || residual > 10) {
+                print "Staged repack must finish within 10 s after stock" > "/dev/stderr"
                 exit 1
               }
             }

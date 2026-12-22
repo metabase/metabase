@@ -40,12 +40,46 @@ public final class CompactEe {
     private static final Pattern ZSTD_NATIVE = Pattern.compile("[^/]+/[^/]+/libzstd-jni-.*");
     private static final Pattern VERSIONED = Pattern.compile("META-INF/versions/\\d+/(.+)");
 
+    private enum Profile {
+        SMALL, MEDIUM, LARGE, CLASSES_HOT;
+
+        private static final List<String> SMALL_PACKAGES = List.of(
+                "clojure/", "tech/", "malli/", "toucan2/", "ham_fisted/", "taoensso/", "it/",
+                "org/opensaml/", "org/bouncycastle/", "org/openxmlformats/", "io/opentelemetry/", "com/databricks/");
+
+        static Profile selected() {
+            var name = System.getenv("COMPACT_PROFILE");
+            if (name == null) {
+                return CLASSES_HOT;
+            }
+            return switch (name) {
+                case "small" -> SMALL;
+                case "medium" -> MEDIUM;
+                case "large" -> LARGE;
+                default -> throw new IllegalArgumentException("Expected COMPACT_PROFILE=small, medium or large");
+            };
+        }
+
+        boolean includesClass(String name) {
+            if (this == CLASSES_HOT) {
+                return true;
+            }
+            for (var prefix : SMALL_PACKAGES) {
+                if (name.startsWith(prefix)) {
+                    return true;
+                }
+            }
+            return (this != SMALL && (name.startsWith("com/oracle/") || name.startsWith("software/amazon/")))
+                    || (this == LARGE && name.startsWith("org/apache/"));
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         switch (args[0]) {
             case "pack" -> pack(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]),
                     "true".equals(System.getenv("COMPACT_LAZY")));
-            case "verify" -> verify(Path.of(args[1]), Path.of(args[2]));
-            case "stage" -> stage(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
+            case "verify" -> verify(Path.of(args[1]), Path.of(args[2]), Profile.selected());
+            case "stage" -> stage(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), Profile.selected());
             default -> throw new IllegalArgumentException("Expected pack, verify or stage");
         }
     }
@@ -54,7 +88,7 @@ public final class CompactEe {
         return name.startsWith("com/github/luben/zstd/") || ZSTD_NATIVE.matcher(name).matches();
     }
 
-    private static boolean hot(String name) {
+    private static boolean hot(String name, Profile profile) {
         var version = VERSIONED.matcher(name);
         if (version.matches()) {
             name = version.group(1);
@@ -63,7 +97,8 @@ public final class CompactEe {
             return false;
         }
         // Plugin discovery, Instance Analytics and GraalPy read the JAR that holds the sentinel.
-        return name.endsWith(".class") || name.equals(JarFile.MANIFEST_NAME) || name.equals(".keep-me")
+        return (name.endsWith(".class") && profile.includesClass(name))
+                || name.equals(JarFile.MANIFEST_NAME) || name.equals(".keep-me")
                 || name.startsWith("metabase/") || name.startsWith("metabase_enterprise/")
                 || name.startsWith("instance_analytics/")
                 || name.startsWith("python-sources/") || name.startsWith("META-INF/resources/");
@@ -117,7 +152,7 @@ public final class CompactEe {
                 try (var outer = new ZipArchiveOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)))) {
                     writeOuterHeader(outer, source.getManifest(), classes, lazy);
                     coldStart = System.nanoTime();
-                    copyCold(input, outer, lazy);
+                    copyCold(input, outer, lazy, Profile.CLASSES_HOT);
                     hotStart = System.nanoTime();
                     openPayload(outer);
                     try (var zstd = zstdFrame(outer, 4);
@@ -125,7 +160,7 @@ public final class CompactEe {
                         inner.setComment(source.getComment());
                         for (var entries = source.entries(); entries.hasMoreElements();) {
                             var entry = entries.nextElement();
-                            if (!lazy || hot(entry.getName())) {
+                            if (!lazy || hot(entry.getName(), Profile.CLASSES_HOT)) {
                                 copyStoredEntry(source, entry, inner);
                             }
                         }
@@ -155,7 +190,8 @@ public final class CompactEe {
         outer.closeArchiveEntry();
     }
 
-    private static void copyCold(Path input, ZipArchiveOutputStream outer, boolean lazy) throws IOException {
+    private static void copyCold(Path input, ZipArchiveOutputStream outer, boolean lazy, Profile profile)
+            throws IOException {
         try (var raw = openRawZip(input)) {
             for (var entries = raw.getEntries(); entries.hasMoreElements();) {
                 var entry = entries.nextElement();
@@ -165,7 +201,7 @@ public final class CompactEe {
                 if (baseName.equals(LAUNCHER) || baseName.equals(PAYLOAD)) {
                     throw new IOException("Input entry conflicts with compact launcher: " + name);
                 }
-                if (lazy ? !hot(name) : zstdBootstrap(name)) {
+                if (lazy ? !hot(name, profile) : zstdBootstrap(name)) {
                     try (var bytes = raw.getRawInputStream(entry)) {
                         outer.addRawArchiveEntry(entry, bytes);
                     }
@@ -184,19 +220,19 @@ public final class CompactEe {
         return new ZstdOutputStream(CloseShieldOutputStream.wrap(bytes), 10).setLong(27).setWorkers(workers);
     }
 
-    private static boolean dependencyClass(String name) {
-        return name.endsWith(".class") && !name.endsWith("module-info.class") && hot(name)
+    private static boolean dependencyClass(String name, Profile profile) {
+        return name.endsWith(".class") && !name.endsWith("module-info.class") && hot(name, profile)
                 && !name.startsWith("/") && !name.startsWith("metabase/")
                 && !name.startsWith("metabase_enterprise/");
     }
 
-    private static Set<String> stageClasses(List<Path> dependencies, ZipOutputStream inner, Path timings)
-            throws IOException {
+    private static Set<String> stageClasses(List<Path> dependencies, ZipOutputStream inner, Path timings,
+                                            Profile profile) throws IOException {
         var unique = new HashSet<String>();
         var duplicates = new HashSet<String>();
         for (var path : dependencies) {
             try (var jar = new ZipFile(path.toFile())) {
-                jar.stream().map(ZipEntry::getName).filter(CompactEe::dependencyClass).forEach(name -> {
+                jar.stream().map(ZipEntry::getName).filter(name -> dependencyClass(name, profile)).forEach(name -> {
                     if (!unique.add(name)) {
                         duplicates.add(name);
                     }
@@ -237,8 +273,8 @@ public final class CompactEe {
 
     private record HotTail(ByteArrayOutputStream bytes, long start, long end) {}
 
-    private static HotTail compressHotTail(Path stock, ZipOutputStream inner, FrameSink sink, Set<String> staged)
-            throws IOException {
+    private static HotTail compressHotTail(Path stock, ZipOutputStream inner, FrameSink sink, Set<String> staged,
+                                          Profile profile) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var source = new JarFile(stock.toFile())) {
             long start = System.nanoTime();
@@ -248,7 +284,7 @@ public final class CompactEe {
                 for (var entries = source.entries(); entries.hasMoreElements();) {
                     var entry = entries.nextElement();
                     var name = entry.getName();
-                    if (hot(name) && !name.equals(JarFile.MANIFEST_NAME) && !staged.remove(name)) {
+                    if (hot(name, profile) && !name.equals(JarFile.MANIFEST_NAME) && !staged.remove(name)) {
                         copyStoredEntry(source, entry, inner);
                     }
                 }
@@ -263,7 +299,8 @@ public final class CompactEe {
         }
     }
 
-    private static void stage(Path stock, Path work, Path classes) throws Exception {
+    private static void stage(Path stock, Path work, Path classes, Profile profile) throws Exception {
+        long stageStart = System.nanoTime();
         var dependencies = Arrays.stream(Files.readString(work.resolve("classpath")).strip()
                         .split(Pattern.quote(File.pathSeparator)))
                 .filter(path -> path.endsWith(".jar")).map(Path::of).distinct().toList();
@@ -285,8 +322,9 @@ public final class CompactEe {
             Set<String> staged;
             try (var bytes = new BufferedOutputStream(Files.newOutputStream(frame)); var zstd = zstdFrame(bytes, 1)) {
                 sink.frame = zstd;
-                staged = stageClasses(dependencies, inner, work.resolve("zstd-start"));
+                staged = stageClasses(dependencies, inner, work.resolve("zstd-start"), profile);
             }
+            long zstdEndNanos = System.nanoTime();
             long zstdEnd = System.currentTimeMillis();
             int stagedCount = staged.size();
             while (!Files.exists(work.resolve("stock-ready"))) {
@@ -300,9 +338,9 @@ public final class CompactEe {
                 var manifestFrame = new ByteArrayOutputStream();
                 // Finalize the manifest entry before the worker uses it in the central directory.
                 writeManifestFrame(source, manifest, padding.length, manifestFrame);
-                var pendingTail = tailWorker.submit(() -> compressHotTail(stock, inner, sink, staged));
+                var pendingTail = tailWorker.submit(() -> compressHotTail(stock, inner, sink, staged, profile));
                 long coldStart = System.nanoTime();
-                copyCold(stock, outer, true);
+                copyCold(stock, outer, true, profile);
                 long coldEnd = System.nanoTime();
                 openPayload(outer);
                 manifestFrame.writeTo(outer);
@@ -325,9 +363,14 @@ public final class CompactEe {
                 logPhase("outer ZIP finalization", finishStart, finishEnd);
                 System.out.printf("Reused %,d staged Zstd bytes for %,d classes without re-encoding%n", reused, stagedCount);
             }
+            long compactReady = System.nanoTime();
             Files.writeString(work.resolve("staged-times"), zstdEnd + " " + System.currentTimeMillis());
+            if (profile != Profile.CLASSES_HOT) {
+                logPhase("stage through JAR ready (excludes verification)", stageStart, compactReady);
+                logPhase("residual after dependency Zstd (no EE build overlap)", zstdEndNanos, compactReady);
+            }
         }
-        verify(stock, work.resolve("staged.jar"));
+        verify(stock, work.resolve("staged.jar"), profile);
     }
 
     private static byte[] manifestRecord(ZipEntry entry, byte[] body) throws IOException {
@@ -377,7 +420,7 @@ public final class CompactEe {
         }
     }
 
-    private static void verify(Path input, Path compact) throws IOException {
+    private static void verify(Path input, Path compact, Profile profile) throws IOException {
         var temp = Files.createTempFile("compact-ee-verify-", ".jar");
         try {
             Launcher.unpack(compact, temp);
@@ -391,6 +434,9 @@ public final class CompactEe {
                  var inner = new ZipFile(temp.toFile());
                  var rawSource = openRawZip(input); var rawOuter = openRawZip(compact)) {
                 boolean lazy = Launcher.isLazy(outer);
+                if (profile != Profile.CLASSES_HOT && !lazy) {
+                    throw new IOException("Selective profiles require the classes-hot launcher");
+                }
                 if (!launcherManifest(source.getManifest(), lazy).equals(outer.getManifest())
                         || outer.getEntry(LAUNCHER) == null
                         || !Objects.equals(source.getComment(), inner.getComment())) {
@@ -399,10 +445,16 @@ public final class CompactEe {
                 if (lazy) {
                     var favicon = "frontend_client/app/assets/img/favicon.ico";
                     var driver = "org/postgresql/Driver.class";
+                    boolean driverHot = profile == Profile.CLASSES_HOT;
+                    boolean driverInside = inner.getEntry(driver) != null;
+                    boolean driverOutside = outer.getEntry(driver) != null;
                     if (Files.size(compact) >= Files.size(input)
                             || outer.getEntry(favicon) == null || inner.getEntry(favicon) != null
-                            || inner.getEntry(driver) == null || outer.getEntry(driver) != null
-                            || inner.getEntry("metabase/core/bootstrap.class") == null) {
+                            || driverInside != driverHot || driverOutside == driverHot
+                            || inner.getEntry("metabase/core/bootstrap.class") == null
+                            || (profile != Profile.CLASSES_HOT
+                                && (inner.getEntry("metabase/.keep-me") == null
+                                    || inner.getEntry("clojure/lang/PersistentArrayMap.class") == null))) {
                         throw new IOException("Classes-hot JAR did not shrink or required entries are misplaced");
                     }
                 }
@@ -417,13 +469,14 @@ public final class CompactEe {
                             && (inner.getEntry(name) == null || outer.getEntry(name) != null)) {
                         throw new IOException("Instance Analytics must be in the extracted JAR: " + name);
                     }
-                    if (!lazy || hot(name)) {
+                    boolean hot = lazy && hot(name, profile);
+                    if (!lazy || hot) {
                         if (!innerNames.add(name)) {
                             throw new IOException("Duplicate hot entry: " + name);
                         }
                         compareEntry(source, entry, inner, inner.getEntry(name), expected, actual);
                     }
-                    if (lazy ? !hot(name) : zstdBootstrap(name)) {
+                    if (lazy ? !hot : zstdBootstrap(name)) {
                         compareEntry(source, entry, outer, outer.getEntry(name), expected, actual);
                         var original = rawSource.getEntry(name);
                         var copy = rawOuter.getEntry(name);
@@ -444,7 +497,7 @@ public final class CompactEe {
                     throw new IOException("Unexpected JAR entries");
                 }
                 System.out.printf("%s entry payload and metadata parity: %d entries%n",
-                        lazy ? "Classes-hot" : "Full", source.size());
+                        profile != Profile.CLASSES_HOT ? profile.name() : lazy ? "Classes-hot" : "Full", source.size());
             }
         } finally {
             Files.deleteIfExists(temp);

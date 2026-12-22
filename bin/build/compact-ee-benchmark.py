@@ -6,6 +6,7 @@ import re
 import shutil
 import signal
 import socket
+from statistics import median
 import subprocess
 import sys
 import tempfile
@@ -16,24 +17,26 @@ import zipfile
 FAVICON = "/app/assets/img/favicon.ico"
 
 
-def fetch(port, path):
+def fetch(port, path, encoding="identity"):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
     try:
-        connection.request("GET", path, headers={"Accept-Encoding": "identity"})
+        connection.request("GET", path, headers={"Accept-Encoding": encoding})
         response = connection.getresponse()
-        return response.status, response.read()
+        return response.status, response.getheader("Content-Encoding", "identity"), response.read()
     finally:
         connection.close()
 
 
-def process_tree_rss(pid, compact):
+def process_tree_rss(pid, require_child=False):
     output = subprocess.check_output(["ps", "-e", "-o", "pid=,ppid=,rss=,comm="], text=True, timeout=5)
     rows = [line.split(maxsplit=3) for line in output.splitlines()]
     processes = {int(pid): (int(parent), int(rss), Path(command).name) for pid, parent, rss, command in rows}
-    if pid not in processes or (compact and not any(
+    if require_child and not any(
         parent == pid and command == "java" for parent, _, command in processes.values()
-    )):
-        raise RuntimeError("Expected JVM process tree is missing at health")
+    ):
+        raise RuntimeError("Expected child JVM is missing at health")
+    if pid not in processes:
+        return 0
     tree = [pid]
     for parent in tree:
         tree.extend(pid for pid, (ppid, _, _) in processes.items() if ppid == parent)
@@ -57,7 +60,7 @@ def stop(proc):
         proc.wait(timeout=5)
 
 
-def measure(jar, work, expected_favicon, compact, payload_dir=None):
+def measure(jar, work, probes, compact, payload_dir=None):
     with tempfile.TemporaryDirectory(prefix="server-", dir=work) as directory:
         tmp = Path(directory)
         if payload_dir is None:
@@ -86,9 +89,11 @@ def measure(jar, work, expected_favicon, compact, payload_dir=None):
                 cwd=tmp, env=env, stdout=log, stderr=log, start_new_session=True,
             )
             try:
+                peak_rss = 0
                 while time.monotonic() - start < 150 and proc.poll() is None:
+                    peak_rss = max(peak_rss, process_tree_rss(proc.pid))
                     try:
-                        status, body = fetch(port, "/api/health")
+                        status, _, body = fetch(port, "/api/health")
                         if status == 200 and json.loads(body).get("status") == "ok":
                             break
                     except (OSError, http.client.HTTPException):
@@ -98,10 +103,15 @@ def measure(jar, work, expected_favicon, compact, payload_dir=None):
                     raise RuntimeError(f"{jar.name} failed to reach health within 150 s (exit {proc.poll()})")
 
                 elapsed = time.monotonic() - start
-                rss = process_tree_rss(proc.pid, compact)
-                status, body = fetch(port, FAVICON)
-                if status != 200 or body != expected_favicon:
-                    raise RuntimeError(f"{jar.name}: favicon returned HTTP {status}, {len(body)} bytes")
+                rss = process_tree_rss(proc.pid, require_child=compact)
+                if not rss:
+                    raise RuntimeError("Expected JVM process tree is missing at health")
+                peak_rss = max(peak_rss, rss)
+                for path, encoding, expected in probes:
+                    status, actual_encoding, body = fetch(port, path, encoding)
+                    if (status, actual_encoding, body) != (200, encoding, expected):
+                        raise RuntimeError(f"{jar}: {path} ({encoding}) returned HTTP {status}, "
+                                           f"{actual_encoding}, {len(body)} bytes; expected {len(expected)}")
 
                 unpack = 0.0
                 extracted = 0
@@ -112,7 +122,7 @@ def measure(jar, work, expected_favicon, compact, payload_dir=None):
                     if not match or extracted != int(match[2]):
                         raise RuntimeError(f"{jar.name}: missing or inconsistent unpack metrics")
                     unpack = float(match[1])
-                return elapsed, rss, unpack, extracted
+                return elapsed, peak_rss, unpack, extracted
             except Exception:
                 print(log_path.read_text(errors="replace")[-6000:], file=sys.stderr)
                 raise
@@ -153,10 +163,11 @@ def main(stock, staged):
     stock, staged = (Path(jar).resolve(strict=True) for jar in (stock, staged))
     with zipfile.ZipFile(stock) as reference:
         favicon = reference.read("frontend_client" + FAVICON)
-    print("| Arm | JAR bytes (% stock) | Health (s) | Δ vs stock (s) | Unpack (s) | Extracted JAR bytes | Tree RSS at health (KiB) |", flush=True)
+    probes = [(FAVICON, "identity", favicon)]
+    print("| Arm | JAR bytes (% stock) | Health (s) | Δ vs stock (s) | Unpack (s) | Extracted JAR bytes | Peak sampled tree RSS (KiB) |", flush=True)
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |", flush=True)
     stock_size, staged_size = stock.stat().st_size, staged.stat().st_size
-    stock_result = measure(stock, staged.parent, favicon, compact=False)
+    stock_result = measure(stock, staged.parent, probes, compact=False)
     stock_elapsed = stock_result[0]
 
     def row(name, size, result):
@@ -165,13 +176,13 @@ def main(stock, staged):
               f"{elapsed - stock_elapsed:+.3f} | {unpack:.3f} | {extracted:,} | {rss:,} |", flush=True)
 
     row("Stock", stock_size, stock_result)
-    disk = measure(staged, staged.parent, favicon, compact=True)
+    disk = measure(staged, staged.parent, probes, compact=True)
     row("Staged classes-hot (disk)", staged_size, disk)
     root = Path("/dev/shm")
     skip = tmpfs_skip_reason(root, disk[3])
     if skip is None:
         with tempfile.TemporaryDirectory(prefix="compact-ee-", dir=root) as directory:
-            ram = measure(staged, staged.parent, favicon, compact=True, payload_dir=Path(directory))
+            ram = measure(staged, staged.parent, probes, compact=True, payload_dir=Path(directory))
         if ram[3] != disk[3]:
             raise RuntimeError("Disk and tmpfs extracted JAR sizes differ")
         row("Staged classes-hot (tmpfs)", staged_size, ram)
@@ -184,10 +195,75 @@ def main(stock, staged):
         raise RuntimeError("Classes-hot packing must shrink the stock JAR")
 
 
+def profile_probes(stock):
+    root = "frontend_client"
+    with zipfile.ZipFile(stock) as reference:
+        names = set(reference.namelist())
+        bundles = sorted(name for name in names if name.startswith(root + "/app/")
+                         and name.endswith(".js") and name + ".map" in names
+                         and name + ".br" in names and name + ".gz" in names)
+        probes = [(FAVICON, "identity", reference.read(root + FAVICON))]
+        if not bundles:
+            print("JS/map probes skipped: no JS bundle has a map and both encoded variants.", flush=True)
+            return probes
+        bundle = max(bundles, key=lambda name: sum(name + ".map" + suffix in names for suffix in (".gz", ".br")))
+        for name in (bundle, bundle + ".map"):
+            for encoding, suffix in (("identity", ""), ("gzip", ".gz"), ("br", ".br")):
+                if name + suffix in names:
+                    probes.append((name[len(root):], encoding, reference.read(name + suffix)))
+                else:
+                    print(f"HTTP probe skipped: {name[len(root):]} has no {encoding} variant.", flush=True)
+        return probes
+
+
+def profiles(stock, work, staged=None):
+    stock = Path(stock).resolve(strict=True)
+    work = Path(work).resolve(strict=True)
+    candidates = ("small", "medium", "large")
+    jars = {name: work / name / "staged.jar" for name in candidates}
+    jars["Stock"] = stock
+    order = ("Stock", *candidates, *reversed(candidates), "Stock")
+    if staged is not None:
+        jars["Staged classes-hot"] = Path(staged).resolve(strict=True)
+        order += ("Staged classes-hot",)
+    sizes = {name: jar.stat().st_size for name, jar in jars.items()}
+    probes = profile_probes(stock)
+    print("\nFresh H2 per launch. Filesystem caches were not cleared. Tree RSS is sampled through health, "
+          "can count shared pages twice and excludes filesystem cache. Two launches do not establish startup neutrality.")
+    print("\n| Run | Arm | JAR bytes | Reduction | Health (s) | Unpack (s) | Extracted JAR bytes | Peak sampled tree RSS (KiB) |")
+    print("| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |", flush=True)
+    elapsed = {name: [] for name in jars}
+    extracted = {}
+    for run, name in enumerate(order, start=1):
+        health, rss, unpack, disk = measure(jars[name], work, probes, compact=name != "Stock")
+        elapsed[name].append(health)
+        reduction = 100 * (1 - sizes[name] / sizes["Stock"])
+        print(f"| {run} | {name} | {sizes[name]:,} | {reduction:.1f}% | {health:.3f} | "
+              f"{unpack:.3f} | {disk:,} | {rss:,} |", flush=True)
+        if extracted.setdefault(name, disk) != disk:
+            raise RuntimeError(f"Extracted JAR size changed between {name} launches")
+
+    stock_median = median(elapsed["Stock"])
+    print(f"\nStock median to health: {stock_median:.3f} s (bracket spread "
+          f"{abs(elapsed['Stock'][0] - elapsed['Stock'][1]):.3f} s).")
+    for name in jars:
+        if name != "Stock":
+            delta = median(elapsed[name]) - stock_median
+            print(f"- {name}: {delta:+.3f} s median delta vs stock "
+                  f"({'over' if delta > 2 else 'within'} +2 s target in this run).")
+    print("\nHTTP parity against stock entries: " + ", ".join(f"{path} ({encoding})" for path, encoding, _ in probes))
+    small, medium, large = (extracted[name] for name in candidates)
+    if not 0 < small < medium < large:
+        raise RuntimeError("Expected strictly increasing extracted sizes across selective profiles")
+
+
 def terminate(signum, _frame):
     raise SystemExit(128 + signum)
 
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, terminate)
-    main(*sys.argv[1:])
+    if sys.argv[1:2] == ["--profiles"]:
+        profiles(*sys.argv[2:])
+    else:
+        main(*sys.argv[1:])
