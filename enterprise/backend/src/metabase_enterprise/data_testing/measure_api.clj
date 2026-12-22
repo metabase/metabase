@@ -47,8 +47,8 @@
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/measure-test.response
   "Get a measure test with its newest run. Needs Data Studio access.
 
-  A measure test, with its inputs and expectations, is readable by every user who can read its measure. `id` is a
-  numeric id or an entity id."
+  A Data Studio user who can read the measure can read the test, with its inputs and expectations. `id` is a numeric
+  id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
   (api/check-data-studio-access)

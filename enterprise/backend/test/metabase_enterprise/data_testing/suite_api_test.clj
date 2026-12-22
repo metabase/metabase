@@ -358,7 +358,7 @@
 
 (deftest transform-and-action-members-have-subject-id-test
   (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
-    (mt/with-temporary-setting-values [transforms-enabled true]
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-temp [:model/Transform     {transform-id :id}
                      {:name   "Transform"
                       :source {:type :query, :query (lib/native-query (mt/metadata-provider) "SELECT 1")}

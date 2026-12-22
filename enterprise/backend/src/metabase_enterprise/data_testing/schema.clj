@@ -543,20 +543,22 @@
   "A saved test of any subject type."
   [:or ::transform-test ::card-test ::action-test ::segment-test ::measure-test])
 
-(defn- with-synced-collection
+(mu/defn- with-synced-collection :- vector?
   "`row-schema`, whose `:collection` can also be what hydrating `:effective_ancestors` leaves on a row in no Collection:
   a map with that key alone, without the `:id` of a Collection."
-  [row-schema]
+  [row-schema :- :keyword]
   [:merge
    row-schema
    [:map [:collection {:optional true} [:or
                                         :metabase.collections.schema/collection-or-root
                                         [:map {:closed true} [:effective_ancestors [:sequential :any]]]]]]])
 
-(defn- synced-table-subject-test
+(mu/defn- synced-table-subject-test :- vector?
   "The schema `test-schema` of a test as remote sync lists it, its subject of `subject-schema` under `subject-key` with
   its Table and the Table's Collection."
-  [test-schema subject-key subject-schema]
+  [test-schema    :- :keyword
+   subject-key    :- :keyword
+   subject-schema :- :keyword]
   [:merge
    test-schema
    [:map [subject-key {:optional true}
@@ -933,13 +935,15 @@
 (mr/def ::test-suite-run
   "A run of a test suite. `:members` is nil while the run is started, and stays nil when it ends in `:error`, or in
   `:timeout` because the process running it stopped. `:suite_id` is nil once the suite is deleted."
-  [:merge
-   ::test-suite.last-run
-   [:map {:closed true}
-    [:suite_id       [:maybe ms/PositiveInt]]
-    [:initiated_by   [:maybe ::lib.schema.id/user]]
-    [:last_heartbeat ms/TemporalInstant]
-    [:members        [:maybe ::test-suite-run.stored-members]]]])
+  [:map {:closed true}
+   [:id             ms/PositiveInt]
+   [:status         ::run-status]
+   [:start_time     ms/TemporalInstant]
+   [:end_time       [:maybe ms/TemporalInstant]]
+   [:suite_id       [:maybe ms/PositiveInt]]
+   [:initiated_by   [:maybe ::lib.schema.id/user]]
+   [:last_heartbeat ms/TemporalInstant]
+   [:members        [:maybe ::test-suite-run.stored-members]]])
 
 (mr/def ::test-suite-run.result
   "The outcome of a suite run as the run endpoint returns it. `:status` is `:timeout` when the cluster reaper timed the

@@ -82,10 +82,6 @@
   "Every type of saved test. An input of a test of any type can name a fixture."
   (mc/children (mr/resolve-schema ::data-testing.schema/test-type)))
 
-(defn- saved-test-spec
-  [test-type]
-  (data-testing.test-type/saved-test-spec (:model (data-testing.test-type/spec test-type))))
-
 (def ^:private subject-details
   {:card (fn [card] {:card_type (:type card)})})
 
@@ -98,14 +94,15 @@
 
 (defn- subjects-by-id
   [test-type saved-tests]
-  (let [{:keys [subject-key subjects]} (saved-test-spec test-type)]
+  (let [{:keys [subject-key subjects]} (data-testing.test-type/saved-test-spec-of-type test-type)]
     (u/index-by :id (subjects (into [] (comp (map subject-key) (distinct)) saved-tests)))))
 
 (defn- tests-of-type-naming
   [test-type entity-id]
-  (let [saved-tests (cond-> (saved-tests-naming test-type entity-id)
-                      (:table-subject-model (saved-test-spec test-type)) (t2/hydrate :table))
-        subject-key (:subject-key (saved-test-spec test-type))
+  (let [spec        (data-testing.test-type/saved-test-spec-of-type test-type)
+        saved-tests (cond-> (saved-tests-naming test-type entity-id)
+                      (:table-subject-model spec) (t2/hydrate :table))
+        subject-key (:subject-key spec)
         details     (subject-details test-type)
         id->subject (if details (subjects-by-id test-type saved-tests) {})]
     (for [saved-test saved-tests]

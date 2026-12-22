@@ -30,8 +30,8 @@
   [k :- :keyword]
   (u/qualified-key (t2/table-name :model/TestSuiteRun) k))
 
-(defn- started-later-clause
-  [col]
+(mu/defn- started-later-clause :- vector?
+  [col :- ifn?]
   [:or
    [:> :newer.start_time (col :start_time)]
    [:and
@@ -387,7 +387,7 @@
    run-id   :- ms/PositiveInt]
   (t2/select-one :model/TestSuiteRun :id run-id :suite_id suite-id))
 
-(defn- newer-suite-run-exists-clause
+(mu/defn- newer-suite-run-exists-clause :- vector?
   []
   [:exists ^:allow-subquery {:select [1]
                              :from   [[(t2/table-name :model/TestSuiteRun) :newer]]

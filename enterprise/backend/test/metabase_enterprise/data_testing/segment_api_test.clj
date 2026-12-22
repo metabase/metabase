@@ -747,7 +747,8 @@
                      :model/MeasureTest {mea-test-2 :id} {:measure_id measure-2 :name "M2"}]
         (testing "the Tables of segment tests of three segments take as many statements as of one"
           (is (= [{:tables 1 :calls 1} {:tables 3 :calls 1}]
-                 [(calls :model/SegmentTest [seg-test-1]) (calls :model/SegmentTest [seg-test-1 seg-test-2 seg-test-3])])))
+                 [(calls :model/SegmentTest [seg-test-1])
+                  (calls :model/SegmentTest [seg-test-1 seg-test-2 seg-test-3])])))
         (testing "the Tables of measure tests of two measures take as many statements as of one"
           (is (= [{:tables 1 :calls 1} {:tables 2 :calls 1}]
                  [(calls :model/MeasureTest [mea-test-1]) (calls :model/MeasureTest [mea-test-1 mea-test-2])])))))))

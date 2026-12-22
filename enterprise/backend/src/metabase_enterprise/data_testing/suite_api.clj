@@ -36,7 +36,7 @@
 
 (mu/defn- suite-response :- ::data-testing.schema/test-suite.response
   [id :- ms/PositiveInt]
-  (first (data-testing.suite/suite-responses [(api/read-check (data-testing.db/test-suite id))])))
+  (first (data-testing.suite/responses [(api/read-check (data-testing.db/test-suite id))])))
 
 (api.macros/defendpoint :get "/" :- [:sequential ::data-testing.schema/test-suite.response]
   "List the test suites, in name order, each with its members and `last_run`, the newest run of the suite.
@@ -45,7 +45,7 @@
   lacks the test."
   []
   (api/check-data-studio-access)
-  (data-testing.suite/suite-responses (mi/readable (data-testing.db/test-suites))))
+  (data-testing.suite/responses (mi/readable (data-testing.db/test-suites))))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/test-suite.response
   "Get a test suite in the shape that `GET /` gives each suite. `id` is a numeric id or an entity id."

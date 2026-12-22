@@ -339,7 +339,9 @@
   [table-ids :- [:set ::lib.schema.id/table]]
   (app-db/select-batched-map #(t2/select-pk->fn :db_id :model/Table :id [:in %]) table-ids))
 
-(defn- table-location-query
+(mu/defn- table-location-query :- [:map {:closed true}
+                                   [:select [:sequential :keyword]]
+                                   [:from   [:sequential [:tuple :keyword :keyword]]]]
   "The query of the location of every Table, over the alias `:t`."
   []
   {:select [:t.id :t.db_id :t.schema]
