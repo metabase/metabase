@@ -224,6 +224,7 @@
   "fieldApi:searchFieldValues",
   "fieldApi:updateField",
   "fieldApi:updateFieldValues",
+  "filterBarApi:askAiFilters",
   "gdriveApi:deleteGsheetsFolderLink",
   "gdriveApi:getGsheetsFolder",
   "gdriveApi:getServiceAccount",
