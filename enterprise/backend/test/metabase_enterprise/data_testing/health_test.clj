@@ -3,12 +3,14 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [java-time.api :as t]
+   [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.executor :as data-testing.executor]
    [metabase-enterprise.data-testing.health :as data-testing.health]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.lib.core :as lib]
+   [metabase.sql-tools.core :as sql-tools]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
@@ -175,3 +177,27 @@
                                                   {:name "no nulls" :status :passed}]})]
       (is (= {:status :failed :expectations ["only Bob"]}
              (#'data-testing.health/outcome! {} {} (atom {})))))))
+
+(deftest refused-control-run-reason-test
+  (testing "the reason of a control run that is not green says whether a test failed or the tests could not run"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (testing "a test fails on the SQL as rendered"
+          (let [mutants (dynamic-redefs/original-fn #'sql-tools/mutants)]
+            (mt/with-dynamic-fn-redefs [sql-tools/mutants (fn [driver sql n]
+                                                            (update (mutants driver sql n) :original
+                                                                    str/replace " AND name IS NOT NULL" ""))]
+              (is (=? {:status :not_measured
+                       :reason {:code    "control-not-green"
+                                :message #"A test fails before any bug is planted, because .*"}}
+                      (named-people-health!))))))
+        (testing "the run is refused"
+          (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
+                                      (fn [& _]
+                                        (throw (data-testing.errors/ex ::data-testing.errors/shared-write-login
+                                                                       "Data tests require a writable connection."
+                                                                       {})))]
+            (is (=? {:status :not_measured
+                     :reason {:code    "control-not-green"
+                              :message "The tests could not run: Data tests require a writable connection."}}
+                    (named-people-health!)))))))))

@@ -163,10 +163,10 @@
   "The health of `transform`, the subject named `subject`, and its `tests`: the verdict of each of at most
   [[max-mutants]] mutants of its SQL against all of `tests`, and the catch rate. A subject gets no catch rate when a
   query is not native SQL, when a test did not pass as written, when its mutants cannot be made (its SQL does not
-  parse, or the parser fails or times out), or when a test fails on the SQL as the mutants render it before any
-  edit. A subject without mutants is measured without a control run. `privilege-verdicts` is the atom of the
-  request's runs. No run starts after `deadline`, and a run in flight when it passes finishes: a subject not measured
-  by then gets no catch rate either. An interrupt stops the runs."
+  parse, or the parser fails or times out), or when, before any edit, a test fails on the SQL as the mutants render
+  it or the tests cannot run on it. A subject without mutants is measured without a control run.
+  `privilege-verdicts` is the atom of the request's runs. No run starts after `deadline`, and a run in flight when it
+  passes finishes: a subject not measured by then gets no catch rate either. An interrupt stops the runs."
   [subject            :- ::data-testing.schema/adhoc-run.health-subject
    transform          :- ::data-testing.subject/transform
    tests              :- [:sequential ::test]
@@ -200,7 +200,9 @@
 
               (not-every? #(= :passed (:status (second %))) control)
               (not-measured subject tests "control-not-green"
-                            (tru "A test fails on the SQL of the transform as the mutants render it, before any edit."))
+                            (if (some #(= :failed (:status (second %))) control)
+                              (tru "A test fails before any bug is planted, because the SQL that Metabase renders from the query does not behave like the original.")
+                              (tru "The tests could not run: {0}" (some #(:message (second %)) control))))
 
               :else
               (loop [[mutant & more :as left] (:mutants mutants)
