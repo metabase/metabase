@@ -215,6 +215,7 @@
                                    :has_query_execution      (and (contains? tools "run_query")
                                                                   (or has-notebook? has-sql-execution?))
                                    :has_dashboard_card_run   (contains? tools "run_dashboard_card")
+                                   :has_create_chart         (contains? tools "create_chart")
                                    ;; The SQL guidance tells the model to write SQL and run it, so it needs the
                                    ;; SQL tools as well as everything run_query checks before it runs SQL.
                                    :has_sql_execution        has-sql-execution?

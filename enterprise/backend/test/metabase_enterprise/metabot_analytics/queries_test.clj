@@ -53,6 +53,31 @@
           (is (= "SELECT * FROM orders JOIN products ON ..." (:sql row)))
           (is (nil? (:mbql row))))))))
 
+(deftest fresh-run-query-row-test
+  (let [query {:database 1, :lib/type "mbql/query", :stages [{:lib/type "mbql.stage/mbql", :source-table 2}]}
+        run   (fn [call-id input]
+                (tool-part "run_query" call-id input {:output            "<query_results ...>"
+                                                      :structured_output {:query-id "qid-9", :query query
+                                                                          :returned 1}}))]
+    (testing "a run_query call that built a new query is a generated notebook query"
+      (is (=? [{:tool        "run_query"
+                :call_id     "call-9"
+                :message_id  11
+                :query_id    "qid-9"
+                :query_type  "notebook"
+                :mbql        query
+                :database_id 1}]
+              (analytics.queries/messages->generated-queries [{:id 11, :data [(run "call-9" {:query query})]}]))))
+    (testing "a run_query call by query_id is not"
+      (is (= [] (analytics.queries/messages->generated-queries
+                 [{:id 11, :data [(run "call-9" {:query_id "qid-9"})]}]))))
+    (testing "the query count counts the query builds and the runs of new queries, not runs by ID"
+      (is (= 2 (analytics.queries/count-query-generations
+                [{:id 11, :data [(run "a" {:query query})
+                                 (run "b" {:query_id "qid-9"})
+                                 (tool-part "construct_notebook_query" "c" {} {})
+                                 (tool-part "search" "d" {} {})]}]))))))
+
 (deftest edit-sql-query-row-test
   (with-stubbed-tables! ["orders"]
     (fn []

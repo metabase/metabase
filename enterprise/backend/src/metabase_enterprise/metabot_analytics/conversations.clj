@@ -11,7 +11,6 @@
    [metabase-enterprise.metabot-analytics.timings :as analytics.timings]
    [metabase.api.common :as api]
    [metabase.metabot.persistence :as metabot-persistence]
-   [metabase.metabot.tools :as metabot.tools]
    [metabase.slackbot.api :as slackbot.api]
    [toucan2.core :as t2]))
 
@@ -66,8 +65,7 @@
            (let [msgs (get messages-by-conv (:id row) [])]
              (assoc row
                     :search_count (analytics.queries/count-tool-invocations msgs "search")
-                    :query_count  (analytics.queries/count-tool-invocations
-                                   msgs metabot.tools/query-generation-tool-names))))
+                    :query_count  (analytics.queries/count-query-generations msgs))))
          rows)))
 
 (defn list-conversations
@@ -161,8 +159,7 @@
                                         (with-created-at all-messages))
        :queries                     (analytics.queries/messages->generated-queries all-messages)
        :search_count                (analytics.queries/count-tool-invocations all-messages "search")
-       :query_count                 (analytics.queries/count-tool-invocations
-                                     all-messages metabot.tools/query-generation-tool-names)
+       :query_count                 (analytics.queries/count-query-generations all-messages)
        :ip_address                  (:ip_address conversation)
        :embedding_hostname          (:embedding_hostname conversation)
        :embedding_path              (:embedding_path conversation)

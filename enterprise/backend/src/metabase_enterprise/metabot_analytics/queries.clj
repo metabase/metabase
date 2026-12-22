@@ -38,15 +38,16 @@
         []))
     []))
 
-(defn- query-generation-tool?
-  "True when `tool-name` is one of the metabot tools that emits a query."
-  [tool-name]
-  (contains? metabot.tools/query-generation-tool-names tool-name))
+(defn- query-generation-part?
+  "True when the v2 tool `part` is a call that tries to produce a query."
+  [part]
+  (metabot.tools/query-generating-call? (schema.v2/tool-part-name part) (:input part)))
 
 (defn- notebook-tool?
-  "True when `tool-name` is the notebook-query construction tool."
+  "True for the tools whose generated-query rows are notebook queries. Call it only for a part that
+  [[query-generation-part?]] passes, so a `run_query` call here has a new query."
   [tool-name]
-  (= tool-name "construct_notebook_query"))
+  (contains? #{"construct_notebook_query" "run_query"} tool-name))
 
 (defn- successful-tool-part?
   "True when the call resolved successfully and carries structured output."
@@ -99,7 +100,7 @@
   the source — v1 doesn't render them)."
   [{:keys [message-id]} part]
   (let [tool-name (schema.v2/tool-part-name part)]
-    (when (and (query-generation-tool? tool-name)
+    (when (and (query-generation-part? part)
                (successful-tool-part? part))
       (let [structured  (tool-part->structured part)
             query       (:query structured)
@@ -124,6 +125,19 @@
   filtered out."
   [messages]
   (into [] (mapcat message->generated-queries) messages))
+
+(defn count-query-generations
+  "Count the v2 tool parts across a seq of `MetabotMessage` instances that are calls that try to produce a query,
+   however the call resolved: the calls of [[metabot.tools/query-generation-tool-names]], and `run_query` calls with
+   a new query."
+  [messages]
+  (transduce
+   (comp (mapcat :data)
+         (filter schema.v2/tool-part?)
+         (filter query-generation-part?))
+   (completing (fn [acc _] (inc acc)))
+   0
+   messages))
 
 (defn count-tool-invocations
   "Count v2 tool parts across a seq of `MetabotMessage` instances, regardless
