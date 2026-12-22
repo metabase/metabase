@@ -5,6 +5,24 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 # Breaking changes to the API interface
 
+## Metabase 0.66.4
+
+- Card, transform, segment and measure tests are no longer refused because of how a database's connections are set up.
+  `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/revision/revert` and
+  `POST /api/ee/<type>-test/:id/run`, where `<type>` is `transform`, `card`, `segment` or `measure`, no longer answer
+  `422` with `<type>-test.shared-write-login`, `<type>-test.writable-default-login` or
+  `<type>-test.privilege-check-failed`, and no longer query the warehouse for the default login's table privileges.
+  `database_refusal` on `GET /api/ee/<type>-test` and `GET /api/ee/<type>-test/:id` is no longer set for a database
+  with no writable connection of its own, so `can_run` is no longer `false` for that reason. Neither key ever reported
+  the other two refusals. `POST /api/ee/test-suite/:id/run` no longer reports a member of these types as `refused` with
+  these codes. The refusal of a database that uses database routing stays. Action tests keep all of these refusals.
+  The same endpoints refuse a card or transform test whose tested SQL holds a top-level statement that changes the
+  database, such as `CREATE`, `DROP`, `INSERT`, `UPDATE`, `DELETE`, `ALTER` or `TRUNCATE`, with `400` and
+  `<type>-test.modifying-statement`; the response names the statements under `statements`. Such a test was accepted
+  before. On a database where any group has a connection impersonation policy, they also refuse a test by a user who is
+  not an admin when the SQL of an input or an expectation is not one `SELECT` that Metabase can check, as that user's
+  native queries there must be, with `403` and `<type>-test.impersonation-statement`; `<type>` here includes `action`.
+
 ## Metabase 0.66.2
 
 - Users with Settings access who are not admins can no longer read or write the following settings through the

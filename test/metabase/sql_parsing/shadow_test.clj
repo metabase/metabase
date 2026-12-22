@@ -22,6 +22,7 @@
     (swap-tables [_ dialect sql replacements] (f :swap-tables [dialect sql replacements]))
     (ambiguous-comment [_ dialect sql] (f :ambiguous-comment [dialect sql]))
     (unparsed-commands [_ dialect sql] (f :unparsed-commands [dialect sql]))
+    (statement-types [_ dialect sql] (f :statement-types [dialect sql]))
     (single-stmt-of-type [_ dialect sql stmt-type check-rebuild?] (f :single-stmt-of-type [dialect sql stmt-type check-rebuild?]))
     (transpile-sql [_ sql from-dialect to-dialect] (f :transpile-sql [sql from-dialect to-dialect]))))
 
@@ -64,6 +65,7 @@
    :swap-tables              (protocol/swap-tables parser "postgres" "sql" {})
    :ambiguous-comment        (protocol/ambiguous-comment parser "postgres" "sql")
    :unparsed-commands        (protocol/unparsed-commands parser "postgres" "sql")
+   :statement-types          (protocol/statement-types parser "postgres" "sql")
    :single-stmt-of-type      (protocol/single-stmt-of-type parser "postgres" "sql" "read" false)
    :transpile-sql            (protocol/transpile-sql parser "sql" "postgres" "mysql")})
 

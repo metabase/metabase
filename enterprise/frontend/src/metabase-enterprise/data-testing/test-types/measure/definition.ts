@@ -42,7 +42,7 @@ export const measureTestDefinition: DataTestTypeDefinition<MeasureTest> = {
   testType: "measure",
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
-    t`Runs the measure on the test data and checks the value it computes. The real tables aren't touched.`,
+    t`Runs the measure on the test data, in place of the tables it reads, and checks the value it computes.`,
   SubjectLink: MeasureLink,
   TestDefinition: MeasureTestDefinition,
 };
