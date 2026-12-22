@@ -800,26 +800,27 @@
       (sql-errors/program-limit-exceeded? e)))
 
 (defn- strict-batch-update!
-  "Write `documents` to `reindex-table` for a rebuild, which propagates failures.
+  "Write `documents` to `reindex-table`, propagating failures whatever policy the documents are built under.
   When the app DB rejects the batch, write each document alone and leave out those it rejects, adding their number to
-  the volatile `rejected`. One of them would otherwise abort this rebuild and every later one."
+  the volatile `rejected`. One of them would otherwise abort this build and every later one."
   [reindex-table documents rejected]
-  (try
-    (batch-update! reindex-table documents)
-    (catch Exception e
-      (when-not (document-rejected? e)
-        (throw e))
-      (transduce (keep (fn [{:keys [model id] :as document}]
-                         (try
-                           (batch-update! reindex-table [document])
-                           (catch Exception e
-                             (when-not (document-rejected? e)
-                               (throw e))
-                             (vswap! rejected inc)
-                             (log/warnf "Skipping search document %s %s, which the app DB rejected: %s"
-                                        model id (ex-message e))))))
-                 (partial merge-with +)
-                 documents))))
+  (binding [search.ingestion/*fail-on-error* true]
+    (try
+      (batch-update! reindex-table documents)
+      (catch Exception e
+        (when-not (document-rejected? e)
+          (throw e))
+        (transduce (keep (fn [{:keys [model id] :as document}]
+                           (try
+                             (batch-update! reindex-table [document])
+                             (catch Exception e
+                               (when-not (document-rejected? e)
+                                 (throw e))
+                               (vswap! rejected inc)
+                               (log/warnf "Skipping search document %s %s, which the app DB rejected: %s"
+                                          model id (ex-message e))))))
+                   (partial merge-with +)
+                   documents)))))
 
 (defn- assert-few-left-out!
   "Throw when a rebuild left out more documents than it may, so it does not replace a fuller index.
@@ -863,12 +864,12 @@
        (u/prog1 (transduce (comp (partition-all insert-batch-size)
                                  (map (fn [batch]
                                         (vswap! built + (count batch))
-                                        (or (if strict?
-                                              (strict-batch-update! reindex-table batch rejected)
-                                              (batch-update! reindex-table batch))
-                                            (when worktree-build?
-                                              (throw (ex-info "Failed to populate worktree search index"
-                                                              {:table reindex-table})))))))
+                                        ;; A worktree with no index answers searches with a 503. Its build fails on
+                                        ;; a lost write, which a retry can fix, but leaves out any number of
+                                        ;; rejected documents, which would fail every retry too.
+                                        (if (or strict? worktree-build?)
+                                          (strict-batch-update! reindex-table batch rejected)
+                                          (batch-update! reindex-table batch)))))
                            (partial merge-with +)
                            document-reducible)
          (when strict?
