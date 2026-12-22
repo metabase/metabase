@@ -1,9 +1,9 @@
 export {
+  getExternalEditorRange,
   getNodeViewTreeIndex,
-  getPillRangeAt,
   getTreeIndexAt,
   normalizeDocument,
-  placePillAt,
+  placePill,
   readTokens,
   readTrees,
   tokensToContent,

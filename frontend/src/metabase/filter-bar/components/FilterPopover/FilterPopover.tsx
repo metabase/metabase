@@ -4,7 +4,6 @@ import {
   Fragment,
   type KeyboardEvent,
   type MouseEvent,
-  type ReactNode,
   type Ref,
   useState,
 } from "react";
@@ -36,13 +35,13 @@ import { AnchorTarget } from "./AnchorTarget";
 import S from "./FilterPopover.module.css";
 import { SuggestionList } from "./SuggestionList/SuggestionList";
 import type { SuggestionGroup } from "./SuggestionList/utils";
-import { getCaretAnchorRect, getPillRectAt } from "./anchoring";
+import { getCaretAnchorRect, getRangeRect } from "./anchoring";
 import { getColumnSuggestions } from "./columns";
 import { getOperatorSuggestions } from "./operators";
 import type { ExternalEditorView, ValuePickerView } from "./types";
 
 type PopoverView<F> =
-  | { type: "externalEditor"; pos: number; content: ReactNode }
+  | ({ type: "externalEditor" } & ExternalEditorView)
   | ({ type: "valuePicker" } & ValuePickerView)
   | {
       type: "suggestionList";
@@ -164,8 +163,8 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
         <AnchorTarget
           getRect={() =>
             match(view)
-              .with({ type: "externalEditor" }, ({ pos }) =>
-                getPillRectAt(editor, pos),
+              .with({ type: "externalEditor" }, ({ range }) =>
+                getRangeRect(editor, range),
               )
               .with({ type: "valuePicker" }, { type: "suggestionList" }, () =>
                 getCaretAnchorRect(editor),

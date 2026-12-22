@@ -23,6 +23,7 @@ import {
   tokensToTrees,
 } from "../model";
 
+import type { ExternalEditorRequest } from "./draft/types";
 import {
   connectorContent,
   getConnectorToken,
@@ -216,14 +217,12 @@ export const normalizeDocument = <F>(editor: Editor) => {
   }
 };
 
-export const getPillRangeAt = (editor: Editor, pos: number): Range => {
-  const node = editor.state.doc.nodeAt(pos);
-  return { from: pos, to: isPillNode(node) ? pos + node.nodeSize : pos };
-};
-
-export const placePillAt = <F>(
+/** Where the filter of an external editor goes: over the pill it edits, or at its position when it's new */
+export const getExternalEditorRange = <F>(
   editor: Editor,
-  pos: number,
-  token: PillToken<F>,
-  targetTree: number,
-) => placePill(editor, getPillRangeAt(editor, pos), token, targetTree);
+  { pos, filter }: ExternalEditorRequest<F>,
+): Range => {
+  const node = editor.state.doc.nodeAt(pos);
+  const isEditedPill = filter !== undefined && isPillNode(node);
+  return { from: pos, to: isEditedPill ? pos + node.nodeSize : pos };
+};

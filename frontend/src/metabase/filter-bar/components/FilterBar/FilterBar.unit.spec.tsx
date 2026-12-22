@@ -708,6 +708,22 @@ describe("FilterBar", () => {
       ).not.toBeInTheDocument();
     });
 
+    it("adds the applied filter before the pill after the caret", async () => {
+      const { onChange } = await setup({
+        value: [leaf(mockSegment("Active users"))],
+      });
+      await focusBar();
+      await userEvent.keyboard("{Home}");
+
+      await click(screen.getByText("Custom expression"));
+      await click(screen.getByRole("button", { name: "Apply" }));
+
+      expect(getPillTexts()).toEqual(["Big orders", "Active users"]);
+      expect(onChange).toHaveBeenLastCalledWith([
+        and(leaf(mockSegment("Big orders")), leaf(mockSegment("Active users"))),
+      ]);
+    });
+
     it.each([
       ["in the bar", () => click(getEditor())],
       ["outside the bar", blur],

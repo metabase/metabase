@@ -1,7 +1,11 @@
 import type { Editor } from "@tiptap/core";
 import { useState } from "react";
 
-import { type ExternalEditorRequest, placePillAt } from "../../editor";
+import {
+  type ExternalEditorRequest,
+  getExternalEditorRange,
+  placePill,
+} from "../../editor";
 import { pillToken } from "../../model";
 import type { FilterBarAdapter } from "../../types";
 import type { ExternalEditorView } from "../FilterPopover/types";
@@ -23,13 +27,18 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
 
   const render = (editor: Editor): ExternalEditorView | null =>
     request && {
-      pos: request.pos,
+      range: getExternalEditorRange(editor, request),
       content: adapter.tree(request.targetTree).renderExternalEditor?.({
         ...request,
         onChange: (filter) => {
-          const { pos, targetTree } = request;
+          const { targetTree } = request;
           const content = adapter.tree(targetTree).toPill(filter);
-          placePillAt(editor, pos, pillToken(filter, content), targetTree);
+          placePill(
+            editor,
+            getExternalEditorRange(editor, request),
+            pillToken(filter, content),
+            targetTree,
+          );
           close(editor);
         },
         onClose: () => close(editor),
