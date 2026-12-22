@@ -70,7 +70,8 @@
 
 ;; While plugins sync, a read-only instance takes its plugins from the repository: a bundled plugin can only change
 ;; there, and `can-create?` refuses new plugins. Dev-only plugins never sync (see the remote-sync spec below), so
-;; existing ones stay writable. While plugins don't sync, a read-only instance changes plugins as a read-write one does.
+;; existing ones stay writable, except that they can't get a bundle or a new dev server URL. While plugins don't sync,
+;; a read-only instance changes plugins as a read-write one does.
 (methodical/defmethod t2/batched-hydrate [:model/CustomVizPlugin :can_write]
   "Whether the current user can write each of `plugins`, the bundle hashes of those read without one loaded once."
   [_model k plugins]
