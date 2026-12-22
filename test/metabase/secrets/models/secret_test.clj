@@ -314,6 +314,19 @@
           (mt/with-temp-env-var-value! [mb-readable-paths "NONE"]
             (is (not-any? #{"file-pa55word" password-file} (secret/password-values)))))))))
 
+(deftest password-values-data-uri-test
+  (testing "a password that an older version stored as a base64 data URI is decoded, as the driver gets it"
+    (let [password "le&acy-pa55wörd"
+          data-uri (str "data:application/octet-stream;base64," (u/encode-base64 password))]
+      (mt/with-temp [:model/Secret {:keys [id]} {:name       "keystore-password"
+                                                 :kind       :password
+                                                 :value      data-uri
+                                                 :creator_id (mt/user->id :crowberto)}]
+        (is (= password (secret/value-as-string :secret-test-driver {:keystore-password-id id} "keystore-password")))
+        (let [values (set (secret/password-values))]
+          (is (contains? values password))
+          (is (not (contains? values data-uri))))))))
+
 (deftest secret-loading-from-path-test
   (testing "Loading secrets from a path only works if it is under an allowed path"
     (mt/with-temp-file [file-db "-1-key.pem"]

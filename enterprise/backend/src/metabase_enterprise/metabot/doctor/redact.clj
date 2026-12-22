@@ -227,12 +227,11 @@
 
 (def ^:private json-setting-secrets
   "For each JSON setting that is `:sensitive?` or that the `settings` tool does not show because it is a secret, the
-  function that gives the secrets inside its value. The raw value of a JSON setting is a whole JSON document, such as
-  `[]`. A text can hold that document where it does not quote the setting, and an output does not quote the whole
-  document, so only the secret fields inside it are redacted. A JSON setting that holds no secret gives none."
-  {:llm-providers                    llm.provider/stored-secret-values
-   ;; the getter of the setting gives nothing without the `:sso-oidc` feature, but the secrets stay stored then
-   :oidc-providers                   #(keep :client-secret (setting/get-value-of-type :json :oidc-providers))
+  function that gives the secrets inside its decoded value. The raw value of a JSON setting is a whole JSON document,
+  such as `[]`. A text can hold that document where it does not quote the setting, and an output does not quote the
+  whole document, so only the secret fields inside it are redacted. A JSON setting that holds no secret gives none."
+  {:llm-providers                    llm.provider/connection-secret-values
+   :oidc-providers                   (partial keep :client-secret)
    ;; it holds only the ID of the replication connection of each database
    :database-replication-connections (constantly nil)})
 
@@ -245,32 +244,41 @@
            (not (contains? user-name-settings setting-name)))
       (contains? json-setting-secrets setting-name)))
 
-(defn- setting-value-secrets
-  "The secrets in the value of `setting`: the value itself, or for a JSON setting the secrets of
-  [[json-setting-secrets]]."
+(defn- setting-raw-values
+  "The raw values of `setting` that can hold a secret: the value in effect and the value in the app DB. They differ
+  when an environment variable overrides the stored value, which an older text can still quote. It gives none when the
+  value in effect is the `:default`, or when there is no value: then the app DB holds no value either."
   [setting]
+  (when (some-> (setting/get-raw-value-source setting) (not= :default))
+    (distinct [(setting/get-raw-value setting) (setting/db-stored-value setting)])))
+
+(defn- raw-value-secrets
+  "The secrets in `raw-value`, a value of `setting`: the value itself, or for a JSON setting the secrets of
+  [[json-setting-secrets]]."
+  [setting raw-value]
   (if (= :json (:type setting))
     (if-let [secrets (get json-setting-secrets (:name setting))]
-      (secrets)
+      (secrets (json/decode+kw raw-value))
       (log/warnf "The doctor does not know the secrets inside the JSON setting %s" (:name setting)))
-    [(setting/get-raw-value setting)]))
+    [raw-value]))
 
 (defn- setting-secrets
   "The secrets in the value of each [[secret-setting?]], such as the SMTP password, the Slack app token and the API
-  keys of the LLM provider connections. It reads the raw value, as a getter can mask it. It reads only a value that
-  has a source other than the `:default`, for example the app DB or an environment variable, so the `:init` of a
-  setting with no value does not make and save a new secret. A `:default` is not read: it is in the source code, so
-  it is no secret."
+  keys of the LLM provider connections. It reads the [[setting-raw-values]], as a getter can mask the value, or give
+  nothing without a premium feature. So the `:init` of a setting with no value does not make and save a new secret. A
+  `:default` is not read: it is in the source code, so it is no secret. A value that cannot be read is left out, so an
+  environment variable that is not valid JSON does not stop the read of the stored value."
   []
-  (for [setting (vals @setting/registered-settings)
-        :when   (secret-setting? setting)
-        value   (try
-                  (when (some-> (setting/get-raw-value-source setting) (not= :default))
-                    (setting-value-secrets setting))
-                  (catch Throwable e
-                    (log/debugf e "The doctor could not read the setting %s" (:name setting))
-                    nil))
-        :when   (string? value)]
+  (for [setting   (vals @setting/registered-settings)
+        :when     (secret-setting? setting)
+        raw-value (setting-raw-values setting)
+        :when     (string? raw-value)
+        value     (try
+                    (doall (raw-value-secrets setting raw-value))
+                    (catch Throwable e
+                      (log/debugf e "The doctor could not read a value of the setting %s" (:name setting))
+                      nil))
+        :when     (string? value)]
     value))
 
 (mu/defn- parse-url :- [:maybe (ms/InstanceOfClass URL)]

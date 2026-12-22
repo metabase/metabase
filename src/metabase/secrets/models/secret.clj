@@ -447,14 +447,15 @@
 
 (mu/defn password-values :- [:vector :string]
   "The password of each version of each Secret of kind `password`, as text, in one query. For a Secret with the source
-  `file-path`, it is the content of the file, as [[value-as-string]] reads it. A row whose value cannot be read, for
+  `file-path`, it is the content of the file, as [[value-as-string]] reads it. A password that an older version stored
+  as a base64 data URI is decoded, as the driver gets it. A row whose value cannot be read, for
   example because it does not decrypt or its file is not readable, is left out, so one bad row does not stop the read
   of the others. It does not check the current user."
   []
   (into []
         (keep (fn [{:keys [id source value]}]
                 (try
-                  (let [value (unresolved-value-string ((:out value-transform) value))]
+                  (let [value (unresolved-value-string (bytes-without-uri-encoding ((:out value-transform) value) {}))]
                     (if (= "file-path" (some-> source name))
                       (slurp (system/ensure-readable-path! value))
                       value))

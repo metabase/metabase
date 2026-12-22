@@ -285,7 +285,23 @@
     (mt/with-temporary-raw-setting-values [email-smtp-password nil]
       (mt/with-temp-env-var-value! [mb-email-smtp-password "env-smtp-pa55"]
         (is (= :env (setting/get-raw-value-source :email-smtp-password)))
-        (is (contains? (set (redact/secret-values)) "env-smtp-pa55"))))))
+        (is (contains? (set (redact/secret-values)) "env-smtp-pa55")))))
+  (testing "the stored value that an environment variable overrides is a secret too"
+    (mt/with-temporary-raw-setting-values [email-smtp-password "stored-smtp-pa55"]
+      (mt/with-temp-env-var-value! [mb-email-smtp-password "env-smtp-pa55"]
+        (is (set/subset? #{"env-smtp-pa55" "stored-smtp-pa55"} (set (redact/secret-values)))))))
+  (testing "the secrets inside a JSON setting are read from the environment variable and from the stored value"
+    (let [llm-json  #(json/encode [{:key "a" :type "anthropic" :name "A" :config {:api-key %}}])
+          oidc-json #(json/encode [{:key "o" :client-id "doctor-client-id" :client-secret %}])]
+      (mt/with-temporary-raw-setting-values [llm-providers  (llm-json "stored-llm-key")
+                                             oidc-providers (oidc-json "stored-oidc-secret")]
+        (mt/with-temp-env-var-value! [mb-llm-providers  (llm-json "env-llm-key")
+                                      mb-oidc-providers (oidc-json "env-oidc-secret")]
+          (is (set/subset? #{"env-llm-key" "stored-llm-key" "env-oidc-secret" "stored-oidc-secret"}
+                           (set (redact/secret-values)))))
+        (testing "an environment variable that is not valid JSON does not hide the stored secrets"
+          (mt/with-temp-env-var-value! [mb-llm-providers "[not json"]
+            (is (contains? (set (redact/secret-values)) "stored-llm-key"))))))))
 
 (deftest json-setting-secrets-complete-test
   (testing "each sensitive or secret JSON setting has a function that gives the secrets inside it"
