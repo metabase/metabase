@@ -150,7 +150,8 @@
                             (throw (ex-info (str "clj-http: status " status)
                                             {:status  status
                                              :headers {"content-type" content-type}
-                                             :body    (json/encode error-body)}))
+                                             :body    (cond-> error-body
+                                                        (not (string? error-body)) json/encode)}))
 
                             tool-result?
                             {:status 200, :body {:choices [(on-tool-result)]}}
@@ -183,6 +184,11 @@
                                   vllm/forced-tool-calls-config-key "false"}
                 :sent            #{"auto" "required" :tool-result}}
                (connect-with-forced-call-rejected "prod-smart" status error-body))))))
+  (testing "a rejection in plain text counts too, even one that starts with a number"
+    (is (= "false"
+           (get-in (connect-with-forced-call-rejected "prod-smart" 400 "400 Bad Request: tool_choice is unsupported"
+                                                      :content-type "text/plain")
+                   [:connection-info vllm/forced-tool-calls-config-key]))))
   (testing "a model that also needs its reasoning back after a tool call, as DeepSeek's does, is refused"
     (is (thrown-with-msg?
          clojure.lang.ExceptionInfo

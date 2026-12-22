@@ -359,7 +359,7 @@
   (let [{:keys [status body]} (ex-data e)
         ;; still a string when the server didn't label its JSON as such
         body                  (if (string? body)
-                                (try (json/decode+kw body) (catch Exception _ body))
+                                (try (json/decode-document+kw body) (catch Exception _ body))
                                 body)
         ;; FastAPI's validation errors echo the request, which always has a `tool_choice`, under these keys:
         ;; https://fastapi.tiangolo.com/tutorial/handling-errors/
