@@ -3,6 +3,7 @@
   can't in a worktree that keeps synced content read-only."
   (:require
    [metabase.premium-features.defenterprise :refer [defenterprise]]
+   [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.remote-sync.spec :as remote-sync.spec]
    [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]))
@@ -61,6 +62,13 @@
   metabase-enterprise.remote-sync.settings
   []
   true)
+
+(mu/defn synced-filter-opts :- ::remote-sync.schema/synced-filter-opts
+  "The options that make the clauses of every model select what remote sync syncs now, to read once and pass to all."
+  []
+  {:library-synced?    (library-synced?)
+   :transforms-synced? (transforms-synced?)
+   :custom-viz-synced? (custom-viz-synced?)})
 
 (defenterprise synced-content-official?
   "Whether synced content is the official content, in place of Official collections and verified content.

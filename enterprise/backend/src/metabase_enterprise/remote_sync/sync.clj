@@ -22,7 +22,7 @@
 (mu/defn has-synced-content? :- :boolean
   "Whether the app DB holds any content in the scope of a Git sync pull."
   []
-  (let [opts (deps.remote-sync-object/synced-filter-opts)]
+  (let [opts (remote-sync/synced-filter-opts)]
     (boolean (some #(remote-sync.db/synced-rows-exist? % opts) (remote-sync/synced-models)))))
 
 (defn- fetch-tip!
@@ -229,7 +229,7 @@
                                       changed?
                                       #(and (or (contains? ours %) (contains? base %))
                                             (not (contains? merged %)))))
-        opts                       (deps.remote-sync-object/synced-filter-opts)
+        opts                       (remote-sync/synced-filter-opts)
         new-opts                   (after-pull-opts opts (filter #(contains? merged %) (changed-keys ours merged)))]
     (cond
       (seq conflicts)

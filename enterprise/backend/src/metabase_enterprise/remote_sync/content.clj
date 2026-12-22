@@ -77,7 +77,7 @@
   []
   (task.remote-sync-object/drain!)
   (serialization/with-export-transaction
-    (let [opts (deps.remote-sync-object/synced-filter-opts)]
+    (let [opts (remote-sync/synced-filter-opts)]
       (into {} (mapcat #(synced-documents % opts)) (remote-sync/exported-models)))))
 
 (defn synced-keys

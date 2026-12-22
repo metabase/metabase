@@ -92,20 +92,13 @@
           (store! model columns stale))))
     (+ (count unsynced) (count statuses))))
 
-(mu/defn synced-filter-opts :- ::remote-sync.schema/synced-filter-opts
-  "The options that make the clauses of every model select what remote sync syncs now, to read once and pass to all."
-  []
-  {:library-synced?    (remote-sync/library-synced?)
-   :transforms-synced? (remote-sync/transforms-synced?)
-   :custom-viz-synced? (remote-sync/custom-viz-synced?)})
-
 (mu/defn export-remote-sync-objects! :- ms/IntGreaterThanOrEqualToZero
   "Export up to `batch-size` rows remote sync syncs whose RemoteSyncObject counts a write, is missing or was exported by
   another version, clearing each one's `stale` count unless a write raised it meanwhile, or counting its failure, and
   delete the RemoteSyncObjects of the rows it no longer syncs, returning how many rows it took."
   [batch-size :- ms/PositiveInt]
   (let [models (remote-sync/exported-models)
-        opts   (synced-filter-opts)]
+        opts   (remote-sync/synced-filter-opts)]
     (models.remote-sync-object/delete-unexported-remote-sync-objects! models)
     (reduce (fn [taken model]
               (if (< taken batch-size)
@@ -296,4 +289,4 @@
                             [model id]))
           rows          (u/group-by first second conj #{} (concat (mapcat own events) fk-rows dependents))]
       (when (seq rows)
-        (models.remote-sync-object/mark-remote-sync-objects-stale! (owner-ids model-parents rows) (synced-filter-opts))))))
+        (models.remote-sync-object/mark-remote-sync-objects-stale! (owner-ids model-parents rows) (remote-sync/synced-filter-opts))))))

@@ -387,9 +387,7 @@
   it is flagged `is_remote_synced`, as every Collection under a synced top-level one is."
   []
   (if (remote-sync/current-worktree-read-only?)
-    (let [synced-namespaces (remote-synced-namespaces {:library-synced?    (remote-sync/library-synced?)
-                                                       :transforms-synced? (remote-sync/transforms-synced?)
-                                                       :custom-viz-synced? (remote-sync/custom-viz-synced?)})]
+    (let [synced-namespaces (remote-synced-namespaces (remote-sync/synced-filter-opts))]
       (fn [{collection-namespace :namespace, :keys [is_remote_synced]}]
         (not (or (contains? synced-namespaces (some-> collection-namespace keyword))
                  (boolean is_remote_synced)))))
