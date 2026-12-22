@@ -70,8 +70,7 @@ describe(
   },
 );
 
-// Data tests run on the main connection, and refuse a database without a writable connection of its own or whose main
-// login may change tables.
+// Data tests run on the main connection, which Metabase recommends be read-only apart from temporary tables.
 function useReadOnlyMainConnection() {
   H.queryWritableDB(`
     DO $$

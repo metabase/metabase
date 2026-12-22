@@ -15,8 +15,8 @@
     subject-plan (app-db)     : the database, the subject's SQL, the names of its output; refuse a database that
                                 uses database routing
       → user (app-db)           : refuse a user whose connection to the database is impersonated
-      → write login (app-db)    : refuse a database with no writable connection of its own, unless it has a
-                                  workspace schema
+      → write login (app-db)    : for an action test, refuse a database with no writable connection of its own,
+                                  unless it has a workspace schema
       → comments (pure)         : refuse SQL with a comment form that the database reads differently
       → referenced tables (pure): the tables the SQL reads or writes
       → statements (pure)       : refuse SQL that holds a statement the parser keeps as text
@@ -24,13 +24,13 @@
       → name + rewrite (pure)   : a temp table per input, and the source reading them
       → validate (pure)         : reject a test that is incomplete, or whose queries would still
                                   read a real table
-      → default login (warehouse): refuse a database whose default login may change a table, unless it has a
-                                  workspace schema
+      → default login (warehouse): for an action test, refuse a database whose default login may change a table,
+                                  unless it has a workspace schema
       → run (executor)          : one connection — create the temp tables, run the subject into its
                                   output table or, when it modifies tables, run its write statement; check; drop on exit
 
-  Before the run, the warehouse sees only the query of the default login's table privileges; a bad test is rejected
-  before any temp table exists."
+  Before the run, the warehouse sees only the query of the default login's table privileges, for an action test; a bad
+  test is rejected before any temp table exists."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
@@ -496,13 +496,22 @@
         (throw verdict)))
     (check-read-only-default-login* driver database)))
 
+(def ^:private connection-checked-subject-types
+  "The subject types whose tests are refused for how a Database's connections are set up: an action, which modifies
+  tables. A test of any other type runs whatever its Database's default login may do."
+  #{:action})
+
 (mu/defn- check-database-connections :- :boolean
-  "Throw the refusal of `database`'s connections unless it has a workspace schema; return whether it has one."
-  [database :- ::lib.schema.metadata/database]
-  (let [workspace? (data-testing.subject/workspace-database? (:id database))]
-    (when-not workspace?
+  "Throw the refusal of `database`'s connections for a test of `subject-type`, unless
+  [[connection-checked-subject-types]] lacks `subject-type` or `database` has a workspace schema. Return whether the
+  connections were checked, and so whether the default login's table privileges are to be."
+  [subject-type :- ::data-testing.subject/subject-type
+   database     :- ::lib.schema.metadata/database]
+  (let [checked? (and (contains? connection-checked-subject-types subject-type)
+                      (not (data-testing.subject/workspace-database? (:id database))))]
+    (when checked?
       (check-own-write-connection database))
-    workspace?))
+    checked?))
 
 (mr/def ::checks
   "The checks of the current user that [[validated-plan]] makes: `:check-user`, called with the id of a Database or
@@ -523,9 +532,9 @@
   read. `check-user` runs on the Database that [[data-testing.subject/database-checked-before-compile]] names, before
   the subject's query is compiled, and on the compiled plan's Database, unless that is the same one, before its SQL
   is parsed or checked. With `check-setup?`, the plan also checks how the Database is set up to run tests:
-  [[data-testing.subject/check-database]] and the Database's connections after the subject's query is compiled, and,
-  last, unless the Database has a workspace schema, the default login's table privileges, the one check that queries
-  the warehouse, keeping its results in `privilege-verdicts`, nil or an atom.
+  [[data-testing.subject/check-database]] and [[check-database-connections]] after the subject's query is compiled,
+  and, last, where the connections were checked, the default login's table privileges, the one check that queries the
+  warehouse, keeping its results in `privilege-verdicts`, nil or an atom.
 
   Throws a typed refusal of [[metabase-enterprise.data-testing.errors]] for every reason a run would refuse the test,
   so a caller that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it.
@@ -552,9 +561,9 @@
                          (check-user (:id database)))
         writes?        (boolean writes?)
         driver         (keyword (:engine database))
-        workspace?     (when check-setup?
+        connections?   (when check-setup?
                          (data-testing.subject/check-database subject-type (:id database))
-                         (check-database-connections database))
+                         (check-database-connections subject-type database))
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
         _              (data-testing.validator/check-statements driver nil (:query compiled))
@@ -581,7 +590,7 @@
                                              (:query compiled))
           :ignore-case?        (data-testing.u/column-names-ignore-case? driver)})]
     ;; Last, since it is the one check that queries the warehouse.
-    (when (and check-setup? (not workspace?))
+    (when connections?
       (check-read-only-default-login driver database privilege-verdicts))
     {:driver             driver
      :database           database
@@ -595,7 +604,7 @@
 
 (mu/defn validate-test :- :nil
   "Refuse a test of `subject`, a `subject-type`, with `definition` unless it could run: the same checks a run makes
-  before it creates any temp table, including the query of the default login's table privileges.
+  before it creates any temp table, including, for an action test, the query of the default login's table privileges.
 
   Returns nil when there is nothing to refuse, and otherwise throws the refusal the run would have thrown, so a test
   is turned away as it is authored rather than only when somebody runs it."
@@ -631,13 +640,13 @@
 (mu/defn- check-database :- :nil
   "Throw the refusal that every run of a test of `subject-type` on the Database with `db-id` gets from the app-DB
   checks of the Database: a driver that runs tests, no database routing, [[data-testing.subject/check-database]] of
-  `subject-type`, and a writable connection of its own or a workspace schema. 404 when there is no such Database. The
-  default login's table privileges are not read."
+  `subject-type`, and [[check-database-connections]]. 404 when there is no such Database. The default login's table
+  privileges are not read."
   [subject-type :- ::data-testing.subject/subject-type
    db-id        :- ::lib.schema.id/database]
   (let [database (data-testing.subject/testable-database db-id)]
     (data-testing.subject/check-database subject-type db-id)
-    (check-database-connections database)
+    (check-database-connections subject-type database)
     nil))
 
 (mu/defn database-refusal :- [:maybe ::data-testing.schema/database-refusal]

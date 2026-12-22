@@ -56,9 +56,9 @@
    ::unsupported-action         422  ; Not a query action (an implicit action, say).
    ::actions-disabled           422  ; The action's database does not support actions, or has them turned off.
    ::routing-database           422  ; The subject's database is a router or a destination of database routing.
-   ::shared-write-login         422  ; The subject's database has no writable connection, or a copy of its default one.
-   ::writable-default-login     422  ; The database's default login may insert, update or delete on a table.
-   ::privilege-check-failed     422  ; The default login's table privileges could not be read.
+   ::shared-write-login         422  ; An action's database has no writable connection, or a copy of its default one.
+   ::writable-default-login     422  ; An action's database's default login may insert, update or delete on a table.
+   ::privilege-check-failed     422  ; The table privileges of an action's database's default login could not be read.
 
    ;; 501 — not built yet
    ::unsupported-format         501  ; The expectation is of a type the schema knows and no `build` method handles.

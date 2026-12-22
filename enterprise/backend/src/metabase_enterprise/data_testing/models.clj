@@ -319,8 +319,9 @@
   `:can_query` true for it, its subject is not archived, its subject's Database has no
   [[data-testing.runner/database-refusal]], and [[data-testing.fixture/runnable-flags]] accepts its inputs. A
   `:can_query` already on the row is ignored, and a row loaded without its `:inputs` column gets false. A run of a
-  test that passes these checks can still be refused for other reasons, such as a default login that may change a
-  table, an input that lacks a column the subject reads, or a subject whose query cannot be compiled for a test."
+  test that passes these checks can still be refused for other reasons, such as an action test's default login that
+  may change a table, an input that lacks a column the subject reads, or a subject whose query cannot be compiled for
+  a test."
   [model k saved-tests]
   (let [{:keys [subject-key]} (saved-test-spec model)
         queried               (vec (t2/hydrate (map #(some-> % (dissoc :can_query)) saved-tests) :can_query))

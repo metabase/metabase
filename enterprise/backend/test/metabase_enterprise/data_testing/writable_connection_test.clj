@@ -1,6 +1,8 @@
 (ns metabase-enterprise.data-testing.writable-connection-test
-  "How the configuration of a database's connections refuses data tests: no writable connection of its own, a default
-  login that may change a table, or database routing. A database with a workspace schema is exempt from the first two."
+  "How the configuration of a database's connections affects data tests. An action test is refused on a database with
+  no writable connection of its own or with a default login that may change a table; a test of any other type is not,
+  and no query of the default login's table privileges is sent for it. A database with a workspace schema is exempt.
+  Database routing refuses every test."
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
@@ -25,8 +27,8 @@
     :rows    [{"id" 1 "name" "abc"}]}])
 
 (defn- subjects
-  "Per test type: the subject model and its instance, the test model, the test's subject key, and the inputs and
-  expectations of a test that the validator accepts."
+  "Per test type other than action: the subject model and its instance, the test model, the test's subject key, and
+  the inputs and expectations of a test that the validator accepts and whose run passes."
   []
   {"card"      {:subject-model :model/Card
                 :subject       {:name          "People"
@@ -62,52 +64,69 @@
 (def ^:private features
   #{:transforms-basic :transforms-testing})
 
-(defn- check-refused-at-save-and-run!
-  "For every test type, assert that saving a test is refused with `error-type`, and nothing is saved, and that a run of
-  a test saved earlier is refused with it, and no run is recorded. A save's response also matches `save-response`."
-  ([error-type]
-   (check-refused-at-save-and-run! error-type {}))
-  ([error-type save-response]
-   (doseq [[test-type {:keys [subject-model subject test-model subject-key inputs expectations]}] (subjects)]
-     (testing test-type
-       (mt/with-temp [subject-model {subject-id :id} subject]
-         (let [body {subject-key subject-id :name "My test" :inputs inputs :expectations expectations}
-               path (str "ee/" test-type "-test")
-               code (str test-type "-test." error-type)]
-           (testing "saving a test is refused, and nothing is saved"
-             (is (=? (assoc save-response :error-code code) (mt/user-http-request :crowberto :post 422 path body)))
-             (is (not (t2/exists? test-model subject-key subject-id))))
-           (testing "a run of a test saved earlier is refused, and no run is recorded"
-             (mt/with-temp [test-model {test-id :id} body]
-               (is (=? {:error-code code} (mt/user-http-request :crowberto :post 422 (str path "/" test-id "/run"))))
-               (is (not (t2/exists? :model/DataTestRun :test_type test-type :test_id test-id)))))))))))
+(defn- do-counting-privilege-reads!
+  "Calls `thunk` with an atom that counts the queries of the default login's table privileges, which still run."
+  [thunk]
+  (let [reads    (atom 0)
+        original driver/current-user-table-privileges]
+    ;; `with-redefs`: a multimethod, and the API request happens on a server thread.
+    (with-redefs [driver/current-user-table-privileges (fn [& args]
+                                                         (swap! reads inc)
+                                                         (apply original args))]
+      (thunk reads))))
+
+(defn- check-saved-and-run!
+  "For every test type other than action, assert that a test is saved, that the read endpoints give no refusal and
+  `can_run` true, and that its run passes; and that no query of the default login's table privileges is sent."
+  []
+  (do-counting-privilege-reads!
+   (fn [reads]
+     (doseq [[test-type {:keys [subject-model subject test-model subject-key inputs expectations]}] (subjects)]
+       (testing test-type
+         (mt/with-temp [subject-model {subject-id :id} subject]
+           (mt/with-model-cleanup [:model/DataTestRun test-model]
+             (let [path          (str "ee/" test-type "-test")
+                   {test-id :id} (mt/user-http-request :crowberto :post 200 path
+                                                       {subject-key   subject-id
+                                                        :name         "My test"
+                                                        :inputs       inputs
+                                                        :expectations expectations})]
+               (testing "the read endpoints give no refusal, and `can_run` true"
+                 (doseq [answer [(mt/user-http-request :crowberto :get 200 (str path "/" test-id))
+                                 (first (mt/user-http-request :crowberto :get 200 path
+                                                              (keyword (str test-type "-id")) subject-id))]]
+                   (is (=? {:database_refusal nil :can_run true} answer))))
+               (testing "the run passes"
+                 (is (=? {:status "passed"}
+                         (mt/user-http-request :crowberto :post 200 (str path "/" test-id "/run")))))))))
+       (testing "no query of the default login's table privileges is sent"
+         (is (= 0 @reads)))))))
 
 (defn- write-data-details []
   (t2/select-one-fn :write_data_details :model/Database :id (mt/id)))
 
-(deftest a-test-is-refused-on-a-database-without-a-writable-connection-test
+(deftest a-test-runs-on-a-database-without-a-writable-connection-test
   (mt/test-driver :postgres
     (mt/with-premium-features (conj features :writable-connection)
       (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
         (testing "premise: no writable connection is configured on the database"
           (is (nil? (write-data-details))))
-        (check-refused-at-save-and-run! "shared-write-login")))))
+        (check-saved-and-run!)))))
 
-(deftest a-test-is-refused-where-the-writable-connection-copies-the-default-connection-test
-  (testing "a writable connection that sets no detail to a value other than the default connection's is refused"
-    (mt/test-driver :postgres
-      (mt/with-premium-features (conj features :writable-connection)
-        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-          ;; Every writable connection that the API stores holds the marker `:write-data-connection`.
-          (doseq [[description write-details] {"a copy of every detail" (assoc (:details (mt/db))
-                                                                               :write-data-connection true)
-                                               "the default user alone"  {:write-data-connection true
-                                                                          :user (:user (:details (mt/db)))}}]
-            (testing description
-              (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details write-details}
-                (check-refused-at-save-and-run! "shared-write-login")))))))))
+(deftest a-test-runs-where-the-writable-connection-copies-the-default-connection-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features (conj features :writable-connection)
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        ;; Every writable connection that the API stores holds the marker `:write-data-connection`.
+        (doseq [[description write-details] {"a copy of every detail" (assoc (:details (mt/db))
+                                                                             :write-data-connection true)
+                                             "the default user alone"  (assoc (select-keys (:details (mt/db)) [:user])
+                                                                              :write-data-connection true)}]
+          (testing description
+            (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details write-details}
+              (check-saved-and-run!))))))))
 
-(deftest a-test-is-refused-where-the-writable-connection-feature-is-missing-test
+(deftest a-test-runs-where-the-writable-connection-feature-is-missing-test
   (testing "a writable connection that is saved on the database, on an instance without the feature, does not count"
     (mt/test-driver :postgres
       (data-testing.test-util/do-with-writable-connection!
@@ -117,27 +136,28 @@
              (testing "premise: a writable connection is saved on the database, and the feature is off"
                (is (some? (write-data-details)))
                (is (not (premium-features/has-feature? :writable-connection))))
-             (check-refused-at-save-and-run!
-              "shared-write-login"
-              {:message "Data tests require a writable connection, which your plan does not include."}))))))))
+             (check-saved-and-run!))))))))
 
-(deftest a-test-is-saved-and-run-on-a-database-with-a-writable-connection-test
-  (testing "control: with a writable connection configured, a test is saved and its run passes"
-    (mt/test-driver :postgres
-      (data-testing.test-util/with-test-features features
-        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-          (doseq [[test-type {:keys [subject-model subject test-model subject-key inputs expectations]}] (subjects)]
-            (testing test-type
-              (mt/with-temp [subject-model {subject-id :id} subject]
-                (mt/with-model-cleanup [:model/DataTestRun test-model]
-                  (let [path          (str "ee/" test-type "-test")
-                        {test-id :id} (mt/user-http-request :crowberto :post 200 path
-                                                            {subject-key   subject-id
-                                                             :name         "My test"
-                                                             :inputs       inputs
-                                                             :expectations expectations})]
-                    (is (=? {:status "passed"}
-                            (mt/user-http-request :crowberto :post 200 (str path "/" test-id "/run"))))))))))))))
+(defn- do-with-a-writable-default-login!
+  "Calls `thunk` with a writable connection on the test database, and its default login left as it is: the test
+  login, which may change every table."
+  [thunk]
+  (mt/with-premium-features (conj features :writable-connection)
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (data-testing.test-util/writable-copy
+                                                                             (:details (mt/db)))}
+        (thunk)))))
+
+(deftest a-test-runs-where-the-default-login-may-change-a-table-test
+  (mt/test-driver :postgres
+    (do-with-a-writable-default-login!
+     (fn []
+       (testing "premise: the driver lists table privileges, and the default login may change the people table"
+         (let [database (lib.metadata/database (mt/metadata-provider))]
+           (is (driver/database-supports? :postgres :table-privileges database))
+           (is (some #(and (= "people" (:table %)) (:insert %))
+                     (driver/current-user-table-privileges :postgres database)))))
+       (check-saved-and-run!)))))
 
 (deftest a-test-is-refused-on-a-database-that-uses-routing-test
   (testing "a test on a router or a destination is refused for every user, at save and at run"
@@ -198,50 +218,21 @@
                     (mt/user-http-request :crowberto :post 422 (str "ee/card-test/" test-id "/run"))))
             (is (not (t2/exists? :model/DataTestRun :test_type "card" :test_id test-id)))))))))
 
-(defn- do-with-a-writable-default-login!
-  "Calls `thunk` with a writable connection on the test database, and its default login left as it is: the test
-  login, which may change every table."
-  [thunk]
-  (mt/with-premium-features (conj features :writable-connection)
-    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-      (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (data-testing.test-util/writable-copy
-                                                                             (:details (mt/db)))}
-        (thunk)))))
+;;; ------------------------------------ The default login's privileges, for actions -----------------------------------
 
-(deftest a-test-is-refused-where-the-default-login-may-change-a-table-test
-  (testing "where the driver lists table privileges, a default login that may change a table refuses every test"
-    (mt/test-driver :postgres
-      (do-with-a-writable-default-login!
-       (fn []
-         (testing "premise: the driver lists table privileges, and the default login may change the people table"
-           (let [database (lib.metadata/database (mt/metadata-provider))]
-             (is (driver/database-supports? :postgres :table-privileges database))
-             (is (some #(and (= "people" (:table %)) (:insert %))
-                       (driver/current-user-table-privileges :postgres database)))))
-         (testing "the save's message names a table and its privileges"
-           (check-refused-at-save-and-run!
-            "writable-default-login"
-            {:message #"(?s).*require a read-only default connection.*\(insert, update, delete\).*"})))))))
-
-(deftest a-test-runs-where-the-driver-cannot-list-table-privileges-test
-  (testing "on a driver that cannot list the login's table privileges, a test runs, whatever the default login may do"
-    (mt/test-driver :postgres
-      (do-with-a-writable-default-login!
-       (fn []
-         (let [supports? driver/database-supports?]
-           (with-redefs [driver/database-supports? (fn [driver feature database]
-                                                     (and (not= :table-privileges feature)
-                                                          (supports? driver feature database)))]
-             (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
-               (mt/with-model-cleanup [:model/DataTestRun :model/CardTest]
-                 (let [{:keys [inputs expectations]} (get (subjects) "card")
-                       {test-id :id} (mt/user-http-request :crowberto :post 200 "ee/card-test"
-                                                           {:card_id      card-id
-                                                            :name         "My test"
-                                                            :inputs       inputs
-                                                            :expectations expectations})]
-                   (is (=? {:status "passed"}
-                           (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" test-id "/run"))))))))))))))
+(defn- do-with-action!
+  "Calls `f` with the id of a query action on a private copy of the Postgres test data with actions enabled, and the
+  body of a test of it whose run passes."
+  [f]
+  (mt/test-driver :postgres
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                        {:keys [action-id]} {}]
+        (f action-id {:action_id    action-id
+                      :name         "My test"
+                      :parameters   {"id" 1 "name" "Wood"}
+                      :inputs       [(data-testing.test-util/categories-input)]
+                      :expectations [(data-testing.test-util/categories-named "Wood Shop" "Food")]})))))
 
 (defn- do-with-table-privileges!
   "Calls `thunk` with the read-only test setup, and with the driver reporting the default login's table privileges as
@@ -255,128 +246,130 @@
                                                            privileges))]
       (thunk))))
 
-(deftest a-default-login-that-may-only-update-or-delete-is-refused-test
+(deftest an-action-default-login-that-may-only-update-or-delete-is-refused-test
   (testing "the refusal counts every table the login may change, by any privilege, and names three in order"
-    (mt/test-driver :postgres
-      (do-with-table-privileges!
-       (into [{:schema "public" :table "only_update" :update true}
-              {:schema "public" :table "only_delete" :delete true}
-              {:schema "public" :table "read_only" :select true}]
-             (for [n (range 3)]
-               {:schema "public" :table (str "only_insert_" n) :insert true}))
-       (fn []
-         (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
-           (let [{:keys [inputs expectations]} (get (subjects) "card")
-                 {:keys [message]} (mt/user-http-request :crowberto :post 422 "ee/card-test"
-                                                         {:card_id card-id :name "My test"
-                                                          :inputs inputs :expectations expectations})]
-             (is (re-find #"may change 5 tables or views" message))
-             (is (= ["public.only_delete" "public.only_insert_0" "public.only_insert_1"]
-                    (map second (re-seq #"(public\.\w+) \(" message))))
-             (is (not (re-find #"read_only" message))))))))))
+    (do-with-action!
+     (fn [_action-id body]
+       (do-with-table-privileges!
+        (into [{:schema "public" :table "only_update" :update true}
+               {:schema "public" :table "only_delete" :delete true}
+               {:schema "public" :table "read_only" :select true}]
+              (for [n (range 3)]
+                {:schema "public" :table (str "only_insert_" n) :insert true}))
+        (fn []
+          (let [{:keys [message error-code]} (mt/user-http-request :crowberto :post 422 "ee/action-test" body)]
+            (is (= "action-test.writable-default-login" error-code))
+            (is (re-find #"may change 5 tables or views" message))
+            (is (= ["public.only_delete" "public.only_insert_0" "public.only_insert_1"]
+                   (map second (re-seq #"(public\.\w+) \(" message))))
+            (is (not (re-find #"read_only" message))))))))))
 
-(deftest a-default-login-that-may-change-one-table-is-named-alone-test
+(deftest an-action-default-login-that-may-change-one-table-is-named-alone-test
   (testing "the refusal of a login that may change one table names that table"
-    (mt/test-driver :postgres
-      (do-with-table-privileges!
-       [{:schema "public" :table "only_update" :update true}]
-       (fn []
-         (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
-           (let [{:keys [inputs expectations]} (get (subjects) "card")]
-             (is (=? {:message #".*Its login may change public\.only_update \(update\)\."}
-                     (mt/user-http-request :crowberto :post 422 "ee/card-test"
-                                           {:card_id card-id :name "My test"
-                                            :inputs inputs :expectations expectations}))))))))))
+    (do-with-action!
+     (fn [_action-id body]
+       (do-with-table-privileges!
+        [{:schema "public" :table "only_update" :update true}]
+        (fn []
+          (is (=? {:message #".*Its login may change public\.only_update \(update\)\."}
+                  (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))))))))
 
-(deftest a-failed-privilege-query-is-a-typed-refusal-and-a-recorded-run-test
+(deftest an-action-test-runs-where-the-driver-cannot-list-table-privileges-test
+  (testing "on a driver that cannot list the login's table privileges, an action test runs, whatever the default login may do"
+    (do-with-action!
+     (fn [_action-id body]
+       (mt/with-premium-features (conj features :writable-connection)
+         (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (data-testing.test-util/writable-copy
+                                                                                (:details (mt/db)))}
+           (let [supports? driver/database-supports?]
+             (with-redefs [driver/database-supports? (fn [driver feature database]
+                                                       (and (not= :table-privileges feature)
+                                                            (supports? driver feature database)))]
+               (mt/with-model-cleanup [:model/DataTestRun :model/ActionTest]
+                 (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/action-test" body)]
+                   (is (=? {:status "passed"}
+                           (mt/user-http-request :crowberto :post 200 (str "ee/action-test/" test-id "/run"))))))))))))))
+
+(deftest an-action-test-whose-privilege-query-fails-is-refused-and-its-run-recorded-test
   (testing "when the privilege query fails, a save is refused with a typed 422, and a run is recorded as an error"
-    (mt/test-driver :postgres
-      (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
-        (let [{:keys [inputs expectations]} (get (subjects) "card")
-              body {:card_id card-id :name "My test" :inputs inputs :expectations expectations}]
-          (mt/with-model-cleanup [:model/DataTestRun :model/CardTest]
-            (let [{test-id :id} (data-testing.test-util/with-test-features features
-                                  (mt/user-http-request :crowberto :post 200 "ee/card-test" body))]
-              (do-with-table-privileges!
-               (java.sql.SQLException. "connection refused")
-               (fn []
-                 (is (=? {:error-code "card-test.privilege-check-failed"}
-                         (mt/user-http-request :crowberto :post 422 "ee/card-test" body)))
-                 (is (=? {:error-code "card-test.privilege-check-failed"}
-                         (mt/user-http-request :crowberto :post 422 (str "ee/card-test/" test-id "/run"))))
-                 (is (=? [{:status :error
-                           :result {:error-code "card-test.privilege-check-failed"}}]
-                         (t2/select [:model/DataTestRun :status :result] :test_type "card" :test_id test-id))))))))))))
+    (do-with-action!
+     (fn [_action-id body]
+       (mt/with-model-cleanup [:model/DataTestRun :model/ActionTest]
+         (let [{test-id :id} (data-testing.test-util/with-test-features features
+                               (mt/user-http-request :crowberto :post 200 "ee/action-test" body))]
+           (do-with-table-privileges!
+            (java.sql.SQLException. "connection refused")
+            (fn []
+              (is (=? {:error-code "action-test.privilege-check-failed"}
+                      (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))
+              (is (=? {:error-code "action-test.privilege-check-failed"}
+                      (mt/user-http-request :crowberto :post 422 (str "ee/action-test/" test-id "/run"))))
+              (is (=? [{:status :error
+                        :result {:error-code "action-test.privilege-check-failed"}}]
+                      (t2/select [:model/DataTestRun :status :result] :test_type "action" :test_id test-id)))))))))))
 
-(deftest a-privilege-query-that-times-out-says-so-test
+(deftest an-action-privilege-query-that-times-out-says-so-test
   (testing "a privilege query that the statement timeout cancels is refused with a message that names the timeout"
-    (mt/test-driver :postgres
-      (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
-        (let [{:keys [inputs expectations]} (get (subjects) "card")]
-          (do-with-table-privileges!
-           (org.postgresql.util.PSQLException. "ERROR: canceling statement due to user request"
-                                               org.postgresql.util.PSQLState/QUERY_CANCELED)
-           (fn []
-             (is (=? {:error-code "card-test.privilege-check-failed"
-                      :message    #"(?s).*the query took longer than 30 seconds\."}
-                     (mt/user-http-request :crowberto :post 422 "ee/card-test"
-                                           {:card_id card-id :name "My test"
-                                            :inputs inputs :expectations expectations}))))))))))
+    (do-with-action!
+     (fn [_action-id body]
+       (do-with-table-privileges!
+        (org.postgresql.util.PSQLException. "ERROR: canceling statement due to user request"
+                                            org.postgresql.util.PSQLState/QUERY_CANCELED)
+        (fn []
+          (is (=? {:error-code "action-test.privilege-check-failed"
+                   :message    #"(?s).*the query took longer than 30 seconds\."}
+                  (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))))))))
 
-(deftest the-privilege-query-is-not-sent-for-a-test-that-another-check-refuses-test
-  (testing "a test that a check reading no warehouse refuses gets that refusal, and the privilege query is not sent"
-    (mt/test-driver :postgres
-      (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
-        (let [reads (atom 0)]
-          (data-testing.test-util/with-test-features features
-            ;; The default login is reported to change a table, so a privilege check made first would refuse the test.
-            (with-redefs [driver/current-user-table-privileges (fn [& _]
-                                                                 (swap! reads inc)
-                                                                 [{:schema "public" :table "people" :insert true}])]
-              (is (=? {:error-code "card-test.unparseable-source"}
-                      (mt/user-http-request :crowberto :post 400 "ee/card-test"
-                                            {:card_id      card-id
-                                             :name         "My test"
-                                             :inputs       (get-in (subjects) ["card" :inputs])
-                                             :expectations [{:type "empty" :name "broken"
-                                                             :sql  "SELECT * FROM {{output}} WHERE"}]})))
-              (is (= 0 @reads)))))))))
-
-(deftest a-privilege-list-that-fails-while-it-is-read-is-a-typed-refusal-test
+(deftest an-action-privilege-list-that-fails-while-it-is-read-is-a-typed-refusal-test
   (testing "a privilege list whose rows fail to read is refused as `privilege-check-failed`"
-    (mt/test-driver :postgres
-      (mt/with-temp [:model/Card {card-id :id} (get-in (subjects) ["card" :subject])]
-        (let [{:keys [inputs expectations]} (get (subjects) "card")]
-          (data-testing.test-util/with-test-features features
-            (with-redefs [driver/current-user-table-privileges
-                          (fn [& _] (lazy-seq (throw (java.sql.SQLException. "row read failed"))))]
-              (is (=? {:error-code "card-test.privilege-check-failed"}
-                      (mt/user-http-request :crowberto :post 422 "ee/card-test"
-                                            {:card_id card-id :name "My test"
-                                             :inputs inputs :expectations expectations}))))))))))
+    (do-with-action!
+     (fn [_action-id body]
+       (do-with-table-privileges!
+        (lazy-seq (throw (java.sql.SQLException. "row read failed")))
+        (fn []
+          (is (=? {:error-code "action-test.privilege-check-failed"}
+                  (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))))))))
+
+(deftest the-privilege-query-is-not-sent-for-an-action-test-that-another-check-refuses-test
+  (testing "an action test that a check reading no warehouse refuses gets that refusal, and the privilege query is not sent"
+    (do-with-action!
+     (fn [_action-id body]
+       (let [reads (atom 0)]
+         (data-testing.test-util/with-test-features features
+           ;; The default login is reported to change a table, so a privilege check made first would refuse the test.
+           (with-redefs [driver/current-user-table-privileges (fn [& _]
+                                                                (swap! reads inc)
+                                                                [{:schema "public" :table "categories" :insert true}])]
+             (testing "control: a test that no other check refuses gets the privilege refusal"
+               (is (=? {:error-code "action-test.writable-default-login"}
+                       (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))
+               (is (= 1 @reads)))
+             (reset! reads 0)
+             (is (=? {:error-code "action-test.unparseable-source"}
+                     (mt/user-http-request :crowberto :post 400 "ee/action-test"
+                                           (assoc body :expectations [{:type "empty" :name "broken"
+                                                                       :sql  "SELECT * FROM categories WHERE"}]))))
+             (is (= 0 @reads)))))))))
 
 (deftest ^:synchronized only-a-database-with-a-workspace-schema-is-exempt-test
-  (testing "on a workspace instance, a database without a workspace schema is refused like any other"
-    (mt/test-driver :postgres
-      (mt/with-premium-features (conj features :writable-connection)
-        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-          (mt/with-temp [:model/Database {other-db :id} {:engine :postgres :details (:details (mt/db))}
-                         :model/Card     {card-id :id}  (get-in (subjects) ["card" :subject])]
-            (let [{:keys [inputs expectations]} (get (subjects) "card")
-                  body {:card_id card-id :name "My test" :inputs inputs :expectations expectations}]
-              (testing "premise: the test database has no writable connection"
-                (is (nil? (write-data-details))))
-              (ws.tu/with-workspace-db!
-                other-db "ws_other"
-                (fn []
-                  (is (=? {:error-code "card-test.shared-write-login"}
-                          (mt/user-http-request :crowberto :post 422 "ee/card-test" body)))))
-              (testing "control: with a workspace schema of its own, the test database is exempt"
-                (ws.tu/with-workspace-db!
-                  (mt/id) "ws_data_test"
-                  (fn []
-                    (mt/with-model-cleanup [:model/CardTest]
-                      (mt/user-http-request :crowberto :post 200 "ee/card-test" body))))))))))))
+  (testing "on a workspace instance, an action test on a database without a workspace schema is refused like any other"
+    (do-with-action!
+     (fn [_action-id body]
+       (mt/with-premium-features (conj features :writable-connection)
+         (mt/with-temp [:model/Database {other-db :id} {:engine :postgres :details (:details (mt/db))}]
+           (testing "premise: the test database has no writable connection"
+             (is (nil? (write-data-details))))
+           (ws.tu/with-workspace-db!
+             other-db "ws_other"
+             (fn []
+               (is (=? {:error-code "action-test.shared-write-login"}
+                       (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))))
+           (testing "control: with a workspace schema of its own, the test database is exempt"
+             (ws.tu/with-workspace-db!
+               (mt/id) "ws_data_test"
+               (fn []
+                 (mt/with-model-cleanup [:model/ActionTest]
+                   (mt/user-http-request :crowberto :post 200 "ee/action-test" body)))))))))))
 
 (deftest ^:synchronized a-database-with-a-workspace-schema-is-refused-when-it-uses-routing-test
   (testing "the workspace exemption does not cover database routing"
@@ -394,96 +387,141 @@
                                                 {:card_id card-id :name "My test"
                                                  :inputs inputs :expectations expectations}))))))))))))
 
-(deftest ^:synchronized can-run-is-false-and-the-refusal-given-on-a-database-that-refuses-tests-test
-  (testing "the read endpoints give the database's refusal, and `can_run` false, where it refuses every test"
+(deftest ^:synchronized can-run-is-false-and-the-refusal-given-only-for-routing-test
+  (testing "the read endpoints give `can_run` true and no refusal without a writable connection, and refuse routing"
     (mt/test-driver :postgres
       (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-        (doseq [[test-type {:keys [subject-model subject test-model subject-key inputs expectations]}]
-                (select-keys (subjects) ["card" "transform" "segment" "measure"])]
+        (doseq [[test-type {:keys [subject-model subject test-model subject-key inputs expectations]}] (subjects)]
           (testing test-type
             (mt/with-temp [subject-model {subject-id :id} subject
                            test-model    {test-id :id}    {subject-key   subject-id
                                                            :name         "Saved earlier"
                                                            :inputs       inputs
                                                            :expectations expectations}]
-              (let [path   (str "ee/" test-type "-test")
-                    answer (fn []
-                             (let [one    (mt/user-http-request :crowberto :get 200 (str path "/" test-id))
-                                   listed (first (mt/user-http-request :crowberto :get 200 path
-                                                                       (keyword (str test-type "-id")) subject-id))]
-                               {:can-run  [(:can_run one) (:can_run listed)]
-                                :refusals (mapv #(some-> % :database_refusal (select-keys [:error_code :database_id]))
-                                                [one listed])}))
-                    refused (fn [error-type]
-                              (let [refusal {:error_code (str test-type "-test." error-type) :database_id (mt/id)}]
-                                {:can-run [false false] :refusals [refusal refusal]}))]
+              (let [path     (str "ee/" test-type "-test")
+                    answer   (fn []
+                               (let [one    (mt/user-http-request :crowberto :get 200 (str path "/" test-id))
+                                     listed (first (mt/user-http-request :crowberto :get 200 path
+                                                                         (keyword (str test-type "-id")) subject-id))]
+                                 {:can-run  [(:can_run one) (:can_run listed)]
+                                  :refusals (mapv #(some-> % :database_refusal (select-keys [:error_code :database_id]))
+                                                  [one listed])}))
+                    runnable {:can-run [true true] :refusals [nil nil]}]
                 (mt/with-premium-features (conj features :writable-connection)
                   (testing "no writable connection"
-                    (is (= (refused "shared-write-login") (answer))))
+                    (is (= runnable (answer))))
                   (testing "a writable connection that copies the default one"
                     (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details
                                                                       (assoc (:details (mt/db))
                                                                              :write-data-connection true)}
-                      (is (= (refused "shared-write-login") (answer)))))
-                  (testing "a workspace schema stands in for the writable connection"
-                    (ws.tu/with-workspace-db!
-                      (mt/id) "ws_data_test"
-                      (fn []
-                        (is (= {:can-run [true true] :refusals [nil nil]} (answer)))))))
+                      (is (= runnable (answer))))))
                 (data-testing.test-util/with-test-features (conj features :database-routing)
-                  (testing "control: a writable connection of its own"
-                    (is (= {:can-run [true true] :refusals [nil nil]} (answer))))
+                  (testing "a writable connection of its own"
+                    (is (= runnable (answer))))
                   (testing "database routing"
                     (mt/with-temp [:model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db_name"}]
-                      (is (= (refused "routing-database") (answer))))))))))))))
+                      (let [refusal {:error_code (str test-type "-test.routing-database") :database_id (mt/id)}]
+                        (is (= {:can-run [false false] :refusals [refusal refusal]} (answer)))))))))))))))
 
-(deftest ^:synchronized a-suite-run-reports-these-refusals-and-reads-privileges-once-test
-  (mt/test-driver :postgres
-    (data-testing.test-util/with-test-features features
-      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-        (let [{:keys [subject inputs expectations]} (get (subjects) "card")]
-          (mt/with-temp [:model/Card      {card-id :id}    subject
-                         :model/CardTest  {a-eid :entity_id} {:card_id card-id :name "A" :inputs inputs
-                                                              :expectations expectations}
-                         :model/CardTest  {b-eid :entity_id} {:card_id card-id :name "B" :inputs inputs
-                                                              :expectations expectations}
-                         :model/TestSuite {suite-id :id}     {}]
-            (data-testing.test-util/add-members! suite-id [[:card a-eid] [:card b-eid]])
-            (mt/with-model-cleanup [:model/DataTestRun :model/TestSuiteRun]
-              (let [run-suite!    #(mt/user-http-request :crowberto :post 200 (str "ee/test-suite/" suite-id "/run"))
-                    reads         (atom [])
-                    read-original driver/current-user-table-privileges]
-                (testing "control: both members pass, and the privileges are read once, with a timeout"
-                  (with-redefs [driver/current-user-table-privileges (fn [& args]
-                                                                       (swap! reads conj (drop 2 args))
-                                                                       (apply read-original args))]
-                    (is (=? {:status "passed" :members [{:status "passed"} {:status "passed"}]} (run-suite!))))
-                  (is (= [[:timeout-seconds 30]] @reads)))
-                (testing "a privilege query that fails refuses each member, with a run recorded as an error"
-                  (with-redefs [driver/current-user-table-privileges (fn [& _]
-                                                                       (swap! reads conj :failed)
-                                                                       (throw (ex-info "catalog unreachable" {})))]
-                    (reset! reads [])
-                    (let [response (run-suite!)
-                          refused  {:status "refused" :error {:error_code "card-test.privilege-check-failed"}}]
-                      (is (=? {:status "failed" :members [refused refused]} response))
-                      (testing "the query is sent once"
-                        (is (= [:failed] @reads)))
-                      (testing "each member links its own run, recorded with the status `error`"
-                        (let [run-ids (map :data_test_run_id (:members (t2/select-one :model/TestSuiteRun
-                                                                                      :id (:id response))))]
-                          (is (= 2 (count (distinct run-ids))))
-                          (is (= [:error :error]
-                                 (map #(t2/select-one-fn :status :model/DataTestRun :id %) run-ids))))))))
-                (testing "no writable connection refuses each member"
-                  (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details nil}
-                    (is (=? {:status  "failed"
-                             :members [{:status "refused" :error {:error_code "card-test.shared-write-login"}}
-                                       {:status "refused" :error {:error_code "card-test.shared-write-login"}}]}
-                            (run-suite!)))))))))))))
+(deftest ^:synchronized a-suite-run-reads-no-privileges-for-card-tests-test
+  (testing "a suite of card tests passes without a writable connection, and sends no privilege query"
+    (mt/test-driver :postgres
+      (mt/with-premium-features (conj features :writable-connection)
+        (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+          (let [{:keys [subject inputs expectations]} (get (subjects) "card")]
+            (mt/with-temp [:model/Card      {card-id :id}      subject
+                           :model/CardTest  {a-eid :entity_id} {:card_id card-id :name "A" :inputs inputs
+                                                                :expectations expectations}
+                           :model/CardTest  {b-eid :entity_id} {:card_id card-id :name "B" :inputs inputs
+                                                                :expectations expectations}
+                           :model/TestSuite {suite-id :id}     {}]
+              (data-testing.test-util/add-members! suite-id [[:card a-eid] [:card b-eid]])
+              (mt/with-model-cleanup [:model/DataTestRun :model/TestSuiteRun]
+                (testing "premise: no writable connection is configured on the database"
+                  (is (nil? (write-data-details))))
+                (do-counting-privilege-reads!
+                 (fn [reads]
+                   (is (=? {:status "passed" :members [{:status "passed"} {:status "passed"}]}
+                           (mt/user-http-request :crowberto :post 200 (str "ee/test-suite/" suite-id "/run"))))
+                   (is (= 0 @reads))))))))))))
 
-(deftest ^:synchronized an-edit-or-a-revert-is-checked-only-when-it-changes-the-definition-test
-  (testing "on a database whose connections now refuse tests"
+(deftest ^:synchronized a-suite-run-reports-the-refusals-of-action-tests-and-reads-privileges-once-test
+  (do-with-action!
+   (fn [action-id body]
+     (data-testing.test-util/with-test-features features
+       (mt/with-temp [:model/ActionTest {a-eid :entity_id} (assoc body :name "A")
+                      :model/ActionTest {b-eid :entity_id} (assoc body :name "B")
+                      :model/TestSuite  {suite-id :id}     {}]
+         (data-testing.test-util/add-members! suite-id [[:action a-eid] [:action b-eid]])
+         (mt/with-model-cleanup [:model/DataTestRun :model/TestSuiteRun]
+           (let [run-suite!    #(mt/user-http-request :crowberto :post 200 (str "ee/test-suite/" suite-id "/run"))
+                 reads         (atom [])
+                 read-original driver/current-user-table-privileges]
+             (testing "premise: both tests are of the action"
+               (is (= 2 (t2/count :model/ActionTest :action_id action-id))))
+             (testing "control: both members pass, and the privileges are read once, with a timeout"
+               (with-redefs [driver/current-user-table-privileges (fn [& args]
+                                                                    (swap! reads conj (drop 2 args))
+                                                                    (apply read-original args))]
+                 (is (=? {:status "passed" :members [{:status "passed"} {:status "passed"}]} (run-suite!))))
+               (is (= [[:timeout-seconds 30]] @reads)))
+             (testing "a privilege query that fails refuses each member, with a run recorded as an error"
+               (with-redefs [driver/current-user-table-privileges (fn [& _]
+                                                                    (swap! reads conj :failed)
+                                                                    (throw (ex-info "catalog unreachable" {})))]
+                 (reset! reads [])
+                 (let [response (run-suite!)
+                       refused  {:status "refused" :error {:error_code "action-test.privilege-check-failed"}}]
+                   (is (=? {:status "failed" :members [refused refused]} response))
+                   (testing "the query is sent once"
+                     (is (= [:failed] @reads)))
+                   (testing "each member links its own run, recorded with the status `error`"
+                     (let [run-ids (map :data_test_run_id (:members (t2/select-one :model/TestSuiteRun
+                                                                                   :id (:id response))))]
+                       (is (= 2 (count (distinct run-ids))))
+                       (is (= [:error :error]
+                              (map #(t2/select-one-fn :status :model/DataTestRun :id %) run-ids))))))))
+             (testing "no writable connection refuses each member"
+               (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details nil}
+                 (is (=? {:status  "failed"
+                          :members [{:status "refused" :error {:error_code "action-test.shared-write-login"}}
+                                    {:status "refused" :error {:error_code "action-test.shared-write-login"}}]}
+                         (run-suite!))))))))))))
+
+(deftest ^:synchronized an-edit-or-a-revert-of-an-action-test-is-checked-only-when-it-changes-the-definition-test
+  (testing "on a database whose connections now refuse action tests"
+    (do-with-action!
+     (fn [_action-id body]
+       (data-testing.test-util/with-test-features features
+         (mt/with-model-cleanup [:model/ActionTest]
+           (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/action-test" body)
+                 test-path     (str "ee/action-test/" test-id)
+                 other         [{:type "empty" :name "no rows" :sql "SELECT * FROM categories WHERE 1 = 0"}]]
+             (mt/user-http-request :crowberto :put 200 test-path {:expectations other})
+             (mt/user-http-request :crowberto :put 200 test-path {:name "Renamed"})
+             (let [stored                      (mt/user-http-request :crowberto :get 200 test-path)
+                   [_renamed changed creation] (revisions/revisions :model/ActionTest test-id)]
+               (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details nil}
+                 (testing "a PUT that repeats the stored definition and changes the name is accepted"
+                   (is (=? {:name "Renamed again"}
+                           (mt/user-http-request :crowberto :put 200 test-path
+                                                 (assoc (select-keys stored [:action_id :inputs :expectations])
+                                                        :name "Renamed again")))))
+                 (testing "a PUT that changes the expectations is refused"
+                   (is (=? {:error-code "action-test.shared-write-login"}
+                           (mt/user-http-request :crowberto :put 422 test-path
+                                                 {:expectations (:expectations body)}))))
+                 (testing "a revert that changes only the name is accepted"
+                   (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                         {:entity "action-test" :id test-id :revision_id (:id changed)}))
+                 (testing "a revert that changes the expectations is refused"
+                   (is (=? {:error-code "action-test.shared-write-login"}
+                           (mt/user-http-request :crowberto :post 422 "revision/revert"
+                                                 {:entity "action-test" :id test-id
+                                                  :revision_id (:id creation)})))))))))))))
+
+(deftest ^:synchronized an-edit-or-a-revert-of-another-test-is-accepted-without-a-writable-connection-test
+  (testing "an edit or a revert that changes what a run reads is accepted on a database with no writable connection"
     (mt/test-driver :postgres
       (data-testing.test-util/with-test-features features
         (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
@@ -499,26 +537,16 @@
                                                              :inputs       inputs
                                                              :expectations expectations})
                         test-path     (str path "/" test-id)
-                        other         [{:type "empty" :name "no rows" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]]
+                        other         [{:type "empty" :name "no rows" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]
+                        stored-names  #(map :name (t2/select-one-fn :expectations test-model :id test-id))]
                     (mt/user-http-request :crowberto :put 200 test-path {:expectations other})
-                    (mt/user-http-request :crowberto :put 200 test-path {:name "Renamed"})
-                    (let [stored                       (mt/user-http-request :crowberto :get 200 test-path)
-                          [_renamed changed creation] (revisions/revisions test-model test-id)]
+                    (let [[_changed creation] (revisions/revisions test-model test-id)]
                       (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details nil}
-                        (testing "a PUT that repeats the stored definition and changes the name is accepted"
-                          (is (=? {:name "Renamed again"}
-                                  (mt/user-http-request :crowberto :put 200 test-path
-                                                        (assoc (select-keys stored [subject-key :inputs :expectations])
-                                                               :name "Renamed again")))))
-                        (testing "a PUT that changes the expectations is refused"
-                          (is (=? {:error-code (str test-type "-test.shared-write-login")}
-                                  (mt/user-http-request :crowberto :put 422 test-path {:expectations expectations}))))
-                        (testing "a revert that changes only the name is accepted"
+                        (testing "a revert that changes the expectations"
                           (mt/user-http-request :crowberto :post 200 "revision/revert"
                                                 {:entity (str test-type "-test") :id test-id
-                                                 :revision_id (:id changed)}))
-                        (testing "a revert that changes the expectations is refused"
-                          (is (=? {:error-code (str test-type "-test.shared-write-login")}
-                                  (mt/user-http-request :crowberto :post 422 "revision/revert"
-                                                        {:entity (str test-type "-test") :id test-id
-                                                         :revision_id (:id creation)}))))))))))))))))
+                                                 :revision_id (:id creation)})
+                          (is (= (map :name expectations) (stored-names))))
+                        (testing "a PUT that changes the expectations"
+                          (mt/user-http-request :crowberto :put 200 test-path {:expectations other})
+                          (is (= ["no rows"] (stored-names))))))))))))))))

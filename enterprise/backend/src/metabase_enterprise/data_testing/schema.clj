@@ -617,8 +617,8 @@
   `database_refusal` is nil, or the refusal that every run on the card's Database gets for how the Database is
   configured. `can_run` is whether the current user has the permissions that a run needs, the card is not archived,
   `database_refusal` is nil, and the user may read the test fixtures that the inputs name, all of which exist. A run
-  of a test with `can_run` true can still be refused for other reasons, such as a default login that may change a
-  table, or an input that lacks a column the card reads."
+  of a test with `can_run` true can still be refused for other reasons, such as an input that lacks a column the card
+  reads."
   [:merge
    ::card-test
    [:map {:closed true}
@@ -629,7 +629,8 @@
 (mr/def ::action-test.response
   "An action test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
   for an action what `::card-test.response` says they mean for a card. `database_refusal` also gives the refusal of a
-  database with actions turned off, and `can_run` is also false for an action that is not a query action."
+  database with actions turned off or with no writable connection of its own, and `can_run` is also false for an
+  action that is not a query action. A run can also be refused for a default login that may change a table."
   [:merge
    ::action-test
    [:map {:closed true}
