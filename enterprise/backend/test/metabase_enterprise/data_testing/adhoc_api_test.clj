@@ -1384,7 +1384,7 @@
                     (some #(when (= (str "collections/transforms/" case-name "/test.yaml") (:file %)) %) results)))))
         (testing "a transform that uses an archive card that does not import is refused, with the import's message"
           (is (=? {:status "refused"
-                   :error  {:message #"(?s).*No table found matching portable FK.*no_such_table.*"}}
+                   :error  {:message #"(?s).*Table .*no_such_table.* was not found.*"}}
                   (some #(when (= "collections/transforms/broken/test.yaml" (:file %)) %) results))))
         (testing "saves nothing, and leaves the metadata as it was"
           (is (= before (counts)))
@@ -1756,7 +1756,7 @@
               result     #(result-for results (str "collections/transforms/" % "/test.yaml"))]
           (is (=? {:status "refused"
                    :error  {:error_code "transform-test.uncompilable-subject"
-                            :message    #"(?s).*No table found matching portable FK.*no_such_table.*"}}
+                            :message    #"(?s).*Table .*no_such_table.* was not found.*"}}
                   (result "card")))
           (doseq [content ["segment" "measure"]]
             (testing content
@@ -2236,19 +2236,98 @@
                           (check kind {})))
                       (testing "from the archive"
                         (let [top-eid (t2/select-one-fn :entity_id :model/Card :id top-id)
-                              tag     (str "#" top-eid)]
-                          (check kind
-                                 {"collections/transforms/tag.yaml"
-                                  (query-transform
-                                   "adhocTagReader0000001" "adhoc_tag_reader"
-                                   {:lib/type "mbql/query"
-                                    :database (:name (mt/db))
-                                    :stages   [{:lib/type      "mbql.stage/native"
-                                                :native        (str "SELECT * FROM {{" tag "}} AS top")
-                                                :template-tags {tag {:type         "card"
-                                                                     :name         tag
-                                                                     :display-name "top"
-                                                                     :card-id      top-eid}}}]})})))))))))))))))
+                              tag     (str "#" top-eid)
+                              sql     {:lib/type "mbql/query"
+                                       :database (:name (mt/db))
+                                       :stages   [{:lib/type      "mbql.stage/native"
+                                                   :native        (str "SELECT * FROM {{" tag "}} AS top")
+                                                   :template-tags {tag {:type         "card"
+                                                                        :name         tag
+                                                                        :display-name "top"
+                                                                        :card-id      top-eid}}}]}]
+                          (check kind {"collections/transforms/tag.yaml"
+                                       (query-transform "adhocTagReader0000001" "adhoc_tag_reader" sql)})
+                          ;; The archive's card names no archive content, so it is imported against this instance alone.
+                          (doseq [[query-type query] {"SQL" sql, "MBQL" (mbql-stage {:source-card top-eid})}]
+                            (testing (str "through a card of the archive in " query-type)
+                              (check kind {"collections/c/between.yaml"
+                                           (card-entity "adhocBetweenCard00001" "question" query)
+                                           "collections/transforms/tag.yaml"
+                                           (query-transform "adhocTagReader0000001" "adhoc_tag_reader"
+                                                            (mbql-stage {:source-card "adhocBetweenCard00001"}))})))))))))))))))))
+
+(deftest adhoc-run-archive-content-reads-hidden-column-test
+  (testing (str "a query reads archive content, unchanged from this instance's version, that reads a sensitive or retired "
+                "column, as it does once the content is imported")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (do-with-shared-content
+         (fn [kind->query]
+           (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+                 named      ["not-null" {} (people-ref people-tbl "name")]
+                 by-id      {:source-table (people-ref) :fields [(people-ref people-tbl "id")]}
+                 unchanged  {"collections/c/shared.yaml"
+                             (card-entity (shared-eids "card") "question" (mbql-stage (named-people-stage people-tbl)))
+                             "databases/d/shared_segment.yaml"
+                             (definition-entity "Segment" (shared-eids "segment")
+                               (mbql-stage {:source-table (people-ref) :filters [named]}))
+                             "databases/d/shared_measure.yaml"
+                             (definition-entity "Measure" (shared-eids "measure")
+                               (mbql-stage {:source-table (people-ref)
+                                            :aggregation  [["count" {} (people-ref people-tbl "name")]]}))
+                             "collections/c/shared_metric.yaml"
+                             (card-entity (shared-eids "metric") "metric"
+                                          (mbql-stage {:source-table (people-ref)
+                                                       :aggregation  [["count" {}]]
+                                                       :filters      [named]}))}
+                 ;; From the archive, each names the content, and no column but the id.
+                 from-archive {"card"    {:source-card (shared-eids "card")}
+                               "segment" (assoc by-id :filters [["segment" {} (shared-eids "segment")]])
+                               "measure" {:source-table (people-ref)
+                                          :aggregation  [["measure" {} (shared-eids "measure")]]}
+                               "metric"  {:source-table (people-ref)
+                                          :aggregation  [["metric" {} (shared-eids "metric")]]}}
+                 one-row    (fn [target-name]
+                              (let [output (data-testing.test-util/qualified
+                                            (:schema (data-testing.test-util/table-ref :people)) target-name)]
+                                [{:type "empty"
+                                  :name "one row, or a count of one"
+                                  :sql  (str "SELECT o.*, COUNT(*) OVER () AS n FROM " output " AS o(a) "
+                                             "WHERE a <> 1 OR (SELECT COUNT(*) FROM " output ") <> 1")}]))
+                 run        (fn [files]
+                              (update-vals (group-by :entity_id (:results (post-archive :crowberto 200 files)))
+                                           (fn [[{:keys [status error]}]] (if error [status (:message error)] status))))
+                 id-first   (fn [query]
+                              (let [columns (lib/returned-columns query)]
+                                (if (some #(= "name" (:name %)) columns)
+                                  (lib/with-fields query [(some #(when (= "id" (:name %)) %) (lib/fieldable-columns query))])
+                                  query)))]
+             (doseq [visibility ["sensitive" "retired"]
+                     kind       (keys from-archive)]
+               (testing (str visibility ", " kind)
+                 (mt/with-temp [:model/Transform _ (assoc (instance-transform "adhocHiddenReader0001")
+                                                          :source {:type :query :query (id-first (kind->query kind))}
+                                                          :target {:type     "table"
+                                                                   :schema   (:schema (data-testing.test-util/table-ref
+                                                                                       :people))
+                                                                   :name     "adhoc_hidden_here"
+                                                                   :database (mt/id)})]
+                   (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:visibility_type visibility}
+                     (is (= {"adhocHiddenTest000001" "passed" "adhocHiddenTest000002" "passed"}
+                            (run (merge unchanged
+                                        {"collections/transforms/reader.yaml"
+                                         (query-transform "adhocHiddenReader0002" "adhoc_hidden_archive"
+                                                          (mbql-stage (cond-> (from-archive kind)
+                                                                        (= "card" kind)
+                                                                        (assoc :fields [["field" {:base-type "type/Integer"}
+                                                                                         "id"]]))))
+                                         "collections/tests/here.yaml"
+                                         (test-entity "adhocHiddenTest000001" "adhocHiddenReader0001"
+                                                      [(people-with-a-nameless)] (one-row "adhoc_hidden_here"))
+                                         "collections/tests/archive.yaml"
+                                         (test-entity "adhocHiddenTest000002" "adhocHiddenReader0002"
+                                                      [(people-with-a-nameless)]
+                                                      (one-row "adhoc_hidden_archive"))})))))))))))))))
 
 (deftest adhoc-run-instance-query-subjects-read-archive-content-test
   (testing "a card, segment or measure that only this instance has reads the archive's version of content that both hold"
@@ -2308,19 +2387,36 @@
                                               {file entity
                                                "collections/tests/reader.yaml"
                                                (test-entity "adhocNeverFallsBack01"
-                                                            ({"card" "adhocNeverReader00001" "metric" "adhocNeverReader00002"} kind)
+                                                            ({"card"   "adhocNeverReader00001"
+                                                              "metric" "adhocNeverReader00002"
+                                                              "tag"    "adhocNeverReader00003"} kind)
                                                             [(people-with-a-nameless)]
                                                             [(only-named-people kind (str "adhoc_never_" kind))])}))))
                  refused  (fn [message] {:status "refused" :error {:message message}})]
              (mt/with-temp [:model/Transform _ (reader "card" "adhocNeverReader00001")
-                            :model/Transform _ (reader "metric" "adhocNeverReader00002")]
+                            :model/Transform _ (reader "metric" "adhocNeverReader00002")
+                            :model/Transform _ (assoc-in (reader "tag" "adhocNeverReader00003")
+                                                         [:source :query]
+                                                         (sql-over-card (t2/select-one-pk :model/Card
+                                                                                          :entity_id (shared-eids "card"))))]
                (testing "control: the archive's card is another one"
                  (is (=? {:status "passed"} (run "card" (assoc card :entity_id "adhocUnrelatedCard001")))))
                (testing "the archive's card does not import"
-                 (is (=? (refused #"(?s).*No table found matching portable FK.*no_such_table.*")
+                 (is (=? (refused #"(?s).*Table .*no_such_table.* was not found.*")
                          (run "card" (assoc card :dataset_query (mbql-stage (named-people-stage "no_such_table")))))))
                (testing "the archive makes the metric a question"
                  (is (=? (refused #"(?s).*metric.*") (run "metric" (assoc card :entity_id (shared-eids "metric"))))))
+               (testing "the archive moves the card to another Database"
+                 (mt/with-temp [:model/Database _ {:name "adhoc other database" :engine :postgres :details {}}]
+                   (let [moved (assoc card :dataset_query {:lib/type "mbql/query"
+                                                           :database "adhoc other database"
+                                                           :stages   [{:lib/type "mbql.stage/native"
+                                                                       :native   (str "SELECT id, name FROM "
+                                                                                      (data-testing.test-util/qualified
+                                                                                       :people))}]})]
+                     (doseq [kind ["card" "tag"]]
+                       (testing kind
+                         (is (=? (refused #"(?s).*does not match metadata provider database.*") (run kind moved))))))))
                (testing "the archive's card is archived: it is read, as a saved run reads an archived card"
                  (is (=? {:status "failed"} (run "card" (assoc card :archived true)))))
                (testing "two Databases share the name that the archive's card gives"

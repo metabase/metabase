@@ -1,6 +1,7 @@
 (ns metabase-enterprise.data-testing.archive-content
-  "What an archive transform's query may use from the archive in an ad hoc run: its cards (questions, models and
-  metrics), measures, segments and snippets, and the target table of each archive transform. Nothing is written.
+  "What the queries of an ad hoc run may use from the archive: its cards (questions, models and metrics), measures,
+  segments and snippets, and the target table of each archive transform. The queries are those of the subjects, from
+  the archive or this instance, and of the cards, measures and segments that they read. Nothing is written.
 
   Content that this instance holds too, with the same entity id, gets this instance's id, since the queries saved here
   refer to content by id. Everything else gets an id that no row on this instance has: counting down from the largest
@@ -18,7 +19,6 @@
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata.cached-provider :as lib.metadata.cached-provider]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.serialization.core :as serialization]
@@ -266,9 +266,24 @@
                          (pr-str db-name))
                     {:database db-name}))))
 
+(mu/defn uses-content? :- :boolean
+  "Whether the exported `query` itself names any of `content`: an archive card, metric, measure, segment or snippet, or
+  a table that an archive transform writes, or a column of one."
+  [content :- ::content
+   query   :- [:maybe :map]]
+  (let [targets (into #{} (map (juxt :database :schema :name)) (:tables content))]
+    (boolean (some (fn [[model entity-ref]]
+                     (case model
+                       :model/Table (contains? targets entity-ref)
+                       :model/Field (contains? targets (subvec (vec entity-ref) 0 3))
+                       (contains? (:entities content) [model entity-ref])))
+                   (when query (serialization/import-mbql-dependencies query))))))
+
 (defn- content-provider
-  "A metadata provider of the archive's content in `content` for queries of the Database `database`, each imported with
-  `store` when first read."
+  "A metadata provider of the archive's content in `content` for queries of the Database `database`, each imported when
+  first read: with `store` when its own query names archive content, else against this instance alone, as a subject is,
+  since `store` finds no sensitive, retired or inactive column. Content of another Database is imported with `store`,
+  which refuses it: a card tag in SQL would run its query on `database`."
   [content database store]
   (let [stubs (u/group-by ffirst
                           (fn [[[model] {:keys [id entity]}]]
@@ -276,7 +291,12 @@
                                      (= :model/Card model) (assoc :type (card-type entity)))
                              :full (delay
                                      (check-one-database content database entity)
-                                     (imported store model id entity))})
+                                     (let [query (or (:dataset_query entity) (:definition entity))]
+                                       (imported (if (and (= (:name database) (:database query))
+                                                          (not (uses-content? content query)))
+                                                   serialization/app-db-store
+                                                   store)
+                                                 model id entity)))})
                           (:entities content))]
     (reify lib.metadata.protocols/MetadataProvider
       (database [_] nil)
@@ -292,7 +312,10 @@
   "`provider`, a metadata provider of this instance, with the queries of its cards, metrics, segments and measures
   without a metadata provider. They come with this instance's, which lib keeps, and a card tag in SQL compiles its
   card's query as it is: the query would then read this instance's version of what the archive holds. Without one, lib
-  gives a card's query the provider that the card is read from."
+  gives a card's query the provider that the card is read from.
+
+  It has no cache, which hides that of `provider`: lib looks a card up there by id first, and other reads of the request
+  can have left this instance's version of one."
   [provider]
   (reify lib.metadata.protocols/MetadataProvider
     (database [_]
@@ -306,19 +329,6 @@
     (setting [_ setting-key]
       (lib.metadata.protocols/setting provider setting-key))))
 
-(mu/defn uses-content? :- :boolean
-  "Whether the exported `query` itself names any of `content`: an archive card, metric, measure, segment or snippet, or
-  a table that an archive transform writes, or a column of one."
-  [content :- ::content
-   query   :- [:maybe :map]]
-  (let [targets (into #{} (map (juxt :database :schema :name)) (:tables content))]
-    (boolean (some (fn [[model entity-ref]]
-                     (case model
-                       :model/Table (contains? targets entity-ref)
-                       :model/Field (contains? targets (subvec (vec entity-ref) 0 3))
-                       (contains? (:entities content) [model entity-ref])))
-                   (when query (serialization/import-mbql-dependencies query))))))
-
 (mu/defn provider-and-store :- [:map
                                 [:provider ::lib.metadata.protocols/metadata-provider]
                                 [:store    ::serialization/store]]
@@ -331,11 +341,8 @@
         tables   (lib/composed-metadata-provider (targets-provider content database) instance)
         table-id #(first (serialization/column-ids (serialization.mp/import-store tables) :model/Table [%] {}))
         store    (serialization.mp/import-store tables (content-store content table-id))]
-    ;; With a cache of its own: lib caches a card by id, so this instance's provider, which other reads of the request
-    ;; share, can hold this instance's version of one.
-    {:provider (lib.metadata.cached-provider/cached-metadata-provider
-                (lib/composed-metadata-provider (content-provider content database store)
-                                                (without-query-providers tables)))
+    {:provider (lib/composed-metadata-provider (content-provider content database store)
+                                               (without-query-providers tables))
      :store    store}))
 
 ;;; ------------------------------------------- subjects -------------------------------------------

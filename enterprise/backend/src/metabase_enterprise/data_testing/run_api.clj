@@ -173,12 +173,13 @@
     has here. A test of an MBQL subject whose own query reads a column that only the archive's transform adds is an
     `error`.
   - Archive content of a Database other than the subject's makes the test an `error` when a subject from the archive
-    names it, and `refused` when a query of this instance reads it.
+    names it, and `refused` when another query reads it.
   - A card whose query is the MBQL 4 of an older export over another card, with the database
     `database/__virtual`, is an `error`: its Database is not resolved.
-  - Archive content that a subject uses cannot read a column of this instance that is sensitive, retired or inactive,
-    and neither can a subject from the archive whose own query names archive content. One whose own query names none
-    can, as that query then resolves on this instance alone.
+  - A query from the archive that itself names archive content cannot read a column of this instance that is sensitive,
+    retired or inactive: the test is an `error` when the query is its subject's, and `refused` when it is that of a
+    card, segment or measure that the subject uses. A query that names none can, as it then resolves on this instance
+    alone.
   - Archive content that a subject uses but that does not import makes its test `refused`, with the import's
     message. Archive content that no subject uses is not read.
   - A segment or measure on a table that neither this instance nor an archive transform has makes the test of a
