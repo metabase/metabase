@@ -156,16 +156,13 @@
   (testing "an instance upgraded to a release that can sync plugins keeps those it has when a forced pull brings none"
     (doseq [sync-type [:read-write :read-only]]
       (testing sync-type
-        (mt/with-premium-features #{:custom-viz}
-          (mt/with-temporary-setting-values [csp-img-enabled true custom-viz-enabled true]
-            (mt/with-model-cleanup [:model/CustomVizPlugin]
-              (upload! 200 (plugin-files "thumbs" "v1();"))
-              (remote-sync.tu/with-repository [url]
-                (remote-sync.tu/with-remote-sync [url sync-type]
-                  (remote-sync.tu/commit! url "main" {"README.md" "# Unrelated change\n"})
-                  ;; "Pull changes now" in the admin settings and auto-import on a read-only instance always force
-                  (is (=? {:status :success} (remote-sync.tu/pull! url nil {:force? true})))
-                  (is (true? (t2/exists? :model/CustomVizPlugin :identifier "thumbs"))))))))))))
+        (with-plugin-sync [url sync-type]
+          (mt/with-temporary-setting-values [git-sync-custom-viz false]
+            (upload! 200 (plugin-files "thumbs" "v1();"))
+            (remote-sync.tu/commit! url "main" {"README.md" "# Unrelated change\n"})
+            ;; "Pull changes now" in the admin settings and auto-import on a read-only instance always force
+            (is (=? {:status :success} (remote-sync.tu/pull! url nil {:force? true})))
+            (is (true? (t2/exists? :model/CustomVizPlugin :identifier "thumbs")))))))))
 
 (deftest pull-starts-syncing-custom-viz-test
   (with-plugin-sync [url :read-write]
