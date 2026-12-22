@@ -215,14 +215,10 @@ export const AnalysisWorkspace = ({
     () =>
       eventTable !== undefined &&
       eventQuery !== undefined &&
-      analysisInfo !== undefined
-        ? getRoleColumnChanges({
-            query: eventQuery,
-            table: eventTable,
-            analysisColumns: analysisInfo,
-          })
+      analysis !== undefined
+        ? getRoleColumnChanges({ analysis, eventQuery, table: eventTable })
         : [],
-    [eventTable, eventQuery, analysisInfo],
+    [eventTable, eventQuery, analysis],
   );
   // A saved analysis keeps its person column, which can differ from the
   // table's.

@@ -11,7 +11,7 @@ type SetupButtonProps = {
   disabled: boolean;
   /** Undefined while the table loads. */
   tableName: string | undefined;
-  /** The roles whose column differs from the event table's. */
+  /** The changes to the event table's role columns to warn about. */
   roleColumnChanges: RoleColumnChange[];
   onToggleSetup: () => void;
   onUpdateRoleColumns: () => void;

@@ -1081,7 +1081,20 @@ describe("SavedAnalysisPage", () => {
       ),
     });
 
-    it("doesn't warn about one the table has gained, and can count by it", async () => {
+    it("doesn't warn about one the table has gained", async () => {
+      setup({ tables: [SESSION_TABLE], card: getLifecycleCard() });
+
+      expect(
+        await screen.findByRole("button", { name: "Count people" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("img", {
+          name: "The event settings for Events have changed",
+        }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("can count by one the table has gained", async () => {
       const { router } = setup({
         tables: [SESSION_TABLE],
         card: getLifecycleCard(),
@@ -1090,11 +1103,6 @@ describe("SavedAnalysisPage", () => {
       await userEvent.click(
         await screen.findByRole("button", { name: "Count people" }),
       );
-      expect(
-        screen.queryByRole("img", {
-          name: "The event settings for Events have changed",
-        }),
-      ).not.toBeInTheDocument();
       await userEvent.click(
         await screen.findByRole("menuitem", { name: "Sessions" }),
       );
@@ -1111,7 +1119,10 @@ describe("SavedAnalysisPage", () => {
     it("warns when the table has another one than the analysis", async () => {
       setup({
         tables: [SESSION_TABLE],
-        card: getLifecycleCard({ "columns.session": getColumnKey("user_id") }),
+        card: getLifecycleCard({
+          counting: "session",
+          "columns.session": getColumnKey("user_id"),
+        }),
       });
 
       expect(
