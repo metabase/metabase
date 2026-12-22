@@ -5,6 +5,7 @@
   translation, timeouts and connect-time checks (see [[vllm/server]]). The connection names its model, so connecting
   checks that model whether or not the server lists it, and reads the server's `/models` only for a context window."
   (:require
+   [clojure.string :as str]
    [metabase.metabot.self.adapter :as adapter]
    [metabase.metabot.self.claude :as claude]
    [metabase.metabot.self.openai.chat-completions :as chat-completions]
@@ -17,13 +18,11 @@
 
 (defn- rejects-forced-calls?
   "Whether `model` is a Claude model that rejects a forced tool call.
-
-  Gateways prefix the ID, as in `anthropic/claude-opus-5-5` or `bedrock/global.anthropic.claude-opus-5-5`."
+  Its ID can carry a gateway's prefix, as in `bedrock/global.anthropic.claude-opus-5-5`."
   [model]
-  ;; greedy, so it finds the last `claude-`: a gateway's own name can start with one too
-  (if-let [[_ claude-id] (re-find #"^(?:.*[^a-z0-9])?(claude-.*)" (u/lower-case-en model))]
-    (not (claude/model-supports-forced-tool-choice? claude-id))
-    false))
+  ;; the match is greedy because a gateway's own name can start with `claude-` too
+  (let [claude-id (str/replace (u/lower-case-en model) #"^.*[^a-z0-9](?=claude-)" "")]
+    (not (claude/model-supports-forced-tool-choice? claude-id))))
 
 (def ^:private server
   (vllm/server
@@ -46,6 +45,7 @@
    ;; a server that fixes the temperature per model rejects any other value: Moonshot takes only 1, and Claude 4.7
    ;; and later reject anything below 1 through Anthropic's compatibility layer
    {:temperature?          false
+    :allow-unforced?       true
     :rejects-forced-calls? rejects-forced-calls?}))
 
 (def ^:private provider (:provider server))
