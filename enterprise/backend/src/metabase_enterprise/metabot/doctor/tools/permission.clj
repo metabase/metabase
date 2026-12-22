@@ -457,15 +457,16 @@
   "The lines for `subject`, `[:user row]` or `[:group row]`, on `target`, as [[target-of]] gives it."
   [[subject-kind subject] {:keys [kind collection-id table database]}]
   (let [person? (= :user subject-kind)]
-    (cond
-      (= :collection kind)              (if person?
-                                          (person-collection-lines subject collection-id)
-                                          (group-collection-lines subject collection-id))
-      (= :table kind)                   (if person?
-                                          (person-table-lines subject (:id table) (:active table))
-                                          (group-table-lines subject (:id table) (:active table)))
-      person?                           (person-database-lines subject database)
-      :else                             (group-database-lines subject database))))
+    (case kind
+      :collection (if person?
+                    (person-collection-lines subject collection-id)
+                    (group-collection-lines subject collection-id))
+      :table      (if person?
+                    (person-table-lines subject (:id table) (:active table))
+                    (group-table-lines subject (:id table) (:active table)))
+      :database   (if person?
+                    (person-database-lines subject database)
+                    (group-database-lines subject database)))))
 
 (defn- permission-status
   "What the person or group that `args` names gets on the Database, Table or Collection that it names, as text for the
