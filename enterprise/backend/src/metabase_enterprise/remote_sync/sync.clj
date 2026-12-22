@@ -191,9 +191,9 @@
       (assoc :custom-viz-synced? true))))
 
 (defn- unpushed-only-here?
-  "Whether the app DB documents `ours` hold one, of a model whose spec has `:refuse-forced-delete-of-unpushed?`, that
-  neither `base`, the tree they last synced with, nor `theirs` holds. A read-only worktree can't make such a row while
-  it syncs, so the row predates its syncing, as when an environment variable turns syncing on, and was never pushed."
+  "Whether `ours`, the app DB documents, hold a row of a model whose spec has `:refuse-forced-delete-of-unpushed?`
+  that neither `base`, the tree they last synced with, nor `theirs` holds: a row that was never pushed, such as a
+  plugin uploaded before plugins started syncing."
   [base ours theirs]
   (some (fn [[model :as k]]
           (and (:refuse-forced-delete-of-unpushed? (remote-sync/spec model))
