@@ -191,7 +191,8 @@
    [:value int?]
    [:unit keyword?]
    [:offset-value {:optional true} [:maybe int?]]
-   [:offset-unit {:optional true} [:maybe keyword?]]])
+   [:offset-unit {:optional true} [:maybe keyword?]]
+   [:include-current {:optional true} :boolean]])
 
 (mr/def ::filter-mbql
   "Raw MBQL filter clause passthrough for source filters."

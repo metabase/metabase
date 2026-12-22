@@ -96,13 +96,13 @@
    north east south west])
 
 (defmethod compile-filter-node :filter/temporal
-  [{:keys [operator dimension value unit offset-value offset-unit]} mappings]
+  [{:keys [operator dimension value unit offset-value offset-unit include-current]} mappings]
   (let [opts   {:lib/uuid (random-uuid-str)}
         column (resolve-dimension-or-expression dimension mappings)]
-    ;; `:time-interval` does not support an offset
+    ;; `:time-interval` does not support an offset, `:relative-time-interval` does not support `:include-current`
     (if (and offset-value offset-unit)
       [:relative-time-interval opts column value unit offset-value offset-unit]
-      [operator opts column value unit])))
+      [operator (cond-> opts include-current (assoc :include-current true)) column value unit])))
 
 (defmethod compile-filter-node :filter/and
   [{:keys [children]} mappings]
