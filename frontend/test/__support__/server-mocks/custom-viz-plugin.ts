@@ -11,7 +11,7 @@ export const setupCustomVizPluginListEndpoint = (
   fetchMock.get("path:/api/ee/custom-viz-plugin/list", plugins);
 };
 
-export const setupCustomVizPluginsEndpoint = (
+export const setupListAllCustomVizPluginsEndpoint = (
   plugins: CustomVizPlugin[] = [],
 ) => {
   fetchMock.get("path:/api/ee/custom-viz-plugin", plugins);

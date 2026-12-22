@@ -4,7 +4,7 @@ import fetchMock from "fetch-mock";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionItemsEndpoint,
-  setupCustomVizPluginsEndpoint,
+  setupListAllCustomVizPluginsEndpoint,
   setupPropertiesEndpoints,
   setupRemoteSyncCurrentTaskEndpoint,
   setupRemoteSyncHasSyncedContentEndpoint,
@@ -208,7 +208,7 @@ function setup({
     });
   }
   setupRemoteSyncCurrentTaskEndpoint();
-  setupCustomVizPluginsEndpoint(customVizPlugins);
+  setupListAllCustomVizPluginsEndpoint(customVizPlugins);
   if (hasSyncedContentError) {
     setupRemoteSyncHasSyncedContentEndpointError();
   } else {
