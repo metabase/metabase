@@ -2466,24 +2466,18 @@
                 (testing (pr-str args)
                   (is (=? {:error {:class :validation}} (search-c args))))))))))))
 
-(deftest document-search-result-instructions-test
-  (testing "the document search tells the model to choose a hit itself, never to ask the user"
+(deftest document-search-result-text-test
+  (testing "the document search result holds no rules; the tool description and the document prompt hold them"
     (mt/with-test-user :crowberto
       (mt/with-dynamic-fn-redefs [search/search (constantly (with-meta [] {:total 0}))]
-        (let [output #(:output (invoke-document-search {:keyword_queries ["orders"]} {} %))]
-          (doseq [[label capabilities] [["without SQL" #{}]
-                                        ["with SQL" #{:permission-write-sql-queries}]]]
-            (testing label
-              (let [text (str (output capabilities))]
-                (is (str/includes? text "read_resource"))
-                (is (not (str/includes? text "ask the user to choose")))
-                (is (not (str/includes? text "construct_notebook_query"))))))
-          (testing "the SQL fallback is named only when the turn has `document_schema_collect`"
-            (is (str/includes? (str (output #{:permission-write-sql-queries})) "document_schema_collect"))
-            (is (not (str/includes? (str (output #{})) "document_schema_collect")))))
-        (testing "the general search tool keeps its chat text"
-          (is (str/includes? (:output (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}))
-                             "ask the user to choose")))))))
+        (doseq [[label capabilities] [["without SQL" #{}]
+                                      ["with SQL" #{:permission-write-sql-queries}]]]
+          (testing label
+            (let [text (str (:output (invoke-document-search {:keyword_queries ["orders"]} {} capabilities)))]
+              (is (not (str/includes? text "<instructions>")))
+              (is (not (str/includes? text "ask the user to choose"))))))
+        (testing "the tool description tells the model to read the columns of a hit"
+          (is (str/includes? (:description (tools/declaration search/document-search-tool)) "read_resource")))))))
 
 (deftest document-search-hit-fields-test
   (testing "a document search hit carries what the chart query needs, in the text that the model reads"
