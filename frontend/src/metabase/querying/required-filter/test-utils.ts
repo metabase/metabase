@@ -2,7 +2,13 @@ import { createMockMetadata } from "__support__/metadata";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import Question from "metabase-lib/v1/Question";
-import type { Database, FieldId, Table, TableId } from "metabase-types/api";
+import type {
+  Database,
+  FieldId,
+  Table,
+  TableId,
+  TableRequiredFilterDefault,
+} from "metabase-types/api";
 import { createMockCard, createMockSegment } from "metabase-types/api/mocks";
 import {
   ORDERS,
@@ -37,11 +43,12 @@ export function createRequiredFilterRule({
 }: RequiredFilterRuleOpts): Partial<Table> {
   return {
     required_filter_field_id: fieldId,
+    // Backend/Lib migrated to the general filter shape in #90970; the TS type migrates with the settings UI in #90971.
     required_filter_default: {
-      type: "relative-date",
-      value: -30,
-      unit: "day",
-    },
+      type: "filter",
+      operator: "time-interval",
+      args: [-30, "day"],
+    } as unknown as TableRequiredFilterDefault,
     required_filter_set_at: RULE_SET_AT,
     default_segment_id: DEFAULT_SEGMENT_ID,
     segments: [
