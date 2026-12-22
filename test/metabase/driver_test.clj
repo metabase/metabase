@@ -609,3 +609,40 @@
         (is (not (mr/validate ::driver/table-statistics.result answer)) (pr-str answer)))))
   (testing "the options are closed: a key the schema does not name is refused"
     (is (not (mr/validate ::driver/table-statistics.options {:max-cost :metadata :timeout 5})))))
+
+(deftest ^:parallel table-statistics-wants?-test
+  (testing "no parts named asks for all; otherwise only the parts named"
+    (is (true? (driver/table-statistics-wants? nil :fingerprint)))
+    (is (true? (driver/table-statistics-wants? #{} :row-count)))
+    (is (true? (driver/table-statistics-wants? #{:fingerprint :values} :fingerprint)))
+    (is (false? (driver/table-statistics-wants? #{:values} :fingerprint)))))
+
+(deftest ^:parallel table-statistics-field-answers-test
+  (let [origin {:source :catalog :kind :sampled}
+        fields [{:id 1 :name "a"}
+                {:id 2 :name "b"}
+                {:id 3 :name "c"}
+                {:id 4 :name "d"}
+                {:id 5 :name "a" :nfc_path ["j" "a"]}
+                {:id 6 :name "z"}]
+        stats  {"a" {:distinct 3 :nil% 0.5}
+                "b" {:distinct nil :nil% 0.0}
+                "c" {:nil% nil}
+                "d" {:skip? true}}
+        answer (driver/table-statistics-field-answers
+                fields
+                stats
+                (fn [{:keys [distinct nil% skip?]}]
+                  (when-not skip?
+                    {:global (cond-> {}
+                               nil%     (assoc :nil% nil%)
+                               distinct (assoc :distinct-count distinct))}))
+                origin)]
+    (testing "each field whose column has statistics gets the fingerprint of them, with the origin"
+      (is (= {1 {:fingerprint {:global {:distinct-count 3 :nil% 0.5}} :origin origin}
+              2 {:fingerprint {:global {:nil% 0.0}} :origin origin}}
+             answer)))
+    (testing "the result is a valid :fields of an answer"
+      (is (mr/validate ::driver/table-statistics.result {:fields answer})))
+    (testing "nothing for an empty fingerprint (3), no fingerprint (4), a nested JSON field (5), or no statistics (6)"
+      (is (= #{1 2} (set (keys answer)))))))
