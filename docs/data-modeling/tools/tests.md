@@ -17,7 +17,7 @@ For example, you could have a **Large orders** [segment](../semantic-layer/segme
 
 Tests are especially useful for [transforms](../transforms/transforms-overview.md). If you [run your tests in CI](#run-tests-in-ci), a test can catch a transform change that breaks something before the change is merged, so a scheduled job doesn't write wrong data to your warehouse.
 
-You [create tests with an AI coding agent](#create-tests-with-an-ai-coding-agent) and the Metabase CLI. In Metabase, you can see the tests, run them, and check their results.
+You [create tests with an AI coding agent](#create-tests-with-an-ai-coding-agent) and the [Metabase CLI](../../installation-and-operation/metabase-cli.md). In Metabase, you can see the tests, run them, and check their results.
 
 ## What you can test
 
@@ -34,6 +34,10 @@ You [create tests with an AI coding agent](#create-tests-with-an-ai-coding-agent
 Segments and measures on [published tables](../semantic-layer/published-tables.md) also have a **Tests** tab when you open the segment or measure from **Semantic layer**.
 
 You can also test questions and models with the [Metabase CLI](../../installation-and-operation/metabase-cli.md), but questions and models don't have a **Tests** tab.
+
+To see which entities have tests, use [`mb test coverage`](../../cli/test.md#mb-test-coverage). For example, `mb test coverage --id data-app:YOUR_APP_ID` lists the questions, models, metrics, transforms, segments, measures, and data actions that a [data app](../../data-apps/start.md) depends on, with their tests and the status of each test's latest run. `mb test coverage` works for dashboards and other entities too.
+
+Data apps also have their own tests, which check the app's pages and components. See [Test the app](../../data-apps/build.md#test-the-app).
 
 ## Create tests with an AI coding agent
 
@@ -123,7 +127,7 @@ A result can hold rows that your data permissions would otherwise hide, so only 
 
 Tests don't run on their own, so to catch a change that breaks a test before the change reaches production, run your tests in CI. The [Metabase CLI](../../installation-and-operation/metabase-cli.md) exits with code 1 when a test doesn't pass, so a failing test fails the CI job, and you can block the merge.
 
-To run a single test, use `mb test run`:
+To run a single test, use [`mb test run`](../../cli/test.md#mb-test-run):
 
 ```sh
 mb test run --id transform-test:YOUR_TEST_ID
@@ -131,11 +135,11 @@ mb test run --id transform-test:YOUR_TEST_ID
 
 ### Test a branch before merging
 
-If you use [Git integration](../semantic-layer/git-integration.md), your tests are saved in your Git repository along with the entities they test. In CI, [`mb ci run`](../../cli/ci.md) tests a branch before you merge it. `mb ci run` runs the tests of all the entities that were changed on the branch, using the branch's content as you pushed it, and checks your content for broken references. To set up the CI job, see [Check a branch before merging](../../cli/guides/common-tasks.md#check-a-branch-before-merging).
+If you use [Git integration](../semantic-layer/git-integration.md), your tests are saved in your Git repository along with the entities they test. In CI, [`mb ci run`](../../cli/ci.md#mb-ci-run) tests a branch before you merge it. `mb ci run` runs the tests of all the entities that were changed on the branch, using the branch's content as you pushed it, and checks your content for broken references. To set up the CI job, see [Check a branch before merging](../../cli/guides/common-tasks.md#check-a-branch-before-merging).
 
 ### Run every test
 
-To run every test in a Metabase, use `mb ci run --all`. For example, you can run every test on a schedule to catch changes that people make directly in Metabase, outside Git. Use an [API key](../../people-and-groups/api-keys.md) in the Administrators group, because only admins can check content for broken references. Here's a GitHub Actions workflow that runs every test each night:
+To run every test in a Metabase, use [`mb ci run --all`](../../cli/ci.md#mb-ci-run). For example, you can run every test on a schedule to catch changes that people make directly in Metabase, outside Git. Use an [API key](../../people-and-groups/api-keys.md) in the Administrators group, because only admins can check content for broken references. Here's a GitHub Actions workflow that runs every test each night:
 
 ```yaml
 {% raw %}
@@ -212,13 +216,13 @@ There are two kinds of expectations:
 
 ### Test representation
 
-Behind the scenes, a test is a JSON document that the CLI sends to Metabase. To check what an agent wrote, you can read any test's JSON:
+Behind the scenes, a test is a JSON document that the CLI sends to Metabase. To check what an agent wrote, you can read any test's JSON with [`mb test get`](../../cli/test.md#mb-test-get):
 
 ```sh
 mb test get --id segment-test:YOUR_TEST_ID --full --json
 ```
 
-To find the IDs of an entity's tests, run `mb test list --id segment:YOUR_SEGMENT_ID` (replace `segment` with your entity type).
+To find the IDs of an entity's tests, use [`mb test list`](../../cli/test.md#mb-test-list), like `mb test list --id segment:YOUR_SEGMENT_ID` (replace `segment` with your entity type).
 
 Here's a small test, on a PostgreSQL database, for the **Large orders** segment. The segment keeps the orders in the **Orders** table with a **Total** over 100:
 
@@ -264,7 +268,7 @@ When the test runs, Metabase loads the inputs into temporary tables, and runs th
 
 A transform's test writes the transform's output to a temporary table too. A test of a data action runs in a transaction, and Metabase rolls the transaction back at the end. The temporary tables don't have the keys, constraints, defaults, or triggers of the tables they stand in for, so a data action test can pass for SQL that fails on your real tables, or fail for SQL that works there. A [persisted model](../models/model-persistence.md) that the action's SQL uses runs the model's query, instead of reading the model's cached table.
 
-Usually, your AI agent creates and runs tests for you. To create and run a test yourself, save the JSON as `test.json`, and create the test with the CLI.
+Usually, your AI agent creates and runs tests for you. To create and run a test yourself, save the JSON as `test.json`, and create the test with [`mb test create`](../../cli/test.md#mb-test-create).
 
 ```sh
 mb test create --id segment:YOUR_SEGMENT_ID --file test.json
@@ -349,7 +353,7 @@ Tests send their inputs and checks to the entity's database as SQL, so running a
 
 - **Tests run only when someone runs them.** Metabase doesn't run tests on a schedule, or when you change an entity. You can run tests manually from Metabase, ask your AI agent to run them (for example, tell it "After you change the segment, run its tests."), or [run tests in CI](#run-tests-in-ci).
 - **A failed test doesn't block anything.** If a test failes, you can still change the entity, and transforms and their jobs keep running. Metabase doesn't send a notification when a test fails. To block a change that breaks a test, [run your tests in CI](#run-tests-in-ci).
-- **You can't create or edit tests in Metabase.** An [AI coding agent](#create-tests-with-an-ai-coding-agent) or the Metabase CLI creates them.
+- **You can't create or edit tests in Metabase.** An [AI coding agent](#create-tests-with-an-ai-coding-agent) creates and edits them with the CLI's [`mb test create`](../../cli/test.md#mb-test-create) and [`mb test update`](../../cli/test.md#mb-test-update) commands, which you can also run yourself.
 - **Some entities don't have tests.** Python transforms, and data actions that aren't written in SQL, can't be tested.
 - **A test can't give a question a parameter value.** A question with a required parameter that has no default value can't be tested.
 - **Test tables aren't copies of your tables.** They don't have the keys, constraints, defaults, or triggers of the tables they stand in for.
@@ -357,7 +361,13 @@ Tests send their inputs and checks to the entity's database as SQL, so running a
 
 ## Further reading
 
+- [Agent-driven development](../../ai/agent-driven-development.md)
+- [Metabase CLI](../../installation-and-operation/metabase-cli.md)
+- [`mb test` command reference](../../cli/test.md)
+- [`mb ci` command reference](../../cli/ci.md)
+- [Check a branch before merging with the CLI](../../cli/guides/common-tasks.md#check-a-branch-before-merging)
+- [Git integration](../semantic-layer/git-integration.md)
+- [Worktrees](../semantic-layer/worktrees.md)
 - [Transforms overview](../transforms/transforms-overview.md)
 - [Transform inspector](../transforms/inspector.md)
-- [Metabase CLI](../../installation-and-operation/metabase-cli.md)
-- [Git integration](../semantic-layer/git-integration.md)
+- [Test a data app](../../data-apps/build.md#test-the-app)
