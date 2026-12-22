@@ -576,13 +576,13 @@
   the `DISTINCT` of a select that lists every key of its `GROUP BY`. Some mutants still cannot change the rows, for
   example `LEFT JOIN` to `JOIN` when `WHERE` rejects the rows with nulls it adds; a dropped key that `WHERE` sets to
   a constant beside another key (`WHERE k = 1 ... GROUP BY k, a`); and a dropped key that a join makes equal to
-  another key (`ON t.k = u.k ... GROUP BY t.k, u.k`). A mutant's `:id` is `<operator>@<n>`, n the edited node's index in a pre-order walk of the tree,
-  with `.<k>` when one operator edits one node in more than one way (a dropped conjunct's `k` is its position), so
-  the same SQL gives the same ids in the same order. The mutations are taken round-robin across operators and
-  rendered one at a time until `max-mutants` of them render other than `:original`, so the work grows with
-  `max-mutants`, not with the number of edits the query allows (each render still prints the whole query); a mutation
-  that renders as `:original` is left out. `:diff` is a unified diff
-  of `:original` against the mutant's `:sql`, both rendered by one pretty printer, so it shows only the edit.
+  another key (`ON t.k = u.k ... GROUP BY t.k, u.k`).
+
+  A mutant's `:id` is `<operator>@<n>`, n the edited node's index in a pre-order walk of the tree, with `.<k>` when
+  one operator edits one node in more than one way (a dropped conjunct's `k` is its position), so the same SQL gives
+  the same ids in the same order. The mutants are taken round-robin across operators; a mutation that renders as
+  `:original` is left out. `:diff` is a unified diff of `:original` against the mutant's `:sql`, both rendered by one
+  pretty printer, so it shows only the edit. The work grows with `max-mutants` and with the size of the query.
 
   Always made by the Java port of sqlglot, whatever the parser backend. Throws a parse error when `sql` does not
   parse."

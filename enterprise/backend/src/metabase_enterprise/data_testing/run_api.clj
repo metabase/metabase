@@ -165,7 +165,8 @@
   - A table that the archive serves has no column statistics, so a test whose subject bins a numeric column of it is
     `refused`, unless filters in the same stage of the query give that column both a minimum and a maximum.
   - When this instance has a table that an archive transform writes, a subject reads that table with the columns it
-    has here. A test whose subject's MBQL query reads a column that only the archive's transform adds is an `error`.
+    has here. A test of an MBQL subject whose own query reads a column that only the archive's transform adds is an
+    `error`.
   - Archive content of a Database other than the subject's is an `error`.
   - A card whose query is the MBQL 4 of an older export over another card, with the database
     `database/__virtual`, is an `error`: its Database is not resolved.
@@ -174,17 +175,22 @@
   - Archive content that a subject uses but that does not import makes its test `refused`, with the import's
     message. Archive content that no subject uses is not read.
   - A segment or measure on a table that neither this instance nor an archive transform has makes the test of a
-    subject that uses it an `error`: the subject's own import looks that table up, as for a table the subject names.
+    subject whose own query names it an `error`, as a table that the query names would. A test whose subject uses it
+    through a card is `refused`.
 
   The response has one result per test file, sorted by `file`, then one per entity id of `tests` that no test file
-  has. See `::adhoc-run.status` for what each result's `status` means. A result that is not `passed` or `failed` has
-  `error`, with a `message`, and for most refusals an `error_code`. The response's top-level `status` is `passed` iff
-  every result is `passed`, so an archive with no tests gives `passed`.
+  has. A result's `status` is `passed` or `failed` when the test ran. It is `refused` when the run was refused for a
+  reason that has an `error_code` or for a missing permission, or when ad hoc runs do not run tests of that type. It is
+  `missing` when neither the archive nor this instance has the test's subject, or when the archive has no test with an
+  entity id of `tests`. It is `error` when the archive's subject does not import, or when the run failed for any other
+  reason. A result that is not `passed` or `failed` has `error`, with a `message`, and for most refusals an `error_code`. The response's
+  top-level `status` is `passed` iff every result is `passed`, so an archive with no tests gives `passed`.
 
-  Takes an archive that `POST /api/ee/serialization/lint` reports no errors for. Responds 400 when the archive holds no
-  directory of serialization data, or more than one; and 422 when it cannot be unpacked, when a file cannot be read,
-  when two files hold one entity, or when a transform, card, segment or measure test, or a transform or fixture that
-  one names, does not match the schema of its model.
+  Takes an archive for which `POST /api/ee/serialization/lint` reports no error, other than a `missing-entity` error
+  for an entity that this instance has. Responds 400 when the archive holds no directory of serialization data, or more
+  than one; and 422 when it cannot be unpacked, when a file cannot be read, when two files hold one entity, or when a
+  transform, card, segment or measure test, or a transform or fixture that one names, does not match the schema of its
+  model.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required).

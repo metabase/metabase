@@ -98,7 +98,7 @@
       (is (= (take 4 (:mutants all)) (:mutants cap))))))
 
 (deftest render-stops-at-the-cap-test
-  (testing "only the mutants under the cap are rendered, so the work does not grow with the query"
+  (testing "rendering stops once the cap's number of mutants is made, though the query allows more edits"
     (let [renders (atom 0)
           pretty  (dynamic-redefs/original-fn #'ast/pretty-sql)
           sql     "SELECT MIN(a), MAX(b), SUM(c) FROM t WHERE x > 0 AND y > 1 AND z < 2 OR w = 3"]

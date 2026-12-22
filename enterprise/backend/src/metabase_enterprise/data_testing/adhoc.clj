@@ -183,7 +183,7 @@
                         (archived eid) (archive-subject (archived eid) shared content databases provider-and-store)
                         (skipped eid)  {:from  :archive
                                         :error (tru (str "An import skips the archive''s transform, since its export left it "
-                                                     "without its deleted source database."))}
+                                                         "without its deleted source database."))}
                         (instance eid) {:from :instance :transform (instance eid)}
                         :else          {:from nil})]))
           eids)))
@@ -431,9 +431,7 @@
      :db-rows db-rows}))
 
 (mu/defn- saved-test-model? :- :boolean
-  "Whether `model` is a test model. Every test model derives from `::saved-test`, so a test type added later is refused
-  until ad hoc runs run it, rather than left out of the results. It takes the model alone, since the ref of an
-  ingestion key can be of any shape: an entity id, a name, or a path, as a Table's, Field's or FieldValues' is."
+  "Whether `model` is a test model, of a type that ad hoc runs run or not."
   [model :- :keyword]
   (isa? model ::data-testing.models/saved-test))
 
@@ -445,11 +443,13 @@
    :error     {:message (tru "The archive has no test with entity id {0}." eid)}})
 
 (mu/defn- health! :- [:sequential ::data-testing.schema/adhoc-run.health]
-  "The health of each transform that the TransformTests among `tests`, archive tests sorted by file, ran against, in
-  the order of their files, given each test's run `results` in the same order, `subject-by-eid`, the transforms by
-  entity id, `archived`, the archive's transforms by entity id, whose files name an archive subject, and the
-  `fixtures` their inputs name. An archive transform that the run could not import gets that error's own message as its
-  reason. Card, segment and measure tests get no health."
+  "The health of each transform that the TransformTests among `tests` ran against, in the order of the tests' files.
+  `tests` are archive tests, sorted by file, and `results` are the results of their runs, in the same order.
+  `subject-by-eid` holds the subject of each transform entity id. `archived` holds the archive's transforms by entity
+  id, for the name and `file` of an archive transform's entry. `fixtures` holds the fixtures that the tests' inputs
+  name, by entity id. `privilege-verdicts` is the atom of the request's runs. No run starts after `deadline`. An
+  archive transform that the run could not import gets that error's own message as its reason. Card, segment and
+  measure tests get no health."
   [tests              :- [:sequential ::entity]
    results            :- [:sequential :map]
    subject-by-eid     :- [:map-of :string ::subject]
@@ -488,13 +488,15 @@
 
 (mu/defn run-archive! :- ::data-testing.schema/adhoc-run
   "Run the transform, card, segment and measure tests in `ingestion`, the ingested serialization archive, that
-  `:selection` names: `:all`, or a list of entity ids. Return each test's result, sorted by file, then a `missing`
-  result for each entity id of `:selection` that no test of the archive has. Each test of another type is refused.
-  With `:health?`, also return the [[data-testing.health/subject-health!]] of each transform the transform tests ran
-  against, planting no bug after `:health-deadline`. Records nothing. The subjects and fixtures of the tests resolve against the whole archive.
+  `:selection` names: `:all`, or a list of entity ids. Return the response that `POST /api/ee/data-test-run/adhoc`
+  documents, with `:health?` also the [[data-testing.health/subject-health!]] of each transform the transform tests
+  ran against, planting no bug after `:health-deadline`. Records nothing.
 
-  Assumes an archive that serialization lint reports no errors for. Throws the first file that ingestion could not
-  read, and when a test it runs, or a transform or fixture that one names, does not match its model's schema."
+  Reads this instance's content without permission checks: the caller must have checked that the user is a superuser.
+
+  Assumes an archive for which serialization lint reports no error, other than a `missing-entity` error for an entity
+  that this instance has. Throws the first file that ingestion could not read, and when a test it runs, or a transform
+  or fixture that one names, does not match its model's schema."
   [ingestion   :- ::ingestion
    {:keys [selection health? health-deadline]}
    :- [:map {:closed true}
@@ -507,8 +509,10 @@
         selected (if (= :all selection) (constantly true) (set selection))
         wanted?  (fn [[model eid]] (and (saved-test-model? model) (selected eid)))
         tests    (sort-by ::file (entities ingestion (fn [[model :as k]] (and (run-test-models model) (wanted? k)))))
-        ;; Not checked against their schemas: they are refused, and no run reads them.
+        ;; Every test model derives from `::saved-test`, so a test type added later is refused until ad hoc runs run
+        ;; it, rather than left out of the results. Not checked against their schemas, since no run reads them.
         others   (unchecked-entities ingestion (fn [[model :as k]] (and (not (run-test-models model)) (wanted? k))))
+        ;; By model first: the ref of a key can be of any shape, such as a path, as a Table's or Field's is.
         held     (into #{} (comp (filter (comp saved-test-model? first)) (map second)) all-keys)
         unknown  (if (= :all selection) [] (into [] (comp (remove held) (distinct)) selection))
         eids     (into [] (comp (keep :transform_id) (distinct)) tests)

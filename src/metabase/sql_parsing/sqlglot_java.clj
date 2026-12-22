@@ -114,8 +114,7 @@
     :else        x))
 
 (defn mutants
-  "The one-edit mutants of `sql`, one statement in `dialect`, as [[mutate/mutants]] gives them, run as a parser method
-  runs: on the bounded executor, with the timeout, and failing with [[metabase.sql-parsing.protocol/call-failed-ex]].
+  "The one-edit mutants of `sql`, one statement in `dialect`, as [[mutate/mutants]] gives them, run through [[call]].
   Not a [[metabase.sql-parsing.protocol/SqlParser]] method: only the Java port makes mutants, whatever the parser
   backend."
   [dialect sql max-mutants]

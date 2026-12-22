@@ -333,14 +333,8 @@
         (map-indexed vector (preorder tree))))
 
 (defn mutants
-  "The one-edit mutants of `sql`, one statement in `dialect`: `:original`, `sql` rendered from its tree; `:total`, the
-  number of one-edit mutations of the tree; and `:mutants`, at most `max-mutants` of them, each with `:id`,
-  `:operator`, `:sql` and `:diff`, a [[unified-diff]] of `:original` against `:sql`. The mutations are taken
-  round-robin across operators and rendered one at a time, until `max-mutants` render other than `:original`; a
-  mutation that renders as `:original` is left out. So the work grows with `max-mutants`, not with the number of
-  edits the query allows, unless many mutations render as `:original`; each render still copies and prints the whole
-  tree, so it grows with the size of the query too. See [[metabase.sql-parsing.core/mutants]] for the operators and
-  the ids."
+  "The one-edit mutants of `sql`, one statement in `dialect`, at most `max-mutants` of them, as
+  [[metabase.sql-parsing.core/mutants]] describes them."
   [dialect sql max-mutants]
   (let [statements (ast/nonempty-statements (ast/parse sql dialect))
         _          (when (not= 1 (count statements))
@@ -357,4 +351,6 @@
                            {:id id :operator operator :sql mutated :diff (unified-diff original mutated)}))))]
     {:original original
      :total    (count all)
+     ;; Each render copies and prints the whole tree, so only as many are rendered as it takes to have `max-mutants`
+     ;; that differ from the original.
      :mutants  (into [] (comp (keep render) (take max-mutants)) (round-robin all))}))
