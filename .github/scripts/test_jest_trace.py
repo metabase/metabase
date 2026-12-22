@@ -2,11 +2,14 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import signal
+import struct
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import jest_trace as trace
 import jest_trace_gdb as native
@@ -164,24 +167,94 @@ class JestTraceTest(unittest.TestCase):
         self.assertEqual(worker["worker_exit_observed"]["cgroup_bytes"], 10000)
         self.assertNotIn("secret", output.getvalue())
 
-    def test_native_evidence_contains_only_allowed_symbols_categories_and_offsets(self):
-        files = list(native.mappings("""
-          0x1000 0x2000 0x1000 0x400 r-xp /private path/node
-          0x2000 0x3000 0x1000 0x000 /home/runner/.swc/plugins/sensitive_name
-          0x3000 0x4000 0x1000 0x000 /dev/shm/private-name (deleted)
-          0x4000 0x5000 0x1000 0x000 /tmp/private-name
-        """))
-        locations = [native.location(pc, files, [(0x5000, 0x1000, 0, 0)], "/private path/node", False)
-                     for pc in (0x1012, 0x2020, 0x3030, 0x4040, 0x5050, 0x6060)]
-        self.assertEqual([entry["module"] for entry in locations],
+    def native_evidence(self, *, entry=0x2012, disk_id="ab" * 20, probe=False, fault=0x3030,
+                        gdb_has_match=False):
+        def note(kind, desc, name=b"CORE\0"):
+            return (struct.pack("<III", len(name), len(desc), kind) + name + bytes(-len(name) % 4)
+                    + desc + bytes(-len(desc) % 4))
+
+        exe = "/private path/node"
+        mappings = [(0x1000, 0x2000, 0, exe), (0x2000, 0x3000, 3, exe),
+                    (0x3000, 0x4000, 0, str(self.work / "probe-map")),
+                    (0x4000, 0x5000, 0, "/private path/.swc/plugins/sensitive_name"),
+                    (0x5000, 0x6000, 0, "/dev/shm/private-name (deleted)"),
+                    (0x6000, 0x7000, 0, "/other-private-path/node"),
+                    (0x7000, 0x8000, 0, "/other-private-path/probe-map")]
+        file_note = struct.pack("<QQ", len(mappings), 4096)
+        file_note += b"".join(struct.pack("<QQQ", start, end, pages) for start, end, pages, _ in mappings)
+        file_note += b"".join(path.encode() + b"\0" for _, _, _, path in mappings)
+        notes = note(3, b"ignored") + note(6, struct.pack("<QQQQ", 9, entry, 0, 0)) + note(0x46494c45, file_note)
+        page = b"\x7fELF" + note(3, bytes.fromhex("ab" * 20), b"GNU\0")
+        notes_at = 64 + 3 * 56
+        header = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 4, 62, 1,
+                             0, 64, 0, 0, 64, 56, 3, 0, 0, 0)
+        segments = b"".join(struct.pack("<IIQQQQQQ", kind, 0, offset, address, 0, stored, size, 0)
+                            for kind, offset, address, stored, size in (
+                                (4, notes_at, 0, len(notes), 0),
+                                (1, notes_at + len(notes), 0x1000, len(page), 4096),
+                                (1, 0, 0x8000, 0, 4096)))
+        core = self.work / "fixture"
+        core.write_bytes(header + segments + notes + page)
+        frame = None
+        for pc, name in reversed([(0x2012, "node::Start"), (0x4020, "send(token=secret)"),
+                                  (0x5030, "/private/path"), (0x6040, "name\n::error::private"),
+                                  (0x8050, "path.node"), (0x9060, "x" * 121)]):
+            frame = SimpleNamespace(pc=lambda pc=pc: pc, name=lambda name=name: name,
+                                    older=lambda older=frame: older)
+        gdb_exe = exe if gdb_has_match else "/gdb-view/node"
+        gdb = SimpleNamespace(current_progspace=lambda: SimpleNamespace(filename=gdb_exe),
+                              objfiles=lambda: [SimpleNamespace(filename=gdb_exe, build_id=disk_id)],
+                              parse_and_eval=lambda _: {"si_signo": 7, "si_code": 2,
+                                                        "_sifields": {"_sigfault": {"si_addr": fault}}},
+                              newest_frame=lambda: frame, execute=Mock(side_effect=(
+                                  [f"0x2000 0x3000 0x1000 0x3000 {exe}", "9 AT_ENTRY 0x2012"]
+                                  if gdb_has_match else ["no usable mappings", "no usable auxv"])))
+        with patch.dict("os.environ", JEST_TRACE_CORE=str(core), JEST_TRACE_EXECUTABLE=exe,
+                        JEST_TRACE_PROBE=str(int(probe))):
+            return native.collect(gdb)
+
+    def test_native_evidence_uses_core_notes_and_sanitizes_output(self):
+        evidence = self.native_evidence()
+        self.assertEqual(evidence.get("executable_check"), "build-id", evidence)
+        self.assertEqual(evidence["si_code"], 2)
+        self.assertEqual(evidence["fault"], {"module": "other-file", "file_offset": 0x30})
+        stack = evidence["stack"]
+        self.assertEqual([entry["module"] for entry in stack],
                          ["node", "swc-plugin-cache", "shared-memory", "other-file", "anonymous", "unmapped"])
-        self.assertEqual(locations[0]["file_offset"], 0x412)
-        self.assertEqual(native.symbol("node::Start"), "node::Start")
-        for name in ("/private/path", "send(token=secret)", "name\n::error::private", "path.node", "x" * 121):
-            self.assertEqual(native.symbol(name), "unknown")
-        evidence = json.dumps(locations)
-        for secret in ("private", "sensitive", "1012", "2020"):
-            self.assertNotIn(secret, evidence)
+        self.assertEqual(stack[0], {"symbol": "node::Start", "module": "node", "file_offset": 0x3012})
+        self.assertEqual([frame["symbol"] for frame in stack[1:]], ["unknown"] * 5)
+        for secret in ("private", "sensitive", "secret", "probe-map"):
+            self.assertNotIn(secret, json.dumps(evidence))
+
+    def test_native_evidence_rejects_executable_and_build_id_mismatches(self):
+        with self.subTest(mismatch="path"):
+            self.assertEqual(self.native_evidence(entry=0x6040, gdb_has_match=True), {"gap": "executable-mismatch"})
+        with self.subTest(mismatch="build-id"):
+            self.assertEqual(self.native_evidence(disk_id="cd" * 20), {"gap": "build-id-mismatch"})
+
+    def test_native_probe_matches_only_the_expected_fault_mapping(self):
+        for address, matches in [(0x3030, True), (0x7030, False)]:
+            with self.subTest(address=address):
+                evidence = self.native_evidence(probe=True, fault=address)
+                self.assertIs(evidence.get("probe_map"), matches, evidence)
+                self.assertNotIn("probe-map", json.dumps(evidence))
+
+    def test_synthetic_verification_requires_synchronous_stack_and_probe_mapping(self):
+        valid = {"si_code": 2, "stack": [{}], "probe_map": True, "executable_check": "build-id"}
+        for overrides in ({}, {"probe_map": False}, {"si_code": 0}, {"stack": []}):
+            with self.subTest(overrides=overrides):
+                core = self.work / "core.12.100.7"
+                core.touch()
+                with patch.object(trace, "run", return_value=-signal.SIGBUS), \
+                        patch.object(trace, "inspect_core", return_value={**valid, **overrides}), \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    trace.probe_core(self.work)
+                evidence = json.loads(output.getvalue().split(": ", 1)[1])
+                self.assertEqual(evidence.get("verified", False), not overrides)
+                if not overrides or "probe_map" in overrides:
+                    self.assertIs(evidence.get("probe_map"), not overrides)
+                self.assertNotIn(str(self.work), output.getvalue())
+                self.assertFalse(core.exists())
 
 
 if __name__ == "__main__":

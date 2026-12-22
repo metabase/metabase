@@ -14,14 +14,45 @@ def symbol(name):
     return name if name and len(name) <= 120 and IDENTIFIER.fullmatch(name) else "unknown"
 
 
-def mappings(text):
-    for line in text.splitlines():
-        fields = line.split(None, 4)
-        if len(fields) != 5 or not all(re.fullmatch(r"0x[0-9a-fA-F]+", s) for s in fields[:4]):
-            continue
-        start, end, _, offset = (int(s, 16) for s in fields[:4])
-        path = re.sub(r"^[r-][w-][x-][ps-]\s+", "", fields[4])
-        yield start, end, offset, path
+def core_notes(data):
+    pos = 0
+    while pos + 12 <= len(data):
+        namesz, descsz, kind = struct.unpack_from("<III", data, pos)
+        name = pos + 12
+        desc = name + ((namesz + 3) & ~3)
+        pos = desc + ((descsz + 3) & ~3)
+        if pos > len(data):
+            raise ValueError("truncated core note")
+        if data[name:name + namesz] == b"CORE\0":
+            yield kind, data[desc:desc + descsz]
+    if pos != len(data):
+        raise ValueError("truncated core note header")
+
+
+def file_mappings(data):
+    if len(data) < 16:
+        raise ValueError("short NT_FILE")
+    count, page_size = struct.unpack_from("<QQ", data)
+    end = 16 + count * 24
+    if not page_size or end > len(data):
+        raise ValueError("invalid NT_FILE table")
+    paths = data[end:].split(b"\0", count)
+    if len(paths) != count + 1 or paths[-1]:
+        raise ValueError("invalid NT_FILE paths")
+    return [(start, stop, pages * page_size, os.fsdecode(path))
+            for (start, stop, pages), path in zip(struct.iter_unpack("<QQQ", memoryview(data)[16:end]), paths)]
+
+
+def entry_address(data):
+    if len(data) % 16:
+        raise ValueError("short NT_AUXV")
+    entry = None
+    for tag, value in struct.iter_unpack("<QQ", data):
+        if tag == 0:  # AT_NULL
+            return entry
+        if tag == 9:  # AT_ENTRY
+            entry = value
+    raise ValueError("unterminated NT_AUXV")
 
 
 def location(address, files, loads, executable, probe):
@@ -46,22 +77,36 @@ def location(address, files, loads, executable, probe):
                                          for start, size, _, _ in loads) else "unmapped"}
 
 
-def core_loads(core):
-    # This experiment uses the x86-64 Ubuntu runner's ELF64 little-endian cores.
+def core_metadata(core):
+    # ELF64 little-endian, ET_CORE, EM_X86_64.
     header = core.read(64)
-    if header[:6] != b"\x7fELF\x02\x01" or len(header) != 64:
-        return
+    if (len(header) != 64 or header[:6] != b"\x7fELF\x02\x01"
+            or struct.unpack_from("<HH", header, 16) != (4, 62)):
+        raise ValueError("invalid core header")
     phoff, _, _, _, phentsize, phnum = struct.unpack_from("<QQIHHH", header, 32)
     if phentsize != 56 or phnum > 16384:
-        return
+        raise ValueError("invalid core program headers")
     core.seek(phoff)
-    for _ in range(phnum):
-        entry = core.read(56)
-        if len(entry) != 56:
-            return
-        kind, _, offset, address, _, stored, size, _ = struct.unpack("<IIQQQQQQ", entry)
+    headers = core.read(phnum * phentsize)
+    if len(headers) != phnum * phentsize:
+        raise ValueError("truncated core program headers")
+    loads, files, entry = [], [], None
+    for kind, _, offset, address, _, stored, size, _ in struct.iter_unpack("<IIQQQQQQ", headers):
         if kind == 1:  # PT_LOAD
-            yield address, size, offset, stored
+            loads.append((address, size, offset, stored))
+        elif kind == 4:  # PT_NOTE
+            if stored > 16 * 1024 ** 2:
+                raise ValueError("oversized core notes")
+            core.seek(offset)
+            data = core.read(stored)
+            if len(data) != stored:
+                raise ValueError("truncated core notes")
+            for note, desc in core_notes(data):
+                if note == 0x46494c45:  # NT_FILE
+                    files = file_mappings(desc)
+                elif note == 6:  # NT_AUXV
+                    entry = entry_address(desc)
+    return loads, files, entry
 
 
 def recorded_build_id(core, loads, base):
@@ -81,17 +126,17 @@ def recorded_build_id(core, loads, base):
 
 
 def collect(gdb):
-    executable = gdb.current_progspace().filename
-    files = list(mappings(gdb.execute("info proc mappings", to_string=True)))
-    entry = re.search(r"\bAT_ENTRY\b[^\n]*\b(0x[0-9a-f]+)\s*$",
-                      gdb.execute("info auxv", to_string=True), re.MULTILINE)
-    if not entry or not any(start <= int(entry[1], 16) < end and path == executable
-                            for start, end, _, path in files):
-        return {"gap": "executable-mismatch"}
-
-    with open(os.environ["JEST_TRACE_CORE"], "rb") as core:
-        loads = list(core_loads(core))
-        disk_id = next((obj.build_id for obj in gdb.objfiles() if obj.filename == executable), None)
+    executable = os.environ["JEST_TRACE_EXECUTABLE"]
+    core_path = os.environ["JEST_TRACE_CORE"]
+    with open(core_path, "rb") as core:
+        try:
+            loads, files, entry = core_metadata(core)
+        except (OSError, ValueError):
+            return {"gap": "unreadable-core-notes"}
+        if not entry or not any(start <= entry < end and path == executable for start, end, _, path in files):
+            return {"gap": "executable-mismatch"}
+        main_objfile = gdb.current_progspace().filename
+        disk_id = next((obj.build_id for obj in gdb.objfiles() if obj.filename == main_objfile), None)
         base = next((start for start, _, offset, path in files if offset == 0 and path == executable), None)
         core_id = recorded_build_id(core, loads, base) if base is not None else None
     if disk_id and core_id and disk_id != core_id:
@@ -103,10 +148,14 @@ def collect(gdb):
     code = int(info["si_code"])
     probe = os.environ["JEST_TRACE_PROBE"] == "1"
     fault = {"module": "not-synchronous"}
+    probe_map = False
     if code > 0:
         try:
             address = int(info["_sifields"]["_sigfault"]["si_addr"])
             fault = location(address, files, loads, executable, probe)
+            if probe:
+                expected = os.path.join(os.path.dirname(core_path), "probe-map")
+                probe_map = any(start <= address < end and path == expected for start, end, _, path in files)
         except (gdb.error, TypeError):
             fault = {"module": "address-unavailable"}
     frames = []
@@ -121,6 +170,7 @@ def collect(gdb):
             break
     return {"si_code": code, "fault": fault, "stack": frames,
             "executable_check": "build-id" if disk_id and core_id else "mapping",
+            **({"probe_map": probe_map} if probe else {}),
             **({"gap": "no-unwindable-frames"} if not frames else {})}
 
 

@@ -248,7 +248,7 @@ def inspect_core(directory, core, node, probe=False):
         result.unlink(missing_ok=True)
         env = {"HOME": str(directory), "PATH": "/usr/bin:/bin", "LC_ALL": "C", "DEBUGINFOD_URLS": "",
                "JEST_TRACE_CORE": str(core), "JEST_TRACE_RESULT": str(result),
-               "JEST_TRACE_PROBE": str(int(probe))}
+               "JEST_TRACE_EXECUTABLE": str(exe), "JEST_TRACE_PROBE": str(int(probe))}
         script = Path(__file__).resolve().with_name("jest_trace_gdb.py")
         subprocess.run([GDB, "-nx", "-batch", "-iex", "set auto-load off",
                         "-iex", "set debuginfod enabled off", f"--se={exe}", f"--core={core}", "-x", script],
@@ -273,11 +273,14 @@ def probe_core(directory):
             note("synthetic", gap="no-sigbus-core")
             return
         evidence = inspect_core(directory, cores[0], (exe, identity(exe)), probe=True)
-        if evidence.get("si_code", 0) > 0 and evidence.get("stack"):
+        synchronous_stack = evidence.get("si_code", 0) > 0 and bool(evidence.get("stack"))
+        probe_map = evidence.get("probe_map") is True
+        if synchronous_stack and probe_map:
             note("synthetic", verified=True, si_code=evidence["si_code"], frames=len(evidence["stack"]),
-                 executable_check=evidence["executable_check"])
+                 executable_check=evidence["executable_check"], probe_map=True)
         else:
-            note("synthetic", gap=evidence.get("gap", "missing-synchronous-stack"))
+            gap = "unexpected-probe-mapping" if synchronous_stack else "missing-synchronous-stack"
+            note("synthetic", gap=evidence.get("gap", gap), probe_map=probe_map)
     finally:
         for core in cores:
             core.unlink()
