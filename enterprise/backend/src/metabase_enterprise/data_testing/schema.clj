@@ -707,6 +707,31 @@
     [:database_refusal [:maybe ::database-refusal]]
     [:can_run          :boolean]]])
 
+(def ^:private graph-node-creator
+  "The creator that the dependency graph hydrates onto a saved test or a test fixture, as a `:map` entry."
+  [:creator {:optional true} [:maybe :metabase.users.schema/user]])
+
+(def ^:private graph-node-last-run
+  "The newest run that the dependency graph hydrates onto a saved test, as a `:map` entry."
+  [:last_run {:optional true} [:maybe ::data-test-run]])
+
+(mr/def ::saved-test.graph-node
+  "A saved test of any subject type as the dependency graph reads it: some of its columns, with its creator and its
+  newest run when hydrated."
+  (into [:or]
+        (map (fn [row-schema]
+               [:merge row-schema [:map {:closed true} graph-node-creator graph-node-last-run]]))
+        [::transform-test ::card-test ::action-test ::segment-test ::measure-test]))
+
+(mr/def ::test-fixture.graph-node
+  "A test fixture as the dependency graph reads it: its `:id` and some of its other columns, with its creator when
+  hydrated."
+  (mu/map-of
+   fixture-properties
+   {:required         [:id]
+    :optional-not-nil [:entity_id :name :format :columns :rows :creator_id :created_at :updated_at]
+    :optional         [:creator]}))
+
 (mr/def ::test-suite.member.request
   "A test in a suite, as a client names it: by its type and either its id or its entity id."
   [:and
