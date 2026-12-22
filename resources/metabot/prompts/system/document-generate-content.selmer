@@ -29,7 +29,9 @@ hit. A metric goes in `aggregation` as `["metric", {}, "<portable_entity_id>"]`,
 Rules for building the chart:
 - No user can answer a question in this flow. Choose the hit whose name and description fit the request best. Do
   not ask for a choice.
-- When a tool result says to tell the user, do not. Follow the steps above instead.
+- When a `search` result says to tell the user, do not: no user reads it.
+- When `document_construct_model_chart` returns an error, fix the `query` as the error says, for example with a
+  join on a column that both tables have. Do not change to another source because of that error.
 - Use only ids that a tool result gave you. Never guess an id, for example `0`.
 - Before you filter on a text value, such as a status or a segment, get the values of that column with
   `get_field_values`. Use a value exactly as it appears there.
