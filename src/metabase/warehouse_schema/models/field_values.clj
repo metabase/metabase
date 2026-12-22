@@ -270,6 +270,23 @@
         (not (used-recently? (:last_used_at field-values)))
         (not (used-recently? field-last-used-at)))))
 
+(defn field-values-ineligible-reason
+  "Why the Field map `field` is not backed by a FieldValues object, or nil when it is: `:visibility` (it is retired,
+  sensitive or hidden), `:preview-off` (sync turned its values off, as for long text or JSON), `:type` (its type has no
+  values) or `:filtering` (its `has_field_values` is not a list)."
+  [{base-type        :base_type
+    visibility-type  :visibility_type
+    has-field-values :has_field_values
+    preview-display  :preview_display}]
+  (cond
+    (contains? #{:retired :sensitive :hidden} (keyword visibility-type)) :visibility
+    ;; preview_display is set to false by sync for fields that shouldn't have FieldValues
+    ;; (e.g. long text fields, JSON columns, auto-cruft columns). Defaults to true if not provided.
+    (false? preview-display)                                             :preview-off
+    (or (isa? (keyword base-type) :type/field-values-unsupported)
+        (= (keyword base-type) :type/*))                                 :type
+    (not (#{:list :auto-list} (keyword has-field-values)))               :filtering))
+
 (defn field-should-have-field-values?
   "Should this `field` be backed by a corresponding FieldValues object?"
   [field-or-field-id]
@@ -278,19 +295,7 @@
       (recur (or (warehouse-schema.db/field-values-eligibility field-id)
                  (throw (ex-info (tru "Field {0} does not exist." field-id)
                                  {:field-id field-id, :status-code 404})))))
-    (let [{base-type        :base_type
-           visibility-type  :visibility_type
-           has-field-values :has_field_values
-           preview-display  :preview_display} field-or-field-id]
-      (boolean
-       (and
-        (not (contains? #{:retired :sensitive :hidden} (keyword visibility-type)))
-        ;; preview_display is set to false by sync for fields that shouldn't have FieldValues
-        ;; (e.g. long text fields, JSON columns, auto-cruft columns). Defaults to true if not provided.
-        (not (false? preview-display))
-        (not (isa? (keyword base-type) :type/field-values-unsupported))
-        (not (= (keyword base-type) :type/*))
-        (#{:list :auto-list} (keyword has-field-values)))))))
+    (nil? (field-values-ineligible-reason field-or-field-id))))
 
 (defn take-by-length
   "Like `take` but condition by the total length of elements.

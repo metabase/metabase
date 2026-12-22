@@ -105,6 +105,46 @@
                             (str/replace #"(?s)^.*@" "")
                             (str/replace #"(?s)([?#;]).*" "$1[not shown]")))))))
 
+(mu/defn qualified-name :- :string
+  "The `names` of a table or a column and of what holds it, outermost first, joined with `.`, as
+  `\"schema\".\"table\"`. It leaves out a nil name, such as the schema of a table with none, and quotes each other name
+  as [[quoted-name]] does."
+  [& names :- [:* [:maybe :string]]]
+  (str/join "." (map quoted-name (remove nil? names))))
+
+(def max-candidates
+  "How many things that match a name a tool lists."
+  10)
+
+(mu/defn candidate-lines :- [:sequential :string]
+  "The lines that list the things that match a name, when more than one matches: the heading `title`, `- <line>` for
+  each of the first [[max-candidates]] of `match-lines` (one line for each match), a line when more match, and
+  `call-again`, which tells the model how to call again for one of them."
+  [title       :- :string
+   match-lines :- [:sequential :string]
+   call-again  :- :string]
+  (concat [title]
+          (for [line (take max-candidates match-lines)]
+            (str "- " line))
+          (when (> (count match-lines) max-candidates)
+            [(str "More than " max-candidates " match.")])
+          [call-again]))
+
+(mu/defn more-line :- [:maybe :string]
+  "The line `(N more <unit>)` when `total`, the number of items, is more than `cap`, the number shown, else nil."
+  [total :- :int
+   cap   :- pos-int?
+   unit  :- :string]
+  (when (> total cap)
+    (str "(" (- total cap) " more " unit ")")))
+
+(mu/defn capped-lines :- [:sequential :string]
+  "The first `cap` of `lines`, then a line `(N more <unit>)` when `lines` has more."
+  [lines :- [:sequential :string]
+   cap   :- pos-int?
+   unit  :- :string]
+  (into (vec (take cap lines)) (some-> (more-line (count lines) cap unit) vector)))
+
 (mu/defn format-time :- :string
   "`time` to the second, with its offset, or `not yet` when it is nil."
   [time :- [:maybe [:or (ms/InstanceOfClass OffsetDateTime) (ms/InstanceOfClass ZonedDateTime)]]]

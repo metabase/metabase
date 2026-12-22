@@ -4692,12 +4692,14 @@
            api-scope
            app-db
            channel
+           dashboards
            driver
            global-system
            logger
            metabot
            metabot.llm
            notification
+           parameters
            permissions
            premium-features
            pulse
