@@ -1,12 +1,12 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
 title: "mb skills"
-summary: "Read CLI-bundled skills — always consult the matching skill before acting on a task; they are the source of truth for every workflow."
+summary: "Read bundled skills; consult the matching one first."
 ---
 
 # mb skills
 
-Read CLI-bundled skills — always consult the matching skill before acting on a task; they are the source of truth for every workflow.
+Read bundled skills; consult the matching one first.
 
 Without a command, `mb skills` runs `mb skills list`.
 

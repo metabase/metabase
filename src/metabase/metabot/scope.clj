@@ -186,10 +186,9 @@
   #{})
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:dynamic *current-loadable-skill-ids*
-  "Request-scoped atom containing the set of skill ids that appeared in the current
-  profile's skill manifest. When bound, `load_skill` rejects ids outside this set
-  even if the skill otherwise satisfies capability/scope gates."
+(def ^:dynamic *current-skill-modes*
+  "Request-scoped atom mapping visible skill IDs to :always-on or :on-demand.
+  When bound, `load_skill` loads only `:on-demand` skills, so guessing an ID can't load a hidden skill."
   nil)
 
 ;;; ──────────────────────────────────────────────────────────────────
