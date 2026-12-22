@@ -286,7 +286,8 @@
         (search.engine/reindex! :search.engine/appdb {}))
 
       :else
-      (let [created? (search.index/ensure-ready! opts)]
+      (let [since    (search.db/current-timestamp)
+            created? (search.index/ensure-ready! opts)]
         (when created?
           ;; A reset may have orphaned the pending table it replaced. Drop it before populating, so a node still
           ;; writing to it finds it gone.
@@ -296,7 +297,7 @@
           ;; Skip a batch that can never be written, so the later batches are indexed and completion is recorded; the
           ;; skipped-batch counter reports the gap. Aborting would leave search querying a partly filled active table,
           ;; and each later initialization would retry and stop at the same batch.
-          (let [rebuild (search.index/rebuild-context (search.index/active-table))]
+          (let [rebuild (search.index/rebuild-context (search.index/active-table) since)]
             (search.index/invalidate-completion! rebuild)
             (when-not created?
               (search.index/clear-active-table! (:table rebuild)))
@@ -318,11 +319,12 @@
   ;; site locale changed back meanwhile. The build lock keeps other builds from using it.
   (search.index/discard-pending!)
   ;; The table becomes active only once it holds every document, so a search never reads a partial index.
-  (when-not (search.index/maybe-create-pending!)
-    (throw (ex-info "Could not create a pending worktree search index" {:worktree-id (mdb/worktree-id)})))
-  (u/prog1 (populate-index! nil nil)
-    (when-not (search.index/activate-table!)
-      (throw (ex-info "Could not activate the worktree search index" {:worktree-id (mdb/worktree-id)})))))
+  (let [since (search.db/current-timestamp)
+        table (or (search.index/maybe-create-pending!)
+                  (throw (ex-info "Could not create a pending worktree search index" {:worktree-id (mdb/worktree-id)})))]
+    (u/prog1 (populate-index! (search.index/rebuild-context table since) nil)
+      (when-not (search.index/activate-table!)
+        (throw (ex-info "Could not activate the worktree search index" {:worktree-id (mdb/worktree-id)}))))))
 
 (defmethod search.engine/sync-from-restored-db! :search.engine/appdb [_]
   (search.index/sync-from-restored-db!))
@@ -332,7 +334,8 @@
   (try
     (when-not (and (search.lease/leased?) (not in-place?))
       (search.index/ensure-ready!))
-    (let [table (if in-place?
+    (let [since (search.db/current-timestamp)
+          table (if in-place?
                   (search.index/active-table)
                   (search.index/maybe-create-pending!))]
       (when-not table
@@ -340,7 +343,7 @@
       ;; A reset, or the fresh pending table a leased rebuild always creates, orphans the pending table it replaced.
       ;; Drop it before populating, so a node still writing to it finds it gone.
       (search.index/delete-obsolete-tables!)
-      (let [rebuild (search.index/rebuild-context table)]
+      (let [rebuild (search.index/rebuild-context table since)]
         (when in-place?
           (search.index/invalidate-completion! rebuild)
           (search.index/clear-active-table! table))

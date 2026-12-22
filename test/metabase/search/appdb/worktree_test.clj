@@ -1196,16 +1196,16 @@
        (fn [_]
          (mt/with-temp [:model/Card {rejected-id :id} {:name "Rejected worktree card"}
                         :model/Card {kept-id :id}     {:name "Kept worktree card"}]
-           (let [upsert!     specialization/batch-upsert!
+           (let [upsert!     specialization/batch-upsert-unless-newer!
                  failing-on  (fn [rejected? state]
-                               (fn [conn table entries]
+                               (fn [conn table entries since]
                                  (if (some rejected? entries)
                                    (throw (sql-error state))
-                                   (upsert! conn table entries))))
+                                   (upsert! conn table entries since))))
                  card?       (fn [id] #(= ["card" (str id)] [(:model %) (str (:model_id %))]))
                  ;; The specialization is a multimethod, which with-dynamic-fn-redefs cannot proxy.
                  build!      (fn [rejected? state]
-                               (with-redefs [specialization/batch-upsert! (failing-on rejected? state)]
+                               (with-redefs [specialization/batch-upsert-unless-newer! (failing-on rejected? state)]
                                  (search/build-worktree-index!)))
                  indexed     #(indexed-ids (search.index/active-table) "card")]
              (doseq [state ["23505" "22001" "54000"]]
