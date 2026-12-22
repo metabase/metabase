@@ -459,6 +459,8 @@
                       (slurp (system/ensure-readable-path! value))
                       value))
                   (catch Throwable e
-                    (log/warnf e "Cannot read the value of Secret %d" id)
+                    ;; debug: the doctor reads each row on each tool call, and a warning would show again in each
+                    ;; `read_logs` output
+                    (log/debugf e "Cannot read the value of Secret %d" id)
                     nil))))
         (secrets.db/password-secret-rows)))

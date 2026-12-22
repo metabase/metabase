@@ -155,7 +155,9 @@
                               (try
                                 (doall (details-sensitive-values db details-key (driver-fields engine)))
                                 (catch Throwable e
-                                  (log/warnf e "Cannot read the %s of Database %d" (name details-key) id)
+                                  ;; debug: the doctor reads each row on each tool call, and a warning would show
+                                  ;; again in each `read_logs` output
+                                  (log/debugf e "Cannot read the %s of Database %d" (name details-key) id)
                                   nil)))
                             (keys details-decoders))))
           (warehouses.db/databases-with-details))))

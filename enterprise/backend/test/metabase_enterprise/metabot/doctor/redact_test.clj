@@ -380,6 +380,9 @@
                                                                (if (= bad-details v)
                                                                  (throw (ex-info "Expected an encrypted value" {}))
                                                                  v))]
-          (let [values (set (redact/secret-values))]
-            (is (contains? values "https://good.example.com/T0K3N-good"))
-            (is (not-any? #(str/includes? % "bad.example.com") values))))))))
+          (mt/with-log-messages-for-level [messages :warn]
+            (let [values (set (redact/secret-values))]
+              (is (contains? values "https://good.example.com/T0K3N-good"))
+              (is (not-any? #(str/includes? % "bad.example.com") values)))
+            (testing "the read logs no warning, as each doctor tool call reads the rows again"
+              (is (empty? (messages))))))))))

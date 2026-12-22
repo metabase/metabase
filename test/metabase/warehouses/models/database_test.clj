@@ -1702,6 +1702,9 @@
                                                                (if (= bad-details v)
                                                                  (throw (ex-info "Expected an encrypted value" {}))
                                                                  v))]
-          (let [values (set (warehouses.util/sensitive-detail-values))]
-            (is (contains? values "readable-password-1"))
-            (is (not (contains? values "unreadable-password-1")))))))))
+          (mt/with-log-messages-for-level [messages :warn]
+            (let [values (set (warehouses.util/sensitive-detail-values))]
+              (is (contains? values "readable-password-1"))
+              (is (not (contains? values "unreadable-password-1"))))
+            (testing "the read logs no warning, as each doctor tool call reads the rows again"
+              (is (empty? (messages))))))))))

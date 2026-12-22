@@ -357,8 +357,7 @@
 
 (mu/defn webhook-details :- [:sequential :map]
   "The decrypted `details` of each HTTP Channel, also of the inactive ones. A row whose details do not decrypt to a map
-  is left out, with a warning when the decrypt fails, so one bad row does not stop the read of the others. It does not
-  check the current user."
+  is left out, so one bad row does not stop the read of the others. It does not check the current user."
   []
   (into []
         (keep (fn [{:keys [id details]}]
@@ -367,6 +366,8 @@
                     (when (map? details)
                       details))
                   (catch Throwable e
-                    (log/warnf e "Cannot read the details of Channel %d" id)
+                    ;; debug: the doctor reads each row on each tool call, and a warning would show again in each
+                    ;; `read_logs` output
+                    (log/debugf e "Cannot read the details of Channel %d" id)
                     nil))))
         (channel.db/http-channel-rows)))
