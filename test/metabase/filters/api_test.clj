@@ -351,6 +351,10 @@
    {:request  "orders since 9 am on 15 January 2019", :table :orders, :columns ["Created At"]
     :answer   {:filters [{:column "c0" :operator "on-or-after" :values ["2019-01-15T09:00:00"]}]}
     :expected (fn [{created-at "Created At"}] [(lib/>= created-at "2019-01-15T09:00:00")])}
+   {:request  "orders from 15 January 2019 to 10 am on 20 January 2019", :table :orders, :columns ["Created At"]
+    :answer   {:filters [{:column "c0" :operator "between" :values ["2019-01-15" "2019-01-20T10:00:00"]}]}
+    :expected (fn [{created-at "Created At"}] [(lib/>= created-at "2019-01-15T00:00:00")
+                                               (lib/<= created-at "2019-01-20T10:00:00")])}
    {:request  "orders in 2018", :table :orders, :columns ["Created At"]
     :answer   {:filters [{:column "c0" :operator "between" :values ["2018-01-01" "2018-12-31"]}]}
     :expected (fn [{created-at "Created At"}]
@@ -390,6 +394,10 @@
     (is (=? {:error-code "invalid_filters"
              :message    "Some of these filters could not be created with the columns of this question."}
             (ask-ai! 422 :products ["Price"] {:filters [{:column "c0" :operator "contains" :values ["3"]}]}))))
+  (testing "an answer with a date amount that is out of range gets a 422"
+    (is (=? {:error-code "invalid_filters"}
+            (ask-ai! 422 :orders ["Created At"]
+                     {:filters [{:column "c0" :operator "more-than-ago" :values ["9999999999" "year"]}]}))))
   (testing "an answer whose logic leaves out a filter gets a 422, and its filters are not joined with and"
     (is (=? {:error-code "invalid_filters"}
             (ask-ai! 422 :products ["Price"] {:filters [{:column "c0" :operator "<" :values ["30"]}

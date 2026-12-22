@@ -48,6 +48,23 @@
         "is-null"       []                      [:exclude "Created At is empty"]
         "not-null"      []                      [:exclude "Created At is not empty"]))))
 
+(deftest ^:parallel between-a-date-and-a-date-time-test
+  (testing "a date in a range with a date-time covers its whole day"
+    (let [created-at (column :orders :created-at)]
+      (are [values expected] (= [:specific expected] (date-filter :datetime created-at "between" values))
+        ["2026-01-01" "2026-01-05T15:00:00"] "Created At is Jan 1, 12:00 AM – Jan 5, 2026, 3:00 PM"
+        ["2026-03-05T09:00:00" "2026-03-07"] "Created At is Mar 5, 9:00 AM – Mar 7, 2026, 11:59 PM"
+        ["2025-12-30" "2026-01-05T15:00:00"] "Created At is Dec 30, 2025, 12:00 AM – Jan 5, 2026, 3:00 PM"))))
+
+(deftest ^:parallel out-of-range-values-test
+  (testing "no clause for an amount or a year that is out of range for a date"
+    (let [created-at (column :orders :created-at)]
+      (are [operator values] (nil? (date-filter :datetime created-at operator values))
+        "more-than-ago" ["9999999999" "year"]
+        "less-than-ago" ["4000000000000000000" "quarter"]
+        "less-than-ago" ["9223372036854775807" "minute"]
+        "on-or-before"  ["+999999999-12-31"]))))
+
 (deftest ^:parallel more-than-ago-counts-back-from-now-test
   (testing "older than 40 is before the day 40 years ago, exact to the day"
     (is (= [:specific "Date is before Dec 21, 1986"]
