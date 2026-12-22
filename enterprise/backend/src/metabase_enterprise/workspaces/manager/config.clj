@@ -1,4 +1,4 @@
-(ns metabase-enterprise.workspaces.config
+(ns metabase-enterprise.workspaces.manager.config
   (:require
    [clojure.string :as str]
    [medley.core :as m]

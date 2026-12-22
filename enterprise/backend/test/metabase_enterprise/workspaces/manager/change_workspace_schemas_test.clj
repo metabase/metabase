@@ -1,4 +1,4 @@
-(ns metabase-enterprise.workspaces.api.change-workspace-schemas-test
+(ns metabase-enterprise.workspaces.manager.change-workspace-schemas-test
   "Tests of POST /api/ee/workspace-manager/:id/schemas against committed rows. No `mt/with-temp`: it opens an
   app-DB transaction that futures inherit, so the per-row cluster lock would not exclude a second thread."
   (:require
@@ -6,10 +6,10 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [java-time.api :as t]
-   [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
+   [metabase-enterprise.workspaces.manager.core :as ws]
+   [metabase-enterprise.workspaces.manager.provisioning :as provisioning]
    [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
-   [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]

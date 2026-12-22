@@ -1760,9 +1760,9 @@
   (mt/test-driver :clickhouse
     (mt/when-ee-evailable
      (mt/with-premium-features #{:workspaces}
-       (let [provision!   (requiring-resolve 'metabase-enterprise.workspaces.provisioning/provision-workspace-database!)
-             provisioner  @(requiring-resolve 'metabase-enterprise.workspaces.provisioning/dispatching-provisioner)
-             details      (requiring-resolve 'metabase-enterprise.workspaces.provisioning/details)
+       (let [provision!   (requiring-resolve 'metabase-enterprise.workspaces.manager.provisioning/provision-workspace-database!)
+             provisioner  @(requiring-resolve 'metabase-enterprise.workspaces.manager.provisioning/dispatching-provisioner)
+             details      (requiring-resolve 'metabase-enterprise.workspaces.manager.provisioning/details)
              admin        (sql-jdbc.conn/connection-details->spec :clickhouse (:details (mt/db)))
              ;; an admin login with every grant init and teardown use, but no SELECT on the system database
              no-processes {:user (str "mb_test_no_processes_" (rand-int 100000000)) :password "no-processes-pw"}

@@ -10,7 +10,7 @@
    [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
-   [metabase-enterprise.workspaces.provisioning :as ws.provisioning]
+   [metabase-enterprise.workspaces.manager.provisioning :as ws.provisioning]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]

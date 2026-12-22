@@ -77,7 +77,7 @@
 (defn- with-workspace-database-defaults
   "Fill server-managed columns that are NOT NULL in the DB with their defaults when callers omit them. `updated_at` is
   this instance's current time, not the app DB's, which the `:hook/timestamped?` insert hook would set: the busy
-  checks of [[metabase-enterprise.workspaces.core/in-flight-stale-after]] compare it with a cutoff from this
+  checks of [[metabase-enterprise.workspaces.manager.core/in-flight-stale-after]] compare it with a cutoff from this
   instance's clock."
   [wsd workspace-id]
   (merge {:database_details {}
@@ -125,7 +125,7 @@
   Through [[update-workspace!]], only `:unprovisioned` rows are freely mutable; `:provisioning`,
   `:provisioned`, `:deprovisioning`, `:teardown_failed` and `:never_started` rows must be preserved
   verbatim. A `:provisioned` row's `:input_schemas` change only through
-  [[metabase-enterprise.workspaces.core/change-workspace-schemas!]], which changes the grants with them."
+  [[metabase-enterprise.workspaces.manager.core/change-workspace-schemas!]], which changes the grants with them."
   [existing-active incoming-by-db-id]
   (doseq [{:keys [database_id input_schemas]} existing-active]
     (let [incoming (get incoming-by-db-id database_id)]

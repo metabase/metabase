@@ -1,7 +1,7 @@
-(ns metabase-enterprise.workspaces.provisioning-test
+(ns metabase-enterprise.workspaces.manager.provisioning-test
   (:require
    [clojure.test :refer :all]
-   [metabase-enterprise.workspaces.provisioning :as provisioning]
+   [metabase-enterprise.workspaces.manager.provisioning :as provisioning]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase.test :as mt]
    [metabase.test.util.thread-local :as tu.thread-local]

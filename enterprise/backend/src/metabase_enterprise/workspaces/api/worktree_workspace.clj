@@ -1,6 +1,6 @@
 (ns metabase-enterprise.workspaces.api.worktree-workspace
   "`/api/ee/remote-sync/worktree/:id/workspace` endpoints: the workspace that a remote sync worktree of this instance
-  uses. [[metabase-enterprise.workspaces.api.workspace-manager]] has those that make workspaces."
+  uses. [[metabase-enterprise.workspaces.manager.api]] has those that make workspaces."
   (:require
    [metabase-enterprise.workspaces.worktree-workspace :as worktree-workspace]
    [metabase.api.common :as api]

@@ -1,9 +1,9 @@
-(ns metabase-enterprise.workspaces.config-test
+(ns metabase-enterprise.workspaces.manager.config-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase-enterprise.advanced-config.file :as advanced-config.file]
-   [metabase-enterprise.workspaces.config :as config]
+   [metabase-enterprise.workspaces.manager.config :as config]
    [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.driver.sync :as driver.sync]
    [metabase.driver.util :as driver.u]

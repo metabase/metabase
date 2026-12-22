@@ -5278,7 +5278,6 @@
            metabase-enterprise.workspaces.core
            metabase-enterprise.workspaces.init}
    :uses #{api
-           api-scope
            app-db
            cache
            database-routing
@@ -5289,21 +5288,35 @@
            permissions
            premium-features
            query-processor
-           request
-           sample-data
            settings
            sql-tools
            sync
            transforms
            transforms.base
            util
-           warehouses
-           warehouses.secrets}
+           warehouses}
+   :module-exports #{enterprise/workspaces.manager}
    :model-exports #{:model/Workspace :model/WorkspaceDatabase}
    :model-imports #{:model/Database
                     :model/RemoteSyncWorktree
                     :model/Table
-                    :model/User}}}
+                    :model/User}}
+
+  enterprise/workspaces.manager
+  {:team "Verification"
+   :api #{metabase-enterprise.workspaces.manager.api}
+   :uses #{api
+           api-scope
+           app-db
+           driver
+           lib.schema
+           models
+           request
+           sample-data
+           util
+           warehouses.secrets
+           enterprise/workspaces}
+   :model-imports #{:model/Workspace}}}
 
  ;; namespaces matching these patterns (with `re-find`) are excluded from the module linter. Since regex literals
  ;; aren't allowed in EDN just used the `(str <regex>)` version i.e. two slashes instead of one.

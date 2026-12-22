@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.workspaces.output-read-grant-test
+(ns ^:mb/driver-tests metabase-enterprise.workspaces.manager.output-read-grant-test
   "The login of one workspace (A) reads the output namespace of another workspace (B) on the same warehouse Database,
   through `driver/grant-workspace-read-access!`, including the tables that B's user makes after the grant, as a
   transform run of B would."
@@ -6,7 +6,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.workspaces.core :as ws]
+   [metabase-enterprise.workspaces.manager.core :as ws]
    [metabase.driver :as driver]
    [metabase.driver.postgres :as postgres]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]

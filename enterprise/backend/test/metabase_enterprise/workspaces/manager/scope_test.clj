@@ -1,10 +1,10 @@
-(ns metabase-enterprise.workspaces.scope-test
+(ns metabase-enterprise.workspaces.manager.scope-test
   "`mb:workspace-manager` is the scope of exactly the workspace manager endpoints, and a credential holding only it,
   an API key or an OAuth token, reaches those and nothing else."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.workspaces.api.workspace-manager]
+   [metabase-enterprise.workspaces.manager.api]
    [metabase.api-scope.core :as api-scope]
    [metabase.api-scope.workspace-manager :as api-scope.workspace-manager]
    [metabase.api.macros :as api.macros]
@@ -22,7 +22,7 @@
 ;; `:web-server` marks initialization complete, which API key and bearer auth both require
 (use-fixtures :once (fixtures/initialize :db :test-users :web-server))
 
-(def ^:private manager-ns 'metabase-enterprise.workspaces.api.workspace-manager)
+(def ^:private manager-ns 'metabase-enterprise.workspaces.manager.api)
 
 (defn- tagged-endpoints
   "Endpoints of `ns-sym` whose metadata carries the workspace-manager scope."
