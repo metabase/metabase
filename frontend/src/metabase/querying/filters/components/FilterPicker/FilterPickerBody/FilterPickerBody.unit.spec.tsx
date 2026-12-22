@@ -103,6 +103,7 @@ type SetupOpts = {
   filter?: Lib.FilterClause;
   isNew?: boolean;
   withAddButton?: boolean;
+  allowMultiColumnOperators?: boolean;
 };
 
 function setup({
@@ -112,6 +113,7 @@ function setup({
   filter,
   isNew = false,
   withAddButton = false,
+  allowMultiColumnOperators,
 }: SetupOpts) {
   const onChange = jest.fn();
   const onBack = jest.fn();
@@ -127,6 +129,7 @@ function setup({
       isNew={isNew}
       withAddButton={withAddButton}
       withSubmitButton
+      allowMultiColumnOperators={allowMultiColumnOperators}
       onChange={onChange}
       onBack={onBack}
     />,
@@ -157,5 +160,15 @@ describe("FilterPickerBody", () => {
   ])("should render $testId for $columnName", ({ columnName, testId }) => {
     setup({ query, stageIndex, column: findColumn(TABLE.name, columnName) });
     expect(screen.getByTestId(testId)).toBeInTheDocument();
+  });
+
+  it("should render number-filter-picker for a coordinate column when allowMultiColumnOperators is false", () => {
+    setup({
+      query,
+      stageIndex,
+      column: findColumn(TABLE.name, "LATITUDE"),
+      allowMultiColumnOperators: false,
+    });
+    expect(screen.getByTestId("number-filter-picker")).toBeInTheDocument();
   });
 });

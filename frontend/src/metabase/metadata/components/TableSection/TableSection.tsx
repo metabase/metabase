@@ -6,15 +6,14 @@ import { Link } from "metabase/common/components/Link";
 import { useTableUpdateHandlers } from "metabase/metadata/hooks";
 import {
   ActionIcon,
+  Button,
   Group,
   Icon,
   Loader,
-  Modal,
   Stack,
   type StackProps,
   Text,
   Tooltip,
-  rem,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { FieldId, Table } from "metabase-types/api";
@@ -23,11 +22,12 @@ import { FieldOrderPicker } from "../FieldOrderPicker";
 import { NameDescriptionInput } from "../NameDescriptionInput";
 import { ResponsiveButton } from "../ResponsiveButton";
 import { TableFieldList } from "../TableFieldList";
-import { TableRequiredFilterSettings } from "../TableRequiredFilterSettings";
 import { TableSortableFieldList } from "../TableSortableFieldList";
 
 import S from "./TableSection.module.css";
 import { useResponsiveButtons } from "./hooks";
+
+const MAX_TABLE_NAME_LENGTH = 254;
 
 type TableSectionBaseProps = {
   table: Table;
@@ -35,6 +35,7 @@ type TableSectionBaseProps = {
   withName?: boolean;
   getFieldHref: (fieldId: FieldId) => string;
   onSyncOptionsClick: () => void;
+  onRequiredFilterClick?: () => void;
 } & StackProps;
 
 const TableSectionBase = ({
@@ -43,6 +44,7 @@ const TableSectionBase = ({
   withName,
   getFieldHref,
   onSyncOptionsClick,
+  onRequiredFilterClick,
   ...props
 }: TableSectionBaseProps) => {
   const {
@@ -53,22 +55,23 @@ const TableSectionBase = ({
     isUpdatingSorting,
   } = useTableUpdateHandlers({ table });
   const [isSorting, setIsSorting] = useState(false);
-  const [isRequiredFilterOpen, setIsRequiredFilterOpen] = useState(false);
   const hasFields = Boolean(table.fields && table.fields.length > 0);
   const readOnly = !table.can_write;
   const canSort = hasFields && !readOnly;
+  const hasTableActionsRow = onRequiredFilterClick !== undefined;
+  const showSyncOptions = !table.db?.is_attached_dwh;
+  const showSyncInFieldsRow = !hasTableActionsRow && showSyncOptions;
   const {
     buttonsContainerRef,
     showButtonLabel,
     setDoneButtonWidth,
     setSortingButtonWidth,
-    setRequiredFilterButtonWidth,
     setSyncButtonWidth,
   } = useResponsiveButtons({
     canSort,
-    readOnly,
     isSorting,
     isUpdatingSorting,
+    showSyncButton: showSyncInFieldsRow,
   });
 
   return (
@@ -82,32 +85,47 @@ const TableSectionBase = ({
         top={0}
         bg="background_page-secondary"
       >
-        {withName && (
-          <NameDescriptionInput
-            description={table.description ?? ""}
-            descriptionPlaceholder={t`Give this table a description`}
-            name={table.display_name}
-            nameIcon="table2"
-            nameMaxLength={254}
-            namePlaceholder={t`Give this table a name`}
-            nameRightSection={
-              <Tooltip label={t`Go to this table`} position="top">
-                <ActionIcon
-                  component={Link}
-                  to={Urls.table({ id: table.id, name: table.display_name })}
-                  variant="subtle"
-                  size="sm"
-                  mr="sm"
-                  aria-label={t`Go to this table`}
-                >
-                  <Icon name="external" size={16} />
-                </ActionIcon>
-              </Tooltip>
-            }
-            readOnly={readOnly}
-            onNameChange={handleNameChange}
-            onDescriptionChange={handleDescriptionChange}
-          />
+        {(withName || hasTableActionsRow) && (
+          <Stack gap="md">
+            {withName && (
+              <NameDescriptionInput
+                description={table.description ?? ""}
+                descriptionPlaceholder={t`Give this table a description`}
+                name={table.display_name}
+                nameIcon="table2"
+                nameMaxLength={MAX_TABLE_NAME_LENGTH}
+                namePlaceholder={t`Give this table a name`}
+                nameRightSection={
+                  <Tooltip label={t`Go to this table`} position="top">
+                    <ActionIcon
+                      component={Link}
+                      to={Urls.table({
+                        id: table.id,
+                        name: table.display_name,
+                      })}
+                      variant="subtle"
+                      size="sm"
+                      mr="sm"
+                      aria-label={t`Go to this table`}
+                    >
+                      <Icon name="external" size={16} />
+                    </ActionIcon>
+                  </Tooltip>
+                }
+                readOnly={readOnly}
+                onNameChange={handleNameChange}
+                onDescriptionChange={handleDescriptionChange}
+              />
+            )}
+
+            {hasTableActionsRow && (
+              <TableActionsRow
+                showSyncOptions={showSyncOptions}
+                onRequiredFilterClick={onRequiredFilterClick}
+                onSyncOptionsClick={onSyncOptionsClick}
+              />
+            )}
+          </Stack>
         )}
 
         <Group
@@ -140,16 +158,7 @@ const TableSectionBase = ({
               >{t`Sorting`}</ResponsiveButton>
             )}
 
-            {!isSorting && !readOnly && (
-              <ResponsiveButton
-                icon="filter"
-                showLabel={showButtonLabel}
-                onClick={() => setIsRequiredFilterOpen(true)}
-                onRequestWidth={setRequiredFilterButtonWidth}
-              >{t`Required filter`}</ResponsiveButton>
-            )}
-
-            {!isSorting && !table.db?.is_attached_dwh && (
+            {!isSorting && showSyncInFieldsRow && (
               <ResponsiveButton
                 icon="gear_settings_filled"
                 showLabel={showButtonLabel}
@@ -201,18 +210,44 @@ const TableSectionBase = ({
           )}
         </Stack>
       </Stack>
-
-      <Modal
-        density="relaxed"
-        opened={isRequiredFilterOpen}
-        size={rem(512)}
-        title={t`Required filter`}
-        onClose={() => setIsRequiredFilterOpen(false)}
-      >
-        <TableRequiredFilterSettings table={table} layout="stacked" />
-      </Modal>
     </Stack>
   );
 };
 
 export const TableSection = memo(TableSectionBase);
+
+type TableActionsRowProps = {
+  showSyncOptions: boolean;
+  onRequiredFilterClick: () => void;
+  onSyncOptionsClick: () => void;
+};
+
+function TableActionsRow({
+  showSyncOptions,
+  onRequiredFilterClick,
+  onSyncOptionsClick,
+}: TableActionsRowProps) {
+  return (
+    <Group gap="sm" wrap="wrap">
+      <Button
+        aria-label={t`Required filter`}
+        leftSection={<Icon name="filter" />}
+        px="sm"
+        onClick={onRequiredFilterClick}
+      >
+        {t`Required filter`}
+      </Button>
+
+      {showSyncOptions && (
+        <Button
+          aria-label={t`Sync options`}
+          leftSection={<Icon name="gear_settings_filled" />}
+          px="sm"
+          onClick={onSyncOptionsClick}
+        >
+          {t`Sync options`}
+        </Button>
+      )}
+    </Group>
+  );
+}

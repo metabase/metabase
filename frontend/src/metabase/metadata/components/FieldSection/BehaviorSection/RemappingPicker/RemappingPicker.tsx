@@ -27,6 +27,8 @@ import {
 import { getRemappings } from "metabase-lib/v1/queries/utils/field";
 import type { Database, Field, FieldId, FieldValue } from "metabase-types/api";
 
+import SubInputIllustration from "../../../illustrations/sub-input.svg?component";
+
 import {
   type ChangeOptions,
   CustomMappingModal,
@@ -37,7 +39,6 @@ import {
   type RemappingValue,
 } from "./DisplayValuesPicker";
 import { NamingTip } from "./NamingTip";
-import SubInputIllustration from "./illustrations/sub-input.svg?component";
 import {
   getFkTargetTableEntityNameOrNull,
   getOptions,

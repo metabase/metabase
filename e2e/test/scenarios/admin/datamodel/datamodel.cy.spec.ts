@@ -584,7 +584,6 @@ describe("scenarios > admin > datamodel", () => {
 
   describe("Responsiveness", () => {
     it("should hide labels of buttons when they don't fit", () => {
-      cy.viewport(1440, 800);
       H.DataModel.visit({
         databaseId: SAMPLE_DB_ID,
         schemaId: SAMPLE_DB_SCHEMA_ID,
@@ -593,10 +592,6 @@ describe("scenarios > admin > datamodel", () => {
       });
 
       cy.log("buttons should show labels when they fit");
-      TableSection.getRequiredFilterButton().should(
-        "have.text",
-        "Required filter",
-      );
       TableSection.getSyncOptionsButton().should("have.text", "Sync options");
       TableSection.getSortButton().should("have.text", "Sorting").click();
       TableSection.getSortDoneButton().should("have.text", "Done").click();
@@ -605,10 +600,6 @@ describe("scenarios > admin > datamodel", () => {
 
       cy.log("buttons should not show labels when they don't fit");
       cy.viewport(800, 800);
-      TableSection.getRequiredFilterButton().should(
-        "not.have.text",
-        "Required filter",
-      );
       TableSection.getSyncOptionsButton().should(
         "not.have.text",
         "Sync options",
@@ -622,11 +613,6 @@ describe("scenarios > admin > datamodel", () => {
       );
 
       cy.log("buttons should have tooltips when labels are not shown");
-      TableSection.getRequiredFilterButton().realHover({
-        scrollBehavior: "center",
-      });
-      H.tooltip().should("be.visible").and("have.text", "Required filter");
-
       TableSection.getSyncOptionsButton().realHover({
         scrollBehavior: "center",
       });
@@ -655,11 +641,7 @@ describe("scenarios > admin > datamodel", () => {
       H.tooltip().should("be.visible").and("have.text", "Field values");
 
       cy.log("button labels should reappear when they can fit again");
-      cy.viewport(1440, 800);
-      TableSection.getRequiredFilterButton().should(
-        "have.text",
-        "Required filter",
-      );
+      cy.viewport(1200, 800);
       TableSection.getSyncOptionsButton().should("have.text", "Sync options");
       TableSection.getSortButton().should("have.text", "Sorting").click();
       TableSection.getSortDoneButton().should("have.text", "Done").click();

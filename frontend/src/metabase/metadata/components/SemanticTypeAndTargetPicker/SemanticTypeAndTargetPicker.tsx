@@ -8,8 +8,7 @@ import type { Field, FieldId } from "metabase-types/api";
 import { CurrencyPicker } from "../CurrencyPicker";
 import { FkTargetPicker } from "../FkTargetPicker";
 import { SemanticTypePicker } from "../SemanticTypePicker";
-
-import SubInputIllustration from "./illustrations/sub-input.svg?component";
+import SubInputIllustration from "../illustrations/sub-input.svg?component";
 
 interface SemanticTypeAndTargetPickerProps {
   description?: string;
