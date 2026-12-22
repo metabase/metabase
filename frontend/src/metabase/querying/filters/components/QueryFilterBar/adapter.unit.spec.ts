@@ -17,6 +17,7 @@ import {
   createQueryWithNumberFilter,
   createQueryWithStringFilter,
   createSummarizedQuery,
+  findBooleanColumn,
   findNumericColumn,
   findStringColumn,
 } from "../FilterPicker/test-utils";
@@ -104,6 +105,22 @@ describe("QueryFilterBar adapter", () => {
 
     expect(createQueryAdapter(query, [0]).tree(0).toPill(filter)).toMatchObject(
       { type: "opaque", editor: "filter-picker" },
+    );
+  });
+
+  it("shows an expression of a boolean column alone as opaque", () => {
+    const query = createQuery();
+    const filter = toFilterClause(
+      query,
+      0,
+      Lib.expressionClause(findBooleanColumn(query)),
+    );
+
+    expect(queryToTrees(Lib.filter(query, 0, filter), [0])).toMatchObject([
+      { type: "and", children: [{ type: "leaf" }] },
+    ]);
+    expect(createQueryAdapter(query, [0]).tree(0).toPill(filter)).toMatchObject(
+      { type: "opaque", icon: "function", editor: "custom-expression" },
     );
   });
 
