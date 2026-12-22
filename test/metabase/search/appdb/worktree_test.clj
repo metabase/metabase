@@ -39,7 +39,7 @@
 
 (set! *warn-on-reflection* true)
 
-(use-fixtures :once (fixtures/initialize :db))
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (defn- metadata-worktree-ids
   "The worktree of each SearchIndexMetadata row naming one of `tables`, read across every worktree."
@@ -178,6 +178,11 @@
   "The ids of the `search-model` documents in the index `table`."
   [table search-model]
   (t2/select-fn-set :model_id table :model search-model))
+
+(defn- in-index?
+  "Whether the index `table` holds the `search-model` document with `id`."
+  [table search-model id]
+  (contains? (indexed-ids table search-model) (str id)))
 
 (defn- display-data
   "The `display_data` of the `search-model` document with `id` in the index `table`, or nil."
@@ -324,20 +329,19 @@
                                                                       :display_name "Inherits main's data layer"}]
              (written! :model/TableUserSettings shown-id)
              (written! :model/TableUserSettings inherits-id)
-             (let [wt-index  (search.index/active-table)
-                   in-index? (fn [index id] (contains? (indexed-ids index "table") (str id)))]
+             (let [wt-index (search.index/active-table)]
                (testing "the worktree holds both tables before main hides them"
-                 (is (= [true true] [(in-index? wt-index shown-table) (in-index? wt-index inherits-table)])))
+                 (is (= [true true] [(in-index? wt-index "table" shown-table) (in-index? wt-index "table" inherits-table)])))
                (mdb/with-default-worktree-scope
                  (table/update-tables! (for [id [shown-table inherits-table]]
                                          {:id id, :data_layer :hidden, :description "hidden in main"}))
                  (testing "main's index drops both tables"
-                   (is (= [false false] [(in-index? (search.index/active-table) shown-table)
-                                         (in-index? (search.index/active-table) inherits-table)])))
+                   (is (= [false false] [(in-index? (search.index/active-table) "table" shown-table)
+                                         (in-index? (search.index/active-table) "table" inherits-table)])))
                  (testing "a worktree whose own settings still show the table re-derives its document"
                    (is (=? {:description "hidden in main"} (display-data wt-index "table" shown-table))))
                  (testing "a worktree that takes main's data layer drops its document"
-                   (is (false? (in-index? wt-index inherits-table)))))))))))))
+                   (is (false? (in-index? wt-index "table" inherits-table)))))))))))))
 
 (deftest ^:synchronized worktree-settings-edits-reach-its-index-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
@@ -348,8 +352,7 @@
                                                             :description "Described in main"}]
         (do-with-worktree-index!
          (fn [_worktree-id]
-           (let [wt-index  (search.index/active-table)
-                 in-index? #(contains? (indexed-ids wt-index "table") (str table-id))]
+           (let [wt-index (search.index/active-table)]
              ;; The real write function, which publishes the events, unlike `mt/with-temp`; in a worktree it writes only
              ;; the settings row, which the worktree's view of the Table reads.
              (table-user-settings/upsert-table-user-settings! table {:display_name "First worktree name"})
@@ -364,16 +367,14 @@
                (is (=? {:description nil} (display-data wt-index "table" table-id))))
              (table-user-settings/upsert-table-user-settings! table {:data_layer :hidden})
              (testing "hiding the table in the worktree's existing settings row drops its document"
-               (is (false? (in-index?)))))))))))
+               (is (false? (in-index? wt-index "table" table-id)))))))))))
 
 (deftest ^:synchronized main-database-delete-reaches-worktrees-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
     (search.tu/with-sync-search-indexing
-      (let [db-id    (t2/insert-returning-pk! :model/Database (merge (mt/with-temp-defaults :model/Database)
-                                                                     {:name "Worktree tombstoned database"}))
-            table-id (t2/insert-returning-pk! :model/Table (merge (mt/with-temp-defaults :model/Table)
-                                                                  {:db_id db-id :name "worktree_tombstoned_table"}))]
+      (let [db-id    (insert! :model/Database {:name "Worktree tombstoned database"})
+            table-id (insert! :model/Table {:db_id db-id :name "worktree_tombstoned_table"})]
         (try
           (do-with-worktree-index!
            (fn [_worktree-id]
@@ -480,8 +481,10 @@
                    (written! :model/TableUserSettings settings-id)
                    (written! :model/Card card-id)
                    (mdb/with-default-worktree-scope
-                     (t2/update! :model/Table :id table-id {:description "fanned out"})
-                     (written! :model/Table table-id)))))
+                     (table/update-tables! [{:id table-id :description "fanned out"}]))
+                   (testing "main's write is fanned out to the worktree"
+                     (is (=? {:description "fanned out"}
+                             (display-data (search.index/active-table) "table" table-id)))))))
               (testing "an engine without worktree indexes takes main's writes, but none made in a worktree or fanned out to one"
                 (is (seq @calls))
                 (is (every? #{mdb/default-worktree-id} @calls))))))
@@ -518,7 +521,7 @@
                    (testing "a worktree build holds every own Table across partitions"
                      (search/build-worktree-index!)
                      (is (= (ids [table-1 table-2]) (table-ids))))
-                   (testing "no worktree statement for Tables names more than one partition's worth of ids"
+                   (testing "no statement of the worktree's writes or build names more than one partition's worth of Tables"
                      (is (seq @statements))
                      (is (every? #(<= (fixture-ids %) 1) @statements)))
                    (testing "main's change to several own Tables reaches the worktree"
@@ -1203,11 +1206,6 @@
             @(search.worktree/request-index-build! {:rebuild? true})
             (is (contains? (cards) (str card-id)))))))))
 
-(defn- in-index?
-  "Whether the index `table` holds the `search-model` document with `id`."
-  [table search-model id]
-  (contains? (indexed-ids table search-model) (str id)))
-
 (defn- insert-segment-and-measure!
   "Insert, committed, a Segment and a Measure on the Table `table-id` in this thread's worktree, and index them there.
   Returns their ids."
@@ -1235,11 +1233,18 @@
                (testing "main renaming a Table refreshes the worktree's Segment and Measure documents on it"
                  (is (= ["Renamed in main" "Renamed in main"]
                         [(:table_display_name (legacy-input wt-index "segment" segment-id))
-                         (:table_display_name (legacy-input wt-index "measure" measure-id))]))))))
+                         (:table_display_name (legacy-input wt-index "measure" measure-id))])))
+               (mdb/with-default-worktree-scope
+                 (mt/with-temporary-setting-values [git-sync-url  "https://github.com/example/example.git"
+                                                    git-sync-type :read-only]
+                   (table/update-tables! [{:id table-id :display_name "Renamed while read-only"}])))
+               (testing "a rename on a read-only instance reaches the indexes its worktrees already have"
+                 (is (= "Renamed while read-only"
+                        (:table_display_name (legacy-input wt-index "segment" segment-id))))))))
           (finally
             (table/delete-tables! [table-id])))))))
 
-(deftest ^:synchronized main-database-changes-reach-worktree-only-tables-test
+(deftest ^:synchronized main-database-changes-and-delete-reach-worktree-only-tables-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
     (search.tu/with-sync-search-indexing
@@ -1260,9 +1265,14 @@
                (mdb/with-default-worktree-scope
                  (database/update-databases! [{:id db-id :name "Worktree only after"}]))
                (testing "main renaming the Database refreshes the worktree's document of the Table"
-                 (is (= "Worktree only after" (:database_name (legacy-input wt-index "table" table-id))))))))
+                 (is (= "Worktree only after" (:database_name (legacy-input wt-index "table" table-id)))))
+               (mdb/with-default-worktree-scope
+                 (database/delete-databases! [db-id]))
+               (testing "main deleting the Database removes the worktree's document of the Table"
+                 (is (false? (in-index? wt-index "table" table-id)))))))
           (finally
-            (database/delete-databases! [db-id])))))))
+            (when (t2/exists? :model/Database :id db-id)
+              (database/delete-databases! [db-id]))))))))
 
 (deftest ^:synchronized worktree-table-changes-reach-main-and-other-worktrees-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
@@ -1292,28 +1302,3 @@
                         (:table_display_name (legacy-input other-index "segment" segment-id))))))))
           (finally
             (table/delete-tables! (cond-> [table-id] @created-id (conj @created-id)))))))))
-
-(deftest ^:synchronized main-database-delete-reaches-worktree-only-tables-test
-  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
-    (search.index/ensure-ready!)
-    (search.tu/with-sync-search-indexing
-      (let [db-id    (insert! :model/Database {:name "Worktree only database"})
-            ;; Hidden in main, so main's index holds no document of it
-            table-id (insert! :model/Table {:db_id db-id :name "worktree_only_table" :data_layer :hidden})]
-        (try
-          (do-with-worktree-index!
-           (fn [_worktree-id]
-             (written! :model/TableUserSettings (insert! :model/TableUserSettings {:table_id       table-id
-                                                                                   :data_layer     :internal
-                                                                                   :data_layer_set true}))
-             (let [wt-index (search.index/active-table)]
-               (testing "only the worktree's index holds a document of the Table"
-                 (is (= [true false]
-                        [(in-index? wt-index "table" table-id)
-                         (mdb/with-default-worktree-scope (in-index? (search.index/active-table) "table" table-id))])))
-               (mdb/with-default-worktree-scope
-                 (database/delete-databases! [db-id]))
-               (testing "main deleting the Database removes the worktree's document of the Table"
-                 (is (not (in-index? wt-index "table" table-id)))))))
-          (finally
-            (t2/delete! :model/Database :id db-id)))))))

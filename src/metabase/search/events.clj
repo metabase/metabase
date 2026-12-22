@@ -7,7 +7,7 @@
    [metabase.app-db.core :as app-db]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
-   [metabase.remote-sync.core :as remote-sync]
+   [metabase.premium-features.core :as premium-features]
    [metabase.search.core :as search]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.spec :as search.spec]
@@ -142,11 +142,12 @@
 
 (defn- shared-row?
   "Whether the write `event` can change the documents of remote sync worktrees other than the one it was made in.
-  Those are writes to the rows every worktree shares, Databases and Tables, and the creates and deletes of the default
-  worktree's TableUserSettings rows, which decide the Tables each worktree's index holds itself (see
-  [[metabase.search.db/own-table-ids]]); a worktree's view of a Table reads no other value of them."
+  Those are the writes to Databases and Tables, and the creates and deletes of the default worktree's
+  TableUserSettings rows."
   [{:keys [model operation]}]
   (boolean (or (search.ingestion/shared-model? model)
+               ;; Whether the default worktree has a settings row decides which Tables each worktree's index holds, see
+               ;; [[metabase.search.db/own-table-ids]]. No other worktree reads the row's values, so updates don't count.
                (and (= :model/TableUserSettings model)
                     (#{:create :delete} operation)
                     (not (app-db/non-default-worktree?))))))
@@ -160,8 +161,9 @@
       (when (seq shared)
         (app-db/with-default-worktree-scope
           (handle-events! shared))
-        ;; Both checks read no table, so an instance that cannot have other worktrees pays nothing for them.
-        (when (and (search/supports-index?) (remote-sync/worktrees-enabled?))
+        ;; Both checks read no table, so an instance that cannot have other worktrees pays nothing for them. The feature
+        ;; is the check, not `remote-sync/worktrees-enabled?`, since a read-only instance keeps the indexes it has.
+        (when (and (search/supports-index?) (premium-features/has-feature? :remote-sync))
           (search.ingestion/in-indexed-worktrees! "the changes to shared rows" #(handle-events! shared))))
       (handle-events! own))))
 

@@ -2796,7 +2796,6 @@
            queries
            query-processor
            queue-listener
-           remote-sync
            request
            revisions
            settings

@@ -452,8 +452,7 @@
     (f)))
 
 (defn- indexed-worktree-ids
-  "The ids of the remote sync worktrees, other than the default one, that have an index of the appdb engine.
-  [[isolated]], since a caller can be in a transaction."
+  "The ids of the remote sync worktrees, other than the default one, that have an index of the appdb engine."
   []
   (isolated #(search.db/indexed-worktree-ids :appdb (search.spec/index-version-hash) (i18n/site-locale-string))))
 
