@@ -271,15 +271,16 @@
   "The response of the ad hoc run endpoint, with test health, to an archive of `entities`, a map from a path to an
   entity."
   [entities]
-  (mt/user-http-request :crowberto :post 200 "ee/data-test-run/adhoc"
-                        {:request-options {:headers {"content-type" "multipart/form-data"}}}
-                        [[:file (u.compress/tgz-bytes
-                                 (into {}
-                                       (map (fn [[path entity]]
-                                              [(str "export/" path)
-                                               (.getBytes ^String (yaml/generate-string entity) "UTF-8")]))
-                                       entities))]
-                         [:health "true"]]))
+  (mt/with-additional-premium-features #{:data-test-quality}
+    (mt/user-http-request :crowberto :post 200 "ee/data-test-run/adhoc"
+                          {:request-options {:headers {"content-type" "multipart/form-data"}}}
+                          [[:file (u.compress/tgz-bytes
+                                   (into {}
+                                         (map (fn [[path entity]]
+                                                [(str "export/" path)
+                                                 (.getBytes ^String (yaml/generate-string entity) "UTF-8")]))
+                                         entities))]
+                           [:health "true"]])))
 
 (defn- transform-file
   "A Transform of [[named-people-sql]] as an export writes it, with the entity id `eid`, of the Database `db-name`."

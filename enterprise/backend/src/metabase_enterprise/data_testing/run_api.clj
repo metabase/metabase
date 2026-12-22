@@ -13,6 +13,7 @@
    [metabase.api.routes.common :refer [+auth]]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.request.core :as request]
    [metabase.util.date-2 :as u.date]
@@ -208,20 +209,22 @@
     every test of the archive runs. With it, only those tests run, each once, and an entity id that no test of the
     archive has is `missing`. Their transforms and fixtures still resolve against the whole archive. An empty array,
     or a value that is not a JSON array of strings, is a 400.
-  - `health`: `true` to also plant bugs (optional). For each transform the transform tests ran against, up to 30
-    one-edit mutants of its SQL each run against those tests, in memory, and `health` reports which the tests caught,
-    with a diff per mutant and the catch rate. A transform whose tests did not all pass, or whose query is not SQL,
-    gets the reason instead. Cards, segments and measures get no health entry. Health starts no run after the first 240
-    seconds of the request; a transform not measured by then gets the reason `time-budget`. A run in flight then
-    finishes, and nothing limits the tests' own runs but the query timeout of each statement, so the response can
-    still come after a client's 290-second deadline, and that client gets no result."
+  - `health`: `true` to also plant bugs (optional). It needs the `data-test-quality` feature besides the
+    `transforms-testing` feature that this endpoint needs. Without it, the request is a 402 and no test runs. For each
+    transform the transform tests ran against, up to 30 one-edit mutants of its SQL each run against those tests, in
+    memory, and `health` reports which the tests caught, with a diff per mutant and the catch rate. A transform whose
+    tests did not all pass, or whose query is not SQL, gets the reason instead. Cards, segments and measures get no
+    health entry. Health starts no run after the first 240 seconds of the request; a transform not measured by then
+    gets the reason `time-budget`. A run in flight then finishes, and nothing limits the tests' own runs but the query
+    timeout of each statement, so the response can still come after a client's 290-second deadline, and that client
+    gets no result."
   {:multipart true}
   [_route-params
    _query-params
    {:keys [file tests health]} :- [:map {:closed true}
                                    [:file   (mu/with ms/File {:description ".tgz with serialization data"})]
                                    [:health {:optional true}
-                                    (mu/with :boolean {:description "plant bugs and report the catch rate"})]
+                                    (mu/with :boolean {:description "plant bugs; needs the data-test-quality feature"})]
                                    [:tests {:optional true}
                                     [:vector {:min           1
                                               :decode/string json-array-or-value
@@ -229,6 +232,8 @@
                                      ms/NonBlankString]]]
    _request]
   (api/check-superuser)
+  (when health
+    (premium-features/assert-has-feature :data-test-quality (tru "Data test quality")))
   (let [health-deadline (t/plus (t/instant) (t/millis data-testing.health/time-budget-ms))]
     (try
       (ee.serialization/do-with-unpacked file #(data-testing.adhoc/run-archive! (ee.serialization/ingest-yaml %)

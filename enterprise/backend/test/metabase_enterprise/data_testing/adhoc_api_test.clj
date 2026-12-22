@@ -62,6 +62,12 @@
   [user status entities]
   (post-parts user status [[:file (archive-bytes entities)]]))
 
+(defn- post-with-health
+  "The response of an admin sending `entities` to the ad hoc run endpoint with `health`, with the feature it needs."
+  [entities]
+  (mt/with-additional-premium-features #{:data-test-quality}
+    (post-parts :crowberto 200 [[:file (archive-bytes entities)] [:health "true"]])))
+
 (def ^:private transform-eid "adhocPeopleSummary001")
 
 (defn- run-below-endpoint!
@@ -333,7 +339,7 @@
             before  (row-counts)
             [response events]
             (snowplow-test/with-fake-snowplow-collector
-              [(post-parts :crowberto 200 [[:file (archive-bytes archive)] [:health "true"]])
+              [(post-with-health archive)
                (snowplow-test/pop-event-data-and-user-id!)])
             [measured baseline mbql] (:health response)]
         (testing "a SQL transform whose tests pass gets each mutant's verdict and its catch rate"
@@ -391,12 +397,47 @@
    (test-entity "adhocHealthTest000001" "adhocHealthPeople0001"
                 [(people-input [{"id" 2 "name" "Bob"} {"id" 3 "name" nil}])] [(only-bob)])})
 
+(deftest adhoc-run-health-feature-test
+  ;; Its card is missing, so its run needs no warehouse.
+  (let [archive     (archive-bytes {"collections/tests/card.yaml" card-test-entity})
+        not-tgz     (.getBytes "not an archive" "UTF-8")
+        post        (fn [status file & parts] (post-parts :crowberto status (into [[:file file]] parts)))
+        runs        (atom 0)
+        run-archive (dynamic-redefs/original-fn #'data-testing.adhoc/run-archive!)
+        needs       (fn [feature-name]
+                      {:status  "error-premium-feature-not-available"
+                       :message (re-pattern (str feature-name " is a paid feature not currently available .*"))})]
+    (mt/with-dynamic-fn-redefs [data-testing.adhoc/run-archive! (fn [& args]
+                                                                  (swap! runs inc)
+                                                                  (apply run-archive args))]
+      (testing "with only the feature of data tests"
+        (mt/with-premium-features #{:transforms-testing}
+          (testing "`health` is a 402 that names its feature, and no test runs"
+            (is (=? (needs "Data test quality") (post 402 archive [:health "true"])))
+            (is (= 0 @runs)))
+          (testing "the archive is not read"
+            (is (=? (needs "Data test quality") (post 402 not-tgz [:health "true"])))
+            (testing "control: without `health` it is, and is refused"
+              (is (some? (post 422 not-tgz)))))
+          (testing "a run without `health` answers as before"
+            (doseq [parts [[] [[:health "false"]]]]
+              (is (=? {:results [card-test-result] :health (symbol "nil #_\"key is not present.\"")}
+                      (apply post 200 archive parts))))
+            (is (= 2 @runs)))))
+      (testing "with both features, `health` runs"
+        (mt/with-premium-features #{:transforms-testing :data-test-quality}
+          (is (=? {:results [card-test-result] :health []} (post 200 archive [:health "true"])))))
+      (testing "the feature of health alone gives no run, with or without `health`"
+        (mt/with-premium-features #{:data-test-quality}
+          (is (=? (needs "Transforms Testing") (post 402 archive)))
+          (is (=? (needs "Transforms Testing") (post 402 archive [:health "true"]))))))))
+
 (deftest adhoc-run-health-not-measured-test
   (mt/test-driver :postgres
     (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
       (let [archive      (health-archive)
             mutants      (dynamic-redefs/original-fn #'sql-tools/mutants)
-            post-health  #(post-parts :crowberto 200 [[:file (archive-bytes archive)] [:health "true"]])
+            post-health  #(post-with-health archive)
             not-measured (fn [code message]
                            {:results [{:entity_id "adhocHealthTest000001" :status "passed"}]
                             :health  [{:subject {:entity_id "adhocHealthPeople0001"}
@@ -446,7 +487,7 @@
                                                       "SQL\\. Metabase then ran them on the same SQL as its parser "
                                                       "rewrites it, and at least one test ended in an error: "
                                                       ".*column \"date_part\" does not exist.*"))}}]}
-                  (post-parts :crowberto 200 [[:file (archive-bytes archive)] [:health "true"]]))))))))
+                  (post-with-health archive))))))))
 
 (deftest adhoc-run-health-stops-on-interrupt-test
   (testing "an interrupt during a health run stops the request, and is not read as an invalid run"
@@ -656,13 +697,11 @@
                                                                       (data-testing.test-util/qualified schema name)))}
                                              :target    {:type "table" :schema schema :name "people_summary"
                                                          :database (mt/id)}}]
-            (let [[entry] (:health (post-parts :crowberto 200
-                                               [[:file (archive-bytes
-                                                        {"collections/transforms/people_summary/passes.yaml"
-                                                         (test-entity "adhocTestPasses000001" transform-eid
-                                                                      [(people-input [{"id" 1 "name" "Ann"}])]
-                                                                      [(no-null-names)])})]
-                                                [:health "true"]]))]
+            (let [[entry] (:health (post-with-health
+                                    {"collections/transforms/people_summary/passes.yaml"
+                                     (test-entity "adhocTestPasses000001" transform-eid
+                                                  [(people-input [{"id" 1 "name" "Ann"}])]
+                                                  [(no-null-names)])}))]
               (is (= {:entity_id transform-eid :name "People summary" :from "instance"}
                      (:subject entry))))))))))
 
@@ -1718,7 +1757,7 @@
                                  (subject-test "CardTest" :card_id "adhocHealthCardTest01" "adhocHealthQuestion01"
                                                [(people-with-a-nameless)] [(only-ann)])})
               {:keys [results health]}
-              (post-parts :crowberto 200 [[:file (archive-bytes archive)] [:health "true"]])]
+              (post-with-health archive)]
           (is (=? [{:test_type "transform" :status "passed"}
                    {:test_type "card" :entity_id "adhocHealthCardTest01" :status "passed"}]
                   (sort-by :test_type #(compare %2 %1) results)))
@@ -1973,7 +2012,7 @@
                                  :tests   ["adhocTestPasses000001"]
                                  :status  "not_measured"
                                  :reason  {:code "baseline-not-green" :message message}}]}
-                      (post-parts :crowberto 200 [[:file (archive-bytes archive)] [:health "true"]]))))))))))
+                      (post-with-health archive))))))))))
 
 ;;; ------------------------------ content that both the archive and this instance hold ------------------------------
 
