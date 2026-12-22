@@ -25,25 +25,25 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
     return true;
   };
 
-  const render = (editor: Editor): ExternalEditorView | null =>
-    request && {
-      range: getExternalEditorRange(editor, request),
-      content: adapter.tree(request.targetTree).renderExternalEditor?.({
+  const render = (editor: Editor): ExternalEditorView | null => {
+    if (!request) {
+      return null;
+    }
+    const { targetTree } = request;
+    const range = getExternalEditorRange(editor, request);
+    return {
+      range,
+      content: adapter.tree(targetTree).renderExternalEditor?.({
         ...request,
         onChange: (filter) => {
-          const { targetTree } = request;
           const content = adapter.tree(targetTree).toPill(filter);
-          placePill(
-            editor,
-            getExternalEditorRange(editor, request),
-            pillToken(filter, content),
-            targetTree,
-          );
+          placePill(editor, range, pillToken(filter, content), targetTree);
           close(editor);
         },
         onClose: () => close(editor),
       }),
     };
+  };
 
   return {
     isOpen: request !== null,
