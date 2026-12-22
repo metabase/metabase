@@ -4,9 +4,12 @@
   color: var(--mb-color-background_surface-disabled);
 }
 
-/* Lets the shapes' coverage, not their color, decide where the shimmer shows */
+/* Lets the shapes' coverage decide where the shimmer shows. They'd inherit the
+   bone color, which is mostly transparent and would let little of it through,
+   so they're drawn in an opaque one. */
 .mask {
   mask-type: alpha;
+  color: var(--mb-color-background_page-primary);
 }
 
 .shimmerEdge {
