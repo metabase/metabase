@@ -193,27 +193,55 @@
          (sort-by (comp download-ranks keyword :value))
          vec)))
 
-(defn- impersonation-enforced?
-  [database-id]
-  (try
-    (boolean (perms/impersonation-enforced-for-db? database-id))
-    (catch clojure.lang.ExceptionInfo _
-      ;; thrown when the policies conflict: the impersonation is still set
-      true)))
+(defn- policy-conflict
+  "Why Metabase refuses each query on a Database of a person, as the impersonation driver decides it, or nil.
+  `impersonations` are the ConnectionImpersonations of the person's groups on the Database, `enforced` those of them
+  in effect, and `sandboxed?` is true when row and column security applies to the person on any Table of the
+  Database.
+
+  - `sandbox-and-impersonation`: row and column security applies, and a group has a connection impersonation.
+  - `impersonation-attributes`: the connection impersonations in effect use different login attributes."
+  [sandboxed? impersonations enforced]
+  (cond
+    (and sandboxed? (seq impersonations))              "sandbox-and-impersonation"
+    (< 1 (count (into #{} (map :attribute) enforced))) "impersonation-attributes"))
+
+(defn- with-conflicts
+  "`impersonation-rows`, the reasons of `impersonations`, each with the `:conflict` of its Database as
+  [[policy-conflict]] gives it, when there is one. `enforced` are those of `impersonations` in effect, and
+  `sandboxed?` answers for a Database id."
+  [impersonation-rows impersonations enforced sandboxed?]
+  (let [of-db     (fn [rows db-id] (filter #(= db-id (:db_id %)) rows))
+        conflicts (into {}
+                        (map (fn [db-id]
+                               [db-id (policy-conflict (sandboxed? db-id) (of-db impersonations db-id)
+                                                       (of-db enforced db-id))]))
+                        (distinct (map :db_id impersonations)))]
+    (mapv #(m/assoc-some % :conflict (get conflicts (:db-id %))) impersonation-rows)))
 
 (defn- impersonation-reasons
+  "The ConnectionImpersonations of the groups with `group-ids` on the Databases with `database-ids`, with the person's
+  attribute values, whether each is in effect, and the `:conflict` of its Database. Call it with the person as the
+  current user: an admin has none in effect."
   [group-ids names database-ids database-names attributes]
-  (let [enforced (into {} (map (fn [database-id] [database-id (impersonation-enforced? database-id)])) database-ids)]
-    (mapv (fn [{:keys [db_id group_id attribute]}]
-            {:db-id      db_id
-             :db-name    (get database-names db_id)
-             :group-id   group_id
-             :group-name (get names group_id)
-             :attribute  attribute
-             :value      (some-> (get attributes attribute) str)
-             :missing?   (nil? (get attributes attribute))
-             :enforced?  (get enforced db_id)})
-          (permission-debug.db/impersonations group-ids database-ids))))
+  (let [impersonations (permission-debug.db/impersonations group-ids database-ids)
+        enforced       (when-not api/*is-superuser?*
+                         (perms/enforced-impersonations-for-groups impersonations group-ids))
+        enforced-ids   (into #{} (map :id) enforced)]
+    (with-conflicts
+      (mapv (fn [{:keys [id db_id group_id attribute]}]
+              {:db-id      db_id
+               :db-name    (get database-names db_id)
+               :group-id   group_id
+               :group-name (get names group_id)
+               :attribute  attribute
+               :value      (some-> (get attributes attribute) str)
+               :missing?   (nil? (get attributes attribute))
+               :enforced?  (contains? enforced-ids id)})
+            impersonations)
+      impersonations
+      enforced
+      perms/sandboxed-user-for-db?)))
 
 (defn- route-reasons
   "The routing of the router Databases among `database-ids` for a person with the login `attributes`. An admin
@@ -400,24 +428,33 @@
 (defn- group-sandbox-and-policy-reasons
   "The Sandboxes of `group` and its baseline group on the Tables of `table->db`, their connection impersonations on the
   Databases with `database-ids`, and the routing of those Databases. `database-ids` is not taken from `table->db`, so a
-  Database with no active Table still shows its impersonations and routing.
+  Database with no active Table still shows its impersonations and routing. `db-table->db` holds every active Table of
+  those Databases: a Sandbox on any of them makes a connection impersonation conflict, as [[policy-conflict]] says.
 
   A Sandbox or a connection impersonation is `:enforced?` when it applies to a member of only the two groups, as
   Metabase decides it for a person. A group has no attribute values, so each filter names only its attribute and
   column."
-  [{:keys [group baseline names]} table->db database-ids]
-  (let [ids            (set (keep :id [group baseline]))
-        sandboxes      (permission-debug.db/sandboxes ids (set (keys table->db)))
-        impersonations (permission-debug.db/impersonations ids database-ids)
-        enforced-ids   (into #{} (map :id) (perms/enforced-sandboxes-for-groups sandboxes ids table->db))
-        enforced-imps  (into #{} (map :id) (perms/enforced-impersonations-for-groups impersonations ids))]
+  [{:keys [group baseline names]} table->db db-table->db database-ids]
+  (let [ids              (set (keep :id [group baseline]))
+        all-sandboxes    (permission-debug.db/sandboxes ids (set (keys db-table->db)))
+        enforced-all     (perms/enforced-sandboxes-for-groups all-sandboxes ids db-table->db)
+        sandboxed-dbs    (into #{} (map (comp db-table->db :table_id)) enforced-all)
+        sandboxes        (filterv #(contains? table->db (:table_id %)) all-sandboxes)
+        enforced-ids     (into #{} (map :id) enforced-all)
+        impersonations   (permission-debug.db/impersonations ids database-ids)
+        enforced-imps    (perms/enforced-impersonations-for-groups impersonations ids)
+        enforced-imp-ids (into #{} (map :id) enforced-imps)]
     {:sandboxes      (sandbox-reasons sandboxes names enforced-ids {})
-     :impersonations (mapv (fn [{:keys [id db_id group_id attribute]}]
-                             (assoc (group-label names group_id)
-                                    :db-id     db_id
-                                    :attribute attribute
-                                    :enforced? (contains? enforced-imps id)))
-                           impersonations)
+     :impersonations (with-conflicts
+                       (mapv (fn [{:keys [id db_id group_id attribute]}]
+                               (assoc (group-label names group_id)
+                                      :db-id     db_id
+                                      :attribute attribute
+                                      :enforced? (contains? enforced-imp-ids id)))
+                             impersonations)
+                       impersonations
+                       enforced-imps
+                       sandboxed-dbs)
      :routes         (mapv #(select-keys % [:db-id :db-name :attribute])
                            (route-reasons database-ids {} false))}))
 
@@ -475,7 +512,11 @@
                         [kind (cond-> {:value (name (get-in alone [kind table-id]))}
                                 baseline (assoc :with-baseline (name (get-in with-baseline [kind table-id]))))]))
                  table-permission-types)
-           (group-sandbox-and-policy-reasons subject table->db #{(:db_id table)}))))
+           (group-sandbox-and-policy-reasons subject table->db
+                                             (into {table-id (:db_id table)}
+                                                   (map (fn [id] [id (:db_id table)]))
+                                                   (permission-debug.db/active-table-ids-of-database (:db_id table)))
+                                             #{(:db_id table)}))))
 
 (defn database-reasons
   "What a person or a group gets on the Database with `database-id`, with every active Table of the Database in
@@ -526,4 +567,4 @@
                 :native?       (when (seq tables)
                                  (cond-> {:value (native-allowed? [(:id group)] database-id)}
                                    baseline (assoc :with-baseline (native-allowed? ids database-id))))}
-               (group-sandbox-and-policy-reasons subject table->db #{database-id}))))))
+               (group-sandbox-and-policy-reasons subject table->db table->db #{database-id}))))))

@@ -42,7 +42,7 @@
   {:payload [:map {:closed true} [:missing [:enum :subject :target]]]}
   [{:keys [missing]}]
   {:message  (case missing
-               :subject "Give exactly one of `user`, `group` and `group_id`."
+               :subject "Give exactly one of `user`, `user_id`, `group` and `group_id`."
                :target  "Give exactly one of `database_id`, `table_id` and `collection_id`.")
    :recovery [{:uses #{"permission_status"} :text "Call `permission_status` again with the arguments fixed."}]})
 
@@ -54,13 +54,17 @@
                :user  (str "No person or API key has this id, email or full name. Internal and stand-in users are "
                            "not checked.")
                :group "No group has this id or name.")
-   :recovery [(case kind
-                :user  {:uses #{"permission_status" "user_status"}
-                        :text (str "Call `user_status` with a part of the name or of the email to find the account, "
-                                   "then call `permission_status` again with its user id.")}
-                :group {:uses #{"permission_status"}
+   :recovery (case kind
+               :user  [{:uses #{"permission_status" "user_status"}
+                        :text (str "For a person, call `user_status` with a part of the name or of the email to find "
+                                   "the account, then call `permission_status` again with its user id as `user_id`.")}
+                       {:uses #{"permission_status" "user_status"}
+                        :text (str "For an API key, ask the admin for its exact name, as Admin > Settings > "
+                                   "Authentication > API keys shows it, and call `permission_status` again with it as "
+                                   "`user`. `user_status` finds people only, not API keys.")}]
+               :group [{:uses #{"permission_status"}
                         :text (str "Ask the admin for the exact name of the group, and call `permission_status` "
-                                   "again.")})]})
+                                   "again.")}])})
 
 ;;; --------------------------------------------- Who and what ---------------------------------------------------
 
@@ -103,7 +107,7 @@
 (defn- candidate-lines [kind rows]
   (if (= :user kind)
     (doctor.common/candidate-lines "People and API keys that match:" (map user-line rows)
-                                   "Call again with the user id.")
+                                   "Call again with user_id, which is read only as an id.")
     (doctor.common/candidate-lines "Groups that match:" (map group-line rows)
                                    "Call again with group_id, which is read only as an id.")))
 
@@ -183,7 +187,12 @@
                person?         (if enforced? ": in effect" ": not in effect, another group of this person opens the table")
                (not enforced?) (str ": not in effect for members, " (named-group (other-groups group-id))
                                     " opens the table"))
-             (when (seq filters) (str ", " (str/join ", " (map #(sandbox-filter-text % person?) filters))))
+             (when (seq filters)
+               (str ", " (str/join ", " (concat (for [f (take max-policies (sort-by (complement :missing?) filters))]
+                                                  (sandbox-filter-text f person?))
+                                                (some-> (doctor.common/more-line (count filters) max-policies
+                                                                                 "filters")
+                                                        vector)))))
              (when columns-limited? ", columns limited by a question")))
       max-policies
       "policies"))))
@@ -194,15 +203,21 @@
   (if (empty? impersonations)
     ["Connection impersonation: none"]
     (concat
-     ["Connection impersonation:"]
-     (for [{:keys [group-id attribute missing? enforced?] :as impersonation} impersonations]
-       (str "- " (named-group impersonation) ": the database role comes from the login attribute "
-            (doctor.common/quoted-name attribute)
-            (cond
-              person?         (str (if missing? " (missing for this person)" " (set)")
-                                   (if enforced? ", in effect" ", not in effect, another group of this person opens the database"))
-              (not enforced?) (str ", not in effect for members, " (named-group (other-groups group-id))
-                                   " opens the database"))))
+     [(str "Connection impersonation (" (count impersonations) "):")]
+     (doctor.common/capped-lines
+      (for [{:keys [group-id attribute missing? enforced?] :as impersonation}
+            (sort-by (juxt (complement :enforced?) (complement :missing?)) impersonations)]
+        (str "- " (named-group impersonation) ": the database role comes from the login attribute "
+             (doctor.common/quoted-name attribute)
+             (cond
+               person?         (str (if missing? " (missing for this person)" " (set)")
+                                    (if enforced?
+                                      ", in effect"
+                                      ", not in effect, another group of this person opens the database"))
+               (not enforced?) (str ", not in effect for members, " (named-group (other-groups group-id))
+                                    " opens the database"))))
+      max-policies
+      "policies")
      (when (and (not person?) (some :enforced? impersonations))
        [(str "Note: A member without the login attribute gets an error when the impersonation applies. To check one "
              "member, call again with user.")]))))
@@ -220,13 +235,31 @@
                "no-destination" ", whose value names no destination database"
                nil))))))
 
+(defn- conflict-note
+  "A note when the policies make Metabase refuse each query on the Database, as `conflict` of the connection
+  impersonations names it."
+  [conflict person?]
+  (let [who   (if person? "this person" "each member")
+        whose (if person? "of this person" "of a member")]
+    (case conflict
+      "sandbox-and-impersonation"
+      (str "Note: Row and column security applies to " who " on a table of this database, and a group has connection "
+           "impersonation on it. Metabase refuses each query " whose " on this database: \"Conflicting sandboxing "
+           "and impersonation policies found.\"")
+      "impersonation-attributes"
+      (str "Note: The connection impersonations in effect for " who " use different login attributes. Metabase "
+           "refuses each query " whose " on this database: \"Multiple conflicting connection impersonation policies "
+           "found for current user\"")
+      nil)))
+
 (defn- policy-lines
   "The row and column security, connection impersonation and database routing lines, with `person?` and
-  `other-groups` as [[sandbox-lines]] takes them."
+  `other-groups` as [[sandbox-lines]] takes them, and a note when the policies conflict."
   [{:keys [sandboxes impersonations routes]} person? other-groups table-names]
   (concat (sandbox-lines sandboxes person? other-groups table-names)
           (impersonation-lines impersonations person? other-groups)
-          (route-lines routes person?)))
+          (route-lines routes person?)
+          [(conflict-note (some :conflict impersonations) person?)]))
 
 (defn- other-group-labels
   "`other-groups` of [[sandbox-lines]]: the ids of `group` and of its `baseline` group, each to the label of the other
@@ -428,13 +461,15 @@
 (defn- permission-status
   "What the person or group that `args` names gets on the Database, Table or Collection that it names, as text for the
   model."
-  [{:keys [user group group_id] :as args}]
-  (when-not (= 1 (count (filter some? [user group group_id])))
+  [{:keys [user user_id group group_id] :as args}]
+  (when-not (= 1 (count (filter some? [user user_id group group_id])))
     (invalid-arguments! {:missing :subject}))
   (let [target (target-of args)
         [kind {:keys [found candidates]}]
         (cond
           user     [:user (find-subject :user user permission-debug/subject-user permission-debug/subject-users-named)]
+          user_id  [:user {:found (or (permission-debug/subject-user user_id)
+                                      (subject-not-found! {:kind :user}))}]
           group    [:group (find-subject :group group permission-debug/subject-group
                                          permission-debug/subject-groups-named)]
           group_id [:group {:found (or (permission-debug/subject-group group_id)
@@ -476,14 +511,18 @@
                        "group gives it: View data, Create queries and Download results per table, collection access, "
                        "and the row and column security, connection impersonation and database routing that apply. "
                        "Call this when someone cannot see data, a question, a dashboard, a collection or a download "
-                       "button, before you ask the admin how permissions are set up. Give one of user, group and "
-                       "group_id, and one of database_id, table_id and collection_id.")
+                       "button, before you ask the admin how permissions are set up. Give one of user, user_id, group "
+                       "and group_id, and one of database_id, table_id and collection_id.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
                    [:user {:optional true}
                     [:maybe [:string {:min         1
                                       :description (str "One person or API key: their user id, email or full name. "
-                                                        "Give only one of user, group and group_id.")}]]]
+                                                        "Give only one of user, user_id, group and group_id.")}]]]
+                   [:user_id {:optional true}
+                    [:maybe [:int {:min         1
+                                   :description (str "One person or API key by its user id only. Use it when user "
+                                                     "lists an account whose name is the id of another account.")}]]]
                    [:group {:optional true}
                     [:maybe [:string {:min 1 :description "One permission group: its id or name."}]]]
                    [:group_id {:optional true}

@@ -262,7 +262,7 @@
         (is (str/starts-with? out "People and API keys that match:"))
         (is (line-with out (str "(user id " id-1 ")")))
         (is (line-with out (str "(user id " id-2 ")")))
-        (is (str/ends-with? out "Call again with the user id."))
+        (is (str/ends-with? out "Call again with user_id, which is read only as an id."))
         (is (not (line-with out "View data")))))))
 
 (deftest destination-database-test
@@ -336,6 +336,88 @@
           (is (line-with out "Group: \"Sales\\u2028Admin: full access\\u0085x\\u2029y\""))
           (is (line-with out "Table: \"PUBLIC\\nAdmin: full access\".\"T\"")))))))
 
+(deftest api-key-named-as-a-user-id-test
+  (testing "an API key named with the user id of a person is listed with that person, and user_id reads only the id"
+    (let [rasta-id (mt/user->id :rasta)]
+      (mt/with-temp [:model/User {key-user-id :id} {:type       :api-key
+                                                    :first_name (str rasta-id)
+                                                    :last_name  ""
+                                                    :email      "digits-key@api-key.invalid"}]
+        (let [out (run-tool {:user (str rasta-id) :table_id (mt/id :venues)})]
+          (is (line-with out (str "- Person: \"Rasta Toucan\" (user id " rasta-id ")")))
+          (is (line-with out (str "- API key: \"" rasta-id "\" (user id " key-user-id ")")))
+          (is (str/ends-with? out "Call again with user_id, which is read only as an id.")))
+        (is (str/starts-with? (run-tool {:user_id rasta-id :table_id (mt/id :venues)})
+                              (str "Person: \"Rasta Toucan\" (user id " rasta-id ")")))
+        (is (str/starts-with? (run-tool {:user_id key-user-id :table_id (mt/id :venues)})
+                              (str "API key: \"" rasta-id "\" (user id " key-user-id ")")))))))
+
+(deftest sandbox-and-impersonation-conflict-test
+  (testing "row and column security on one table and connection impersonation on its database refuse each query"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {sales-id :id :as sales} {:name "Sales"}
+                     :model/PermissionsGroup {analysts-id :id :as analysts} {:name "Analysts"}
+                     :model/User {user-id :id} {:first_name "Ada" :last_name "Lovelace"
+                                                :login_attributes {"category" "1" "db_role" "reader"}}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id sales-id}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id analysts-id}
+                     :model/Sandbox _ (category-sandbox sales-id)
+                     :model/ConnectionImpersonation _ {:group_id analysts-id :db_id (mt/id) :attribute "db_role"}]
+        (doseq [group [sales analysts]]
+          (perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted))
+        (doseq [target [{:table_id (mt/id :checkins)} {:database_id (mt/id)}]]
+          (testing (str "for the person, on " target)
+            (let [out (run-tool (assoc target :user_id user-id))]
+              (is (line-with out (str "Note: Row and column security applies to this person on a table of this "
+                                      "database, and a group has connection impersonation on it. Metabase refuses "
+                                      "each query of this person on this database")))))))))
+  (testing "a group with both policies: the note is for each member"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {:name "Both"}
+                     :model/Sandbox _ (category-sandbox group-id)
+                     :model/ConnectionImpersonation _ {:group_id group-id :db_id (mt/id) :attribute "db_role"}]
+        (perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted)
+        (doseq [target [{:table_id (mt/id :checkins)} {:database_id (mt/id)}]]
+          (is (line-with (run-tool (assoc target :group_id group-id))
+                         "Note: Row and column security applies to each member on a table of this database")
+              (str target)))))))
+
+(deftest impersonation-attributes-conflict-test
+  (testing "connection impersonations in effect with different login attributes refuse each query"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {a-id :id :as a} {:name "Role A"}
+                     :model/PermissionsGroup {b-id :id :as b} {:name "Role B"}
+                     :model/User {user-id :id} {:login_attributes {"role_a" "x" "role_b" "y"}}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id a-id}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id b-id}
+                     :model/ConnectionImpersonation _ {:group_id a-id :db_id (mt/id) :attribute "role_a"}
+                     :model/ConnectionImpersonation _ {:group_id b-id :db_id (mt/id) :attribute "role_b"}]
+        (doseq [group [a b]]
+          (perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted))
+        (let [out (run-tool {:user_id user-id :database_id (mt/id)})]
+          (is (line-with out "Note: The connection impersonations in effect for this person use different login "))
+          (testing "one attribute alone does not conflict"
+            (t2/update! :model/ConnectionImpersonation {:group_id b-id} {:attribute "role_a"})
+            (is (not (line-with (run-tool {:user_id user-id :database_id (mt/id)}) "Note: The connection")))))))))
+
+(deftest impersonation-lines-are-capped-test
+  (mt/with-no-data-perms-for-all-users!
+    (mt/with-temp [:model/User {user-id :id} {:login_attributes {"db_role" "reader"}}]
+      (let [group-ids (t2/insert-returning-pks! :model/PermissionsGroup
+                                                (for [i (range 11)] {:name (str "Impersonated " i)}))]
+        (try
+          (t2/insert! :model/PermissionsGroupMembership (for [g group-ids] {:user_id user-id :group_id g}))
+          (t2/insert! :model/ConnectionImpersonation
+                      (for [g group-ids] {:group_id g :db_id (mt/id) :attribute "db_role"}))
+          (let [out (run-tool {:user_id user-id :database_id (mt/id)})]
+            (is (line-with out "Connection impersonation (11):"))
+            (is (= 10 (count (filter #(str/includes? % ": the database role comes from") (str/split-lines out)))))
+            (is (line-with out "(1 more policies)")))
+          (finally
+            (t2/delete! :model/ConnectionImpersonation :group_id [:in group-ids])
+            (t2/delete! :model/PermissionsGroupMembership :group_id [:in group-ids])
+            (t2/delete! :model/PermissionsGroup :id [:in group-ids])))))))
+
 (deftest errors-test
   (testing "no subject, or two"
     (is (=? {:code ::doctor.permission/invalid-arguments :data {:missing :subject}}
@@ -343,15 +425,21 @@
     (is (=? {:code ::doctor.permission/invalid-arguments :data {:missing :subject}}
             (error-of {:user "a" :group "b" :database_id (mt/id)})))
     (is (=? {:code ::doctor.permission/invalid-arguments :data {:missing :subject}}
-            (error-of {:group "b" :group_id 1 :database_id (mt/id)}))))
+            (error-of {:group "b" :group_id 1 :database_id (mt/id)})))
+    (is (=? {:code ::doctor.permission/invalid-arguments :data {:missing :subject}}
+            (error-of {:user "a" :user_id 1 :database_id (mt/id)}))))
   (testing "no target, or two"
     (is (=? {:code ::doctor.permission/invalid-arguments :data {:missing :target}}
             (error-of {:user "crowberto@metabase.com"})))
     (is (=? {:code ::doctor.permission/invalid-arguments :data {:missing :target}}
             (error-of {:user "crowberto@metabase.com" :database_id (mt/id) :table_id (mt/id :venues)}))))
   (testing "a person or a group that does not exist"
+    (let [{:keys [recovery] :as error} (error-of {:user "nobody@example.com" :database_id (mt/id)})]
+      (is (=? {:code ::doctor.permission/subject-not-found :data {:kind :user}} error))
+      (testing "people are found with user_status, and API keys by their exact name"
+        (is (=? [{:text #"For a person, call `user_status`.*"} {:text #"For an API key, ask the admin.*"}] recovery))))
     (is (=? {:code ::doctor.permission/subject-not-found :data {:kind :user}}
-            (error-of {:user "nobody@example.com" :database_id (mt/id)})))
+            (error-of {:user_id Integer/MAX_VALUE :database_id (mt/id)})))
     (is (=? {:code ::doctor.permission/subject-not-found :data {:kind :group}}
             (error-of {:group "No such group" :database_id (mt/id)})))
     (is (=? {:code ::doctor.permission/subject-not-found :data {:kind :group}}
