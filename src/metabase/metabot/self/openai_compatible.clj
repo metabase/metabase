@@ -81,8 +81,8 @@
      (cond-> {:models (if model [{:id model :display_name model}] [])}
        ;; both always, so that an edit that changes the model replaces what the last one recorded
        probed (assoc :connection-info
-                     {vllm/reasoning-config-key         (str (:reasoning? probed))
-                      vllm/forced-tool-calls-config-key (str (:forced-tool-calls? probed))})))))
+                     {vllm/reasoning-config-key (str (:reasoning? probed))
+                      :forced-tool-calls        (str (:forced-tool-calls? probed))})))))
 
 (mu/defn streams-reasoning? :- :boolean
   "Registry capability: whether the connection's model streams its reasoning.

@@ -167,7 +167,7 @@
    [:base-url          {:optional true} [:maybe :string]]
    [:model-id          {:optional true} [:maybe :string]]
    [:model-reasoning   {:optional true} [:maybe [:or :boolean :string]]]
-   [:forced-tool-calls {:optional true} [:maybe [:or :boolean :string]]]
+   [:forced-tool-calls {:optional true} [:maybe :string]]
    [:probed-model      {:optional true} [:maybe :string]]
    [:mini-model        {:optional true} [:maybe :string]]])
 

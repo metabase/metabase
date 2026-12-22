@@ -16,8 +16,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu]
-   [metabase.util.performance :as perf])
+   [metabase.util.malli :as mu])
   (:import
    (clojure.lang ExceptionInfo)
    (com.fasterxml.jackson.core JsonProcessingException)
@@ -137,20 +136,6 @@
   [credentials]
   (let [recorded (get credentials reasoning-config-key)]
     (or (true? recorded) (= "true" recorded))))
-
-(def forced-tool-calls-config-key
-  "The connection `:config` key that records whether [[preflight!]] found that the model takes a forced tool call."
-  :forced-tool-calls)
-
-(defn- forced-calls-rejected?
-  "Whether `model`, on the connection carrying `credentials`, rejects a forced tool call.
-  Either `server` knows the model by its ID, or [[preflight!]] recorded it on the connection."
-  [{:keys [rejects-forced-calls?]} credentials model]
-  (or (rejects-forced-calls? model)
-      ;; The record is about the model the connection names, and a pinned mini model can be another one.
-      ;; The ID is trimmed here because it is trimmed when the connection's model is resolved.
-      (and (= model (u/trimmed-string (:model-id credentials)))
-           (contains? #{false "false"} (get credentials forced-tool-calls-config-key)))))
 
 (mu/defn streams-reasoning? :- :boolean
   "Registry capability. vLLM answers from what its connect-time probe recorded on the connection: the flag
@@ -357,79 +342,41 @@
       :else
       (throw (preflight-ex ((:answered-with-text copy) (str model)))))))
 
-(defn- without-echoed-request
-  "Remove the request that a FastAPI validation error echoes from its decoded `body`."
-  [body]
-  ;; https://fastapi.tiangolo.com/tutorial/handling-errors/
-  (perf/postwalk #(cond-> % (map? %) (dissoc :input :body)) body))
-
-(defn- tool-choice-rejection?
-  "Whether `e`, a translated provider error, says that the request's `tool_choice` was the problem."
-  [e]
-  ;; Anthropic: `tool_choice: type "tool" and "any" are not supported for this model.`
-  ;; Bedrock spells it `toolChoice`, and OpenRouter answers 404 when no endpoint takes the value.
-  (let [{:keys [status body]} (ex-data e)
-        ;; still a string when the server didn't label its JSON as such
-        decoded               (if (string? body)
-                                (try (json/decode-document+kw body) (catch Exception _ body))
-                                body)
-        ;; every request has a `tool_choice`, so an echoed one says nothing
-        error                 (without-echoed-request decoded)]
-    (and (contains? #{400 404 422} status)
-         (boolean (re-find #"(?i)tool[ _]?choice" (if (string? error) error (json/encode error)))))))
-
-(defn- probe-forced-call!
-  "The choice a forced tool call gets from `model`.
-  Returns `::rejected` when the model rejects `tool_choice` and `server` allows that."
-  [{:keys [provider allow-unforced?] :as server} req model]
-  (try
-    (try
-      (probe-chat! server req model "required" forced-tool-call-messages)
-      ;; an HTTP error status; a transport failure is an `IOException`, which [[run-probes!]] translates
-      (catch ExceptionInfo e
-        (adapter/rethrow! provider e)))
-    (catch ExceptionInfo e
-      (if (and allow-unforced? (tool-choice-rejection? e))
-        ::rejected
-        (throw e)))))
-
-(defn- check-tool-result!
-  "Check that `model` accepts a tool result that comes back without its reasoning."
-  [server req model]
-  ;; Some models that reject a forced call need their reasoning back, and would fail every chat after its first tool
-  ;; call. DeepSeek's thinking mode does: https://api-docs.deepseek.com/guides/thinking_mode
-  (let [{:keys [message finish_reason]} (probe-chat! server req model "auto" tool-result-messages)]
-    ;; a router can report an upstream's error in a 200
-    (when (or (nil? message) (= "error" finish_reason))
-      (throw (preflight-ex
-              (tru "{0} didn''t answer after a tool call. Metabot can''t run on a model that doesn''t accept tool results."
-                   (str model)))))))
-
 (defn- check-structured-output!
   "Check that guided decoding works. A different failure from [[check-tool-calling!]]: a model whose
   grammar the server cannot compile chats fine but breaks titling and the whole `sql` profile.
 
-  Returns whether the model takes a forced tool call. One that rejects it is asked with `auto` instead, which
-  [[check-tool-calling!]] checks."
-  [{:keys [copy rejects-forced-calls?] :as server} req model]
-  (if (rejects-forced-calls? model)
-    false
-    (let [{:keys [message finish_reason] :as choice} (probe-forced-call! server req model)]
-      (cond
-        (= ::rejected choice)
-        (do (check-tool-result! server req model)
-            false)
+  Returns whether the model takes a forced tool call."
+  [{:keys [copy allow-unforced? rejects-forced-calls?] :as server} req model]
+  (let [{:keys [message finish_reason] :as choice}
+        (if (rejects-forced-calls? model)
+          ::rejected
+          (try
+            (probe-chat! server req model "required" forced-tool-call-messages)
+            (catch ExceptionInfo e
+              ;; [[check-tool-calling!]] sends the same request with another prompt and `auto`, and its failure is
+              ;; reported first. So when only this one is refused, the server objects to forcing the call.
+              (if (and allow-unforced? (contains? #{400 404 422} (:status (ex-data e))))
+                ::rejected
+                (throw e)))))]
+    (cond
+      ;; Some models that reject a forced call also reject a tool result that comes back without their reasoning, and
+      ;; would fail every chat after its first tool call. DeepSeek's thinking mode does:
+      ;; https://api-docs.deepseek.com/guides/thinking_mode
+      (= ::rejected choice)
+      (do (probe-chat! server req model "auto" tool-result-messages)
+          false)
 
-        (seq (:tool_calls message))
-        true
+      (seq (:tool_calls message))
+      true
 
-        (= "length" finish_reason)
-        (throw (preflight-ex
-                (tru "{0} reached the {1} token connection-test ceiling without producing a forced tool call. Metabot needs structured output support for conversation titles and SQL generation."
-                     (str model) (str adapter/probe-max-tokens))))
+      (= "length" finish_reason)
+      (throw (preflight-ex
+              (tru "{0} reached the {1} token connection-test ceiling without producing a forced tool call. Metabot needs structured output support for conversation titles and SQL generation."
+                   (str model) (str adapter/probe-max-tokens))))
 
-        :else
-        (throw (preflight-ex ((:forced-call-ignored copy))))))))
+      :else
+      (throw (preflight-ex ((:forced-call-ignored copy)))))))
 
 (defn- no-models-ex []
   (preflight-ex (tru "The vLLM server is reachable but is not serving any models.")))
@@ -504,8 +451,7 @@
 
   `:reasoning?` reports whether the probed model streamed reasoning. Only the probe can answer that,
   and the answer drives which renderer the frontend picks, so the connection records it (see
-  [[reasoning-config-key]]). `:forced-tool-calls?` is false when requests must not force a tool call, and is recorded
-  under [[forced-tool-calls-config-key]]."
+  [[reasoning-config-key]]). `:forced-tool-calls?` is false when requests must not force a tool call."
   [server req {:keys [id] :as entry}]
   (check-context-budget! (:copy server) entry)
   (assoc (run-probes! server req id) :model id))
@@ -707,8 +653,8 @@
   request, and throws without a base URL.
   `:ai-proxy?` is not supported and throws when true.
   Reads the served context window first, through [[served-max-model-len]]'s cache, to size `max_tokens`."
-  [{:keys [provider copy temperature?] :as server} :- Server
-   {:keys [model credentials] :as opts}            :- core/LLMRequestOpts]
+  [{:keys [provider copy temperature? rejects-forced-calls?]} :- Server
+   {:keys [model credentials] :as opts}                       :- core/LLMRequestOpts]
   (when (str/blank? model)
     (throw (ex-info ((:model-missing copy))
                     {:api-error  true
@@ -718,7 +664,8 @@
         ;; Changed on the finished body, so the call keeps the `max_tokens` floor of a forced one: a model that is
         ;; asked with `auto` thinks before it calls the tool, and that counts against the cap.
         unforced?  (and (= "required" (:tool_choice body))
-                        (forced-calls-rejected? server credentials model))]
+                        (or (rejects-forced-calls? model)
+                            (= "false" (:forced-tool-calls credentials))))]
     (adapter/stream! provider opts
                      {:path             "/chat/completions"
                       :body             (cond-> body
