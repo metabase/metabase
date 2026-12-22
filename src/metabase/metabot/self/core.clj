@@ -868,8 +868,7 @@
     :start (1st)      -> start + start-step
     :start (Nth)      -> finish-step + start-step
     :text             -> [text-end]? [text-start]? text-delta
-    :reasoning        -> [reasoning-end]? [reasoning-start]? reasoning-delta (empty text -> keepalive comment,
-                         or nothing when the part carries provider metadata)
+    :reasoning        -> [reasoning-end]? [reasoning-start]? reasoning-delta (empty text -> keepalive comment)
     :tool-input-start -> tool-input-start
     :tool-input       -> tool-input-available
     :tool-output      -> tool-output-available | tool-output-error
@@ -968,12 +967,10 @@
                         (rf (format-sse-event {:type "text-delta" :id id :delta (:text part)}))))))
 
               ;; empty-text parts open no reasoning block; whitespace-only deltas (paragraph separators) flow.
-              ;; Claude Opus and Sonnet 5.6 stream empty deltas until their thinking ends, so those keep the
-              ;; connection active. Signature carriers and redacted blocks come once per block and send nothing.
+              ;; Claude Opus and Sonnet 5.6 stream only empty deltas until their thinking ends.
               :reasoning
               (if (empty? (:text part))
-                (cond-> result
-                  (not (:provider-metadata part)) (rf keepalive-sse-line))
+                (rf result keepalive-sse-line)
                 (let [id (or (:id part) (mkid))]
                   (if (= id @current-reasoning-id)
                     (rf result (format-sse-event {:type "reasoning-delta" :id @reasoning-wire-id :delta (:text part)}))

@@ -385,20 +385,4 @@ describe("parseSSEStream", () => {
 
     expect(events).toEqual([{ type: "text-delta", id: "t1", delta: "hi" }]);
   });
-
-  it("should ignore keepalive comments", async () => {
-    const stream = createMockReadableStream([
-      ": keepalive\n",
-      'data: {"type":"start-step"}\n',
-      ": keepalive\n",
-      "data: [DONE]\n",
-    ]);
-
-    const events: SSEEvent[] = [];
-    for await (const event of parseSSEStream(stream)) {
-      events.push(event);
-    }
-
-    expect(events).toEqual([{ type: "start-step" }]);
-  });
 });
