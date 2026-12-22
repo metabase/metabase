@@ -14,18 +14,19 @@
 
 (def operators
   "The date operators, in the order of the prompt."
-  ["previous" "next" "current" "more-than-ago" "less-than-ago" "on" "before" "after" "between" "is-null" "not-null"])
+  ["previous" "next" "current" "more-than-ago" "less-than-ago" "on" "before" "after" "on-or-before" "on-or-after"
+   "between" "is-null" "not-null"])
 
 (mu/defn value-kind :- [:enum :amount-unit :unit :single :range :none]
   "How many values the date `operator` takes: `:amount-unit` (a whole number and a unit), `:unit`, `:single`,
   `:range` (two, the start first) or `:none`."
   [operator :- :string]
   (case operator
-    ("previous" "next" "more-than-ago" "less-than-ago") :amount-unit
-    "current"                                         :unit
-    ("on" "before" "after")                           :single
-    "between"                                         :range
-    ("is-null" "not-null")                            :none))
+    ("previous" "next" "more-than-ago" "less-than-ago")  :amount-unit
+    "current"                                            :unit
+    ("on" "before" "after" "on-or-before" "on-or-after") :single
+    "between"                                            :range
+    ("is-null" "not-null")                               :none))
 
 (def ^:private date-units
   {"day" :day, "week" :week, "month" :month, "quarter" :quarter, "year" :year})
@@ -65,6 +66,11 @@
     :quarter (t/minus (t/local-date now) (t/months (* 3 n)))
     :year    (t/minus (t/local-date now) (t/years n))))
 
+(defn- one-step
+  "The smallest step between two values of a date filter: a day for a `LocalDate`, a minute for a `LocalDateTime`."
+  [date]
+  (if (instance? java.time.LocalDateTime date) (t/minutes 1) (t/days 1)))
+
 (defn- specific
   [operator column values]
   (let [with-time? (boolean (some #(instance? java.time.LocalDateTime %) values))]
@@ -73,7 +79,9 @@
 (mu/defn clause :- [:maybe ::lib.schema.expression/boolean]
   "The filter clause of the date `operator` with the string `values` on `column`, a column of `kind` `:date` or
   `:datetime`, or nil when the values don't fit the operator. `now` is the current `ZonedDateTime` in the zone the
-  query runs in: `more-than-ago` and `less-than-ago` become `before` and `after` a date counted back from it."
+  query runs in: `more-than-ago` and `less-than-ago` become `before` and `after` a date counted back from it.
+  `on-or-before` and `on-or-after` become `before` the next and `after` the previous day, or minute for a value with a
+  time."
   [column   :- ::lib.schema.metadata/column
    kind     :- [:enum :date :datetime]
    operator :- :string
@@ -90,6 +98,7 @@
       (when-let [u (unit kind (first values))]
         (lib/relative-date-filter-clause column 0 u nil nil nil))
 
+      ;; a fixed date, so the filter of a saved question doesn't move with today: see the TODO below
       ("more-than-ago" "less-than-ago")
       (let [n (amount amount-str), u (unit kind unit-str)]
         (when (and n u)
@@ -99,6 +108,17 @@
       (let [dates (mapv #(date-value kind %) values)]
         (when (every? some? dates)
           (specific (case operator "on" := "before" :< "after" :> "between" :between) column dates)))
+
+      ;; Lib's specific date filters have no `<=` or `>=`, and the bar can't read a plain `<=` or `>=` clause back as a
+      ;; date pill. So the date moves by one step, and the pill for "since January 15" says "after January 14".
+      ;; TODO (Bartosz 2026-12-22) -- consider two more kinds of date filters in Lib that the bar can show as date
+      ;; pills: inclusive ones, so that the pill can show the date of the request, and open-ended relative ones, so that
+      ;; "more than 30 days ago" moves with today.
+      ("on-or-before" "on-or-after")
+      (when-let [date (date-value kind (first values))]
+        (if (= "on-or-before" operator)
+          (specific :< column [(t/plus date (one-step date))])
+          (specific :> column [(t/minus date (one-step date))])))
 
       ("is-null" "not-null")
       (lib/exclude-date-filter-clause (keyword operator) column nil []))))

@@ -41,6 +41,9 @@
         "on"            ["2026-01-15"]          [:specific "Created At is on Jan 15, 2026"]
         "before"        ["2026-01-15T10:00:00"] [:specific "Created At: Minute is before Jan 15, 2026, 10:00 AM"]
         "after"         ["2026-01-15"]          [:specific "Created At is after Jan 15, 2026"]
+        "on-or-before"  ["2026-03-31"]          [:specific "Created At is before Apr 1, 2026"]
+        "on-or-after"   ["2026-01-15"]          [:specific "Created At is after Jan 14, 2026"]
+        "on-or-after"   ["2026-03-05T09:00:00"] [:specific "Created At: Minute is after Mar 5, 2026, 8:59 AM"]
         "between"       ["2025-01-01" "2025-12-31"] [:specific "Created At is Jan 1 – Dec 31, 2025"]
         "is-null"       []                      [:exclude "Created At is empty"]
         "not-null"      []                      [:exclude "Created At is not empty"]))))
@@ -61,9 +64,11 @@
         "previous"      ["3" "fortnight"]
         "current"       ["days"]
         "on"            ["15 Jan"]
+        "on-or-before"  ["2026-03-32"]
         "between"       ["2025-01-01" "soon"]))
     (testing "a date column takes no minutes, hours or times"
       (are [operator values] (nil? (date-filter :date date operator values))
         "previous"      ["2" "hour"]
         "less-than-ago" ["30" "minute"]
-        "on"            ["2026-01-15T10:00:00"]))))
+        "on"            ["2026-01-15T10:00:00"]
+        "on-or-after"   ["2026-01-15T10:00:00"]))))

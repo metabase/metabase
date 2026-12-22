@@ -37,15 +37,18 @@ Rules:
     `[\"30\", \"day\"]`.
   - `current`: the current unit, as 1 value, like `[\"month\"]`.
   - `more-than-ago`, `less-than-ago`: earlier, or later, than N units before today, as 2 values like `previous`.
-  - `on`, `before`, `after`: 1 date. `between`: 2 dates, the start first.
+  - `on`, `before`, `after`, `on-or-before`, `on-or-after`: 1 date. `before` and `after` exclude their date;
+    `on-or-before` and `on-or-after` include it. \"Since\", \"from\" and \"starting\" a date are `on-or-after`;
+    \"until\" and \"through\" a date are `on-or-before`.
+  - `between`: 2 dates, the start first. Both are included.
   - `is-null`, `not-null`: no values.
   - Units: `day`, `week`, `month`, `quarter`, `year`, and for a datetime column also `minute` and `hour`.
   - Dates are `YYYY-MM-DD`. For a datetime column, add a time only when the request names one:
     `YYYY-MM-DDTHH:mm:ss`.
-- For a request relative to today, use `previous`, `next`, `current`, `more-than-ago` or `less-than-ago`, so that the
-  filter stays right over time. Use `on`, `before`, `after` and `between` only for calendar dates. Today's date is in
-  the message. Examples: \"tickets opened in the last 2 weeks\" is `previous` with `[\"2\", \"week\"]`; \"tickets
-  closed before March 2025\" is `before` with `[\"2025-03-01\"]`.
+- For a request relative to today, use `previous`, `next`, `current`, `more-than-ago` or `less-than-ago`. Use the
+  operators that take dates only for calendar dates. Today's date is in the message. Examples: \"tickets opened in the
+  last 2 weeks\" is `previous` with `[\"2\", \"week\"]`; \"tickets closed before March 2025\" is `before` with
+  `[\"2025-03-01\"]`.
 - Number values are plain numbers, like `1500` or `0.25`, with no units or thousands separators.
 - When a column has known values, use only values from that list, spelled exactly as in the list. Map the request
   to these values with your world knowledge. Example: \"France\" for a column of country codes gives `FR`.

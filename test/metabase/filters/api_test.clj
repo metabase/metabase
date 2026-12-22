@@ -159,7 +159,7 @@
                  :table     "Orders"
                  :type      "datetime"
                  :operators ["previous" "next" "current" "more-than-ago" "less-than-ago" "on" "before" "after"
-                             "between" "is-null" "not-null"]}
+                             "on-or-before" "on-or-after" "between" "is-null" "not-null"]}
                 {:key       "c4"
                  :name      "User → Latitude"
                  :table     "People"
@@ -183,8 +183,8 @@
       (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai"
                             (assoc-in (request-body "a request" :people ["Birth Date"]) [:columns 0 :operators] []))
       (is (=? [{:name "Birth Date", :type "date", :operators ["previous" "next" "current" "more-than-ago"
-                                                              "less-than-ago" "on" "before" "after" "between"
-                                                              "is-null" "not-null"]}]
+                                                              "less-than-ago" "on" "before" "after" "on-or-before"
+                                                              "on-or-after" "between" "is-null" "not-null"]}]
               (filters.tu/prompt-columns sent))))))
 
 (deftest ask-ai-values-of-fixed-sets-only-test
@@ -342,10 +342,15 @@
    {:request  "orders this month", :table :orders, :columns ["Created At"]
     :answer   {:filters [{:column "c0" :operator "current" :values ["month"]}]}
     :expected (fn [{created-at "Created At"}] [(lib/relative-date-filter-clause created-at 0 :month nil nil nil)])}
-   {:request  "orders since 15 January", :table :orders, :columns ["Created At"]
-    :answer   {:filters [{:column "c0" :operator "after" :values ["2026-01-15"]}]}
-    :expected (fn [{created-at "Created At"}]
-                [(lib/specific-date-filter-clause :> created-at [(t/local-date "2026-01-15")] false)])}
+   {:request  "orders since 15 January 2019", :table :orders, :columns ["Created At"]
+    :answer   {:filters [{:column "c0" :operator "on-or-after" :values ["2019-01-15"]}]}
+    :expected (fn [{created-at "Created At"}] [(lib/>= created-at "2019-01-15")])}
+   {:request  "orders until 31 March 2019", :table :orders, :columns ["Created At"]
+    :answer   {:filters [{:column "c0" :operator "on-or-before" :values ["2019-03-31"]}]}
+    :expected (fn [{created-at "Created At"}] [(lib/<= created-at "2019-03-31")])}
+   {:request  "orders since 9 am on 15 January 2019", :table :orders, :columns ["Created At"]
+    :answer   {:filters [{:column "c0" :operator "on-or-after" :values ["2019-01-15T09:00:00"]}]}
+    :expected (fn [{created-at "Created At"}] [(lib/>= created-at "2019-01-15T09:00:00")])}
    {:request  "orders in 2018", :table :orders, :columns ["Created At"]
     :answer   {:filters [{:column "c0" :operator "between" :values ["2018-01-01" "2018-12-31"]}]}
     :expected (fn [{created-at "Created At"}]
