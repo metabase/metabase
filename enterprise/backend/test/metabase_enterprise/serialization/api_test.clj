@@ -205,13 +205,38 @@
                :rules   {:duplicate-entity {:severity "error"}}
                :results [{:rule_id "duplicate-entity" :file collection-path}
                          {:rule_id "duplicate-entity" :file copy-path}]}
-              (ts/post-archive 200 "lint" duplicate-files))))))
+              (ts/post-archive 200 "lint" duplicate-files))))
+    (testing "an entity that refers to the entity of two files is no error"
+      (let [child-path "collections/main/child.yaml"
+            table-path "databases/data/tables/orders.yaml"
+            database   (serialization/yaml-content {:name "Data" :serdes/meta [{:model "Database"}]})
+            referrers  {child-path (collection-file {:entity_id second-id :parent_id first-id})
+                        table-path (serialization/yaml-content {:name                    "orders"
+                                                                :db_id                   "Data"
+                                                                :active                  true
+                                                                :show_in_getting_started false
+                                                                :is_upload               false
+                                                                :field_order             "database"
+                                                                :data_authority          "unconfigured"
+                                                                :data_layer              "internal"
+                                                                :serdes/meta             [{:model "Table"}]})}
+            files      {collection-path            (collection-file {})
+                        copy-path                  (collection-file {:name "Copy"})
+                        "databases/data/data.yaml" database
+                        "databases/data/copy.yaml" database}
+            found      (fn [files]
+                         (set (map (juxt :rule_id :file) (:results (ts/post-archive 200 "lint" files)))))]
+        (is (= (set (for [path (keys files)] ["duplicate-entity" path]))
+               (found (merge files referrers))))
+        (testing ", and one that refers to an entity of no file is"
+          (is (= #{["missing-entity" child-path] ["missing-database" table-path]}
+                 (found referrers))))))))
 
 (deftest import-duplicate-entity-test
   (testing "an import of two files of one entity fails, names both, and loads nothing"
     (do-in-empty-app-db
      (let [log (import-log 500 "?reindex=false" duplicate-files)]
-       (is (str/includes? log (str "Failed to read 2 file(s) during ingestion: " collection-path ", " copy-path)))
+       (is (str/includes? log (str "Cannot import 2 file(s): " collection-path ", " copy-path)))
        (is (not (t2/exists? :model/Collection :entity_id [:in [first-id second-id]]))))))
   (testing "an import with `continue_on_error` loads neither file of the entity, and loads the rest"
     (do-in-empty-app-db

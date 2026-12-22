@@ -78,7 +78,7 @@
                                                 :files       (vec (sort (keys (plugin-files "_"))))}
                                                yaml-fields))]
     (ts/write-files (io/file dump-dir "custom_viz_plugins" dir)
-                     (merge {"custom_viz_plugin.yaml" yaml-text} files))))
+                    (merge {"custom_viz_plugin.yaml" yaml-text} files))))
 
 (deftest export-writes-the-yaml-and-the-served-files-test
   (mt/with-model-cleanup [:model/CustomVizPlugin]

@@ -55,6 +55,21 @@
     (testing "the entity's key is left out, and the other entity's key is listed"
       (is (= #{[:model/Collection other-id]} ks)))))
 
+(deftest ^:parallel missing-identity-test
+  (testing "files whose entities lack their identity are schema errors, not files of one entity"
+    (doseq [[model fields missing-key] [["Collection" {} :entity_id]
+                                        ["Database" {} :name]
+                                        ["Table" {:db_id "Data" :schema "public"} :name]]]
+      (testing model
+        (let [paths                     ["a.yaml" "b.yaml"]
+              text                      (serialization/yaml-content (assoc fields :serdes/meta [{:model model}]))
+              {:keys [errors] ks :keys} (ingestion-of (into {} (map #(vector (str "collections/" %) text)) paths))]
+          (is (= #{} ks))
+          (is (= (map #(str "collections/" %) paths) (map (comp :file ex-data) errors)))
+          (doseq [e errors]
+            (is (serialization/schema-error? e))
+            (is (contains? (:error (ex-data e)) missing-key))))))))
+
 (deftest ^:parallel many-duplicate-files-test
   (testing "the cause names at most five files, and gives the number of the others"
     (doseq [[letters expected] {"abcde"   "The files %s hold the same entity"

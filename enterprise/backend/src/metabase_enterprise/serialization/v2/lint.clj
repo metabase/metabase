@@ -59,8 +59,9 @@
         path          #(v2.ingest/ingest-path ingestion %)
         ks            (filterv path (v2.ingest/ingest-list ingestion))
         ingest-errors (v2.ingest/ingest-errors ingestion)
+        duplicate-ks  (into #{} (comp (filter serialization/duplicate-entity-error?) (map (comp :key ex-data))) ingest-errors)
         {lint-errors   :errors
-         lint-warnings :warnings} (serialization/lint-all ks #(v2.ingest/ingest-many ingestion %))
+         lint-warnings :warnings} (serialization/lint-all ks #(v2.ingest/ingest-many ingestion %) duplicate-ks)
         error-count   (+ (count ingest-errors) (count lint-errors))
         results       (->> (concat (for [e ingest-errors] (result (:file (ex-data e)) e))
                                    (for [[k e] (concat lint-errors lint-warnings)] (result (path k) e)))

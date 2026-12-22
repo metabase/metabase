@@ -39,11 +39,11 @@
         settings))
 
 (defn- check-ingest-errors!
-  "Throws when reading the files of the ingestion failed for any of `ingest-errors`."
+  "Throws an error that names the files of `ingest-errors`, the errors of an ingestion, if there are any."
   [ingest-errors]
   (when (seq ingest-errors)
     (let [file-names (mapv #(or (:file (ex-data %)) (ex-message %)) ingest-errors)]
-      (throw (ex-info (format "Failed to read %d file(s) during ingestion: %s"
+      (throw (ex-info (format "Cannot import %d file(s): %s"
                               (count ingest-errors)
                               (str/join ", " file-names))
                       {:ingest-errors ingest-errors

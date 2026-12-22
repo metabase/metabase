@@ -39,6 +39,15 @@
   [file]
   (serialization/parse-entity-yaml (slurp file)))
 
+(defn- read-entity
+  "The entity of the YAML file `file`, with its resources read from the files next to it."
+  [^File file]
+  (serialization/read-resources (ingest-file file)
+                                (fn [path]
+                                  (let [^File resource (apply io/file (.getParentFile file) (serialization/resource-path-segments path))]
+                                    (when (.isFile resource)
+                                      (slurp resource))))))
+
 (defn- relative-path
   "The `/`-separated path of `file` relative to `root-dir`."
   [^File root-dir ^File file]
@@ -83,17 +92,42 @@
         cause  (ex-info (format "The files %s%s hold the same entity"
                                 (str/join ", " (take max-listed-paths paths))
                                 (if (pos? others) (format " and %d more" others) ""))
-                        {:key k})]
+                        {})]
     (log/warnf "More than one file holds an entity: %s is in %s" entity (str/join ", " paths))
     (for [path paths]
-      (serialization/duplicate-entity-error (format "More than one file holds %s: %s" entity path) path cause))))
+      (serialization/duplicate-entity-error (format "More than one file holds %s: %s" entity path) path k cause))))
+
+(defn- missing-identity-error
+  "The schema error of `file`, under `root-dir`, when its entity has the key `k` because it lacks its identity, like a
+  Collection with no entity id. Otherwise nil."
+  [root-dir [model ref] file]
+  (when (nil? (if (vector? ref) (peek ref) ref))
+    (try
+      (run! #(serialization/check-entity model (serialization/external-entity model %))
+            (serialization/loaded-entities model [(read-entity file)]))
+      (catch Exception e
+        (when-not (serialization/schema-error? e)
+          (throw e))
+        (log/warn (u/strip-error e "Error reading file during ingestion"))
+        (ex-info (ex-message e) (assoc (ex-data e) :file (relative-path root-dir file)) (ex-cause e))))))
+
+(defn- shared-key-errors
+  "The errors of the `files` under `root-dir`, two or more, whose entities all have the key `k`. Entities that lack their
+  identity share a key without being the same entity."
+  [root-dir k files]
+  (let [error-of (into {} (keep (fn [file] (some->> (missing-identity-error root-dir k file) (vector file)))) files)
+        same     (remove error-of files)]
+    (into (vec (vals error-of))
+          (when (seq same)
+            (duplicate-errors root-dir k same)))))
 
 (defn- ingest-all
   "Returns {:entities {key File}, :errors [Exception...]}.
   Dotfiles are silently skipped (editor temp files, see #41567).
   Non-dotfile YAML parse failures are collected in :errors.
   Entities appearing in more than one file are left out of :entities, and :errors has an exception for each of their
-  files."
+  files.
+  :errors is in the order of the paths of the files."
   [^File root-dir]
   (let [errors   (atom [])
         files-of (group-by first (for [^File file (file-seq root-dir)
@@ -101,13 +135,14 @@
                                        :let  [k (file-key! root-dir file errors)]
                                        :when k]
                                    [k file]))]
-    (reduce-kv (fn [result k key-files]
-                 (let [files (map second key-files)]
-                   (if (next files)
-                     (update result :errors into (duplicate-errors root-dir k files))
-                     (assoc-in result [:entities k] (first files)))))
-               {:entities {}, :errors @errors}
-               files-of)))
+    (-> (reduce-kv (fn [result k key-files]
+                     (let [files (map second key-files)]
+                       (if (next files)
+                         (update result :errors into (shared-key-errors root-dir k files))
+                         (assoc-in result [:entities k] (first files)))))
+                   {:entities {}, :errors @errors}
+                   files-of)
+        (update :errors #(vec (sort-by (comp :file ex-data) %))))))
 
 (defn- populate-cache! [cache errors-atom ingest-fn]
   (when-not @cache
@@ -132,11 +167,7 @@
                   {:serdes/meta [{:model "Setting"}] :key id :value (get settings kw-id)}))
               (when-let [file (get @cache k)]
                 (try
-                  (serialization/read-resources (ingest-file file)
-                                                (fn [path]
-                                                  (let [^File resource (apply io/file (.getParentFile ^File file) (serialization/resource-path-segments path))]
-                                                    (when (.isFile resource)
-                                                      (slurp resource)))))
+                  (read-entity file)
                   (catch Exception e
                     (throw (read-error root-dir file e)))))))
           ks))
