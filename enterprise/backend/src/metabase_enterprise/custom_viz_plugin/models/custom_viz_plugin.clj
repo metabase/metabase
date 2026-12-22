@@ -225,5 +225,6 @@
                                [:not= (u/qualified-key alias :bundle_hash) nil]
                                [:= 1 0]))
    :after-pull-synced-opts (constantly {:custom-viz-synced? true})
-   ;; plugins uploaded before they started syncing, as when MB_GIT_SYNC_CUSTOM_VIZ turns it on, are often only here
+   ;; only plugins opt in: an instance upgraded to v67 can hold plugins uploaded before they synced, which the
+   ;; repository never had
    :refuse-forced-delete-of-unpushed? true})
