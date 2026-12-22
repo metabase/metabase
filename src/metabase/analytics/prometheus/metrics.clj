@@ -208,6 +208,12 @@
                           ;; detail. Rebuilds are scheduled hourly, so a hold of over 1 h can make the next one get
                           ;; skipped, and one of over 30 min warns of that.
                           :buckets     [5000 600000 1800000 3600000]})
+   (prometheus/gauge :metabase-search/last-successful-reindex-timestamp-seconds
+                     {:description "Stored successful completion time of the active app-db search index."
+                      :labels      [:engine :locale :version]})
+   (prometheus/gauge :metabase-search/appdb-freshness-lookup-success
+                     {:description "Whether the active app-db search index completion was read successfully, even when no completion is stored."
+                      :labels      [:engine :locale :version]})
    (prometheus/gauge :metabase-search/appdb-index-size
                      {:description "Estimated number of rows in this instance's active appdb search index table."})
    (prometheus/gauge :metabase-search/semantic-index-size
