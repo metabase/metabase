@@ -1,4 +1,7 @@
-import { escapeSpreadsheetFormula } from "metabase/utils/spreadsheet-formula";
+import {
+  escapeSpreadsheetFormula,
+  unescapeSpreadsheetFormula,
+} from "metabase/utils/spreadsheet-formula";
 
 describe("escapeSpreadsheetFormula", () => {
   it("quotes a formula and leaves a number alone", () => {
@@ -17,4 +20,26 @@ describe("escapeSpreadsheetFormula", () => {
     expect(escapeSpreadsheetFormula("'-5")).toBe("'-5");
     expect(escapeSpreadsheetFormula("'abc")).toBe("'abc");
   });
+});
+
+describe("unescapeSpreadsheetFormula", () => {
+  it.each(["=1+1", "+1", "@SUM(A1)", "'=SUM(A1)", "-5", "'abc", "abc", ""])(
+    "reads back %j after it was escaped",
+    (text) => {
+      expect(unescapeSpreadsheetFormula(escapeSpreadsheetFormula(text))).toBe(
+        text,
+      );
+    },
+  );
+
+  it("removes the quote added in front of a formula", () => {
+    expect(unescapeSpreadsheetFormula("'=1+1")).toBe("=1+1");
+  });
+
+  it.each(["'abc", "'-5", "'", "abc", "-5", "=1+1"])(
+    "leaves %j alone",
+    (text) => {
+      expect(unescapeSpreadsheetFormula(text)).toBe(text);
+    },
+  );
 });

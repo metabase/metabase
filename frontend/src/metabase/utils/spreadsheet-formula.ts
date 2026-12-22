@@ -18,3 +18,11 @@ export function escapeSpreadsheetFormula(text: string): string {
     !NUMERIC_LITERAL_PATTERN.test(formulaCandidate);
   return isFormulaLike ? `'${text}` : text;
 }
+
+export function unescapeSpreadsheetFormula(text: string): string {
+  const unquotedText = text.slice(1);
+  const isEscapedFormula =
+    text.startsWith("'") &&
+    escapeSpreadsheetFormula(unquotedText) !== unquotedText;
+  return isEscapedFormula ? unquotedText : text;
+}
