@@ -553,6 +553,8 @@ categories:
             url: "configuring-metabase/custom-maps"
           - name: "Caching query results"
             url: "configuring-metabase/caching"
+          - name: "Timeouts"
+            url: "configuring-metabase/timeouts"
           - name: "Environment variables"
             url: "configuring-metabase/environment-variables"
           - name: "Configuration file"
