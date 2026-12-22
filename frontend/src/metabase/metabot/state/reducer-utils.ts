@@ -161,7 +161,12 @@ export const appendChainReasoning = (
 
 export const addChainTool = (
   convo: WritableDraft<MetabotConversationState>,
-  { id, name, title }: { id: string; name: string; title?: string },
+  {
+    id,
+    name,
+    title,
+    args,
+  }: { id: string; name: string; title?: string; args?: string },
 ) => {
   const existing = findChainToolStep(convo, id);
   if (!existing) {
@@ -170,12 +175,16 @@ export const addChainTool = (
       id,
       name,
       title,
+      args,
       status: "started",
     });
     return;
   }
   if (title) {
     existing.step.title = title;
+  }
+  if (args) {
+    existing.step.args = args;
   }
 };
 

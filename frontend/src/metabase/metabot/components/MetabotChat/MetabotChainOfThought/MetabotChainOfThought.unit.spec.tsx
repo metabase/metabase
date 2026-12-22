@@ -515,6 +515,74 @@ describe("MetabotChainOfThought", () => {
     expect(screen.queryByText("Analyzing the data")).not.toBeInTheDocument();
   });
 
+  describe("a construct_notebook_query step", () => {
+    const buildStep = (
+      status: "started" | "ended",
+      args?: string,
+    ): MetabotAgentChainOfThoughtMessage["steps"][number] => ({
+      kind: "tool",
+      id: "t1",
+      name: "construct_notebook_query",
+      status,
+      args,
+    });
+
+    it("says it ran the query when its args set row_limit", async () => {
+      setup(chain({ steps: [buildStep("ended", '{"row_limit":5}')] }), false);
+      await expandChain();
+      expect(screen.getByText("Created and ran a query")).toBeInTheDocument();
+      expect(screen.queryByText("Created a query")).not.toBeInTheDocument();
+    });
+
+    it("shows the running label in the live header when row_limit is set", () => {
+      setup(chain({ steps: [buildStep("started", '{"row_limit":1}')] }), true);
+      expect(
+        screen.getByRole("button", { name: /Creating and running a query/ }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Creating a query")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["no args", undefined],
+      ["args without row_limit", '{"source_entity":{"id":1}}'],
+      ["a null row_limit", '{"row_limit":null}'],
+      ["args that are not JSON", "{"],
+    ])("keeps the plain labels for %s", async (_, args) => {
+      const { unmount } = setup(
+        chain({ steps: [buildStep("started", args)] }),
+        true,
+      );
+      expect(
+        screen.getByRole("button", { name: /Creating a query/ }),
+      ).toBeInTheDocument();
+      unmount();
+
+      setup(chain({ steps: [buildStep("ended", args)] }), false);
+      await expandChain();
+      expect(screen.getByText("Created a query")).toBeInTheDocument();
+      expect(screen.queryByText(/ran a query/)).not.toBeInTheDocument();
+    });
+
+    it("keeps the label of another tool whose args hold row_limit", async () => {
+      setup(
+        chain({
+          steps: [
+            {
+              kind: "tool",
+              id: "t1",
+              name: "analyze_data",
+              status: "ended",
+              args: '{"row_limit":5}',
+            },
+          ],
+        }),
+        false,
+      );
+      await expandChain();
+      expect(screen.getByText("Analyzed the data")).toBeInTheDocument();
+    });
+  });
+
   it("aggregates a burst of resource reads into one row", async () => {
     setup(
       chain({

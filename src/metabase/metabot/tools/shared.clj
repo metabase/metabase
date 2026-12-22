@@ -29,10 +29,11 @@
                          [arrow [cat (f args-schema)] output])))
 
 (defn without-show-chart
-  "Returns the tool definition `tool` with `show_chart` left out of its `:schema`, so the model is not told about the
-   argument. A tool without the argument is returned unchanged."
+  "Returns the tool definition `tool` with `show_chart` and `row_limit` left out of its `:schema`, so the model is not
+   told about the arguments. Both do something only where run_query can read the query's results. A tool without the
+   arguments is returned unchanged."
   [tool]
-  (update-args-schema tool #(mut/dissoc % :show_chart)))
+  (update-args-schema tool #(-> % (mut/dissoc :show_chart) (mut/dissoc :row_limit))))
 
 (defn with-required-show-chart
   "Returns the tool definition `tool` with `show_chart` required and non-null in its `:schema`, so the model decides
