@@ -3,6 +3,7 @@ import {
   createMockCartesianChartModel,
   createMockSeriesModel,
 } from "__support__/echarts";
+import { checkNotNull } from "metabase/utils/types";
 import {
   type CartesianChartColumns,
   type Datum,
@@ -20,6 +21,7 @@ import {
   getClosestDatumIndex,
   getDataSeriesEChartsIndices,
   getHoveredFromHighlighted,
+  redirectClipPathsToCopies,
 } from "./utils";
 
 const CARD_ID = 101;
@@ -524,5 +526,94 @@ describe("getClosestDatumIndex", () => {
 
   it("returns -1 for an empty dataset", () => {
     expect(getClosestDatumIndex([], "2027-06-01T00:00:00Z")).toBe(-1);
+  });
+});
+
+describe("redirectClipPathsToCopies", () => {
+  const PLOT = "M0 0l10 0l0 10l-10 0Z";
+  const NARROW_PLOT = "M0 0l5 0l0 10l-5 0Z";
+
+  function createSvg(markup: string) {
+    const container = document.createElement("div");
+    container.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg">${markup}</svg>`;
+    return checkNotNull(container.querySelector("svg"));
+  }
+
+  function zrenderClipPath(id: string, d = PLOT) {
+    return `<defs><clipPath id="${id}"><path d="${d}" fill="#000" /></clipPath></defs>`;
+  }
+
+  function getById(svg: SVGSVGElement, id: string) {
+    return Array.from(svg.querySelectorAll("*")).find(
+      (element) => element.id === id,
+    );
+  }
+
+  it("points a reference to a zrender clip path at a copy with the same shape", () => {
+    const svg = createSvg(
+      `${zrenderClipPath("zr0-c0")}<g id="group" clip-path="url(#zr0-c0)"><path /></g>`,
+    );
+    redirectClipPathsToCopies(svg);
+
+    expect(getById(svg, "group")?.getAttribute("clip-path")).toBe(
+      "url(#mb-zr0-c0)",
+    );
+    expect(getById(svg, "mb-zr0-c0")?.innerHTML).toBe(
+      getById(svg, "zr0-c0")?.innerHTML,
+    );
+  });
+
+  it("updates a copy in place when zrender replaces the shape of its clip path", () => {
+    const svg = createSvg(
+      `${zrenderClipPath("zr0-c0")}<g clip-path="url(#zr0-c0)"><path /></g>`,
+    );
+    redirectClipPathsToCopies(svg);
+    const copyShape = getById(svg, "mb-zr0-c0")?.firstElementChild;
+    const source = checkNotNull(getById(svg, "zr0-c0"));
+    source.innerHTML = `<path d="${NARROW_PLOT}" fill="#000" />`;
+
+    redirectClipPathsToCopies(svg);
+
+    const copy = getById(svg, "mb-zr0-c0");
+    expect(copy?.firstElementChild).toBe(copyShape);
+    expect(copyShape?.getAttribute("d")).toBe(NARROW_PLOT);
+  });
+
+  it("points a reference that zrender sets again at the copy", () => {
+    const svg = createSvg(
+      `${zrenderClipPath("zr0-c0")}${zrenderClipPath("zr0-c1")}<g id="group" clip-path="url(#zr0-c0)"><path /></g>`,
+    );
+    redirectClipPathsToCopies(svg);
+    getById(svg, "group")?.setAttribute("clip-path", "url(#zr0-c1)");
+
+    redirectClipPathsToCopies(svg);
+
+    expect(getById(svg, "group")?.getAttribute("clip-path")).toBe(
+      "url(#mb-zr0-c1)",
+    );
+  });
+
+  it("deletes the copy of a clip path that zrender removed", () => {
+    const svg = createSvg(
+      `${zrenderClipPath("zr0-c0")}<g clip-path="url(#zr0-c0)"><path /></g>`,
+    );
+    redirectClipPathsToCopies(svg);
+    getById(svg, "zr0-c0")?.remove();
+
+    redirectClipPathsToCopies(svg);
+
+    expect(getById(svg, "mb-zr0-c0")).toBeUndefined();
+  });
+
+  it("leaves a clip path that zrender did not make", () => {
+    const svg = createSvg(
+      `<defs><clipPath id="icon-clip"><path d="${PLOT}" /></clipPath></defs><g id="group" clip-path="url(#icon-clip)"><path /></g>`,
+    );
+    redirectClipPathsToCopies(svg);
+
+    expect(getById(svg, "group")?.getAttribute("clip-path")).toBe(
+      "url(#icon-clip)",
+    );
+    expect(getById(svg, "mb-icon-clip")).toBeUndefined();
   });
 });
