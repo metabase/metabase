@@ -52,6 +52,7 @@
   post-filtered-active-tables
   row-count-estimates
   row-count-estimates-timeout-seconds
+  table-statistics-timeout-seconds
   with-row-count-estimates]
  [sql-jdbc.dbms-version
   dbms-version])

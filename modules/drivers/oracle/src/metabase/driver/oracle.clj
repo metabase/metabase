@@ -1,5 +1,5 @@
 (ns metabase.driver.oracle
-  (:refer-clojure :exclude [mapv not-empty select-keys])
+  (:refer-clojure :exclude [empty? every? mapv not-empty select-keys])
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
@@ -23,13 +23,15 @@
    [metabase.driver.sql.query-processor.empty-string-is-null :as sql.qp.empty-string-is-null]
    [metabase.driver.sql.query-processor.util :as sql.qp.u]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.driver.util :as driver.u]
+   [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.performance :refer [mapv not-empty select-keys]])
+   [metabase.util.performance :refer [every? mapv not-empty select-keys]])
   (:import
    (com.mchange.v2.c3p0 C3P0ProxyConnection)
    (java.security KeyStore)
@@ -92,6 +94,7 @@
                               :regex/lookaheads-and-lookbehinds false
                               :stage-ctes                       true
                               :table-privileges                 true
+                              :table-statistics                 true
                               :metadata/table-row-count-estimates true}]
   (defmethod driver/database-supports? [:oracle feature] [_driver _feature _db] supported?))
 
@@ -838,6 +841,94 @@
   (sql-jdbc.sync/with-row-count-estimates driver (str "user " (.getUserName (.getMetaData conn)))
     #(query-row-count-estimates driver conn) (juxt :schema :name)
     (apply (get-method sql-jdbc.sync/active-tables :sql-jdbc) driver conn args)))
+
+;;; ------------------------------------------------ Table statistics -----------------------------------------------
+
+(mu/defn- real-time-statistics? :- :boolean
+  "Whether the `ALL_TAB_STATISTICS` of `database` has the column `NOTES`, which came with real-time statistics in
+  Oracle 19c. True when the version is not known."
+  [database :- :map]
+  (if-let [version (-> database :dbms-version :semantic-version)]
+    (boolean (driver.u/semantic-version-gte version [19]))
+    true))
+
+(mu/defn- statistics-rows :- [:sequential :map]
+  "The optimizer statistics of the columns of `table`, each with the table's row count and sample size, with
+  kebab-case keys. None when the table's statistics are stale or not global, and none for a column whose statistics
+  are older than the table's row count. Oracle marks statistics stale when the inserts, updates and deletes since the
+  gather are more than the table preference `STALE_PERCENT` of the rows (10% by default)."
+  [database :- :map
+   table    :- :map]
+  (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec database)
+              [(str "SELECT c.column_name, c.num_distinct, c.num_nulls, c.sample_size AS column_sample_size,"
+                    " t.num_rows, t.sample_size"
+                    " FROM all_tab_col_statistics c"
+                    " JOIN all_tab_statistics t ON t.owner = c.owner AND t.table_name = c.table_name"
+                    " AND t.partition_name IS NULL AND t.object_type = 'TABLE'"
+                    " WHERE c.owner = ? AND c.table_name = ? AND t.stale_stats = 'NO' AND t.num_rows IS NOT NULL"
+                    " AND t.global_stats = 'YES'"
+                    ;; a gather of some columns writes a new row count and keeps the old statistics of the others
+                    " AND c.last_analyzed >= t.last_analyzed"
+                    ;; real-time statistics add a second row for the table and each column, of the changes since
+                    ;; the gather
+                    (when (real-time-statistics? database)
+                      " AND (t.notes IS NULL OR t.notes NOT LIKE '%STATS_ON_CONVENTIONAL_DML%')")
+                    " AND (c.notes IS NULL OR c.notes NOT LIKE '%STATS_ON_CONVENTIONAL_DML%')")
+               (:schema table) (:name table)]
+              {:timeout     sql-jdbc.sync/table-statistics-timeout-seconds
+               :identifiers u/->kebab-case-en}))
+
+(mu/defn- ->long :- [:maybe :int]
+  "`n` as a long, or nil when it is nil or outside the range of a long."
+  [n :- [:maybe number?]]
+  (when (and n (<= Long/MIN_VALUE n Long/MAX_VALUE))
+    (long n)))
+
+(mu/defn- sampled? :- :boolean
+  "Whether the gather of the statistics in `row` read a sample of the table's rows, not all of them."
+  [{:keys [num-rows sample-size]} :- :map]
+  (let [sample-size (->long sample-size)
+        rows        (->long num-rows)]
+    (boolean (and sample-size rows (< sample-size rows)))))
+
+(mu/defn- column-fingerprint :- [:maybe ::driver/table-statistics.fingerprint]
+  "The partial fingerprint of a column from its statistics in `row`. `NUM_DISTINCT` does not count NULL and a
+  fingerprint does, so a column with NULLs gets `NUM_DISTINCT` + 1. A `NUM_DISTINCT` of 0 gives no distinct count.
+  Nil when a number is outside the range of a long, when the numbers do not fit the row count, or, after a gather of
+  all the rows, when the column's values and NULLs do not add up to the row count, as for a column whose statistics
+  are older than the row count but have the same `LAST_ANALYZED`."
+  [{:keys [num-distinct num-nulls num-rows column-sample-size] :as row} :- :map]
+  (let [numbers [num-distinct num-nulls num-rows column-sample-size]]
+    (when (every? #(or (nil? %) (->long %)) numbers)
+      (let [[distinct-count nulls rows values] (map ->long numbers)]
+        (when (and nulls
+                   rows
+                   (<= nulls rows)
+                   (<= (or distinct-count 0) (- rows nulls))
+                   (or (sampled? row)
+                       (= rows (+ nulls (or values 0)))))
+          {:global (cond-> {}
+                     (pos? rows)
+                     (assoc :nil% (/ (double nulls) rows))
+
+                     (some-> distinct-count pos?)
+                     (assoc :distinct-count (+ distinct-count (if (pos? nulls) 1 0))))})))))
+
+(mu/defmethod driver/table-statistics :oracle :- ::driver/table-statistics.result
+  [_driver database table fields {:keys [want]}]
+  (let [want?     (partial driver/table-statistics-wants? want)
+        rows      (when (or (want? :fingerprint) (want? :row-count))
+                    (statistics-rows database table))
+        ;; `LAST_ANALYZED` is a `DATE` in the time of the database server, with no time zone, so the origin has no
+        ;; `:collected-at`. A gather of all the rows, as with the default sample size, estimates the distinct count.
+        origin    {:source :catalog :kind (if (some-> (first rows) sampled?) :sampled :estimate)}
+        by-field  (when (want? :fingerprint)
+                    (driver/table-statistics-field-answers fields (u/index-by :column-name rows) column-fingerprint
+                                                           origin))
+        row-count (some-> (first rows) :num-rows ->long)]
+    (cond-> {}
+      (and row-count (want? :row-count)) (assoc :row-count {:value row-count :origin origin})
+      (seq by-field)                     (assoc :fields by-field))))
 
 (defmethod driver/escape-entity-name-for-metadata :oracle
   [_ entity-name]
