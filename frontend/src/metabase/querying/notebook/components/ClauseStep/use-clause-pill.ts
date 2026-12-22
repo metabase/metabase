@@ -50,10 +50,12 @@ export function useClausePill({
   const [isRenaming, setIsRenaming] = useState(false);
   const renamedClauseRef = useRef<Lib.Clause | undefined>(undefined);
   const isRenameDroppedRef = useRef(false);
+  // a press on the pill blurs an open name field, and that press only ends the rename
+  const isPressedWhileRenamingRef = useRef(false);
   const delayedOpen = useClickOrDoubleClick(isRenaming ? undefined : onOpen);
   const canRename = rename !== undefined;
   const description = getPillDescription({
-    canOpen: onOpen !== undefined,
+    canOpen: onOpen !== undefined && !isSelected,
     canRename,
     kind,
   });
@@ -104,6 +106,20 @@ export function useClausePill({
     }
   };
 
+  const handleMouseDown = () => {
+    isPressedWhileRenamingRef.current = isRenaming;
+  };
+
+  const handleDelayedClick =
+    delayedOpen &&
+    ((event: MouseEvent<HTMLElement>) => {
+      const isRenameEnd = isPressedWhileRenamingRef.current;
+      isPressedWhileRenamingRef.current = false;
+      if (!isRenameEnd) {
+        delayedOpen(event);
+      }
+    });
+
   const handleDoubleClick = (event: MouseEvent<HTMLElement>) => {
     const isOnControl =
       event.target instanceof Element &&
@@ -144,7 +160,8 @@ export function useClausePill({
     pillProps: {
       "aria-describedby": description !== undefined ? descriptionId : undefined,
       "aria-keyshortcuts": canRename ? "F2" : undefined,
-      onClick: canRename ? delayedOpen : onOpen,
+      onClick: canRename ? handleDelayedClick : onOpen,
+      onMouseDown: canRename ? handleMouseDown : undefined,
       onDoubleClick: canRename ? handleDoubleClick : undefined,
     },
   };

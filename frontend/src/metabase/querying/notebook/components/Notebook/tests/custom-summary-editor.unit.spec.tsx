@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
-import { act, screen, waitFor, within } from "__support__/ui";
+import { act, fireEvent, screen, waitFor, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
@@ -12,6 +12,7 @@ import {
   getClauseNames,
   getSummarizeStep,
   openClause,
+  openNewClause,
   queryEditor,
   run,
   setup,
@@ -21,6 +22,8 @@ import {
 registerVisualizations();
 
 describe("Notebook > custom summary editor", () => {
+  afterEach(() => jest.useRealTimers());
+
   it("should close an unchanged custom summary on Done, or when its open pill is clicked again", async () => {
     const { onUpdateQuestion } = setup();
 
@@ -36,8 +39,11 @@ describe("Notebook > custom summary editor", () => {
     expect(onUpdateQuestion).not.toHaveBeenCalled();
   });
 
-  it("should apply only the edited summary once, and keep its custom name and the groupings", async () => {
+  it("should apply only the edited summary once, close its preview, and keep its custom name and the groupings", async () => {
     const { query, onUpdateQuestion, getUpdatedQuery } = setup();
+    await userEvent.click(
+      within(getSummarizeStep()).getByTestId("step-preview-button"),
+    );
 
     const input = await openClause(getSummarizeStep(), "Average order");
     expect(input).toHaveValue("Sum([Total]) / Count()");
@@ -46,6 +52,7 @@ describe("Notebook > custom summary editor", () => {
     await userEvent.click(await run());
 
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
     expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
     const updatedQuery = getUpdatedQuery();
     expect(getClauseNames(updatedQuery)).toEqual(getClauseNames(query));
@@ -54,6 +61,66 @@ describe("Notebook > custom summary editor", () => {
 
     const reopenedInput = await openClause(getSummarizeStep(), "Average order");
     expect(reopenedInput).toHaveValue("Sum([Subtotal]) / Count()");
+  });
+
+  it("should ask before the New summary pill closes a draft with a formula, and keep the draft on Keep editing", async () => {
+    setup();
+    const input = await openNewClause(getSummarizeStep());
+    await typeFormula(input, "Count()");
+
+    await userEvent.click(within(getSummarizeStep()).getByText("New summary"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+
+    expect(input).toHaveValue("Count()");
+  });
+
+  it("should keep a step removal that the dialog asks about while a New summary click waits for a double-click", async () => {
+    const { getUpdatedQuery } = setup();
+    await typeFormula(await openNewClause(getSummarizeStep()), "Count()");
+
+    jest.useFakeTimers();
+    fireEvent.click(within(getSummarizeStep()).getByText("New summary"), {
+      detail: 1,
+    });
+    fireEvent.click(
+      within(getSummarizeStep()).getByRole("img", { name: "Remove step" }),
+    );
+    act(() => jest.advanceTimersByTime(300));
+    jest.useRealTimers();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() =>
+      expect(Lib.aggregations(getUpdatedQuery(), 0)).toEqual([]),
+    );
+  });
+
+  it("should keep a new summary open when a click on its pill ends a rename", async () => {
+    setup();
+    await openNewClause(getSummarizeStep());
+    const pill = within(getSummarizeStep()).getByRole("group", {
+      name: "New summary",
+    });
+    act(() => pill.focus());
+    await userEvent.keyboard("{F2}");
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Rename New summary" }),
+      "Orders",
+    );
+
+    // a press on the pill around the name field moves the focus to the pill
+    jest.useFakeTimers();
+    fireEvent.mouseDown(pill);
+    act(() => pill.focus());
+    fireEvent.click(pill, { detail: 1 });
+    act(() => jest.advanceTimersByTime(300));
+
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(queryEditor()).toBeInTheDocument();
+    expect(pill).toHaveAccessibleName("Orders");
   });
 
   it("should not name a summary that had no custom name", async () => {
