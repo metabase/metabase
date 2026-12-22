@@ -304,24 +304,17 @@ describe("Notebook > custom column editor", () => {
     const { onUpdateQuestion } = setup({
       query: createOrdersQuery({ withExpressions: true }),
     });
-    const getPreview = (step: HTMLElement) =>
-      within(step).queryByTestId("preview-root");
-    for (const step of [
-      screen.getByTestId("step-data-0-0"),
-      getExpressionStep(),
-    ]) {
+    const getDataStep = () => screen.getByTestId("step-data-0-0");
+    for (const step of [getDataStep(), getExpressionStep()]) {
       await userEvent.click(within(step).getByTestId("step-preview-button"));
-      expect(
-        await within(step).findByTestId("preview-root"),
-      ).toBeInTheDocument();
     }
 
     await openColumn("Tax plus one");
+    expect(screen.getAllByTestId("preview-root")).toHaveLength(2);
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
 
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
-    expect(getPreview(getExpressionStep())).not.toBeInTheDocument();
-    expect(getPreview(screen.getByTestId("step-data-0-0"))).toBeInTheDocument();
+    expect(getDataStep()).toContainElement(screen.getByTestId("preview-root"));
     expect(onUpdateQuestion).not.toHaveBeenCalled();
   });
 

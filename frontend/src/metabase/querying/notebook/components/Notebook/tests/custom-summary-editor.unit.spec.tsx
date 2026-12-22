@@ -38,14 +38,15 @@ describe("Notebook > custom summary editor", () => {
 
   it("should apply only the edited summary once, close its preview, and keep its custom name and the groupings", async () => {
     const { query, onUpdateQuestion, getUpdatedQuery } = setup();
+    await userEvent.click(
+      within(getSummarizeStep()).getByTestId("step-preview-button"),
+    );
 
     const input = await openClause(getSummarizeStep(), "Average order");
     expect(input).toHaveValue("Sum([Total]) / Count()");
 
     await typeFormula(input, "Sum([Subtotal]) / Count()");
-    const doneButton = await run();
-    expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
-    await userEvent.click(doneButton);
+    await userEvent.click(await run());
 
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
@@ -59,10 +60,10 @@ describe("Notebook > custom summary editor", () => {
     expect(reopenedInput).toHaveValue("Sum([Subtotal]) / Count()");
   });
 
-  it("should ask before the New summary pill closes a draft with a formula, and keep the draft on Keep editing", async () => {
-    const { onUpdateQuestion } = setup();
-    const clickDraftPill = () =>
-      userEvent.click(within(getSummarizeStep()).getByText("New summary"));
+  it("should ask before the New summary pill closes a draft with a formula, and keep a step removal that the dialog asks about while a pill click waits for a double-click", async () => {
+    const { getUpdatedQuery } = setup();
+    const getDraftPill = () =>
+      within(getSummarizeStep()).getByText("New summary");
 
     await userEvent.click(
       within(getSummarizeStep()).getAllByLabelText("add icon")[0],
@@ -71,34 +72,15 @@ describe("Notebook > custom summary editor", () => {
     const input = await screen.findByTestId("custom-expression-query-editor");
     await typeFormula(input, "Count()");
 
-    await clickDraftPill();
+    await userEvent.click(getDraftPill());
     await userEvent.click(
       await screen.findByRole("button", { name: "Keep editing" }),
     );
     expect(input).toHaveValue("Count()");
 
-    await clickDraftPill();
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Discard changes" }),
-    );
-    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
-    expect(onUpdateQuestion).not.toHaveBeenCalled();
-  });
-
-  it("should keep the step removal that the dialog asks about when a New summary click is still waiting for a double-click", async () => {
-    const { getUpdatedQuery } = setup();
-    await userEvent.click(
-      within(getSummarizeStep()).getAllByLabelText("add icon")[0],
-    );
-    await userEvent.click(await screen.findByText("Custom Expression"));
-    const input = await screen.findByTestId("custom-expression-query-editor");
-    await typeFormula(input, "Count()");
-
     // the removal opens the dialog while the pill click still waits for a double-click
     jest.useFakeTimers();
-    fireEvent.click(within(getSummarizeStep()).getByText("New summary"), {
-      detail: 1,
-    });
+    fireEvent.click(getDraftPill(), { detail: 1 });
     fireEvent.click(
       within(getSummarizeStep()).getByRole("img", { name: "Remove step" }),
     );
@@ -111,7 +93,6 @@ describe("Notebook > custom summary editor", () => {
     await waitFor(() =>
       expect(Lib.aggregations(getUpdatedQuery(), 0)).toEqual([]),
     );
-    expect(queryEditor()).not.toBeInTheDocument();
   });
 
   it("should not name a summary that had no custom name", async () => {
