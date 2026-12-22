@@ -1,0 +1,15 @@
+.root {
+  flex: 1 1 0;
+  min-height: 0;
+  margin-top: var(--mantine-spacing-xl);
+  overflow: hidden;
+}
+
+.row {
+  display: flex;
+  height: 27px;
+}
+
+.cell {
+  flex-shrink: 0;
+}
