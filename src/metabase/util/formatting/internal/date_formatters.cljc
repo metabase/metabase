@@ -47,9 +47,12 @@
   since it contains days.
   This map transforms the `date_style + unit` pair to the format data structure."
   (let [m-y     [:month-d "/" :year]
+        mm-y    [:month-dd "/" :year]
         mmm-y   [:month-full ", " :year]]
     {"M/D/YYYY"           {:month   m-y}
+     "MM/DD/YYYY"         {:month   mm-y}
      "D/M/YYYY"           {:month   m-y}
+     "DD/MM/YYYY"         {:month   mm-y}
      "YYYY/M/D"           {:month   [:year "/" :month-d]
                            :quarter [:year " - Q" :quarter]}
      "YYYY/MM/DD"         {:month   [:year "/" :month-dd]

@@ -147,7 +147,9 @@
 
 (def ^:private numeric-date-style->month-style
   {"M/D/YYYY"   "M/YYYY"
+   "MM/DD/YYYY" "MM/YYYY"
    "D/M/YYYY"   "M/YYYY"
+   "DD/MM/YYYY" "MM/YYYY"
    "YYYY/M/D"   "YYYY/M"
    "YYYY/MM/DD" "YYYY/MM"})
 

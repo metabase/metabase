@@ -635,7 +635,9 @@
 
 (def ^:private override-date-styles
   {"M/D/YYYY" {:month "M/YYYY"}
+   "MM/DD/YYYY" {:month "MM/YYYY"}
    "D/M/YYYY" {:month "M/YYYY"}
+   "DD/MM/YYYY" {:month "MM/YYYY"}
    "YYYY/M/D" {:month "YYYY/M"
                :quarter "YYYY - [Q]Q"}
    "YYYY/MM/DD" {:month "YYYY/MM"

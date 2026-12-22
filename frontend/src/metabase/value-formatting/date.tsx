@@ -45,8 +45,14 @@ const DATE_STYLE_TO_FORMAT: DATE_STYLE_TO_FORMAT_TYPE = {
   "M/D/YYYY": {
     month: "M/YYYY",
   },
+  "MM/DD/YYYY": {
+    month: "MM/YYYY",
+  },
   "D/M/YYYY": {
     month: "M/YYYY",
+  },
+  "DD/MM/YYYY": {
+    month: "MM/YYYY",
   },
   "YYYY/M/D": {
     month: "YYYY/M",
@@ -67,6 +73,12 @@ const DATE_STYLE_TO_FORMAT: DATE_STYLE_TO_FORMAT_TYPE = {
     month: "MMMM YYYY",
   },
 };
+
+const ZERO_PADDED_DATE_STYLES = new Set([
+  "MM/DD/YYYY",
+  "DD/MM/YYYY",
+  "YYYY/MM/DD",
+]);
 
 const DATE_RANGE_MONTH_PLACEHOLDER = "<MONTH>";
 
@@ -857,7 +869,7 @@ function getWeekFormatSpecsWithDateStyle(
   const D = "D";
   const Y = "YYYY";
 
-  // Handle numeric date formats (M/D/YYYY, D/M/YYYY, YYYY/M/D, YYYY/MM/DD)
+  // Handle numeric date formats (M/D/YYYY, D/M/YYYY, YYYY/M/D, and their zero-padded versions)
   if (dateStyle === "M/D/YYYY") {
     return [
       {
@@ -981,12 +993,12 @@ function getWeekFormatSpecsWithDateStyle(
         },
       },
     ];
-  } else if (dateStyle === "YYYY/MM/DD") {
-    const YMD = `${Y}${dateSeparator}MM${dateSeparator}DD`;
+  } else if (ZERO_PADDED_DATE_STYLES.has(dateStyle)) {
+    const fullDate = dateStyle.replace(/\//g, dateSeparator);
     return [
       {
         same: null,
-        format: [YMD, YMD],
+        format: [fullDate, fullDate],
         dashPad: " ",
         tests: {
           verbose: {
@@ -1416,7 +1428,9 @@ export function getDateStyleOptionsForUnit(
     dateStyleOption("D MMMM, YYYY", unit, abbreviate, separator),
     dateStyleOption("dddd, MMMM D, YYYY", unit, abbreviate, separator),
     dateStyleOption("M/D/YYYY", unit, abbreviate, separator),
+    dateStyleOption("MM/DD/YYYY", unit, abbreviate, separator),
     dateStyleOption("D/M/YYYY", unit, abbreviate, separator),
+    dateStyleOption("DD/MM/YYYY", unit, abbreviate, separator),
     dateStyleOption("YYYY/M/D", unit, abbreviate, separator),
     dateStyleOption("YYYY/MM/DD", unit, abbreviate, separator),
   ];

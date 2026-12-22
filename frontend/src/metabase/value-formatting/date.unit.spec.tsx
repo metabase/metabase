@@ -200,6 +200,29 @@ describe("YYYY/MM/DD date style", () => {
     expect(values("YYYY/MM/DD")).toEqual(["MMMM D, YYYY", "YYYY/MM/DD"]);
   });
 
+  it.each([
+    ["MM/DD/YYYY", "01-31-2018"],
+    ["DD/MM/YYYY", "31-01-2018"],
+  ])("should offer the zero-padded %s style", (style, name) => {
+    expect(getDateStyleOptionsForUnit("day", false, "-")).toContainEqual({
+      name,
+      value: style,
+    });
+  });
+
+  it.each([
+    ["MM/DD/YYYY", "01.01.2017 – 01.07.2017"],
+    ["DD/MM/YYYY", "01.01.2017 – 07.01.2017"],
+  ])("should format week ranges of %s in cells", (style, range) => {
+    expect(
+      formatDateTimeRangeWithUnit(["2017-01-01"], "week", {
+        type: "cell",
+        date_style: style,
+        date_separator: ".",
+      }),
+    ).toBe(range);
+  });
+
   it("should zero-pad days and months", () => {
     const options = { date_style: "YYYY/MM/DD", date_separator: "-" };
 
