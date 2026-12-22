@@ -8,6 +8,11 @@ import type Question from "metabase-lib/v1/Question";
 
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
 
+import {
+  type FilterBarOpenedTriggeredFrom,
+  trackFilterBarOpened,
+} from "./analytics";
+
 type FilterBarButtonProps = {
   question: Question;
   isExpanded: boolean;
@@ -36,14 +41,26 @@ export const FilterBarButton = ({
     return hasFilters ? t`Show filters` : t`Filter`;
   };
 
+  const handleExpand = (triggeredFrom: FilterBarOpenedTriggeredFrom) => {
+    trackFilterBarOpened(question, triggeredFrom);
+    onExpand();
+  };
+
+  const handleToggle = (triggeredFrom: FilterBarOpenedTriggeredFrom) => {
+    if (!isExpanded) {
+      trackFilterBarOpened(question, triggeredFrom);
+    }
+    onToggle();
+  };
+
   useRegisterShortcut([
     {
       id: "query-builder-visualization-open-filter",
-      perform: isExpanded ? onFocus : onExpand,
+      perform: isExpanded ? onFocus : () => handleExpand("keyboard_shortcut"),
     },
     {
       id: "query-builder-toggle-filter-bar",
-      perform: onToggle,
+      perform: () => handleToggle("keyboard_shortcut"),
     },
   ]);
 
@@ -69,7 +86,7 @@ export const FilterBarButton = ({
           </Badge>
         )
       }
-      onClick={isExpanded ? onCollapse : onExpand}
+      onClick={isExpanded ? onCollapse : () => handleExpand("filter_button")}
       data-testid="filters-visibility-control"
       data-expanded={isExpanded}
     >

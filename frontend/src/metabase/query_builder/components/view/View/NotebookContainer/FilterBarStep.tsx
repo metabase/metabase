@@ -20,6 +20,7 @@ export const FilterBarStep = ({
           <QueryFilterBar
             query={query}
             stageIndex={stageIndex}
+            location="notebook"
             autoFocus={isLastOpened}
             onChange={(query) => updateQuery(query, { keepOpen: true })}
           />

@@ -164,6 +164,13 @@ const toPill = (
       };
 };
 
+type QueryAdapterCallbacks = {
+  onCustomExpressionCreate?: () => void;
+};
+
+type QueryExternalEditorProps = ExternalEditorProps<Lib.FilterClause> &
+  QueryAdapterCallbacks;
+
 const renderExternalEditor = (
   query: Lib.Query,
   stageIndex: number,
@@ -173,7 +180,8 @@ const renderExternalEditor = (
     column: filterColumn,
     onChange,
     onClose,
-  }: ExternalEditorProps<Lib.FilterClause>,
+    onCustomExpressionCreate,
+  }: QueryExternalEditorProps,
 ) => {
   const handleChange = (filter: Lib.Filterable) =>
     onChange(toFilterClause(query, stageIndex, filter));
@@ -186,7 +194,12 @@ const renderExternalEditor = (
         clause={filter}
         expressionMode="filter"
         header={<ExpressionWidgetHeader onBack={onClose} />}
-        onChangeClause={(_name, clause) => handleChange(clause)}
+        onChangeClause={(_name, clause) => {
+          handleChange(clause);
+          if (!filter) {
+            onCustomExpressionCreate?.();
+          }
+        }}
         onClose={onClose}
       />
     ))
@@ -212,6 +225,7 @@ export const createQueryAdapter = (
   query: Lib.Query,
   stageIndexes: number[],
   dateFormatting?: DateFormattingSettings,
+  { onCustomExpressionCreate }: QueryAdapterCallbacks = {},
 ): FilterBarAdapter<Lib.FilterClause> => ({
   PopoverContext: StatsContextProvider,
   tree: (treeIndex) => {
@@ -224,7 +238,10 @@ export const createQueryAdapter = (
       toPill: (filter) => toPill(query, stageIndex, filter),
       formatValues: (parts) => formatValues(parts, dateFormatting),
       renderExternalEditor: (props) =>
-        renderExternalEditor(query, stageIndex, props),
+        renderExternalEditor(query, stageIndex, {
+          ...props,
+          onCustomExpressionCreate,
+        }),
       renderValuePicker: (props) => renderValuePicker(query, stageIndex, props),
     };
   },

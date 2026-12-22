@@ -29,6 +29,7 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import * as Analytics from "metabase/analytics";
 import { selectMetadataProvider } from "metabase/metadata-store";
 import type { State } from "metabase/redux/store";
 import { checkNotNull } from "metabase/utils/types";
@@ -110,7 +111,13 @@ const setup = async ({
       onChange(newQuery);
     };
     const filterQuery = Lib.ensureFilterStage(currentQuery);
-    return <QueryFilterBar query={filterQuery} onChange={handleChange} />;
+    return (
+      <QueryFilterBar
+        query={filterQuery}
+        location="question_header"
+        onChange={handleChange}
+      />
+    );
   };
 
   renderWithProviders(<Wrapper ref={hostRef} />, { storeInitialState: state });
@@ -516,6 +523,186 @@ describe("QueryFilterBar", () => {
 
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(within(getEditor()).getByText("(")).toBeInTheDocument();
+  });
+
+  describe("analytics", () => {
+    const setupTracking = () =>
+      jest.spyOn(Analytics, "trackSimpleEvent").mockClear();
+
+    const addTaxFilter = async () => {
+      await typeText("tax");
+      await userEvent.keyboard("{Enter}");
+      await typeText("greater than");
+      await userEvent.keyboard("{Enter}");
+      await typeText("5");
+      await userEvent.keyboard("{Enter}");
+    };
+
+    it("tracks an added filter once it is applied", async () => {
+      const trackSimpleEvent = setupTracking();
+      await setup();
+      await focusBar();
+      await typeText("tax");
+      await userEvent.keyboard("{Enter}");
+      expect(trackSimpleEvent).not.toHaveBeenCalled();
+
+      await typeText("greater than");
+      await userEvent.keyboard("{Enter}");
+      await typeText("5");
+      await userEvent.keyboard("{Enter}");
+
+      expect(trackSimpleEvent.mock.calls).toEqual([
+        [
+          {
+            event: "filter_bar_filter_added",
+            triggered_from: "question_header",
+            event_detail: "column",
+          },
+        ],
+      ]);
+    });
+
+    it("tracks an edited filter", async () => {
+      const trackSimpleEvent = setupTracking();
+      const { query } = createQueryWithNumberFilter({
+        operator: ">",
+        values: [5],
+      });
+      const { getNewQuery } = await setup({ query });
+
+      await editPill(0);
+      await typeText("7");
+      await userEvent.keyboard("{Enter}");
+
+      expect(Lib.filters(getNewQuery(), 0)).toHaveLength(1);
+      expect(trackSimpleEvent.mock.calls).toEqual([
+        [
+          {
+            event: "filter_bar_filter_edited",
+            triggered_from: "question_header",
+            event_detail: "column",
+          },
+        ],
+      ]);
+    });
+
+    it("tracks every filter removed by clearing the bar", async () => {
+      const trackSimpleEvent = setupTracking();
+      await setup({ query: createQueryWithOpaqueFilters(["Gi", "Ba"]) });
+
+      await userEvent.click(screen.getByLabelText("Clear all filters"));
+
+      const removedEvent = {
+        event: "filter_bar_filter_removed",
+        triggered_from: "question_header",
+        event_detail: "column",
+      };
+      expect(trackSimpleEvent.mock.calls).toEqual([
+        [removedEvent],
+        [removedEvent],
+      ]);
+    });
+
+    it("tracks a filter created in the custom expression editor", async () => {
+      const trackSimpleEvent = setupTracking();
+      await setup();
+      await focusBar();
+
+      await userEvent.click(screen.getByText("Custom expression"));
+      const input = await screen.findByTestId("custom-expression-query-editor");
+      await waitFor(() => expect(input).toHaveProperty("readOnly", false));
+      await userEvent.type(input, "[[Total] > 5");
+      await userEvent.tab();
+      const button = screen.getByRole("button", { name: "Done" });
+      await waitFor(() => expect(button).toBeEnabled());
+      await userEvent.click(button);
+
+      expect(trackSimpleEvent.mock.calls).toEqual([
+        [
+          {
+            event: "filter_bar_filter_added",
+            triggered_from: "question_header",
+            event_detail: "column",
+          },
+        ],
+        [
+          {
+            event: "filter_bar_custom_expression_created",
+            triggered_from: "question_header",
+          },
+        ],
+      ]);
+    });
+
+    it("tracks an edited custom expression by its kind before the edit", async () => {
+      const trackSimpleEvent = setupTracking();
+      const query = createQuery();
+      const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));
+      const { getNewQuery } = await setup({
+        query: Lib.filter(
+          query,
+          0,
+          Lib.expressionClause(">", [
+            findColumn("ORDERS", "TOTAL"),
+            findColumn("ORDERS", "DISCOUNT"),
+          ]),
+        ),
+      });
+
+      await editPill(0);
+      const input = await screen.findByTestId("custom-expression-query-editor");
+      await waitFor(() => expect(input).toHaveProperty("readOnly", false));
+      await userEvent.clear(input);
+      await userEvent.type(input, "[[Total] > 5");
+      await userEvent.tab();
+      const button = screen.getByRole("button", { name: "Update" });
+      await waitFor(() => expect(button).toBeEnabled());
+      await userEvent.click(button);
+
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Total is greater than 5",
+      ]);
+      expect(trackSimpleEvent.mock.calls).toEqual([
+        [
+          {
+            event: "filter_bar_filter_edited",
+            triggered_from: "question_header",
+            event_detail: "custom_expression",
+          },
+        ],
+      ]);
+    });
+
+    it("tracks the first OR", async () => {
+      const trackSimpleEvent = setupTracking();
+      await setup({ query: createQueryWithOpaqueFilters(["Gi"]) });
+      await focusBar();
+
+      await typeText("or");
+      await userEvent.keyboard("{Enter}");
+      await addTaxFilter();
+
+      expect(trackSimpleEvent.mock.calls.map(([{ event }]) => event)).toEqual([
+        "filter_bar_filter_added",
+        "filter_bar_or_added",
+      ]);
+    });
+
+    it("does not track filters changed outside the bar", async () => {
+      const trackSimpleEvent = setupTracking();
+      const { sendQuery } = await setup();
+
+      await sendQuery(createQueryWithOpaqueFilters(["Gi", "Ba"]));
+      expect(getPillTexts()).toHaveLength(2);
+      expect(trackSimpleEvent).not.toHaveBeenCalled();
+
+      await focusBar();
+      await addTaxFilter();
+
+      expect(trackSimpleEvent.mock.calls.map(([{ event }]) => event)).toEqual([
+        "filter_bar_filter_added",
+      ]);
+    });
   });
 
   describe("dates", () => {
