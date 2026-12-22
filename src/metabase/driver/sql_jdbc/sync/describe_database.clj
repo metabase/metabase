@@ -370,6 +370,10 @@
   "The time limit, in seconds, of a driver's row count estimate query."
   15)
 
+(def table-statistics-timeout-seconds
+  "The time limit, in seconds, of a driver's catalog query for the statistics of a table."
+  15)
+
 (mu/defn row-count-estimates :- [:map-of [:or :string [:sequential [:maybe :string]]] pos-int?]
   "A map of `(row-key row)` to the count `(row-count row)` of each of `rows`, without the rows whose count is nil or 0.
   An estimate of 0 counts as none, as on Postgres."

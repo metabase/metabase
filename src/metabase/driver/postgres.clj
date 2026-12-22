@@ -200,10 +200,6 @@
 
 ;;; ------------------------------------------------ Table statistics -----------------------------------------------
 
-(def ^:private table-statistics-timeout-seconds
-  "The time limit of the catalog query for the statistics of a table."
-  15)
-
 (def ^:private max-statistics-modified-fraction
   "The most of a table's rows that may have changed since its last `ANALYZE` for its statistics to be used."
   0.1)
@@ -272,7 +268,7 @@
   [database table]
   (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec database)
               [statistics-query (:schema table) (:name table)]
-              {:timeout     table-statistics-timeout-seconds
+              {:timeout     sql-jdbc.sync/table-statistics-timeout-seconds
                :identifiers u/->kebab-case-en}))
 
 (mu/defn- field-statistics :- [:map-of :metabase.lib.schema.id/field ::driver/table-statistics.field]
