@@ -289,6 +289,21 @@
                 (doseq [filters right]
                   (is (has-segment? filters segment-id)))))))))))
 
+(deftest required-filter-no-default-query-xray-test
+  (testing "no default value: an x-ray of a query with an aggregation gets the 400 that names the Table and the field"
+    (with-rollback-only-transaction
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                      (lib/aggregate (lib/count))
+                      (lib/breakout (lib.metadata/field mp (mt/id :orders :quantity))))]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query query}]
+          (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)})
+          (doseq [[description path] [["a question"      (str "question/" card-id)]
+                                      ["an ad-hoc query" (str "adhoc/" (magic.util/encode-base64-json query))]]]
+            (testing description
+              (is (= "Queries on Orders need a filter on Created At."
+                     (mt/user-http-request :crowberto :get 400 (str "automagic-dashboards/" path)))))))))))
+
 (deftest segment-xray-test
   (mt/with-temp [:model/Segment {segment-id :id} {:definition (segment-definition (mt/id :venues) (mt/id :venues :price) 10)}]
     (testing "GET /api/automagic-dashboards/segment/:id"
