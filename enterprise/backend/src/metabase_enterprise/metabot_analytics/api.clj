@@ -74,7 +74,8 @@
    One row per successful query-construction tool call. Errored calls are
    filtered out at the extractor."
   [:map
-   [:tool        (into [:enum] (sort metabot.tools/query-generation-tool-names))]
+   ;; A `run_query` call that builds a new notebook query is a row too.
+   [:tool        (into [:enum] (sort (conj metabot.tools/query-generation-tool-names "run_query")))]
    [:call_id     [:maybe :string]]
    [:message_id  ms/PositiveInt]
    [:query_id    [:maybe :string]]
