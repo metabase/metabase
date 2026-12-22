@@ -368,7 +368,6 @@
         unconnected  (remove (fn [[dashcard card]] (connected [(:id dashcard) (:id card)])) cards)
         {:keys [lines fields]} (connection-lines pairs)
         limiting     (keep #(u/find-first-map parameters [:id] %) filteringParameters)
-        card-source? (= :card (some-> (:values_source_type parameter) keyword))
         no-list      (no-list-widget parameter pairs)]
     (concat
      [(dashboard-label dashboard)
@@ -394,18 +393,19 @@
           (str "Note: The connected columns are foreign keys to the column with field id " key-id ", or that column: "
                "the usual way to connect one filter to cards on different tables.")
           "Note: The connected cards use different columns. A value of one column can be missing in the other.")])
-     (when (and (nil? (:values_source_type parameter)) (not no-list))
-       (cond
-         (and (seq pairs) (empty? fields))
-         [(str "Note: The filter is connected to no table column, so with values from the connected columns it shows "
-               "no dropdown list.")]
+     (when-not no-list
+       (case (some-> (:values_source_type parameter) keyword)
+         nil   (cond
+                 (and (seq pairs) (empty? fields))
+                 [(str "Note: The filter is connected to no table column, so with values from the connected columns it "
+                       "shows no dropdown list.")]
 
-         (not-every? #(= :list (:effective_has_field_values %)) fields)
-         [(str "Note: With values from the connected columns, a filter shows a dropdown list only when every connected "
-               "column has the Filtering \"A list of all values\".")]))
-     (when (and card-source? (not no-list))
-       [(str "Note: A signed-in person who cannot view the collection of the source question does not get its list. "
-             "Public links and guest or static embeds skip that check.")]))))
+                 (not-every? #(= :list (:effective_has_field_values %)) fields)
+                 [(str "Note: With values from the connected columns, a filter shows a dropdown list only when every "
+                       "connected column has the Filtering \"A list of all values\".")])
+         :card [(str "Note: A signed-in person who cannot view the collection of the source question does not get its "
+                     "list. Public links and guest or static embeds skip that check.")]
+         nil)))))
 
 (defn- dashboard-status [dashboard-id selector]
   (let [dashboard  (tools/with-entity {:kind :dashboard :id dashboard-id}

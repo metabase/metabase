@@ -16,6 +16,7 @@
    [metabase.dashboards.schema]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -476,17 +477,16 @@
   "Whether a filter of `card` on the custom column that the normalized `target` names finds the custom column."
   [{:keys [dataset_query], card-type :type} :- [:maybe :metabase.queries.schema/card]
    target                                   :- ::lib.schema.parameter/target]
-  (let [explicit-stage? (some? (:stage-number (lib/parameter-target-dimension-options target)))
-        stage-number    (lib/parameter-target-stage-number target)]
-    (boolean
-     (when (and (seq dataset_query)
-                (< -1 stage-number (lib/stage-count dataset_query))
-                ;; an explicit stage of a model or a metric filters its results, in a stage that has no custom columns
-                (or (not explicit-stage?) (= :question card-type)))
-       ;; only the stage of the target counts: a filter on a custom column of an earlier stage or of the source question
-       ;; fails, or gives no rows
-       (some #(= (lib/parameter-target-expression-name target) (:lib/expression-name (lib/options %)))
-             (lib/expressions dataset_query stage-number))))))
+  (let [explicit-stage (:stage-number (lib/parameter-target-dimension-options target))
+        stage-number   (or explicit-stage 0)]
+    (and (boolean (seq dataset_query))
+         (< -1 stage-number (lib/stage-count dataset_query))
+         ;; an explicit stage of a model or a metric filters its results, in a stage that has no custom columns
+         (or (nil? explicit-stage) (= :question card-type))
+         ;; only the stage of the target counts: a filter on a custom column of an earlier stage or of the source
+         ;; question fails, or gives no rows
+         (some? (lib.expression/maybe-resolve-expression dataset_query stage-number
+                                                         (lib/parameter-target-expression-name target))))))
 
 (mu/defn dashcard-mapping-targets :- [:sequential [:map {:closed true}
                                                    [:kind        ::mapping-target-kind]
