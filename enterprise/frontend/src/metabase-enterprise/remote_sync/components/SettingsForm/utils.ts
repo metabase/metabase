@@ -29,6 +29,7 @@ export function isSyncableRootCollection(collection: CollectionItem): boolean {
 export function getInitialValues(
   settings: EnterpriseSettings,
   collections: CollectionItem[],
+  { hasBundledCustomViz }: { hasBundledCustomViz: boolean },
 ): SettingsFormValues {
   return {
     url: settings["git-sync-url"] ?? "",
@@ -45,9 +46,12 @@ export function getInitialValues(
     syncTransforms: settings["git-sync-enabled"]
       ? Boolean(settings["git-sync-transforms"])
       : true,
+    // A new setup starts it off when plugins were uploaded here: syncing them
+    // before they're pushed would let a forced pull delete them.
     syncCustomViz: settings["token-features"]["custom-viz-available"]
-      ? !settings["git-sync-enabled"] ||
-        Boolean(settings["git-sync-custom-viz"])
+      ? settings["git-sync-enabled"]
+        ? Boolean(settings["git-sync-custom-viz"])
+        : !hasBundledCustomViz
       : undefined,
     collectionIds: Object.fromEntries(
       collections.map((collection) => [

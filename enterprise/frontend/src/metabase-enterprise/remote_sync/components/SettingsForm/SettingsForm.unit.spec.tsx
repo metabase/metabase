@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionItemsEndpoint,
+  setupCustomVizPluginsEndpoint,
   setupPropertiesEndpoints,
   setupRemoteSyncCurrentTaskEndpoint,
   setupRemoteSyncHasSyncedContentEndpoint,
@@ -23,6 +24,7 @@ import { reinitialize } from "metabase/plugins";
 import { useGetSettingsQuery } from "metabase/settings";
 import type {
   CollectionItem,
+  CustomVizPlugin,
   GitSyncMode,
   RemoteSyncTaskId,
   RemoteSyncType,
@@ -31,6 +33,7 @@ import type {
 import {
   createMockCollection,
   createMockCollectionItem,
+  createMockCustomVizPlugin,
   createMockRemoteSyncCardData,
   createMockRemoteSyncDashboardData,
   createMockRemoteSyncItem,
@@ -125,6 +128,7 @@ type SetupOpts = {
   markOfficial?: boolean;
   hasCustomViz?: boolean;
   syncCustomViz?: boolean;
+  customVizPlugins?: CustomVizPlugin[];
 };
 
 // The app subscribes to the session properties at its root, so they refetch
@@ -156,6 +160,7 @@ function setup({
   markOfficial = true,
   hasCustomViz = false,
   syncCustomViz = false,
+  customVizPlugins = [],
 }: SetupOpts = {}) {
   const settings = createMockSettings({
     "show-metabase-links": showMetabaseLinks,
@@ -203,6 +208,7 @@ function setup({
     });
   }
   setupRemoteSyncCurrentTaskEndpoint();
+  setupCustomVizPluginsEndpoint(customVizPlugins);
   if (hasSyncedContentError) {
     setupRemoteSyncHasSyncedContentEndpointError();
   } else {
@@ -843,6 +849,50 @@ describe("SettingsForm", () => {
     expect(await getSettingsRequestBody()).toMatchObject({
       "git-sync-custom-viz": true,
     });
+  });
+
+  it("doesn't sync custom visualizations of new setups that have plugins uploaded here", async () => {
+    setup({
+      hasCustomViz: true,
+      customVizPlugins: [
+        createMockCustomVizPlugin({ bundle_hash: null, dev_only: true }),
+        createMockCustomVizPlugin({ id: 2, identifier: "uploaded" }),
+      ],
+    });
+
+    await userEvent.type(
+      await screen.findByLabelText("Repository URL"),
+      REPOSITORY_URL,
+    );
+    await userEvent.click(screen.getByRole("radio", { name: /Read-write/ }));
+    expect(
+      await screen.findByLabelText("Sync custom visualizations"),
+    ).not.toBeChecked();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up git integration" }),
+    );
+
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "git-sync-custom-viz": false,
+    });
+  });
+
+  it("syncs custom visualizations of new setups that have only dev plugins", async () => {
+    setup({
+      hasCustomViz: true,
+      customVizPlugins: [
+        createMockCustomVizPlugin({ bundle_hash: null, dev_only: true }),
+      ],
+    });
+
+    await userEvent.type(
+      await screen.findByLabelText("Repository URL"),
+      REPOSITORY_URL,
+    );
+    await userEvent.click(screen.getByRole("radio", { name: /Read-write/ }));
+    expect(
+      await screen.findByLabelText("Sync custom visualizations"),
+    ).toBeChecked();
   });
 
   it("syncs custom visualizations of existing setups that didn't sync them when asked", async () => {
