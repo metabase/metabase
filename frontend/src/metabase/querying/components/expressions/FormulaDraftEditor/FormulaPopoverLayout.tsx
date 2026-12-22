@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
+import CS from "metabase/css/core/bordered.module.css";
 import { ActionIcon, Box, Center, Flex, Icon, Tooltip } from "metabase/ui";
 
 type FormulaPopoverLayoutProps = {
@@ -14,10 +15,17 @@ export function FormulaPopoverLayout({
 }: FormulaPopoverLayoutProps) {
   const backLabel = t`Back to the list of columns`;
   return (
-    <Flex align="flex-start">
-      <Center flex="none" h="4rem" pl="sm">
+    <Flex align="stretch">
+      <Center flex="none" className={CS.borderRight}>
         <Tooltip label={backLabel}>
-          <ActionIcon variant="subtle" aria-label={backLabel} onClick={onBack}>
+          <ActionIcon
+            variant="subtle"
+            aria-label={backLabel}
+            onClick={onBack}
+            size="sm"
+            w="2rem"
+            h="100%"
+          >
             <Icon name="chevronleft" />
           </ActionIcon>
         </Tooltip>
