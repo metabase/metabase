@@ -244,9 +244,9 @@
 (def ^:private tool-result-messages
   "A conversation that continues after a tool call, as the agent loop sends one: without the model's reasoning."
   (conj adapter/probe-messages
-        ;; Mistral takes only IDs of 9 letters and digits
         {:role       "assistant"
          :content    nil
+         ;; Mistral takes only IDs of 9 letters and digits
          :tool_calls [{:id       "call00001"
                        :type     "function"
                        :function {:name      "record_table_name"
@@ -653,6 +653,7 @@
   Opts map takes `:credentials` (`{:base-url ... :api-key ...}`) from the connection serving this
   request, and throws without a base URL.
   `:ai-proxy?` is not supported and throws when true.
+  A required tool call is asked for with `auto` when the model rejects a forced one, so the reply may not call a tool.
   Reads the served context window first, through [[served-max-model-len]]'s cache, to size `max_tokens`."
   [{:keys [provider copy temperature? rejects-forced-calls?]} :- Server
    {:keys [model credentials] :as opts}                       :- core/LLMRequestOpts]

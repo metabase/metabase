@@ -1320,8 +1320,8 @@
         (is (re-find #"vLLM rejected the request" (ex-message e)))
         (is (= :provider-api-error (:error-code (ex-data e))))))))
 
-(deftest preflight-rejects-a-server-that-rejects-tool-choice-test
-  (testing "vLLM has to take forced tool calls, so an error about `tool_choice` fails the connection"
+(deftest preflight-rejects-a-server-that-refuses-forced-calls-test
+  (testing "vLLM has to take forced tool calls, so refusing one fails the connection"
     (mt/with-dynamic-fn-redefs [http/request (fn [{:keys [url body]}]
                                                (cond
                                                  (re-find #"/models$" (str url))
@@ -1339,7 +1339,7 @@
       (is (thrown-with-msg?
            clojure.lang.ExceptionInfo
            #"vLLM rejected the request.*tool_choice is not supported"
-           (vllm/list-models {:credentials credentials :probe? true}))))))
+           (vllm/list-models {:credentials credentials, :probe? true}))))))
 
 (deftest preflight-accepts-a-catalog-without-a-context-window-test
   (testing "`max_model_len` is vLLM's own field: Ollama, LM Studio, and TGI omit it. The floor is
