@@ -39,7 +39,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.util.memoize :as memoize]
-   [metabase.util.performance :refer [empty? mapv get-in not-empty]]
+   [metabase.util.performance :refer [empty? every? mapv get-in not-empty]]
    [next.jdbc :as next.jdbc])
   (:import
    (com.microsoft.sqlserver.jdbc ISQLServerConnection)
@@ -1124,80 +1124,93 @@
 
 ;;; ------------------------------------------------ Table statistics -----------------------------------------------
 
-(def ^:private table-statistics-timeout-seconds
-  "The time limit of the catalog query for the statistics of a table."
-  15)
-
 (def ^:private max-statistics-modified-fraction
-  "The most of a statistic's rows that may have changed since it was updated for it to be used."
+  "The largest fraction of a statistic's rows that may have changed since the statistic was last updated, for the
+  statistic to be used."
   0.1)
 
-(defn- statistics-rows
-  "For each statistic of `table` and the column it starts with: its rows, the changes since it was updated, and from
-  its histogram the distinct values that are not NULL (each step's key and the distinct values between steps) and the
-  rows that are NULL (the step whose key is NULL)."
-  [database table]
+(def ^:private statistics-query
+  "The SQL of [[statistics-rows]], with the parameters schema and table name."
+  (str "SELECT c.name AS column_name, sp.rows, sp.rows_sampled, sp.modification_counter,"
+       " x.distinct_count, x.null_rows"
+       " FROM sys.stats s"
+       ;; the first key column of an index: for a clustered index, `stats_column_id` follows the order of the table's
+       ;; columns, not of the key
+       " LEFT JOIN sys.index_columns ic ON ic.object_id = s.object_id AND ic.index_id = s.stats_id"
+       " AND ic.key_ordinal = 1"
+       " JOIN sys.stats_columns sc ON sc.object_id = s.object_id AND sc.stats_id = s.stats_id"
+       " AND ((ic.column_id IS NULL AND sc.stats_column_id = 1) OR sc.column_id = ic.column_id)"
+       " JOIN sys.columns c ON c.object_id = sc.object_id AND c.column_id = sc.column_id"
+       " CROSS APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) sp"
+       " CROSS APPLY (SELECT SUM(CASE WHEN h.range_high_key IS NULL THEN 0"
+       "                         ELSE h.distinct_range_rows + 1 END) AS distinct_count,"
+       "                     SUM(CASE WHEN h.range_high_key IS NULL THEN h.equal_rows ELSE 0 END) AS null_rows"
+       "              FROM sys.dm_db_stats_histogram(s.object_id, s.stats_id) h) x"
+       ;; a filtered statistic covers only some of the rows
+       " WHERE s.object_id = OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?)) AND s.has_filter = 0"
+       ;; the change counter of a memory-optimized table starts again at 0 when the database restarts
+       " AND ISNULL(OBJECTPROPERTY(s.object_id, 'TableIsMemoryOptimized'), 0) = 0"))
+
+(mu/defn- statistics-rows :- [:sequential :map]
+  "One row for each statistic of `table` that has no filter, with kebab-case keys: `:column-name`, the column its
+  histogram is on; `:rows`, the table's rows when the statistic was updated; `:rows-sampled`; `:modification-counter`,
+  the changes to that column since; and from the histogram, `:distinct-count`, the distinct values that are not NULL,
+  and `:null-rows`, the rows that are NULL. None for a memory-optimized table."
+  [database :- :map
+   table    :- :map]
   (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec database)
-              [(str "SELECT c.name AS column_name, sp.rows, sp.rows_sampled, sp.modification_counter,"
-                    " x.distinct_count, x.null_rows"
-                    " FROM sys.stats s"
-                    ;; the first key column of an index: for a clustered index, `stats_column_id` follows the order
-                    ;; of the table's columns, not of the key
-                    " LEFT JOIN sys.index_columns ic ON ic.object_id = s.object_id AND ic.index_id = s.stats_id"
-                    " AND ic.key_ordinal = 1"
-                    " JOIN sys.stats_columns sc ON sc.object_id = s.object_id AND sc.stats_id = s.stats_id"
-                    " AND ((ic.column_id IS NULL AND sc.stats_column_id = 1) OR sc.column_id = ic.column_id)"
-                    " JOIN sys.columns c ON c.object_id = sc.object_id AND c.column_id = sc.column_id"
-                    " CROSS APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) sp"
-                    " CROSS APPLY (SELECT SUM(CASE WHEN h.range_high_key IS NULL THEN 0"
-                    "                              ELSE h.distinct_range_rows + 1 END) AS distinct_count,"
-                    "                     SUM(CASE WHEN h.range_high_key IS NULL THEN h.equal_rows ELSE 0 END)"
-                    "                     AS null_rows"
-                    "              FROM sys.dm_db_stats_histogram(s.object_id, s.stats_id) h) x"
-                    ;; a filtered statistic covers only some of the rows
-                    " WHERE s.object_id = OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?)) AND s.has_filter = 0")
-               (:schema table) (:name table)]
-              {:timeout table-statistics-timeout-seconds}))
+              [statistics-query (:schema table) (:name table)]
+              {:timeout     sql-jdbc.sync/table-statistics-timeout-seconds
+               :identifiers u/->kebab-case-en}))
 
-(defn- fresh-statistic?
+(mu/defn- fresh-statistic? :- :boolean
   "Whether a statistic has rows and at most [[max-statistics-modified-fraction]] of them changed since it was updated."
-  [{:keys [rows modification_counter]}]
-  (and (some-> rows pos?)
-       (<= (or modification_counter 0) (* max-statistics-modified-fraction rows))))
+  [{:keys [rows modification-counter]} :- :map]
+  (boolean (and (some-> rows pos?)
+                (<= (or modification-counter 0) (* max-statistics-modified-fraction rows)))))
 
-(defn- column-fingerprint
-  "The partial fingerprint of a column from its statistic: the histogram's distinct count does not count NULL, and a
-  fingerprint does, so a column with NULLs gets one more."
-  [{:keys [rows distinct_count null_rows]}]
-  (let [nulls (some-> null_rows double)]
-    {:global (cond-> {}
-               nulls
-               ;; at most 1: the histogram of a sampled statistic holds scaled values, which are rounded
-               (assoc :nil% (min 1.0 (/ nulls (double rows))))
+(mu/defn- ->long :- [:maybe :int]
+  "`n` rounded to a long, or nil when it is nil or outside the range of a long."
+  [n :- [:maybe number?]]
+  (when (and n (<= Long/MIN_VALUE n Long/MAX_VALUE))
+    (if (integer? n) (long n) (Math/round (double n)))))
 
-               (some-> distinct_count pos?)
-               (assoc :distinct-count (+ (Math/round (double distinct_count)) (if (some-> nulls pos?) 1 0))))}))
+(mu/defn- column-fingerprint :- [:maybe ::driver/table-statistics.fingerprint]
+  "The partial fingerprint of a column from its statistic. The histogram's distinct count does not count NULL, and a
+  fingerprint does, so a column with NULLs gets one more. The row counts of a sampled statistic are scaled estimates,
+  so they are rounded. Nil when a number is missing or outside the range of a long, when the NULL rows are more than
+  the rows, or when the distinct count is more than the rows that are not NULL."
+  [{:keys [rows distinct-count null-rows]} :- :map]
+  (let [[rows distinct-count nulls :as numbers] (map ->long [rows distinct-count null-rows])]
+    (when (and (every? some? numbers)
+               (pos? rows)
+               (<= nulls rows)
+               (<= distinct-count (- rows nulls)))
+      {:global (cond-> {:nil% (/ (double nulls) rows)}
+                 (pos? distinct-count) (assoc :distinct-count (+ distinct-count (if (pos? nulls) 1 0))))})))
 
-;; The histograms exist only for the columns that an index or a statistic starts with: index keys, and the columns that
-;; queries filtered on when automatic statistics are on. A column with several statistics gets the one that read the
-;; most rows. `last_updated` has no time zone, so the origin has no time. A statistic is a sample unless it was built
-;; with a full scan, and its distinct counts are estimates.
-(defmethod driver/table-statistics :sqlserver
+(mu/defn- statistic-origin :- ::driver/table-statistics.origin
+  "The origin of the answer from a statistic. A statistic built from all the rows still estimates its distinct counts.
+  `last_updated` has no time zone, so the origin has no `:collected-at`."
+  [{:keys [rows rows-sampled]} :- :map]
+  {:source :catalog
+   :kind   (if (some-> rows-sampled (< rows)) :sampled :estimate)})
+
+;; Only the first column of a statistic has a histogram: the first key column of each index, and the columns with
+;; automatic or user-created statistics. A column with several statistics gets the one that read the most rows.
+(mu/defmethod driver/table-statistics :sqlserver :- ::driver/table-statistics.result
   [_driver database table fields {:keys [want]}]
-  (if (or (empty? want) (contains? want :fingerprint))
-    (let [rows     (filterv fresh-statistic? (statistics-rows database table))
-          origin   {:source :catalog :kind :estimate}
-          by-name  (update-vals (group-by :column_name rows) #(apply max-key (fn [r] (or (:rows_sampled r) 0)) %))
-          by-field (into {}
-                         (keep (fn [{:keys [id] field-name :name}]
-                                 (when-let [stats (by-name field-name)]
-                                   (let [fingerprint (column-fingerprint stats)]
-                                     (when (seq (:global fingerprint))
-                                       [id {:fingerprint fingerprint :origin origin}])))))
-                         fields)]
-      (cond-> {}
-        (seq by-field) (assoc :fields by-field)))
-    {}))
+  (let [rows     (when (or (empty? want) (contains? want :fingerprint))
+                   (filterv fresh-statistic? (statistics-rows database table)))
+        by-name  (u/index-by :column-name (sort-by #(or (:rows-sampled %) 0) rows))
+        by-field (into {}
+                       (keep (fn [{:keys [id] field-name :name}]
+                               (when-let [statistic (by-name field-name)]
+                                 (when-let [fingerprint (column-fingerprint statistic)]
+                                   [id {:fingerprint fingerprint :origin (statistic-origin statistic)}]))))
+                       fields)]
+    (cond-> {}
+      (seq by-field) (assoc :fields by-field))))
 
 ;; From the dox:
 ;;

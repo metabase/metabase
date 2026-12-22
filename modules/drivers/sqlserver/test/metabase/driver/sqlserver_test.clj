@@ -15,6 +15,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
+   [metabase.driver.common.table-rows-sample :as table-rows-sample]
    [metabase.driver.common.table-rows-sample-test :as table-rows-sample-test]
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql-jdbc :as driver.sql-jdbc]
@@ -39,6 +40,7 @@
    [metabase.query-processor.test-util :as qp.test-util]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.sql-tools.settings :as sql-tools.settings]
+   [metabase.sync.analyze.fingerprint :as sync.fingerprint]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
@@ -49,6 +51,7 @@
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli.registry :as mr]
+   [metabase.warehouse-schema.models.field :as field]
    [next.jdbc]
    [toucan2.core :as t2]))
 
@@ -2482,153 +2485,313 @@
         (testing "the driver declines, so that sync reads the first rows, when there is no row count estimate"
           (is (= {:method :first-rows :sqls []} (sample {:rows 100 :row-count nil}))))))))
 
-(defn- do-with-stats-table!
-  "Create the table `kb_stats` with 1,000 rows, `id` the key and `a` with 9 values and NULL in a tenth of the rows,
-  with full statistics on both when `statistics?`, and call `f` with the Lib database, a spec, its Table and Fields."
-  [statistics? f]
+(defn- numbers-sql
+  "A query of the numbers 1 to `n`, as the column `n`."
+  [n]
+  (str "SELECT TOP " n " ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n"
+       " FROM sys.all_objects a CROSS JOIN sys.all_objects b"))
+
+(defn- do-with-table!
+  "Create the table `dbo.<table-name>` with the column definitions `columns`, call `(f database spec)` with the Lib
+  database and a spec, and drop the table."
+  [table-name columns f]
   (let [database (lib.metadata/database (mt/metadata-provider))
-        spec     (sql-jdbc.conn/db->pooled-connection-spec database)]
-    (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_stats"])
-    (jdbc/execute! spec ["CREATE TABLE dbo.kb_stats (id INT PRIMARY KEY, a INT NULL)"])
+        spec     (sql-jdbc.conn/db->pooled-connection-spec database)
+        drop!    #(jdbc/execute! spec [(str "DROP TABLE IF EXISTS dbo." table-name)])]
+    (drop!)
+    (jdbc/execute! spec [(str "CREATE TABLE dbo." table-name " (" columns ")")])
     (try
-      (jdbc/execute! spec [(str "INSERT INTO dbo.kb_stats SELECT n, CASE WHEN n % 10 = 0 THEN NULL ELSE n % 10 END"
-                                " FROM (SELECT TOP 1000 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n"
-                                "       FROM sys.all_objects a CROSS JOIN sys.all_objects b) x")])
-      (when statistics?
-        (jdbc/execute! spec ["CREATE STATISTICS kb_stats_a ON dbo.kb_stats (a) WITH FULLSCAN"])
-        (jdbc/execute! spec ["UPDATE STATISTICS dbo.kb_stats WITH FULLSCAN"]))
-      (mt/with-temp [:model/Table table {:db_id (mt/id) :name "kb_stats" :schema "dbo"}
-                     :model/Field id    {:table_id (:id table) :name "id" :base_type :type/Integer :database_type "int"}
-                     :model/Field a     {:table_id (:id table) :name "a" :base_type :type/Integer :database_type "int"}]
-        (f database spec table [id a]))
+      (f database spec)
       (finally
-        (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_stats"])))))
+        (drop!)))))
+
+(defn- table-statistics-of
+  "The `:fields` of the answer of `table-statistics` for the columns `columns` of `dbo.<table-name>`, by column name.
+  `opts` are the method's options, `{:max-cost :metadata}` by default."
+  ([database table-name columns]
+   (table-statistics-of database table-name columns {:max-cost :metadata}))
+  ([database table-name columns opts]
+   (mt/with-temp [:model/Table table {:db_id (u/the-id database) :name table-name :schema "dbo"}]
+     (let [fields (t2/insert-returning-instances! :model/Field
+                                                  (for [column columns]
+                                                    (merge (mt/with-temp-defaults :model/Field)
+                                                           {:table_id (:id table) :name column})))]
+       (update-keys (:fields (driver/table-statistics :sqlserver database table fields opts))
+                    (u/index-by :id :name fields))))))
+
+(defn- global-of
+  "The `:global` fingerprint of each column of `answers`, the result of [[table-statistics-of]]."
+  [answers]
+  (update-vals answers #(get-in % [:fingerprint :global])))
+
+(defn- do-with-sightings!
+  "Create the table `dbo.kb_sightings` with 1,000 rows, `id` the key and `flock` with 9 values and NULL in a tenth of
+  the rows, with full statistics on both when `statistics?`, and call `(f database spec)`."
+  [statistics? f]
+  (do-with-table!
+   "kb_sightings" "id INT PRIMARY KEY, flock INT NULL"
+   (fn [database spec]
+     (jdbc/execute! spec [(str "INSERT INTO dbo.kb_sightings SELECT n, CASE WHEN n % 10 = 0 THEN NULL ELSE n % 10 END"
+                               " FROM (" (numbers-sql 1000) ") x")])
+     (when statistics?
+       (jdbc/execute! spec ["CREATE STATISTICS kb_sightings_flock ON dbo.kb_sightings (flock) WITH FULLSCAN"])
+       (jdbc/execute! spec ["UPDATE STATISTICS dbo.kb_sightings WITH FULLSCAN"]))
+     (f database spec))))
+
+(defn- insert-flock-42!
+  "Insert 50 rows with a tenth value of `flock`, 42, into `dbo.kb_sightings`."
+  [spec]
+  (jdbc/execute! spec [(str "INSERT INTO dbo.kb_sightings SELECT 1000 + n, 42 FROM (" (numbers-sql 50) ") x")]))
 
 (deftest table-statistics-test
   (mt/test-driver :sqlserver
     (is (driver.u/supports? :sqlserver :table-statistics (mt/db)))
-    (testing "the histograms of the statistics: distinct counts and nil fractions of the columns that have them"
-      (do-with-stats-table!
+    (testing "the histograms of full-scan statistics: distinct counts and nil fractions"
+      (do-with-sightings!
        true
-       (fn [database _spec table [id a]]
-         (let [answer (driver/table-statistics :sqlserver database table [id a] {:max-cost :metadata})]
-           (is (mr/validate ::driver/table-statistics.result answer))
-           (is (= 1000 (get-in answer [:fields (:id id) :fingerprint :global :distinct-count])))
-           (testing "a distinct count that counts NULL as a value, as a sample does"
-             (is (= 10 (get-in answer [:fields (:id a) :fingerprint :global :distinct-count]))))
-           (is (= 0.1 (get-in answer [:fields (:id a) :fingerprint :global :nil%])))
-           (is (= {:source :catalog :kind :estimate} (get-in answer [:fields (:id a) :origin])))))))
+       (fn [database _spec]
+         (let [answers (table-statistics-of database "kb_sightings" ["id" "flock"])]
+           (is (mr/validate [:map-of :string ::driver/table-statistics.field] answers))
+           (is (= {"id"    {:distinct-count 1000 :nil% 0.0}
+                   ;; a distinct count that counts NULL as a value, as a sample does
+                   "flock" {:distinct-count 10 :nil% 0.1}}
+                  (global-of answers)))
+           (is (= {:source :catalog :kind :estimate} (get-in answers ["flock" :origin])))))))))
+
+(deftest table-statistics-wants-test
+  (mt/test-driver :sqlserver
     (testing "nothing that is not wanted: the method gives no row count"
-      (do-with-stats-table!
+      (do-with-sightings!
        true
-       (fn [database _spec table fields]
-         (is (= {} (driver/table-statistics :sqlserver database table fields {:max-cost :metadata :want #{:row-count}})))
-         (is (= {} (driver/table-statistics :sqlserver database table fields {:max-cost :metadata :want #{:values}})))
-         (is (= #{:fields} (set (keys (driver/table-statistics :sqlserver database table fields
-                                                               {:max-cost :metadata :want #{:fingerprint}}))))))))
+       (fn [database _spec]
+         (let [answer (fn [want]
+                        (mt/with-temp [:model/Table table {:db_id (mt/id) :name "kb_sightings" :schema "dbo"}
+                                       :model/Field id    {:table_id (:id table) :name "id"}]
+                          (driver/table-statistics :sqlserver database table [id] {:max-cost :metadata :want want})))]
+           (is (= {} (answer #{:row-count})))
+           (is (= {} (answer #{:values})))
+           (is (= #{:fields} (set (keys (answer #{:fingerprint})))))))))))
+
+(deftest table-statistics-of-the-statistic-that-read-the-most-rows-test
+  (mt/test-driver :sqlserver
     (testing "a column with two statistics: the one that read the most rows"
-      (do-with-stats-table!
-       true
-       (fn [database spec table [_id a :as fields]]
-         ;; 50 more rows with an eleventh value leave the first statistic fresh, and the second one counts them
-         (jdbc/execute! spec [(str "INSERT INTO dbo.kb_stats SELECT n, 42"
-                                   " FROM (SELECT TOP 50 1000 + ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n"
-                                   "       FROM sys.all_objects) x")])
-         (jdbc/execute! spec ["CREATE STATISTICS kb_stats_a2 ON dbo.kb_stats (a) WITH FULLSCAN"])
-         (is (= 11 (get-in (driver/table-statistics :sqlserver database table fields {:max-cost :metadata})
-                           [:fields (:id a) :fingerprint :global :distinct-count]))))))
+      (testing "when it is the newer one"
+        (do-with-sightings!
+         true
+         (fn [database spec]
+           ;; 50 more rows leave the first statistic fresh, and the second one counts them
+           (insert-flock-42! spec)
+           (jdbc/execute! spec ["CREATE STATISTICS kb_sightings_flock2 ON dbo.kb_sightings (flock) WITH FULLSCAN"])
+           (is (= 11 (get-in (global-of (table-statistics-of database "kb_sightings" ["flock"]))
+                             ["flock" :distinct-count]))))))
+      (testing "when it is the older one"
+        (do-with-sightings!
+         true
+         (fn [database spec]
+           ;; the newer statistic reads 1,000 rows; after 50 more rows, the older one reads 1,050
+           (jdbc/execute! spec ["CREATE STATISTICS kb_sightings_flock2 ON dbo.kb_sightings (flock) WITH FULLSCAN"])
+           (insert-flock-42! spec)
+           (jdbc/execute! spec ["UPDATE STATISTICS dbo.kb_sightings kb_sightings_flock WITH FULLSCAN"])
+           (is (= 11 (get-in (global-of (table-statistics-of database "kb_sightings" ["flock"]))
+                             ["flock" :distinct-count])))))))))
+
+(deftest table-statistics-of-a-column-without-statistics-test
+  (mt/test-driver :sqlserver
     (testing "a column with no statistics: nothing for it"
-      (do-with-stats-table!
+      (do-with-sightings!
        false
-       (fn [database _spec table [_id a]]
-         (is (nil? (get-in (driver/table-statistics :sqlserver database table [a] {:max-cost :metadata})
-                           [:fields (:id a)]))))))
-    (testing "a statistic that changed much since it was updated: nothing for its column"
-      (do-with-stats-table!
+       (fn [database _spec]
+         (is (= {} (table-statistics-of database "kb_sightings" ["flock"]))))))))
+
+(deftest table-statistics-of-stale-statistics-test
+  (mt/test-driver :sqlserver
+    (testing "a statistic with half of its rows changed since it was updated: nothing for its column"
+      (do-with-sightings!
        true
-       (fn [database spec table [id a :as fields]]
-         (jdbc/execute! spec ["UPDATE dbo.kb_stats SET a = 1 WHERE id <= 500"])
-         (let [answer (driver/table-statistics :sqlserver database table fields {:max-cost :metadata})]
-           (is (nil? (get-in answer [:fields (:id a)])))
+       (fn [database spec]
+         (jdbc/execute! spec ["UPDATE dbo.kb_sightings SET flock = 1 WHERE id <= 500"])
+         (let [answers (table-statistics-of database "kb_sightings" ["id" "flock"])]
+           (is (not (contains? answers "flock")))
            (testing "SQL Server counts the changes for each statistic, so the key's statistic is still fresh"
-             (is (= 1000 (get-in answer [:fields (:id id) :fingerprint :global :distinct-count]))))))))))
+             (is (= 1000 (get-in (global-of answers) ["id" :distinct-count]))))))))))
 
-(deftest table-statistics-of-index-keys-test
+(deftest table-statistics-freshness-limit-test
   (mt/test-driver :sqlserver
-    (let [database (lib.metadata/database (mt/metadata-provider))
-          spec     (sql-jdbc.conn/db->pooled-connection-spec database)]
-      (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_keys"])
-      (jdbc/execute! spec [(str "CREATE TABLE dbo.kb_keys (id INT NOT NULL, tenant INT NOT NULL, email VARCHAR(20) NULL,"
-                                " CONSTRAINT kb_keys_pk PRIMARY KEY CLUSTERED (tenant, id))")])
-      (try
-        (jdbc/execute! spec [(str "INSERT INTO dbo.kb_keys SELECT n, n % 4, CASE WHEN n % 4 = 0 THEN NULL"
-                                  " ELSE CONCAT('e', n) END"
-                                  " FROM (SELECT TOP 1000 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n"
-                                  "       FROM sys.all_objects a CROSS JOIN sys.all_objects b) x")])
-        (jdbc/execute! spec ["CREATE UNIQUE INDEX kb_keys_email ON dbo.kb_keys (email) WHERE email IS NOT NULL"])
-        (jdbc/execute! spec ["UPDATE STATISTICS dbo.kb_keys WITH FULLSCAN"])
-        (mt/with-temp [:model/Table table  {:db_id (mt/id) :name "kb_keys" :schema "dbo"}
-                       :model/Field id     {:table_id (:id table) :name "id" :base_type :type/Integer}
-                       :model/Field tenant {:table_id (:id table) :name "tenant" :base_type :type/Integer}
-                       :model/Field email  {:table_id (:id table) :name "email" :base_type :type/Text}]
-          (let [answer (driver/table-statistics :sqlserver database table [id tenant email] {:max-cost :metadata})]
-            (testing "a clustered key's statistic is of its first key column, not of the first column of the table"
-              (is (= 4 (get-in answer [:fields (:id tenant) :fingerprint :global :distinct-count])))
-              (is (nil? (get-in answer [:fields (:id id)]))))
-            (testing "a filtered statistic, which covers only some rows, is not used"
-              (is (nil? (get-in answer [:fields (:id email)]))))))
-        (finally
-          (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_keys"]))))))
+    (testing "a statistic with at most 10% of its rows changed is used, and one with more is not"
+      (do-with-sightings!
+       true
+       (fn [database spec]
+         (let [flock-distinct-count #(get-in (global-of (table-statistics-of database "kb_sightings" ["flock"]))
+                                             ["flock" :distinct-count])]
+           (jdbc/execute! spec ["UPDATE dbo.kb_sightings SET flock = 1 WHERE id <= 100"])
+           (testing "100 of 1,000 rows changed"
+             (is (= 10 (flock-distinct-count))))
+           (jdbc/execute! spec ["UPDATE dbo.kb_sightings SET flock = 1 WHERE id = 101"])
+           (testing "101 of 1,000 rows changed"
+             (is (nil? (flock-distinct-count))))))))))
 
-(deftest table-statistics-of-other-columns-test
+(defn- do-with-nests!
+  "Create the table `dbo.kb_nests` with 1,000 rows, the clustered key `(colony, id)` and a filtered unique index on
+  `ring`, with full statistics, and call `(f database spec)`."
+  [f]
+  (do-with-table!
+   "kb_nests" (str "id INT NOT NULL, colony INT NOT NULL, ring VARCHAR(20) NULL,"
+                   " CONSTRAINT kb_nests_pk PRIMARY KEY CLUSTERED (colony, id)")
+   (fn [database spec]
+     (jdbc/execute! spec [(str "INSERT INTO dbo.kb_nests SELECT n, n % 4,"
+                               " CASE WHEN n % 4 = 0 THEN NULL ELSE CONCAT('r', n) END"
+                               " FROM (" (numbers-sql 1000) ") x")])
+     (jdbc/execute! spec ["CREATE UNIQUE INDEX kb_nests_ring ON dbo.kb_nests (ring) WHERE ring IS NOT NULL"])
+     (jdbc/execute! spec ["UPDATE STATISTICS dbo.kb_nests WITH FULLSCAN"])
+     (f database spec))))
+
+(deftest table-statistics-of-a-clustered-key-test
   (mt/test-driver :sqlserver
-    (let [database (lib.metadata/database (mt/metadata-provider))
-          spec     (sql-jdbc.conn/db->pooled-connection-spec database)
-          stats    (fn [table-name columns]
-                     (mt/with-temp [:model/Table table {:db_id (mt/id) :name table-name :schema "dbo"}]
-                       (let [fields (mapv (fn [column]
-                                            (t2/insert-returning-instance! :model/Field
-                                                                           {:table_id (:id table) :name column
-                                                                            :base_type :type/Text
-                                                                            :database_type "varchar"}))
-                                          columns)]
-                         (update-keys (:fields (driver/table-statistics :sqlserver database table fields
-                                                                        {:max-cost :metadata}))
-                                      (into {} (map (juxt :id :name)) fields)))))]
-      (testing "a column of a type that `sql_variant` cannot hold: its histogram keys are not NULL"
-        (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_max"])
-        (jdbc/execute! spec ["CREATE TABLE dbo.kb_max (id INT PRIMARY KEY, vm VARCHAR(MAX) NULL, hid HIERARCHYID NULL)"])
+    (testing "a clustered key's statistic is of its first key column, not of the first column of the table"
+      (do-with-nests!
+       (fn [database _spec]
+         (is (= {"colony" 4}
+                (update-vals (global-of (table-statistics-of database "kb_nests" ["id" "colony"]))
+                             :distinct-count))))))))
+
+(deftest table-statistics-of-a-filtered-statistic-test
+  (mt/test-driver :sqlserver
+    (testing "a filtered statistic, which covers only some rows, is not used"
+      (do-with-nests!
+       (fn [database _spec]
+         (is (= {} (table-statistics-of database "kb_nests" ["ring"]))))))))
+
+(deftest table-statistics-of-types-that-sql-variant-cannot-hold-test
+  (mt/test-driver :sqlserver
+    (testing "a column of a type that `sql_variant` cannot hold: its histogram keys are not NULL"
+      (do-with-table!
+       "kb_feathers" "id INT PRIMARY KEY, color VARCHAR(MAX) NULL, molt HIERARCHYID NULL"
+       (fn [database spec]
+         (jdbc/execute! spec [(str "INSERT INTO dbo.kb_feathers SELECT n,"
+                                   " CASE WHEN n % 10 = 0 THEN NULL ELSE CONCAT('c', n % 7) END,"
+                                   " CASE WHEN n % 10 = 0 THEN NULL ELSE hierarchyid::Parse(CONCAT('/', n % 4, '/')) END"
+                                   " FROM (" (numbers-sql 1000) ") x")])
+         (jdbc/execute! spec ["CREATE STATISTICS kb_feathers_color ON dbo.kb_feathers (color) WITH FULLSCAN"])
+         (jdbc/execute! spec ["CREATE STATISTICS kb_feathers_molt ON dbo.kb_feathers (molt) WITH FULLSCAN"])
+         (is (= {"color" {:distinct-count 8 :nil% 0.1}
+                 "molt"  {:distinct-count 5 :nil% 0.1}}
+                (global-of (table-statistics-of database "kb_feathers" ["color" "molt"])))))))))
+
+(deftest table-statistics-of-sampled-statistics-test
+  (mt/test-driver :sqlserver
+    (testing "a statistic created `WITH SAMPLE 5 PERCENT`"
+      (do-with-table!
+       "kb_migrations" "id INT PRIMARY KEY, flock INT NULL, pad CHAR(200) NOT NULL DEFAULT 'x'"
+       (fn [database spec]
+         (let [properties (fn [stats-name]
+                            (first (jdbc/query spec [(str "SELECT sp.rows, sp.rows_sampled FROM sys.stats s"
+                                                          " CROSS APPLY sys.dm_db_stats_properties(s.object_id,"
+                                                          " s.stats_id) sp WHERE s.name = ?")
+                                                     stats-name])))]
+           (jdbc/execute! spec [(str "INSERT INTO dbo.kb_migrations (id, flock)"
+                                     " SELECT n, CASE WHEN n % 10 = 0 THEN NULL ELSE n % 10 END"
+                                     " FROM (" (numbers-sql 200000) ") x")])
+           (jdbc/execute! spec [(str "CREATE STATISTICS kb_migrations_flock ON dbo.kb_migrations (flock)"
+                                     " WITH SAMPLE 5 PERCENT")])
+           (jdbc/execute! spec ["CREATE STATISTICS kb_migrations_id ON dbo.kb_migrations (id) WITH FULLSCAN"])
+           (testing "premise: the statistic of `flock` read a sample of the rows, and the one of `id` read them all"
+             (is (< (:rows_sampled (properties "kb_migrations_flock")) 200000))
+             (is (= {:rows 200000 :rows_sampled 200000} (properties "kb_migrations_id"))))
+           (let [answers                     (table-statistics-of database "kb_migrations" ["id" "flock"])
+                 {:keys [distinct-count nil%]} (get (global-of answers) "flock")]
+             (is (= 10 distinct-count))
+             (is (< 0.09 nil% 0.11))
+             (testing "the origin of a statistic built from a sample of the rows is sampled"
+               (is (= {:source :catalog :kind :sampled} (get-in answers ["flock" :origin]))))
+             (testing "the origin of a statistic built from all the rows is an estimate"
+               (is (= {:source :catalog :kind :estimate} (get-in answers ["id" :origin])))))))))))
+
+(deftest table-statistics-of-memory-optimized-tables-test
+  (mt/test-driver :sqlserver
+    (testing "a memory-optimized table, whose change counter a restart of the database resets: nothing"
+      (let [db-name (str "kb_memory_" (subs (str (random-uuid)) 0 8))
+            spec    (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))]
+        (jdbc/execute! spec [(str "CREATE DATABASE " db-name)] {:transaction? false})
         (try
-          (jdbc/execute! spec [(str "INSERT INTO dbo.kb_max SELECT n,"
-                                    " CASE WHEN n % 10 = 0 THEN NULL ELSE CONCAT('v', n % 7) END,"
-                                    " CASE WHEN n % 10 = 0 THEN NULL ELSE hierarchyid::Parse(CONCAT('/', n % 4, '/')) END"
-                                    " FROM (SELECT TOP 1000 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n"
-                                    "       FROM sys.all_objects a CROSS JOIN sys.all_objects b) x")])
-          (jdbc/execute! spec ["CREATE STATISTICS kb_max_vm ON dbo.kb_max (vm) WITH FULLSCAN"])
-          (jdbc/execute! spec ["CREATE STATISTICS kb_max_hid ON dbo.kb_max (hid) WITH FULLSCAN"])
-          (is (= {"vm"  {:distinct-count 8 :nil% 0.1}
-                  "hid" {:distinct-count 5 :nil% 0.1}}
-                 (update-vals (stats "kb_max" ["vm" "hid"]) #(get-in % [:fingerprint :global]))))
+          (jdbc/execute! spec [(str "ALTER DATABASE " db-name " ADD FILEGROUP kb_mod CONTAINS MEMORY_OPTIMIZED_DATA")]
+                         {:transaction? false})
+          (jdbc/execute! spec [(str "DECLARE @path NVARCHAR(400) ="
+                                    " CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS NVARCHAR(400)) + N'" db-name "';"
+                                    " EXEC (N'ALTER DATABASE " db-name " ADD FILE (NAME = ''kb_mod'', FILENAME = '''"
+                                    " + @path + N''') TO FILEGROUP kb_mod')")]
+                         {:transaction? false})
+          (mt/with-temp [:model/Database {db-id :id} {:engine :sqlserver :details (assoc (:details (mt/db)) :db db-name)}]
+            (let [database (mt/with-db (t2/select-one :model/Database :id db-id)
+                             (lib.metadata/database (mt/metadata-provider)))
+                  db-spec  (sql-jdbc.conn/db->pooled-connection-spec database)]
+              (try
+                (jdbc/execute! db-spec [(str "CREATE TABLE dbo.kb_roosts (id INT NOT NULL PRIMARY KEY NONCLUSTERED,"
+                                             " perch INT NULL) WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_ONLY)")]
+                               {:transaction? false})
+                (jdbc/execute! db-spec [(str "INSERT INTO dbo.kb_roosts SELECT n, n % 10 FROM (" (numbers-sql 1000) ") x")])
+                (jdbc/execute! db-spec ["CREATE STATISTICS kb_roosts_perch ON dbo.kb_roosts (perch) WITH FULLSCAN"]
+                               {:transaction? false})
+                (testing "premise: the statistic has a histogram"
+                  (is (seq (jdbc/query db-spec [(str "SELECT h.step_number FROM sys.stats s"
+                                                     " CROSS APPLY sys.dm_db_stats_histogram(s.object_id, s.stats_id) h"
+                                                     " WHERE s.name = 'kb_roosts_perch'")]))))
+                (is (= {} (table-statistics-of database "kb_roosts" ["id" "perch"])))
+                (finally
+                  (sql-jdbc.conn/invalidate-pool-for-db! db-id)))))
           (finally
-            (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_max"]))))
-      (testing "a sampled statistic: its histogram holds scaled values"
-        (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_sampled"])
-        (jdbc/execute! spec ["CREATE TABLE dbo.kb_sampled (id INT PRIMARY KEY, a INT NULL, pad CHAR(200) NOT NULL DEFAULT 'x')"])
-        (try
-          (jdbc/execute! spec [(str "INSERT INTO dbo.kb_sampled (id, a) SELECT n, CASE WHEN n % 10 = 0 THEN NULL ELSE n % 10 END"
-                                    " FROM (SELECT TOP 200000 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n"
-                                    "       FROM sys.all_objects a CROSS JOIN sys.all_objects b) x")])
-          (jdbc/execute! spec ["CREATE STATISTICS kb_sampled_a ON dbo.kb_sampled (a) WITH SAMPLE 5 PERCENT"])
-          (is (< (-> (jdbc/query spec [(str "SELECT sp.rows_sampled FROM sys.stats s"
-                                            " CROSS APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) sp"
-                                            " WHERE s.name = 'kb_sampled_a'")])
-                     first :rows_sampled)
-                 200000))
-          (let [{:keys [distinct-count nil%]} (get-in (stats "kb_sampled" ["a"]) ["a" :fingerprint :global])]
-            (is (= 10 distinct-count))
-            (is (< 0.09 nil% 0.11)))
-          (finally
-            (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_sampled"])))))))
+            (jdbc/execute! spec [(str "IF DB_ID('" db-name "') IS NOT NULL BEGIN"
+                                      " ALTER DATABASE " db-name " SET SINGLE_USER WITH ROLLBACK IMMEDIATE;"
+                                      " DROP DATABASE " db-name "; END")]
+                           {:transaction? false})))))))
+
+(deftest table-statistics-in-sync-fingerprints-test
+  (mt/test-driver :sqlserver
+    (testing "sync stores the statistic's distinct count of a column, which reads more rows than the sample"
+      (do-with-table!
+       "kb_flyways" "k INT PRIMARY KEY"
+       (fn [_database spec]
+         (jdbc/execute! spec [(str "INSERT INTO dbo.kb_flyways " (numbers-sql 20000))])
+         (jdbc/execute! spec ["UPDATE STATISTICS dbo.kb_flyways WITH FULLSCAN"])
+         ;; sync does not fingerprint a Field named `id` here, so the column is `k`
+         (mt/with-temp [:model/Table table {:db_id (mt/id) :name "kb_flyways" :schema "dbo"}
+                        :model/Field k     {:table_id (:id table) :name "k" :base_type :type/Integer
+                                            :database_type "int"}]
+           (binding [sync.fingerprint/*refingerprint?* true]
+             (sync.fingerprint/fingerprint-table! table))
+           (let [{:keys [fingerprint fingerprint_origin]} (first (field/with-fingerprint-origins
+                                                                   [(t2/select-one :model/Field :id (:id k))]))]
+             (testing "premise: the sample reads at most 10,000 rows, so it counts at most 10,000 values"
+               (is (= 10000 table-rows-sample/max-sample-rows)))
+             (is (= 20000 (get-in fingerprint [:global :distinct-count])))
+             (is (contains? (set (map :part (:parts fingerprint_origin))) "global.distinct-count"))
+             (is (every? #(= [:catalog :estimate] [(:source %) (:kind %)]) (:parts fingerprint_origin))))))))))
+
+(defn- table-statistics-of-rows!
+  "The `:global` fingerprints of `table-statistics`, by column name, for Fields named after the keys of `column->row`,
+  when the statistics query returns the rows of `column->row`, each read in full and with no changes since it was
+  built."
+  [column->row]
+  (let [fields (map-indexed (fn [i column] {:id (inc i) :name column}) (keys column->row))
+        rows   (for [[column row] column->row]
+                 (merge {:column-name column :rows-sampled (:rows row) :modification-counter 0} row))]
+    (-> (with-redefs-fn {#'sqlserver/statistics-rows (constantly rows)}
+          #(driver/table-statistics :sqlserver nil nil fields {:max-cost :metadata}))
+        :fields
+        (update-keys (u/index-by :id :name fields))
+        global-of)))
+
+(deftest table-statistics-of-numbers-outside-the-long-range-test
+  (testing "a distinct count outside the range of a long: no answer for its column, and the other columns keep theirs"
+    (is (= {"ok" {:distinct-count 10 :nil% 0.1}}
+           (table-statistics-of-rows! {"huge" {:rows 1000 :distinct-count 1e19 :null-rows 5.0}
+                                       "ok"   {:rows 1000 :distinct-count 9.0 :null-rows 100.0}})))))
+
+(deftest table-statistics-of-numbers-that-do-not-fit-the-rows-test
+  (testing "a column with more distinct values than non-NULL rows, or more NULL rows than rows: no answer for it"
+    (is (= {"ok" {:distinct-count 10 :nil% 0.1}}
+           (table-statistics-of-rows! {"distinct" {:rows 100 :distinct-count 500.0 :null-rows 0.0}
+                                       "nulls"    {:rows 1000 :distinct-count 9.0 :null-rows 1500.0}
+                                       "ok"       {:rows 1000 :distinct-count 9.0 :null-rows 100.0}})))))
 
 (defn- do-with-temp-schema!
   "Calls `(f conn-spec)` with the schema `schema` in the test database, then drops the schema and its tables."
