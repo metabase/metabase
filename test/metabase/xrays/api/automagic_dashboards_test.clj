@@ -6,6 +6,7 @@
    [clojure.test :refer :all]
    [clojure.walk :as walk]
    [malli.core :as mc]
+   [metabase.analytics.prometheus :as prometheus]
    [metabase.api.macros :as api.macros]
    [metabase.collections.models.collection :as collection]
    [metabase.indexed-entities.models.model-index :as model-index]
@@ -230,6 +231,39 @@
             (set-orders-rule! {:required_filter_default nil})
             (is (= "Queries on Orders need a filter on Created At."
                    (table-xray! 400)))))))))
+
+(deftest ^:synchronized required-filter-query-metadata-and-cell-xray-test
+  (mt/with-prometheus-system! [_ system]
+    (with-rollback-only-transaction
+      (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
+                         :required_filter_default  nil})
+      (let [mp           (mt/metadata-provider)
+            orders-id    (mt/id :orders)
+            created-at   (lib.metadata/field mp (mt/id :orders :created_at))
+            metadata-url (format "automagic-dashboards/table/%d/query_metadata" orders-id)
+            cell-query   (magic.util/encode-base64-json
+                          (lib/= (lib/with-temporal-bucket created-at :month) "2019-03-01"))
+            cell-url     (format "automagic-dashboards/table/%d/cell/%s" orders-id cell-query)
+            xray-rejects #(mt/metric-value system :metabase-required-filter/rejections {:source "x-ray"})]
+        (testing "query_metadata returns 200 with metadata on a no-default table without counting a rejection"
+          (prometheus/clear! :metabase-required-filter/rejections)
+          (let [resp (mt/user-http-request :crowberto :get 200 metadata-url)]
+            (is (some #(= orders-id (:id %)) (:tables resp)))
+            (is (zero? (xray-rejects)))))
+        (testing "a cell x-ray whose cell filter satisfies the required field succeeds alongside query_metadata"
+          (prometheus/clear! :metabase-required-filter/rejections)
+          (let [dashboard (mt/user-http-request :crowberto :get 200 cell-url)
+                metadata  (mt/user-http-request :crowberto :get 200 metadata-url)]
+            (is (seq (orders-card-filters dashboard)))
+            (is (some #(= orders-id (:id %)) (:tables metadata)))
+            (is (zero? (xray-rejects)))))
+        (testing "a blocked table x-ray paired with query_metadata counts exactly one rejection"
+          (prometheus/clear! :metabase-required-filter/rejections)
+          (is (= "Queries on Orders need a filter on Created At."
+                 (mt/user-http-request :crowberto :get 400 (format "automagic-dashboards/table/%d" orders-id))))
+          (is (some #(= orders-id (:id %))
+                    (:tables (mt/user-http-request :crowberto :get 200 metadata-url))))
+          (is (= 1.0 (xray-rejects))))))))
 
 (defn- comparison-side-filters
   "The first-stage filters of each orders card of the comparison x-ray at `url`, under `:left` and `:right` by the

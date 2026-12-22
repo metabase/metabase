@@ -12,6 +12,7 @@
    [metabase.lib.remove-replace :as lib.remove-replace]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.expression :as lib.schema.expression]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.util :as lib.util]
    [metabase.util.i18n :as i18n]
@@ -178,12 +179,23 @@
       {:query query, :needs-value violation})
     {:query query}))
 
+(mu/defn- has-segment? :- :boolean
+  "Whether the first stage of `query` already has a `:segment` filter for `segment-id`."
+  [query      :- ::lib.schema/query
+   segment-id :- ::lib.schema.id/segment]
+  (boolean
+   (perf/some (fn [clause]
+                (and (lib.util/clause-of-type? clause :segment)
+                     (= segment-id (nth clause 2 nil))))
+              (lib.filter/filters query 0))))
+
 (mu/defn apply-new-query-defaults :- ::defaults-result
   "Adds the default segment and the required filter with its default value to the first stage of a `query` that starts
   from a Table. Returns `{:query query}`. When the rule is in effect and has no default value that fits the field, adds
-  no filter and also returns the violation under `:needs-value`. A query that already has the required filter gets no
-  second one."
+  no filter and also returns the violation under `:needs-value`. A query that already has the default segment or the
+  required filter gets no second one."
   [query :- ::lib.schema/query]
   (let [segment (some->> (starting-table query) :default-segment-id (lib.metadata/segment query))]
     (apply-required-filter-default (cond-> query
-                                     segment (lib.filter/filter 0 segment)))))
+                                     (and segment (not (has-segment? query (:id segment))))
+                                     (lib.filter/filter 0 segment)))))

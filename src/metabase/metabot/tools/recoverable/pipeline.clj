@@ -430,6 +430,10 @@
   "The query parsed but would not run — the editor's own run gate rejects it."
   [])
 
+(defpipeline-error missing-required-filter!
+  "The query starts from a table with a required filter and has no filter on the required column."
+  [])
+
 (defpipeline-error query-preprocessing-failed!
   "The query processor rejected the constructed query while preparing it to run."
   [{:uses #{}

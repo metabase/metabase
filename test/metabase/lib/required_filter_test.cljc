@@ -13,6 +13,7 @@
 #?(:cljs (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me))
 
 (def ^:private segment-id 100)
+(def ^:private other-segment-id 101)
 
 (def ^:private thirty-days {:type "relative-date", :value -30, :unit "day"})
 
@@ -24,7 +25,12 @@
                 :name       "Since 2000"
                 :table-id   (meta/id :orders)
                 :definition (:query (lib.tu.macros/mbql-query orders
-                                      {:filter [:> $created-at "2000-01-01"]}))}]}))
+                                      {:filter [:> $created-at "2000-01-01"]}))}
+               {:id         other-segment-id
+                :name       "Big orders"
+                :table-id   (meta/id :orders)
+                :definition (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                (lib/filter (lib/> (meta/field-metadata :orders :quantity) 4)))}]}))
 
 (defn- provider
   "`base-provider` with a required filter rule on `orders`. `table` is merged into the Table, `fields` into the Fields."
@@ -213,6 +219,29 @@
         (is (=? {:query       {:stages [{:filters [[:segment {} segment-id]]}]}
                  :needs-value {:field {:id (meta/id :orders :created-at)}}}
                 (lib/apply-new-query-defaults (orders-query mp))))))
+    (testing "a query that already has the default segment on stage 0 does not get a duplicate segment"
+      (let [mp (provider)]
+        (doseq [[desc query]
+                [["plain segment ref"
+                  (lib/filter (orders-query mp) (lib.metadata/segment mp segment-id))]
+                 ["segment ref with options"
+                  (lib/filter (orders-query mp)
+                              [:segment {:lib/uuid (str (random-uuid)), :display-name "Since 2000"} segment-id])]]]
+          (testing desc
+            (let [result  (lib/apply-new-query-defaults query)
+                  filters (lib/filters (:query result) 0)]
+              (is (=? [[:segment {} segment-id]
+                       [:time-interval {} created-at-ref -30 :day]]
+                      filters)))))))
+    (testing "a query that already has a different segment on stage 0 still gets the default segment alongside it"
+      (let [mp      (provider)
+            query   (lib/filter (orders-query mp) (lib.metadata/segment mp other-segment-id))
+            result  (lib/apply-new-query-defaults query)
+            filters (lib/filters (:query result) 0)]
+        (is (=? [[:segment {} other-segment-id]
+                 [:segment {} segment-id]
+                 [:time-interval {} created-at-ref -30 :day]]
+                filters))))
     (testing "nothing is added to a query that only joins orders in"
       (let [mp    (provider)
             query (-> (lib/query mp (lib.metadata/table mp (meta/id :products)))
