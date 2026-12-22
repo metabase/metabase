@@ -1,6 +1,6 @@
 (ns metabase.funnysql.sandbox
   "Rewrites Funny SQL queries to read some tables in place of others and to read, update, delete and insert only the rows
-  of some tables whose column holds one value, throwing for a query it cannot rewrite that way."
+  of some tables that pass their row filters, throwing for a query it cannot rewrite that way."
   (:require
    [clojure.string :as str]
    [medley.core :as m]
@@ -22,7 +22,7 @@
   (some-> (identifier-name x) u/lower-case-en))
 
 (defn- row-filter
-  "The row filter of `ctx` for the table `x`, or nil."
+  "The row filters of `ctx` for the table `x`, a non-empty vector, or nil."
   [{:keys [row-filters]} x]
   (get row-filters (identifier-key x)))
 
@@ -65,15 +65,40 @@
   [table alias]
   (or alias (keyword (identifier-name table))))
 
-(defn- in-filter
-  "The condition that the column of the row filter `f`, of the relation named `relation`, holds its value, read through
-  `+ 0` in a statement that locks the rows it reads on MySQL, so that it locks only the rows its own index selects, not
-  every row the filter keeps."
-  [ctx {:keys [column value]} relation]
-  (let [column (u/qualified-key relation column)]
-    [:= (if (and (= :mysql (:engine ctx)) (:locking? ctx)) [:+ column [:inline 0]] column) value]))
-
 (declare query-map expr)
+
+(defn- equality-filters
+  "The row filters among `fs` that keep the rows whose column holds a value, the only ones the sandbox writes into
+  inserts."
+  [fs]
+  (filterv #(contains? % :value) fs))
+
+(defn- prefix-pattern
+  "The `LIKE` pattern, escaped with `!`, of the strings that start with `prefix`."
+  [prefix]
+  (str (str/replace prefix #"[!_%]" "!$0") "%"))
+
+(defn- filter-condition
+  "The condition that a row of the relation named `relation` passes the row filter `f`. An equality filter reads its
+  column through `+ 0` in a statement that locks the rows it reads on MySQL, so that it locks only the rows its own
+  index selects, not every row the filter keeps. A prefix filter keeps a NULL column, which `NOT LIKE` alone would not.
+  A reference filter reads its table through the substitution and filters of `ctx` in a correlated EXISTS."
+  [ctx {:keys [column value not-prefix references]} relation]
+  (let [column (u/qualified-key relation column)]
+    (cond
+      not-prefix [:or [:is column nil] [:not [:like column [:escape (prefix-pattern not-prefix) "!"]]]]
+      ;; EXISTS looks up the one referenced row by its primary key, where an IN subquery would read every row of the
+      ;; table on H2
+      references [:exists (query-map ctx (vary-meta {:select [[[:inline 1]]]
+                                                      :from   [[references :sandbox_ref]]
+                                                      :where  [:= :sandbox_ref.id column]}
+                                                     assoc :allow-subquery true))]
+      :else      [:= (if (and (= :mysql (:engine ctx)) (:locking? ctx)) [:+ column [:inline 0]] column) value])))
+
+(defn- row-filters-condition
+  "The condition that a row of the relation named `relation` passes every row filter of `fs`."
+  [ctx fs relation]
+  (and-conditions nil (map #(filter-condition ctx % relation) fs)))
 
 (defn- expr-subquery
   "The subquery `x` sandboxed by `ctx`, keeping its metadata."
@@ -123,21 +148,21 @@
       :else             (do (check-table source) item))))
 
 (defn- read-condition
-  "The condition that a row of the table reference `item`, as [[read-item]] reads it, passes the row filter of `ctx`, or
-  nil when it has none."
+  "The condition that a row of the table reference `item`, as [[read-item]] reads it, passes the row filters of `ctx`,
+  or nil when it has none."
   [ctx item]
   (let [[source alias] (item-parts item)]
     (when (keyword? source)
-      (when-let [f (row-filter ctx (or (substitute ctx source) source))]
-        (in-filter ctx f (relation-name source alias))))))
+      (when-let [fs (row-filter ctx (or (substitute ctx source) source))]
+        (row-filters-condition ctx fs (relation-name source alias))))))
 
 (defn- target-condition
-  "The condition that a row of the write target `item`, which no substitution applies to, passes the row filter of
+  "The condition that a row of the write target `item`, which no substitution applies to, passes the row filters of
   `ctx`, or nil when it has none."
   [ctx item]
   (let [[table alias] (item-parts item)]
     (check-table table)
-    (some-> (row-filter ctx table) (as-> f (in-filter ctx f (relation-name table alias))))))
+    (some-> (row-filter ctx table) (as-> fs (row-filters-condition ctx fs (relation-name table alias))))))
 
 (defn- clause-from
   "The `:from` clause `from` with every item read through [[read-item]], a bare table that reads through a substitution
@@ -305,20 +330,20 @@
     (throw (ex-info (format "sandbox-query doesn't support writing %s into the sandbox column %s" (pr-str x) column) {:column column, :value value, :written x}))))
 
 (defn- check-assignments
-  "Throws unless `assignments` set the column of the row filter `f`, if at all, to its value."
-  [f assignments]
-  (doseq [[k v] assignments :when (filter-column? f k)]
+  "Throws unless `assignments` set the column of each equality filter of `fs`, if at all, to its value."
+  [fs assignments]
+  (doseq [f (equality-filters fs), [k v] assignments :when (filter-column? f k)]
     (check-value f v)))
 
 (defn- guard-assignments
-  "The upsert `assignments` of the target named `relation`, each keeping the stored value of a row the filter `f`
-  leaves out, so that a conflict with such a row leaves it as it is, in the sandbox context `ctx`."
-  [ctx f relation assignments]
-  (check-assignments f assignments)
+  "The upsert `assignments` of the target named `relation`, each keeping the stored value of a row the filters `fs`
+  leave out, so that a conflict with such a row leaves it as it is, in the sandbox context `ctx`."
+  [ctx fs relation assignments]
+  (check-assignments fs assignments)
   (reduce-kv (fn [acc k v]
                (when-not (and (simple-keyword? k) (not (str/includes? (name k) ".")))
                  (throw (ex-info (format "sandbox-query doesn't support the upsert column %s" (pr-str k)) {:column k})))
-               (assoc acc k [:case (in-filter ctx f relation) v :else (u/qualified-key relation k)]))
+               (assoc acc k [:case (row-filters-condition ctx fs relation) v :else (u/qualified-key relation k)]))
              assignments
              assignments))
 
@@ -387,7 +412,7 @@
       [x [:columns] nil])))
 
 (defn- add-value-to-insert
-  "The insert `q` writing the value of the filter `f` into every row it inserts."
+  "The insert `q` writing the value of the equality filter `f` into every row it inserts."
   [f q columns-path subquery]
   (cond
     subquery
@@ -408,63 +433,75 @@
     (throw (ex-info "sandbox-query doesn't support an INSERT without VALUES rows or a SELECT" {:query q}))))
 
 (defn- query-insert
-  "The insert `q` writing the filter value into every row it inserts into a filtered table, and leaving a row the
-  filter leaves out as it is when one conflicts with it."
+  "The insert `q` writing the value of each equality filter into every row it inserts into a filtered table, and
+  leaving a row the filters leave out as it is when one conflicts with it."
   [ctx q]
   (let [[table columns-path subquery] (insert-parts q)
         _                             (check-table table)
-        f                             (row-filter ctx table)
-        guard                         #(guard-assignments ctx f (relation-name table nil) %)]
+        fs                            (row-filter ctx table)
+        guard                         #(guard-assignments ctx fs (relation-name table nil) %)]
     (cond
-      (nil? f)
+      (nil? fs)
       q
 
       (and (:returning q) (some q [:do-update-set :on-duplicate-key-update]))
       (throw (ex-info "sandbox-query doesn't support an upsert with RETURNING" {:query q}))
 
       :else
-      (add-value-to-insert f
-                           (-> q
-                               (m/update-existing :do-update-set guard)
-                               (m/update-existing :on-duplicate-key-update guard))
-                           columns-path
-                           subquery))))
+      (reduce #(add-value-to-insert %2 %1 columns-path subquery)
+              (-> q
+                  (m/update-existing :do-update-set guard)
+                  (m/update-existing :on-duplicate-key-update guard))
+              (equality-filters fs)))))
 
 (defn- query-target
-  "The update or delete `q` of the target in the clause `k` touching only the rows its row filter keeps."
+  "The update or delete `q` of the target in the clause `k` touching only the rows its row filters keep."
   [ctx q k]
   (if-let [condition (target-condition ctx (get q k))]
     (do (some->> (:set q) (check-assignments (row-filter ctx (first (item-parts (get q k))))))
         (assoc q :where (and-conditions (:where q) [condition])))
     q))
 
+(defn- add-value-to-merge-key
+  "The merge `q` with only `:key` columns writing the value of the equality filter `f` into its rows and matching on its
+  column."
+  [f q]
+  (let [[columns rows] (add-value-to-row-vectors f (:columns q) (:values q))
+        ks             (vec (->sequence (:key q)))]
+    (assoc q
+           :columns columns
+           :values  rows
+           :key     (cond-> ks (not-any? #(filter-column? f %) ks) (conj (:column f))))))
+
 (defn- query-merge
-  "The merge `q` matching and inserting only the rows its row filter keeps, through its `:on` condition when it reads a
-  `:using` source and through its `:key` columns otherwise."
+  "The merge `q` matching and inserting only the rows its row filters keep, through its `:on` condition when it reads a
+  `:using` source and through its `:key` columns otherwise, which only equality filters can extend."
   [ctx q]
   (let [condition (target-condition ctx (:merge-into q))
-        f         (row-filter ctx (first (item-parts (:merge-into q))))]
+        fs        (row-filter ctx (first (item-parts (:merge-into q))))
+        eq-fs     (equality-filters fs)]
     (cond
       (nil? condition)
       q
 
       (contains? q :using)
-      (do (some->> (:when-matched-update-set q) (check-assignments f))
+      (do (some->> (:when-matched-update-set q) (check-assignments fs))
           (-> (assoc q :on (and-conditions (:on q) [condition]))
               (m/update-existing :when-not-matched-insert
-                                 (fn [[columns values]]
-                                   (update (add-value-to-row-vectors f columns [values]) 1 first)))))
+                                 (fn [columns-and-values]
+                                   (reduce (fn [[columns values] f]
+                                             (update (add-value-to-row-vectors f columns [values]) 1 first))
+                                           columns-and-values
+                                           eq-fs)))))
 
       (not (and (seq (->sequence (:key q))) (seq (->sequence (:columns q))) (contains? q :values)))
       (throw (ex-info "sandbox-query doesn't support a MERGE that has no USING source and lacks a KEY, a column list or VALUES rows" {:query q}))
 
+      (not= (count fs) (count eq-fs))
+      (throw (ex-info "sandbox-query doesn't support a MERGE without a USING source on a table with a row filter other than an equality" {:query q}))
+
       :else
-      (let [[columns rows] (add-value-to-row-vectors f (:columns q) (:values q))
-            ks             (vec (->sequence (:key q)))]
-        (assoc q
-               :columns columns
-               :values  rows
-               :key     (cond-> ks (not-any? #(filter-column? f %) ks) (conj (:column f))))))))
+      (reduce #(add-value-to-merge-key %2 %1) q eq-fs))))
 
 (defn- locking?
   "Whether the query map `q` locks the rows it reads: a write, or a SELECT ... FOR UPDATE or FOR SHARE."
@@ -493,8 +530,8 @@
 
 (mu/defn sandbox-query :- ::funnysql.schema/query
   "`query` reading each table of `:table-substitutions` in place of its key, under the name the rest of the query uses,
-  and reading, updating, deleting and inserting only the rows of each table of `:row-filters` whose column holds its
-  value on the app DB `engine`, throwing for a query it cannot rewrite that way, even with no options."
+  and reading, updating, deleting and inserting only the rows of each table of `:row-filters` that pass all of its
+  filters on the app DB `engine`, throwing for a query it cannot rewrite that way, even with no options."
   [engine :- ::funnysql.schema/engine
    query  :- ::funnysql.schema/query
    opts   :- ::funnysql.schema/sandbox.options]

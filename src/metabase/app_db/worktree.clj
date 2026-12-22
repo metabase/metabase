@@ -100,11 +100,11 @@
   {:metabase_table :v_worktree_table
    :metabase_field :v_worktree_field})
 
-(mu/defn- row-filters :- [:map-of :keyword ::funnysql.schema/sandbox.row-filter]
+(mu/defn- row-filters :- [:map-of :keyword [:sequential ::funnysql.schema/sandbox.row-filter]]
   "A filter on `worktree_id` keeping the rows of the worktree with `worktree-id` for each of `tables`."
   [tables      :- [:sequential :keyword]
    worktree-id :- pos-int?]
-  (into {} (map (fn [table] [table {:column :worktree_id :value worktree-id}])) tables))
+  (into {} (map (fn [table] [table [{:column :worktree_id :value worktree-id}]])) tables))
 
 (mu/defn- main-options :- ::funnysql.schema/sandbox.options
   "The options that keep a query to the rows of the default worktree, which reads the stored Table and Field rows."
