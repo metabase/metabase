@@ -318,6 +318,11 @@
   "Should we allow users to author and run tests against their transforms?"
   :transforms-testing)
 
+(define-premium-feature ^{:added "0.67.0"} enable-data-test-quality?
+  "Should we allow admins to plant bugs in their transforms, to measure how many their data tests catch? Needs
+  `:transforms-testing` too."
+  :data-test-quality)
+
 (define-premium-feature ^{:added "0.57.0"} enable-dependencies?
   "Should we allow users to use dependency tracking?"
   :dependencies)
@@ -469,6 +474,7 @@
    :transforms-basic               (enable-basic-transforms?)
    :transforms-python              (enable-python-transforms?)
    :transforms-testing             (enable-transform-testing?)
+   :data-test-quality              (enable-data-test-quality?)
    :upload_management              (enable-upload-management?)
    :workspaces                     (enable-workspaces?)
    :whitelabel                     (enable-whitelabeling?)

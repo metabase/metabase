@@ -1046,6 +1046,9 @@
    {:name      :transforms-testing
     :available (premium-features/enable-transform-testing?)
     :enabled   (premium-features/enable-transform-testing?)}
+   {:name      :data-test-quality
+    :available (premium-features/enable-data-test-quality?)
+    :enabled   (premium-features/enable-data-test-quality?)}
    {:name      :dependencies
     :available (premium-features/enable-dependencies?)
     :enabled   (premium-features/enable-dependencies?)}

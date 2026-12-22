@@ -64,6 +64,7 @@
   enable-data-complexity-score?
   enable-dashboard-subscription-filters?
   enable-data-apps?
+  enable-data-test-quality?
   enable-database-auth-providers?
   enable-database-routing?
   enable-library?
