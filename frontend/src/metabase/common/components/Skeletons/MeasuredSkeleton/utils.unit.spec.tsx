@@ -385,6 +385,62 @@ describe("measureBones", () => {
       expect(bones).toEqual([expect.objectContaining({ left: 30, width: 40 })]);
       expect(covered.size).toBe(0);
     });
+
+    it("doesn't count a background the color of what's behind it as a surface", () => {
+      // As table cells paint the page color to stay opaque when they stick
+      const { measure } = setup({
+        sample: (
+          <div
+            style={{ backgroundColor: "rgb(255, 255, 255)" }}
+            {...SKELETON_HINTS.frame}
+          >
+            <div
+              data-testid="cell"
+              style={{ backgroundColor: "rgb(255, 255, 255)" }}
+            >
+              Save
+            </div>
+          </div>
+        ),
+      });
+      placeElement(screen.getByTestId("cell"), {
+        left: 10,
+        top: 20,
+        width: 80,
+        height: 32,
+      });
+      placeText("Save", { left: 30, top: 28, width: 40, height: 16 });
+
+      const { bones, covered } = measure();
+
+      expect(bones).toEqual([expect.objectContaining({ left: 30, width: 40 })]);
+      expect(covered.size).toBe(0);
+    });
+
+    it("counts a background that differs from what's behind it as a surface", () => {
+      const { measure } = setup({
+        sample: (
+          <div
+            style={{ backgroundColor: "rgb(255, 255, 255)" }}
+            {...SKELETON_HINTS.frame}
+          >
+            <div
+              data-testid="pill"
+              style={{ backgroundColor: "rgb(0, 0, 255)" }}
+            >
+              Save
+            </div>
+          </div>
+        ),
+      });
+      const pill = screen.getByTestId("pill");
+      placeElement(pill, { left: 10, top: 20, width: 80, height: 32 });
+      placeText("Save", { left: 30, top: 28, width: 40, height: 16 });
+
+      const { covered } = measure();
+
+      expect(covered).toEqual(new Set([pill]));
+    });
   });
 
   describe("hints", () => {

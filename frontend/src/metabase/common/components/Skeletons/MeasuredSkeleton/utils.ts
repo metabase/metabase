@@ -45,8 +45,13 @@ function isTransparent(color: string): boolean {
   return channels.length === 4 && parseFloat(channels[3]) === 0;
 }
 
-/** Whether the element paints a background, a full border or a shadow. */
-function hasSurface(style: CSSStyleDeclaration): boolean {
+/**
+ * Whether the element paints a background that stands out from `backdrop`,
+ * the color behind it, a full border or a shadow. A background the same color
+ * as what's behind it, as table cells paint to stay opaque when they stick,
+ * isn't seen as a surface.
+ */
+function hasSurface(style: CSSStyleDeclaration, backdrop: string): boolean {
   const hasBorder = BORDER_SIDES.every((side) => {
     const borderStyle = style.getPropertyValue(`border-${side}-style`);
     const width = style.getPropertyValue(`border-${side}-width`);
@@ -59,13 +64,26 @@ function hasSurface(style: CSSStyleDeclaration): boolean {
       !isTransparent(color)
     );
   });
+  const hasBackground =
+    !isTransparent(style.backgroundColor) && style.backgroundColor !== backdrop;
 
   return (
     hasBorder ||
-    !isTransparent(style.backgroundColor) ||
+    hasBackground ||
     style.backgroundImage !== "none" ||
     style.boxShadow !== "none"
   );
+}
+
+/** The color behind an element: the background of its nearest ancestor that paints one. */
+function getBackdrop(element: Element): string {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    const color = getComputedStyle(node).backgroundColor;
+    if (!isTransparent(color)) {
+      return color;
+    }
+  }
+  return "transparent";
 }
 
 function isHidden(style: CSSStyleDeclaration): boolean {
@@ -220,6 +238,7 @@ export function measureBones(
     parent: Element,
     parentStyle: CSSStyleDeclaration,
     clip: Box | null,
+    backdrop: string,
   ) => {
     for (const node of parent.childNodes) {
       if (node instanceof Text) {
@@ -249,7 +268,7 @@ export function measureBones(
         hint === "block" ||
         node.matches(MEDIA_SELECTOR) ||
         (hint !== "frame" &&
-          hasSurface(style) &&
+          hasSurface(style, backdrop) &&
           countTextRuns(node, range) <= 1);
       const box = intersect(node.getBoundingClientRect(), clip);
 
@@ -264,17 +283,20 @@ export function measureBones(
         continue;
       }
 
+      const childBackdrop = isTransparent(style.backgroundColor)
+        ? backdrop
+        : style.backgroundColor;
       const clipsOverflow =
         style.overflowX !== "visible" || style.overflowY !== "visible";
       if (!clipsOverflow) {
-        visit(node, style, clip);
+        visit(node, style, clip, childBackdrop);
       } else if (box) {
-        visit(node, style, box);
+        visit(node, style, box, childBackdrop);
       }
     }
   };
 
-  visit(sample, getComputedStyle(sample), null);
+  visit(sample, getComputedStyle(sample), null, getBackdrop(sample));
 
   for (const line of mergeTextLines(lines)) {
     bones.push(toBone(getTextBar(line), TEXT_RADIUS));
