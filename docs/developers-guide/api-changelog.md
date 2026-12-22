@@ -49,22 +49,27 @@ summary: Breaking changes to the Metabase API, listed by release.
   next to an MCP scope reaches the consent page for the MCP scope. A request in which the client may request none of
   the scopes still gets `invalid_scope`.
 
-  Eleven of the Agent API scopes are no longer registered scopes: `agent:query`, `agent:query:construct`,
+  The OAuth server now grants a scope only when it is an MCP scope, `mb:full`, or a scope that a REST endpoint of the
+  running edition declares. The rule does not check the license: when the endpoints that declare a scope need a paid
+  feature, the OAuth server grants the scope with or without that feature, and without it those endpoints return
+  their usual error. The OAuth server treats every other scope as a scope that it does not know:
+
+  - `POST /oauth/register` now drops such a scope from `scope`, registers the client with the other scopes, and
+    returns the stored `scope` in the response. Before, it returned `invalid_client_metadata` for the whole request
+    when it did not know a scope. A `scope` in which it can grant no scope still gets `invalid_client_metadata`.
+  - `GET /oauth/authorize` drops such a scope, and returns `invalid_scope` when the request names no other scope. The
+    consent page does not show it.
+  - A refresh that names a `scope` drops such a scope, and returns `invalid_scope` when it names no other scope. A
+    refresh without `scope` returns the scopes that the refresh token holds, as before.
+
+  This applies to every Agent API scope. Eleven of them no longer exist: `agent:query`, `agent:query:construct`,
   `agent:query:execute`, `agent:sql:construct`, `agent:sql:execute`, `agent:question:update`,
   `agent:question:execute`, `agent:metric:create`, `agent:metric:update`, `agent:dashboard:update` and
-  `agent:collection:create`. The OAuth server treats them as any other scope that is not registered:
-
-  - `POST /oauth/register` now drops a scope that is not registered from `scope`, registers the client with the other
-    scopes, and returns the stored `scope` in the response. Before, it returned `invalid_client_metadata` for the
-    whole request. A `scope` in which no scope is registered still gets `invalid_client_metadata`.
-  - `GET /oauth/authorize` drops them, and returns `invalid_scope` when the request names no other scope.
-  - A refresh that names a `scope` drops them, and returns `invalid_scope` when it names no other scope. A refresh
-    without `scope` returns the scopes that the refresh token holds, as before.
-
-  The other four stay registered, because Metabot tools use them: `agent:search`, `agent:resource:read`,
-  `agent:question:create` and `agent:dashboard:create`. A client whose registration holds one of them can still be
-  granted it, and it gives no access. As before, when such a client sends no `resource` parameter and names one of them
-  together with MCP scopes, the request is a request for a REST token, so its token holds no MCP scope.
+  `agent:collection:create`. The other four still exist, because Metabot tools use them: `agent:search`,
+  `agent:resource:read`, `agent:question:create` and `agent:dashboard:create`. It also applies to the other scopes
+  that only Metabot tools use, for example `agent:sql:create`. Before, the OAuth server stored and granted a scope that
+  only Metabot tools use, and when a request with no `resource` parameter named one together with MCP scopes, the token
+  held no MCP scope. Now that request gets a token for the MCP scopes.
 
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,

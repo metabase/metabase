@@ -2,8 +2,12 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [metabase.api-scope.core :as api-scope]
+   [metabase.api.macros :as api.macros]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.mcp.core :as mcp]
    [metabase.oauth-server.api.oauth :as api.oauth]
+   [metabase.oauth-server.core :as oauth-server]
    [metabase.test :as mt]))
 
 (defn- scopes [s]
@@ -165,3 +169,40 @@
           (testing "host case is still folded and the default port still elided"
             (is (= as-mcp (api.oauth/narrow-scope-to-resource
                            ["HTTP://LocalHost:3000/api/metabase-mcp"] requested)))))))))
+
+(deftest default-mcp-resource-follows-the-endpoint-scopes-test
+  (testing (str "BOT-3028: the OAuth server grants a registered scope that is not an MCP scope only while a REST "
+                "endpoint declares it. When the last endpoint that declares it goes away, a request with no resource "
+                "for that scope and an MCP scope is a request for the MCP server again.")
+    (require 'metabase.metabot.scope)
+    (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
+      (let [ns-symbol    (symbol (str "metabase.oauth-server.api.oauth-test.scratch-" (random-uuid)))
+            nmspace      (create-ns ns-symbol)
+            define!      (fn [metadata]
+                           (binding [*ns* nmspace]
+                             (eval `(api.macros/defendpoint :get "/thing" "A test endpoint." ~metadata [] {:ok true}))))
+            ;; registered by `metabase.metabot.scope`, and no MCP tool accepts it
+            scope        "agent:question:create"
+            mixed        (str "agent:content:read " scope)
+            mcp-resource ["http://localhost:3000/api/metabase-mcp"]
+            granted      (fn []
+                           {:scope    (oauth-server/grantable-scopes-only mixed)
+                            :resource (:resource (#'api.oauth/with-default-mcp-resource {:scope mixed}))})]
+        (try
+          ;; an empty registry of endpoint scopes that only this thread sees
+          (mc/with-bindings {@#'api-scope/endpoint-scopes-component {}}
+            (testing "no endpoint declares the scope"
+              (is (= {:scope "agent:content:read", :resource mcp-resource} (granted))))
+            (testing "an endpoint declares the scope"
+              (define! {:scope scope})
+              (is (= {:scope mixed, :resource nil} (granted))))
+            (testing "the endpoint is defined again without the scope"
+              (define! {})
+              (is (= {:scope "agent:content:read", :resource mcp-resource} (granted))))
+            (testing "the endpoint declares the scope again, and the routes of its namespace are reset"
+              (define! {:scope scope})
+              (is (= {:scope mixed, :resource nil} (granted)))
+              (api.macros/reset-ns-routes! nmspace)
+              (is (= {:scope "agent:content:read", :resource mcp-resource} (granted)))))
+          (finally
+            (remove-ns ns-symbol)))))))
