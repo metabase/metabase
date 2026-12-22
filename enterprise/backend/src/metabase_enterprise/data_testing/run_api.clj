@@ -172,7 +172,8 @@
   - When this instance has a table that an archive transform writes, a subject reads that table with the columns it
     has here. A test of an MBQL subject whose own query reads a column that only the archive's transform adds is an
     `error`.
-  - Archive content of a Database other than the subject's is an `error`.
+  - Archive content of a Database other than the subject's makes the test an `error` when a subject from the archive
+    names it, and `refused` when a query of this instance reads it.
   - A card whose query is the MBQL 4 of an older export over another card, with the database
     `database/__virtual`, is an `error`: its Database is not resolved.
   - Archive content that a subject uses cannot read a column of this instance that is sensitive, retired or inactive,

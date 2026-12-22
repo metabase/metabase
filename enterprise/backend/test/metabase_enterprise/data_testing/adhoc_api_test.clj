@@ -2126,6 +2126,114 @@
                             (is (= (statuses "failed") (run (apply merge (vals (shared-content-files)))))))
                           kind->query)))))))))))
 
+(defn- sql-over-card
+  "A SQL query that selects every column of the card `card-id` through a card tag."
+  [card-id]
+  (let [tag (str "#" card-id)]
+    (-> (lib/native-query (mt/metadata-provider) (str "SELECT * FROM {{" tag "}} AS c" card-id))
+        (lib/with-template-tags {tag {:type :card :name tag :display-name "card" :card-id card-id}}))))
+
+(defn- mbql-over-card
+  "An MBQL query of the card `card-id`."
+  [card-id]
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/card mp card-id))))
+
+(defn- do-with-card-chain
+  "Call `f` with the id of the last of a chain of cards of this instance: the first has `query`, and each other one is
+  what a function of `overs` makes of the id of the one before it."
+  [query overs f]
+  (mt/with-temp [:model/Card {card-id :id} {:database_id (mt/id) :dataset_query query}]
+    (if-let [[over & more] (seq overs)]
+      (do-with-card-chain (over card-id) more f)
+      (f card-id))))
+
+(deftest adhoc-run-archive-content-below-sql-card-tag-test
+  (testing (str "SQL that reads a card of this instance through a card tag reads the archive's version of the content that "
+                "both hold below it, whatever the cards between them are")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (do-with-shared-content
+         (fn [kind->query]
+           (let [shared    (apply merge (vals (shared-content-files)))
+                 unrelated {"collections/c/unrelated.yaml" (assoc (first (vals ((shared-content-files) "card")))
+                                                                  :entity_id "adhocUnrelatedCard001")}
+                 card-id   (t2/select-one-pk :model/Card :entity_id (shared-eids "card"))
+                 ;; As the editor saves it: with the card tag of the snippet's text too.
+                 snippet   (fn [snippet-id snippet-name]
+                             (let [tag      (str "snippet: " snippet-name)
+                                   card-tag (str "#" card-id)]
+                               (assoc-in (lib/native-query (mt/metadata-provider)
+                                                           (str "SELECT * FROM ({{" tag "}}) AS s"))
+                                         [:stages 0 :template-tags]
+                                         {tag      {:type         :snippet
+                                                    :name         tag
+                                                    :display-name "Snippet"
+                                                    :id           "adhoc-snippet-tag"
+                                                    :snippet-name snippet-name
+                                                    :snippet-id   snippet-id}
+                                          card-tag {:type         :card
+                                                    :name         card-tag
+                                                    :display-name "Card"
+                                                    :id           "adhoc-card-tag"
+                                                    :card-id      card-id}})))
+                 target    {:type     "table"
+                            :schema   (:schema (data-testing.test-util/table-ref :people))
+                            :name     "adhoc_tag_reader"
+                            :database (mt/id)}
+                 run       (fn [kind subject files]
+                             (let [{:keys [status error]}
+                                   (first (:results (post-archive
+                                                     :crowberto 200
+                                                     (merge files subject
+                                                            {"collections/tests/tag.yaml"
+                                                             (test-entity "adhocTagReaderTest001" "adhocTagReader0000001"
+                                                                          [(people-with-a-nameless)]
+                                                                          [(only-named-people kind "adhoc_tag_reader")])}))))]
+                               ;; With the message, so that a refusal shows why.
+                               (if error [status (:message error)] status)))
+                 check     (fn [kind subject]
+                             (is (= {:nothing "passed" :unrelated "passed" :shared "failed"}
+                                    {:nothing   (run kind subject {})
+                                     :unrelated (run kind subject unrelated)
+                                     :shared    (run kind subject shared)})))]
+             (mt/with-temp [:model/NativeQuerySnippet {snippet-id :id} {:name    "reads a card"
+                                                                        :content (str "SELECT * FROM {{#" card-id "}} AS c")}]
+               (doseq [[chain kind query overs]
+                       (concat
+                        (for [[kind query] kind->query]
+                          [(str kind " < card") kind query []])
+                        [["card < SQL card" "card" (sql-over-card card-id) []]
+                         ["card < snippet with a card tag < SQL card" "card" (snippet snippet-id "reads a card") []]
+                         ["card < SQL card < MBQL card" "card" (sql-over-card card-id) [mbql-over-card]]
+                         ["card < MBQL card < SQL card" "card" (kind->query "card") [sql-over-card]]
+                         ["card < SQL card < MBQL card < SQL card" "card" (sql-over-card card-id)
+                          [mbql-over-card sql-over-card]]])]
+                 (do-with-card-chain
+                  query overs
+                  (fn [top-id]
+                    (testing (str chain " < SQL of a transform")
+                      (testing "that only this instance has"
+                        (mt/with-temp [:model/Transform _ (assoc (instance-transform "adhocTagReader0000001")
+                                                                 :source {:type :query :query (sql-over-card top-id)}
+                                                                 :target target)]
+                          (check kind {})))
+                      (testing "from the archive"
+                        (let [top-eid (t2/select-one-fn :entity_id :model/Card top-id)
+                              tag     (str "#" top-eid)]
+                          (check kind
+                                 {"collections/transforms/tag.yaml"
+                                  (query-transform
+                                   "adhocTagReader0000001" "adhoc_tag_reader"
+                                   {:lib/type "mbql/query"
+                                    :database (:name (mt/db))
+                                    :stages   [{:lib/type      "mbql.stage/native"
+                                                :native        (str "SELECT * FROM {{" tag "}} AS top")
+                                                :template-tags {tag {:type         "card"
+                                                                     :name         tag
+                                                                     :display-name "top"
+                                                                     :card-id      top-eid}}}]})})))))))))))))))
+
 (deftest adhoc-run-instance-query-subjects-read-archive-content-test
   (testing "a card, segment or measure that only this instance has reads the archive's version of content that both hold"
     (mt/test-driver :postgres

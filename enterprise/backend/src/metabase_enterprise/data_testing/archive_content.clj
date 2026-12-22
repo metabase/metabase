@@ -14,6 +14,7 @@
   `cast_type` maps to on the engine."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -287,6 +288,24 @@
                 (stubs (metadata-type-models metadata-type)))))
       (setting [_ _] nil))))
 
+(defn- without-query-providers
+  "`provider`, a metadata provider of this instance, with the queries of its cards, metrics, segments and measures
+  without a metadata provider. They come with this instance's, which lib keeps, and a card tag in SQL compiles its
+  card's query as it is: the query would then read this instance's version of what the archive holds. Without one, lib
+  gives a card's query the provider that the card is read from."
+  [provider]
+  (reify lib.metadata.protocols/MetadataProvider
+    (database [_]
+      (lib.metadata.protocols/database provider))
+    (metadatas [_ spec]
+      (cond->> (lib.metadata.protocols/metadatas provider spec)
+        (metadata-type-models (:lib/type spec))
+        (mapv #(-> %
+                   (m/update-existing :dataset-query dissoc :lib/metadata)
+                   (m/update-existing :definition dissoc :lib/metadata)))))
+    (setting [_ setting-key]
+      (lib.metadata.protocols/setting provider setting-key))))
+
 (mu/defn uses-content? :- :boolean
   "Whether the exported `query` itself names any of `content`: an archive card, metric, measure, segment or snippet, or
   a table that an archive transform writes, or a column of one."
@@ -315,7 +334,8 @@
     ;; With a cache of its own: lib caches a card by id, so this instance's provider, which other reads of the request
     ;; share, can hold this instance's version of one.
     {:provider (lib.metadata.cached-provider/cached-metadata-provider
-                (lib/composed-metadata-provider (content-provider content database store) tables))
+                (lib/composed-metadata-provider (content-provider content database store)
+                                                (without-query-providers tables)))
      :store    store}))
 
 ;;; ------------------------------------------- subjects -------------------------------------------
