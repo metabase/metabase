@@ -100,7 +100,7 @@
 (defn- bit [x]
   (if x 1 0))
 
-(defn- refresh-engine-gauges! [slot]
+(defn- refresh-engine-gauges! [job-box]
   (let [{:keys [default mismatch?]} (search.engine/default-selection)
         active                      (set (search.engine/active-engines default))
         ;; Capability checks can probe the app DB, so finish them before taking the lock.
@@ -109,32 +109,34 @@
                                              (bit (= default engine))
                                              (bit (= :ok (search.engine/engine-status engine active)))])
                                           (search.engine/known-engines))]
-    ;; A DB probe can finish after cancellation. Only publish while this job still owns the slot.
+    ;; A DB probe can finish after cancellation. Only publish while this job is still the current one.
     (mc/with-slot-lock engine-refresh
-      (when (identical? slot @engine-refresh)
+      (when (identical? job-box @engine-refresh)
         (analytics/set-gauge! :metabase-search/engine-configuration-mismatch (bit mismatch?))
         (doseq [[labels default? active?] gauges]
           (analytics/set-gauge! :metabase-search/engine-default labels default?)
           (analytics/set-gauge! :metabase-search/engine-active labels active?))))))
 
-;; Checking pgvector support can hit the app DB. Keep it off the scrape thread and bound it to one probe per pod.
+;; Checking pgvector support can hit the app DB. Keep it off the scrape thread, and run one refresh at a time.
 (defn- request-engine-refresh! []
   (when (mdb/db-is-set-up?)
     (mc/with-slot-lock engine-refresh
-      (let [slot (system/ensure-started! engine-refresh #(volatile! nil) #(some-> @% future-cancel))]
-        (when (or (nil? @slot) (realized? @slot))
-          (vreset! slot
+      (let [job-box (system/ensure-started! engine-refresh #(volatile! nil) #(some-> @% future-cancel))]
+        (when (or (nil? @job-box) (realized? @job-box))
+          (vreset! job-box
                    (future
                      (try
-                       ;; Futures inherit the caller’s bindings. Probe the instance even from a worktree.
+                       ;; Futures inherit the caller's bindings. Probe the instance even from a worktree.
                        (mdb/with-default-worktree-scope
-                         (refresh-engine-gauges! slot))
+                         (refresh-engine-gauges! job-box))
                        (catch InterruptedException e (throw e))
                        (catch Exception e
                          (log/warn e "Failed to refresh search engine metrics"))))))))))
 
-;; An early scrape can consume the refresh interval before the app DB is ready.
+;; An early scrape can consume the refresh interval before the app DB is ready, or start a refresh that reads the
+;; settings before config.yml applies. Stopping retires that refresh, so it can't publish over this one.
 (defmethod startup/def-startup-logic! ::engine-gauges [_]
+  (system/stop! engine-refresh)
   (request-engine-refresh!))
 
 (defmethod analytics.core/known-labels :metabase-search/reindex-lease-events

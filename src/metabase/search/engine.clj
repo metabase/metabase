@@ -326,7 +326,8 @@
 (defn active-engines
   "The engines for which we maintain an index, default engine first.
   The default engine and any [[settings/additional-search-engines]], plus their supported [[dependencies]].
-  Excludes :search.engine/in-place, which does not use an index."
+  Excludes :search.engine/in-place, which does not use an index.
+  Pass `default` to stay consistent with an earlier read of [[default-engine]]. When it is nil, there are none."
   ([] (active-engines (default-engine)))
   ([default]
    (if default

@@ -6,6 +6,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
+   [metabase.global-system.test-util :as global-system.tu]
    [metabase.search.api :as search.api]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
@@ -48,8 +49,21 @@
          ~@body))))
 
 (defn- refresh-gauges! []
-  (let [refresh! (:f (analytics/pull-collector :metabase.search.core/engine-gauges))]
-    (is (not= ::timeout (deref (refresh!) 5000 ::timeout)))))
+  (let [refresh! (:f (analytics/pull-collector :metabase.search.core/engine-gauges))
+        job      (refresh!)]
+    (is (some? job))
+    (is (not= ::timeout (some-> job (deref 5000 ::timeout))))))
+
+(defn- semantic-gauges
+  "The configuration mismatch gauge, and the default and active gauges of the semantic engine."
+  [system]
+  [(mt/metric-value system :metabase-search/engine-configuration-mismatch)
+   (mt/metric-value system :metabase-search/engine-default {:engine "semantic"})
+   (mt/metric-value system :metabase-search/engine-active {:engine "semantic"})])
+
+(deftest engine-gauges-interval-test
+  (testing "a refresh can probe the app DB, so scrapes start one a minute at most"
+    (is (= 60 (:min-interval-s (analytics/pull-collector :metabase.search.core/engine-gauges))))))
 
 (deftest engine-gauges-test
   (with-engine-gauges [system]
@@ -86,28 +100,23 @@
         (mt/with-dynamic-fn-redefs [search.settings/configured-search-engine
                                     #(if (= 1 (swap! calls inc)) :semantic :appdb)]
           (refresh-gauges!)
-          (is (= 1.0 (mt/metric-value system :metabase-search/engine-default {:engine "semantic"})))
-          (is (= 1.0 (mt/metric-value system :metabase-search/engine-active {:engine "semantic"})))
-          (is (= 0.0 (mt/metric-value system :metabase-search/engine-configuration-mismatch)))
+          (is (= [0.0 1.0 1.0] (semantic-gauges system)))
           (is (= 1 @calls)))))))
 
 (deftest engine-refresh-recovery-test
   (with-engine-gauges [system]
-    (let [snapshot #(vector (mt/metric-value system :metabase-search/engine-configuration-mismatch)
-                            (mt/metric-value system :metabase-search/engine-default {:engine "semantic"})
-                            (mt/metric-value system :metabase-search/engine-active {:engine "semantic"}))]
-      (with-engines {:supported (disj all-engines :search.engine/semantic), :configured :semantic}
-        (refresh-gauges!)
-        (is (= [1.0 0.0 0.0] (snapshot))))
-      (with-engines {:supported all-engines, :configured :semantic}
-        (testing "a failed probe preserves the last successful values"
-          (mt/with-dynamic-fn-redefs [search.engine/active-engines
-                                      (fn [_] (throw (ex-info "Probe failed" {})))]
-            (refresh-gauges!)
-            (is (= [1.0 0.0 0.0] (snapshot)))))
-        (testing "the next successful refresh clears the mismatch"
+    (with-engines {:supported (disj all-engines :search.engine/semantic), :configured :semantic}
+      (refresh-gauges!)
+      (is (= [1.0 0.0 0.0] (semantic-gauges system))))
+    (with-engines {:supported all-engines, :configured :semantic}
+      (testing "a failed probe preserves the last successful values"
+        (mt/with-dynamic-fn-redefs [search.engine/active-engines
+                                    (fn [_] (throw (ex-info "Probe failed" {})))]
           (refresh-gauges!)
-          (is (= [0.0 1.0 1.0] (snapshot))))))))
+          (is (= [1.0 0.0 0.0] (semantic-gauges system)))))
+      (testing "the next successful refresh clears the mismatch"
+        (refresh-gauges!)
+        (is (= [0.0 1.0 1.0] (semantic-gauges system)))))))
 
 (defmacro ^:private with-blocked-refresh
   "Run `body` with every refresh job parked until `release` is delivered, after `started` reports that it began."
@@ -137,19 +146,25 @@
           (is (= :done (deref (refresh!) 5000 :timeout))))))))
 
 (deftest engine-refresh-stop-test
-  (let [handle (system/mutable-component-handle ::test-refresh (constantly nil))]
-    (with-redefs [search/engine-refresh handle]
-      (with-blocked-refresh [started release]
-        (try
-          (let [job (#'search/request-engine-refresh!)]
-            (is (true? (deref started 5000 :timeout)))
-            (is (system/stop! handle))
-            (is (future-cancelled? job))
-            (deliver release :done)
-            (is (= :done (deref (#'search/request-engine-refresh!) 5000 :timeout))))
-          (finally
-            (deliver release :done)
-            (system/stop! handle)))))))
+  (doseq [[description restart!]
+          {"a stop cancels the running refresh, and the next request starts another"
+           #(do (is (system/stop! @#'search/engine-refresh))
+                (#'search/request-engine-refresh!))
+           "startup replaces a refresh that an early scrape started"
+           #(startup/def-startup-logic! :metabase.search.core/engine-gauges)}]
+    (testing description
+      (global-system.tu/with-root @#'search/engine-refresh nil
+        (with-blocked-refresh [started release]
+          (try
+            (let [job (#'search/request-engine-refresh!)]
+              (is (true? (deref started 5000 :timeout)))
+              (let [next-job (restart!)]
+                (is (future-cancelled? job))
+                (deliver release :done)
+                (is (= :done (some-> next-job (deref 5000 :timeout))))))
+            (finally
+              (deliver release :done)
+              (system/stop! @#'search/engine-refresh))))))))
 
 (deftest stale-engine-refresh-test
   (let [previous (volatile! nil)
@@ -161,8 +176,7 @@
         (testing "a cancelled probe that finishes after restart cannot overwrite the new gauges"
           (with-engines {:supported (disj all-engines :search.engine/semantic), :configured :semantic}
             (#'search/refresh-engine-gauges! previous))
-          (is (= 1.0 (mt/metric-value system :metabase-search/engine-default {:engine "semantic"})))
-          (is (= 0.0 (mt/metric-value system :metabase-search/engine-configuration-mismatch))))))))
+          (is (= [0.0 1.0 1.0] (semantic-gauges system))))))))
 
 (deftest engine-gauges-ignore-worktree-test
   (with-engine-gauges [system]
@@ -170,9 +184,7 @@
                    :supported  #(or (= % :search.engine/in-place) (not (mdb/non-default-worktree?)))}
       (mdb/with-worktree-scope 2
         (refresh-gauges!)
-        (is (= 0.0 (mt/metric-value system :metabase-search/engine-configuration-mismatch)))
-        (doseq [metric [:metabase-search/engine-default :metabase-search/engine-active]]
-          (is (= 1.0 (mt/metric-value system metric {:engine "semantic"}))))))))
+        (is (= [0.0 1.0 1.0] (semantic-gauges system)))))))
 
 (deftest default-selection-test
   (testing "an honoured setting is the default, with no mismatch"
