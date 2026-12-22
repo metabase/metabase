@@ -34,6 +34,7 @@
    [metabase.metabot.tools.subscriptions :as tools.subscriptions]
    [metabase.metabot.tools.timelines :as tools.timelines]
    [metabase.metabot.tools.write-dashboard :as tools.write-dashboard]
+   [metabase.util.json :as json]
    [potemkin :as p]))
 
 (set! *warn-on-reflection* true)
@@ -51,6 +52,7 @@
   construct-notebook-query-tool]
  [tools.shared
   with-required-show-chart
+  without-new-query
   without-show-chart]
  [tools.run-query
   run-query-tool
@@ -120,6 +122,30 @@
   and slackbot variants of `construct_notebook_query` register under the same
   `:tool-name`, so a single string covers both."
   (conj sql-query-tool-names "construct_notebook_query"))
+
+(defn- call-args
+  "The arguments of a stored tool call: a map with keyword or string keys, or its JSON text. Nil when unreadable."
+  [args]
+  (let [args (if (string? args)
+               (try (json/decode args) (catch Exception _ nil))
+               args)]
+    (when (map? args)
+      args)))
+
+(defn new-query-run?
+  "Whether a call of `tool-name` with `args` is a `run_query` call that built a new notebook query.
+   `args` is a map with keyword or string keys, or its JSON text."
+  [tool-name args]
+  (and (= "run_query" tool-name)
+       (some? (when-let [args (call-args args)]
+                (or (get args :query) (get args "query"))))))
+
+(defn query-generating-call?
+  "Whether a call of `tool-name` with `args` produced a query: a call of a tool in [[query-generation-tool-names]],
+   or a [[new-query-run?]]."
+  [tool-name args]
+  (or (contains? query-generation-tool-names tool-name)
+      (new-query-run? tool-name args)))
 
 (def ^:private query-result-tool-names
   "Names of the tools that return query results: those that need `:feature-query-execution`."

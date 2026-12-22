@@ -11,10 +11,10 @@
    [metabase.metabot.tools.charts.create :as create-chart-tools]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
-   [metabase.metabot.tools.run-query :as tools.run-query]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.instructions :as instructions]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
+   [metabase.metabot.tools.shared.readable :as readable]
    [metabase.metabot.tools.sql.common :as sql.common]
    [metabase.metabot.tools.sql.create :as create-sql-query-tools]
    [metabase.metabot.tools.sql.edit :as edit-sql-query-tools]
@@ -178,7 +178,7 @@
                             :queries-state {query-id (:query action-result)}}))
           structured    (cond-> (assoc action-result :result-type :query)
                           chart (assoc :chart-id (:chart-id chart) :chart-type (:chart-type chart)))
-          readable?     (and (not code-edit?) (tools.run-query/sql-results-readable?))
+          readable?     (and (not code-edit?) (readable/sql-results-readable?))
           ;; Where the model cannot read the results, the chart is the one way the user sees anything.
           delivery      (query-delivery buffer-id (and (false? show_chart) readable?))
           instr         (case delivery
@@ -234,7 +234,7 @@
         ;; screen, so a hidden edit would change it unseen.
         client-query? (contains? (shared/current-client-ids) query-id)
         ;; Readability reads the app DB, so it is checked only when hiding was asked.
-        readable?     (and hide-asked? (tools.run-query/sql-results-readable?))
+        readable?     (and hide-asked? (readable/sql-results-readable?))
         delivery      (query-delivery buffer-id (and readable? (not client-query?)))
         instr         (instructions/with-sql-reference-warnings
                         (cond-> (instruction-fn query-id delivery (shared/tool-offered? "create_chart"))

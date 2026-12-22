@@ -598,6 +598,14 @@
   (and (not (metabot.settings/metabot-query-execution-enabled?))
        (metabot.tools/query-result-tool? (schema.v2/tool-part-name part))))
 
+(defn- hidden-new-query-run
+  "The note replayed for a hidden `run_query` call that built a new query, so the model keeps the query's ID."
+  [output]
+  (str (if-let [query-id (get-in output [:structured_output :query-id])]
+         (str "Query " query-id)
+         "A query")
+       " was run. Its results are hidden: query execution is turned off."))
+
 (defn tool-part->llm-messages
   "A stored v2 tool part → LLM history pair: the assistant tool call plus its
   tool result. An unresolved (`input-available`) call is paired with a
@@ -612,7 +620,8 @@
   The result text is the text that the adapters sent in the turn that stored the part (see
   [[metabase.metabot.self.core/tool-result-text]]), so the next turn's request starts with the same bytes. There are
   three exceptions:
-  - While query execution is off, a stored query result is replaced with a note that it is hidden.
+  - While query execution is off, a stored query result is replaced with a note that it is hidden. For a `run_query`
+    call that built a new query, the note keeps the query's ID.
   - A row stored while persistence kept only the first sentence of an undeclared failure's text, not the text that was
     sent, replays that stored sentence.
   - A successful result whose `:output` (or the result itself, when it is not a map) is not a string replays as the
@@ -624,9 +633,15 @@
      (let [{:keys [state input output errorText toolCallId]} part
            error   (when (= "output-error" state) (replayed-error part))
            content (case state
-                     "output-available" (if (hidden-query-results? part)
-                                          hidden-query-results
-                                          (self.core/tool-result-text output))
+                     "output-available" (cond
+                                          (not (hidden-query-results? part))
+                                          (self.core/tool-result-text output)
+
+                                          (metabot.tools/new-query-run? (schema.v2/tool-part-name part) input)
+                                          (hidden-new-query-run output)
+
+                                          :else
+                                          hidden-query-results)
                      "output-error"     (if (str/blank? errorText)
                                           self.core/failed-tool-result-text
                                           errorText)

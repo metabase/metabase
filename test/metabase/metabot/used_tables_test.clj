@@ -118,6 +118,18 @@
                            :structured-output {:query-id "ignored"}}}]]
       (is (= [] (#'used-tables/extract-used-tables meta/metadata-provider 1 parts))))))
 
+(deftest ^:parallel fresh-run-query-recorded-test
+  (let [query (table-query (meta/id :orders))
+        run   (fn [arguments]
+                [{:type :tool-input, :id "r1", :function "run_query", :arguments arguments}
+                 (notebook-output "r1" query)])]
+    (testing "a run_query call that built a new query records its tables, with keyword or string keys"
+      (doseq [arguments [{:query {:lib/type "mbql/query"}} {"query" {"lib/type" "mbql/query"}}]]
+        (is (= #{(meta/id :orders)}
+               (table-ids (#'used-tables/extract-used-tables meta/metadata-provider 1 (run arguments)))))))
+    (testing "a run_query call by query_id records nothing: the query was recorded when it was built"
+      (is (= [] (#'used-tables/extract-used-tables meta/metadata-provider 1 (run {:query_id "qid"})))))))
+
 (deftest ^:parallel errored-tool-output-skipped-test
   (testing "tool outputs with :error are dropped even with structured-output"
     (let [parts [(notebook-input "c1")
