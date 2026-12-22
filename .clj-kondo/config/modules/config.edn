@@ -2905,7 +2905,10 @@
   serialization
   {:team "Data Apps"
    :codeowners true
-   :api  #{metabase.serialization.core metabase.serialization.protocol.mp metabase.serialization.resolve}
+   :api  #{metabase.serialization.core
+           metabase.serialization.protocol
+           metabase.serialization.protocol.mp
+           metabase.serialization.resolve}
    :uses #{app-db
            lib
            lib.legacy-mbql

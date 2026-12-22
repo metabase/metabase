@@ -119,18 +119,20 @@
    databases          :- [:map-of :string :map]
    provider-and-store :- ifn?]
   (let [database (databases (get-in entity [:source :query :database]))
-        {:keys [provider store]} (some-> database provider-and-store)
+        {:keys [provider store on-instance]
+         :or   {on-instance serialization/app-db-store}} (some-> database provider-and-store)
         ;; The archive's store only when it has to be: it finds no sensitive, retired or inactive column, which an
         ;; import against this instance alone does.
         store    (if (and store (data-testing.archive-content/uses-content? content (get-in entity [:source :query])))
                    store
-                   serialization/app-db-store)
+                   on-instance)
         source   (first (data-testing.archive-content/import-column store :model/Transform :source [entity]))]
     {:name        transform-name
      :description description
      :source      (cond-> source
                     (and provider (map? (:query source))) (assoc-in [:query :lib/metadata] provider))
-     :target      (first (import-column :model/Transform :target [entity]))}))
+     :target      (first (data-testing.archive-content/import-column on-instance :model/Transform :target
+                                                                     [entity]))}))
 
 (mu/defn- archive-subject :- ::subject
   "The subject of the archive Transform `entity`, or why it has none: it names a Database by a name that two or more

@@ -18,6 +18,8 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.serialization.core :as serialization]
+   [metabase.serialization.protocol :as serialization.protocol]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -2526,6 +2528,163 @@
                 (is (= "passed" (run query named)))
                 (testing "control: it reads the archive's card"
                   (is (= "failed" (run query (dissoc named :filters)))))))))))))
+
+(defn- mapped-column
+  "The exported result metadata of a column of a SQL model that is mapped to the column `column-name` of the people."
+  [column-name base-type]
+  {:name         column-name
+   :display_name column-name
+   :base_type    base-type
+   :field_ref    ["field" column-name {:base-type base-type}]
+   :id           (conj (people-ref) column-name)
+   :table_id     (people-ref)})
+
+(defn- no-null-output-names
+  "An expectation that no name in the output of a card test is null."
+  []
+  {:type "empty" :name "only named people" :sql "SELECT * FROM {{output}} WHERE name IS NULL"})
+
+(defn- cards-with-tests
+  "The files of an archive of `n` cards on the people that name no archive content, MBQL questions and SQL models with
+  mapped columns in turn, each reading another column besides the id and name, and a test of each: of the card, or with
+  `:transform` as `subject` of a transform that reads it."
+  [n subject]
+  (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+        columns    ["address" "email" "password" "city" "state" "source" "zip"]
+        people     [{:table  (data-testing.test-util/table-ref :people)
+                     :format "sql"
+                     :sql    (str "SELECT * FROM " (data-testing.test-util/qualified :people) " WHERE id = 1")}]]
+    (into {}
+          (mapcat (fn [i]
+                    (let [column   (nth columns (mod i (count columns)))
+                          eid      (fn [prefix] (format "%s%05d" prefix i))
+                          card-eid (eid "adhocCountedCard")
+                          card     (if (even? i)
+                                     (card-entity card-eid "question"
+                                                  (mbql-stage {:source-table (people-ref)
+                                                               :fields       (for [column ["id" "name" column]]
+                                                                               (people-ref people-tbl column))}))
+                                     (assoc (card-entity card-eid "model"
+                                                         {:lib/type "mbql/query"
+                                                          :database (:name (mt/db))
+                                                          :stages   [{:lib/type "mbql.stage/native"
+                                                                      :native   (str "SELECT id, name, " column " FROM "
+                                                                                     (data-testing.test-util/qualified
+                                                                                      :people))}]})
+                                            :result_metadata [(mapped-column "id" "type/Integer")
+                                                              (mapped-column "name" "type/Text")
+                                                              (mapped-column column "type/Text")]))]
+                      (into {(str "collections/c/" i ".yaml") card}
+                            (if (= :transform subject)
+                              {(str "collections/transforms/" i ".yaml")
+                               (query-transform (eid "adhocCountedXfrm") "adhoc_counted"
+                                                (mbql-stage {:source-card card-eid}))
+                               (str "collections/tests/" i ".yaml")
+                               (test-entity (eid "adhocCountedTest") (eid "adhocCountedXfrm") people
+                                            [(only-named-people "card" "adhoc_counted")])}
+                              {(str "collections/tests/" i ".yaml")
+                               (subject-test "CardTest" :card_id (eid "adhocCountedTest") card-eid people
+                                             [(no-null-output-names)])})))))
+          (range n))))
+
+(deftest adhoc-run-statements-do-not-grow-with-archive-cards-test
+  (testing "the imports of a run send as many app-DB statements for 60 tests over 60 archive cards as for 5 over 5"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [import-column (dynamic-redefs/original-fn #'data-testing.archive-content/import-column)
+              statements    (atom 0)
+              ;; Also the imports that the runner starts, as a card is imported when a query first reads it.
+              counted       (fn [& args]
+                              (t2/with-call-count [call-count]
+                                (let [imported (apply import-column args)]
+                                  (swap! statements + (call-count))
+                                  imported)))
+              run           (fn [n subject]
+                              (reset! statements 0)
+                              (let [response (mt/with-dynamic-fn-redefs
+                                               [data-testing.archive-content/import-column counted]
+                                               (post-archive :crowberto 200 (cards-with-tests n subject)))]
+                                {:statuses   (frequencies (map :status (:results response)))
+                                 :statements @statements}))]
+          (doseq [subject [:card :transform]]
+            (testing (str "a test of a " (name subject))
+              (let [five (run 5 subject)]
+                (testing "premise: the tests ran, and the imports sent statements"
+                  (is (=? {:statuses {"passed" 5} :statements pos?} five)))
+                (is (= (assoc five :statuses {"passed" 60})
+                       (run 60 subject)))))))))))
+
+(deftest instance-store-answers-as-the-app-db-store-test
+  (testing (str "the store that looks up at once what the archive names in a Database answers as the app DB store, also for "
+                "a table of the same schema and name in another Database, and when a malformed card fails that lookup")
+    (mt/with-temp [:model/Database {db-1 :id} {:name "batched one" :engine :h2 :details {}}
+                   :model/Database {db-2 :id} {:name "batched two" :engine :h2 :details {}}
+                   :model/Table {table-1 :id} {:db_id db-1 :schema "PUBLIC" :name "people"}
+                   :model/Table {table-2 :id} {:db_id db-2 :schema "PUBLIC" :name "people"}
+                   :model/Field {field-1 :id} {:table_id table-1 :name "id"}
+                   :model/Field {field-2 :id} {:table_id table-2 :name "id"}]
+      (let [db-ids    {"batched one" db-1 "batched two" db-2}
+            table     (fn [db-name] [db-name "PUBLIC" "people"])
+            card      (fn [eid db-name]
+                        (card-entity eid "question"
+                                     {:lib/type "mbql/query"
+                                      :database db-name
+                                      :stages   [{:lib/type     "mbql.stage/mbql"
+                                                  :source-table (table db-name)
+                                                  :fields       (vec (for [column ["id" "no such column"]]
+                                                                       ["field" {} (conj (table db-name) column)]))}]}))
+            cards     [(card "adhocBatchedCard00001" "batched one") (card "adhocBatchedCard00002" "batched two")]
+            malformed (assoc (card "adhocBatchedCard00003" "batched one") :result_metadata 5)
+            ids       (fn [store model refs]
+                        (update-vals (serialization.protocol/select-by-refs store model (set refs) [:id]) :id))
+            lookups   [[:model/Database (keys db-ids) {"batched one" db-1 "batched two" db-2}]
+                       [:model/Table (map table (keys db-ids)) {(table "batched one") table-1 (table "batched two") table-2}]
+                       [:model/Field
+                        (for [db-name (keys db-ids), column ["id" "no such column"]] (conj (table db-name) column))
+                        {(conj (table "batched one") "id") field-1 (conj (table "batched two") "id") field-2}]]]
+        (doseq [[case-name cards] {"each card is well-formed" cards, "one card is malformed" (conj cards malformed)}
+                [db-name db-id]   db-ids
+                :let              [content (data-testing.archive-content/build
+                                            (into {} (map (juxt #(vector :model/Card (:entity_id %)) identity)) cards)
+                                            {} [] {} db-ids)
+                                   store   (:on-instance (data-testing.archive-content/provider-and-store
+                                                          content {:id db-id :name db-name :engine :h2}))]
+                [model refs expected] lookups]
+          (testing (str case-name ", " db-name ", " model)
+            (is (= expected
+                   (ids serialization/app-db-store model refs)
+                   (ids store model refs)))
+            (doseq [ref refs]
+              (is (= (select-keys expected [ref])
+                     (ids store model [ref]))))))))))
+
+(deftest adhoc-run-malformed-unused-card-test
+  (testing "a card of the archive that no test uses and whose references are malformed changes no result"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [db-name  (:name (mt/db))
+              card     (fn [query] (card-entity "adhocMalformedCard001" "model" query))
+              reads    (fn [field-ref]
+                         (card (mbql-stage {:source-table (people-ref) :fields [["field" {} field-ref]]})))
+              metadata (fn [result-metadata]
+                         (assoc (card (mbql-stage {:source-table (people-ref)})) :result_metadata result-metadata))
+              passed   (for [i (range 3)] [(str "adhocCountedTest0000" i) "passed"])]
+          (doseq [subject          [:card :transform]
+                  [case-name card] {"a field without a column"    (reads (people-ref))
+                                    "a field of a database alone" (reads [db-name])
+                                    "a column named by a number"  (reads (conj (people-ref) 5))
+                                    "a column named by a map"     (reads (conj (people-ref) {:a 1}))
+                                    "a name with a null byte"     (reads (conj (people-ref) "a\u0000b"))
+                                    "a query that is no query"    (card {:database db-name :stages "none"})
+                                    "metadata that is a string"   (metadata "none")
+                                    "metadata that is a number"   (metadata 5)
+                                    "metadata with a short field" (metadata [{:name "id" :id [db-name nil 5]}])}]
+            (testing (str case-name ", with a test of a " (name subject))
+              (is (= passed
+                     (map (juxt :entity_id :status)
+                          (:results (post-archive :crowberto 200
+                                                  (assoc (cards-with-tests 3 subject)
+                                                         "collections/c/unused.yaml" card)))))))))))))
 
 (deftest adhoc-run-instance-query-subjects-read-archive-content-test
   (testing "a card, segment or measure that only this instance has reads the archive's version of content that both hold"

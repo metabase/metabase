@@ -22,6 +22,7 @@
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.protocol :as serialization.protocol]
    [metabase.serialization.protocol.mp :as serialization.mp]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -288,15 +289,50 @@
   (let [targets (into #{} (map (juxt :database :schema :name)) (:tables content))]
     (boolean (some #(and (vector? %) (contains? targets (vec (take 3 %))))
                    (tree-seq coll? seq (map #(select-keys % [:id :table_id :fk_target_field_id :field_ref])
-                                            result-metadata))))))
+                                            (filter map? result-metadata)))))))
+
+(defn- instance-store
+  "The app DB store for the imports of one request against this instance alone. Its first lookup of a model by reference
+  is of all that the archive's `content` of the Database named `db-name` names, so statements do not grow with the
+  content that is read. When that throws, as for a malformed file that no test uses, each import looks up its own."
+  [content db-name]
+  (let [app-db  serialization/app-db-store
+        refs    (delay (u/group-by first second conj #{}
+                                   (into [[:model/Database db-name]]
+                                         (mapcat (fn [[[model] {:keys [entity]}]]
+                                                   (when (= db-name (:database (or (:dataset_query entity)
+                                                                                   (:definition entity))))
+                                                     (first (serialization/import-dependencies model [entity])))))
+                                         (:entities content))))
+        ;; By reference, with nil for one that has no row.
+        look-up (memoize (fn [model columns]
+                           (try
+                             (merge (zipmap (@refs model) (repeat nil))
+                                    (serialization.protocol/select-by-refs app-db model (@refs model) columns))
+                             (catch InterruptedException e
+                               (throw e))
+                             (catch Exception _
+                               {}))))]
+    (reify serialization.protocol/Store
+      (select-by-refs [_ model wanted columns]
+        (let [rows (look-up model columns)]
+          (if (every? #(contains? rows %) wanted)
+            (into {} (filter val) (select-keys rows wanted))
+            (serialization.protocol/select-by-refs app-db model wanted columns))))
+      (select-by-pks [_ model pks columns]
+        (serialization.protocol/select-by-pks app-db model pks columns))
+      (select-by-parent-pks [_ model parent-pks columns]
+        (serialization.protocol/select-by-parent-pks app-db model parent-pks columns))
+      (transact [_ opts f]
+        (serialization.protocol/transact app-db opts f)))))
 
 (defn- content-provider
   "A metadata provider of the archive's content in `content` for queries of the Database `database`, each imported when
   first read. Its query is imported with `store` when it names archive content, and so is its result metadata when that
-  does; else each is imported against this instance alone, as a subject is, since `store` finds no sensitive, retired or
-  inactive column. Content of another Database is imported with `store`, which refuses it: a card tag in SQL would run
-  its query on `database`."
-  [content database store]
+  does; else each is imported with `on-instance`, against this instance alone, as a subject is, since `store` finds no
+  sensitive, retired or inactive column. Content of another Database is imported with `store`, which refuses it: a card
+  tag in SQL would run its query on `database`."
+  [content database store on-instance]
   (let [stubs (u/group-by ffirst
                           (fn [[[model] {:keys [id entity]}]]
                             {:stub (cond-> {:id id :name (:name entity) :archived false}
@@ -307,7 +343,7 @@
                                            store-for (fn [names-content?]
                                                        (if (and (= (:name database) (:database query))
                                                                 (not names-content?))
-                                                         serialization/app-db-store
+                                                         on-instance
                                                          store))]
                                        (imported (store-for (uses-content? content query))
                                                  (store-for (metadata-names-target? content (:result_metadata entity)))
@@ -345,20 +381,23 @@
       (lib.metadata.protocols/setting provider setting-key))))
 
 (mu/defn provider-and-store :- [:map
-                                [:provider ::lib.metadata.protocols/metadata-provider]
-                                [:store    ::serialization/store]]
-  "The metadata provider and import store of `content` over this instance's `database`: the provider serves the
-  archive's target tables of `database` and its content before this instance's, and the store resolves references
-  against both."
+                                [:provider    ::lib.metadata.protocols/metadata-provider]
+                                [:store       ::serialization/store]
+                                [:on-instance ::serialization/store]]
+  "The metadata provider and import stores of `content` over this instance's `database`: the provider serves the
+  archive's target tables of `database` and its content before this instance's, `:store` resolves references against
+  both, and `:on-instance` against this instance alone."
   [content  :- ::content
    database :- [:map [:id ::lib.schema.id/database] [:name :string] [:engine :keyword]]]
   (let [instance (lib-be/application-database-metadata-provider (:id database))
         tables   (lib/composed-metadata-provider (targets-provider content database) instance)
         table-id #(first (serialization/column-ids (serialization.mp/import-store tables) :model/Table [%] {}))
-        store    (serialization.mp/import-store tables (content-store content table-id))]
-    {:provider (lib/composed-metadata-provider (content-provider content database store)
-                                               (without-query-providers tables))
-     :store    store}))
+        store    (serialization.mp/import-store tables (content-store content table-id))
+        on-inst  (instance-store content (:name database))]
+    {:provider    (lib/composed-metadata-provider (content-provider content database store on-inst)
+                                                  (without-query-providers tables))
+     :store       store
+     :on-instance on-inst}))
 
 ;;; ------------------------------------------- subjects -------------------------------------------
 
@@ -396,8 +435,9 @@
    provider-and-store-of :- ifn?]
   (let [query-key   (query-keys model)
         read-entity (checked model entity)
-        {:keys [provider store]} (some-> database provider-and-store-of)
-        store       (if (and store (uses-content? content (get entity query-key))) store serialization/app-db-store)
+        {:keys [provider store on-instance]
+         :or   {on-instance serialization/app-db-store}} (some-> database provider-and-store-of)
+        store       (if (and store (uses-content? content (get entity query-key))) store on-instance)
         query       (first (import-column store model query-key [read-entity]))
         query       (cond->> query provider (lib/query provider))]
     {:subject       (cond-> {:id        (get-in content [:entities [model (:entity_id entity)] :id])
