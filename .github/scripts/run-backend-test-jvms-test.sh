@@ -7,10 +7,9 @@ fail() { echo "FAIL: $1" >&2; exit 1; }
 # The local gate may run outside mise with only the macOS Java shim on PATH.
 if ! java -version >/dev/null 2>&1; then
   command -v mise >/dev/null || fail 'a JDK is required'
-  exec mise -C "$script_dir/../.." exec -- bash -c '
-    java -version >/dev/null 2>&1 || { echo "FAIL: a JDK is required" >&2; exit 1; }
-    exec bash "$1"
-  ' bash "$script_dir/run-backend-test-jvms-test.sh"
+  jdk_java=$(mise -C "$script_dir/../.." which java) || fail 'a JDK is required'
+  export PATH="${jdk_java%/*}:$PATH"
+  java -version >/dev/null 2>&1 || fail 'a JDK is required'
 fi
 
 work=$(mktemp -d)
