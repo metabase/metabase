@@ -348,6 +348,13 @@
                            [:put 403 path {:name "t"}]
                            [:delete 403 path]]]
             (apply mt/user-http-request :rasta request)))
+        (testing "a user who cannot enter Data Studio gets the same answer for a fixture that does not exist"
+          (let [no-path (str "ee/test-fixture/" (inc (t2/select-one-fn :max-id [:model/TestFixture [[:max :id] :max-id]])))]
+            (doseq [request [[:get 403 no-path]
+                             [:get 403 (str no-path "/tests")]
+                             [:put 403 no-path {:name "t"}]
+                             [:delete 403 no-path]]]
+              (apply mt/user-http-request :rasta request))))
         (mt/with-data-analyst-role! (mt/user->id :lucky)
           (mt/with-model-cleanup [:model/TestFixture]
             (testing "a Data Studio user reads, creates, edits and deletes fixtures"
