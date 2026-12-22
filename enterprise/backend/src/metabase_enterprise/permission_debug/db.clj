@@ -172,14 +172,20 @@
   (t2/select-pks-set :model/Table :db_id database-id :active true))
 
 (mu/defn sandboxes
-  "The Sandboxes of the groups with `group-ids` on the Tables with `table-ids`, with their `:id`, `:group_id`,
-  `:table_id`, `:card_id` and `:attribute_remappings`, in id order. The Table ids are read in partitions, as a check
-  of a Database gives all its Tables."
-  [group-ids :- [:set ms/PositiveInt]
-   table-ids :- [:set ::lib.schema.id/table]]
-  (when (and (seq group-ids) (seq table-ids))
-    (sort-by :id (mdb/select-batched #(t2/select :model/Sandbox :group_id [:in group-ids] :table_id [:in %])
-                                     (vec table-ids)))))
+  "The Sandboxes of the groups with `group-ids` on the Tables of the Databases with `database-ids`, in id order. Each
+  has the `:db_id`, `:table_schema`, `:table_name` (the display name) and `:table_active` of its Table. A Sandbox on a
+  Table that is not active is in the result too, because Metabase enforces it. The group ids are read in partitions."
+  [group-ids    :- [:set ms/PositiveInt]
+   database-ids :- [:set ::lib.schema.id/database]]
+  (when (and (seq group-ids) (seq database-ids))
+    (sort-by :id (mdb/select-batched
+                  #(t2/select :model/Sandbox
+                              {:select [:s.* :t.db_id [:t.schema :table_schema] [:t.display_name :table_name]
+                                        [:t.active :table_active]]
+                               :from   [[(t2/table-name :model/Sandbox) :s]]
+                               :join   [[(t2/table-name :model/Table) :t] [:= :s.table_id :t.id]]
+                               :where  [:and [:in :s.group_id %] [:in :t.db_id database-ids]]})
+                  (vec group-ids)))))
 
 (mu/defn field-labels
   "A map of Field id to `Table.Field`, by their display names, of the Fields with `field-ids`."

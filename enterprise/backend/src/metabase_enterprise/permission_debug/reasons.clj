@@ -14,8 +14,12 @@
    [metabase.request.core :as request]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
-   [metabase.util.i18n :refer [tru]]
-   [metabase.util.match :as match]))
+   [metabase.util.i18n :as i18n :refer [tru]]
+   [metabase.util.match :as match])
+  (:import
+   (clojure.lang ExceptionInfo)))
+
+(set! *warn-on-reflection* true)
 
 (def ^:private router-sentinel
   "The routing attribute value that keeps a person's queries on the router database itself."
@@ -143,19 +147,22 @@
      :missing? (nil? (get attributes attribute))}))
 
 (defn- sandbox-reasons
-  "The row and column security `sandboxes` of the groups. `opener` gives the label of the group that lifts a Sandbox
-  not in effect. With the `attributes` of a person, each filter has the person's value; for a group they are nil, and
-  each filter names only its attribute and column."
+  "The row and column security `sandboxes` of the groups, rows of [[permission-debug.db/sandboxes]]. `:card-id` is the
+  question whose results replace the Table, for a Sandbox that uses one. `opener` gives the label of the group that
+  lifts a Sandbox not in effect. With the `attributes` of a person, each filter has the person's value; for a group
+  they are nil, and each filter names only its attribute and column."
   [sandboxes names enforced-ids opener attributes]
   (let [field-ids    (into #{} (comp (mapcat (comp vals :attribute_remappings))
                                      (keep #(if (integer? %) % (match/match-one % [:field (id :guard pos-int?) _] id))))
                            sandboxes)
         field-labels (permission-debug.db/field-labels field-ids)]
-    (mapv (fn [{:keys [id group_id table_id card_id attribute_remappings] :as sandbox}]
+    (mapv (fn [{:keys [id group_id table_id card_id attribute_remappings table_schema table_name table_active]
+                :as   sandbox}]
             (let [enforced? (contains? enforced-ids id)]
               (m/assoc-some
                {:sandbox-id       id
                 :table-id         table_id
+                :table            {:schema table_schema :name table_name :active? table_active}
                 :group-id         group_id
                 :group-name       (get names group_id)
                 :enforced?        enforced?
@@ -165,6 +172,7 @@
                                                   :column    (column-label field-labels target)}
                                                  (attribute-value attributes attribute)))
                                         attribute_remappings)}
+               :card-id   card_id
                :opened-by (when-not enforced? (opener sandbox)))))
           sandboxes)))
 
@@ -258,16 +266,22 @@
   "The `:sandboxes`, `:impersonations` and `:refusals` of a person or of a group.
 
   - `:group-ids` are the groups, in the order in which one is looked for that lifts a policy, and `:names` their names.
-  - `:view-data` is `{group-id {table-id value}}`.
-  - `:sandboxes` and `:impersonations` are the rows of the policies of the groups on `:tables` and their Databases.
+  - `:tables` name the Databases.
+  - `:sandboxes` and `:impersonations` are the rows of the policies of the groups that the check shows.
     `:enforced-sandbox-ids` and `:enforced-impersonation-ids` are those in effect, as enforcement decides it.
   - `:sandboxed-db?` is as [[refusals]] takes it, and `:attributes` as [[sandbox-reasons]] takes it.
 
   A policy not in effect has the group that lifts it as `:opened-by`. A group with a policy of its own on the same Table
   or Database lifts nothing there."
-  [{:keys [group-ids names tables view-data sandboxes enforced-sandbox-ids impersonations enforced-impersonation-ids
+  [{:keys [group-ids names tables sandboxes enforced-sandbox-ids impersonations enforced-impersonation-ids
            sandboxed-db? attributes]}]
-  (let [table->db        (into {} (map (juxt :id :db_id)) tables)
+  (let [lifted-tables    (into {}
+                               (comp (remove #(contains? enforced-sandbox-ids (:id %))) (map (juxt :table_id :db_id)))
+                               sandboxes)
+        view-data        (perms/group-table-permissions (for [group-id group-ids, table-id (keys lifted-tables)]
+                                                          [group-id table-id])
+                                                        :perms/view-data
+                                                        lifted-tables)
         sandboxed        (into #{} (map (juxt :table_id :group_id)) sandboxes)
         impersonated     (into #{} (map (juxt :db_id :group_id)) impersonations)
         unrestricted     (permission-debug.db/unrestricted-view-data-groups
@@ -276,10 +290,10 @@
                                 (comp (remove #(contains? enforced-impersonation-ids (:id %))) (map :db_id))
                                 impersonations))
         opener           (fn [opens?] (some->> group-ids (u/seek opens?) (group-label names)))
-        sandbox-opener   (fn [{:keys [table_id]}]
-                           (opener #(and (= :unrestricted (get-in view-data [% table_id]))
+        sandbox-opener   (fn [{:keys [table_id db_id]}]
+                           (opener #(and (= :unrestricted (view-data [% table_id]))
                                          (not (sandboxed [table_id %]))
-                                         (not (impersonated [(table->db table_id) %])))))
+                                         (not (impersonated [db_id %])))))
         db-opener        (fn [{:keys [db_id]}]
                            (opener #(and (contains? unrestricted [db_id %])
                                          (not (impersonated [db_id %])))))
@@ -290,6 +304,32 @@
     {:sandboxes      sandbox-rows
      :impersonations db-rows
      :refusals       (refusals sandbox-rows db-rows sandboxed-db?)}))
+
+(defn- role-refusal
+  "The message of the error with which Metabase refuses each query of the current user on the Database with
+  `database-id`, because their connection impersonation there gives no role that it can use. Nil when the role is good.
+  No message holds the value of the login attribute."
+  [database-id]
+  (try
+    (binding [i18n/*user-locale* "en"]
+      (perms/impersonation-token-for-db database-id))
+    nil
+    (catch ExceptionInfo e
+      (ex-message e))))
+
+(defn- with-role-refusals
+  "`policies`, the [[policy-reasons]] of the current user, with a refusal
+  `{:kind \"impersonation-role\" :db-id :message}` for each Database whose connection impersonation in effect has a
+  [[role-refusal]]. A Database that already has a refusal keeps that one: its policies conflict, so no role is looked
+  up."
+  [{:keys [impersonations refusals] :as policies}]
+  (let [refused (into #{} (keep :db-id) refusals)]
+    (update policies :refusals into
+            (for [db-id (distinct (map :db-id (filter :enforced? impersonations)))
+                  :when (not (refused db-id))
+                  :let  [message (role-refusal db-id)]
+                  :when message]
+              {:kind "impersonation-role" :db-id db-id :message message}))))
 
 (defn- route-reasons
   "The routing of the router Databases among `database-ids` for a person with the login `attributes`. An admin
@@ -360,12 +400,13 @@
 (defn- person-reasons
   "What a check of the User with `user-id` reads on `tables`, rows of [[permission-debug.db/tables-with-database]], and
   on the Databases with `database-ids`. `database-ids` is not taken from `tables`, so a Database with no active Table
-  still shows its impersonations and routing. Call it with the User as the current user.
+  still shows its impersonations and routing. `policy-table?` answers for a Table id if the check shows the row and
+  column security on it. Call it with the User as the current user.
 
   `:groups` are the User's groups and `:names` their names; `:group-values`, `{perm-type {group-id {table-id value}}}`,
   what each gives alone; `:user-values`, `{perm-type {table-id value}}`, what the User has; and `:policies`, the
   [[policy-reasons]] with the `:routes`."
-  [user-id tables database-ids]
+  [user-id tables database-ids policy-table?]
   (let [groups         (permission-debug.db/user-groups user-id)
         group-ids      (mapv :id groups)
         names          (group-names groups)
@@ -381,22 +422,23 @@
                          (map (fn [perm-type]
                                 [perm-type (perms/table-permissions-for-user user-info perm-type table->db)]))
                          (vals table-permission-types))
-     :policies     (assoc (policy-reasons
-                           {:group-ids                  group-ids
-                            :names                      names
-                            :tables                     tables
-                            :view-data                  (:perms/view-data group-values)
-                            :sandboxes                  (permission-debug.db/sandboxes (set group-ids)
-                                                                                       (set (keys table->db)))
-                            :enforced-sandbox-ids       (into #{} (map :id) (perms/sandboxes-for-user))
-                            :impersonations             impersonations
-                            :enforced-impersonation-ids (when-not api/*is-superuser?*
-                                                          (into #{}
-                                                                (map :id)
-                                                                (perms/enforced-impersonations-for-groups impersonations
-                                                                                                          group-ids)))
-                            :sandboxed-db?              perms/sandboxed-user-for-db?
-                            :attributes                 attributes})
+     :policies     (assoc (with-role-refusals
+                            (policy-reasons
+                             {:group-ids                  group-ids
+                              :names                      names
+                              :tables                     tables
+                              :sandboxes                  (filterv (comp policy-table? :table_id)
+                                                                   (permission-debug.db/sandboxes (set group-ids)
+                                                                                                  database-ids))
+                              :enforced-sandbox-ids       (into #{} (map :id) (perms/sandboxes-for-user))
+                              :impersonations             impersonations
+                              :enforced-impersonation-ids (when-not api/*is-superuser?*
+                                                            (into #{}
+                                                                  (map :id)
+                                                                  (perms/enforced-impersonations-for-groups
+                                                                   impersonations group-ids)))
+                              :sandboxed-db?              perms/sandboxed-user-for-db?
+                              :attributes                 attributes}))
                           :routes (route-reasons database-ids attributes api/*is-superuser?*))}))
 
 (defn table-reasons
@@ -407,7 +449,7 @@
   (let [tables (permission-debug.db/tables-with-database (set table-ids))
         {:keys [groups names user-values group-values policies]}
         (request/with-current-user user-id
-          (person-reasons user-id tables (into #{} (map :db_id) tables)))]
+          (person-reasons user-id tables (into #{} (map :db_id) tables) (into #{} (map :id) tables)))]
     (-> policies
         (dissoc :sandboxes)
         (assoc :tables (mapv (partial table-entry groups names user-values group-values (:sandboxes policies)) tables)))))
@@ -520,16 +562,16 @@
   only the rows that they have, so `:with-baseline` is not taken from the values of each group.
 
   A policy is in effect when it applies to a member of only the two groups, as Metabase decides it for a person.
-  `active-table-ids` are all active Tables of the Database: a Sandbox on any of them makes a connection impersonation
-  conflict, as [[refusals]] says."
-  [{:keys [group baseline names]} tables database-id active-table-ids]
+  `policy-table?` is as [[person-reasons]] takes it. A Sandbox on another Table of the Database is not shown, but it
+  makes a connection impersonation conflict, as [[refusals]] says."
+  [{:keys [group baseline names]} tables database-id policy-table?]
   (let [ids            (into [] (keep :id) [group baseline])
         table->db      (into {} (map (juxt :id :db_id)) tables)
-        db-table->db   (into table->db (map (fn [id] [id database-id])) active-table-ids)
         readers        (published-readers ids table->db)
         values         (values-by-group ids table->db readers)
-        sandboxes      (permission-debug.db/sandboxes (set ids) (set (keys db-table->db)))
-        enforced       (perms/enforced-sandboxes-for-groups sandboxes ids db-table->db)
+        sandboxes      (permission-debug.db/sandboxes (set ids) #{database-id})
+        enforced       (perms/enforced-sandboxes-for-groups sandboxes ids
+                                                            (into {} (map (juxt :table_id :db_id)) sandboxes))
         impersonations (permission-debug.db/impersonations (set ids) #{database-id})]
     (merge {:effective     (by-kind (update-vals values #(get % (:id group))))
             :baseline      (some->> baseline :id (group-label names))
@@ -547,8 +589,7 @@
             {:group-ids                  ids
              :names                      names
              :tables                     tables
-             :view-data                  (:perms/view-data values)
-             :sandboxes                  (filterv (comp table->db :table_id) sandboxes)
+             :sandboxes                  (filterv (comp policy-table? :table_id) sandboxes)
              :enforced-sandbox-ids       (into #{} (map :id) enforced)
              :impersonations             impersonations
              :enforced-impersonation-ids (into #{}
@@ -573,9 +614,8 @@
   (let [[{database-id :db_id} :as tables] (permission-debug.db/tables-with-database #{table-id})]
     (assoc (if user-id
              (request/with-current-user user-id
-               (person-answer (person-reasons user-id tables #{database-id})))
-             (group-reasons (subject-groups group) tables database-id
-                            (permission-debug.db/active-table-ids-of-database database-id)))
+               (person-answer (person-reasons user-id tables #{database-id} #{table-id})))
+             (group-reasons (subject-groups group) tables database-id #{table-id}))
            :tables (table-summaries tables))))
 
 (defn database-reasons
@@ -588,16 +628,17 @@
   - `:native?`: whether the person may write a native query on the Database. For a group, `{:value :with-baseline}`,
     what the group's grants give on every Table, before row and column security. Nil when the Database has no
     active Table.
-  - `:sandboxes`, `:impersonations`, `:refusals` and `:routes`. For a group they hold no attribute values."
+  - `:sandboxes`, `:impersonations`, `:refusals` and `:routes`. For a group they hold no attribute values.
+    `:sandboxes` also has those on Tables that are not active, because they count for `:native?` and `:refusals`."
   [{:keys [user-id group]} database-id]
   (let [tables (sort-by (juxt :schema :name :id) (permission-debug.db/active-tables-of-database database-id))]
     (assoc (if user-id
              (request/with-current-user user-id
-               (assoc (person-answer (person-reasons user-id tables #{database-id}))
+               (assoc (person-answer (person-reasons user-id tables #{database-id} any?))
                       :native? (when (seq tables)
                                  (contains? (query-perms/native-query-database-ids [database-id]) database-id))))
              (let [{:keys [baseline] :as subject} (subject-groups group)]
-               (assoc (group-reasons subject tables database-id (map :id tables))
+               (assoc (group-reasons subject tables database-id any?)
                       :native? (when (seq tables)
                                  (cond-> {:value (native-allowed? [(:id group)] database-id)}
                                    baseline (assoc :with-baseline

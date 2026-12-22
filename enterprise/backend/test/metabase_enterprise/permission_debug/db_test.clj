@@ -15,6 +15,9 @@
                  :model/ConnectionImpersonation _ {:group_id group-1 :db_id (mt/id) :attribute "a"}
                  :model/ConnectionImpersonation _ {:group_id group-2 :db_id (mt/id) :attribute "b"}
                  :model/ConnectionImpersonation _ {:group_id group-3 :db_id db-2 :attribute "c"}
+                 :model/Sandbox _ {:group_id group-1 :table_id (mt/id :venues)}
+                 :model/Sandbox _ {:group_id group-2 :table_id (mt/id :venues)}
+                 :model/Sandbox _ {:group_id group-3 :table_id (mt/id :checkins)}
                  :model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "x"}
                  :model/DatabaseRouter _ {:database_id db-2 :user_attribute "y"}
                  :model/DatabaseRouter _ {:database_id db-3 :user_attribute "z"}]
@@ -27,6 +30,7 @@
         (doseq [[label f] {"tables"         #(permission-debug.db/tables-with-database table-ids)
                            "field labels"   #(permission-debug.db/field-labels field-ids)
                            "impersonations" #(permission-debug.db/impersonations #{group-1 group-2 group-3} db-ids)
+                           "sandboxes"      #(permission-debug.db/sandboxes #{group-1 group-2 group-3} db-ids)
                            "routers"        #(permission-debug.db/routers db-ids)
                            "unrestricted"   #(permission-debug.db/unrestricted-view-data-groups
                                               [group-1 group-2 group-3] #{(mt/id)})}]

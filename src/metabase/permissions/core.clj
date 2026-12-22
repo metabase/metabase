@@ -169,6 +169,7 @@
   data-access-compatible?
   data-access-token-transform
   data-access-token-reader
+  impersonation-token-for-db
   routing-token-for-db])
 
 ;;; import these vars with different names to make their purpose more obvious.

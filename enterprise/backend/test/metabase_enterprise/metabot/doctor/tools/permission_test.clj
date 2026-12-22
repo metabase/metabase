@@ -461,6 +461,94 @@
                          "Note: Row and column security applies to each member on a table of this database")
               (str target)))))))
 
+(deftest sandbox-with-a-question-test
+  (testing "a policy that uses a question names it and says that it can limit rows"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {:name "Sales"}
+                     :model/User {user-id :id} {}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                     :model/Card {card-id :id} {:dataset_query (mt/native-query
+                                                                {:query "SELECT * FROM VENUES WHERE PRICE = 4"})}
+                     :model/Sandbox _ {:group_id group-id :table_id (mt/id :venues) :card_id card-id}]
+        (perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted)
+        (let [suffix (str ", the results of question id " card-id " replace the table, which can limit rows and "
+                          "columns")]
+          (doseq [target           [{:database_id (mt/id)} {:table_id (mt/id :venues)}]
+                  [subject effect] [[{:user_id user-id} ": in effect"] [{:group_id group-id} ""]]]
+            (is (= (str "- \"Sales\" (id " group-id ") on \"PUBLIC\".\"Venues\"" effect suffix)
+                   (line-with (run-tool (merge target subject)) " on \"PUBLIC\".\"Venues\""))
+                (str target subject))))))))
+
+(deftest sandbox-on-inactive-table-test
+  (testing "row and column security on a table that is not active still counts"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :schema "PUBLIC" :name "OLD" :display_name "Old"
+                                                  :active false}
+                     :model/PermissionsGroup {group-id :id :as group} {:name "Sales"}
+                     :model/PermissionsGroup {open-id :id :as open} {:name "Open"}
+                     :model/User {user-id :id} {:login_attributes {"db_role" "reader"}}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                     :model/Sandbox _ {:group_id group-id :table_id table-id}]
+        (perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted)
+        (perms/set-database-permission! group (mt/id) :perms/create-queries :query-builder-and-native)
+        (let [on-old (str "- \"Sales\" (id " group-id ") on \"PUBLIC\".\"Old\" (not active in Metabase)")]
+          (testing "a check of the database shows the policy next to the closed SQL editor"
+            (let [out (run-tool {:user_id user-id :database_id (mt/id)})]
+              (is (= "SQL editor and new SQL questions on this database: no" (line-with out "SQL editor")))
+              (is (= (str on-old ": in effect") (line-with out on-old)))
+              (is (line-with out "It closes the SQL editor on this database")))
+            (is (= on-old (line-with (run-tool {:group_id group-id :database_id (mt/id)}) on-old))))
+          (testing "a check of another table does not list it"
+            (is (= "Row and column security: none"
+                   (line-with (run-tool {:user_id user-id :table_id (mt/id :venues)}) "Row and column security"))))
+          (testing "with connection impersonation, each query is refused"
+            (mt/with-temp [:model/ConnectionImpersonation _ {:group_id group-id :db_id (mt/id) :attribute "db_role"}]
+              (doseq [target          [{:database_id (mt/id)} {:table_id (mt/id :venues)}]
+                      [subject whose] [[{:user_id user-id} "this person"] [{:group_id group-id} "each member"]]]
+                (is (line-with (run-tool (merge target subject))
+                               (str "Note: Row and column security applies to " whose " on a table of this database"))
+                    (str target subject)))))
+          (testing "the group that lifts it is named"
+            (perms/set-database-permission! open (mt/id) :perms/view-data :unrestricted)
+            (mt/with-temp [:model/PermissionsGroupMembership _ {:user_id user-id :group_id open-id}]
+              (is (= (str on-old ": not in effect, \"Open\" (id " open-id ") opens the table")
+                     (line-with (run-tool {:user_id user-id :database_id (mt/id)}) on-old))))))))))
+
+(deftest unusable-impersonation-role-test
+  (testing "an impersonation in effect whose login attribute gives no usable role refuses each query of the person"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {:name "Analysts"}
+                     :model/PermissionsGroup {open-id :id :as open} {:name "Open"}
+                     :model/User {user-id :id} {}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                     :model/ConnectionImpersonation _ {:group_id group-id :db_id (mt/id) :attribute "db_role"}]
+        (perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted)
+        (let [note    "Note: The connection impersonation in effect gives this person no database role"
+              targets [{:database_id (mt/id)} {:table_id (mt/id :venues)}]]
+          (doseq [[attributes message] [[{}                            "User does not have attribute required"]
+                                        [{"db_role" ""}                "role must be a single non-empty string"]
+                                        [{"db_role" ["secret-a" "secret-b"]} "role must be a single non-empty string"]
+                                        [{"db_role" "secret-a"}        nil]]
+                  target               targets]
+            (testing (str attributes target)
+              (t2/update! :model/User :id user-id {:login_attributes attributes})
+              (let [out  (run-tool (assoc target :user_id user-id))
+                    line (line-with out note)]
+                (if message
+                  (is (str/includes? (str line) message))
+                  (is (nil? line)))
+                (is (not (str/includes? out "secret-"))))))
+          (testing "the message is in English for a person with another locale"
+            (t2/update! :model/User :id user-id {:login_attributes {} :locale "de"})
+            (mt/with-mock-i18n-bundles! {"de" {:messages {(str "User does not have attribute required for connection "
+                                                               "impersonation.") "Attribut fehlt."}}}
+              (is (str/includes? (str (line-with (run-tool {:user_id user-id :database_id (mt/id)}) note))
+                                 "User does not have attribute required"))))
+          (testing "an impersonation that another group lifts gives no note"
+            (perms/set-database-permission! open (mt/id) :perms/view-data :unrestricted)
+            (mt/with-temp [:model/PermissionsGroupMembership _ {:user_id user-id :group_id open-id}]
+              (is (not (line-with (run-tool {:user_id user-id :database_id (mt/id)}) note))))))))))
+
 (deftest impersonation-attributes-conflict-test
   (testing "connection impersonations in effect with different login attributes refuse each query"
     (mt/with-no-data-perms-for-all-users!

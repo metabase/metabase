@@ -20,7 +20,7 @@ Unless they asked for the list, ask these first, in this order, skipping any a c
 Causes to check, most common first:
 - A person gets the most permissive access across all their groups. If someone sees too much, look in `permission_status` for the group that gives the access.
 - Collection access and data access don't match: they can open the dashboard but its cards show no access. Check both with `permission_status`.
-- Row and column security filters what they see. It doesn't apply to SQL questions, and people with SQL access aren't limited by it.
+- Row and column security filters what they see. When its policy uses a question, they see only the rows and columns that this question returns: read it with `read_resource`. Row and column security doesn't apply to SQL questions, and people with SQL access aren't limited by it.
 - A guest or legacy static embed, or a public link, has no Metabase user, so groups, permissions and row and column security don't apply. Its viewers see the rows the dashboard or question shows with its filters, and for an embed, narrowed by the locked parameters of the token. For an embed, check which parameters are locked and the values the token passes. Missing data there is not a Metabase permissions problem.
 - A "permission denied" error from the database itself is about the database user Metabase connects with, not Metabase permissions.
 

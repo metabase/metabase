@@ -180,21 +180,23 @@
 (defn- sandbox-lines
   "The row and column security `sandboxes`, each with the group that opens its table when it is not in effect. For a
   person, `person?` is true and each policy says if it applies."
-  [sandboxes person? table-names]
+  [sandboxes person?]
   (if (empty? sandboxes)
     ["Row and column security: none"]
     (concat
      [(str "Row and column security (" (count sandboxes) "):")]
      (doctor.common/capped-lines
-      (for [{:keys [table-id columns-limited? filters] :as sandbox} sandboxes]
-        (str "- " (named-group sandbox) " on " (get table-names table-id (str "table id " table-id))
+      (for [{:keys [table card-id filters] :as sandbox} sandboxes]
+        (str "- " (named-group sandbox) " on " (table-name table)
+             (when-not (:active? table) " (not active in Metabase)")
              (effect-text sandbox person? ":" "the table")
              (when (seq filters)
                (str ", " (str/join ", " (doctor.common/capped-lines
                                          (map sandbox-filter-text (sort-by (complement :missing?) filters))
                                          max-policies
                                          "filters"))))
-             (when columns-limited? ", columns limited by a question")))
+             (when card-id
+               (str ", the results of question id " card-id " replace the table, which can limit rows and columns"))))
       max-policies
       "policies"))))
 
@@ -230,8 +232,8 @@
              nil              nil)))))
 
 (defn- refusal-note
-  "What Metabase refuses, for the `kind` of a refusal of the policies."
-  [kind person?]
+  "What Metabase refuses, for one refusal of the policies."
+  [{:keys [kind message]} person?]
   (let [who   (if person? "this person" "each member")
         whose (if person? "of this person" "of a member")]
     (case kind
@@ -243,6 +245,10 @@
       (str "Note: The connection impersonations in effect for " who " use different login attributes. Metabase "
            "refuses each query " whose " on this database: \"Multiple conflicting connection impersonation policies "
            "found for current user\"")
+      ;; only a check of a person has it: a group has no value of the login attribute
+      "impersonation-role"
+      (str "Note: The connection impersonation in effect gives this person no database role that Metabase can use. "
+           "Metabase refuses each query of this person on this database: \"" message "\"")
       "two-sandboxes"
       (str "Note: Two row and column security policies are in effect on one table for " who ". A query on that table "
            "fails."))))
@@ -250,15 +256,12 @@
 (defn- policy-lines
   "The row and column security, connection impersonation and database routing lines, with `person?` as [[sandbox-lines]]
   takes it, and a note for each kind of refusal that the policies cause."
-  [{:keys [sandboxes impersonations routes refusals]} person? table-names]
-  (concat (sandbox-lines sandboxes person? table-names)
+  [{:keys [sandboxes impersonations routes refusals]} person?]
+  (concat (sandbox-lines sandboxes person?)
           (impersonation-lines impersonations person?)
           (route-lines routes)
-          (for [kind (distinct (map :kind refusals))]
-            (refusal-note kind person?))))
-
-(defn- names-by-id [tables]
-  (into {} (map (juxt :id table-name)) tables))
+          (for [refusal (m/distinct-by :kind refusals)]
+            (refusal-note refusal person?))))
 
 ;;; ------------------------------------------------ Collection ------------------------------------------------
 
@@ -334,7 +337,7 @@
                                                                  (value-text (get-in group [:values kind]))))))
                                         max-groups
                                         "groups")
-            (policy-lines reasons true (names-by-id tables))
+            (policy-lines reasons true)
             [(str "Note: The SQL editor needs access to every table of the database. Call again with database_id "
                   (:id database) " to check it.")])))
 
@@ -345,7 +348,7 @@
     (concat (table-lines (first tables) database active?)
             (kind-lines value-text values)
             [(baseline-line baseline values (some-> with-baseline (on-table table-id)) values-line)]
-            (policy-lines reasons false (names-by-id tables))
+            (policy-lines reasons false)
             [other-groups-note])))
 
 ;;; ------------------------------------------------- Database -------------------------------------------------
@@ -390,7 +393,7 @@
             [(str "SQL editor and new SQL questions on this database: " (native-text native?))]
             (group-count-lines groups)
             (differing-table-lines tables effective)
-            (policy-lines reasons true (names-by-id tables))
+            (policy-lines reasons true)
             [(when (and (false? native?) (seq (filter :enforced? sandboxes)))
                "Note: Row and column security applies to this person. It closes the SQL editor on this database.")])))
 
@@ -403,7 +406,7 @@
              (str "SQL editor and new SQL questions, from the grants of this group: " (native-text (:value native?))
                   (when baseline (str "; with " (named-group baseline) ": " (native-text (:with-baseline native?)))))]
             (differing-table-lines tables effective)
-            (policy-lines reasons false (names-by-id tables))
+            (policy-lines reasons false)
             [(when (some :enforced? sandboxes)
                "Note: A member to whom this row and column security applies gets no SQL editor on this database.")
              other-groups-note])))
