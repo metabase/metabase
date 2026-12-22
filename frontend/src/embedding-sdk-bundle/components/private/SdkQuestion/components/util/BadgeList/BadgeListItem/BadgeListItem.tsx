@@ -1,4 +1,5 @@
 import { type HTMLAttributes, type Ref, forwardRef } from "react";
+import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
 import { ActionIcon, Badge, type BadgeProps, Icon } from "metabase/ui";
@@ -25,24 +26,27 @@ const _BadgeListItem = (
       root: S.BadgeListItem,
       label: CS.cursorPointer,
     }}
-    pr={0}
+    pr={onRemoveItem ? 0 : "sm"}
     pl="sm"
     color="brand"
     rightSection={
-      <ActionIcon
-        variant="subtle"
-        radius="xl"
-        size="sm"
-        ml={0}
-        onClick={(e) => {
-          e.stopPropagation();
-          onRemoveItem?.();
-        }}
-        className={S.BadgeListRemoveButton}
-        data-testid="badge-remove-button"
-      >
-        <Icon name="close" c="text-brand" size={10} />
-      </ActionIcon>
+      onRemoveItem && (
+        <ActionIcon
+          variant="subtle"
+          radius="xl"
+          size="sm"
+          ml={0}
+          aria-label={t`Remove ${name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemoveItem();
+          }}
+          className={S.BadgeListRemoveButton}
+          data-testid="badge-remove-button"
+        >
+          <Icon name="close" c="text-brand" size={10} />
+        </ActionIcon>
+      )
     }
     {...rest}
   >

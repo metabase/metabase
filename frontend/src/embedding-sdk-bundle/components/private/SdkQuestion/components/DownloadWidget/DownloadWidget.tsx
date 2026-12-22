@@ -53,7 +53,7 @@ const DownloadWidgetInner = ({
     token,
     params,
     visualizationSettings,
-    editedQuestionId: getPreExistingQuestionId(originalQuestion),
+    editedQuestionId: getPreExistingQuestionId(originalQuestion, question),
   });
 
   return (

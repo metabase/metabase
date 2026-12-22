@@ -22,6 +22,7 @@ import { getIsGuestEmbed } from "embedding-sdk-bundle/store/selectors";
 import type { SdkQuestionTitleProps } from "embedding-sdk-bundle/types/question";
 import { SaveQuestionModal } from "metabase/common/components/SaveQuestionModal";
 import { useLocale } from "metabase/common/hooks/use-locale";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
 import {
   Box,
   Button,
@@ -122,9 +123,19 @@ export const SdkQuestionDefaultView = ({
     return isNative;
   }, [question]);
 
+  const hasRequiredFilterViolation = useMemo(
+    () =>
+      !isGuestEmbed &&
+      question !== undefined &&
+      getRequiredFilterState(question, originalQuestion).violation != null,
+    [isGuestEmbed, question, originalQuestion],
+  );
+
   // When visualizing a question for the first time, there is no query result yet.
   const isQueryResultLoading =
-    question && shouldRunCardQuery({ question, isGuestEmbed }) && !queryResults;
+    question &&
+    shouldRunCardQuery({ question, originalQuestion, isGuestEmbed }) &&
+    !queryResults;
 
   useEffect(() => {
     if (
@@ -221,7 +232,7 @@ export const SdkQuestionDefaultView = ({
           </RenderIfHasContent>
           {showSaveButton && <SaveButton onClick={openSaveModal} ml="auto" />}
         </RenderIfHasContent>
-        {queryResults && (
+        {(queryResults || hasRequiredFilterViolation) && (
           <RenderIfHasContent
             component={ResultToolbar}
             data-testid="interactive-question-result-toolbar"
@@ -238,7 +249,7 @@ export const SdkQuestionDefaultView = ({
                 </PopoverBackButton>
               ) : (
                 <>
-                  {withChartTypeSelector && (
+                  {queryResults && withChartTypeSelector && (
                     <>
                       <Button.Group>
                         <ChartTypeDropdown />
@@ -268,7 +279,7 @@ export const SdkQuestionDefaultView = ({
               )}
             </RenderIfHasContent>
             <RenderIfHasContent component={Group} gap="sm" ml="auto">
-              {!isEditorOpen && !isMobile && (
+              {queryResults && !isEditorOpen && !isMobile && (
                 <>
                   <DownloadWidgetDropdown />
                   <QuestionAlertsButton />

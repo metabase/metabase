@@ -7,6 +7,7 @@ export type BadgeListProps<T> = {
   items: {
     name: string;
     item: T;
+    isRemovable?: boolean;
   }[];
   onSelectItem?: (item: T, index: number) => void;
   onAddItem?: (item?: T) => void;
@@ -23,11 +24,15 @@ export const BadgeList = <T,>({
 }: BadgeListProps<T>) => (
   <Paper p="lg" w="30rem" bg="background_page-primary">
     <Group gap="sm">
-      {items.map(({ name, item }, index) => (
+      {items.map(({ name, item, isRemovable = true }, index) => (
         <BadgeListItem
           key={`${name}/${index}`}
           onClick={() => onSelectItem?.(item, index)}
-          onRemoveItem={() => onRemoveItem?.(item, index)}
+          onRemoveItem={
+            isRemovable && onRemoveItem
+              ? () => onRemoveItem(item, index)
+              : undefined
+          }
           name={name}
         />
       ))}
