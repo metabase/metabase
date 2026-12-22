@@ -374,11 +374,9 @@
     (let [[method path] (str/split request-line #" ")
           length        (parse-long (or (header-value header-lines "content-length") "0"))
           body          (String. (.readNBytes in (int length)) "UTF-8")]
-      {:method        method
-       :path          path
-       :max-tokens?   (str/includes? body "\"max_tokens\"")
-       ;; without the header, HTTP lets a server pick any encoding
-       :accepts-gzip? (not= "identity" (header-value header-lines "accept-encoding"))})))
+      {:method      method
+       :path        path
+       :max-tokens? (str/includes? body "\"max_tokens\"")})))
 
 (defn- write-ascii!
   [^OutputStream out ^String s]
@@ -478,10 +476,7 @@
                  (swap! connections assoc-in [idx :sent] n)
                  (when first? (reset! sent n)))]
     (try
-      (stream-response! out
-                        (event-count request opts)
-                        (update opts :gzip? #(and % (:accepts-gzip? request)))
-                        count!)
+      (stream-response! out (event-count request opts) opts count!)
       (catch IOException _
         (swap! connections assoc-in [idx :disconnected-at-ms] (u/now-epoch-ms))
         (when first?
@@ -532,7 +527,7 @@
                     text delta)
     :after        - what follows the events: `:done` (`data: [DONE]`, the default), `:eof` (nothing) or
                     `:keep-alive` (`[DONE]`, then 20 s of `: ping` comments). The chunked terminator follows.
-    :gzip?        - gzip the body when the request accepts it
+    :gzip?        - send the body with `Content-Encoding: gzip`
     :port         - the port to listen on (default 0, a free port)
     :short-total  - events for a `POST` whose JSON body has `max_tokens`, such as a title call
 
@@ -541,8 +536,7 @@
     :url          - the base URL, e.g. `http://127.0.0.1:52011`
     :sent         - atom: the events sent on the first `POST`
     :disconnected - promise: the `:sent` count when a write to the first `POST` failed (the client left)
-    :connections  - atom: one map per request, `{:method :path :max-tokens? :accepts-gzip? :sent
-                    :disconnected-at-ms}`
+    :connections  - atom: one map per request, `{:method :path :max-tokens? :sent :disconnected-at-ms}`
     :stop!        - fn that closes the server and every open connection"
   ([]
    (start-chunked-sse-server! {}))

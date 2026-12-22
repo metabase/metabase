@@ -442,8 +442,7 @@
                            :headers     headers
                            ;; encoded up front, since a provider may sign over the body
                            :body        (json/encode body)}
-                        ;; A gzip stream holds events back until it fills a read buffer, so they arrive in bursts.
-                        (merge {:accept-encoding [:identity], :decompress-body false} request-options))
+                        request-options)
               ;; on this thread, right after the request, so it sees the connection manager clj-http saw
               (core/abort-on-close request-options)
               read-stream
