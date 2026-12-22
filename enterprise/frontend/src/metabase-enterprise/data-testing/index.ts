@@ -31,5 +31,7 @@ export function initializePlugin() {
     PLUGIN_DATA_TESTING.getDataModelMeasureTestRoutes =
       getDataModelMeasureTestRoutes;
     PLUGIN_DATA_TESTING.getTestSuiteRoutes = getTestSuiteRoutes;
+    PLUGIN_DATA_TESTING.getDataStudioTestFixtureRoutes =
+      getDataStudioTestFixtureRoutes;
   }
 }

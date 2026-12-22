@@ -44,6 +44,7 @@ function WritableConnectionLink({ databaseId }: { databaseId: DatabaseId }) {
 type DataTestRunSectionProps = {
   lastRun: Pick<DataTestRun, "status" | "end_time"> | null;
   label?: string;
+  databaseRefusal?: DataTestDatabaseRefusal | null;
   description: string;
   neverRunMessage?: string;
   runsUrl: string;
@@ -54,6 +55,7 @@ type DataTestRunSectionProps = {
 export function DataTestRunSection({
   lastRun,
   label = t`Run this test`,
+  databaseRefusal = null,
   description,
   neverRunMessage = t`This test hasn't been run before.`,
   runsUrl,
@@ -71,6 +73,25 @@ export function DataTestRunSection({
 
   return (
     <TitleSection label={label} description={description}>
+      {databaseRefusal !== null && (
+        <Alert
+          m="xl"
+          mb={0}
+          color="warning"
+          icon={<Icon name="warning" />}
+          data-testid="data-test-database-refusal"
+        >
+          {databaseRefusal.message}
+          {canSetUpWritableConnection && (
+            <>
+              {" "}
+              <WritableConnectionLink
+                databaseId={databaseRefusal.database_id}
+              />
+            </>
+          )}
+        </Alert>
+      )}
       <Group p="xl" justify="space-between">
         <RunStatus
           run={getRunStatusInfo(lastRun)}

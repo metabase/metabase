@@ -1,12 +1,7 @@
 import { t } from "ttag";
 
 import { skipToken, useGetActionQuery } from "metabase/api";
-import {
-  hasActionsEnabled,
-  hasNativeWritePermissions,
-} from "metabase/common/utils/database";
 import { modelIconMap } from "metabase/common/utils/icon";
-import { useActionDatabase } from "metabase/data-studio/actions/hooks/use-action-database";
 import * as Urls from "metabase/urls";
 import {
   useGetActionTestQuery,
@@ -15,11 +10,8 @@ import {
 } from "metabase-enterprise/api";
 import type { ActionTest, WritebackActionId } from "metabase-types/api";
 
-import type {
-  DataTestReadOnlyResult,
-  DataTestTypeDefinition,
-  DataTestUrls,
-} from "../../types";
+import type { DataTestTypeDefinition, DataTestUrls } from "../../types";
+import { useCanRunReadOnly } from "../use-can-run-read-only";
 
 import { ActionLink } from "./ActionLink";
 import { ActionTestDefinition } from "./ActionTestDefinition";

@@ -13,6 +13,7 @@ import type {
   TableId,
   TestSuiteId,
   TestSuiteRunId,
+  TestFixtureId,
   WritebackActionId,
 } from "metabase-types/api";
 

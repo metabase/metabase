@@ -2,7 +2,6 @@ import { t } from "ttag";
 
 import { skipToken, useGetTransformQuery } from "metabase/api";
 import { modelIconMap } from "metabase/common/utils/icon";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
 import * as Urls from "metabase/urls";
 import {
   useGetTransformTestQuery,
@@ -11,11 +10,8 @@ import {
 } from "metabase-enterprise/api";
 import type { TransformId, TransformTest } from "metabase-types/api";
 
-import type {
-  DataTestReadOnlyResult,
-  DataTestTypeDefinition,
-  DataTestUrls,
-} from "../../types";
+import type { DataTestTypeDefinition, DataTestUrls } from "../../types";
+import { useCanRunReadOnly } from "../use-can-run-read-only";
 
 import { TransformLink } from "./TransformLink";
 import { TransformTestDefinition } from "./TransformTestDefinition";

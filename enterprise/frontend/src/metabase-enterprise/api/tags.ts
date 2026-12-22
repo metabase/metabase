@@ -38,6 +38,9 @@ import {
   type SupportAccessGrant,
   type TableDependencyNode,
   type TestSuite,
+  type TestFixture,
+  type TestFixtureDependencyNode,
+  type TestFixtureId,
   type TransformDependencyNode,
   type TransformTest,
   type TransformTestDependencyNode,
@@ -462,4 +465,29 @@ export function provideTestSuiteListTags(
   suites: TestSuite[],
 ): TagDescription<EnterpriseTagType>[] {
   return [listTag("test-suite"), ...suites.flatMap(provideTestSuiteTags)];
+}
+
+export function provideTestFixtureTags(
+  fixture: TestFixture,
+): TagDescription<EnterpriseTagType>[] {
+  return [idTag("test-fixture", fixture.id)];
+}
+
+export function provideTestFixtureListTags(
+  fixtures: TestFixture[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("test-fixture"), ...fixtures.flatMap(provideTestFixtureTags)];
+}
+
+export function provideTestFixtureTestsTags(
+  fixtureId: TestFixtureId,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("test-fixture", fixtureId),
+    listTag("transform-test"),
+    listTag("card-test"),
+    listTag("segment-test"),
+    listTag("action-test"),
+    listTag("measure-test"),
+  ];
 }

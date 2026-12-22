@@ -1,6 +1,7 @@
 import { t } from "ttag";
 
 import { useGetMeasureQuery, useGetSegmentQuery } from "metabase/api";
+import { PLUGIN_LIBRARY } from "metabase/plugins";
 import * as Urls from "metabase/urls";
 import type {
   DataTestId,

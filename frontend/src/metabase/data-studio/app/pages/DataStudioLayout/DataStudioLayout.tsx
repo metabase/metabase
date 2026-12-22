@@ -14,11 +14,6 @@ import { AreaLayout } from "metabase/nav/components/AreaLayout";
 import { AreaLayoutTab } from "metabase/nav/components/AreaLayoutTab";
 import { AreaLayoutTabGroup } from "metabase/nav/components/AreaLayoutTabGroup";
 import {
-  AreaLayout,
-  AreaTab,
-  AreaTabGroup,
-} from "metabase/nav/components/AreaLayout";
-import {
   PLUGIN_DATA_APPS,
   PLUGIN_DATA_TESTING,
   PLUGIN_REMOTE_SYNC,
