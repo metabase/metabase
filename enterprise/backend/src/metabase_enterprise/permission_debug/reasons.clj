@@ -8,6 +8,7 @@
    [metabase-enterprise.permission-debug.db :as permission-debug.db]
    [metabase.api-keys.core :as api-keys]
    [metabase.api.common :as api]
+   [metabase.collections.models.collection :as collection]
    [metabase.permissions.core :as perms]
    [metabase.query-permissions.core :as query-perms]
    [metabase.request.core :as request]
@@ -93,7 +94,7 @@
      :name          (if collection-id (:name collection) (tru "Our analytics"))
      :personal?     (some? (:personal_owner_id collection))
      :in-personal?  (and (nil? (:personal_owner_id collection)) (boolean (:is_personal collection)))
-     :tenant?       (= "tenant-specific" (some-> collection :namespace name))}))
+     :tenant?       (boolean (some-> collection collection/is-dedicated-tenant-collection-or-descendant?))}))
 
 (defn collection-reasons
   "What each group of the User with `user-id` gives on the Collection with `collection-id` (nil: the root Collection),
@@ -381,8 +382,8 @@
 (defn- with-display-names
   "`groups`, each with the name an admin sees as `:name`."
   [groups]
-  (let [using-tenants? (boolean (setting/get :use-tenants))]
-    (mapv #(assoc % :name (perms/group-display-name % using-tenants?)) groups)))
+  (let [names (group-names groups)]
+    (mapv #(assoc % :name (names (:id %))) groups)))
 
 (defn subject-group
   "The PermissionsGroup with `group-id`, or nil. Its `:name` is the name an admin sees."
@@ -459,8 +460,9 @@
                        impersonations
                        enforced-imps
                        sandboxed-dbs)
-     :routes         (mapv #(select-keys % [:db-id :db-name :attribute])
-                           (route-reasons database-ids {} false))}))
+     :routes         (mapv (fn [{:keys [database_id name user_attribute]}]
+                             {:db-id database_id :db-name name :attribute user_attribute})
+                           (permission-debug.db/routers database-ids))}))
 
 (defn- by-kind
   "`values-by-type`, `{perm-type x}`, keyed by the kinds of [[table-permission-types]] instead."
@@ -481,8 +483,8 @@
   (contains? (query-perms/native-query-database-ids-for-groups (set group-ids) [database-id]) database-id))
 
 (defn- group-subject-values
-  "What a check of `group` reads on the Tables of `table->db`: `:ids`, the group and its baseline group; `:values`, as
-  [[values-by-group]] gives it; `:alone`, `{kind {table-id value}}`, what the group gives alone; and
+  "What a check of `group` reads on the Tables of `table->db`: `:ids`, the group and its baseline group; `:alone`,
+  `{kind {table-id value}}`, what the group gives alone; and
   `:with-baseline`, what the two groups give together, as `perms/table-permissions-for-groups` answers it for a person
   in both. A group's value for a Table with no row of the group is the least permissive one, but together the groups
   combine only the rows that they have, so it is not taken from the values of each group."
@@ -491,7 +493,6 @@
         readers (published-readers ids table->db)
         values  (values-by-group ids table->db readers)]
     {:ids           ids
-     :values        values
      :alone         (by-kind (update-vals values #(get % (:id group))))
      :with-baseline (when baseline
                       (into {}
@@ -528,7 +529,7 @@
 
   - `:effective`: for each kind of table permission, `{table-id value}`: what the person has, or what the group gives
     alone. For a group also `:with-baseline`, what the group gives with its baseline group.
-  - `:groups`: for each group of the person, or for the group and its baseline group, its values in the same shape.
+  - `:groups`: for a person, each of their groups with its values in the same shape.
   - `:native?`: whether the person may write a native query on the Database. For a group, `{:value :with-baseline}`,
     what the group's grants give on every Table, before row and column security. Nil when the Database has no
     active Table.
@@ -562,12 +563,11 @@
                     :impersonations (impersonation-reasons group-ids names #{database-id} {} attributes)
                     :routes         (route-reasons #{database-id} attributes api/*is-superuser?*)}))))
       (let [{:keys [baseline names] :as subject} (subject-groups group)
-            {:keys [ids values alone with-baseline]} (group-subject-values subject table->db)]
+            {:keys [ids alone with-baseline]} (group-subject-values subject table->db)]
         (merge base
                {:effective     alone
                 :with-baseline with-baseline
                 :baseline      (some->> baseline :id (group-label names))
-                :groups        (group-values values names ids)
                 :native?       (when (seq tables)
                                  (cond-> {:value (native-allowed? [(:id group)] database-id)}
                                    baseline (assoc :with-baseline (native-allowed? ids database-id))))}

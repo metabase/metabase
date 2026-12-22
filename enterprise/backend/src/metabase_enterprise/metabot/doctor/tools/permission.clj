@@ -14,8 +14,7 @@
    [metabase.api.common :as api]
    [metabase.metabot.tools.core :as tools]
    [metabase.util :as u]
-   [metabase.warehouse-schema.core :as warehouse-schema]
-   [metabase.warehouses.core :as warehouses]))
+   [metabase.warehouse-schema.core :as warehouse-schema]))
 
 (set! *warn-on-reflection* true)
 
@@ -117,12 +116,6 @@
 (defn- table-name [{:keys [schema name]}]
   (str (some-> schema doctor.common/quoted-name (str ".")) (doctor.common/quoted-name name)))
 
-(defn- database-of
-  "The Database with `database-id`, also a destination Database of database routing."
-  [database-id]
-  (tools/with-entity {:kind :database :id database-id}
-    (api/check-404 (warehouses/get-database database-id {:include-destination-databases? true}))))
-
 (defn- router-lines
   "A destination Database of database routing has no permissions of its own: they are set on its router Database, and
   nobody, an admin included, can query it directly. The lines name the destination Database only by its id, because
@@ -166,10 +159,23 @@
 (def ^:private other-groups-note
   "Note: Another group of a member can give more access than this group. To check one person, call again with user.")
 
+(defn- attribute-state [missing?]
+  (if missing? " (missing for this person)" " (set)"))
+
+(defn- effect-text
+  "Whether `policy` is in effect, after `separator`. `opens` is what another group opens when it is not: \"the table\"
+  or \"the database\". Nil for a policy of a group that is in effect."
+  [{:keys [enforced? group-id]} person? other-groups separator opens]
+  (cond
+    person?         (str separator (if enforced?
+                                     " in effect"
+                                     (str " not in effect, another group of this person opens " opens)))
+    (not enforced?) (str separator " not in effect for members, " (named-group (other-groups group-id)) " opens " opens)))
+
 (defn- sandbox-filter-text [{:keys [attribute column missing?]} person?]
   (str "rows filtered by " (doctor.common/quoted-name column) " with the login attribute "
        (doctor.common/quoted-name attribute)
-       (when person? (if missing? " (missing for this person)" " (set)"))))
+       (when person? (attribute-state missing?))))
 
 (defn- sandbox-lines
   "The row and column security `sandboxes`. For a person, `person?` is true and each policy says if it applies. For a
@@ -181,18 +187,14 @@
     (concat
      [(str "Row and column security (" (count sandboxes) "):")]
      (doctor.common/capped-lines
-      (for [{:keys [table-id group-id enforced? columns-limited? filters] :as sandbox} sandboxes]
+      (for [{:keys [table-id columns-limited? filters] :as sandbox} sandboxes]
         (str "- " (named-group sandbox) " on " (get table-names table-id (str "table id " table-id))
-             (cond
-               person?         (if enforced? ": in effect" ": not in effect, another group of this person opens the table")
-               (not enforced?) (str ": not in effect for members, " (named-group (other-groups group-id))
-                                    " opens the table"))
+             (effect-text sandbox person? other-groups ":" "the table")
              (when (seq filters)
-               (str ", " (str/join ", " (concat (for [f (take max-policies (sort-by (complement :missing?) filters))]
-                                                  (sandbox-filter-text f person?))
-                                                (some-> (doctor.common/more-line (count filters) max-policies
-                                                                                 "filters")
-                                                        vector)))))
+               (str ", " (str/join ", " (doctor.common/capped-lines
+                                         (map #(sandbox-filter-text % person?) (sort-by (complement :missing?) filters))
+                                         max-policies
+                                         "filters"))))
              (when columns-limited? ", columns limited by a question")))
       max-policies
       "policies"))))
@@ -205,17 +207,12 @@
     (concat
      [(str "Connection impersonation (" (count impersonations) "):")]
      (doctor.common/capped-lines
-      (for [{:keys [group-id attribute missing? enforced?] :as impersonation}
+      (for [{:keys [attribute missing?] :as impersonation}
             (sort-by (juxt (complement :enforced?) (complement :missing?)) impersonations)]
         (str "- " (named-group impersonation) ": the database role comes from the login attribute "
              (doctor.common/quoted-name attribute)
-             (cond
-               person?         (str (if missing? " (missing for this person)" " (set)")
-                                    (if enforced?
-                                      ", in effect"
-                                      ", not in effect, another group of this person opens the database"))
-               (not enforced?) (str ", not in effect for members, " (named-group (other-groups group-id))
-                                    " opens the database"))))
+             (when person? (attribute-state missing?))
+             (effect-text impersonation person? other-groups "," "the database")))
       max-policies
       "policies")
      (when (and (not person?) (some :enforced? impersonations))
@@ -252,22 +249,6 @@
            "found for current user\"")
       nil)))
 
-(defn- policy-lines
-  "The row and column security, connection impersonation and database routing lines, with `person?` and
-  `other-groups` as [[sandbox-lines]] takes them, and a note when the policies conflict."
-  [{:keys [sandboxes impersonations routes]} person? other-groups table-names]
-  (concat (sandbox-lines sandboxes person? other-groups table-names)
-          (impersonation-lines impersonations person? other-groups)
-          (route-lines routes person?)
-          [(conflict-note (some :conflict impersonations) person?)]))
-
-(defn- other-group-labels
-  "`other-groups` of [[sandbox-lines]]: the ids of `group` and of its `baseline` group, each to the label of the other
-  one. Nil when there is no baseline group: then each policy of the group applies to its members."
-  [group baseline]
-  (when baseline
-    {(:id group) baseline, (:group-id baseline) {:group-id (:id group) :group-name (:name group)}}))
-
 (defn- two-policies-note
   "A note when two row and column security policies are in effect on one Table, for a person or for the members of a
   group."
@@ -275,6 +256,24 @@
   (when (some #(> % 1) (vals (frequencies (map :table-id (filter :enforced? sandboxes)))))
     (str "Note: Two row and column security policies are in effect on one table for "
          (if person? "this person" "each member") ". A query on that table fails.")))
+
+(defn- policy-lines
+  "The row and column security, connection impersonation and database routing lines, with `person?` and
+  `other-groups` as [[sandbox-lines]] takes them, and a note when the policies conflict or when two row and column
+  security policies are in effect on one Table."
+  [{:keys [sandboxes impersonations routes]} person? other-groups table-names]
+  (concat (sandbox-lines sandboxes person? other-groups table-names)
+          (impersonation-lines impersonations person? other-groups)
+          (route-lines routes person?)
+          [(conflict-note (some :conflict impersonations) person?)
+           (two-policies-note sandboxes person?)]))
+
+(defn- other-group-labels
+  "`other-groups` of [[sandbox-lines]]: the ids of `group` and of its `baseline` group, each to the label of the other
+  one. Nil when there is no baseline group: then each policy of the group applies to its members."
+  [group baseline]
+  (when baseline
+    {(:id group) baseline, (:group-id baseline) {:group-id (:id group) :group-name (:name group)}}))
 
 ;;; ------------------------------------------------ Collection ------------------------------------------------
 
@@ -346,20 +345,18 @@
                                         max-groups
                                         "groups")
             (policy-lines (assoc reasons :sandboxes (:sandboxes entry)) true nil names)
-            [(two-policies-note (:sandboxes entry) true)
-             (str "Note: The SQL editor needs access to every table of the database. Call again with database_id "
+            [(str "Note: The SQL editor needs access to every table of the database. Call again with database_id "
                   (:db-id entry) " to check it.")])))
 
 (defn- group-table-lines [group table-id active?]
-  (let [{:keys [baseline sandboxes] :as reasons} (permission-debug/group-table-reasons group table-id)
+  (let [{:keys [baseline] :as reasons} (permission-debug/group-table-reasons group table-id)
         with   (into {} (for [[kind] kinds] [kind (get-in reasons [kind :with-baseline])]))
         alone  (into {} (for [[kind] kinds] [kind (get-in reasons [kind :value])]))]
     (concat (table-lines reasons active?)
             (kind-lines value-text alone)
             [(baseline-line baseline alone with values-line)]
             (policy-lines reasons false (other-group-labels group baseline) {table-id (table-name reasons)})
-            [(two-policies-note sandboxes false)
-             other-groups-note])))
+            [other-groups-note])))
 
 ;;; ------------------------------------------------- Database -------------------------------------------------
 
@@ -405,8 +402,7 @@
             (group-count-lines groups)
             (differing-table-lines tables effective)
             (policy-lines reasons true nil names)
-            [(two-policies-note sandboxes true)
-             (when (and (false? native?) (seq (filter :enforced? sandboxes)))
+            [(when (and (false? native?) (seq (filter :enforced? sandboxes)))
                "Note: Row and column security applies to this person. It closes the SQL editor on this database.")])))
 
 (defn- group-database-lines [group database]
@@ -420,8 +416,7 @@
                   (when baseline (str "; with " (named-group baseline) ": " (native-text (:with-baseline native?)))))]
             (differing-table-lines tables effective)
             (policy-lines reasons false (other-group-labels group baseline) names)
-            [(two-policies-note sandboxes false)
-             (when (some :enforced? sandboxes)
+            [(when (some :enforced? sandboxes)
                "Note: A member to whom this row and column security applies gets no SQL editor on this database.")
              other-groups-note])))
 
@@ -450,8 +445,8 @@
         :collection {:kind :collection :collection-id (collection-target id)}
         :table      (let [table (tools/with-entity {:kind :table :id id}
                                   (api/check-404 (warehouse-schema/table id)))]
-                      {:kind :table :table table :database (database-of (:db_id table))})
-        :database   {:kind :database :database (database-of id)}))))
+                      {:kind :table :table table :database (doctor.common/database (:db_id table))})
+        :database   {:kind :database :database (doctor.common/database id)}))))
 
 (defn- target-lines
   "The lines for `subject`, `[:user row]` or `[:group row]`, on `target`, as [[target-of]] gives it."

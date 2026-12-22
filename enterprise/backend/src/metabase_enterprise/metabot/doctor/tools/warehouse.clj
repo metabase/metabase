@@ -84,13 +84,6 @@
    [:database_id [:int {:min         1
                         :description "The id of the database. Call database_overview to find it."}]]])
 
-(defn- database
-  "The database with `id`, also a destination database of database routing. A missing database is the declared
-  `not-found` tool error."
-  [id]
-  (tools/with-entity {:kind :database :id id}
-    (warehouses/get-database id {:include-destination-databases? true})))
-
 (def ^:private connection-string-credential-options
   "The options of an H2 connection string that hold credentials, in lower case. H2 option names are case-insensitive."
   #{"user" "password"})
@@ -294,7 +287,7 @@
      :scope       doctor.common/agent-doctor-read
      :args        database-id-arg})
   (handle [_ {:keys [database_id]} _ctx]
-    (doctor.common/tool-output (database-status (database database_id)))))
+    (doctor.common/tool-output (database-status (doctor.common/database database_id)))))
 
 (def database-status-tool
   "The `database_status` tool."
@@ -373,7 +366,7 @@
      :scope       doctor.common/agent-doctor-read
      :args        database-id-arg})
   (handle [_ {:keys [database_id]} _ctx]
-    (let [db (database database_id)]
+    (let [db (doctor.common/database database_id)]
       (doctor.common/tool-output
        (if-let [error (connection-error db)]
          (str "Metabase cannot connect to " (doctor.common/database-label db) ": " error)
