@@ -3,6 +3,7 @@
   (:refer-clojure :exclude [not-empty])
   (:require
    [clojure.set :as set]
+   [medley.core :as m]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.normalize :as lib.normalize]
    [metabase.lib.query :as lib.query]
@@ -436,3 +437,20 @@
      (if-let [table-id (:source-table stage)]
        (assoc stage :source-table (or (id->new-id table-id) table-id))
        stage))))
+
+(defn indexed-source-ctes
+  "`query` with each `:source-cte` naming its CTE by position instead of by `:lib/uuid`, so that queries that differ
+  only in their random UUIDs can be compared or hashed.
+
+  The result is not a valid query, and `query` need not be one either. Call this inside
+  [[metabase.util.malli/disable-enforcement]], and don't let the result out of that scope as a query."
+  [query]
+  (let [cte-uuids (lib.walk/reduce-walk-query-likes (fn [acc query-like _path]
+                                                      (into acc (map :lib/uuid) (:ctes query-like)))
+                                                    []
+                                                    query)
+        positions (zipmap (distinct cte-uuids) (range))]
+    (cond-> query
+      (perf/not-empty positions)
+      (lib.walk/walk-stages (fn [_query _path stage]
+                              (m/update-existing stage :source-cte #(get positions % %)))))))

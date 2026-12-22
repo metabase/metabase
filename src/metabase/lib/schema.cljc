@@ -618,6 +618,7 @@
                            :impersonation/role
                            :lib/type
                            :parameters
+                           :set-operation
                            :stages}]
     (reduce-kv (fn [m k v]
                  (cond-> m
