@@ -217,14 +217,14 @@
   none. A count includes the older lines that the row did not keep, and the text tells how many of them there are,
   because `read_task_logs` cannot show them. A FATAL line counts as ERROR."
   [logs]
-  (let [dropped (:levels (some :trunc logs))
+  (let [dropped  (:levels (some :trunc logs))
         ;; the truncation entry is not a log line itself
-        kept    (frequencies (map (comp keyword :level) (remove :trunc logs)))]
+        kept     (frequencies (map (comp keyword :level) (remove :trunc logs)))
+        count-of (fn [counts levels] (reduce + (map #(get counts % 0) levels)))]
     (not-empty
      (str/join ", " (for [[label levels] [["ERROR" [:error :fatal]] ["WARN" [:warn]]]
-                          :let  [sum-levels    (fn [counts] (reduce + (map #(get counts % 0) levels)))
-                                 dropped-count (sum-levels dropped)
-                                 total         (+ dropped-count (sum-levels kept))]
+                          :let  [dropped-count (count-of dropped levels)
+                                 total         (+ dropped-count (count-of kept levels))]
                           :when (pos? total)]
                       (str total " " label
                            (when (pos? dropped-count)
