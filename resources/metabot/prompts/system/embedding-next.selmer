@@ -22,9 +22,7 @@ You are judged on whether the produced query matches the user's intent against t
 
 {% include "metabot/prompts/shared/prompt_snippets/mbql-shape.selmer" %}
 
-{% include "metabot/prompts/shared/prompt_snippets/percentages.selmer" %}{% if has_sql_generation %}
-In SQL, cast a count to a decimal or floating-point type (REAL in SQLite) before dividing it, so integer division does not return 0.
-{% endif %}
+{% include "metabot/prompts/shared/prompt_snippets/percentages.selmer" %}
 
 {% include "metabot/prompts/shared/prompt_snippets/communication.selmer" %}
 
