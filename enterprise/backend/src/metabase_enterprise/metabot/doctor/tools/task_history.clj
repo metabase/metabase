@@ -89,9 +89,10 @@
        (concat
         [(str total " rows match. The newest " (count rows) " follow, newest first, one JSON object per line:")]
         (map row-json rows)
-        [(str "Each secret that Metabase stores, for example a database password, the SMTP password, the Slack app "
-              "token or a webhook URL, shows as [redacted]. A part of such a value, for example the token in the "
-              "path of a webhook URL, is not replaced. The stack traces are left out.")])))))
+        [(str "Each password, token and webhook URL that Metabase stores in a field for secrets shows as "
+              "[redacted], and so does its start before a '...' where a text is cut. A text can still hold another "
+              "secret, for example a password in the additional options of a connection. The stack traces are left "
+              "out.")])))))
 
 (defn- output
   "The tool result for `args`: the rows, or the error of an argument that cannot be read."

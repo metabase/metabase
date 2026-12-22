@@ -446,14 +446,18 @@
   {:skip? false})
 
 (mu/defn password-values :- [:vector :string]
-  "The value of each version of each Secret of kind `password`, as text, in one read. A row whose value does not
-  decrypt is left out, with a warning, so one bad row does not stop the read of the others. It does not check the
-  current user."
+  "The password of each version of each Secret of kind `password`, as text, in one query. For a Secret with the source
+  `file-path`, it is the content of the file, as [[value-as-string]] reads it. A row whose value cannot be read, for
+  example because it does not decrypt or its file is not readable, is left out, so one bad row does not stop the read
+  of the others. It does not check the current user."
   []
   (into []
-        (keep (fn [{:keys [id value]}]
+        (keep (fn [{:keys [id source value]}]
                 (try
-                  (unresolved-value-string ((:out value-transform) value))
+                  (let [value (unresolved-value-string ((:out value-transform) value))]
+                    (if (= "file-path" (some-> source name))
+                      (slurp (system/ensure-readable-path! value))
+                      value))
                   (catch Throwable e
                     (log/warnf e "Cannot read the value of Secret %d" id)
                     nil))))

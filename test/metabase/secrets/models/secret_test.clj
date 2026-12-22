@@ -297,6 +297,23 @@
                                           :creator_id creator-id}]
             (is (= "new key" (slurp (secret/value-as-file! :secret-test-driver details "keystore"))))))))))
 
+(deftest password-values-file-path-test
+  (testing "the password of a Secret with the source file-path is the content of its file, not its path"
+    (mt/with-temp-file [password-file "-password.txt"]
+      (spit password-file "file-pa55word")
+      (mt/with-temp [:model/Secret _ {:name       "keystore-password"
+                                      :kind       :password
+                                      :source     :file-path
+                                      :value      password-file
+                                      :creator_id (mt/user->id :crowberto)}]
+        (mt/with-temp-env-var-value! [mb-readable-paths "/"]
+          (let [values (set (secret/password-values))]
+            (is (contains? values "file-pa55word"))
+            (is (not (contains? values password-file)))))
+        (testing "a file that is not readable is left out"
+          (mt/with-temp-env-var-value! [mb-readable-paths "NONE"]
+            (is (not-any? #{"file-pa55word" password-file} (secret/password-values)))))))))
+
 (deftest secret-loading-from-path-test
   (testing "Loading secrets from a path only works if it is under an allowed path"
     (mt/with-temp-file [file-db "-1-key.pem"]

@@ -4,27 +4,37 @@
   [[metabase-enterprise.metabot.doctor.tools.common/tool-output]], which applies [[instance-redactor]] to the whole
   text.
 
-  The rule is the same for each tool: each secret that this instance stores shows as `[redacted]` ([[secret-values]]),
-  and so does the embedding token in the path of a request log line ([[token-patterns]]). The redaction does not look
-  for text that only looks like a secret.
+  These values show as `[redacted]`, in any case and also as a part of a word ([[secret-values]]):
+
+  - The sensitive connection details of each database, such as its password, and each password Secret that a database
+    refers to.
+  - The value of each setting that is a secret, and the secrets inside the JSON settings of [[json-setting-secrets]].
+  - The URL of each webhook, its user info, and the values of its auth info.
+  - The embedding token in the path of a request log line ([[token-patterns]]).
+  - The start of one of these values before a `...`, where a text was cut.
+
+  The redaction does not look for text that only looks like a secret.
 
   The `read_resource` and `search` tools of the doctor profile do not pass through this redaction. They are general
   Metabot tools, and other profiles send the same kinds of data to the provider. The doctor's `search` and
-  `read_resource` also reach content that is not curated when the Metabot is limited to curated content.
+  `read_resource` also reach content that is not curated when the Metabot is limited to curated content. The docs
+  tools `search_docs` and `read_doc` do not pass through it either: they show the public docs, which hold no secret
+  of the instance, and a redacted word of the public docs would tell the secret.
 
   Some data is not redacted, on purpose:
 
-  - An SMTP user name that is an email address ([[user-name-settings]]). Other Metabot tools already send email
-    addresses to the provider: the system prompt has the email of the user, and query results and field values can
-    hold emails. Masking them only here protects nothing, and a masked user name hides a typo that causes a refused
-    login. A password, a key or a token is redacted also when it looks like an email address, as a random password
-    can hold a `@` and a `.`.
+  - An SMTP user name ([[user-name-settings]]). A user name alone does not sign in. Other Metabot tools already send
+    email addresses to the provider, and a masked user name hides a typo that causes a refused login. A password, a
+    key or a token is redacted also when it looks like an email address, as a random password can hold a `@` and a
+    `.`.
   - A webhook URL that is only a scheme, a host and a port. The `notification_channels` tool shows that part of each
     webhook URL, and it holds no token.
+  - The private key, certificate or key store of a database: a Secret of a kind other than password. The drivers give
+    it to the database client as a file, so an error quotes the path of the file, not the key.
   - A secret that an admin puts in a field that is not for secrets, for example a password in the additional options
     of a JDBC connection. A driver error can quote that value, in a task error or in a log line, and the doctor does
-    not remove it. Only the fields for secrets get protection.
-  - A part of a secret, for example the token in the path of a webhook URL."
+    not remove it.
+  - A part of a secret other than its start before a `...`, for example the token in the path of a webhook URL."
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -149,8 +159,8 @@
   escape sequence. Only the model reads a tool output, and Metabot does not parse it as JSON.
 
   The start of a value before a `...`, where a text was cut, is a match too, from [[min-cut-length]] characters on.
-  All matches are found in the original text in one pass, and matches that overlap are replaced as one, so no part of
-  a value stays and no `[redacted]` is changed."
+  All matches are found in the original text, before any replacement, and matches that overlap are replaced as one,
+  so no part of a value stays and no `[redacted]` is changed."
   [values :- [:maybe [:sequential [:maybe :string]]]]
   (let [values   (into []
                        (comp (keep u/trimmed-string)
@@ -177,8 +187,9 @@
 ;;; ------------------------------------------------- The secrets ----------------------------------------------------
 
 (def ^:private user-name-settings
-  "The secret settings that hold a user name, not a password. A value of one of them that is an email address is not
-  a secret: other Metabot tools show email addresses."
+  "The settings that the `settings` tool does not show because they can hold an access key id, but that hold a user
+  name, not a password. Their values are not secrets: a user name alone does not sign in, and a common user name,
+  such as the `apikey` of SendGrid, would hide that word in each output."
   #{:email-smtp-username :email-smtp-username-override})
 
 (def ^:private json-setting-secrets
@@ -192,11 +203,13 @@
    :database-replication-connections (constantly nil)})
 
 (defn- secret-setting?
-  "Whether `setting` holds a secret: the `settings` tool does not show it because it is a secret, or it is in
-  [[json-setting-secrets]]. The `sign_in_status` tool reads `oidc-providers`, but not its client secrets."
-  [setting]
-  (or (= :secret (disclosure/disclosure setting))
-      (contains? json-setting-secrets (:name setting))))
+  "Whether `setting` holds a secret: the `settings` tool does not show it because it is a secret, and it is not in
+  [[user-name-settings]], or it is in [[json-setting-secrets]]. The `sign_in_status` tool reads `oidc-providers`, but
+  not its client secrets."
+  [{setting-name :name :as setting}]
+  (or (and (= :secret (disclosure/disclosure setting))
+           (not (contains? user-name-settings setting-name)))
+      (contains? json-setting-secrets setting-name)))
 
 (defn- setting-value-secrets
   "The secrets in the value of `setting`: the value itself, or for a JSON setting the secrets of
@@ -209,11 +222,11 @@
     [(setting/get-raw-value setting)]))
 
 (defn- setting-secrets
-  "The secrets in the stored value of each [[secret-setting?]], such as the SMTP password, the Slack app token and the
-  API keys of the LLM provider connections. It reads the raw value, as a getter can mask it. It reads only a value
-  that the instance stores or gets from an environment variable, so the `:init` of a setting with no value does not
-  make and save a new secret. A `:default` is not read: it is in the source code, so it is no secret. A value of
-  [[user-name-settings]] that is an email address is not read."
+  "The secrets in the value of each [[secret-setting?]], such as the SMTP password, the Slack app token and the API
+  keys of the LLM provider connections. It reads the raw value, as a getter can mask it. It reads only a value that
+  has a source other than the `:default`, for example the app DB or an environment variable, so the `:init` of a
+  setting with no value does not make and save a new secret. A `:default` is not read: it is in the source code, so
+  it is no secret."
   []
   (for [setting (vals @setting/registered-settings)
         :when   (secret-setting? setting)
@@ -223,8 +236,7 @@
                   (catch Throwable e
                     (log/debugf e "The doctor could not read the setting %s" (:name setting))
                     nil))
-        :when   (and (string? value)
-                     (not (and (contains? user-name-settings (:name setting)) (u/email? value))))]
+        :when   (string? value)]
     value))
 
 (mu/defn- parse-url :- [:maybe (ms/InstanceOfClass URL)]

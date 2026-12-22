@@ -139,7 +139,7 @@
                           "No rows match. The task names in the task history: "))))
 
 (deftest task-history-scrubs-secrets-test
-  (testing "task_details do not show the configured SMTP credentials, Slack token and webhook URL and auth info"
+  (testing "task_details do not show the configured SMTP password, Slack token and webhook URL and auth info"
     (mt/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
                                        email-smtp-username "mailer-user"
                                        email-smtp-password "hunter2-smtp"
@@ -165,9 +165,9 @@
                                                            :body "sent Bearer s3cret to hooks.example.com"})))
            (let [out (run-tool doctor.task-history/notification-task-history-tool {:run_type        "alert"
                                                                                    :notification_id 42})]
-             (testing "the SMTP host stays, as notification_channels shows it"
+             (testing "the SMTP host and user name stay: they are not secrets"
                (is (str/includes? out (str "Couldn't connect to host, port: SMTP.example.com, 587; 535 auth failed for "
-                                           "[redacted] with [redacted]"))))
+                                           "mailer-user with [redacted]"))))
              (is (str/includes? out "token [redacted] refused"))
              (testing "the ex-data is redacted too, and the webhook host stays, as notification_channels shows it"
                (is (=? {:url "[redacted]" :body "sent [redacted] to hooks.example.com"}
@@ -175,7 +175,7 @@
              (testing "the start of a secret at the end of a cut error is replaced"
                (is (str/includes? out "x [redacted]..."))
                (is (not (str/includes? out "hunter"))))
-             (doseq [secret ["mailer-user" "hunter2-smtp" "xoxb-1234567890-secret" "T0K3N" "s3cret" "u:pw"]]
+             (doseq [secret ["hunter2-smtp" "xoxb-1234567890-secret" "T0K3N" "s3cret" "u:pw"]]
                (is (not (str/includes? (u/lower-case-en out) (u/lower-case-en secret))) secret)))))))))
 
 (deftest task-history-number-secret-test

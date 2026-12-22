@@ -11,7 +11,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util.malli.registry :as mr]))
 
-;; each tool reads the secrets of the instance from the app DB to redact its output
+;; a test stores a secret setting in the app DB
 (use-fixtures :once (fixtures/initialize :db))
 
 (defn- search-output [& queries]
@@ -225,18 +225,15 @@
           (is (re-find #"(?s)yyy.*\[The page is cut here.*Sections of this page.*environment-variable-number-0"
                        (read-output "many.md"))))))))
 
-(deftest redactor-built-once-per-call-test
-  (testing "a call reads the secrets of the instance once, also with several queries or paths"
+(deftest docs-not-redacted-test
+  (testing "a secret of the instance does not change the public docs, as a redacted word would tell the secret"
     (docs-test/with-docs docs-test/fixture-pages
       (fn []
-        (let [builds (atom 0)
-              build  (mt/original-fn #'redact/instance-redactor)]
-          (mt/with-dynamic-fn-redefs [redact/instance-redactor (fn [] (swap! builds inc) (build))]
-            (search-output "sync schedule" "filters" "zebra")
-            (is (= 1 @builds))
-            (reset! builds 0)
-            (read-output "troubleshooting-guide/sync.md" "questions/filters.md")
-            (is (= 1 @builds))))))))
+        (mt/with-temporary-setting-values [email-smtp-password "schedule"]
+          (is (contains? (set (redact/secret-values)) "schedule"))
+          (is (str/includes? (search-output "sync schedule") "match: Change the sync schedule of a database."))
+          (is (str/includes? (read-output "troubleshooting-guide/sync.md")
+                             "Change the sync schedule of a database.")))))))
 
 (deftest ^:parallel no-docs-test
   (docs-test/with-docs {}

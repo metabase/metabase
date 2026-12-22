@@ -192,28 +192,32 @@
                                                 :auth-info   {"Authorization" "Bearer s3cret"}}}]
       (let [values (set (redact/secret-values))]
         (testing "the stored secrets of databases, settings and webhooks are in the values"
-          (doseq [secret ["pg-secret-password" "mailer-user" "hunter2-smtp" "Bearer s3cret"
+          (doseq [secret ["pg-secret-password" "hunter2-smtp" "Bearer s3cret"
                           "https://u:pw@hooks.example.com/T0K3N?key=abc" "u:pw"]]
             (is (contains? values secret) secret)))
         (testing "the Slack app token is in the values as it is stored, not as its getter masks it"
           (is (contains? values slack-token)))
         (testing "values that are not secrets are not in the values"
-          (is (not-any? #{"smtp.example.com" "pg.example.com" "Toucan Co"} values))))
-      (testing "the instance redactor replaces them in a log line, and keeps an email address"
-        (is (= (str "535 auth failed for [redacted] with [redacted] at smtp.example.com; "
+          (is (not-any? #{"smtp.example.com" "mailer-user" "pg.example.com" "Toucan Co"} values))))
+      (testing "the instance redactor replaces them in a log line, and keeps the user name and an email address"
+        (is (= (str "535 auth failed for mailer-user with [redacted] at smtp.example.com; "
                     "db password [redacted] refused; token [redacted]; admin rasta@metabase.com")
                ((redact/instance-redactor)
                 (str "535 auth failed for mailer-user with hunter2-smtp at smtp.example.com; "
                      "db password pg-secret-password refused; token " slack-token "; "
                      "admin rasta@metabase.com"))))))))
 
+(deftest secret-values-user-name-test
+  (testing "an SMTP user name is not a secret, also when the settings tool does not show it"
+    (mt/with-premium-features #{:cloud-custom-smtp}
+      (mt/with-temporary-setting-values [email-smtp-username          "apikey"
+                                         email-smtp-username-override "cloud-mailer@example.com"]
+        (is (= :secret (disclosure/disclosure (:email-smtp-username @setting/registered-settings))))
+        (let [values (set (redact/secret-values))]
+          (is (not (contains? values "apikey")))
+          (is (not (contains? values "cloud-mailer@example.com"))))))))
+
 (deftest secret-values-email-test
-  (testing "an SMTP user name that is an email address is not a secret, so the email address shows"
-    (mt/with-temporary-setting-values [email-smtp-username          "mailer@example.com"
-                                       email-smtp-username-override "cloud-mailer@example.com"]
-      (let [values (set (redact/secret-values))]
-        (is (not (contains? values "mailer@example.com")))
-        (is (not (contains? values "cloud-mailer@example.com"))))))
   (testing "a password that looks like an email address is a secret"
     (mt/with-temporary-setting-values [email-smtp-password "pa55@word.io"]
       (mt/with-temp [:model/Database _ {:engine :postgres :details {:password "db@pa55.word"}}]
@@ -297,7 +301,7 @@
     (is (= {:output "LOGIN"} (doctor.common/tool-output u/upper-case-en "login")))))
 
 (deftest secret-values-notification-test
-  (testing "the SMTP credentials, also those of the Cloud SMTP server, and the URL, user info and auth values of webhooks"
+  (testing "the SMTP passwords, also that of the Cloud SMTP server, and the URL, user info and auth values of webhooks"
     (mt/with-premium-features #{:cloud-custom-smtp}
       (mt/with-temporary-setting-values [email-smtp-username          "smtp-us3r"
                                          email-smtp-password          "smtp-pa55"
@@ -319,7 +323,7 @@
                                          :type    :channel/http
                                          :details {:url "http://u:p%zz@ibis.example.com" :auth-method "none"}}]
           (let [values (set (redact/secret-values))]
-            (is (set/subset? #{"smtp-us3r" "smtp-pa55" "cloud-us3r" "cloud-pa55"
+            (is (set/subset? #{"smtp-pa55" "cloud-pa55"
                                "https://u:p%40ss@hooks.example.com/T0K3N" "u:p%40ss" "u:p@ss" "n3sted key"
                                "http://e:gr%40et@alert_receiver:9000/hook" "e:gr%40et" "e:gr@et"
                                "987654321" "l1st-s3cret"

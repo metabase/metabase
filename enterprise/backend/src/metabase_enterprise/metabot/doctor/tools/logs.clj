@@ -151,10 +151,10 @@
 (defn- event-lines
   "An event as text: its timestamp, level, logger, log context and message on the first line. The next lines are the
   other lines of its message and the lines of its exception, each with an indent of two spaces. The message and the
-  exception are the text that `redacted-text` gives, the same text that the text filter searches, so a search for
-  a text of the output finds its event. The text splits at each line end with [[logger/text-lines]], and each line
-  after the first gets the indent. So only the first line of an event starts with a timestamp, and a log message
-  cannot look like a line of the tool output."
+  exception are the text that `redacted-text` gives, the same text that the text filter searches, so a search for a
+  text of the message or the exception in the output finds its event. The text splits at each line end with
+  [[logger/text-lines]], and each line after the first gets the indent. So only the first line of an event starts
+  with a timestamp, and a log message cannot look like a line of the tool output."
   [redacted-text {:keys [timestamp level fqns context], :as event}]
   (let [[first-line & other-lines] (logger/text-lines (str timestamp " " level " " fqns (context-text context) ": "
                                                            (redacted-text event)))]
@@ -213,7 +213,10 @@
 (def ^:private text-arg
   "The `text` argument of the log tools."
   [:text {:optional true}
-   [:maybe [:string {:description "Only events whose message or stack trace holds this text, in any case."}]]])
+   [:maybe [:string {:description (str "Only events whose message or stack trace holds this text, in any case. It "
+                                       "searches the text as the output shows it, with each stored secret as "
+                                       "[redacted], so a search for a secret finds no event: search for another part "
+                                       "of the message.")}]]])
 
 (defrecord ReadLogsTool []
   tools/Tool

@@ -39,9 +39,9 @@
 
 (mu/defn tool-output :- [:map {:closed true} [:output :string]]
   "The result of a doctor tool, with `text` as its output. It redacts the whole text with `redact-text`, by default a new
-  [[redact/instance-redactor]], so a field that a tool adds is redacted too. Each tool call returns its result through
-  this function once; a batched tool calls it in `compose`, not in `handle` for each item. A tool that also redacts a
-  text before it is done, for example to filter it, gives its own redactor, so that a call builds one."
+  [[redact/instance-redactor]], so a field that a tool adds is redacted too. Each call of a tool, except the docs tools,
+  returns its result through this function once. A tool that also redacts a text before it is done, for example to
+  filter it, gives its own redactor, so that a call builds one."
   ([text :- :string]
    (tool-output (redact/instance-redactor) text))
   ([redact-text :- ifn?
