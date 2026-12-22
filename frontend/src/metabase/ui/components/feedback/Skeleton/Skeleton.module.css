@@ -10,6 +10,7 @@
       transparent 80%
     );
     animation: shimmer 1.4s linear infinite;
+    opacity: 0.75;
   }
 
   &::after {
