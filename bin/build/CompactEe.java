@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.Objects;
+import java.util.concurrent.Executors;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
@@ -44,8 +45,7 @@ public final class CompactEe {
             case "pack" -> pack(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]),
                     "true".equals(System.getenv("COMPACT_LAZY")));
             case "verify" -> verify(Path.of(args[1]), Path.of(args[2]));
-            case "stage" -> stage(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]),
-                    args.length > 4 ? Path.of(args[4]) : null);
+            case "stage" -> stage(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
             default -> throw new IllegalArgumentException("Expected pack, verify or stage");
         }
     }
@@ -212,7 +212,7 @@ public final class CompactEe {
                     // The uberjar raw-copies unambiguous DEFLATED entries with their original metadata.
                     if (entry.getMethod() == ZipEntry.DEFLATED && unique.contains(entry.getName())) {
                         copyStoredEntry(jar, entry, inner);
-                        if (timings != null && staged.isEmpty()) {
+                        if (staged.isEmpty()) {
                             Files.writeString(timings, Long.toString(System.currentTimeMillis()));
                         }
                         staged.add(entry.getName());
@@ -235,43 +235,35 @@ public final class CompactEe {
         }
     }
 
-    private static Set<String> replayClasses(List<Path> dependencies, ZipOutputStream inner, FrameSink sink,
-                                             Path frame) throws IOException {
-        try (var cached = new ZstdInputStream(Files.newInputStream(frame))) {
-            var comparison = new BufferedOutputStream(new OutputStream() {
-                private final byte[] actual = new byte[64 * 1024];
+    private record HotTail(ByteArrayOutputStream bytes, long start, long end) {}
 
-                @Override public void write(int value) throws IOException {
-                    if (cached.read() != (value & 0xff)) {
-                        throw new IOException("Cached dependency ZIP records differ from current dependencies");
+    private static HotTail compressHotTail(Path stock, ZipOutputStream inner, FrameSink sink, Set<String> staged)
+            throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        try (var source = new JarFile(stock.toFile())) {
+            long start = System.nanoTime();
+            try (var zstd = zstdFrame(bytes, 4)) {
+                sink.frame = zstd;
+                inner.setComment(source.getComment());
+                for (var entries = source.entries(); entries.hasMoreElements();) {
+                    var entry = entries.nextElement();
+                    var name = entry.getName();
+                    if (hot(name) && !name.equals(JarFile.MANIFEST_NAME) && !staged.remove(name)) {
+                        copyStoredEntry(source, entry, inner);
                     }
                 }
-
-                @Override public void write(byte[] expected, int offset, int length) throws IOException {
-                    while (length > 0) {
-                        int count = Math.min(length, actual.length);
-                        if (cached.readNBytes(actual, 0, count) != count
-                                || !Arrays.equals(expected, offset, offset + count, actual, 0, count)) {
-                            throw new IOException("Cached dependency ZIP records differ from current dependencies");
-                        }
-                        offset += count;
-                        length -= count;
-                    }
+                if (!staged.isEmpty()) {
+                    throw new IOException("Staged class is absent from stock: " + staged.iterator().next());
                 }
-            }, 64 * 1024);
-            sink.frame = comparison;
-            var staged = stageClasses(dependencies, inner, null);
-            comparison.flush();
-            if (cached.read() != -1) {
-                throw new IOException("Cached dependency frame contains extra ZIP data");
+                inner.finish();
+            } finally {
+                sink.frame = OutputStream.nullOutputStream();
             }
-            return staged;
-        } finally {
-            sink.frame = OutputStream.nullOutputStream();
+            return new HotTail(bytes, start, System.nanoTime());
         }
     }
 
-    private static void stage(Path stock, Path work, Path classes, Path cachedFrame) throws Exception {
+    private static void stage(Path stock, Path work, Path classes) throws Exception {
         var dependencies = Arrays.stream(Files.readString(work.resolve("classpath")).strip()
                         .split(Pattern.quote(File.pathSeparator)))
                 .filter(path -> path.endsWith(".jar")).map(Path::of).distinct().toList();
@@ -291,61 +283,49 @@ public final class CompactEe {
             inner.closeEntry();
 
             Set<String> staged;
-            if (cachedFrame == null) {
-                try (var bytes = new BufferedOutputStream(Files.newOutputStream(frame));
-                     var zstd = zstdFrame(bytes, 1).setChecksum(true)) {
-                    sink.frame = zstd;
-                    staged = stageClasses(dependencies, inner, work.resolve("zstd-start"));
-                }
-            } else {
-                long replayStart = System.nanoTime();
-                // Validate a private copy so assembly uses the same bytes even if the cache changes.
-                Files.copy(cachedFrame, frame);
-                staged = replayClasses(dependencies, inner, sink, frame);
-                logPhase("dependency frame copy and checked class replay", replayStart, System.nanoTime());
+            try (var bytes = new BufferedOutputStream(Files.newOutputStream(frame)); var zstd = zstdFrame(bytes, 1)) {
+                sink.frame = zstd;
+                staged = stageClasses(dependencies, inner, work.resolve("zstd-start"));
             }
-            long dependenciesReady = System.currentTimeMillis();
+            long zstdEnd = System.currentTimeMillis();
             int stagedCount = staged.size();
             while (!Files.exists(work.resolve("stock-ready"))) {
                 Thread.sleep(25);
             }
             var output = work.resolve("staged.jar");
             try (var source = new JarFile(stock.toFile());
-                 var outer = new ZipArchiveOutputStream(new BufferedOutputStream(Files.newOutputStream(output)))) {
+                 var outer = new ZipArchiveOutputStream(new BufferedOutputStream(Files.newOutputStream(output)));
+                 var tailWorker = Executors.newSingleThreadExecutor()) {
                 writeOuterHeader(outer, source.getManifest(), classes, true);
+                var manifestFrame = new ByteArrayOutputStream();
+                // Finalize the manifest entry before the worker uses it in the central directory.
+                writeManifestFrame(source, manifest, padding.length, manifestFrame);
+                var pendingTail = tailWorker.submit(() -> compressHotTail(stock, inner, sink, staged));
                 long coldStart = System.nanoTime();
                 copyCold(stock, outer, true);
-                long hotStart = System.nanoTime();
+                long coldEnd = System.nanoTime();
                 openPayload(outer);
-                writeManifestFrame(source, manifest, padding.length, outer);
+                manifestFrame.writeTo(outer);
                 long reused = Files.copy(frame, outer);
-                long tailStart = System.nanoTime();
-                try (var zstd = zstdFrame(outer, 4)) {
-                    sink.frame = zstd;
-                    inner.setComment(source.getComment());
-                    for (var entries = source.entries(); entries.hasMoreElements();) {
-                        var entry = entries.nextElement();
-                        var name = entry.getName();
-                        if (hot(name) && !name.equals(JarFile.MANIFEST_NAME) && !staged.remove(name)) {
-                            copyStoredEntry(source, entry, inner);
-                        }
-                    }
-                    if (!staged.isEmpty()) {
-                        throw new IOException("Staged class is absent from stock: " + staged.iterator().next());
-                    }
-                    inner.finish();
-                }
+                long framesCopied = System.nanoTime();
+                var tail = pendingTail.get();
+                long tailCopyStart = System.nanoTime();
+                tail.bytes().writeTo(outer);
                 long finishStart = System.nanoTime();
                 outer.closeArchiveEntry();
                 outer.finish();
                 long finishEnd = System.nanoTime();
-                logPhase("cold resource raw-copy", coldStart, hotStart);
-                logPhase("manifest and staged frame copy", hotStart, tailStart);
-                logPhase("remaining hot Zstd through frame close", tailStart, finishStart);
+                logPhase("cold resource raw-copy", coldStart, coldEnd);
+                logPhase("manifest and staged frame copy", coldEnd, framesCopied);
+                logPhase("remaining hot Zstd through frame close", tail.start(), tail.end());
+                long overlapStart = Math.max(coldStart, tail.start());
+                long overlapEnd = Math.min(coldEnd, tail.end());
+                logPhase("cold/tail overlap", overlapStart, Math.max(overlapStart, overlapEnd));
+                logPhase("remaining hot frame copy", tailCopyStart, finishStart);
                 logPhase("outer ZIP finalization", finishStart, finishEnd);
                 System.out.printf("Reused %,d staged Zstd bytes for %,d classes without re-encoding%n", reused, stagedCount);
             }
-            Files.writeString(work.resolve("staged-times"), dependenciesReady + " " + System.currentTimeMillis());
+            Files.writeString(work.resolve("staged-times"), zstdEnd + " " + System.currentTimeMillis());
         }
         verify(stock, work.resolve("staged.jar"));
     }
@@ -361,7 +341,7 @@ public final class CompactEe {
     }
 
     private static void writeManifestFrame(JarFile source, ZipEntry manifest, int reservedBody,
-                                           ZipArchiveOutputStream outer) throws IOException {
+                                           OutputStream output) throws IOException {
         var stock = source.getJarEntry(JarFile.MANIFEST_NAME);
         byte[] body;
         try (var bytes = source.getInputStream(stock)) {
@@ -392,7 +372,7 @@ public final class CompactEe {
         if (record.length != reservedRecord) {
             throw new IOException("Stock manifest local ZIP record length differs from reservation");
         }
-        try (var zstd = zstdFrame(outer, 4)) {
+        try (var zstd = zstdFrame(output, 4)) {
             zstd.write(record);
         }
     }
