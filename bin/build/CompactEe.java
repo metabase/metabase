@@ -11,6 +11,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.NonWritableChannelException;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -41,7 +45,7 @@ public final class CompactEe {
     private static final Pattern VERSIONED = Pattern.compile("META-INF/versions/\\d+/(.+)");
 
     private enum Profile {
-        SMALL, MEDIUM, LARGE, CLASSES_HOT;
+        SMALL, MEDIUM, MEDIUM_FAST, MEDIUM_LEAN, LARGE, CLASSES_HOT;
 
         private static final List<String> SMALL_PACKAGES = List.of(
                 "clojure/", "tech/", "malli/", "toucan2/", "ham_fisted/", "taoensso/", "it/",
@@ -55,9 +59,16 @@ public final class CompactEe {
             return switch (name) {
                 case "small" -> SMALL;
                 case "medium" -> MEDIUM;
+                case "medium-fast" -> MEDIUM_FAST;
+                case "medium-lean" -> MEDIUM_LEAN;
                 case "large" -> LARGE;
-                default -> throw new IllegalArgumentException("Expected COMPACT_PROFILE=small, medium or large");
+                default -> throw new IllegalArgumentException(
+                        "Expected COMPACT_PROFILE=small, medium, medium-fast, medium-lean or large");
             };
+        }
+
+        boolean optimizedMedium() {
+            return this == MEDIUM_FAST || this == MEDIUM_LEAN;
         }
 
         boolean includesClass(String name) {
@@ -88,12 +99,19 @@ public final class CompactEe {
         return name.startsWith("com/github/luben/zstd/") || ZSTD_NATIVE.matcher(name).matches();
     }
 
-    private static boolean hot(String name, Profile profile) {
+    private static String baseName(String name) {
         var version = VERSIONED.matcher(name);
-        if (version.matches()) {
-            name = version.group(1);
-        }
-        if (zstdBootstrap(name)) {
+        return version.matches() ? version.group(1) : name;
+    }
+
+    private static boolean leanAws(String name) {
+        return name.startsWith("software/amazon/awssdk/services/glue/")
+                || name.startsWith("software/amazon/awssdk/services/datazone/");
+    }
+
+    private static boolean hot(String name, Profile profile) {
+        name = baseName(name);
+        if (zstdBootstrap(name) || (profile == Profile.MEDIUM_LEAN && leanAws(name))) {
             return false;
         }
         // Plugin discovery, Instance Analytics and GraalPy read the JAR that holds the sentinel.
@@ -121,9 +139,18 @@ public final class CompactEe {
     }
 
     private static void copyStoredEntry(ZipFile source, ZipEntry entry, ZipOutputStream destination) throws IOException {
+        copyStoredEntry(source, entry, destination, null);
+    }
+
+    private static void copyStoredEntry(ZipFile source, ZipEntry entry, ZipOutputStream destination, byte[] buffer)
+            throws IOException {
         destination.putNextEntry(stored(new ZipEntry(entry)));
         try (var bytes = source.getInputStream(entry)) {
-            bytes.transferTo(destination);
+            if (buffer == null) {
+                bytes.transferTo(destination);
+            } else {
+                IOUtils.copyLarge(bytes, destination, buffer);
+            }
         }
         destination.closeEntry();
     }
@@ -190,14 +217,63 @@ public final class CompactEe {
         outer.closeArchiveEntry();
     }
 
+    // Reuse nearby bytes across the raw ZIP reader's small seeks without skipping local metadata.
+    private static final class RawZipChannel implements SeekableByteChannel {
+        private final FileChannel file;
+        private final ByteBuffer buffer = ByteBuffer.allocateDirect(128 * 1024);
+        private long position;
+        private long bufferStart;
+
+        RawZipChannel(Path path) throws IOException {
+            file = FileChannel.open(path);
+            buffer.limit(0);
+        }
+
+        @Override public int read(ByteBuffer target) throws IOException {
+            if (!target.hasRemaining()) {
+                return 0;
+            }
+            if (position < bufferStart || position - bufferStart >= buffer.limit()) {
+                buffer.clear();
+                bufferStart = position;
+                int read = file.read(buffer, position);
+                buffer.flip();
+                if (read <= 0) {
+                    return read;
+                }
+            }
+            int offset = (int) (position - bufferStart);
+            int count = Math.min(target.remaining(), buffer.limit() - offset);
+            target.put(buffer.slice(offset, count));
+            position += count;
+            return count;
+        }
+
+        @Override public SeekableByteChannel position(long offset) {
+            if (offset < 0) {
+                throw new IllegalArgumentException("Negative ZIP offset");
+            }
+            position = offset;
+            return this;
+        }
+
+        @Override public long position() { return position; }
+        @Override public long size() throws IOException { return file.size(); }
+        @Override public boolean isOpen() { return file.isOpen(); }
+        @Override public void close() throws IOException { file.close(); }
+        @Override public int write(ByteBuffer source) { throw new NonWritableChannelException(); }
+        @Override public SeekableByteChannel truncate(long size) { throw new NonWritableChannelException(); }
+    }
+
     private static void copyCold(Path input, ZipArchiveOutputStream outer, boolean lazy, Profile profile)
             throws IOException {
-        try (var raw = openRawZip(input)) {
+        try (var channel = profile.optimizedMedium() ? new RawZipChannel(input) : null;
+             var raw = channel == null ? openRawZip(input)
+                     : org.apache.commons.compress.archivers.zip.ZipFile.builder().setSeekableByteChannel(channel).get()) {
             for (var entries = raw.getEntries(); entries.hasMoreElements();) {
                 var entry = entries.nextElement();
                 var name = entry.getName();
-                var version = VERSIONED.matcher(name);
-                var baseName = version.matches() ? version.group(1) : name;
+                var baseName = baseName(name);
                 if (baseName.equals(LAUNCHER) || baseName.equals(PAYLOAD)) {
                     throw new IOException("Input entry conflicts with compact launcher: " + name);
                 }
@@ -217,7 +293,11 @@ public final class CompactEe {
     }
 
     private static ZstdOutputStream zstdFrame(OutputStream bytes, int workers) throws IOException {
-        return new ZstdOutputStream(CloseShieldOutputStream.wrap(bytes), 10).setLong(27).setWorkers(workers);
+        return zstdFrame(bytes, workers, 10);
+    }
+
+    private static ZstdOutputStream zstdFrame(OutputStream bytes, int workers, int level) throws IOException {
+        return new ZstdOutputStream(CloseShieldOutputStream.wrap(bytes), level).setLong(27).setWorkers(workers);
     }
 
     private static boolean dependencyClass(String name, Profile profile) {
@@ -278,14 +358,17 @@ public final class CompactEe {
         var bytes = new ByteArrayOutputStream();
         try (var source = new JarFile(stock.toFile())) {
             long start = System.nanoTime();
-            try (var zstd = zstdFrame(bytes, 4)) {
-                sink.frame = zstd;
+            byte[] buffer = profile.optimizedMedium() ? new byte[16 * 1024] : null;
+            try (var tail = profile.optimizedMedium()
+                    ? new BufferedOutputStream(zstdFrame(bytes, 4, 7), 128 * 1024)
+                    : zstdFrame(bytes, 4)) {
+                sink.frame = tail;
                 inner.setComment(source.getComment());
                 for (var entries = source.entries(); entries.hasMoreElements();) {
                     var entry = entries.nextElement();
                     var name = entry.getName();
                     if (hot(name, profile) && !name.equals(JarFile.MANIFEST_NAME) && !staged.remove(name)) {
-                        copyStoredEntry(source, entry, inner);
+                        copyStoredEntry(source, entry, inner, buffer);
                     }
                 }
                 if (!staged.isEmpty()) {
@@ -470,6 +553,10 @@ public final class CompactEe {
                         throw new IOException("Instance Analytics must be in the extracted JAR: " + name);
                     }
                     boolean hot = lazy && hot(name, profile);
+                    if (profile == Profile.MEDIUM_LEAN && leanAws(baseName(name))
+                            && (hot || inner.getEntry(name) != null)) {
+                        throw new IOException("Lean AWS entry must be raw in the outer JAR: " + name);
+                    }
                     if (!lazy || hot) {
                         if (!innerNames.add(name)) {
                             throw new IOException("Duplicate hot entry: " + name);

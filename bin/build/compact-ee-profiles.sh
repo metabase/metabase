@@ -19,7 +19,7 @@ TIMEFORMAT='Compact EE profiles javac: %3R s'
 time javac -cp "$stock" -d "$work/classes" bin/build/CompactEe.java
 classpath=$(<"$work/classpath")
 
-for profile in small medium large; do
+for profile in medium medium-fast medium-lean; do
   echo "### Compact EE profile: $profile"
   candidate="$work/$profile"
   mkdir -- "$candidate"

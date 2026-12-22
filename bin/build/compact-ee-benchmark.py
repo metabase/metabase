@@ -219,7 +219,7 @@ def profile_probes(stock):
 def profiles(stock, work, staged=None):
     stock = Path(stock).resolve(strict=True)
     work = Path(work).resolve(strict=True)
-    candidates = ("small", "medium", "large")
+    candidates = ("medium", "medium-fast", "medium-lean")
     jars = {name: work / name / "staged.jar" for name in candidates}
     jars["Stock"] = stock
     order = ("Stock", *candidates, *reversed(candidates), "Stock")
@@ -252,9 +252,9 @@ def profiles(stock, work, staged=None):
             print(f"- {name}: {delta:+.3f} s median delta vs stock "
                   f"({'over' if delta > 2 else 'within'} +2 s target in this run).")
     print("\nHTTP parity against stock entries: " + ", ".join(f"{path} ({encoding})" for path, encoding, _ in probes))
-    small, medium, large = (extracted[name] for name in candidates)
-    if not 0 < small < medium < large:
-        raise RuntimeError("Expected strictly increasing extracted sizes across selective profiles")
+    medium, fast, lean = (extracted[name] for name in candidates)
+    if not 0 < lean < medium == fast:
+        raise RuntimeError(f"Expected 0 < Lean ({lean}) < Medium ({medium}) == Fast ({fast}) extracted bytes")
 
 
 def terminate(signum, _frame):
