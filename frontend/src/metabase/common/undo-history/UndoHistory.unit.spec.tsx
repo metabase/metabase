@@ -26,6 +26,7 @@ const setup = ({ canUndo = true, canRedo = true }: SetupOpts = {}) => {
     >
       <UndoHistoryShortcuts />
       <input aria-label="Text input" />
+      <input aria-label="Read-only input" readOnly />
       <input
         aria-label="Passthrough input"
         {...UNDO_HISTORY_PASSTHROUGH_PROPS}
@@ -100,6 +101,15 @@ describe("UndoHistoryShortcuts", () => {
 
     expect(undoEvent.defaultPrevented).toBe(false);
     expect(onUndo).not.toHaveBeenCalled();
+  });
+
+  it("undoes the page change from a read-only input", async () => {
+    const { onUndo } = setup();
+
+    await userEvent.click(screen.getByLabelText("Read-only input"));
+    await userEvent.keyboard("{Meta>}z{/Meta}");
+
+    expect(onUndo).toHaveBeenCalledTimes(1);
   });
 
   it("undoes the page change from an empty passthrough input", async () => {

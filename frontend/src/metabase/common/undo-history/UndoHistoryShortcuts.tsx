@@ -25,10 +25,16 @@ const TEXT_INPUT_TYPES = new Set([
   "number",
 ]);
 
+// Only a field with editable text has its own browser undo. Focus stays on checkboxes, switches and
+// read-only inputs (for example a Mantine `Select`) after a change, and the page undo must work there.
+const isEditableTextInput = (target: Element) =>
+  (target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLInputElement &&
+      TEXT_INPUT_TYPES.has(target.type))) &&
+  !target.readOnly;
+
 const isTextField = (target: Element) =>
-  target instanceof HTMLTextAreaElement ||
-  (target instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(target.type)) ||
-  target.closest(RICH_TEXT_SELECTOR) !== null;
+  isEditableTextInput(target) || target.closest(RICH_TEXT_SELECTOR) !== null;
 
 const isEmptyPassthroughField = (target: Element) =>
   (target instanceof HTMLInputElement ||
