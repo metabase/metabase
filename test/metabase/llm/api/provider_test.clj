@@ -428,7 +428,10 @@
                                   {:type   "openai-compatible"
                                    :config {:base-url "https://inference.internal/v1" :model-id "gpt-oss-120b"}})
             (is (= #{"gpt-oss-120b"} @checked))
-            (is (= {:base-url "https://inference.internal/v1" :model-id "gpt-oss-120b" :model-reasoning "false"}
+            (is (= {:base-url          "https://inference.internal/v1"
+                    :model-id          "gpt-oss-120b"
+                    :model-reasoning   "false"
+                    :forced-tool-calls "true"}
                    (stored-config "openai-compatible")))
             (is (= "openai-compatible/gpt-oss-120b" (metabot.settings/llm-metabot-provider)))))))))
 

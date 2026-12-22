@@ -110,8 +110,9 @@
                                                   [:id           :string]
                                                   [:display_name [:maybe :string]]]]]
    [:connection-info {:optional true} [:map {:closed true}
-                                       [:model-reasoning {:optional true} :string]
-                                       [:probed-model    {:optional true} :string]]]])
+                                       [:model-reasoning   {:optional true} :string]
+                                       [:forced-tool-calls {:optional true} :string]
+                                       [:probed-model      {:optional true} :string]]]])
 
 (def StreamOpts
   "How an adapter puts one request on the wire; see [[stream!]]."

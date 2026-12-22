@@ -490,7 +490,7 @@
    "fable"  [5 1]
    "mythos" [5 1]})
 
-(defn- model-supports-forced-tool-choice?
+(defn model-supports-forced-tool-choice?
   "Whether `model` accepts a forced `tool_choice` (`any`, or a named tool).
   True for a model id that isn't a recognizable Claude version."
   [model]

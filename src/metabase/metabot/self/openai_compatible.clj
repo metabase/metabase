@@ -6,6 +6,7 @@
   checks that model whether or not the server lists it, and reads the server's `/models` only for a context window."
   (:require
    [metabase.metabot.self.adapter :as adapter]
+   [metabase.metabot.self.claude :as claude]
    [metabase.metabot.self.openai.chat-completions :as chat-completions]
    [metabase.metabot.self.vllm :as vllm]
    [metabase.util :as u]
@@ -13,6 +14,15 @@
    [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
+
+(defn- rejects-forced-calls?
+  "Whether `model` is a Claude model that rejects a forced tool call.
+
+  Gateways prefix the ID, as in `anthropic/claude-opus-5-5` or `bedrock/global.anthropic.claude-opus-5-5`."
+  [model]
+  (if-let [claude-id (re-find #"(?<![a-z0-9])claude-.*" (u/lower-case-en model))]
+    (not (claude/model-supports-forced-tool-choice? claude-id))
+    false))
 
 (def ^:private server
   (vllm/server
@@ -34,7 +44,8 @@
     :interrupted             #(tru "The connection to the server was interrupted before the response finished.")}
    ;; a server that fixes the temperature per model rejects any other value: Moonshot takes only 1, and Claude 4.7
    ;; and later reject anything below 1 through Anthropic's compatibility layer
-   {:temperature? false}))
+   {:temperature?          false
+    :rejects-forced-calls? rejects-forced-calls?}))
 
 (def ^:private provider (:provider server))
 
@@ -58,16 +69,19 @@
 (mu/defn list-models :- adapter/ModelListing
   "List the one model the connection names.
 
-  `:probe?` also runs [[vllm/preflight!]] against it and reports whether it reasons as `:connection-info`, for the
-  connect path to store on the connection."
+  `:probe?` also runs [[vllm/preflight!]] against it and reports whether it reasons and takes forced tool calls as
+  `:connection-info`, for the connect path to store on the connection."
   ([] (list-models {}))
   ([{:keys [credentials ai-proxy? model probe?]} :- adapter/ListOpts]
    (adapter/reject-ai-proxy! provider ai-proxy?)
-   (let [req {:credentials credentials :ai-proxy? ai-proxy?}]
+   (let [req    {:credentials credentials :ai-proxy? ai-proxy?}
+         probed (when probe?
+                  (vllm/preflight! server req (catalog-entry req model)))]
      (cond-> {:models (if model [{:id model :display_name model}] [])}
-       probe? (assoc :connection-info
-                     {vllm/reasoning-config-key
-                      (str (:reasoning? (vllm/preflight! server req (catalog-entry req model))))})))))
+       ;; both always, so that an edit that changes the model replaces what the last one recorded
+       probed (assoc :connection-info
+                     {vllm/reasoning-config-key         (str (:reasoning? probed))
+                      vllm/forced-tool-calls-config-key (str (:forced-tool-calls? probed))})))))
 
 (mu/defn streams-reasoning? :- :boolean
   "Registry capability: whether the connection's model streams its reasoning.
