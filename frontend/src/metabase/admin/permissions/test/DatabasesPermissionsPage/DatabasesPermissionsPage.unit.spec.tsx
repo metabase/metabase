@@ -171,13 +171,24 @@ describe("DatabasesPermissionsPage", () => {
 
   describe("rendering", () => {
     it("should keep the permissions tabs visible while data is loading", async () => {
-      await setup({ shouldWaitForLoader: false });
+      const { databasePermissions } = await setup({
+        shouldWaitForLoader: false,
+        deferDatabasePermissions: true,
+      });
 
       expect(screen.getByTestId("loading-indicator")).toBeInTheDocument();
       expect(screen.getByRole("tab", { name: "Data" })).toBeInTheDocument();
       expect(
         screen.getByRole("tab", { name: "Collections" }),
       ).toBeInTheDocument();
+
+      databasePermissions.resolve(
+        createMockPermissionsGraph({
+          groups: TEST_GROUPS,
+          databases: [TEST_DATABASE],
+        }),
+      );
+      await waitForLoaderToBeRemoved();
     });
 
     it("draws the editor as a skeleton with a row per group while the database's permissions load", async () => {
