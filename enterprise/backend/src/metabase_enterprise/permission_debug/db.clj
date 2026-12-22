@@ -147,14 +147,15 @@
 
 (mu/defn tables-with-database
   "The `:id`, `:db_id`, `:schema`, `:name` (the display name) and `:db_name` of the Tables with `table-ids`, in ID
-  order."
+  order. The ids are read in partitions, as a check of a Database gives all its Tables."
   [table-ids :- [:set ::lib.schema.id/table]]
   (when (seq table-ids)
-    (t2/query {:select   [:t.id :t.db_id :t.schema [:t.display_name :name] [:db.name :db_name]]
-               :from     [[(t2/table-name :model/Table) :t]]
-               :join     [[:metabase_database :db] [:= :t.db_id :db.id]]
-               :where    [:in :t.id table-ids]
-               :order-by [[:t.id :asc]]})))
+    (sort-by :id (mdb/select-batched
+                  #(t2/query {:select [:t.id :t.db_id :t.schema [:t.display_name :name] [:db.name :db_name]]
+                              :from   [[(t2/table-name :model/Table) :t]]
+                              :join   [[:metabase_database :db] [:= :t.db_id :db.id]]
+                              :where  [:in :t.id %]})
+                  (vec table-ids)))))
 
 (mu/defn active-table-ids-of-database
   "The ids of the active Tables of the Database with `database-id`."
@@ -177,27 +178,34 @@
   (when (seq field-ids)
     (into {}
           (map (fn [{:keys [id display_name table_name]}] [id (str table_name "." display_name)]))
-          (t2/query {:select [:f.id :f.display_name [:t.display_name :table_name]]
-                     :from   [[(t2/table-name :model/Field) :f]]
-                     :join   [[(t2/table-name :model/Table) :t] [:= :f.table_id :t.id]]
-                     :where  [:in :f.id field-ids]}))))
+          (mdb/select-batched #(t2/query {:select [:f.id :f.display_name [:t.display_name :table_name]]
+                                          :from   [[(t2/table-name :model/Field) :f]]
+                                          :join   [[(t2/table-name :model/Table) :t] [:= :f.table_id :t.id]]
+                                          :where  [:in :f.id %]})
+                              (vec field-ids)))))
 
 (mu/defn impersonations
-  "The ConnectionImpersonations of the groups with `group-ids` on the Databases with `database-ids`."
+  "The ConnectionImpersonations of the groups with `group-ids` on the Databases with `database-ids`, in id order. The
+  group ids are read in partitions."
   [group-ids    :- [:set ms/PositiveInt]
    database-ids :- [:set ::lib.schema.id/database]]
   (when (and (seq group-ids) (seq database-ids))
-    (t2/select :model/ConnectionImpersonation :group_id [:in group-ids] :db_id [:in database-ids]
-               {:order-by [[:id :asc]]})))
+    (sort-by :id (mdb/select-batched #(t2/select :model/ConnectionImpersonation
+                                                 :group_id [:in %]
+                                                 :db_id    [:in database-ids])
+                                     (vec group-ids)))))
 
 (mu/defn routers
-  "The DatabaseRouters of the Databases with `database-ids`, each with its `:name`."
+  "The DatabaseRouters of the Databases with `database-ids`, each with its `:name`, in Database id order. The ids are
+  read in partitions."
   [database-ids :- [:set ::lib.schema.id/database]]
   (when (seq database-ids)
-    (t2/query {:select [:r.database_id :r.user_attribute [:db.name :name]]
-               :from   [[(t2/table-name :model/DatabaseRouter) :r]]
-               :join   [[:metabase_database :db] [:= :r.database_id :db.id]]
-               :where  [:in :r.database_id database-ids]})))
+    (sort-by :database_id
+             (mdb/select-batched #(t2/query {:select [:r.database_id :r.user_attribute [:db.name :name]]
+                                             :from   [[(t2/table-name :model/DatabaseRouter) :r]]
+                                             :join   [[:metabase_database :db] [:= :r.database_id :db.id]]
+                                             :where  [:in :r.database_id %]})
+                                 (vec database-ids)))))
 
 ;;; ------------------------------------------ Subjects of a permission check ------------------------------------------
 
