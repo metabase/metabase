@@ -77,12 +77,11 @@
   test. `ref->test` is what [[saved-tests-by]] returns."
   [ref->test :- [:map-of TestKey ::data-testing.schema/saved-test]]
   (into {}
-        (mapcat (fn [[test-type entries]]
-                  (when (:table-subject-model (data-testing.test-type/saved-test-spec-of-type test-type))
-                    (map (fn [[test-ref] saved-test] [test-ref (:table saved-test)])
-                         entries
-                         (t2/hydrate (mapv val entries) :table)))))
-        (group-by (comp first key) ref->test)))
+        (mapcat (fn [entries]
+                  (for [[[test-ref] saved-test] (map vector entries (t2/hydrate (mapv val entries) :table))
+                        :when (contains? saved-test :table)]
+                    [test-ref (:table saved-test)])))
+        (vals (group-by (comp first key) ref->test))))
 
 (mu/defn- member-response :- ::data-testing.schema/test-suite.member.response
   "`suite-member` as the current user sees it. `saved-test` is the test that it names, or nil. `ref->table` is what

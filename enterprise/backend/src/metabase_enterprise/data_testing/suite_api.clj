@@ -51,6 +51,7 @@
   "Get a test suite in the shape that `GET /` gives each suite. `id` is a numeric id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
+  (api/check-data-studio-access)
   (suite-response (eid-translation/->id-or-404 :model/TestSuite id)))
 
 (api.macros/defendpoint :post "/" :- ::data-testing.schema/test-suite.response
@@ -73,6 +74,7 @@
                              [:id ms/IdOrEntityId]]
    _query-params
    body :- UpdateTestSuiteRequest]
+  (api/check-data-studio-access)
   (let [id (eid-translation/->id-or-404 :model/TestSuite id-or-entity-id)]
     (api/update-check (api/read-check (data-testing.db/test-suite id)) body)
     (test-suite/update-test-suite!
@@ -88,6 +90,7 @@
   "Delete a test suite. The tests in it are not deleted. `id` is a numeric id or an entity id."
   [{id-or-entity-id :id} :- [:map {:closed true}
                              [:id ms/IdOrEntityId]]]
+  (api/check-data-studio-access)
   (let [id (eid-translation/->id-or-404 :model/TestSuite id-or-entity-id)]
     (api/write-check (data-testing.db/test-suite id))
     (test-suite/delete-test-suites! [id])
@@ -108,6 +111,7 @@
   otherwise `passed` when every member passed, and `failed` when not."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (data-testing.suite-run/run-suite! (api/read-check (data-testing.db/test-suite id))))
 
 (api.macros/defendpoint :get "/:id/runs" :- ::data-testing.schema/test-suite-runs.response
@@ -117,6 +121,7 @@
   {:paging [:limit :offset]}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (api/read-check (data-testing.db/test-suite id))
   (let [limit  (or (request/limit) 20)
         offset (or (request/offset) 0)]
@@ -132,6 +137,7 @@
   [{:keys [id run-id]} :- [:map {:closed true}
                            [:id     ms/PositiveInt]
                            [:run-id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (api/read-check (data-testing.db/test-suite id))
   (-> (api/check-404 (data-testing.db/suite-run id run-id))
       vector

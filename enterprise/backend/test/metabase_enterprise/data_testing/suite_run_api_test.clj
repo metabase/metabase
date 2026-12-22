@@ -622,6 +622,9 @@
                    (mt/user-http-request :crowberto :get 404 (run-path no-suite run-id))))))
         (testing "a user who cannot enter Data Studio cannot read the run"
           (mt/user-http-request :rasta :get 403 (run-path suite-id run-id)))
+        (testing "a user who cannot enter Data Studio gets the same answer for a suite that does not exist"
+          (let [no-suite (inc (t2/select-one-fn :max-id [:model/TestSuite [[:max :id] :max-id]]))]
+            (mt/user-http-request :rasta :get 403 (run-path no-suite run-id))))
         (testing "a Data Studio user can"
           (mt/with-data-analyst-role! (mt/user->id :lucky)
             (is (=? {:id run-id} (mt/user-http-request :lucky :get 200 (run-path suite-id run-id))))))))))

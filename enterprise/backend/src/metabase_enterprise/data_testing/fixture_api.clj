@@ -46,6 +46,7 @@
   "Get a test fixture."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (fixture-response (api/read-check (data-testing.db/test-fixture id))))
 
 (api.macros/defendpoint :post "/" :- ::data-testing.schema/test-fixture
@@ -71,6 +72,7 @@
                     [:id ms/PositiveInt]]
    _query-params
    body :- ::data-testing.schema/test-fixture.update-request]
+  (api/check-data-studio-access)
   (api/update-check (api/read-check (data-testing.db/test-fixture id)) body)
   (when (contains? body :name)
     (check-name-free (:name body) id))
@@ -100,8 +102,7 @@
 (defn- tests-of-type-naming
   [test-type entity-id]
   (let [spec        (data-testing.test-type/saved-test-spec-of-type test-type)
-        saved-tests (cond-> (saved-tests-naming test-type entity-id)
-                      (:table-subject-model spec) (t2/hydrate :table))
+        saved-tests (t2/hydrate (saved-tests-naming test-type entity-id) :table)
         subject-key (:subject-key spec)
         details     (subject-details test-type)
         id->subject (if details (subjects-by-id test-type saved-tests) {})]
@@ -136,6 +137,7 @@
   caller can read are listed; `unreadable_test_count` gives the number of the others."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (tests-using (api/read-check (data-testing.db/test-fixture id))))
 
 (defn- readable-tests-message
@@ -170,6 +172,7 @@
   fixture's file deletes it all the same, and a run of such a test is then refused for the missing fixture."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (let [fixture (api/write-check (data-testing.db/test-fixture id))]
     (check-unused fixture))
   (data-testing.models.test-fixture/delete-test-fixtures! [id])

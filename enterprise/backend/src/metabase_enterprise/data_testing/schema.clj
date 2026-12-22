@@ -814,8 +814,9 @@
 
 (mr/def ::test-suite.member.response
   "A test in a suite as the API returns it. `:status` says whether the test exists and the caller can read it.
-  `:subject_id` is the id of the thing the test checks. Of the readable members, only segment and measure tests have
-  `:table`, the Table of their segment or measure, or nil when that was deleted during the request."
+  Only a `:readable` member has `:test_id`, `:name` and `:subject_id`, the id of the thing the test checks. The API
+  gives `:table` only to readable segment and measure tests: the Table of their segment or measure, or nil when the
+  segment, the measure or its Table was deleted during the request."
   [:multi {:dispatch (comp keyword :status)}
    [:readable   [:map {:closed true}
                  [:test_type      :keyword]

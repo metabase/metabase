@@ -175,6 +175,14 @@
                              [:put 403 path {:name "t"}]
                              [:delete 403 path]]]
               (apply mt/user-http-request :rasta request)))
+          (testing "a user who cannot enter Data Studio gets the same answer for a suite that does not exist"
+            (let [no-path (str "ee/test-suite/" (inc (t2/select-one-fn :max-id [:model/TestSuite [[:max :id] :max-id]])))]
+              (doseq [request [[:get 403 no-path]
+                               [:put 403 no-path {:name "t"}]
+                               [:delete 403 no-path]
+                               [:post 403 (str no-path "/run")]
+                               [:get 403 (str no-path "/runs")]]]
+                (apply mt/user-http-request :rasta request))))
           (mt/with-data-analyst-role! (mt/user->id :lucky)
             (testing "a member the user cannot read is shown by type and entity id only"
               (is (= [{:test_type "card" :test_entity_id eid :test_id test-id :name "Readable"
