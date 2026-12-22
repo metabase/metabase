@@ -214,33 +214,29 @@ const documentsSlice = createSlice({
   },
 });
 
-export const setSidebarEmbedIndex = documentsSlice.actions.setSidebarEmbedIndex;
-export const openVizSettingsSidebar =
-  documentsSlice.actions.openVizSettingsSidebar;
-export const openTimelineEventsSidebar =
-  documentsSlice.actions.openTimelineEventsSidebar;
-export const openCommentsSidebar = documentsSlice.actions.openCommentsSidebar;
-export const openHistorySidebar = documentsSlice.actions.openHistorySidebar;
-export const selectTimelineEvents = documentsSlice.actions.selectTimelineEvents;
-export const deselectTimelineEvents =
-  documentsSlice.actions.deselectTimelineEvents;
-export const clearFocusedTimelineEvents =
-  documentsSlice.actions.clearFocusedTimelineEvents;
-export const updateVizSettings = documentsSlice.actions.updateVizSettings;
-export const replaceVizSettings = documentsSlice.actions.replaceVizSettings;
-export const updateVisualizationType =
-  documentsSlice.actions.updateVisualizationType;
-export const closeSidebar = documentsSlice.actions.closeSidebar;
-export const setCardEmbeds = documentsSlice.actions.setCardEmbeds;
-export const setCurrentDocument = documentsSlice.actions.setCurrentDocument;
-export const resetDocuments = documentsSlice.actions.resetDocuments;
-export const createDraftCard = documentsSlice.actions.createDraftCard;
-export const clearDraftCards = documentsSlice.actions.clearDraftCards;
-export const updateMentionsCache = documentsSlice.actions.updateMentionsCache;
-export const setChildTargetId = documentsSlice.actions.setChildTargetId;
-export const setHoveredChildTargetId =
-  documentsSlice.actions.setHoveredChildTargetId;
-export const setHasUnsavedChanges = documentsSlice.actions.setHasUnsavedChanges;
+export const {
+  setSidebarEmbedIndex,
+  openVizSettingsSidebar,
+  openTimelineEventsSidebar,
+  openCommentsSidebar,
+  openHistorySidebar,
+  selectTimelineEvents,
+  deselectTimelineEvents,
+  clearFocusedTimelineEvents,
+  updateVizSettings,
+  replaceVizSettings,
+  updateVisualizationType,
+  closeSidebar,
+  setCardEmbeds,
+  setCurrentDocument,
+  resetDocuments,
+  createDraftCard,
+  clearDraftCards,
+  updateMentionsCache,
+  setChildTargetId,
+  setHoveredChildTargetId,
+  setHasUnsavedChanges,
+} = documentsSlice.actions;
 
 export const generateDraftCardId = (): number => {
   const draftId = nextDraftCardId;

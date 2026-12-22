@@ -35,9 +35,7 @@ const explorationsSlice = createSlice({
   },
 });
 
-export const setCurrentExploration =
-  explorationsSlice.actions.setCurrentExploration;
-export const setHighlightedComment =
-  explorationsSlice.actions.setHighlightedComment;
+export const { setCurrentExploration, setHighlightedComment } =
+  explorationsSlice.actions;
 
 export const explorationsReducer = explorationsSlice.reducer;
