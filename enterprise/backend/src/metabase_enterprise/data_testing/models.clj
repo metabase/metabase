@@ -35,6 +35,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.core :as warehouse-schema]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -242,6 +243,11 @@
     {:optional    true
      :description "True when an edit that leaves the test on an archived subject is refused, whatever it sets."}
     :boolean]
+   [:table-subject-model
+    {:optional    true
+     :description (str "The model of the subject, only for a subject that is defined on exactly one Table: a segment "
+                       "or a measure.")}
+    [:enum :model/Segment :model/Measure]]
    [:remote-sync-guard?
     {:optional    true
      :description (str "True when, where synced content is read-only, the test's `:can_write` is false for every user, "
@@ -249,18 +255,27 @@
                        "edit the subject.")}
     :boolean]])
 
-(defmulti saved-test-spec
+(def saved-test-spec
   "The `::saved-test-spec` of the saved-test `model`. Every saved-test model derives from `::saved-test` and gives its
   spec once. The methods on `::saved-test` and the functions [[check-edit]] and [[check-revert]] read from the spec
   what differs between the models. A model whose rule is not the shared one defines its own method for that rule."
-  {:arglists '([model])}
-  keyword)
+  data-testing.test-type/saved-test-spec)
 
 (defn- subjects-of
   "The subjects of `saved-tests`, tests of `model`, loaded at once."
   [model saved-tests]
   (let [{:keys [subject-key subjects]} (saved-test-spec model)]
     (subjects (into [] (comp (keep subject-key) (distinct)) saved-tests))))
+
+(methodical/defmethod t2/batched-hydrate [::saved-test :table]
+  "Add the Table of each test's subject, for a model whose spec has a `:table-subject-model`."
+  [model k saved-tests]
+  (let [{:keys [subject-key table-subject-model]} (saved-test-spec model)]
+    (if-not table-subject-model
+      saved-tests
+      (let [subject-ids    (into [] (comp (keep subject-key) (distinct)) saved-tests)
+            subject->table (warehouse-schema/table-locations-by-row-id table-subject-model subject-ids)]
+        (mapv #(assoc % k (get subject->table (subject-key %))) saved-tests)))))
 
 (methodical/defmethod t2/batched-hydrate [::saved-test :last_run]
   "Add the newest run, or nil, to each saved test."

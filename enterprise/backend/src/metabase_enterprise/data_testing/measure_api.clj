@@ -42,17 +42,18 @@
                                              [:include-archived {:default false} [:maybe ms/BooleanValue]]]]
   (api/check-data-studio-access)
   (-> (mi/readable (data-testing.db/measure-tests {:measure-id measure-id :include-archived? include-archived}))
-      (t2/hydrate :last_run :database_refusal :can_run)))
+      (t2/hydrate :table :last_run :database_refusal :can_run)))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/measure-test.response
-  "Get a measure test with its newest run.
+  "Get a measure test with its newest run. Needs Data Studio access.
 
-  A measure test, with its inputs and expectations, is readable by every user who can read its measure. `id` is a
-  numeric id or an entity id."
+  A Data Studio user who can read the measure can read the test, with its inputs and expectations. `id` is a numeric
+  id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
+  (api/check-data-studio-access)
   (-> (api/read-check :model/MeasureTest (eid-translation/->id-or-404 :model/MeasureTest id))
-      (t2/hydrate :last_run :database_refusal :can_run)))
+      (t2/hydrate :table :last_run :database_refusal :can_run)))
 
 (mr/def ::create-request
   "What a client sends to create a test."

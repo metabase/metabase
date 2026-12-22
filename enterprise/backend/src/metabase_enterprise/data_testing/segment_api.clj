@@ -44,17 +44,18 @@
                                              [:include-archived {:default false} [:maybe ms/BooleanValue]]]]
   (api/check-data-studio-access)
   (-> (mi/readable (data-testing.db/segment-tests {:segment-id segment-id :include-archived? include-archived}))
-      (t2/hydrate :last_run :database_refusal :can_run)))
+      (t2/hydrate :table :last_run :database_refusal :can_run)))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/segment-test.response
-  "Get a segment test with its newest run.
+  "Get a segment test with its newest run. Needs Data Studio access.
 
-  A segment test, with its inputs and expectations, is readable by every user who can read its segment. `id` is a
-  numeric id or an entity id."
+  A Data Studio user who can read the segment can read the test, with its inputs and expectations. `id` is a numeric
+  id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
+  (api/check-data-studio-access)
   (-> (api/read-check :model/SegmentTest (eid-translation/->id-or-404 :model/SegmentTest id))
-      (t2/hydrate :last_run :database_refusal :can_run)))
+      (t2/hydrate :table :last_run :database_refusal :can_run)))
 
 (mr/def ::create-request
   "What a client sends to create a test."
