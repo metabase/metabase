@@ -39,6 +39,10 @@ Configure Metabase on launch via environment variables.
 
 On self-hosted Pro and Enterprise plans, you can configure Metabase via a configuration file.
 
+## [Timeouts](./timeouts.md)
+
+Defaults and environment variables for the timeouts you can change.
+
 ## [Application logs](../monitor/application-logs.md)
 
 Tell Metabase what to log.
