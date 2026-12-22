@@ -19,7 +19,8 @@
                                   unless it has a workspace schema
       → comments (pure)         : refuse SQL with a comment form that the database reads differently
       → referenced tables (pure): the tables the SQL reads or writes
-      → statements (pure)       : refuse SQL that holds a statement the parser keeps as text
+      → statements (pure)       : refuse SQL that holds a statement the parser keeps as text, and, unless the
+                                  subject modifies tables, SQL that holds a statement that changes the database
       → catalogs (pure)         : refuse SQL that names one table under two catalogs
       → name + rewrite (pure)   : a temp table per input, and the source reading them
       → validate (pure)         : reject a test that is incomplete, or whose queries would still
@@ -567,6 +568,8 @@
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
         _              (data-testing.validator/check-statements driver nil (:query compiled))
+        _              (when-not writes?
+                         (data-testing.validator/check-modifying-statements driver (:query compiled)))
         input->table   (into {} (map (fn [input] [input (driver/temp-table-name driver)])) inputs)
         output-table   (when-not writes? (driver/temp-table-name driver))
         default-schema (:default-schema database)
