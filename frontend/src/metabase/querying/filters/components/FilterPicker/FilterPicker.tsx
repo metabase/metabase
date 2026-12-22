@@ -40,7 +40,10 @@ export type FilterPickerProps = {
   readOnly?: boolean;
 } & Pick<
   FilterColumnPickerProps,
-  "withColumnItemIcon" | "withColumnGroupIcon" | "withCustomExpression"
+  | "withColumnItemIcon"
+  | "withColumnGroupIcon"
+  | "withCustomExpression"
+  | "withSegments"
 >;
 
 export function FilterPicker({
@@ -55,6 +58,7 @@ export function FilterPicker({
   withColumnItemIcon,
   withColumnGroupIcon,
   withCustomExpression,
+  withSegments,
   readOnly,
 }: FilterPickerProps) {
   const [filter, setFilter] = useState(initialFilter);
@@ -117,8 +121,8 @@ export function FilterPicker({
     (item: ColumnListItem | SegmentListItem | ExpressionClauseItem) => {
       return Boolean(
         filterIndex != null &&
-        "filterPositions" in item &&
-        item.filterPositions?.includes?.(filterIndex),
+          "filterPositions" in item &&
+          item.filterPositions?.includes?.(filterIndex),
       );
     },
     [filterIndex],
@@ -161,6 +165,7 @@ export function FilterPicker({
         withColumnGroupIcon={withColumnGroupIcon}
         withColumnItemIcon={withColumnItemIcon}
         withCustomExpression={withCustomExpression}
+        withSegments={withSegments}
       />
     );
   }

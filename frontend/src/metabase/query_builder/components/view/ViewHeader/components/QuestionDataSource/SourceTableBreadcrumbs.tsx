@@ -68,9 +68,11 @@ export function SourceTableBreadcrumbs({
         </HeadBreadcrumbs.Breadcrumb>,
         <HeadBreadcrumbs.Breadcrumb
           key="name"
+          // PROTOTYPE: a published table's crumb leads to its home page, not
+          // to an ad-hoc question of its rows.
           to={
             hasTableLink
-              ? Urls.queryBuilderTable(table.id, table.db_id)
+              ? Urls.publishedTable({ id: table.id, name: table.name })
               : undefined
           }
           color={isSubhead ? "text-secondary" : "text-primary"}
