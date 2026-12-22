@@ -106,6 +106,28 @@ describe("GaugeContainer", () => {
     expect(getSegmentPaths(root)).toEqual(getSegmentPaths(expected));
   });
 
+  it("renders finite positions when the only segment has a missing bound (metabase#86183)", () => {
+    const root = setup({ segments: [{ min: 0, max: null, color: GREEN }] });
+
+    expect(getSegmentFills(root)).toEqual([GREEN]);
+    expect(getNonFiniteAttributes(root)).toEqual([]);
+  });
+
+  it("renders finite positions when the only segment has no width and holds the value (metabase#86183)", () => {
+    const root = setup({ segments: [{ min: 42, max: 42, color: GREEN }] });
+
+    expect(getNonFiniteAttributes(root)).toEqual([]);
+  });
+
+  it("renders finite positions when the segment's width exceeds the largest number (metabase#86183)", () => {
+    const root = setup({
+      segments: [{ min: -1e308, max: 1e308, color: GREEN }],
+    });
+
+    expect(getSegmentFills(root)).toEqual([GREEN]);
+    expect(getNonFiniteAttributes(root)).toEqual([]);
+  });
+
   it("spans the range across overlapping segments", () => {
     const outer = { min: 0, max: 100, color: RED };
     const alone = setup({ segments: [outer] });
@@ -221,7 +243,7 @@ describe("GaugeContainer", () => {
       // running to the start of the gauge, the red segment contains the green one
       expect(getSegmentFills(root)).toEqual([RED, GREEN, BLUE]);
       expect(getEndpointLabels(root)).toEqual(["0", "100"]);
-      expect(getNaNAttributes(root)).toEqual([]);
+      expect(getNonFiniteAttributes(root)).toEqual([]);
     });
 
     it("renders finite positions when an unresolved max sits among segments that give the gauge's bounds (metabase#86183)", () => {
@@ -239,7 +261,7 @@ describe("GaugeContainer", () => {
 
       expect(getSegmentFills(root)).toEqual([GREEN, RED, BLUE]);
       expect(getEndpointLabels(root)).toEqual(["0", "100"]);
-      expect(getNaNAttributes(root)).toEqual([]);
+      expect(getNonFiniteAttributes(root)).toEqual([]);
     });
 
     it("drops a segment with both bounds unresolvable", () => {
@@ -275,10 +297,10 @@ function getSegmentPaths(root: HTMLElement) {
   return getSegmentArcs(root).map((arc) => arc.getAttribute("d"));
 }
 
-function getNaNAttributes(root: HTMLElement) {
+function getNonFiniteAttributes(root: HTMLElement) {
   return Array.from(root.querySelectorAll("*")).flatMap((element) =>
     Array.from(element.attributes)
-      .filter((attribute) => attribute.value.includes("NaN"))
+      .filter((attribute) => /NaN|Infinity/.test(attribute.value))
       .map((attribute) => `${element.tagName} ${attribute.name}`),
   );
 }

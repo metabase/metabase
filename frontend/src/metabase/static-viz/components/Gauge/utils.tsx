@@ -47,7 +47,16 @@ export function calculateRelativeValueAngle(
   minValue: number,
   maxValue: number,
 ) {
-  return ((value - minValue) / (maxValue - minValue)) * GAUGE_ARC_ANGLE;
+  // like the interactive gauge's d3 scale, a range with no width puts every value in the middle
+  if (maxValue === minValue) {
+    return GAUGE_ARC_ANGLE / 2;
+  }
+
+  // halving each operand keeps the width finite for every pair of finite bounds
+  return (
+    ((value / 2 - minValue / 2) / (maxValue / 2 - minValue / 2)) *
+    GAUGE_ARC_ANGLE
+  );
 }
 
 export function getCirclePositionInSvgCoordinate(
