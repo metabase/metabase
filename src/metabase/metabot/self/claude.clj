@@ -298,9 +298,12 @@
    "claude-opus-4-6"            "Claude Opus 4.6"
    "claude-opus-4-5-20251101"   "Claude Opus 4.5"
    "claude-opus-4-1-20250805"   "Claude Opus 4.1"
+   "claude-sonnet-5-6"          "Claude Sonnet 5.6"
+   "claude-sonnet-5-5"          "Claude Sonnet 5.5"
    "claude-sonnet-5"            "Claude Sonnet 5"
    "claude-sonnet-4-6"          "Claude Sonnet 4.6"
    "claude-sonnet-4-5-20250929" "Claude Sonnet 4.5"
+   "claude-haiku-5-5"           "Claude Haiku 5.5"
    "claude-haiku-4-5-20251001"  "Claude Haiku 4.5"})
 
 (defn- supported-model?
@@ -337,21 +340,38 @@
                  (mapv (fn [{:keys [id display_name]}]
                          {:id id :display_name (or display_name (supported-models id))})))}))
 
+(defn- claude-model-version
+  "`[family major minor]` for a Claude opus/sonnet/haiku model id, or nil.
+  Strips an optional vendor prefix (e.g. Bedrock's `anthropic.`) before checking."
+  [model]
+  (when-let [[_ family major minor] (re-find #"^claude-(opus|sonnet|haiku)-(\d+)(?:-(\d{1,2})(?!\d))?"
+                                             (str/replace-first (str model) #"^anthropic\." ""))]
+    [family (parse-long major) (or (some-> minor parse-long) 0)]))
+
 (defn- model-supports-temperature?
   "Whether `model` accepts an explicit `temperature` parameter.
 
-  Sampling parameters (`temperature`, `top_p`, `top_k`) were removed starting with Claude Opus 4.7 and Sonnet 5.
-  Strips an optional vendor prefix (e.g. Bedrock's `anthropic.`) before checking."
+  Sampling parameters (`temperature`, `top_p`, `top_k`) were removed starting with Claude Opus 4.7, Sonnet 5 and
+  Haiku 5."
   [model]
-  (let [model (str/replace-first (str model) #"^anthropic\." "")]
-    (not (or (str/starts-with? model "claude-fable")
-             (when-let [[_ family major minor] (re-find #"^claude-(opus|sonnet)-(\d+)(?:-(\d+))?" model)]
-               (let [major (parse-long major)
-                     minor (or (some-> minor parse-long) 0)]
-                 (case family
-                   "opus"   (or (> major 4)
-                                (and (= major 4) (>= minor 7)))
-                   "sonnet" (>= major 5))))))))
+  (not (or (str/starts-with? (str/replace-first (str model) #"^anthropic\." "") "claude-fable")
+           (when-let [[family major minor] (claude-model-version model)]
+             (case family
+               "opus"             (or (> major 4)
+                                      (and (= major 4) (>= minor 7)))
+               ("sonnet" "haiku") (>= major 5))))))
+
+(defn- model-supports-forced-tool-choice?
+  "Whether `model` accepts a forced `tool_choice` (`any`, or a named tool). Opus and Sonnet reject one from 5.5."
+  [model]
+  (let [[family major minor] (claude-model-version model)]
+    (not (and (contains? #{"opus" "sonnet"} family)
+              (not (neg? (compare [major minor] [5 5])))))))
+
+(def ^:private unforced-structured-output-token-floor
+  "Smallest `max_tokens` for structured output on a model that can't be forced to call the tool.
+  It thinks first, which bills against the same cap."
+  2048)
 
 (mu/defn claude-request-body
   "Build the Anthropic Messages API request body for an LLM request."
@@ -369,8 +389,10 @@
              :messages      messages}
       system            (assoc :system (system->cached-content-blocks system))
       all-tools         (assoc :tools all-tools)
-      schema            (assoc :tool_choice {:type "tool"
-                                             :name "structured_output"}
+      schema            (assoc :tool_choice (if (model-supports-forced-tool-choice? model)
+                                              {:type "tool"
+                                               :name "structured_output"}
+                                              {:type "auto"})
                                :tools [{:name         "structured_output"
                                         :description  "Output structured data"
                                         :input_schema schema}])
@@ -378,7 +400,12 @@
       (and all-tools tool_choice)
       (assoc :tool_choice (case (name tool_choice)
                             "auto"     {:type "auto"}
-                            "required" {:type "any"}))
+                            "required" (if (model-supports-forced-tool-choice? model)
+                                         {:type "any"}
+                                         {:type "auto"})))
+
+      (and schema max-tokens (not (model-supports-forced-tool-choice? model)))
+      (update :max_tokens max unforced-structured-output-token-floor)
 
       (and temperature (model-supports-temperature? model))
       (assoc :temperature temperature))))

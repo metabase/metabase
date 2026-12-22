@@ -534,3 +534,20 @@
       (is (not (contains? (request-body "claude-opus-4-8") :temperature)))
       (is (not (contains? (request-body "claude-sonnet-5") :temperature)))
       (is (not (contains? (request-body "anthropic.claude-opus-4-8") :temperature))))))
+
+(deftest ^:parallel newer-claude-models-request-test
+  (let [schema {:type "object" :properties {:answer {:type "string"}}}
+        body   #(claude/claude-request-body (merge {:input [{:role :user :content "hi"}] :temperature 0.3} %))]
+    (testing "the 5.x models get no temperature"
+      (doseq [model ["claude-haiku-5-5" "claude-sonnet-5-5" "claude-sonnet-5-6"]]
+        (is (not (contains? (body {:model model}) :temperature)) model)))
+    (testing "Haiku 5.5 and Sonnet 4.6 accept a forced tool choice"
+      (doseq [model ["claude-haiku-5-5" "claude-sonnet-4-6" "claude-sonnet-4-20250514"]]
+        (is (=? {:tool_choice {:type "tool"} :max_tokens 512}
+                (body {:model model :schema schema :max-tokens 512}))
+            model)))
+    (testing "Sonnet rejects one from 5.5, so it gets auto and room to think"
+      (doseq [model ["claude-sonnet-5-5" "claude-sonnet-5-6" "anthropic.claude-sonnet-5-6"]]
+        (is (=? {:tool_choice {:type "auto"} :max_tokens 2048}
+                (body {:model model :schema schema :max-tokens 512}))
+            model)))))
