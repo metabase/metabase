@@ -290,14 +290,20 @@
 (defn- no-list-widget
   "The widget of `parameter`, with the mapping `pairs`, as text when it never offers a list of values, else nil."
   [parameter pairs]
-  (let [parameter-type (some-> (:type parameter) keyword)]
+  (let [parameter-group (some-> (:type parameter) keyword ((some-fn namespace name)))]
     ;; `ParameterDropdownWidget.tsx` also picks these widgets by type, before it looks at the values query type
-    (case (some-> parameter-type ((some-fn namespace name)))
+    (case parameter-group
       "date"          "a date picker"
       "temporal-unit" "a time grouping picker"
       "boolean"       "a true or false picker"
-      (when (input-box-widget? parameter pairs)
-        "an Input box"))))
+      (cond
+        (input-box-widget? parameter pairs)
+        "an Input box"
+
+        ;; `ParameterDropdownWidget.tsx` gives a number filter a list only with the values query type `list`
+        (and (= "number" parameter-group)
+             (= :search (some-> (:values_query_type parameter) keyword)))
+        "a plain number input"))))
 
 (defn- dashboard-label [{:keys [id name]}]
   (str "Dashboard: " (doctor.common/quoted-name name) " (id " id ")"))
@@ -382,18 +388,24 @@
      (when-let [text (stale-text stale)]
        [(str "Note: " text ".")])
      (when (< 1 (count fields))
-       [(if-let [key-id (custom-values/pk-of-fk-pk-field-ids (map :id fields))]
+       ;; two foreign keys of one table to the same column can mean different things, such as created by and approved by
+       [(if-let [key-id (when (apply distinct? (map :table_id fields))
+                          (custom-values/pk-of-fk-pk-field-ids (map :id fields)))]
           (str "Note: The connected columns are foreign keys to the column with field id " key-id ", or that column: "
                "the usual way to connect one filter to cards on different tables.")
           "Note: The connected cards use different columns. A value of one column can be missing in the other.")])
-     (when (and (nil? (:values_source_type parameter))
-                (not no-list)
-                (not-every? #(= :list (:effective_has_field_values %)) fields))
-       [(str "Note: With values from the connected columns, a filter shows a dropdown list only when every connected "
-             "column has the Filtering \"A list of all values\".")])
+     (when (and (nil? (:values_source_type parameter)) (not no-list))
+       (cond
+         (and (seq pairs) (empty? fields))
+         [(str "Note: The filter is connected to no table column, so with values from the connected columns it shows "
+               "no dropdown list.")]
+
+         (not-every? #(= :list (:effective_has_field_values %)) fields)
+         [(str "Note: With values from the connected columns, a filter shows a dropdown list only when every connected "
+               "column has the Filtering \"A list of all values\".")]))
      (when (and card-source? (not no-list))
        [(str "Note: A signed-in person who cannot view the collection of the source question does not get its list. "
-             "Public links and guest or static embeds get it anyway.")]))))
+             "Public links and guest or static embeds skip that check.")]))))
 
 (defn- dashboard-status [dashboard-id selector]
   (let [dashboard  (tools/with-entity {:kind :dashboard :id dashboard-id}

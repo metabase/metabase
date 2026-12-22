@@ -472,6 +472,22 @@
     (or (lib/parameter-target-expression-name target)
         (lib/parameter-target-field-name target))))
 
+(mu/defn- card-has-expression? :- :boolean
+  "Whether a filter of `card` on the custom column that the normalized `target` names finds the custom column."
+  [{:keys [dataset_query], card-type :type} :- [:maybe :metabase.queries.schema/card]
+   target                                   :- ::lib.schema.parameter/target]
+  (let [explicit-stage? (some? (:stage-number (lib/parameter-target-dimension-options target)))
+        stage-number    (lib/parameter-target-stage-number target)]
+    (boolean
+     (when (and (seq dataset_query)
+                (< -1 stage-number (lib/stage-count dataset_query))
+                ;; an explicit stage of a model or a metric filters its results, in a stage that has no custom columns
+                (or (not explicit-stage?) (= :question card-type)))
+       ;; only the stage of the target counts: a filter on a custom column of an earlier stage or of the source question
+       ;; fails, or gives no rows
+       (some #(= (lib/parameter-target-expression-name target) (:lib/expression-name (lib/options %)))
+             (lib/expressions dataset_query stage-number))))))
+
 (mu/defn dashcard-mapping-targets :- [:sequential [:map {:closed true}
                                                    [:kind        ::mapping-target-kind]
                                                    [:field-id    [:maybe ::lib.schema.id/field]]
@@ -480,9 +496,10 @@
   "For each `[dashcard mapping]` pair of `dashcard-mappings`, in the same order, the `:kind` of the mapping's target,
   the `:card` that it filters (the dashcard's Card or one of its series), the `:field-id` of the Field that it
   filters, or nil when it filters no Field or the Field is not found, and the `:column-name` of the custom column or
-  of the column by name that the target names, or nil. A target
-  that names a column by name (of a model or of a question on a SQL question) resolves with the filterable columns of
-  the Card, as for the values of a dashboard filter. Each dashcard must be hydrated with `:card` and `:series`."
+  of the column by name that the target names, or nil. A custom column that the Card does not have in the stage of the
+  target is a `:column` with no Field. A target that names a column by name (of a model or of a question on a SQL
+  question) resolves with the filterable columns of the Card, as for the values of a dashboard filter. Each dashcard
+  must be hydrated with `:card` and `:series`."
   [dashcard-mappings :- [:sequential [:tuple :metabase.dashboards.schema/dashboard-card
                                       ::parameters.schema/parameter-mapping-with-dashcard]]]
   (lib-be/with-metadata-provider-cache
@@ -494,8 +511,11 @@
        (reduce (fn [[targets ctx] [{:keys [param-mapping] :as info} card]]
                  (let [ctx      (field-id-into-context-rf (assoc ctx :param-id->field-ids {}) info)
                        field-id (first (get-in ctx [:param-id->field-ids (:parameter_id param-mapping)]))
-                       target   (normalize-target (:target param-mapping))]
-                   [(conj targets {:kind        (normalized-target-kind target)
+                       target   (normalize-target (:target param-mapping))
+                       kind     (normalized-target-kind target)]
+                   [(conj targets {:kind        (if (and (= :expression kind) (not (card-has-expression? card target)))
+                                                  :column
+                                                  kind)
                                    :field-id    field-id
                                    :column-name (normalized-target-column-name target)
                                    :card        card})

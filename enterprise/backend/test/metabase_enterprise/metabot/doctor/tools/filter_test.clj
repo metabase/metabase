@@ -165,7 +165,7 @@
     (testing "a filter whose values come from a question notes the permission of its collection, for signed-in people"
       (is (line-with (run-tool {:dashboard_id dashboard-id :filter "Name"})
                      (str "Note: A signed-in person who cannot view the collection of the source question does not get "
-                          "its list. Public links and guest or static embeds get it anyway."))))))
+                          "its list. Public links and guest or static embeds skip that check."))))))
 
 (deftest dashboard-different-columns-test
   (mt/with-temp [:model/Card {venues-id :id} {:name "Venues" :dataset_query (table-query :venues)}
@@ -183,6 +183,30 @@
     (testing "columns that are not keys to one column are different columns"
       (is (line-with (run-tool {:dashboard_id dashboard-id})
                      "Note: The connected cards use different columns.")))))
+
+(deftest dashboard-foreign-keys-of-one-table-test
+  (mt/with-temp [:model/Table {users-id :id} {:db_id (mt/id)}
+                 :model/Field {user-id :id} {:table_id users-id :name "ID" :semantic_type :type/PK}
+                 :model/Table {docs-id :id} {:db_id (mt/id)}
+                 :model/Field {created-id :id} {:table_id docs-id :name "CREATED_BY" :semantic_type :type/FK
+                                                :fk_target_field_id user-id}
+                 :model/Field {approved-id :id} {:table_id docs-id :name "APPROVED_BY" :semantic_type :type/FK
+                                                 :fk_target_field_id user-id}
+                 :model/Card {card-id :id} {:name "Docs" :dataset_query (table-query :venues)}
+                 :model/Dashboard {dashboard-id :id}
+                 {:name "Docs" :parameters [{:id "u" :slug "user" :name "User" :type :number/=}]}
+                 :model/DashboardCard _
+                 {:dashboard_id dashboard-id :card_id card-id
+                  :parameter_mappings [{:parameter_id "u" :card_id card-id
+                                        :target [:dimension [:field created-id nil]]}]}
+                 :model/DashboardCard _
+                 {:dashboard_id dashboard-id :card_id card-id
+                  :parameter_mappings [{:parameter_id "u" :card_id card-id
+                                        :target [:dimension [:field approved-id nil]]}]}]
+    (testing "two foreign keys of one table to the same column are different columns, not the usual setup"
+      (let [out (run-tool {:dashboard_id dashboard-id})]
+        (is (line-with out "Note: The connected cards use different columns."))
+        (is (not (line-with out "the usual way to connect one filter")))))))
 
 (deftest dashboard-names-are-quoted-test
   (testing "a name cannot close its quotes or add a line to the output"
@@ -262,12 +286,24 @@
                    :model/DashboardCard _
                    {:dashboard_id dashboard-id :card_id card-id
                     :parameter_mappings [{:parameter_id "u" :card_id card-id
-                                          :target [:dimension [:expression "Up"]]}]}]
+                                          :target [:dimension [:expression "Up"]]}]}
+                   :model/Dashboard {renamed-id :id}
+                   {:name "Renamed" :parameters [{:id "u" :slug "up" :name "Up" :type :number/=}]}
+                   :model/DashboardCard _
+                   {:dashboard_id renamed-id :card_id card-id
+                    :parameter_mappings [{:parameter_id "u" :card_id card-id
+                                          :target [:dimension [:expression "Old up"]]}]}]
       (testing "a filter connected to a custom column names the custom column, not a column that is not found"
         (let [out (run-tool {:dashboard_id dashboard-id})]
           (is (line-with out (str "- The custom column \"Up\" of the card, which is not a table column. "
                                   "Cards: \"Venues up\"")))
-          (is (not (line-with out "not found"))))))))
+          (is (not (line-with out "not found")))
+          (testing "and says that a filter with no table column shows no dropdown"
+            (is (line-with out "Note: The filter is connected to no table column")))))
+      (testing "a custom column that the question no longer has is not found"
+        (let [out (run-tool {:dashboard_id renamed-id})]
+          (is (line-with out "- A column \"Old up\" that is not found in a table. Cards: \"Venues up\""))
+          (is (not (line-with out "The custom column"))))))))
 
 (deftest dashboard-series-test
   (mt/with-temp [:model/Card {actuals-id :id} {:name "Actuals" :dataset_query (table-query :venues)}
@@ -353,6 +389,28 @@
         (is (= "Values: none, the widget is an Input box, which does not use its values source card"
                (line-with out "Values:")))
         (is (not (line-with out "cannot view the collection of the source question")))))))
+
+(deftest number-search-box-test
+  (mt/with-temp [:model/Dashboard {dashboard-id :id}
+                 {:name       "Numbers"
+                  :parameters [{:id "s" :slug "s" :name "Searched" :type :number/= :values_query_type "search"}
+                               {:id "f" :slug "f" :name "Fixed" :type :number/= :values_query_type "search"
+                                :values_source_type "static-list" :values_source_config {:values [1 2]}}
+                               {:id "l" :slug "l" :name "Listed" :type :number/= :values_query_type "list"}
+                               {:id "n" :slug "n" :name "None" :type :number/= :values_query_type "none"}
+                               {:id "t" :slug "t" :name "Text" :type :string/= :values_query_type "search"}]}]
+    (let [out (run-tool {:dashboard_id dashboard-id})]
+      (testing "a number filter set to Search box is a plain number input, whatever its values source"
+        (is (line-with out "- \"Searched\" (id \"s\", number/=): values none, the widget is a plain number input,"))
+        (is (line-with out (str "- \"Fixed\" (id \"f\", number/=): values none, the widget is a plain number input, "
+                                "which does not use its values source static-list"))))
+      (testing "the other settings of a number filter, and Search box on a text filter, keep their text"
+        (is (line-with out "- \"Listed\" (id \"l\", number/=): values from the connected columns"))
+        (is (line-with out "- \"None\" (id \"n\", number/=): values none, the widget is an Input box"))
+        (is (line-with out "- \"Text\" (id \"t\", string/=): values from the connected columns"))))
+    (testing "one such filter gives the same text"
+      (is (= "Values: none, the widget is a plain number input"
+             (line-with (run-tool {:dashboard_id dashboard-id :filter "s"}) "Values:"))))))
 
 (deftest picker-widget-test
   (mt/with-temp [:model/Card {sql-id :id} {:name "SQL venues" :dataset_query (sql-venues-query)}
