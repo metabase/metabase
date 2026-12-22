@@ -5,6 +5,7 @@ import { act, renderWithProviders, screen, within } from "__support__/ui";
 
 import { CheckboxValueList } from "./CheckboxValueList";
 import type { CheckboxValueOption } from "./types";
+import { MAX_UNCHECKED_VALUES } from "./utils";
 
 const OPTIONS: CheckboxValueOption[] = [
   { value: "1", label: "Amazon" },
@@ -293,6 +294,73 @@ describe("CheckboxValueList", () => {
     await userEvent.click(screen.getByRole("option", { name: "Select all" }));
 
     expect(onChange).toHaveBeenLastCalledWith([]);
+  });
+
+  describe("more values than the list shows", () => {
+    const MANY_OPTIONS = Array.from(
+      { length: 1000 },
+      (_, index): CheckboxValueOption => ({
+        value: String(index),
+        label: `Company ${index}`,
+      }),
+    );
+    const ALL_VALUES = MANY_OPTIONS.map(({ value }) => value);
+
+    it("shows only the first values", () => {
+      setup({ options: MANY_OPTIONS });
+
+      expect(getOptionLabels()).toEqual(
+        MANY_OPTIONS.slice(0, MAX_UNCHECKED_VALUES).map(({ label }) => label),
+      );
+    });
+
+    it("searches all values, not only the visible ones", () => {
+      setup({ options: MANY_OPTIONS, query: "company 999" });
+
+      expect(getOptionLabels()).toEqual(["Company 999"]);
+    });
+
+    it("limits the matches of a broad search", () => {
+      setup({ options: MANY_OPTIONS, query: "company" });
+
+      expect(getOptionLabels()).toHaveLength(MAX_UNCHECKED_VALUES);
+    });
+
+    it("keeps a value found by search visible once the search is cleared", () => {
+      const { update } = setup({ options: MANY_OPTIONS, query: "company 999" });
+
+      update({ query: "", selectedValues: ["999"] });
+
+      expect(screen.getByRole("option", { name: "Company 999" })).toBeChecked();
+    });
+
+    it("shows every checked value on top of the limit", () => {
+      const selectedValues = ALL_VALUES.slice(-2 * MAX_UNCHECKED_VALUES);
+      setup({ options: MANY_OPTIONS, selectedValues });
+
+      expect(screen.getAllByRole("option", { checked: true })).toHaveLength(
+        selectedValues.length,
+      );
+      expect(getOptionLabels()).toHaveLength(
+        selectedValues.length + MAX_UNCHECKED_VALUES,
+      );
+    });
+
+    it("shows Select all only when every value fits", () => {
+      const { update } = setup({
+        options: MANY_OPTIONS.slice(0, MAX_UNCHECKED_VALUES),
+      });
+
+      expect(
+        screen.getByRole("option", { name: "Select all" }),
+      ).toBeInTheDocument();
+
+      update({ options: MANY_OPTIONS.slice(0, MAX_UNCHECKED_VALUES + 1) });
+
+      expect(
+        screen.queryByRole("option", { name: "Select all" }),
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe("keys", () => {

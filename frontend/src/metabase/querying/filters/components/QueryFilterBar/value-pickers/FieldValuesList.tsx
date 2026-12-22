@@ -63,7 +63,7 @@ const FreeTextMessage = ({
   return message ? <PickerMessage>{message}</PickerMessage> : null;
 };
 
-const SEARCH_LIMIT = 25;
+const SEARCH_LIMIT = 100;
 const SEARCH_DELAY_MS = 250;
 
 type FieldValuesListProps = ValuePickerProps<Lib.FilterClause> & {
@@ -106,8 +106,7 @@ const useFieldValues = ({
 
   const searchText = query.trim();
   const searchQuery = useDebouncedValue(searchText, SEARCH_DELAY_MS);
-  const canSearchOnServer = canSearch && searchFieldId !== null;
-  const isSearching = canSearchOnServer && searchText !== "";
+  const isSearching = canSearch && searchFieldId != null && searchText !== "";
   const search = useSearchFieldValuesQuery(
     isSearching && searchQuery !== ""
       ? {
@@ -121,11 +120,8 @@ const useFieldValues = ({
   const isSearchLoading =
     isSearching && (search.isFetching || searchQuery !== searchText);
 
-  const loadedValues = fieldData?.values ?? [];
-  const initialValues = canSearchOnServer
-    ? loadedValues.slice(0, SEARCH_LIMIT)
-    : loadedValues;
-  const values = isSearching && search.data ? search.data : initialValues;
+  const values =
+    isSearching && search.data ? search.data : (fieldData?.values ?? []);
 
   return {
     values,
