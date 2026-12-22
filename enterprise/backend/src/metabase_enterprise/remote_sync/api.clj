@@ -16,6 +16,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
@@ -32,11 +33,13 @@
   (api/check-400 (remote-sync.settings/git-sync-enabled) (tru "Git integration isn''t set up.")))
 
 (defn- check-writable
-  "Throws a 400 unless the current request can push its branch, which it can't on a read-only instance, nor when its
-  branch is the synced branch and that branch is read-only."
+  "Throws a 400 unless the current request can push its branch, which it can't on a read-only instance, nor in a
+  worktree while worktrees are read-only, nor when its branch is the synced branch and that branch is read-only."
   []
   (api/check-400 (= :read-write (remote-sync.settings/git-sync-type))
                  (tru "You can only push when using git-backed version control."))
+  (api/check-400 (not (and (mdb/non-default-worktree?) (remote-sync.settings/git-sync-worktrees-read-only)))
+                 (tru "Synced content is read-only in worktrees, so a worktree cannot push."))
   (let [branch (remote-sync.settings/branch)]
     (api/check-400 (not (and (remote-sync.settings/git-sync-branch-read-only)
                              (= branch (remote-sync.settings/git-sync-branch))))

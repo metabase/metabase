@@ -120,6 +120,16 @@
   :default false
   :audit :getter)
 
+(defsetting git-sync-worktrees-read-only
+  (deferred-tru "Whether a read-write instance keeps synced content read-only in every worktree but the default one: a worktree pulls its branch, and changes reach the branch only outside of Metabase.")
+  :feature :remote-sync
+  :type :boolean
+  :visibility :authenticated
+  :export? false
+  :encryption :no
+  :default false
+  :audit :getter)
+
 (defsetting git-sync-mark-official
   (deferred-tru "Whether git integration marks synced content as official. While it does, Official collections show as regular collections, search and Metabot count only synced content as official, and the app hides content moderation.")
   :feature :remote-sync
@@ -202,14 +212,17 @@
 
 (defenterprise current-worktree-read-only?
   "Whether remote sync keeps the rows it syncs read-only in the worktree the current thread works in: every worktree of
-  a read-only instance, and the default worktree of one whose synced branch is read-only. Without the `:remote-sync`
+  a read-only instance, the default worktree of one whose synced branch is read-only, and the other worktrees of one
+  whose worktrees are read-only. Without the `:remote-sync`
   feature it is false: synced content can be edited, and the next force pull once the feature returns overwrites those
   edits."
   :feature :remote-sync
   []
   (boolean (and (git-sync-enabled)
                 (or (= :read-only (git-sync-type))
-                    (and (git-sync-branch-read-only) (not (mdb/non-default-worktree?)))))))
+                    (if (mdb/non-default-worktree?)
+                      (git-sync-worktrees-read-only)
+                      (git-sync-branch-read-only))))))
 
 (defenterprise worktrees-enabled?
   "Whether a request can work in a worktree other than the default one, which it can with the `:remote-sync` feature
