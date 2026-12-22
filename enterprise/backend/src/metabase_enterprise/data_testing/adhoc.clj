@@ -1,9 +1,10 @@
 (ns metabase-enterprise.data-testing.adhoc
   "Ad hoc runs: the transform, card, segment and measure tests in a serialization archive, each run against the entity
   it names and with the fixtures its inputs name. Each of those entities and each fixture is the archive's, or else
-  this instance's, and so is each card, metric, measure, segment and snippet their queries use. A table that an
-  archive transform writes is the archive's only when this instance has no table, active or not, with its schema and
-  name (see [[data-testing.archive-content]]). A test in the archive of another type is refused. Nothing is saved."
+  this instance's. So is each card, metric, measure, segment and snippet that the query of an archive's entity uses;
+  the query of an entity that only this instance has uses this instance's. A table that an archive transform writes is
+  the archive's only when this instance has no table, active or not, with its schema and name (see
+  [[data-testing.archive-content]]). A test in the archive of another type is refused. Nothing is saved."
   (:require
    [java-time.api :as t]
    [malli.error :as me]
@@ -183,10 +184,10 @@
                  [eid (cond
                         (archived eid) (archive-subject (archived eid) shared content databases provider-and-store)
                         (skipped eid)  {:from  :archive
-                                        :error (tru (str "This test did not run. The archive''s transform has "
-                                                         "no source database, because that database was "
-                                                         "deleted before the transform was exported. An "
-                                                         "import skips such a transform."))}
+                                        :error (tru (str "The archive''s transform has no source database, "
+                                                         "because that database was deleted before the "
+                                                         "transform was exported. An import skips such a "
+                                                         "transform, so its tests do not run."))}
                         (instance eid) {:from :instance :transform (instance eid)}
                         :else          {:from nil})]))
           eids)))

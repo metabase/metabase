@@ -1936,9 +1936,9 @@
                                           [(people-input [{"id" 1 "name" "Ann"}])] [(no-null-names)])}
               archive       (assoc test-file file (assoc (transform-entity)
                                                          :source {:type "query" :serdes/unresolved true}))
-              message       (str "This test did not run. The archive's transform has no source database, because that "
-                                 "database was deleted before the transform was exported. An import skips such a "
-                                 "transform.")
+              message       (str "The archive's transform has no source database, because that database was deleted "
+                                 "before the transform was exported. An import skips such a transform, so its tests "
+                                 "do not run.")
               skipped       {:status  "failed"
                              :results [{:subject {:entity_id transform-eid :from "archive"}
                                         :status  "error"
