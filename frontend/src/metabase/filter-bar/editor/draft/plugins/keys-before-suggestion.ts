@@ -5,6 +5,7 @@ import { match } from "ts-pattern";
 import { isPillNode } from "../../nodes/types";
 import { commitDraft, editPill } from "../actions";
 import { setDraftValues } from "../layout";
+import { hasOpenQuote } from "../parse-values";
 import {
   findDraftAt,
   getCaretInput,
@@ -61,6 +62,10 @@ const advanceValues = (editor: Editor, key: "," | "Tab") => {
   }
   const commit = () => commitDraft(editor, draft);
   const isTab = key === "Tab";
+  const isMulti = parts.operator.valueKind === "multi";
+  if (isMulti && !isTab && hasOpenQuote(draftState.text)) {
+    return false;
+  }
   const hasText = draftState.text.trim() !== "";
   return match(parts.operator.valueKind)
     .with("multi", () =>

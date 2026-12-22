@@ -1036,6 +1036,16 @@ describe("QueryFilterBar", () => {
       ]);
     });
 
+    it("adds a quoted value with a comma as one value", async () => {
+      const { getNewQuery } = await setup();
+      await goToValues("category", "is");
+      await getValueOption("Gadget");
+
+      await typeText('"Bob, Hope"');
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterValues(getNewQuery())).toEqual([["Bob, Hope"]]);
+    });
+
     it("adds a typed value the search does not find", async () => {
       setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, "zed");
       const { getNewQuery } = await setup();
