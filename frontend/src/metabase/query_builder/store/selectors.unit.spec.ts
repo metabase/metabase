@@ -39,10 +39,12 @@ import {
   ORDERS,
   ORDERS_ID,
   PRODUCTS_ID,
+  SAMPLE_DB_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
 import {
+  getCanRedoQuestionChange,
   getEmbeddedParameterVisibilityGetter,
   getIsResultDirty,
   getIsVisualized,
@@ -934,5 +936,59 @@ describe("getEmbeddedParameterVisibilityGetter", () => {
     expect(getEmbeddedParameterVisibilityGetter(state)("category")).toBe(
       "disabled",
     );
+  });
+});
+
+describe("getCanRedoQuestionChange", () => {
+  const getStateWithRedoStep = ({
+    card,
+    hasDataPermissions = true,
+  }: {
+    card: Card;
+    hasDataPermissions?: boolean;
+  }) => {
+    const snapshot = {
+      card,
+      parameterValues: {},
+      summaryGeneratedExpressions: [],
+    };
+    const entry = { snapshot, source: "query-builder", recordedAt: 0 };
+    return createMockState({
+      entities: createMockEntitiesState({
+        databases: hasDataPermissions ? [createSampleDatabase()] : [],
+      }),
+      qb: createMockQueryBuilderState({
+        card,
+        history: { past: [], present: entry, future: [entry] },
+        uiControls: createMockQueryBuilderUIControlsState({
+          queryBuilderMode: "notebook",
+        }),
+      }),
+    });
+  };
+
+  it("allows redo from a new question without a data source", () => {
+    const card = Question.create({
+      DEPRECATED_RAW_MBQL_databaseId: SAMPLE_DB_ID,
+      metadata: createMockMetadata({ databases: [createSampleDatabase()] }),
+    }).card();
+
+    expect(getCanRedoQuestionChange(getStateWithRedoStep({ card }))).toBe(true);
+  });
+
+  it("does not allow redo in a question without data permissions", () => {
+    const card = createMockCard({
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: ORDERS_ID } }],
+        }),
+      ),
+    });
+
+    expect(
+      getCanRedoQuestionChange(
+        getStateWithRedoStep({ card, hasDataPermissions: false }),
+      ),
+    ).toBe(false);
   });
 });

@@ -115,13 +115,21 @@ export const getQuestionHistorySnapshot = createSelector(
       : null,
 );
 
+// Lib tells that a query is not editable when it has no source, because there are no permissions to check.
+// A new question without a source is a draft that the user edits, and undo can get to it.
+const isDraftWithoutSource = (query: Lib.Query) =>
+  !Lib.queryDisplayInfo(query).isNative &&
+  Lib.primarySourceTableId(query) === null &&
+  Lib.primarySourceCardId(query) === null;
+
 export const getIsQuestionHistoryEnabled = createSelector(
   [getQuestion, getQueryBuilderMode],
   (question, queryBuilderMode) =>
     question != null &&
     !question.isArchived() &&
     queryBuilderMode !== "dataset" &&
-    Lib.queryDisplayInfo(question.query()).isEditable,
+    (Lib.queryDisplayInfo(question.query()).isEditable ||
+      isDraftWithoutSource(question.query())),
 );
 
 export const getCanUndoQuestionChange = (state: QueryBuilderStoreState) =>
