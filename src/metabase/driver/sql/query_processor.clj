@@ -2623,6 +2623,38 @@
                       {:db-id (:id db), :driver driver, :op op
                        :type  driver-api/qp.error-type.driver})))))
 
+(defn- only-branch
+  "`query-like`, or when it is a set-operation with one branch, which compiles to that branch, the branch."
+  [query-like]
+  (let [[branch & more] (get-in query-like [:set-operation :branches])]
+    (if (and branch (empty? more))
+      (recur branch)
+      query-like)))
+
+(defn- branch-needs-subselect?
+  "Whether `branch` of a set-operation with `op` means something else, or is invalid, when its SQL is joined to that of
+  the other branches as is. Parentheses would do too, but not every database allows them there."
+  [op branch]
+  (let [{:keys [set-operation stages]} (only-branch branch)
+        last-stage                     (last stages)]
+    (boolean
+     (if set-operation
+       ;; `a UNION ALL b UNION c` removes the duplicates of `a` too.
+       (not= op (:op set-operation))
+       (or (:limit last-stage)
+           (:page last-stage)
+           ;; Raw SQL can end in an `ORDER BY` or a `LIMIT`, or have a set operation.
+           (:persisted-info/native last-stage)
+           (= (:lib/type last-stage) :mbql.stage/native))))))
+
+(defn- set-operation-branch
+  "The HoneySQL for `branch-hsql`, compiled from `branch`, as one of several branches of a set-operation with `op`."
+  [driver op branch branch-hsql]
+  (if (branch-needs-subselect? op branch)
+    (merge {:select [:*]} (stage-source-form driver branch-hsql nil))
+    ;; With no limit the order means nothing, and an `ORDER BY` is invalid before the next branch.
+    (dissoc branch-hsql :order-by)))
+
 (defn- compile-query-like
   "Compile a `::lib.util/query-like` (a query, a CTE body, or a set-operation branch) to HoneySQL, without top-level
   stage-CTE `:with` assembly. (For that see [[compile-top-level]].)"
@@ -2632,7 +2664,8 @@
       (if (= 1 (count branch-hsqls))
         (first branch-hsqls)
         (do (assert-set-operation-supported driver op)
-            {(set-operation-honeysql-op driver op) branch-hsqls})))
+            {(set-operation-honeysql-op driver op)
+             (mapv #(set-operation-branch driver op %1 %2) branches branch-hsqls)})))
     (stages->honeysql* driver (:stages query-like))))
 
 (defn- compile-user-ctes
