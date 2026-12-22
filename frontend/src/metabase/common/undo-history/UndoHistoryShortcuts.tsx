@@ -70,14 +70,13 @@ export function UndoHistoryShortcuts() {
     // The default action is blocked also when there is nothing to undo: the browser undo is document-wide and
     // would change a text field that does not have focus.
     const handle =
-      (canRun: boolean, action: () => Promise<void>) =>
-      (event: KeyboardEvent) => {
+      (canRun: boolean, action: () => void) => (event: KeyboardEvent) => {
         if (!shouldUsePageUndo(event.target) || isModalOpen()) {
           return;
         }
         event.preventDefault();
         if (canRun) {
-          void action();
+          action();
         }
       };
     return [

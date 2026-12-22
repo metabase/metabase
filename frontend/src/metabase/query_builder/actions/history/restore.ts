@@ -68,7 +68,7 @@ const restoreParameterValues = (
 
 const restoreQuestionSnapshot =
   (snapshot: QuestionHistorySnapshot, current: QuestionHistorySnapshot) =>
-  async (dispatch: Dispatch, getState: GetState) => {
+  (dispatch: Dispatch, getState: GetState) => {
     dispatch(cancelQuery());
     dispatch(cancelSummaryFormulaRequests());
 
@@ -103,8 +103,7 @@ const restoreQuestionSnapshot =
   };
 
 const moveInQuestionHistory =
-  (move: HistoryMove) =>
-  async (dispatch: Dispatch, getState: GetState): Promise<void> => {
+  (move: HistoryMove) => (dispatch: Dispatch, getState: GetState) => {
     const state = getState();
     const canMove =
       move === "undo"
@@ -123,7 +122,7 @@ const moveInQuestionHistory =
       return;
     }
 
-    await dispatch(restoreQuestionSnapshot(entry.snapshot, current));
+    dispatch(restoreQuestionSnapshot(entry.snapshot, current));
   };
 
 /** Restores the question state before the last recorded change. Does nothing when there is nothing to undo. */

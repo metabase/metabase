@@ -14,8 +14,8 @@ type SetupOpts = {
 };
 
 const setup = ({ canUndo = true, canRedo = true }: SetupOpts = {}) => {
-  const onUndo = jest.fn<Promise<void>, []>(() => Promise.resolve());
-  const onRedo = jest.fn<Promise<void>, []>(() => Promise.resolve());
+  const onUndo = jest.fn<void, []>();
+  const onRedo = jest.fn<void, []>();
 
   render(
     <UndoHistoryProvider

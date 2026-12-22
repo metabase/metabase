@@ -10,8 +10,8 @@ import { useLatest } from "react-use";
 export type UndoHistoryContextValue = {
   canUndo: boolean;
   canRedo: boolean;
-  undo: () => Promise<void>;
-  redo: () => Promise<void>;
+  undo: () => void;
+  redo: () => void;
 };
 
 const UndoHistoryContext = createContext<UndoHistoryContextValue | null>(null);
@@ -20,9 +20,9 @@ type UndoHistoryProviderProps = {
   canUndo: boolean;
   canRedo: boolean;
   /** Restores the previous step. */
-  onUndo: () => Promise<void>;
+  onUndo: () => void;
   /** Restores the next step. */
-  onRedo: () => Promise<void>;
+  onRedo: () => void;
   children?: ReactNode;
 };
 
