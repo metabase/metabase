@@ -415,6 +415,8 @@
 
 (def ^:private call-schemas
   "The schema of each operator Funny SQL compiles."
+  ;; operators that share a schema refer to it with `:ref`: a `:multi` compiles every branch, so a bare keyword here
+  ;; would compile the 53-way `::call.function` once for each of its 53 names
   (merge
    {:=                       ::call.=
     :<>                      ::call.<>
@@ -448,9 +450,9 @@
     :system-variable         ::call.system-variable
     :call                    ::call.call
     honey.sql.pg-ops/atat    ::call.full-text-match}
-   (zipmap [:< :<= :> :>= :like :ilike :not-like :regexp :is :is-not] (repeat ::call.comparison))
-   (zipmap [:+ :- :* :/ :% :||] (repeat ::call.arithmetic))
-   (zipmap function-names (repeat ::call.function))))
+   (zipmap [:< :<= :> :>= :like :ilike :not-like :regexp :is :is-not] (repeat [:ref ::call.comparison]))
+   (zipmap [:+ :- :* :/ :% :||] (repeat [:ref ::call.arithmetic]))
+   (zipmap function-names (repeat [:ref ::call.function]))))
 
 (mr/def ::expr.call
   "A call `[op & args]` of an operator or function Funny SQL whitelists, with the arguments it takes."

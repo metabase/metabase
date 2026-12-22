@@ -847,6 +847,15 @@ Allow users to explore data using X-rays.
 
 How many exploration queries a single Metabase node runs at once.
 
+### `MB_FINGERPRINT_DRIVER_TIMEOUT_SECONDS`
+
+- Type: integer
+- Default: `60`
+
+The time limit, in seconds, of a driver call that sync's fingerprint step can do without, such as the catalog
+  statistics of a table or a sample better than its first rows. When the call takes longer, the step goes on without the answer, and does not make that call
+  for the tables of that database for the rest of the run.
+
 ### `MB_FINGERPRINT_MAX_FIELDS_PER_TABLE`
 
 - Type: integer
@@ -970,6 +979,16 @@ How long, in seconds, git integration waits for the git repository to respond.
 - [Configuration file name](./config-file.md): `git-sync-token`
 
 An access token for the git repository, such as a personal access token.
+
+### `MB_GIT_SYNC_TRANSFORMS`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: boolean
+- Default: `false`
+- [Configuration file name](./config-file.md): `git-sync-transforms`
+
+Whether git integration syncs transforms, with their folders, tags and tests, and Python libraries.
 
 ### `MB_GIT_SYNC_TYPE`
 
