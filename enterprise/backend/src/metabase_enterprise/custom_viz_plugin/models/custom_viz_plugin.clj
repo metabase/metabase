@@ -68,9 +68,9 @@
   []
   (and (remote-sync/current-worktree-read-only?) (remote-sync/custom-viz-synced?)))
 
-;; While plugins sync, a bundled plugin on a read-only instance comes from the repository, so it can only change there.
-;; Dev-only plugins are never synced (see the remote-sync spec below), so existing ones stay writable, but
-;; `can-create?` refuses new ones too: a read-only instance registers no plugins.
+;; While plugins sync, a read-only instance takes its plugins from the repository: a bundled plugin can only change
+;; there, and `can-create?` refuses new plugins. Dev-only plugins never sync (see the remote-sync spec below), so
+;; existing ones stay writable. While plugins don't sync, a read-only instance changes plugins as a read-write one does.
 (methodical/defmethod t2/batched-hydrate [:model/CustomVizPlugin :can_write]
   "Whether the current user can write each of `plugins`, the bundle hashes of those read without one loaded once."
   [_model k plugins]
