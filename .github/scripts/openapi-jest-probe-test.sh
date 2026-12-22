@@ -21,7 +21,8 @@ bun() {
   call=$(awk 'END { print NR }' "$CALLS")
   : > "$cache/used"
 
-  local status=0 success=true message='' bus='A jest worker process (pid=123) was terminated by another process: signal=SIGBUS, exitCode=null.'
+  local status=0 success=true message='' suite_status assertions
+  local bus='A jest worker process (pid=123) was terminated by another process: signal=SIGBUS, exitCode=null.'
   case $call in
     1|3) status=1 success=false ;;
     4) # Without JSON, attribute only the worker error in the contracts failure block.
@@ -32,6 +33,7 @@ bun() {
       printf 'Bus error (core dumped)\n' >&2
       return 135 ;;
     6) set -- "$1" "$2" "$3" "$2" ;;
+    46) success=false ;;
   esac
   {
     printf '{"success":%s,"testResults":[' "$success"
@@ -46,7 +48,20 @@ bun() {
       if [[ -n $message ]]; then
         printf '%s{"name":"%s/%s","status":"failed","message":"%s"}' "$separator" "$PWD" "$suite" "$message"
       else
-        printf '%s{"name":"%s/%s","status":"passed"}' "$separator" "$PWD" "$suite"
+        suite_status=passed assertions='[]'
+        case "$call:$suite" in
+          "21:$4"|"41:$1"|"42:$2"|"44:$4"|"45:$4"|"46:$4")
+            suite_status=focused
+            assertions='[{"status":"passed"},{"status":"pending"}]'
+            ;;
+          "43:$4") suite_status=skipped ;;
+        esac
+        case "$call:$suite" in
+          "44:$4") assertions='[{"status":"pending"}]' ;;
+          "45:$4") assertions='[{"status":"passed"},{"status":"failed"}]' ;;
+        esac
+        printf '%s{"name":"%s/%s","status":"%s","assertionResults":%s}' \
+          "$separator" "$PWD" "$suite" "$suite_status" "$assertions"
       fi
       separator=,
     done
@@ -60,20 +75,21 @@ for shard in 1 2 3; do
   status=0
   bash .github/scripts/openapi-jest-probe.sh "$shard" > "$test_dir/shard-$shard" 2>&1 || status=$?
   expected=0
-  if (( shard == 1 )); then expected=1; fi
+  if (( shard != 2 )); then expected=1; fi
   if (( status != expected )); then
     printf 'Shard %s: expected exit %s, got %s\n' "$shard" "$expected" "$status" >&2
+    grep '^mode=.* other_failure=yes' "$test_dir/shard-$shard" >&2 || true
     exit 1
   fi
 done
 
 checks=(
-  'mode=parallel pair=1 exit=1 contracts=failed contracts_sigbus=yes selection=exact other_failure=no'
-  'mode=serial pair=1 exit=0 contracts=passed contracts_sigbus=no selection=missing other_failure=no'
-  'mode=serial pair=2 exit=1 contracts=passed contracts_sigbus=no selection=exact other_failure=yes'
-  'mode=parallel pair=2 exit=1 contracts=failed contracts_sigbus=yes selection=unverified other_failure=no'
-  'mode=parallel pair=3 exit=135 contracts=unknown contracts_sigbus=no selection=unverified other_failure=yes'
-  'mode=serial pair=3 exit=0 contracts=passed contracts_sigbus=no selection=missing other_failure=yes'
+  'mode=parallel pair=1 exit=1 contracts=failed contracts_sigbus=yes selection=exact other_failure=no suite_statuses=failed,passed,passed,passed'
+  'mode=serial pair=1 exit=0 contracts=passed contracts_sigbus=no selection=missing other_failure=no suite_statuses=passed,passed,passed,missing'
+  'mode=serial pair=2 exit=1 contracts=passed contracts_sigbus=no selection=exact other_failure=yes suite_statuses=passed,failed,passed,passed'
+  'mode=parallel pair=2 exit=1 contracts=failed contracts_sigbus=yes selection=unverified other_failure=no suite_statuses=unverified'
+  'mode=parallel pair=3 exit=135 contracts=unknown contracts_sigbus=no selection=unverified other_failure=yes suite_statuses=unverified'
+  'mode=serial pair=3 exit=0 contracts=passed contracts_sigbus=no selection=missing other_failure=yes suite_statuses=passed,passed,passed,missing'
 )
 line=0
 exec 3< "$CALLS"
@@ -85,6 +101,20 @@ for shard in 1 2 3; do
     mode=parallel flag=--maxWorkers=4
     if (( line % 2 == pair % 2 )); then mode=serial flag=--runInBand; fi
     expected="mode=$mode pair=$pair exit=0 contracts=passed contracts_sigbus=no selection=exact other_failure=no"
+    suite_statuses=passed,passed,passed,passed
+    case $((line + 1)) in
+      21|44|45|46) suite_statuses=passed,passed,passed,focused ;;
+      41)
+        expected=${expected/contracts=passed/contracts=unknown}
+        suite_statuses=focused,passed,passed,passed
+        ;;
+      42) suite_statuses=passed,focused,passed,passed ;;
+      43) suite_statuses=passed,passed,passed,skipped ;;
+    esac
+    if (( line >= 40 && line <= 45 )); then
+      expected=${expected/other_failure=no/other_failure=yes}
+    fi
+    expected+=" suite_statuses=$suite_statuses"
     if (( line < ${#checks[@]} )); then expected=${checks[line]}; fi
     if [[ $actual != "$expected" ]]; then
       printf 'Expected: %s\nActual:   %s\n' "$expected" "$actual" >&2

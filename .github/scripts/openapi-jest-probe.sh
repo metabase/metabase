@@ -58,10 +58,25 @@ if (contractsIndex < 0) {
     }
   }
 }
+function suitePassed(result, index) {
+  if (result.status === 'passed') return true;
+  // Jest reports Cartesian's passing suite as focused because it has a skipped test.
+  return names[index] === expected[3] && result.status === 'focused' &&
+    Array.isArray(result.assertionResults) &&
+    result.assertionResults.some(assertion => assertion?.status === 'passed') &&
+    !result.assertionResults.some(assertion => assertion?.status === 'failed');
+}
 const otherFailure = unexpected || results?.some((result, index) =>
-  result.status !== 'passed' && !(index === contractsIndex && sigbus)) ||
+  !suitePassed(result, index) && !(index === contractsIndex && sigbus)) ||
   (!sigbus && (exit !== '0' || report?.success !== true));
-console.log(`mode=${mode} pair=${pair} exit=${exit} contracts=${contracts} contracts_sigbus=${sigbus ? 'yes' : 'no'} selection=${selection} other_failure=${otherFailure ? 'yes' : 'no'}`);
+// Report only allowlisted statuses, in the fixed suite order above.
+const suiteStatuses = names ? expected.map(name => {
+  const index = names.indexOf(name);
+  if (index < 0) return 'missing';
+  const { status } = results[index];
+  return ['passed', 'failed', 'focused', 'skipped'].includes(status) ? status : 'unknown';
+}).join(',') : 'unverified';
+console.log(`mode=${mode} pair=${pair} exit=${exit} contracts=${contracts} contracts_sigbus=${sigbus ? 'yes' : 'no'} selection=${selection} other_failure=${otherFailure ? 'yes' : 'no'} suite_statuses=${suiteStatuses}`);
 process.exitCode = exit === '0' && selection === 'exact' && report.success === true && !sigbus && !otherFailure ? 0 : 1;
 NODE
 }
