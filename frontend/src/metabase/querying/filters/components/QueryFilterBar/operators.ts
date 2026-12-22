@@ -158,16 +158,30 @@ export const readValue = (arg: Lib.ExpressionArg | Lib.ExpressionParts) => {
   return isBigInteger ? String(arg.args[0]) : null;
 };
 
+type FilterValue = NonNullable<ReturnType<typeof parseValue>>;
+
+// "between 10 and 5" means the same range as "between 5 and 10"
+const orderRange = (key: string, args: FilterValue[]) => {
+  const [start, end] = args;
+  const isReversed =
+    key === "between" &&
+    typeof start !== "string" &&
+    typeof end !== "string" &&
+    start > end;
+  return isReversed ? [end, start] : args;
+};
+
 export const buildFilterClause = (
   column: Lib.ColumnMetadata,
   key: string,
   values: readonly string[],
 ) => {
   const columnOperator = findOperator(column, key);
-  const args = values.map((value) => parseValue(column, value));
-  if (!columnOperator || !args.every(isNotNull)) {
+  const parsedArgs = values.map((value) => parseValue(column, value));
+  if (!columnOperator || !parsedArgs.every(isNotNull)) {
     return null;
   }
+  const args = orderRange(key, parsedArgs);
   const options = PARTIAL_OPERATORS.includes(key)
     ? { "case-sensitive": false }
     : {};

@@ -323,6 +323,25 @@ describe("QueryFilterBar", () => {
     expect(getFilterNames(getNewQuery(), 0)).toEqual(["Tax is greater than 5"]);
   });
 
+  it("orders the values of a range typed from high to low", async () => {
+    const { getNewQuery } = await setup();
+    await focusBar();
+
+    await typeText("tax");
+    await userEvent.keyboard("{Enter}");
+    await typeText("between");
+    await userEvent.keyboard("{Enter}");
+    await typeText("10");
+    await userEvent.keyboard("{Tab}");
+    await typeText("5");
+    await userEvent.keyboard("{Enter}");
+
+    expect(getFilterNames(getNewQuery(), 0)).toEqual([
+      "Tax is between 5 and 10",
+    ]);
+    expect(getPillTexts()).toEqual(["Taxbetween5and10"]);
+  });
+
   it("adds a boolean filter by its operator alone", async () => {
     const { getNewQuery } = await setup();
     await focusBar();
