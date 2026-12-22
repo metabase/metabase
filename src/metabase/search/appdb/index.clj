@@ -199,11 +199,14 @@
   "Record that this node still serves its active index, so another version's node does not delete it as unused.
   Best effort: a failure is logged and never propagates."
   []
-  (try
-    (search.lease/do-with-ddl-connection
-     #(search.db/touch-active-index-metadata! % (index-coordinate) index-use-touch-millis))
-    (catch Exception e
-      (log/warnf "Failed to record use of the search index: %s" (ex-message e)))))
+  ;; This writes on a connection of its own. In a transaction that wrote the same metadata row, it would wait for a lock
+  ;; that this thread holds until MySQL gives up, 50 seconds later. A later read outside a transaction records the use.
+  (when-not (mdb/in-transaction?)
+    (try
+      (search.lease/do-with-ddl-connection
+       #(search.db/touch-active-index-metadata! % (index-coordinate) index-use-touch-millis))
+      (catch Exception e
+        (log/warnf "Failed to record use of the search index: %s" (ex-message e))))))
 
 (defn- sync-tracking-atoms-if-stale! []
   (when-not *mocking-tables*

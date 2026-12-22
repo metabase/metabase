@@ -132,6 +132,17 @@
               (is (= {"card" 2} (search.index/index-docs! :search/reindexing documents rebuild)))
               (is (= #{"1" "3"} (t2/select-fn-set :model_id pending))))))))))
 
+(deftest touch-active-index-outside-transactions-only-test
+  (let [touches (atom 0)]
+    (mt/with-dynamic-fn-redefs [search.db/touch-active-index-metadata! (fn [& _] (swap! touches inc))]
+      (testing "a caller's transaction may hold the metadata row, so its use is not recorded there"
+        (t2/with-transaction [_conn]
+          (#'search.index/touch-active-index!))
+        (is (= 0 @touches)))
+      (testing "a read outside a transaction records the use"
+        (#'search.index/touch-active-index!)
+        (is (= 1 @touches))))))
+
 (deftest activate-exact-populated-table-test
   (search.tu/with-temp-index-table
     (let [active (search.index/active-table)]
