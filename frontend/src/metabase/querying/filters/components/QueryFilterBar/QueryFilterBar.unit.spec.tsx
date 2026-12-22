@@ -1317,7 +1317,7 @@ describe("QueryFilterBar", () => {
       await setup({ query: createAutoRunQuery() });
       await goToValues("tax", "greater than");
 
-      const slider = await screen.findByRole("slider");
+      const slider = await screen.findByRole("slider", { hidden: true });
       expect(slider).toHaveAttribute("aria-valuemin", "0");
       expect(slider).toHaveAttribute("aria-valuemax", "20");
     });
@@ -1326,11 +1326,14 @@ describe("QueryFilterBar", () => {
       setupHistogram();
       await setup({ query: createAutoRunQuery() });
       await goToValues("tax", "greater than");
-      await screen.findByRole("slider");
+      await screen.findByRole("slider", { hidden: true });
 
       await typeText("15");
 
-      expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "15");
+      expect(screen.getByRole("slider", { hidden: true })).toHaveAttribute(
+        "aria-valuenow",
+        "15",
+      );
     });
 
     it("applies the filter when the slider is released and keeps it open", async () => {
@@ -1347,7 +1350,7 @@ describe("QueryFilterBar", () => {
       fireEvent.mouseDown(track, { clientX: 50, clientY: 5 });
       fireEvent.mouseMove(document, { clientX: 100, clientY: 5 });
       await waitFor(() =>
-        expect(screen.getByRole("slider")).toHaveAttribute(
+        expect(screen.getByRole("slider", { hidden: true })).toHaveAttribute(
           "aria-valuenow",
           "10",
         ),
@@ -1360,7 +1363,10 @@ describe("QueryFilterBar", () => {
       expect(getFilterNames(getNewQuery(), 0)).toEqual([
         "Tax is greater than 10",
       ]);
-      expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "10");
+      expect(screen.getByRole("slider", { hidden: true })).toHaveAttribute(
+        "aria-valuenow",
+        "10",
+      );
 
       await userEvent.keyboard("{Enter}");
 
@@ -1426,7 +1432,9 @@ describe("QueryFilterBar", () => {
       await setup({ query: createAutoRunQuery() });
       await goToValues("tax", "between");
 
-      expect(await screen.findAllByRole("slider")).toHaveLength(2);
+      expect(
+        await screen.findAllByRole("slider", { hidden: true }),
+      ).toHaveLength(2);
     });
 
     it("shows a slider for a number column with a list of values", async () => {
@@ -1434,7 +1442,9 @@ describe("QueryFilterBar", () => {
       await setup({ query: createAutoRunQuery() });
       await goToValues("quantity", "=");
 
-      expect(await screen.findByRole("slider")).toBeInTheDocument();
+      expect(
+        await screen.findByRole("slider", { hidden: true }),
+      ).toBeInTheDocument();
       expect(screen.queryByRole("option")).not.toBeInTheDocument();
     });
 
@@ -1443,7 +1453,9 @@ describe("QueryFilterBar", () => {
       await setup({ query: createAutoRunQuery() });
       await goToValues("product id", "greater than");
 
-      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("slider", { hidden: true }),
+      ).not.toBeInTheDocument();
       expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
     });
 
@@ -1454,7 +1466,9 @@ describe("QueryFilterBar", () => {
       await typeText("5");
       await userEvent.keyboard("{Enter}");
 
-      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("slider", { hidden: true }),
+      ).not.toBeInTheDocument();
       expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
       expect(getFilterNames(getNewQuery(), 0)).toEqual([
         "Tax is greater than 5",
