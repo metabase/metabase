@@ -11,9 +11,9 @@ import type {
   SchemaName,
   SegmentId,
   TableId,
+  TestFixtureId,
   TestSuiteId,
   TestSuiteRunId,
-  TestFixtureId,
   WritebackActionId,
 } from "metabase-types/api";
 
