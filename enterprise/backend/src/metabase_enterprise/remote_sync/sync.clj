@@ -229,8 +229,8 @@
   "Why a forced pull that would delete content [[unpushed-only-here?]] finds stops, and how to keep that content."
   []
   (if (= :read-only (remote-sync.settings/git-sync-type))
-    (tru "Pulling would delete content that is only on this instance. Switch to read-write and push it first, or stop syncing it.")
-    (tru "Pulling would delete content that is only on this instance. Unprotect the main branch in the Git integration settings and push it first, or stop syncing it.")))
+    (tru "Pulling would delete content that is only on this instance. Switch to read-write and push it first.")
+    (tru "Pulling would delete content that is only on this instance. Unprotect the main branch in the Git integration settings and push it first.")))
 
 (defn- pull-tip!
   "Pulls the content of `tip`, the fetched version at the tip of the branch, into the app DB with the options of
