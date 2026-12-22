@@ -1793,7 +1793,8 @@
          statements (atom [])
          execute    qp.pipeline/*execute*]
      (binding [qp.pipeline/*execute* (fn [driver query respond]
-                                       (swap! statements conj (select-keys (get-in query [:stages 0]) [:native :params]))
+                                       (swap! statements conj
+                                              (select-keys (get-in query [:stages 0]) [:native :params]))
                                        (execute driver query respond))]
        (assoc (driver/table-random-sample :mysql table fields (constantly conj) opts)
               :statements @statements)))))
@@ -1881,7 +1882,8 @@
   [table-name key-type base-type rows f]
   (let [spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))]
     (jdbc/execute! spec [(str "DROP TABLE IF EXISTS " table-name)])
-    (jdbc/execute! spec [(format "CREATE TABLE %s (k %s PRIMARY KEY, kind VARCHAR(10)) ENGINE=InnoDB" table-name key-type)])
+    (jdbc/execute! spec [(format "CREATE TABLE %s (k %s PRIMARY KEY, kind VARCHAR(10)) ENGINE=InnoDB"
+                                 table-name key-type)])
     (try
       (when (seq rows)
         (jdbc/insert-multi! spec (keyword table-name) [:k :kind] rows))

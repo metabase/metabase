@@ -54,7 +54,8 @@
 
 (mu/defn table-rows-sample-query :- ::lib.schema/query
   "Returns the mbql query to query a table for sample rows. With an explicit `:limit nil` the query has no `:limit`
-  clause; the query processor's default limit still applies unless the caller disables it with `qp/disable-max-results`."
+  clause; the query processor's default limit still applies unless the caller disables it with
+  `qp/disable-max-results`."
   [mp    :- ::lib.schema.metadata/metadata-provider
    table :- ::lib.schema.metadata/table
    cols  :- [:maybe [:sequential ::lib.schema.metadata/column]]
