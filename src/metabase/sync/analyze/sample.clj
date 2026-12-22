@@ -1,8 +1,8 @@
 (ns metabase.sync.analyze.sample
   "The one place sync takes a sample of a table's rows for fingerprints: the driver's [[driver/table-random-sample]]
-  where the driver supports `:table-random-sample`, and otherwise the driver's [[driver/table-rows-sample]]. A driver
-  that does not declare the feature keeps its own `table-rows-sample`, even when it derives from one with the new
-  method."
+  where the driver supports `:table-random-sample`, and otherwise the driver's [[driver/table-rows-sample]]. A child
+  driver that inherits the feature gets its parent's `table-random-sample` even when it has its own
+  `table-rows-sample`; sync then uses that `table-rows-sample` only when the parent's method declines or fails."
   (:require
    [malli.error :as me]
    [metabase.driver :as driver]
