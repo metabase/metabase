@@ -5,8 +5,6 @@ import type { FilterItem } from "metabase/querying/filters/components/FilterPane
 import { getFilterItems } from "metabase/querying/filters/components/FilterPanel/utils";
 import * as Lib from "metabase-lib";
 
-import { LAST_STAGE_INDEX } from "../../../utils/stages";
-
 import { useFilterHandlers } from "./use-filter-handlers";
 
 type FilterItemWithDisplay = FilterItem & Lib.ClauseDisplayInfo;
@@ -35,7 +33,6 @@ export const useFilterData = (): SDKFilterItem[] => {
     onUpdateFilter: handleUpdateFilter,
   } = useFilterHandlers({
     query,
-    stageIndex: LAST_STAGE_INDEX,
     onQueryChange,
   });
 
@@ -51,17 +48,16 @@ export const useFilterData = (): SDKFilterItem[] => {
     [query],
   );
 
-  return filters.map((filterItem, filterIndex) => {
-    const onRemoveFilter = () => handleRemoveFilter(filterItem.filter);
+  return filters.map((filterItem) => {
+    const onRemoveFilter = () => handleRemoveFilter(filterItem);
 
     const onUpdateFilter = (nextFilterClause: Lib.Filterable) =>
-      handleUpdateFilter(filterItem.filter, nextFilterClause);
+      handleUpdateFilter(filterItem, nextFilterClause);
 
     return {
       ...filterItem,
       onRemoveFilter,
       onUpdateFilter,
-      filterIndex,
     };
   });
 };
