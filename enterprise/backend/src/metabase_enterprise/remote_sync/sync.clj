@@ -189,6 +189,17 @@
       (and custom-viz-synced? (not= :env (setting/get-raw-value-source :git-sync-custom-viz)))
       (assoc :custom-viz-synced? true))))
 
+(defn- unpushed-only-here?
+  "Whether the app DB documents `ours` hold one, of a model whose spec has `:refuse-forced-delete-of-unpushed?`, that
+  neither `base`, the tree they last synced with, nor `theirs` holds. A read-only worktree can't make such a row while
+  it syncs, so the row predates its syncing, as when an environment variable turns syncing on, and was never pushed."
+  [base ours theirs]
+  (some (fn [[model :as k]]
+          (and (:refuse-forced-delete-of-unpushed? (remote-sync/spec model))
+               (not (contains? base k))
+               (not (contains? theirs k))))
+        (keys ours)))
+
 (defn- pull-tip!
   "Pulls the content of `tip`, the fetched version at the tip of the branch, into the app DB with the options of
   [[pull!]], reading the documents even when `tip` is `base-version`."
@@ -217,6 +228,14 @@
        :message (if (= :read-only (remote-sync.settings/git-sync-type))
                   (tru "The repository has content that doesn''t sync here yet, and pulling it would delete content that is only on this instance. Switch to read-write, turn on syncing that content, and push it first.")
                   (tru "The repository has content that doesn''t sync here yet, and pulling it would delete content that is only on this instance. Turn on syncing that content in the Git integration settings, with the main branch unprotected, and push it first."))}
+
+      (and force?
+           (remote-sync.settings/current-worktree-read-only?)
+           (unpushed-only-here? base ours theirs))
+      {:status  :error
+       :message (if (= :read-only (remote-sync.settings/git-sync-type))
+                  (tru "Pulling would delete content that is only on this instance. Switch to read-write and push it first, or stop syncing it.")
+                  (tru "Pulling would delete content that is only on this instance. Unprotect the main branch in the Git integration settings and push it first, or stop syncing it."))}
 
       (seq missing)
       {:status  :error

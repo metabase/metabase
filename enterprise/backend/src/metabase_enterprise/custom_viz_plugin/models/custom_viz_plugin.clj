@@ -224,4 +224,6 @@
                              (if (:custom-viz-synced? opts)
                                [:not= (u/qualified-key alias :bundle_hash) nil]
                                [:= 1 0]))
-   :after-pull-synced-opts (constantly {:custom-viz-synced? true})})
+   :after-pull-synced-opts (constantly {:custom-viz-synced? true})
+   ;; plugins uploaded before they started syncing, as when MB_GIT_SYNC_CUSTOM_VIZ turns it on, are often only here
+   :refuse-forced-delete-of-unpushed? true})

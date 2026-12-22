@@ -205,6 +205,37 @@
             (is (= :error status))
             (is (re-find remedy (str message)))))))))
 
+(deftest forced-pull-keeps-plugins-only-here-when-env-syncs-them-test
+  (testing "a forced pull into a read-only worktree keeps plugins only on this instance whatever MB_GIT_SYNC_CUSTOM_VIZ says"
+    (doseq [[sync-type protected? remedy] [[:read-only  false #"Switch to read-write and push it first"]
+                                           [:read-write true  #"Unprotect the main branch"]]
+            env-value                     [false true]]
+      (testing (str sync-type (when protected? ", main branch protected") ", MB_GIT_SYNC_CUSTOM_VIZ=" env-value)
+        (with-plugin-sync [url sync-type]
+          (mt/with-temporary-setting-values [git-sync-custom-viz       false
+                                             git-sync-branch-read-only protected?]
+            (upload! 200 (plugin-files "ops" "ops();"))
+            (remote-sync.tu/commit! url "main" {"README.md" "# Content without plugins\n"})
+            (mt/with-temp-env-var-value! [mb-git-sync-custom-viz env-value]
+              (let [{:keys [status message]} (remote-sync.tu/pull! url nil {:force? true})]
+                (if env-value
+                  (do (is (= :error status))
+                      (is (re-find remedy (str message))))
+                  (is (= :success status))))
+              (is (true? (t2/exists? :model/CustomVizPlugin :identifier "ops"))))))))))
+
+(deftest pushing-plugins-only-here-lets-a-forced-pull-keep-them-test
+  (testing "unprotecting main, pushing and protecting it again is how a refused forced pull goes through"
+    (with-plugin-sync [url :read-write]
+      (upload! 200 (plugin-files "ops" "ops();"))
+      (mt/with-temporary-setting-values [git-sync-branch-read-only true]
+        (is (=? {:status :error} (remote-sync.tu/pull! url nil {:force? true})))
+        (setting/set! :git-sync-branch-read-only false)
+        (let [version (push-ok! url nil)]
+          (setting/set! :git-sync-branch-read-only true)
+          (is (=? {:status :success} (remote-sync.tu/pull! url version {:force? true})))
+          (is (true? (t2/exists? :model/CustomVizPlugin :identifier "ops"))))))))
+
 (deftest read-only-instance-without-plugin-sync-accepts-plugin-changes-test
   (testing "plugins that don't sync are this instance's, so a read-only instance changes them like any other"
     (with-plugin-sync [_url :read-only]
