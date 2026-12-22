@@ -118,18 +118,21 @@
 ;; The audit DB is a view of the app DB, so this needs no test warehouse: it runs once in each test job, on that job's
 ;; app DB.
 (deftest connection-pool-does-not-cache-audit-db
-  ;; TODO (Cam 9/30/25) -- sort of evil to delete databases like this in a test, shouldn't we do this in a
-  ;; transaction or something?
-  (t2/delete! :model/Database {:where [:= :is_audit true]})
-  (let [status      (mbc/ensure-audit-db-installed!)
-        audit-db-id (t2/select-one-fn :id :model/Database {:where [:= :is_audit true]})
-        _           (is (= :metabase-enterprise.audit-app.audit/installed status))
-        _           (is (= 13371337 audit-db-id))
-        first-pool  (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database audit-db-id))
-        second-pool (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database audit-db-id))]
-    (is (= first-pool second-pool))
-    (is (not-any? (fn [[db-id _connection-type]] (= audit-db-id db-id))
-                  (keys (#'sql-jdbc.conn/pool-cache-key->connection-pool))))))
+  ;; Delete the audit DB the way production does, and reset the checksum so the reinstall loads its content again, as
+  ;; `audit-db-installation-test` does. A raw delete with the checksum left alone reinstalled it without content.
+  (with-audit-db-restoration!
+    (database/delete-databases! (t2/select-pks-vec :model/Database :is_audit true))
+    (audit/last-analytics-checksum! 0)
+    (let [status      (mbc/ensure-audit-db-installed!)
+          audit-db-id (t2/select-one-fn :id :model/Database {:where [:= :is_audit true]})
+          _           (is (= :metabase-enterprise.audit-app.audit/installed status))
+          _           (is (= 13371337 audit-db-id))
+          first-pool  (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database audit-db-id))
+          second-pool (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database audit-db-id))]
+      (is (= first-pool second-pool))
+      (is (not-any? (fn [[db-id _connection-type]]
+                      (= audit-db-id db-id))
+                    (keys (#'sql-jdbc.conn/pool-cache-key->connection-pool)))))))
 
 (deftest ^:parallel fix-h2-query-test
   (let [field-names ["name" "max" "max_2" "count" "count_2" "count_2_2"]
