@@ -2401,6 +2401,20 @@
                                       :semantic_type      "type/FK"
                                       :fk_target_field_id (conj target "id")}
                                      {:name "name" :display_name "Name"}]
+                          :input    people}
+                         "SQL model with a field ref whose source field is a column of the table"
+                         {:query    {:lib/type "mbql/query"
+                                     :database (:name (mt/db))
+                                     :stages   [{:lib/type "mbql.stage/native"
+                                                 :native   (str "SELECT id, name FROM "
+                                                                (data-testing.test-util/qualified :people)
+                                                                " WHERE name IS NOT NULL")}]}
+                          :metadata [{:name         "id"
+                                      :display_name "Id"
+                                      :base_type    "type/Integer"
+                                      :field_ref    ["field" (conj (people-ref) "id")
+                                                     {:source-field (conj target "id")}]}
+                                     {:name "name" :display_name "Name" :base_type "type/Text"}]
                           :input    people}}]
           (doseq [[case-name {:keys [query metadata input]}] cases]
             (testing case-name
@@ -2429,6 +2443,60 @@
                                    (test-entity "adhocMetadataTest0002" "adhocMetadataReader02" [named]
                                                 [(only-named-people "card" "adhoc_reads_table")])})))
                       (fn [[{:keys [status error]}]] (if error [status (:message error)] status))))))))))))
+
+(deftest adhoc-run-archive-model-metadata-names-hidden-column-test
+  (testing (str "a model over a card of the archive, with columns mapped to those of a table as an export writes them, "
+                "is read when one of them is sensitive or retired, as it is once the archive is imported")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              card-eid   "adhocMappedCard000001"
+              model-eid  "adhocMappedModel00001"
+              tag        (str "#" card-eid)
+              queries    {"SQL"  {:lib/type "mbql/query"
+                                  :database (:name (mt/db))
+                                  :stages   [{:lib/type      "mbql.stage/native"
+                                              :native        (str "SELECT * FROM {{" tag "}} AS c")
+                                              :template-tags [{:type         "card"
+                                                               :name         tag
+                                                               :display-name "card"
+                                                               :card-id      card-eid}]}]}
+                          "MBQL" (mbql-stage {:source-card card-eid})}
+              mapped     (fn [column-name base-type]
+                           {:name           column-name
+                            :display_name   column-name
+                            :base_type      base-type
+                            :effective_type base-type
+                            :field_ref      ["field" column-name {:base-type base-type}]
+                            :id             (conj (people-ref) column-name)
+                            :table_id       (people-ref)})
+              run        (fn [query card-stage]
+                           (let [{:keys [status error]}
+                                 (first (:results
+                                         (post-archive
+                                          :crowberto 200
+                                          {"collections/c/card.yaml"
+                                           (card-entity card-eid "question" (mbql-stage card-stage))
+                                           "collections/c/model.yaml"
+                                           (assoc (card-entity model-eid "model" query)
+                                                  :result_metadata [(mapped "id" "type/Integer")
+                                                                    (mapped "name" "type/Text")])
+                                           "collections/transforms/reader.yaml"
+                                           (query-transform "adhocMappedReader0001" "adhoc_reads_mapped"
+                                                            (mbql-stage {:source-card model-eid}))
+                                           "collections/tests/reader.yaml"
+                                           (test-entity "adhocMappedTest000001" "adhocMappedReader0001"
+                                                        [(people-with-a-nameless)]
+                                                        [(only-named-people "card" "adhoc_reads_mapped")])})))]
+                             (if error [status (:message error)] status)))
+              named      (named-people-stage people-tbl)]
+          (doseq [visibility         ["normal" "sensitive" "retired"]
+                  [query-type query] queries]
+            (testing (str visibility ", " query-type " model")
+              (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:visibility_type visibility}
+                (is (= "passed" (run query named)))
+                (testing "control: it reads the archive's card"
+                  (is (= "failed" (run query (dissoc named :filters)))))))))))))
 
 (deftest adhoc-run-instance-query-subjects-read-archive-content-test
   (testing "a card, segment or measure that only this instance has reads the archive's version of content that both hold"

@@ -282,19 +282,20 @@
                    (when query (serialization/import-mbql-dependencies query))))))
 
 (defn- metadata-names-target?
-  "Whether the exported `result-metadata` of a card names a table that an archive transform writes, or a column of one."
+  "Whether the exported `result-metadata` of a card names a table that an archive transform writes, or a column of one,
+  at any depth of the keys that an import resolves."
   [content result-metadata]
   (let [targets (into #{} (map (juxt :database :schema :name)) (:tables content))]
-    (boolean (some (fn [{:keys [id table_id fk_target_field_id field_ref]}]
-                     (some #(and (vector? %) (contains? targets (vec (take 3 %))))
-                           (into [id table_id fk_target_field_id] (when (vector? field_ref) field_ref))))
-                   result-metadata))))
+    (boolean (some #(and (vector? %) (contains? targets (vec (take 3 %))))
+                   (tree-seq coll? seq (map #(select-keys % [:id :table_id :fk_target_field_id :field_ref])
+                                            result-metadata))))))
 
 (defn- content-provider
   "A metadata provider of the archive's content in `content` for queries of the Database `database`, each imported when
-  first read: with `store` when its own query names archive content, else against this instance alone, as a subject is,
-  since `store` finds no sensitive, retired or inactive column. Content of another Database is imported with `store`,
-  which refuses it: a card tag in SQL would run its query on `database`."
+  first read. Its query is imported with `store` when it names archive content, and so is its result metadata when that
+  does; else each is imported against this instance alone, as a subject is, since `store` finds no sensitive, retired or
+  inactive column. Content of another Database is imported with `store`, which refuses it: a card tag in SQL would run
+  its query on `database`."
   [content database store]
   (let [stubs (u/group-by ffirst
                           (fn [[[model] {:keys [id entity]}]]
@@ -302,15 +303,14 @@
                                      (= :model/Card model) (assoc :type (card-type entity)))
                              :full (delay
                                      (check-one-database content database entity)
-                                     (let [query       (or (:dataset_query entity) (:definition entity))
-                                           query-store (if (and (= (:name database) (:database query))
-                                                                (not (uses-content? content query)))
+                                     (let [query     (or (:dataset_query entity) (:definition entity))
+                                           store-for (fn [names-content?]
+                                                       (if (and (= (:name database) (:database query))
+                                                                (not names-content?))
                                                          serialization/app-db-store
-                                                         store)]
-                                       (imported query-store
-                                                 (if (metadata-names-target? content (:result_metadata entity))
-                                                   store
-                                                   query-store)
+                                                         store))]
+                                       (imported (store-for (uses-content? content query))
+                                                 (store-for (metadata-names-target? content (:result_metadata entity)))
                                                  model id entity)))})
                           (:entities content))]
     (reify lib.metadata.protocols/MetadataProvider
