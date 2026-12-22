@@ -53,3 +53,10 @@
            (autoplace/get-position-for-new-dashcard [] :custom:Calendar-Heatmap)))
     (is (= {:col 0 :row 0 :size_x 4 :size_y 4 :dashboard_tab_id nil}
            (autoplace/get-position-for-new-dashcard [] nil)))))
+
+(deftest ^:parallel get-position-for-new-dashcard-cohort-size-test
+  (testing "a cohort table gets the size of a table, not the fallback size"
+    (is (= (autoplace/get-position-for-new-dashcard [] :table)
+           (autoplace/get-position-for-new-dashcard [] :cohort)))
+    (is (= {:col 0 :row 0 :size_x 12 :size_y 9 :dashboard_tab_id nil}
+           (autoplace/get-position-for-new-dashcard [] :cohort)))))

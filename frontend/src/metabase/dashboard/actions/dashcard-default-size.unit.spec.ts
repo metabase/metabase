@@ -39,6 +39,7 @@ const DEFAULT_SIZES: Array<[VisualizationDisplay, number, number]> = [
   ["area", 12, 6],
   ["combo", 12, 6],
   ["pivot", 12, 9],
+  ["cohort", 12, 9],
   ["scatter", 12, 6],
   ["funnel", 12, 6],
   ["object", 12, 9],

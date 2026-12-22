@@ -11,12 +11,7 @@ import type { ColumnSettings, DatasetColumn } from "metabase-types/api";
 
 import S from "./CohortTable.module.css";
 import { COHORT_TABLE_DEFINITION } from "./definition";
-import type {
-  CohortCellColors,
-  CohortColumns,
-  CohortGrid,
-  CohortTableSettings,
-} from "./types";
+import type { CohortCellColors, CohortColumns, CohortGrid } from "./types";
 import {
   formatCellValue,
   formatCohortLabel,
@@ -27,6 +22,7 @@ import {
   getCellTooltipData,
   getCellValue,
   getCohortColumns,
+  getCohortSettings,
   getScaleMaxes,
   pivotCohorts,
 } from "./utils";
@@ -64,11 +60,6 @@ const CohortTableComponent = ({
     />
   );
 };
-
-const getCohortSettings = (settings: VisualizationProps["settings"]) =>
-  // The computed settings are typed loosely, but the definition's type requires
-  // a default and a check of the stored value for every one of these.
-  settings as CohortTableSettings;
 
 type CohortGridViewProps = Pick<
   VisualizationProps,

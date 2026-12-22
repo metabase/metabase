@@ -143,8 +143,8 @@ export const COHORT_TABLE_DEFINITION: VisualizationDefinition = {
   iconName: "table2",
   hidden: true,
   disableVisualizer: true,
-  minSize: getMinSize("table"),
-  defaultSize: getDefaultSize("table"),
+  minSize: getMinSize("cohort"),
+  defaultSize: getDefaultSize("cohort"),
   checkRenderable: ([
     {
       data: { cols },

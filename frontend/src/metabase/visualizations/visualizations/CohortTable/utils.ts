@@ -7,7 +7,10 @@ import { getNullDisplayValue } from "metabase/utils/constants";
 import { formatNumber } from "metabase/utils/formatting";
 import { isEmpty } from "metabase/utils/validate";
 import { formatValue } from "metabase/value-formatting";
-import type { DataPoint } from "metabase/viz-core";
+import type {
+  ComputedVisualizationSettings,
+  DataPoint,
+} from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import type {
   ColumnSettings,
@@ -26,10 +29,16 @@ import {
   type CohortColumns,
   type CohortGrid,
   type CohortRow,
+  type CohortTableSettings,
   type CohortValueFormat,
 } from "./types";
 
 const INITIAL_OFFSET = 0;
+
+export const getCohortSettings = (settings: ComputedVisualizationSettings) =>
+  // The computed settings are typed loosely, but the definition's type requires
+  // a default and a check of the stored value for every one of these.
+  settings as CohortTableSettings;
 const MIN_TINT = 0.06;
 
 const getCohortColumnIndexes = (cols: readonly DatasetColumn[]) => {
@@ -168,14 +177,18 @@ export const getScaleMaxes = (
   return new Map(grid.offsets.map((offset) => [offset, tableMax]));
 };
 
+export const getCellTint = (value: number, max: number): number => {
+  const share = max > 0 ? Math.min(Math.max(value / max, 0), 1) : 0;
+  return MIN_TINT + share * (1 - MIN_TINT);
+};
+
 export const getCellColors = (
   value: number,
   max: number,
   baseColor: string,
   surfaceColor: string,
 ): CohortCellColors => {
-  const share = max > 0 ? Math.min(Math.max(value / max, 0), 1) : 0;
-  const tint = MIN_TINT + share * (1 - MIN_TINT);
+  const tint = getCellTint(value, max);
   // The background stays translucent, so the text is picked against what the
   // cell looks like on the surface behind it.
   const visibleColor = Color(surfaceColor).mix(Color(baseColor), tint);

@@ -12,6 +12,7 @@ import {
 import type { RawSeries } from "metabase-types/api";
 
 import { BoxPlotChart } from "../BoxPlotChart/BoxPlotChart";
+import { CohortTable } from "../CohortTable";
 import { ComboChart } from "../ComboChart";
 import { FunnelBarChart } from "../FunnelBarChart";
 import { PieChart } from "../PieChart/PieChart";
@@ -99,6 +100,8 @@ export const StaticVisualization = ({
       return <TreemapChart {...props} />;
     case "progress":
       return <ProgressBar {...props} />;
+    case "cohort":
+      return <CohortTable {...props} />;
   }
 
   throw new Error(`Unsupported display type: ${display}`);
