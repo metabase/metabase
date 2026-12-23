@@ -254,7 +254,8 @@
     (common/throw-teaching-error
      (message/msg [(str "Filtered subscriptions need the dashboard-subscription-filters feature, which this "
                         "instance doesn't have — the filter values would be stored and then ignored at send "
-                        "time. Omit \"parameters\" to subscribe to the dashboard's own default filter values.")])))
+                        "time. Omit \"parameters\" to subscribe to the dashboard's own default filter values.")])
+     {::common/error-category :feature-unavailable}))
   (let [known (into #{} (map (comp u/qualified-name :id)) dashboard-parameters)]
     (doseq [{param-id :id} parameters]
       (when-not (contains? known param-id)

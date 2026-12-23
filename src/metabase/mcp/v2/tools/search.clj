@@ -314,7 +314,8 @@
                  (not (premium-features/has-feature? :library)))
         (common/throw-teaching-error
          (message/msg [(str "Filtering tables by collection_id requires the semantic layer feature, which "
-                            "this instance doesn't have — remove table from type or drop collection_id.")])))
+                            "this instance doesn't have — remove table from type or drop collection_id.")])
+         {::common/error-category :feature-unavailable}))
       ;; Without the Library feature the engine's ::collection-hierarchy where-clause drops tables from a
       ;; collection-scoped search. An explicit type: ["table"] is a teaching error above; with `type`
       ;; omitted, the exclusion is narrowed and disclosed, not dropped in silence.

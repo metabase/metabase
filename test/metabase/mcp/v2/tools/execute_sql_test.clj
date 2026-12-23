@@ -9,6 +9,8 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase.mcp.session :as mcp.session]
+   [metabase.mcp.usage :as mcp.usage]
+   [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
@@ -441,6 +443,34 @@
                                                      :create-queries :query-builder}}
         (mt/with-current-user (mt/user->id :rasta)
           (is (= 403 (:status-code (gate-ex-data (mt/id))))))))))
+
+;;; ------------------------------------------------ Error categories ----------------------------------------------
+
+(defn- recorded-errors!
+  "Run `thunk` and return the `[error-code error-category]` of each usage record the calls in it write."
+  [thunk]
+  (let [records (atom [])]
+    (mt/with-dynamic-fn-redefs [mcp.usage/record-mcp-tool-call! #(swap! records conj %)]
+      (thunk))
+    (map (juxt :error-code :error-category) @records)))
+
+;; not ^:parallel: mt/with-temporary-setting-values on the shared kill-switch setting
+(deftest error-category-test
+  (testing "BOT-3032: usage logging tells apart failures that answer the same JSON-RPC code"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mt/with-model-cleanup [:model/McpQueryHandle]
+        (let [sid (str (random-uuid))]
+          (testing "a query the database rejects is query_failed"
+            (is (= [[common/error-code-invalid-params "query_failed"]]
+                   (recorded-errors! #(call! sid {:database_id (mt/id) :sql "SELECT * FROM no_such_table"})))))
+          (testing "an unknown query handle is not_found"
+            (is (= [[common/error-code-invalid-params "not_found"]]
+                   (recorded-errors! #(call! sid "execute_query" {:query_handle (str (random-uuid))}
+                                             v2.tu/all-scopes)))))
+          (testing "the disabled kill switch is feature_unavailable, not a permission refusal"
+            (mt/with-temporary-setting-values [mcp-execute-sql-enabled false]
+              (is (= [[common/error-code-invalid-request "feature_unavailable"]]
+                     (recorded-errors! #(call! sid {:database_id (mt/id) :sql "SELECT 1"})))))))))))
 
 ;;; ------------------------------------------------ Handle contract -----------------------------------------------
 

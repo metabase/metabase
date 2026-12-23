@@ -7,6 +7,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.db :as mcp.db]
+   [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.projections :as projections]
    [metabase.mcp.v2.registry :as registry]
@@ -150,6 +151,12 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"requires the semantic layer feature"
                             (validate-filters! {:type ["table"] :collection_id "someEntityId01234567_"}))
           "no Library feature + real collection id: error")
+      (is (= :feature-unavailable
+             (try
+               (validate-filters! {:type ["table"] :collection_id "someEntityId01234567_"})
+               nil
+               (catch clojure.lang.ExceptionInfo e (::common/error-category (ex-data e)))))
+          "the instance lacks a feature, so the error is recorded as feature_unavailable")
       (is (some? (validate-filters! {:type ["table"] :collection_id "root"}))
           "\"root\" is inert even without the Library feature"))
     (mt/with-premium-features #{:library}

@@ -57,11 +57,11 @@
           sid   (str (random-uuid))]
       (mt/with-current-user uid
         (testing "an unknown/expired handle is a teaching error, not a 500"
-          (is (= 400 (first (thrown #(v2.queries/resolve-query-handle! sid uid (str (random-uuid))))))))
+          (is (= 404 (first (thrown #(v2.queries/resolve-query-handle! sid uid (str (random-uuid))))))))
         (testing "a handle resolves for its owner but not for another user"
           (let [h (mbql-handle! sid uid)]
             (is (nil? (thrown #(v2.queries/resolve-query-handle! sid uid h))))              ; owner: ok
-            (is (= 400 (first (thrown #(v2.queries/resolve-query-handle! sid other h)))))))))))  ; other: not found
+            (is (= 404 (first (thrown #(v2.queries/resolve-query-handle! sid other h)))))))))))  ; other: not found
 
 (deftest handle-guards-test
   (mt/with-model-cleanup [:model/McpQueryHandle]
@@ -93,7 +93,7 @@
                 h (v2.queries/mint-query-handle! sid uid (v2.queries/encode-serialized-query native))]
             (is (= native (:query (v2.queries/resolve-query-handle-for-save! sid uid h))))))
         (testing "an unknown handle is a teaching error, not a 500"
-          (is (= [400 "Query handle not found — it may have expired; run the query again."]
+          (is (= [404 "Query handle not found — it may have expired; run the query again."]
                  (thrown #(v2.queries/resolve-query-handle-for-save! sid uid (str (random-uuid)))))))))))
 
 ;;; ------------------------------------------------ Pipeline failures ---------------------------------------------
