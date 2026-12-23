@@ -169,12 +169,12 @@
            unconfigured  {:lib/type :metadata/database :id 1 :details details}]
        (testing "returns :admin when both requested and configured"
          (driver.conn/with-admin-connection
-           (is (= :admin (driver.conn/connection-pool-type configured)))))
+           (is (= :admin (driver.conn/connection-pool-type (driver.conn/effective-details configured))))))
        (testing "returns :default when requested but not configured (avoids duplicate pool)"
          (driver.conn/with-admin-connection
-           (is (= :default (driver.conn/connection-pool-type unconfigured)))))
+           (is (= :default (driver.conn/connection-pool-type (driver.conn/effective-details unconfigured))))))
        (testing "returns :default when not requested even if configured"
-         (is (= :default (driver.conn/connection-pool-type configured))))))))
+         (is (= :default (driver.conn/connection-pool-type (driver.conn/effective-details configured)))))))))
 
 (deftest type-resolved-metric-admin-test
   (mt/when-ee-evailable
@@ -277,7 +277,7 @@
         (is (= :written (driver.conn/with-transform-connection :written))))
       (mdb/with-worktree-scope worktree-id
         (testing "worktree is refused write and transform connections"
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only transform runs can write to a database"
                                 (driver.conn/with-write-connection :written)))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be written to in the default worktree"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only transform runs can write to a database"
                                 (driver.conn/with-transform-connection :written))))))))

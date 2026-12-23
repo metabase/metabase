@@ -8,6 +8,7 @@
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase-enterprise.workspaces.models.workspace :as workspace]
    [metabase.app-db.core :as app-db]
+   [metabase.driver.sql-jdbc :as sql-jdbc]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.transforms.core :as transforms]
    [metabase.util.i18n :refer [tru]]
@@ -95,6 +96,7 @@
                                                   (when (not= output-namespace (get after database-id))
                                                     database-id)))
                                           (output-namespaces before)))))
+    (sql-jdbc/close-worktree-pools! worktree-id)
     (worktree-workspace worktree-id)))
 
 (mu/defn delete-worktree-workspace! :- :nil
@@ -105,4 +107,5 @@
     (when-let [before (worktree-workspace worktree-id)]
       (ws.db/delete-worktree-workspace! worktree-id)
       (forget-copies! worktree-id (vec (keys (output-namespaces before))))))
+  (sql-jdbc/close-worktree-pools! worktree-id)
   nil)

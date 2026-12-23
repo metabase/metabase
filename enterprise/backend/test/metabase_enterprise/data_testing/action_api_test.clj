@@ -409,27 +409,27 @@
   (testing "On a database whose transforms write to a workspace schema, an action test runs on the same terms as anywhere else"
     (mt/with-premium-features #{:transforms-testing}
       (mt/test-driver :postgres
-        (do-with-action-and-no-writable-connection!
-         nil
-         schema-qualified-action
-         (fn [action-id]
-           (do-with-workspace-copy-of-categories!
-            (fn []
-              (testing "premise: the database has no writable connection, which refuses an action test anywhere else"
-                (is (nil? (:write_data_details (t2/select-one :model/Database :id (mt/id))))))
-              (let [created (mt/user-http-request :crowberto :post 200 "ee/action-test" (body action-id))]
-                (try
-                  (testing "saving the test is not refused"
-                    (is (pos-int? (:id created))))
-                  (testing "the run passes: the action's SQL ran on the temp table, not on the real table or its workspace copy"
-                    (is (=? {:status "passed" :expectations [{:status "passed"}]}
-                            (mt/user-http-request :crowberto :post 200 (str "ee/action-test/" (:id created) "/run")))))
-                  (finally
-                    (t2/delete! :model/DataTestRun :test_type "action" :test_id (:id created))
-                    (t2/delete! :model/ActionTest :id (:id created)))))))
-           ;; while it is remapped, a query of the table reads its copy
-           (testing "the real table is not written"
-             (is (= [] (data-testing.test-util/renamed-categories "Wood Shop"))))))))))
+        (mt/with-actions-test-data-and-actions-enabled
+          (do-with-workspace-copy-of-categories!
+           (fn []
+             (testing "premise: the database has no writable connection, which refuses an action test anywhere else"
+               (is (nil? (:write_data_details (t2/select-one :model/Database :id (mt/id))))))
+             (mt/with-actions [_                   {:type          :model
+                                                    :dataset_query (data-testing.test-util/table-query :categories)}
+                               {:keys [action-id]} (schema-qualified-action)]
+               (let [created (mt/user-http-request :crowberto :post 200 "ee/action-test" (body action-id))]
+                 (try
+                   (testing "saving the test is not refused"
+                     (is (pos-int? (:id created))))
+                   (testing "the run passes: the action's SQL ran on the temp table, not on the real table or its workspace copy"
+                     (is (=? {:status "passed" :expectations [{:status "passed"}]}
+                             (mt/user-http-request :crowberto :post 200 (str "ee/action-test/" (:id created) "/run")))))
+                   (finally
+                     (t2/delete! :model/DataTestRun :test_type "action" :test_id (:id created))
+                     (t2/delete! :model/ActionTest :id (:id created))))))))
+          ;; in the worktree, a query of the table reads its copy
+          (testing "the real table is not written"
+            (is (= [] (data-testing.test-util/renamed-categories "Wood Shop")))))))))
 
 (defn- do-with-saved-test-and-no-permissions!
   "Call `f` with the ids of a new collection, of an action in it that [[do-with-action!]] makes with `action-fn`, and of

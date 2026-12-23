@@ -217,20 +217,26 @@
 
 ;;; ------------------------------------ The default login's privileges, for actions -----------------------------------
 
+(defn- do-with-action-of-this-worktree!
+  "Calls `f` as [[do-with-action!]] does, with an action of the worktree that this thread works in, on the test data that
+  the caller made with actions enabled."
+  [f]
+  (mt/with-actions [_                   {:type          :model
+                                         :dataset_query (data-testing.test-util/table-query :categories)}
+                    {:keys [action-id]} {}]
+    (f action-id {:action_id    action-id
+                  :name         "My test"
+                  :parameters   {"id" 1 "name" "Wood"}
+                  :inputs       [(data-testing.test-util/categories-input)]
+                  :expectations [(data-testing.test-util/categories-named "Wood Shop" "Food")]})))
+
 (defn- do-with-action!
   "Calls `f` with the id of a query action on a private copy of the Postgres test data with actions enabled, and the
   body of a test of it whose run passes."
   [f]
   (mt/test-driver :postgres
     (mt/with-actions-test-data-and-actions-enabled
-      (mt/with-actions [_                   {:type          :model
-                                             :dataset_query (data-testing.test-util/table-query :categories)}
-                        {:keys [action-id]} {}]
-        (f action-id {:action_id    action-id
-                      :name         "My test"
-                      :parameters   {"id" 1 "name" "Wood"}
-                      :inputs       [(data-testing.test-util/categories-input)]
-                      :expectations [(data-testing.test-util/categories-named "Wood Shop" "Food")]})))))
+      (do-with-action-of-this-worktree! f))))
 
 (defn- do-with-table-privileges!
   "Calls `thunk` with the read-only test setup, and with the driver reporting the default login's table privileges as
@@ -379,46 +385,53 @@
 
 (deftest ^:synchronized only-a-database-with-a-workspace-schema-is-exempt-test
   (testing "an action test on a database without a workspace schema is refused like any other"
-    (do-with-action!
-     (fn [_action-id body]
-       (mt/with-premium-features (conj features :writable-connection)
-         (mt/with-temp [:model/Database   {other-db :id} {:engine :postgres :details (:details (mt/db))}
-                        :model/ActionTest {test-id :id}  (assoc body :name "Saved earlier")]
-           (let [read-answer #(select-keys (mt/user-http-request :crowberto :get 200 (str "ee/action-test/" test-id))
-                                           [:can_run :database_refusal])]
-             (testing "premise: the test database has no writable connection"
-               (is (nil? (write-data-details))))
-             (ws.tu/with-workspace-db!
-               other-db "ws_other"
-               (fn []
-                 (is (=? {:error-code "action-test.shared-write-login"}
-                         (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))
-                 (is (=? {:can_run false :database_refusal {:error_code "action-test.shared-write-login"}}
-                         (read-answer)))))
-             (testing "control: with a workspace schema of its own, the test database is exempt"
-               (ws.tu/with-workspace-db!
-                 (mt/id) "ws_data_test"
-                 (fn []
-                   (is (= {:can_run true :database_refusal nil} (read-answer)))
-                   (mt/with-model-cleanup [:model/ActionTest]
-                     (mt/user-http-request :crowberto :post 200 "ee/action-test" body))))))))))))
+    (mt/test-driver :postgres
+      (mt/with-actions-test-data-and-actions-enabled
+        (mt/with-premium-features (conj features :writable-connection)
+          (mt/with-temp [:model/Database {other-db :id} {:engine :postgres :details (:details (mt/db))}]
+            (let [read-answer (fn [body]
+                                (mt/with-temp [:model/ActionTest {test-id :id} (assoc body :name "Saved earlier")]
+                                  (select-keys (mt/user-http-request :crowberto :get 200 (str "ee/action-test/" test-id))
+                                               [:can_run :database_refusal])))]
+              (testing "premise: the test database has no writable connection"
+                (is (nil? (write-data-details))))
+              (ws.tu/with-workspace-db!
+                other-db "ws_other"
+                (fn []
+                  (do-with-action-of-this-worktree!
+                   (fn [_action-id body]
+                     (is (=? {:error-code "action-test.shared-write-login"}
+                             (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))
+                     (is (=? {:can_run false :database_refusal {:error_code "action-test.shared-write-login"}}
+                             (read-answer body)))))))
+              (testing "control: with a workspace schema of its own, the test database is exempt"
+                (ws.tu/with-workspace-db!
+                  (mt/id) "ws_data_test"
+                  (fn []
+                    (do-with-action-of-this-worktree!
+                     (fn [_action-id body]
+                       (is (= {:can_run true :database_refusal nil} (read-answer body)))
+                       (mt/with-model-cleanup [:model/ActionTest]
+                         (mt/user-http-request :crowberto :post 200 "ee/action-test" body))))))))))))))
 
 (deftest ^:synchronized a-database-with-a-workspace-schema-is-refused-when-it-uses-routing-test
   (testing "the workspace exemption from an action test's connection refusals does not cover database routing"
-    (do-with-action!
-     (fn [_action-id body]
-       (mt/with-premium-features (conj features :writable-connection :database-routing)
-         (testing "premise: the database has no writable connection"
-           (is (nil? (write-data-details))))
-         (ws.tu/with-workspace-db!
-           (mt/id) "ws_data_test"
-           (fn []
-             (testing "control: with the workspace schema and no routing, the test is saved"
-               (mt/with-model-cleanup [:model/ActionTest]
-                 (mt/user-http-request :crowberto :post 200 "ee/action-test" body)))
-             (mt/with-temp [:model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db_name"}]
-               (is (=? {:error-code "action-test.routing-database"}
-                       (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))))))))))
+    (mt/test-driver :postgres
+      (mt/with-actions-test-data-and-actions-enabled
+        (mt/with-premium-features (conj features :writable-connection :database-routing)
+          (testing "premise: the database has no writable connection"
+            (is (nil? (write-data-details))))
+          (ws.tu/with-workspace-db!
+            (mt/id) "ws_data_test"
+            (fn []
+              (do-with-action-of-this-worktree!
+               (fn [_action-id body]
+                 (testing "control: with the workspace schema and no routing, the test is saved"
+                   (mt/with-model-cleanup [:model/ActionTest]
+                     (mt/user-http-request :crowberto :post 200 "ee/action-test" body)))
+                 (mt/with-temp [:model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "db_name"}]
+                   (is (=? {:error-code "action-test.routing-database"}
+                           (mt/user-http-request :crowberto :post 422 "ee/action-test" body)))))))))))))
 
 (deftest ^:synchronized a-suite-run-reads-no-privileges-for-card-tests-test
   (testing "a suite of card tests passes without a writable connection, and sends no privilege query"

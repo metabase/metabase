@@ -39,7 +39,7 @@
     },
     "workspaceDetails": {
       "type": "object",
-      "description": "The parent database's own details, overlaid with the workspace user's name and password and a sync filter (enterprise/backend/src/metabase_enterprise/workspaces/config.clj:297). Any other parent field passes through, except what `x-hardening` below removes or changes. Engine-specific connection fields are open.",
+      "description": "The parent database's own details, overlaid with the workspace user's name and password and a sync filter (enterprise/backend/src/metabase_enterprise/workspaces/login.clj:126). Any other parent field passes through, except what `x-hardening` below removes or changes. Engine-specific connection fields are open.",
       "required": ["user", "let-user-control-scheduling"],
       "properties": {
         "user": { "type": "string", "description": "The workspace user's name, not the parent's own login." },

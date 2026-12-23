@@ -199,7 +199,7 @@
 
 (defn- workspace-database-namespace
   "The output schema of the provisioned WorkspaceDatabase of the Database with `db-id`, as
-  [[ws/db-workspace-namespace]] gives it, or nil."
+  [[ws/database-workspace]] gives it, or nil."
   [db-id]
   (when-let [schema (t2/select-one-fn :output_namespace :model/WorkspaceDatabase :database_id db-id :status :provisioned)]
     {:schema schema}))
@@ -212,7 +212,7 @@
   transaction inserted, and gives up only when the lock wait times out, after 50 seconds."
   [& body]
   `(mt/test-helpers-set-global-values!
-     (mt/with-dynamic-fn-redefs [ws/db-workspace-namespace workspace-database-namespace]
+     (mt/with-dynamic-fn-redefs [ws/database-workspace workspace-database-namespace]
        (ws.tu/do-with-remappings-in-the-default-worktree!
         (fn [] ~@body)))))
 

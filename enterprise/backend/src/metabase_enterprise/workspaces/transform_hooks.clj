@@ -34,7 +34,7 @@
    provisioned, the rewrite must apply."
   :feature :none
   [db-id target]
-  (if (some? (ws/db-workspace-namespace db-id))
+  (if (some? (ws/database-workspace db-id))
     (retarget target (ws.table-remapping/transform-target-remapping db-id target))
     target))
 
@@ -50,7 +50,7 @@
    Deliberately ungated on premium features, like [[workspace-transform-target]]."
   :feature :none
   [db-id target]
-  (when (some? (ws/db-workspace-namespace db-id))
+  (when (some? (ws/database-workspace db-id))
     (ws.table-remapping/add-transform-target-mapping! db-id target))
   nil)
 

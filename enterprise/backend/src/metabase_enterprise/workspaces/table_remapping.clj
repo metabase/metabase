@@ -417,7 +417,7 @@
    database `db-id`. Reads the workspace config and the database row; records nothing.
    Throws when the database is not workspaced."
   [db-id target]
-  (let [workspace-schema (or (:schema (ws/db-workspace-namespace db-id))
+  (let [workspace-schema (or (:schema (ws/database-workspace db-id))
                              (throw (ex-info "Cannot remap transform target: database is not workspaced"
                                              {:db-id db-id :target target})))
         engine           (ws.db/database-engine db-id)
@@ -467,13 +467,13 @@
      identifier the transform was configured to write to. Same shape `workspace-transform-target`
      already passes around.
 
-   The to-side schema comes from [[ws/db-workspace-namespace]].
+   The to-side schema comes from [[ws/database-workspace]].
 
    Returns the to-side as a denormalized `{:schema :name}` map. The storage layer's
    `\"\"` sentinel never leaks above this boundary.
 
    Throws when the database is not workspaced -- reaching this with a non-workspaced
-   db is a programming error; gate on [[ws/db-workspace-namespace]] first."
+   db is a programming error; gate on [[ws/database-workspace]] first."
   [db-id target]
   (let [{:keys [from-spec to-spec]} (transform-target-specs db-id target)]
     (add-mapping! db-id from-spec to-spec)

@@ -6,6 +6,7 @@
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
+   [metabase.driver.sql-jdbc :as sql-jdbc]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -121,9 +122,11 @@
     created))
 
 (mu/defn delete-remote-sync-worktrees! :- :nil
-  "Deletes the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."
+  "Deletes the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them, and closes
+  the connection pools of their workspaces."
   [worktree-ids :- [:sequential ms/PositiveInt]]
-  (remote-sync.db/delete-worktrees! worktree-ids))
+  (remote-sync.db/delete-worktrees! worktree-ids)
+  (run! sql-jdbc/close-worktree-pools! worktree-ids))
 
 (mu/defn check-out-worktree! :- :nil
   "Makes the user with `user-id` work in the worktree with `worktree-id`, the default one when it is nil."

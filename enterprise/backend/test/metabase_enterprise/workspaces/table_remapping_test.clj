@@ -29,7 +29,7 @@
                  (driver.u/lib-database db-id)))))
 
 (defn- with-provisioned-workspace-db!
-  "Make `db-id` write to `output-schema`, so `db-workspace-namespace` returns
+  "Make `db-id` write to `output-schema`, so `database-workspace` returns
    it, run `f`, undo it on the way out.
    Enables `:workspaces` for the duration."
   [db-id output-schema f]
@@ -179,7 +179,7 @@
                 (ws.table-remapping/clear-mappings-for-db! db-id)))))))))
 
 (deftest add-transform-target-mapping!-requires-workspaced-db-test
-  (testing "throws with a clear error when db is not workspaced (db-workspace-namespace returns nil)"
+  (testing "throws with a clear error when db is not workspaced (database-workspace returns nil)"
     (clean-db-fixture!
      (mt/id)
      (fn []

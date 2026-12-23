@@ -25,7 +25,7 @@
 
 (deftest workspace-transform-target-no-workspace-passthrough-test
   (testing "without a provisioned WorkspaceDatabase, target passes through unchanged"
-    (mt/with-dynamic-fn-redefs [ws/db-workspace-namespace  (constantly nil)
+    (mt/with-dynamic-fn-redefs [ws/database-workspace  (constantly nil)
                                 ws.table-remapping/transform-target-remapping
                                 (fn [& _] (throw (ex-info "transform-target-remapping must not be called when no workspace is active" {})))]
       (let [target {:schema "public" :name "orders" :type :table}]
@@ -33,7 +33,7 @@
 
 (deftest workspace-transform-target-rewrites-schema-test
   (testing "with a provisioned WorkspaceDatabase, target's :schema and :name come from the computed to-spec, and nothing is recorded"
-    (mt/with-dynamic-fn-redefs [ws/db-workspace-namespace  (constantly {:schema "ws_alice"})
+    (mt/with-dynamic-fn-redefs [ws/database-workspace  (constantly {:schema "ws_alice"})
                                 ws.table-remapping/transform-target-remapping
                                 (constantly {:schema "ws_alice" :name "public__orders"})
                                 ws.table-remapping/add-transform-target-mapping!
@@ -43,10 +43,11 @@
             "schema and collision-resistant name come from the to-spec; other target keys are preserved")))))
 
 (defn- with-workspace-for-test-db!
-  "Make the test database write to `output-schema`, so `db-workspace-namespace`
-   returns it, run `body-fn`, undo it on the way out."
+  "Make the transforms of the test database write to `output-schema` in the default worktree, run `body-fn`, undo it on
+  the way out, and delete the remappings that `body-fn` left. No transform runs in another worktree."
   [output-schema body-fn]
-  (workspaces.tu/with-workspace-db! (mt/id) output-schema body-fn))
+  (mt/with-dynamic-fn-redefs [ws/database-workspace #(when (= (mt/id) %) {:schema output-schema})]
+    (workspaces.tu/do-with-remappings-in-the-default-worktree! body-fn)))
 
 (deftest workspace-target-end-to-end-test
   (testing "end-to-end against the test app DB"
