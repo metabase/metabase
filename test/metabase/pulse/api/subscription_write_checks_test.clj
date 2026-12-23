@@ -590,6 +590,27 @@
                 (is (= (not (:archived updates))
                        (t2/select-one-fn :enabled :model/PulseChannel :pulse_id pulse-id)))))))))))
 
+(deftest update-with-the-same-recipients-in-another-order-leaves-the-channels-test
+  (testing "An update that names the recipients of a channel in another order writes no channels: an archive that commits
+            after the update read the subscription keeps them disabled"
+    (with-dashboard [_dash-id _card-id pulse-id]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [actor    (models.notification/current-viewer)
+              ids      [(mt/user->id :rasta) (mt/user->id :lucky)]
+              update!  #(pulse.api/update-pulse! (pulse.write/seal! %))
+              existing #(models.pulse/retrieve-pulse pulse-id)
+              enabled? #(t2/select-one-fn :enabled :model/PulseChannel :pulse_id pulse-id)]
+          (update! (pulse.api/update-draft (existing) {:channels [(daily-email-channel (map #(hash-map :id %) ids))]} actor))
+          (let [stale (pulse.api/update-draft (existing)
+                                              {:name "Renamed" :channels (map #(update % :recipients reverse) (:channels (existing)))}
+                                              actor)]
+            (is (true? (enabled?)))
+            (models.pulse/update-pulses! (pulse.write/status-changes [{:id pulse-id :archived true}] nil))
+            (is (false? (enabled?)))
+            (update! stale)
+            (is (= "Renamed" (t2/select-one-fn :name :model/Pulse :id pulse-id)))
+            (is (false? (enabled?)))))))))
+
 (deftest update-by-a-user-who-may-not-edit-says-nothing-else-test
   (testing "PUT /api/pulse/:id answers every update by a user who may not edit the subscription alike"
     (with-dashboard [_dash-id _card-id pulse-id]

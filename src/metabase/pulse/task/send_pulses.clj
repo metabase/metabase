@@ -85,7 +85,7 @@
                                              :email
                                              (empty? (get-in channel [:details :emails]))
                                              :slack
-                                             (empty? (get-in channel [:details :channel]))
+                                             (every? empty? ((juxt :channel :channel_id) (:details channel)))
                                              :http
                                              (nil? (:channel_id channel)))]
                                 (:id channel)))]

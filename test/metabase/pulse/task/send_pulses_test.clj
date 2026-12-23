@@ -6,6 +6,7 @@
    [clojurewerkz.quartzite.triggers :as triggers]
    [java-time.api :as t]
    [metabase.channel.core :as channel]
+   [metabase.channel.email :as email]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -76,6 +77,14 @@
                        :model/PulseChannel _ {:pulse_id     pulse-id
                                               :channel_type :slack
                                               :details      {:channel "#test"}}]
+          (#'task.send-pulses/clear-pulse-channels-no-recipients! pulse-id)
+          (is (= 1
+                 (t2/count :model/PulseChannel)))))
+      (testing "Has only a channel id"
+        (mt/with-temp [:model/Pulse        {pulse-id :id} {}
+                       :model/PulseChannel _ {:pulse_id     pulse-id
+                                              :channel_type :slack
+                                              :details      {:channel_id "C123"}}]
           (#'task.send-pulses/clear-pulse-channels-no-recipients! pulse-id)
           (is (= 1
                  (t2/count :model/PulseChannel)))))
@@ -311,6 +320,12 @@
                                                (t2/update! :model/Pulse :id pulse-id {:disable_links true}))))]
           (is (str/includes? (str body) "a dashboard you cannot read"))
           (is (not (str/includes? (str body) "/account/notifications"))))))))
+
+(deftest creator-cannot-read-dashboard-failed-notice-test
+  (testing "the run fails when the email to a creator who cannot read the dashboard cannot be sent"
+    (is (=? {:notices [] :sent #{} :queried [] :run :failed}
+            (mt/with-dynamic-fn-redefs [email/send-email-retrying! (fn [_] (throw (ex-info "no mail server" {})))]
+              (scheduled-send-after-lost-access! [(email-to {:id (mt/user->id :rasta)})] revoke-access!))))))
 
 (deftest creator-cannot-read-dashboard-skip-test
   (testing "nothing is sent and no card runs when the creator cannot read the dashboard and cannot archive the subscription by unsubscribing"

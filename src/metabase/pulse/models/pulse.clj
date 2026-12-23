@@ -660,6 +660,13 @@
     row
     (m/update-existing row :channels (fn [channels] (mapv #(assoc % :enabled (not (:archived row))) channels)))))
 
+(defn- same-channels?
+  "Whether the stored channels `xs` and `ys` are the same in the same order, whatever the order of the recipients of
+  each."
+  [xs ys]
+  (let [unordered (partial mapv #(update % :recipients set))]
+    (= (unordered xs) (unordered ys))))
+
 (defn- without-unchanged
   "`row`, the changes of a subscription over `existing`, without the columns whose value `existing` holds, and without
   the `:cards` or the `:channels` when `existing` has the same ones in the same order."
@@ -667,7 +674,7 @@
   (into {}
         (remove (fn [[k v]]
                   (case k
-                    :channels (= v (pulse.stored/stored-channels (:channels existing)))
+                    :channels (same-channels? v (pulse.stored/stored-channels (:channels existing)))
                     :cards    (= v (mapv card->ref (:cards existing)))
                     (= v (get existing k)))))
         row))

@@ -239,7 +239,7 @@ nav: false
   - An email or Slack destination has no recipient. A Slack channel counts as one.
   - A Slack destination is added while Slack isn't connected.
   - A destination names a channel of another type.
-  - An alert's schedule fires more than once a minute.
+  - An alert's schedule fires more than once a minute, or never fires.
   - An alert's typed-in recipient isn't an email address.
   - A goal alert is on a question whose chart has no goal line.
   - A saved alert's destination names a `template_id` that isn't its own. To reuse a template, send its content in

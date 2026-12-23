@@ -529,12 +529,14 @@
 
 (defn send-unreadable-dashboard-subscription-email!
   "Email `email`, the address of a user, that the user is subscribed to a dashboard they cannot read, with a link to
-  unsubscribe from the subscription `pulse-id` unless `disable-links?`."
+  unsubscribe from the subscription `pulse-id` unless `disable-links?`. Throws when the email cannot be sent."
   [email pulse-id disable-links?]
-  (send-email-with-logo!
-   {:subject      (trs "You are subscribed to a dashboard you cannot read")
-    :recipients   [email]
-    :message-type :html
-    :message      (channel.template/render "unreadable_dashboard_subscription"
-                                           (cond-> (assoc (common-context) :logoHeader true)
-                                             (not disable-links?) (assoc :unsubscribeUrl (urls/subscription-unsubscribe-url pulse-id))))}))
+  (let [context (cond-> (assoc (common-context) :logoHeader true)
+                  (not disable-links?) (assoc :unsubscribeUrl (urls/subscription-unsubscribe-url pulse-id)))
+        result  (send-email-with-logo!
+                 {:subject      (trs "You are subscribed to a dashboard you cannot read")
+                  :recipients   [email]
+                  :message-type :html
+                  :message      (channel.template/render "unreadable_dashboard_subscription" context)})]
+    (when-let [error (::email/error result)]
+      (throw (ex-info "Could not send the email about an unreadable dashboard" {:pulse-id pulse-id} error)))))
