@@ -112,7 +112,9 @@
                                                {:query (agent-orders-query "Sandboxed copy")}))]
         (is (= {:class :recoverable
                 :code  :metabase.metabot.tools.recoverable.pipeline/missing-required-filter
-                :text  hidden-violation-message}
+                :text  (str hidden-violation-message
+                            "\nThe user cannot start a new query from this table because they cannot access "
+                            "the required filter column. Use saved questions or models built on this table instead.")}
                failure))))
     (testing "visualize_query rejects without minting a handle or naming created_at"
       (let [outcome (mt/with-current-user (mt/user->id :rasta)
