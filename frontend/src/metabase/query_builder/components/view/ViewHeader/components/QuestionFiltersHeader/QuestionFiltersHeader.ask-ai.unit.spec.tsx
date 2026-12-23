@@ -151,6 +151,80 @@ async function askAi(prompt: string) {
   await userEvent.click(screen.getByRole("button", { name: "Run" }));
 }
 
+describe("QuestionFiltersHeader > unsent Ask AI prompt in a custom filter pill", () => {
+  const PROMPT = "Only large orders in December";
+
+  async function typeUnsentPrompt() {
+    await openCustomFilter();
+    await userEvent.click(await screen.findByRole("radio", { name: "Ask AI" }));
+    const prompt = screen.getByRole("textbox", { name: "Prompt for AI" });
+    await userEvent.type(prompt, PROMPT);
+    return prompt;
+  }
+
+  it("should ask on Escape before it drops an unsent prompt, and keep the prompt on Keep editing", async () => {
+    const { onChange } = setup();
+    const prompt = await typeUnsentPrompt();
+
+    await userEvent.keyboard("{Escape}");
+    const modal = await screen.findByRole("dialog", {
+      name: CLOSE_MODAL_TITLE,
+    });
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Keep editing" }),
+    );
+
+    expect(prompt).toHaveValue(PROMPT);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("should ask on Back before it drops an unsent prompt, and go to the column list on Discard", async () => {
+    const { onChange } = setup();
+    await typeUnsentPrompt();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Back to the list of columns" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    expect(await screen.findByPlaceholderText("Find...")).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("should ask before a click on another pill drops an unsent prompt", async () => {
+    const { onChange } = setup();
+    const prompt = await typeUnsentPrompt();
+
+    await userEvent.click(screen.getByText(SIBLING_FILTER_NAME));
+
+    expect(
+      await screen.findByRole("dialog", { name: CLOSE_MODAL_TITLE }),
+    ).toBeInTheDocument();
+    expect(prompt).toHaveValue(PROMPT);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("should close on Escape without asking when the prompt is blank", async () => {
+    const { onChange } = setup();
+    await openCustomFilter();
+    await userEvent.click(await screen.findByRole("radio", { name: "Ask AI" }));
+
+    await userEvent.keyboard("{Escape}");
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("textbox", { name: "Prompt for AI" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole("dialog", { name: CLOSE_MODAL_TITLE }),
+    ).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
 describe("QuestionFiltersHeader > Ask AI in a custom filter pill", () => {
   it("should revise the opened filter with AI, ask on Escape, and apply it only on Done", async () => {
     const { onChange, getFilterNames, getGenerateRequest } = setup();
