@@ -6625,6 +6625,29 @@
                                              [:= :referenced_table_name "remote_sync_worktree"]
                                              [:in :table_name tables]]}))))))))))
 
+(deftest worktree-foreign-key-checksums-rollback-test
+  (impl/test-migrations "rk5w2n" [migrate!]
+    (let [changelog (liquibase/changelog-table-name (mdb/data-source))
+          rewritten ["ge00l6" "l3sz1n" "ks9hno"]
+          checksums (fn [ids] (t2/select-fn->fn :id :md5sum changelog :id [:in ids]))
+          before    (checksums rewritten)
+          unchanged (checksums ["orzghe"])
+          boundary  (with-open [conn (.getConnection (mdb/data-source))]
+                      (liquibase/with-liquibase [liquibase conn]
+                        (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+      (is (= (set rewritten) (set (keys before))))
+      (is (every? some? (vals before)))
+      (is (some? (get unchanged "orzghe")))
+      (migrate!)
+      (testing "the upgrade preserves existing checksums"
+        (is (= before (checksums rewritten))))
+      (with-open [conn (.getConnection (mdb/data-source))]
+        (liquibase/with-liquibase [liquibase conn]
+          (rollback/rollback-to-deployment! conn liquibase boundary)))
+      (testing "rollback lets older builds recalculate the rewritten checksums and preserves unrelated ones"
+        (is (= {"ge00l6" nil, "l3sz1n" nil, "ks9hno" nil} (checksums rewritten)))
+        (is (= unchanged (checksums ["orzghe"])))))))
+
 (deftest create-search-index-lease-table-test
   (testing "search reindexes get a granular renewable lease table"
     (impl/test-migrations ["r428su" "cw6hb9"] [migrate!]
