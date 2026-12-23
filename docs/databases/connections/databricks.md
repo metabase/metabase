@@ -149,7 +149,7 @@ With database routing, an admin can build a question once using one database, an
 
 When **multi-catalog is not enabled**, you can route between catalogs on the same host. If multi-catalog is enabled, then you can only route between databases on separate hosts.
 
-See [Database routing](../../permissions/database-routing.md).
+See [Database routing](../database-routing.md).
 
 ## Danger zone
 

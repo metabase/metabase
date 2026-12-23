@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb search"
 summary: "Search content (cards, dashboards, collections, …)."
 ---
@@ -20,7 +21,6 @@ mb search [query] [flags]
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[query]`                       | Search query string.                                                                                                                                                                              |
 | `--limit <value>`               | Max items to return. Default: `20`.                                                                                                                                                               |
-| `--offset <value>`              | Start at this item index; pass the previous run\'s `next_offset` to continue. Default: `0`.                                                                                                       |
 | `-m, --models <value>`          | Comma-separated model filter: card,dataset,metric,dashboard,collection,database,table,segment,measure,document,exploration,action,transform,indexed-entity,data-app.                              |
 | `--archived`                    | Search only archived items (instead of only active ones).                                                                                                                                         |
 | `--db-id <value>`               | Restrict to items on a given database id.                                                                                                                                                         |
@@ -31,7 +31,7 @@ mb search [query] [flags]
 | `--include-metadata`            | Attach result_metadata to card, model and metric rows (needs \--json \--full, or \--fields naming result_metadata).                                                                               |
 | `--include-dashboard-questions` | Also match questions saved into a dashboard (excluded by default).                                                                                                                                |
 
-Takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
+Takes the [output](start.md#output-flags), [list](start.md#list-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
 Agent skills:
 

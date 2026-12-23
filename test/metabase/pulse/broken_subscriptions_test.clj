@@ -301,7 +301,7 @@
               (is (= (set ids) (set (map :id archived))))
               (is (every? (fn [{:keys [readable? channels recipient-count creator-name]}]
                             (and readable?
-                                 (= [:email :slack] channels)
+                                 (= [:email :slack] (sort channels))
                                  (= 4 recipient-count)
                                  (= "Rasta Toucan" creator-name)))
                           archived))
@@ -319,7 +319,7 @@
                 by-id      (into {} (map (juxt :id identity)) archived)]
             (doseq [id readable]
               (is (=? {:readable? true :creator-name "Rasta Toucan" :channels [:email :slack] :recipient-count 3}
-                      (by-id id))))
+                      (update (by-id id) :channels sort))))
             (is (= (repeat (count unreadable) {:readable? false})
                    (remove :readable? archived)))))))))
 

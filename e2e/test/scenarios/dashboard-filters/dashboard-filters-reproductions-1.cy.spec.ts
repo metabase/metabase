@@ -1521,7 +1521,9 @@ describe("issue 42829", () => {
 
   function drillAndVerifyResults() {
     H.getDashboardCard().findByText("SQL model-based question").click();
-    cy.findByTestId("qb-filters-panel").findByText("State is 2 selections");
+    cy.findByTestId("qb-filters-panel").within(() => {
+      H.filterPill("State is AK, AR").should("be.visible");
+    });
     cy.findByTestId("scalar-value").should("have.text", "2");
   }
 

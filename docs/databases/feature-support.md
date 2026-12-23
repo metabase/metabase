@@ -83,7 +83,7 @@ Metabase supports these features on every database on this page:
 | [JSON unfolding](../data-modeling/metadata/json-unfolding.md)     | ❌             | ❌               | ✅        | ✅          | ❌          | ✅          | ❌       | ✅       | ✅          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ❌          | ❌      | ❌                 | ❌       |
 | [Query transforms](../data-modeling/transforms/query.md)          | ❌             | ✅               | ✅        | ✅          | ❌          | ❌          | ✅       | ❌       | ✅          | ✅     | ❌      | ✅          | ❌      | ✅         | ❌         | ✅          | ❌      | ❌                 | ❌       |
 | [Python transforms](../data-modeling/transforms/python.md)        | ❌             | ✅               | ✅        | ✅          | ❌          | ❌          | ✅       | ✅       | ✅          | ✅     | ❌      | ✅          | ❌      | ✅         | ❌         | ✅          | ❌      | ❌                 | ❌       |
-| [Transform tests](../data-modeling/transforms/tests.md)           | ❌             | ✅               | ❌        | ✅          | ❌          | ❌          | ✅       | ❌       | ✅          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ✅          | ❌      | ❌                 | ❌       |
+| [Transform tests](../data-modeling/tools/tests.md)                | ❌             | ✅               | ❌        | ✅          | ❌          | ❌          | ✅       | ❌       | ✅          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ✅          | ❌      | ❌                 | ❌       |
 
 ## Writing data
 
@@ -91,7 +91,7 @@ Metabase supports these features on every database on this page:
 | ---------------------------------------------------------- | ------------- | --------------- | -------- | ---------- | ---------- | ---------- | ------- | ------- | ---------- | ----- | ------ | ---------- | ------ | --------- | --------- | ---------- | ------ | ----------------- | ------- |
 | [CSV uploads](uploads.md)                                  | ❌             | ✅               | ❌        | ✅ (1)      | ❌          | ❌          | ✅       | ❌       | ✅          | ✅     | ❌      | ✅          | ❌      | ✅         | ❌         | ❌          | ❌      | ❌                 | ❌       |
 | [Actions](../data-modeling/models/actions/introduction.md) | ❌             | ❌               | ❌        | ❌          | ❌          | ❌          | ✅       | ❌       | ❌          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ❌          | ❌      | ❌                 | ❌       |
-| [Editable tables](../data-modeling/editable-tables.md)     | ❌             | ❌               | ❌        | ❌          | ❌          | ❌          | ✅       | ❌       | ❌          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ❌          | ❌      | ❌                 | ❌       |
+| [Editable tables](./editable-tables.md)                    | ❌             | ❌               | ❌        | ❌          | ❌          | ❌          | ✅       | ❌       | ❌          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ❌          | ❌      | ❌                 | ❌       |
 
 1. ClickHouse Cloud and self-managed single-node deployments.
 
@@ -101,7 +101,7 @@ Metabase supports these features on every database on this page:
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | --------------- | -------- | ---------- | ---------- | ---------- | ------- | ------- | ---------- | ----- | ------ | ---------- | ------ | --------- | --------- | ---------- | ------ | ----------------- | ------- |
 | [Custom row and column security](../permissions/row-and-column-security.md#custom-row-and-column-security-use-a-sql-question-to-create-a-custom-view-of-a-table) | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ✅       | ❌       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ✅         | ✅          | ✅      | ✅                 | ✅       |
 | [Connection impersonation](../permissions/impersonation.md)                                                                                                      | ❌             | ✅               | ❌        | ✅ (1)      | ❌          | ❌          | ✅       | ❌       | ❌          | ✅     | ❌      | ✅          | ❌      | ✅         | ❌         | ✅          | ❌      | ✅                 | ❌       |
-| [Database routing](../permissions/database-routing.md)                                                                                                           | ✅             | ✅               | ✅        | ❌          | ✅          | ✅          | ✅       | ✅       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ❌         | ✅          | ✅      | ✅                 | ❌       |
+| [Database routing](./database-routing.md)                                                                                                                        | ✅             | ✅               | ✅        | ❌          | ✅          | ✅          | ✅       | ✅       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ❌         | ✅          | ✅      | ✅                 | ❌       |
 
 1. ClickHouse 24.4 and later.
 

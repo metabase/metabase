@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "Find a command and fix a mistyped one"
 summary: "How to look up a command or a flag, and how to read the error and the suggestion that the CLI prints for one it doesn't know."
 ---
