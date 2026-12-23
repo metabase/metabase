@@ -1,4 +1,4 @@
-import type { ColorName } from "metabase/ui/colors/types";
+import type { ColorName } from "metabase/ui";
 
 const EDITED_COLORS: Partial<Record<ColorName, ColorName>> = {
   "core-filter": "button-filled-filter-default",

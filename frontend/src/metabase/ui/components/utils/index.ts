@@ -3,6 +3,7 @@ export * from "./DelayGroup";
 export * from "./Divider";
 export * from "./FocusTrap";
 export * from "./PreventEagerPortal";
+export { PreventPopoverExitProvider } from "./PreventPopoverExit";
 export * from "./Paper";
 export * from "./Portal";
 export * from "./Space";

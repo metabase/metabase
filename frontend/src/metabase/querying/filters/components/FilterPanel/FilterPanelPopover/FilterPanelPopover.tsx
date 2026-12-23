@@ -4,8 +4,11 @@ import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { FilterPicker } from "metabase/querying/filters/components/FilterPicker";
 import { getTranslatedFilterDisplayName } from "metabase/querying/filters/utils/display";
-import { Popover, useStablePopoverPosition } from "metabase/ui";
-import { PreventPopoverExitProvider } from "metabase/ui/components/utils/PreventPopoverExit";
+import {
+  Popover,
+  PreventPopoverExitProvider,
+  useStablePopoverPosition,
+} from "metabase/ui";
 import * as Lib from "metabase-lib";
 
 import { FilterPill } from "../FilterPill";
