@@ -56,6 +56,7 @@
                 :is-group-manager?    false
                 :user-locale          nil
                 :previewing-admin-id  (mt/user->id :crowberto)
+                :preview-attributes   nil
                 :embedding/auth-method "preview"}
                (session/preview-user-info token)))))))
 

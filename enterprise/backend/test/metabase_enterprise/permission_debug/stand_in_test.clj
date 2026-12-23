@@ -44,7 +44,7 @@
 (defn- stand-in-of
   "The stand-in user of the preview `id`."
   [preview-id]
-  (t2/select-one [:model/User :id :type :is_active :tenant_id :login_attributes :email]
+  (t2/select-one [:model/User :id :type :is_active :tenant_id :email]
                  :id (t2/select-one-fn :user_id :model/PermissionPreviewSession :id preview-id)))
 
 (defn- venues-count-query
@@ -91,7 +91,7 @@
             (as-preview other-token :post 403 "dataset" (venues-count-query nil))
             (as-preview other-token :get 403 (str "collection/" readable-id))))))))
 
-(deftest picked-value-filters-rows-and-the-last-start-wins-test
+(deftest each-preview-keeps-its-picked-values-test
   (mt/with-no-data-perms-for-all-users!
     (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
                    :model/Sandbox _ {:group_id             group-id
@@ -104,21 +104,47 @@
             first-preview (start-group-preview! session-key group-id {"category" "2"})]
         (testing "the picked value reaches the group's row and column security"
           (is (= (category-venue-count 2) (preview-venue-count (:token first-preview)))))
-        (testing "explaining a question as the returned person reads the picked value, though the stand-in is inactive"
-          (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-count-query nil)}]
-            (is (=? {:segment ["sandboxed"]
-                     :reasons {:tables [{:sandboxes [{:filters [{:attribute "category" :value "2"}]}]}]}}
-                    (mt/user-http-request :crowberto :get 200 "ee/permission_debug"
-                                          :user_id (:user_id first-preview)
-                                          :model_id card-id
-                                          :action_type "card/query")))))
-        (testing "a second start with another value changes what the first preview sees"
+        (testing "with a second preview of the group open with another value"
           (is (not= (category-venue-count 2) (category-venue-count 3)))
-          (start-group-preview! session-key group-id {"category" "3"})
-          (is (= (category-venue-count 3) (preview-venue-count (:token first-preview)))))
-        (testing "a start without values replaces them with none"
+          (let [second-preview (start-group-preview! session-key group-id {"category" "3"})]
+            (testing "each preview sees the rows of its own value"
+              (is (= (category-venue-count 2) (preview-venue-count (:token first-preview))))
+              (is (= (category-venue-count 3) (preview-venue-count (:token second-preview)))))
+            (testing "explaining a question reads each preview's own value, though the stand-in is inactive"
+              (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-count-query nil)}]
+                (doseq [[preview value] [[first-preview "2"] [second-preview "3"]]]
+                  (is (=? {:segment ["sandboxed"]
+                           :reasons {:tables [{:sandboxes [{:filters [{:attribute "category" :value value}]}]}]}}
+                          (mt/user-http-request :crowberto :get 200 "ee/permission_debug"
+                                                :user_id (:user_id preview)
+                                                :preview_id (:id preview)
+                                                :model_id card-id
+                                                :action_type "card/query"))))))))
+        (testing "a start without values picks none, so its query is refused"
           (let [preview (start-group-preview! session-key group-id nil)]
-            (is (= {} (:login_attributes (stand-in-of (:id preview)))))))))))
+            (is (=? {:error #".*requires user attribute.*"}
+                    (as-preview (:token preview) :post 400 "dataset" (venues-count-query nil))))))))))
+
+(deftest explain-takes-only-the-admins-own-preview-of-the-user-test
+  (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
+                 :model/PermissionsGroup {other-group-id :id} {}
+                 :model/User {other-admin-id :id} {:is_superuser true}]
+    (let [session-key   (admin-session-key)
+          preview       (start-group-preview! session-key group-id {"category" "2"})
+          other-preview (start-group-preview! session-key other-group-id {"category" "3"})
+          explain       (fn [admin status user-id preview-id]
+                          (mt/user-http-request admin :get status "ee/permission_debug"
+                                                :user_id user-id
+                                                :preview_id preview-id
+                                                :model_id "root"
+                                                :action_type "collection/read"))]
+      (testing "another admin's preview is a 404"
+        (explain other-admin-id 404 (:user_id preview) (:id preview)))
+      (testing "a preview of another group is a 404"
+        (explain :crowberto 404 (:user_id preview) (:id other-preview)))
+      (testing "an ended preview is a 404"
+        (mt/user-http-request :crowberto :delete 204 (str "ee/permission_debug/preview/session/" (:id preview)))
+        (explain :crowberto 404 (:user_id preview) (:id preview))))))
 
 (deftest one-stand-in-per-group-test
   (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
@@ -274,7 +300,7 @@
   (mt/with-temp [:model/PermissionsGroup {group-id :id} {}]
     (let [session-key (admin-session-key)
           rows-before (audit-rows-but-starts)]
-      ;; the first start creates the stand-in, and each start writes its groups and attributes
+      ;; the first start creates the stand-in and sets its groups, and the second one reuses it
       (start-group-preview! session-key group-id {"category" "2"})
       (start-group-preview! session-key group-id {"category" "3"})
       (testing "nothing but the start rows is recorded"

@@ -20,6 +20,10 @@
   "This endpoint expects a `user_id`, a `model_id` to debug permissions against, and `action_type`.
   The type of model we are debugging against is inferred by the `action_type`.
 
+  To explain a group preview, also send its id as `preview_id`: the stand-in user then has the attribute values picked
+  for that preview, and has none without it. A preview that the current admin didn't start, or that runs as another
+  user, is a 404.
+
   It will return:
   - `decision`: The overall permission decision (\"allow\", \"denied\", \"limited\", or \"undecided\" when it can't be
     told whether the query runs)
@@ -80,17 +84,20 @@
     }
     ```"
   [_route-params
-   {:keys [user_id model_id action_type]
+   {:keys [user_id model_id action_type preview_id]
     :or {}} :- [:map {:closed true}
                 [:user_id pos-int?]
+                [:preview_id {:optional true} ms/PositiveInt]
                 [:model_id [:or ms/PositiveInt [:= "root"]]]
                 [:action_type permission-debug.impl/ActionType]]
    _body]
   (api/check-400 (or (not= model_id "root") (= action_type :collection/read)))
-  (permission-debug.impl/debug-permissions
-   {:user-id user_id
-    :model-id model_id
-    :action-type action_type}))
+  (binding [api/*preview-attributes* (when preview_id
+                                       (session/preview-attributes preview_id user_id api/*current-user-id*))]
+    (permission-debug.impl/debug-permissions
+     {:user-id user_id
+      :model-id model_id
+      :action-type action_type})))
 
 ;; `GET /api/user` can't leave out admins or users of a deactivated tenant, and dropping them in the browser would make
 ;; pages short and the total wrong
@@ -138,12 +145,12 @@
                                                      [:expires_at ms/TemporalInstant]
                                                      [:user_id    ms/PositiveInt]]
   "Start a read-only preview as the user `user_id`, or as the group `group_id` with the attribute values `attributes`
-  that its rules read, through the group's stand-in user: the last preview of a group to start sets the values of
-  every open preview of it. Returns the preview's `id`, its `token`, when it expires and the `user_id` it runs as (the
-  user, or the group's stand-in). The token is shown only here: send it as the `X-Metabase-Preview-Token` header, and
-  every request that carries it, except on a path that only a bearer token authenticates, runs as that person. A preview
-  lasts 10 minutes, is never renewed, and ends with the admin's session. When the Activity log is enabled, it records
-  one row: the admin, and the person or group previewed."
+  that its rules read, through the group's stand-in user. Each preview keeps its own values. Returns the preview's
+  `id`, its `token`, when it expires and the `user_id` it runs as (the user, or the group's stand-in). The token is
+  shown only here: send it as the `X-Metabase-Preview-Token` header, and every request that carries it, except on a path
+  that only a bearer token authenticates, runs as that person. A preview lasts 10 minutes, is never renewed, and ends
+  with the admin's session. When the Activity log is enabled, it records one row: the admin, and the person or group
+  previewed."
   [_route-params
    _query-params
    {:keys [user_id group_id attributes] :as body} :- [:map {:closed true}

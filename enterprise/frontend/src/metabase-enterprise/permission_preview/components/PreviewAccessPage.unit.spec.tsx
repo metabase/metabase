@@ -565,13 +565,15 @@ describe("PreviewAccessPage", () => {
       ).not.toBeInTheDocument(),
     );
     releaseStart();
-    // The stand-in's id is the same, so only a dropped answer is asked for again
+    // The stand-in's id is the same, so the preview's id says whose values apply
     await waitFor(() =>
       expect(
-        fetchMock.callHistory.calls("path:/api/ee/permission_debug", {
-          query: { action_type: "card/query" },
-        }),
-      ).toHaveLength(2),
+        fetchMock.callHistory
+          .calls("path:/api/ee/permission_debug", {
+            query: { action_type: "card/query" },
+          })
+          .map(({ url }) => new URL(url).searchParams.get("preview_id")),
+      ).toEqual(["1", "2"]),
     );
     expect(screen.queryByText(/can't see its results/)).not.toBeInTheDocument();
     secondAnswer.resolve(createAnswer());

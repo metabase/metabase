@@ -1,6 +1,7 @@
 (ns metabase.session.schema
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.users.schema :as users.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
@@ -93,17 +94,20 @@
    :admin_user_id    ::lib.schema.id/user
    :admin_session_id :string
    :expires_at       ms/TemporalInstant
-   :created_at       ms/TemporalInstant})
+   :created_at       ms/TemporalInstant
+   :attributes       users.schema/UserAttributes})
 
 (mr/def ::permission-preview-session
   "A PermissionPreviewSession as selected from the app DB: every column of `:permission_preview_session`."
   (mu/map-of
    permission-preview-session-properties
    {:required         [:id :user_id :token_hash :admin_user_id :admin_session_id :expires_at]
+    :optional         [:attributes]
     :optional-not-nil [:created_at]}))
 
 (mr/def ::permission-preview-session.create
   "One row of what [[metabase.session.models.permission-preview-session/create-permission-preview-sessions!]] takes."
   (mu/map-of
    permission-preview-session-properties
-   {:required [:user_id :token_hash :admin_user_id :admin_session_id :expires_at]}))
+   {:required [:user_id :token_hash :admin_user_id :admin_session_id :expires_at]
+    :optional [:attributes]}))

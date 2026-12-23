@@ -395,8 +395,9 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
           // Another person or group starts the panel over: no open reason, every fold closed
           key={`${targetKind}:${targetId}`}
           target={target}
-          // A group's stand-in asks again after each start, which may write other attribute values
           userId={target.kind === "user" ? target.user.id : session?.user_id}
+          // A group's attribute values belong to its preview, so each start asks again
+          previewId={target.kind === "group" ? session?.id : undefined}
           item={item}
           isSheet={!isWide}
           onClose={() => setIsExplainOpen(false)}

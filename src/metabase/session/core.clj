@@ -17,6 +17,7 @@
 (p/import-vars
  [metabase.session.models.permission-preview-session
   end-preview!
+  preview-attributes
   preview-user-info
   start-preview!]
  [metabase.session.query

@@ -391,15 +391,21 @@
     true))
 
 (mu/defn add-attributes
-  "Adds the `:attributes` key to a user. Only personal and permission preview users carry attributes; for other user
-  types (API-key, internal) this is always `{}`, so e.g. sandboxed queries made with an API key report a missing user
-  attribute instead of reading attributes stored on the user row."
+  "Adds the `:attributes` key to a user. A personal user has the attributes of its row and of its tenant. The stand-in
+  user of a group preview has the values in [[api/*preview-attributes*]]. For other user types (API-key, internal) this
+  is always `{}`, so e.g. sandboxed queries made with an API key report a missing user attribute instead of reading
+  attributes stored on the user row."
   [{:keys [login_attributes jwt_attributes] :as user} :- [:merge
                                                           ::users.schema/user
                                                           [:map {:closed true}
                                                            [:type ::users.schema/user.type]]]]
-  (assoc user :attributes (if (#{:personal :permission-preview} (:type user))
+  (assoc user :attributes (case (:type user)
+                            :personal
                             (merge {} (tenants/login-attributes user) jwt_attributes login_attributes)
+
+                            :permission-preview
+                            (stringify-keys-and-values api/*preview-attributes*)
+
                             {})))
 
 ;;; Filtering users

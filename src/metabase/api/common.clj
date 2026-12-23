@@ -141,6 +141,16 @@
   "The id of the admin previewing the app as the current user, or `nil` when no preview is running."
   nil)
 
+;; TODO (Kelvin 2026-12-23) -- move this to [[metabase.request.current]]
+;; Dynamic because a user's attributes are computed wherever the user is loaded, also inside a nested user switch, where
+;; no caller knows of the preview.
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *preview-attributes*
+  "The attribute values picked for the group preview that the request runs as, or that it explains. The stand-in user
+  has them as its attributes, whichever user is current. `nil` when there is no such preview, or when it was started
+  without values."
+  nil)
+
 ;;; TODO -- move this to [[metabase.request.current]]
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (defn current-user-info

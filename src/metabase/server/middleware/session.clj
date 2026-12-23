@@ -23,6 +23,7 @@
    [metabase.api-keys.core :as api-key]
    [metabase.api-keys.schema :as api-keys.schema]
    [metabase.api-scope.workspace-manager :as api-scope.workspace-manager]
+   [metabase.api.common :as api]
    [metabase.api.macros.scope :as scope]
    [metabase.config.core :as config]
    [metabase.initialization-status.core :as init-status]
@@ -377,11 +378,14 @@
                                         Overrides `site-locale` if set.
   *  `*is-superuser?*`                  Boolean stating whether current user is a superuser.
   *  `*is-group-manager?*`              Boolean stating whether current user is a group manager of at least one group.
-  *  `*user-local-values*`              atom containing a map of user-local settings and values for the current user"
+  *  `*user-local-values*`              atom containing a map of user-local settings and values for the current user
+  *  `*preview-attributes*`             attribute values picked for the group preview that sent the request, or nil"
   [handler]
   (fn [request respond raise]
-    (with-current-user-for-request request
-      (handler request respond raise))))
+    ;; Bound apart from the current user, so that a nested user switch keeps the values.
+    (binding [api/*preview-attributes* (:preview-attributes request)]
+      (with-current-user-for-request request
+        (handler request respond raise)))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                         session activity tracking                                              |

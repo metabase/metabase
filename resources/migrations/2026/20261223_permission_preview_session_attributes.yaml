@@ -1,0 +1,13 @@
+databaseChangeLog:
+  - changeSet:
+      id: w7k2pd
+      author: WiNloSt
+      comment: Add permission_preview_session.attributes
+      changes:
+        - addColumn:
+            tableName: permission_preview_session
+            columns:
+              - column:
+                  name: attributes
+                  type: ${text.type}
+                  remarks: The attribute values, as JSON, that the admin picked for a group preview; null when none were picked, as for every user preview
