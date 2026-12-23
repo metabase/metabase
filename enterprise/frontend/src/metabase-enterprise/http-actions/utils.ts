@@ -1,6 +1,16 @@
-import type { HttpService, IconName } from "metabase-types/api";
+import { match } from "ts-pattern";
+
+import type {
+  HttpActionParameter,
+  HttpService,
+  IconName,
+} from "metabase-types/api";
 
 export const DEFAULT_TIMEOUT_MS = 10000;
+
+// the widths of inputs that hold a short value, the same on every page that has one
+export const SHORT_INPUT_WIDTH = "24rem";
+export const NUMBER_INPUT_WIDTH = "12rem";
 
 export function toIndentedJson(value: unknown): string {
   return JSON.stringify(value, null, 2);
@@ -35,4 +45,22 @@ export function getVariableDefaults(
         value !== undefined ? [[name, value]] : [],
     ),
   );
+}
+
+export type HttpParameterType = HttpActionParameter["type"];
+
+/** A value as its input reports it: a number input's text, such as `1.` or `-`, stays as text until a test sends it. */
+export type HttpParameterValue = string | number | boolean;
+
+/** Whether `value` is a value of a parameter of `type`. */
+export function isValueOfType(
+  value: unknown,
+  type: HttpParameterType,
+): boolean {
+  return match(type)
+    .with("string", "date", "datetime", "enum", () => typeof value === "string")
+    .with("integer", () => Number.isInteger(value))
+    .with("number", () => Number.isFinite(value))
+    .with("boolean", () => typeof value === "boolean")
+    .exhaustive();
 }

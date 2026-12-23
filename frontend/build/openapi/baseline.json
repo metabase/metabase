@@ -237,6 +237,7 @@
   "groupTableAccessPolicyApi:getGroupTableAccessPolicy",
   "groupTableAccessPolicyApi:listGroupTableAccessPolicies",
   "groupTableAccessPolicyApi:validateGroupTableAccessPolicy",
+  "httpActionApi:testAction",
   "indexManagerApi:createTableIndex",
   "indexManagerApi:getTableIndex",
   "indexManagerApi:listTableIndexes",

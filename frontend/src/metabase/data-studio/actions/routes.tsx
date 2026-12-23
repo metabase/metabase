@@ -66,8 +66,8 @@ export function getDataStudioActionRoutes(IsAdmin: ComponentType) {
       <Route path=":actionId/settings" lazy={actionSettingsPage} />
       {PLUGIN_DATA_TESTING.getActionTestRoutes()}
       {/*
-        an HTTP action's tabs and a query action's Dependencies tab; the query action pages' static segments
-        outrank it
+        an HTTP action's tabs, one route so that a test survives moving between them, and a query action's
+        Dependencies tab; the query action pages' static segments outrank it
       */}
       <Route path=":actionId/:tab" lazy={actionPage} />
     </Route>
