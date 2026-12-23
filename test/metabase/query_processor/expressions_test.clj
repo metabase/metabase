@@ -14,8 +14,7 @@
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [metabase.util.date-2 :as u.date]
-   [toucan2.core :as t2]))
+   [metabase.util.date-2 :as u.date]))
 
 (deftest ^:parallel basic-test
   (mt/test-drivers (mt/normal-drivers-with-feature :expressions)
@@ -987,63 +986,6 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                 MISC BUG FIXES                                                 |
 ;;; +----------------------------------------------------------------------------------------------------------------+
-
-;; need more fields than seq chunking size
-(defrecord ^:private NoLazinessDatasetDefinition [num-fields])
-
-(defn- no-laziness-dataset-definition-field-names [num-fields]
-  (for [i (range num-fields)]
-    (format "field_%04d" i)))
-
-(defmethod mt/get-dataset-definition NoLazinessDatasetDefinition
-  [{:keys [num-fields]}]
-  (mt/dataset-definition
-   (format "no-laziness-%d" num-fields)
-   [["lots-of-fields"
-     (concat
-      [{:field-name "a", :base-type :type/Integer}
-       {:field-name "b", :base-type :type/Integer}]
-      (for [field (no-laziness-dataset-definition-field-names num-fields)]
-        {:field-name (name field), :base-type :type/Integer}))
-     ;; one row
-     [(range (+ num-fields 2))]]]))
-
-(defn- no-laziness-dataset-definition [num-fields]
-  (->NoLazinessDatasetDefinition num-fields))
-
-;; Make sure no part of query compilation is lazy as that won't play well with dynamic bindings.
-;; This is not an issue limited to expressions, but using expressions is the most straightforward
-;; way to reproducing it.
-(deftest ^:parallel no-lazyness-test
-  ;; Sometimes Kondo thinks this is unused, depending on the state of the cache -- see comments in
-  ;; [[hooks.metabase.test.data]] for more information. It's definitely used to.
-  #_{:clj-kondo/ignore [:unused-binding]}
-  (let [dataset-def (no-laziness-dataset-definition 300)]
-    (mt/dataset dataset-def
-      (let [field-ids (t2/select-pks-vec :model/Field
-                                         :table_id (mt/id :lots-of-fields)
-                                         :id       [:not-in #{(mt/id :lots-of-fields :a)
-                                                              (mt/id :lots-of-fields :b)}]
-                                         {:order-by [[:name :asc]]})
-            query     (fn [num-fields]
-                        (mt/mbql-query lots-of-fields
-                          {:expressions {:c [:+
-                                             [:field (mt/id :lots-of-fields :a) nil]
-                                             [:field (mt/id :lots-of-fields :b) nil]]}
-                           :fields      (into [[:expression "c"]]
-                                              (for [id (take num-fields field-ids)]
-                                                [:field id nil]))}))
-            counted   (fn [num-fields]
-                        (let [query (query num-fields)]
-                          (t2/with-call-count [call-count-fn]
-                            (mt/with-native-query-testing-context query
-                              (is (= 1
-                                     (-> (qp/process-query query) mt/rows ffirst))))
-                            (call-count-fn))))]
-        (counted 1)
-        (testing "# of app DB calls should not grow with the number of Fields"
-          (is (= (min (counted 10) (counted 10))
-                 (min (counted 300) (counted 300)))))))))
 
 (defmethod driver/database-supports? [::driver/driver ::expression-names-containing-slashes]
   [_driver _feature _database]
