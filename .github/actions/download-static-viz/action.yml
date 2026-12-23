@@ -16,7 +16,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Wait for static-viz bundle (${{ inputs.edition }})
+    - name: Wait for and download static-viz bundle (${{ inputs.edition }})
       uses: actions/github-script@v9
       env:
         ARTIFACT_NAME: static-viz-${{ inputs.edition }}
@@ -24,12 +24,14 @@ runs:
         MAX_WAIT_SECONDS: ${{ inputs.wait-seconds }}
       with:
         script: | # js
+          const fs = require('fs');
           const name = process.env.ARTIFACT_NAME;
           const edition = process.env.EDITION;
           const deadline = Date.now() + Number(process.env.MAX_WAIT_SECONDS) * 1000;
           const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
           const attempt = Number(process.env.GITHUB_RUN_ATTEMPT || '1');
           let polls = 0;
+          let artifactId;
 
           while (true) {
             try {
@@ -40,9 +42,11 @@ runs:
                 name,
                 per_page: 1,
               });
-              if (data.artifacts.some((a) => !a.expired)) {
-                core.info(`Artifact ${name} is ready.`);
-                return;
+              const artifact = data.artifacts.find((a) => !a.expired);
+              if (artifact) {
+                artifactId = artifact.id;
+                core.info(`Artifact ${name} (id=${artifactId}) is ready.`);
+                break;
               }
             } catch (err) {
               core.warning(`Artifact lookup failed: ${err.message}`);
@@ -78,14 +82,31 @@ runs:
             await sleep(5000);
           }
 
-    - name: Download static-viz bundle (${{ inputs.edition }})
-      uses: actions/download-artifact@v8
-      with:
-        name: static-viz-${{ inputs.edition }}
-        path: .
-    - name: Check static-viz bundle
+          let download;
+          const maxAttempts = 5;
+          for (let i = 1; i <= maxAttempts; i++) {
+            try {
+              download = await github.rest.actions.downloadArtifact({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                artifact_id: artifactId,
+                archive_format: 'zip',
+              });
+              break;
+            } catch (err) {
+              core.warning(`Download attempt ${i}/${maxAttempts} for ${name} failed: ${err.message}`);
+              if (i === maxAttempts) throw err;
+              await sleep(i * 5000);
+            }
+          }
+
+          fs.writeFileSync(`${process.env.GITHUB_WORKSPACE}/static-viz-${edition}.zip`, Buffer.from(download.data));
+
+    - name: Extract and check static-viz bundle (${{ inputs.edition }})
       shell: bash
       run: |
         set -euo pipefail
+        unzip -oq "static-viz-${{ inputs.edition }}.zip" -d .
+        rm -f "static-viz-${{ inputs.edition }}.zip"
         ls -la resources/frontend_client/app/dist
         test -s resources/frontend_client/app/dist/lib-static-viz.bundle.js
