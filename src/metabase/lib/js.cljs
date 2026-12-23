@@ -1269,7 +1269,7 @@
 
 (defn ^:export apply-new-query-defaults
   "Adds the default segment and the required filter to a new query that starts from a Table. Returns
-  `{query, needsValue}`; `needsValue` is the violation, `{table, column}`, when the rule has no default value."
+  `{query, needsValue}`; `needsValue` is the violation, `{table, column}`, of the returned query, or null."
   [a-query]
   (let [{defaulted :query, :keys [needs-value]} (lib.core/apply-new-query-defaults a-query)]
     #js {:query      defaulted
@@ -1285,7 +1285,7 @@
 
 (defn ^:export required-filter-violation
   "Returns `{table, column}` when `a-query` starts from a Table whose required filter is in effect and has no
-  first-stage filter on the required field, or `null`."
+  first-stage filter, or `null`."
   [a-query]
   (some-> (lib.core/required-filter-violation a-query) required-filter-violation->js))
 

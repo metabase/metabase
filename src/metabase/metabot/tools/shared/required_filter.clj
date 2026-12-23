@@ -10,22 +10,20 @@
   no required field or the user cannot see it. `segment-ref` returns the text that identifies `segment` in a query."
   [field {:keys [field_id field_display_name default_filter] :as required-filter} segment segment-ref]
   (str/join " " (cond-> []
-                  (and field (not required-filter))
-                  (conj (str "New queries on this table need a filter on a column the user cannot access, so the user "
-                             "cannot start a new query from this table and should use saved questions or queries "
-                             "built on them."))
+                  field
+                  (conj "Queries on this table must have a filter. It can be on any column.")
 
                   required-filter
-                  (conj (format "Queries on this table must filter on the field \"%s\" (id %d)."
-                                field_display_name field_id))
+                  (conj (format "The preferred column is \"%s\" (id %d)." field_display_name field_id))
 
                   default_filter
-                  (conj (format (str "Its default filter is \"%s\". The query-building tools add it when a new query "
-                                     "has no filter on the field, but the query of a saved question must contain it.")
+                  (conj (format (str "Its default filter is \"%s\". The query-building tools add it only when a new "
+                                     "query has no filter or segment, and the query of a saved question must contain "
+                                     "a filter.")
                                 default_filter))
 
-                  (and required-filter (not default_filter))
-                  (conj "There is no default value, so add a filter on it yourself.")
+                  (and field (not default_filter))
+                  (conj "The query-building tools add no filter, so add one yourself.")
 
                   segment
                   (conj (format (str "New queries on this table start with the segment \"%s\" (%s): add it, "

@@ -172,13 +172,16 @@
   [rule]
   (mt/user-http-request :crowberto :put 200 (str "table/" (mt/id :orders)) rule))
 
-(defn- question-xray-filters
-  "How often each list of first-stage filters, without uuids, occurs among the orders cards of the x-ray of `card-id`."
-  [card-id]
-  (->> (mt/user-http-request :crowberto :get 200 (format "automagic-dashboards/question/%d" card-id))
-       orders-card-filters
-       (walk/postwalk #(cond-> % (map? %) (dissoc :lib/uuid)))
-       frequencies))
+(defn- filter-frequencies
+  "How often each of `card-filters`, lists of first-stage filters, occurs without its uuids."
+  [card-filters]
+  (frequencies (walk/postwalk #(cond-> % (map? %) (dissoc :lib/uuid)) card-filters)))
+
+(defn- xray-filters
+  "The [[filter-frequencies]] of the orders cards of the x-ray at `path`."
+  [path]
+  (let [dashboard (mt/user-http-request :crowberto :get 200 (str "automagic-dashboards/" path))]
+    (filter-frequencies (orders-card-filters dashboard))))
 
 (deftest required-filter-defaults-xray-test
   (with-rollback-only-transaction
@@ -194,8 +197,19 @@
                      {:dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                                          (lib/filter (lib/> created-at "2016-01-01"))
                                          (lib/aggregate (lib/count))
+                                         (lib/breakout (lib/with-temporal-bucket created-at :month)))}
+                     :model/Card    {quantity-card-id :id}
+                     {:dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                         (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :quantity)) 2))
+                                         (lib/aggregate (lib/count))
                                          (lib/breakout (lib/with-temporal-bucket created-at :month)))}]
-        (let [question-filters-with-no-rule (question-xray-filters card-id)]
+        (let [question-path                 (format "question/%d" card-id)
+              quantity-question-path        (format "question/%d" quantity-card-id)
+              segment-path                  (format "segment/%d" quantity-segment-id)
+              question-filters-with-no-rule (xray-filters question-path)
+              quantity-filters-with-no-rule (xray-filters quantity-question-path)
+              segment-filters-with-no-rule  (xray-filters segment-path)
+              table-filters-with-no-rule    (xray-filters (format "table/%d" (mt/id :orders)))]
           (testing "a Table with no rule: cards get no default filter and no segment"
             (let [card-filters (orders-card-filters (table-xray! 200))]
               (is (some #(empty? (created-at-filters %)) card-filters))
@@ -214,21 +228,29 @@
               (testing "saving the dashboard succeeds"
                 (is (=? {:id pos-int?}
                         (mt/user-http-request :crowberto :post 200 "dashboard/save" dashboard))))))
-          (testing "a segment x-ray of a segment on quantity: every card on orders gets the default filter only"
-            (let [card-filters (orders-card-filters
-                                (mt/user-http-request :crowberto :get 200
-                                                      (format "automagic-dashboards/segment/%d" quantity-segment-id)))]
-              (is (seq card-filters))
-              (doseq [filters card-filters]
-                (is (=? [(default-created-at-filter)]
-                        (created-at-filters filters)))
-                (is (not (has-segment? filters segment-id))))))
+          (testing "a segment x-ray of a segment on quantity: no filter or segment is added"
+            (is (seq segment-filters-with-no-rule))
+            (is (= segment-filters-with-no-rule (xray-filters segment-path))))
           (testing "a question x-ray of a question with a filter on created_at: no filter or segment is added"
             (is (seq question-filters-with-no-rule))
-            (is (= question-filters-with-no-rule (question-xray-filters card-id))))
-          (testing "no default value: a 400 that names the Table and the field"
+            (is (= question-filters-with-no-rule (xray-filters question-path))))
+          (testing "a question x-ray of a question with a filter on quantity: no filter or segment is added"
+            (is (seq quantity-filters-with-no-rule))
+            (is (= quantity-filters-with-no-rule (xray-filters quantity-question-path))))
+          (testing "no default value: every card on orders gets the default segment, and the x-ray succeeds"
             (set-orders-rule! {:required_filter_default nil})
-            (is (= "Queries on Orders need a filter on Created At."
+            (let [card-filters (orders-card-filters (table-xray! 200))]
+              (is (seq card-filters))
+              (doseq [filters card-filters]
+                (is (has-segment? filters segment-id)))
+              (testing "and no default filter"
+                (is (= table-filters-with-no-rule
+                       (filter-frequencies
+                        (map (fn [filters] (seq (remove #(has-segment? [%] segment-id) filters)))
+                             card-filters)))))))
+          (testing "no default value and no default segment: a 400 that names the Table"
+            (set-orders-rule! {:default_segment_id nil})
+            (is (= "Queries on Orders need a filter."
                    (table-xray! 400)))))))))
 
 (defn- comparison-side-filters
@@ -290,7 +312,7 @@
                   (is (has-segment? filters segment-id)))))))))))
 
 (deftest required-filter-no-default-query-xray-test
-  (testing "no default value: an x-ray of a query with an aggregation gets the 400 that names the Table and the field"
+  (testing "no default value: an x-ray of a query with an aggregation gets the 400 that names the Table"
     (with-rollback-only-transaction
       (let [mp    (mt/metadata-provider)
             query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
@@ -301,7 +323,7 @@
           (doseq [[description path] [["a question"      (str "question/" card-id)]
                                       ["an ad-hoc query" (str "adhoc/" (magic.util/encode-base64-json query))]]]
             (testing description
-              (is (= "Queries on Orders need a filter on Created At."
+              (is (= "Queries on Orders need a filter."
                      (mt/user-http-request :crowberto :get 400 (str "automagic-dashboards/" path)))))))))))
 
 (deftest segment-xray-test
@@ -719,24 +741,23 @@
                                                                           :creator-id (mt/user->id :crowberto)}]))
             linked-dashboard! #(mt/user-http-request :crowberto :get %
                                                      (format "automagic-dashboards/model_index/%d/primary_key/1"
-                                                             (:id model-index)))]
+                                                             (:id model-index)))
+            filters-with-no-rule (filter-frequencies (orders-card-filters (linked-dashboard! 200)))]
         (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
                            :required_filter_default  required-filter-default
                            :default_segment_id       segment-id})
-        (testing (str "every card on orders gets the filter on the record and the default filter, and not the "
+        (testing (str "every card on orders gets the filter on the record, and neither the default filter nor the "
                       "default segment")
           (let [card-filters (orders-card-filters (linked-dashboard! 200))]
             (is (seq card-filters))
             (doseq [filters card-filters]
               (is (=? [["=" {} ["field" {} (mt/id :orders :product_id)] 1]]
-                      (filter #(= "=" (first %)) filters)))
-              (is (=? [(default-created-at-filter)]
-                      (created-at-filters filters)))
-              (is (not (has-segment? filters segment-id))))))
-        (testing "no default value: a 400 that names the Table and the field"
-          (set-orders-rule! {:required_filter_default nil})
-          (is (= "Queries on Orders need a filter on Created At."
-                 (linked-dashboard! 400))))))))
+                      (filter #(= "=" (first %)) filters))))
+            (is (= filters-with-no-rule (filter-frequencies card-filters)))))
+        (testing "no default value and no default segment: the filter on the record satisfies the rule"
+          (set-orders-rule! {:required_filter_default nil
+                             :default_segment_id      nil})
+          (is (seq (orders-card-filters (linked-dashboard! 200)))))))))
 
 (defn- linked-pk-filter-values
   "For every query card in `dashcards` (MBQL 5 over the wire), the value its `=` filter on one of `fk-field-ids`

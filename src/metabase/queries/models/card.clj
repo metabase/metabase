@@ -1850,8 +1850,8 @@
   "Throw the error of Lib's `required-filter-violation-error` for the first of `queries`, each a query and the stored
   Card it replaces or nil, that breaks this rule:
 
-  - a query that starts from a Table with a required filter in effect has a first-stage filter on the required field,
-    unless its stored Card is pre-existing for the Table"
+  - a query that starts from a Table with a required filter in effect has a first-stage filter, unless its
+    stored Card is pre-existing for the Table"
   [queries]
   (when-let [violation (some (fn [[violation before]]
                                (when (and violation
@@ -1861,7 +1861,7 @@
                                  violation))
                              (map vector (required-filter-violations (mapv first queries)) (map second queries)))]
     (analytics/inc! :metabase-required-filter/rejections {:source "question-save"})
-    (throw (lib/required-filter-violation-error violation (perms/sandbox-keeps-field? (:field violation))))))
+    (throw (lib/required-filter-violation-error violation))))
 
 (defn- insert-cards!
   "Inserts `rows`, the checked new Cards of one batch, and what depends on them, and returns the new Cards."
@@ -2505,8 +2505,8 @@
 
 (mu/defn update-cards! :- :nil
   "Apply `updates`, each the `:id` of a Card with the columns to give it, which may differ from one to the next, after
-  checking that each can go where it is put and, on a user's write, that a changed query has a filter on the required
-  field of the Table it starts from unless the Card is pre-existing for that Table, in one pass that reads the Cards,
+  checking that each can go where it is put and, on a user's write, that a changed query has a filter when the Table
+  it starts from requires one unless the Card is pre-existing for that Table, in one pass that reads the Cards,
   what their changes need to know and the rows that depend on them together and writes the Cards that get the same
   changes with one statement, publishing the event of the writes as the last step with the `:context` of `opts`, such as
   `{:archived-with [:model/Dashboard 1]}` for the Cards that the archive of Dashboard 1 carries."

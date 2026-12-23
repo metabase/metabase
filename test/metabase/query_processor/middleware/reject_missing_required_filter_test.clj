@@ -22,7 +22,7 @@
    [toucan2.core :as t2]))
 
 (def ^:private missing-filter-message
-  #"Queries on Orders need a filter on Created At\.")
+  #"Queries on Orders need a filter\.")
 
 (defn- orders-rule-provider
   "A metadata provider where `orders` has a required filter on `created_at`, merged with `extra`."
@@ -44,11 +44,6 @@
     (catch clojure.lang.ExceptionInfo e
       e)))
 
-(defn- rejected?
-  "Whether running `query` against `mp` throws the error for a missing required filter."
-  [mp query]
-  (boolean (some->> (missing-filter-error mp query) ex-message (re-find missing-filter-message))))
-
 (defn- created-at-filter []
   (mt/$ids orders [:> $created_at "1900-01-01"]))
 
@@ -62,17 +57,22 @@
                                            (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :created_at))
                                                               "1900-01-01"))))}]})]
     (mt/with-current-user (mt/user->id :crowberto)
-      (testing "a query on orders with no filter on created_at gets a 400 that names the Table and the field"
+      (testing "a query on orders with no filter gets a 400 that names the Table"
         (let [e (missing-filter-error mp (mt/mbql-query orders {:limit 1}))]
           (is (some->> e ex-message (re-find missing-filter-message)))
           (is (=? {:status-code 400
                    :table-id    (mt/id :orders)
-                   :field-id    (mt/id :orders :created_at)}
+                   :field-id    (symbol "nil #_\"key is not present.\"")}
                   (ex-data e)))))
       (testing "a first-stage filter on created_at satisfies the rule"
         (is (= 1 (count (run mp (mt/mbql-query orders {:filter (created-at-filter), :limit 1}))))))
-      (testing "a segment that filters on created_at does not satisfy the rule: the check runs before segments expand"
-        (is (rejected? mp (mt/mbql-query orders {:filter [:segment 1], :limit 1})))))))
+      (doseq [[desc filter-clause] [["a filter on another column"
+                                     (lib/> (lib.metadata/field mp (mt/id :orders :total)) 0)]
+                                    ["a segment" (lib.metadata/segment mp 1)]]]
+        (testing (str desc " satisfies the rule")
+          (is (= 1 (count (run mp (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                      (lib/filter filter-clause)
+                                      (lib/limit 1)))))))))))
 
 (deftest ^:parallel no-rule-app-db-statement-test
   (testing "with no rule, the check runs no app DB statement"
@@ -142,7 +142,7 @@
    (fn []
      (let [query (unfiltered-orders-query)]
        (doseq [[endpoint body context] (dataset-requests query)]
-         (testing (str "POST /api/" endpoint " responds with a 400 and a message that names the Table and the field")
+         (testing (str "POST /api/" endpoint " responds with a 400 and a message that names the Table")
            (is (=? {:status 400
                     :body   {:status           "failed"
                              :context          context
@@ -185,11 +185,11 @@
   (t/minus (t/offset-date-time) (t/days 1)))
 
 (defn- missing-filter-response
-  "The 400 response of [[http-error]] that names `table-name` and Created At."
+  "The 400 response of [[http-error]] that names `table-name`."
   [table-name]
   {:status 400
    :body   {:status "failed"
-            :error  (format "Queries on %s need a filter on Created At." table-name)}})
+            :error  (format "Queries on %s need a filter." table-name)}})
 
 (deftest edited-question-runs-test
   (testing "an unfiltered query on orders that names a pre-existing question on orders runs, pivots and downloads"
