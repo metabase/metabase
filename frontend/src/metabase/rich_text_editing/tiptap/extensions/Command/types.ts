@@ -7,6 +7,8 @@ export interface CommandOption {
   icon?: IconName;
   text?: string;
   label: string;
+  /** More search terms for the option. The menu does not show them. */
+  aliases?: string[];
   command: string;
   isAllowedAtPosition?: (editor: Editor) => boolean;
 }

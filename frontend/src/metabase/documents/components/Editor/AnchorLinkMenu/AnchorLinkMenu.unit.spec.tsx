@@ -22,7 +22,12 @@ describe("AnchorLinkMenu", () => {
   it("renders AnchorLinkButton with correct URL", () => {
     const url = "http://example.com/document/1#block-123";
     render(
-      <AnchorLinkMenu url={url} show={true} style={{ position: "absolute" }} />,
+      <AnchorLinkMenu
+        blockId="block-123"
+        url={url}
+        show={true}
+        style={{ position: "absolute" }}
+      />,
     );
 
     const button = screen.getByRole("button", { name: /copy link/i });
@@ -32,7 +37,12 @@ describe("AnchorLinkMenu", () => {
   it("renders into a portal in document.body", () => {
     const url = "http://example.com/document/1#block-123";
     render(
-      <AnchorLinkMenu url={url} show={true} style={{ position: "absolute" }} />,
+      <AnchorLinkMenu
+        blockId="block-123"
+        url={url}
+        show={true}
+        style={{ position: "absolute" }}
+      />,
     );
 
     // Menu should be portaled to document.body
@@ -46,6 +56,7 @@ describe("AnchorLinkMenu", () => {
     const url = "http://example.com/document/1#block-123";
     render(
       <AnchorLinkMenu
+        blockId="block-123"
         url={url}
         show={false}
         style={{ position: "absolute" }}
@@ -64,6 +75,7 @@ describe("AnchorLinkMenu", () => {
     const ref = jest.fn();
     render(
       <AnchorLinkMenu
+        blockId="block-123"
         url={url}
         show={true}
         style={{ position: "absolute" }}

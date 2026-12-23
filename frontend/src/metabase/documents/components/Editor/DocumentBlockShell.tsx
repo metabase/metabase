@@ -60,6 +60,7 @@ export const DocumentBlockShell = ({
         <>
           {isHeading && (
             <AnchorLinkMenu
+              blockId={_id}
               ref={anchorRefs.setFloating}
               show={hovered}
               style={anchorFloatingStyles}

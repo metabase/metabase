@@ -1,11 +1,12 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
+import { useMergedRef } from "@mantine/hooks";
 import { createDocument } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 import { Placeholder } from "@tiptap/extension-placeholder";
 import type { JSONContent, Editor as TiptapEditor } from "@tiptap/react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import cx from "classnames";
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useLatest, usePrevious } from "react-use";
 import { t } from "ttag";
 
@@ -42,6 +43,7 @@ import { Box, Center, Loader } from "metabase/ui";
 
 import { CardEmbed } from "../editor-extensions/CardEmbed/CardEmbedNode";
 
+import { BlockInsertMenu } from "./BlockInsertMenu";
 import { DocumentBlockShell } from "./DocumentBlockShell";
 import { DocumentCommandSuggestion } from "./DocumentCommandSuggestion";
 import {
@@ -104,6 +106,11 @@ export interface EditorProps {
   editorContainerRef?: React.RefObject<HTMLDivElement | null>;
   hostOverride?: Partial<DocumentEditorHost>;
   placeholder?: string;
+  /**
+   * Shows a "+" button in the left gutter of the hovered block, which adds a
+   * block. The host must have about 4rem of free space to the left of the content.
+   */
+  withBlockInsertMenu?: boolean;
 }
 
 export const Editor: React.FC<EditorProps> = React.memo(
@@ -118,6 +125,7 @@ export const Editor: React.FC<EditorProps> = React.memo(
     editorContainerRef,
     hostOverride,
     placeholder,
+    withBlockInsertMenu = false,
   }) => {
     const siteUrl = useSelector((state) => getSetting(state, "site-url"));
     const { getState } = useStore();
@@ -238,6 +246,11 @@ export const Editor: React.FC<EditorProps> = React.memo(
       }
     }, [editor, editable]);
 
+    const [contentElement, setContentElement] = useState<HTMLDivElement | null>(
+      null,
+    );
+    const contentRef = useMergedRef(editorContainerRef, setContentElement);
+
     useCardEmbedsTracking(editor, onCardEmbedsChange);
     useQuestionSelection(editor, onQuestionSelect);
 
@@ -260,7 +273,7 @@ export const Editor: React.FC<EditorProps> = React.memo(
         <Box className={cx(S.editor, DND_IGNORE_CLASS_NAME)}>
           <Box
             className={S.editorContent}
-            ref={editorContainerRef}
+            ref={contentRef}
             onClick={(e) => {
               // Focus editor when clicking on empty space
               const target = e.target;
@@ -304,6 +317,9 @@ export const Editor: React.FC<EditorProps> = React.memo(
                   BUBBLE_MENU_DISALLOWED_FULLY_SELECTED_NODES
                 }
               />
+            )}
+            {editable && withBlockInsertMenu && (
+              <BlockInsertMenu editor={editor} container={contentElement} />
             )}
             <Box pos="absolute" top={0} left={0} w="100%">
               <Box className={S.editorContentInner} pos="relative">

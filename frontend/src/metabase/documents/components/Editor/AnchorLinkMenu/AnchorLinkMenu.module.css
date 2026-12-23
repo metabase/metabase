@@ -8,6 +8,7 @@
   }
 }
 
-.visible {
+.visible,
+.anchorLinkMenu[data-anchor-pinned] {
   opacity: 1;
 }

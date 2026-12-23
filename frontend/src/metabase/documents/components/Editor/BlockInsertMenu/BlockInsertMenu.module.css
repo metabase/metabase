@@ -1,0 +1,21 @@
+.gutter {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-right: var(--mantine-spacing-sm);
+  transform: translate(-100%, -50%);
+  cursor: default;
+  user-select: none;
+}
+
+/* The "Copy link" button of a heading is between the heading and the gutter */
+.heading {
+  padding-right: 2.5rem;
+}
+
+@media print {
+  .gutter {
+    display: none;
+  }
+}
