@@ -54,16 +54,18 @@ blood build --release check_modules.main -o ./check_modules
 
 Measured on Apple M4 Max (16 cores, 64 GB RAM), commit `30bcd5161ff` (247 modules, 2,576 `.clj`/`.cljc` source files, 667 KB standalone release binary):
 
-| Tool / Command | Scope | Wall-clock | vs Blood | Peak RSS |
+| Tool / Command | Scope | Wall-clock | vs Blood (warm) | Peak RSS |
 |---|---|---:|---:|---:|
-| **`bin/check-modules/check_modules --root .`** (Blood) | **All 18 checks, 2,576 files** | **38.8 ms** median (36.4 ms min) | **1× (this tool)** | **15.2 MB** |
+| **`bin/check-modules/check_modules --root .`** (Blood, warm FS cache) | **All 18 checks, 2,576 files** | **38.8 ms** median (36.4 ms min) | **1× (this tool)** | **15.2 MB** |
+| **`bin/check-modules/check_modules --root .`** (Blood, cold FS cache) | **All 18 checks, 2,576 files** | **82–142 ms** | 2.1–3.7× | **15.2 MB** |
 | `./bin/mage modules-tree` (Babashka) | Reads `config.edn` only (no `.clj` scan) | 193.4 ms median | **5.0× slower** | 110 MB (7.2×) |
 | `./bin/bb` `rewrite-clj` + `pmap` (Babashka floor) | Parse `config.edn` + 2,576 files only (0 checks) | 3,360 ms (3.36 s) | **86.6× slower** | 1,227 MB (80.9×) |
 | `modules-test` + `module-cycles-test` (warm JVM, test body only) | Exact equivalent checks | 6,054 ms (6.05 s) | **156× slower** | 9,585 MB (632×) |
 | `./bin/mage kondo-ratchets` (Babashka + `clj-kondo`) | Kondo + module ratchets | 16,050 ms (16.05 s) | **414× slower** | 1,241 MB (81.8×) |
 | `clojure -X:... :only '[metabase.core.modules-test metabase.core.module-cycles-test]'` (cold CLI) | Exact equivalent checks | 36,060 ms (36.06 s) | **929× slower** | 9,585 MB (632×) |
 | `clj-kondo --lint src enterprise/backend/src` (GraalVM native) | Full kondo lint (includes module hooks) | 36,190 ms (36.19 s) | **933× slower** | 2,830 MB (186×) |
-| `./bin/mage project-tests modules` (cold CLI) | Full `modules` suite (6 test namespaces) | 57,170 ms (57.17 s) | **1,473× slower** | 10,102 MB (666×) |
+| `./bin/mage project-tests modules` (after #91112) | Full `modules` suite (6 test namespaces) | 39,070 ms (39.07 s) | **1,007× slower** | 9,494 MB (626×) |
+| `./bin/mage project-tests modules` (on `master` before #91112) | Full `modules` suite (6 test namespaces) | 55,670–57,170 ms (~56 s) | **~1,450× slower** | 10,102 MB (666×) |
 
 Single-file incremental pre-commit check (`src/metabase/actions/core.clj`):
 
