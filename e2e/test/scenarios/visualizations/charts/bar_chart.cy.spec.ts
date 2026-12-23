@@ -113,7 +113,11 @@ describe("scenarios > visualizations > bar chart", () => {
         query: {
           "source-table": ORDERS_ID,
           aggregation: [
-            ["sum", ["field", ORDERS.TOTAL, null]],
+            [
+              "aggregation-options",
+              ["sum", ["field", ORDERS.TOTAL, null]],
+              { name: "sum", "display-name": "Sum of Total" },
+            ],
             ["sum", ["field", ORDERS.TOTAL, null]],
           ],
           breakout: [
@@ -135,22 +139,14 @@ describe("scenarios > visualizations > bar chart", () => {
       H.openNotebook();
 
       H.getNotebookStep("summarize")
-        .findByTestId("aggregate-step")
-        .findAllByTestId("notebook-cell-item")
-        .first()
-        .click();
-
-      cy.findByLabelText("Back").click();
-
-      H.popover().findByText("Custom Expression").click();
-
-      // The editor formats the opened expression asynchronously and takes
-      // focus on mount; editing the name before that sends keys to the editor.
-      H.CustomExpressionEditor.value().should("equal", "Sum([Total])");
-      H.CustomExpressionEditor.shouldBeFocused();
-
-      H.CustomExpressionEditor.nameInput().clear().type("Sum");
-      H.popover().button("Update").click();
+        .findByRole("group", { name: "Sum of Total" })
+        .dblclick();
+      cy.findByRole("textbox", { name: "Rename Sum of Total" })
+        .clear()
+        .type("Sum{enter}");
+      H.getNotebookStep("summarize")
+        .findByRole("group", { name: "Sum" })
+        .should("be.visible");
 
       H.saveSavedQuestion();
 

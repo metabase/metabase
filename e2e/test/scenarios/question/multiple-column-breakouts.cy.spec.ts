@@ -612,23 +612,17 @@ describe("scenarios > question > multiple column breakouts", () => {
 
           cy.log("add a post-aggregation expression for the first column");
           H.getNotebookStep("summarize").button("Custom column").click();
-          H.enterCustomColumnDetails({
+          H.applyNotebookExpression({
             formula: expression1,
             name: "Expression1",
-            format: true,
-            allowFastSet: true,
           });
-          H.popover().button("Done").click();
 
           cy.log("add a post-aggregation expression for the second column");
           H.getNotebookStep("expression", { stage: 1 }).icon("add").click();
-          H.enterCustomColumnDetails({
+          H.applyNotebookExpression({
             formula: expression2,
             name: "Expression2",
-            blur: true,
-            allowFastSet: true,
           });
-          H.popover().button("Done").click();
 
           cy.log("assert query results");
           H.visualize();
