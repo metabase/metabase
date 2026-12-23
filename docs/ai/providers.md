@@ -36,15 +36,19 @@ Supported models:
 | Claude Opus 4.8   | `claude-opus-4-8`            | 1,000,000               |
 | Claude Opus 5     | `claude-opus-5`              | 1,000,000               |
 | Claude Opus 5.5   | `claude-opus-5-5`            | 1,000,000               |
+| Claude Opus 5.6   | `claude-opus-5-6`            | 1,000,000               |
 | Claude Sonnet 4.5 | `claude-sonnet-4-5-20250929` | 200,000                 |
 | Claude Sonnet 4.6 | `claude-sonnet-4-6`          | 1,000,000               |
 | Claude Sonnet 5   | `claude-sonnet-5`            | 1,000,000               |
 | Claude Sonnet 5.5 | `claude-sonnet-5-5`          | 1,000,000               |
+| Claude Sonnet 5.6 | `claude-sonnet-5-6`          | 1,000,000               |
 
 Credentials:
 
 - **API key** (required). [Where do I find this?](https://platform.claude.com/settings/keys) You can also set it with the environment variable `MB_LLM_ANTHROPIC_API_KEY`.
 - **API base URL** (advanced). Defaults to `https://api.anthropic.com`. You can also set it with the environment variable `MB_LLM_ANTHROPIC_API_BASE_URL`.
+
+Claude Opus 5.6 requires 30-day data retention. If your Anthropic organization uses zero data retention, requests to it fail unless Anthropic has approved your organization for it.
 
 ## OpenAI
 
@@ -222,9 +226,11 @@ Supported models:
 | Claude Opus 4.6   | `anthropic/claude-opus-4-6`           |
 | Claude Opus 5     | `anthropic/claude-opus-5`             |
 | Claude Opus 5.5   | `anthropic/claude-opus-5-5`           |
+| Claude Opus 5.6   | `anthropic/claude-opus-5-6`           |
 | Claude Sonnet 4.6 | `anthropic/claude-sonnet-4-6`         |
 | Claude Sonnet 5   | `anthropic/claude-sonnet-5`           |
 | Claude Sonnet 5.5 | `anthropic/claude-sonnet-5-5`         |
+| Claude Sonnet 5.6 | `anthropic/claude-sonnet-5-6`         |
 | Gemini 3.5 Flash  | `google/gemini-3.5-flash`             |
 | Gemini 3.6 Flash  | `google/gemini-3.6-flash`             |
 | Gemini 3.7 Flash  | `google/gemini-3.7-flash`             |
@@ -240,6 +246,8 @@ Credentials:
 - **API base URL** (advanced). Derived from the location when left at the global host. Defaults to `https://aiplatform.googleapis.com`. You can also set it with the environment variable `MB_LLM_GOOGLE_API_BASE_URL`.
 
 Google Gemini Enterprise needs either **Service account key file**, or **OAuth access token** and **Project ID**.
+
+Claude Opus 5.6 requires data sharing with Anthropic to be turned on for your Google Cloud project. Until it is, requests to it fail with a 403 permissions error.
 
 ### Connect an open model from Model Garden
 
@@ -337,7 +345,7 @@ If the model list is empty or shorter than you expect after connecting:
 
 ### Use an inference profile
 
-To use an [inference profile](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles.html), or a Claude model that isn't listed for your region, enter its ID or ARN in **Model ID**, like `eu.anthropic.claude-sonnet-4-6` or `us.anthropic.claude-haiku-4-5-20251001-v1:0`. That connection serves this model instead of the models above: connecting checks it by generating a single token, and the model picker offers it as the connection's only model. To use the models above too, add a second Amazon Bedrock provider without a model ID.
+To use an [inference profile](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles.html), or a Claude model that isn't listed for your region, enter its ID or ARN in **Model ID**, like `eu.anthropic.claude-sonnet-4-6` or `us.anthropic.claude-haiku-4-5-20251001-v1:0`. That connection serves this model instead of the models above: connecting checks it by generating a single token, and the model picker offers it as the connection's only model. To use the models above too, add a second Amazon Bedrock provider without a model ID. Claude Opus 5.6 and Claude Sonnet 5.6 are only available through an inference profile, for example `global.anthropic.claude-opus-5-6`.
 
 Metabase sends inference profile IDs, ARNs, and model IDs with a version suffix like `-v1:0` to `bedrock-runtime`, `https://bedrock-runtime.{region}.amazonaws.com`, instead of mantle. Through `bedrock-runtime`, Metabase only talks to Claude models, and it needs `bedrock:InvokeModelWithResponseStream` on the inference profile and on the foundation model in every region the profile routes to:
 
