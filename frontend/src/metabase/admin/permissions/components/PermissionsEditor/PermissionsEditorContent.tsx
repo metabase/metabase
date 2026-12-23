@@ -17,7 +17,10 @@ import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import { PermissionsEditorBreadcrumbs } from "./PermissionsEditorBreadcrumbs";
 
 export type PermissionsEditorContentProps = PermissionEditorType &
-  Pick<PermissionsTableProps, "onChange" | "onSelect" | "onAction"> & {
+  Pick<
+    PermissionsTableProps,
+    "onChange" | "onSelect" | "onAction" | "cellRightSection"
+  > & {
     onBreadcrumbsItemSelect?: (item: PermissionEditorBreadcrumb) => void;
     postHeaderContent?: ReactNode;
     preHeaderContent?: ReactNode;
@@ -34,6 +37,7 @@ export function PermissionsEditorContent({
   onChange,
   onSelect,
   onAction,
+  cellRightSection,
   postHeaderContent,
   preHeaderContent,
 }: PermissionsEditorContentProps) {
@@ -103,6 +107,7 @@ export function PermissionsEditorContent({
           onSelect={onSelect}
           onChange={onChange}
           onAction={onAction}
+          cellRightSection={cellRightSection}
           scrollElement={scrollElement}
           emptyState={
             <Box mt="7.5rem">

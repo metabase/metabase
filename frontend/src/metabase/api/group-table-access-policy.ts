@@ -3,6 +3,7 @@ import type {
   CopySandboxQuestionsResponse,
   GroupTableAccessPolicy,
   GroupTableAccessPolicyWrite,
+  SandboxUpgradeFailure,
   TranslateSandboxQueryRequest,
   TranslateSandboxQueryResponse,
 } from "metabase-types/api";
@@ -35,6 +36,13 @@ export const groupTableAccessPolicyApi = Api.injectEndpoints({
         method: "GET",
         url: "/api/mt/gtap",
         params,
+      }),
+      providesTags: () => [listTag("group-table-access-policy")],
+    }),
+    getSandboxUpgradeFailure: builder.query<SandboxUpgradeFailure, number>({
+      query: (id) => ({
+        method: "GET",
+        url: `/api/mt/gtap/${id}/failure`,
       }),
       providesTags: () => [listTag("group-table-access-policy")],
     }),
@@ -74,6 +82,7 @@ export const groupTableAccessPolicyApi = Api.injectEndpoints({
 export const {
   useListGroupTableAccessPoliciesQuery,
   useGetGroupTableAccessPolicyQuery,
+  useGetSandboxUpgradeFailureQuery,
   useCopySandboxQuestionsMutation,
   useValidateGroupTableAccessPolicyMutation,
   useTranslateSandboxQueryQuery,

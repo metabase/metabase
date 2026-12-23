@@ -19,6 +19,7 @@ import type {
   StructuredUserAttributes,
   Tenant,
   UnsavedCard,
+  UserAttributeKey,
 } from "metabase-types/api";
 import {
   isDimensionTarget,
@@ -171,12 +172,16 @@ const withNativeStageNumber = (target: ParameterTarget): ParameterTarget =>
     ? [target[0], target[1], { "stage-number": 0 }]
     : target;
 
+export const getAttributesWithoutTarget = (
+  remappings: AttributeRemappingsDraft,
+): UserAttributeKey[] =>
+  Object.entries(remappings)
+    .filter(([attribute, target]) => attribute !== "" && !Array.isArray(target))
+    .map(([attribute]) => attribute);
+
 export const hasRemappingWithoutTarget = (
   remappings: AttributeRemappingsDraft,
-) =>
-  Object.entries(remappings).some(
-    ([attribute, target]) => attribute !== "" && !Array.isArray(target),
-  );
+) => getAttributesWithoutTarget(remappings).length > 0;
 
 export const renderUserAttributesForSelect: SelectProps["renderOption"] = ({
   option,

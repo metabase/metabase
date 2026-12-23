@@ -52,6 +52,7 @@ const createOrdersPolicy = (
   },
   permission_id: null,
   questions: [],
+  upgrade_failure: null,
   ...policy,
 });
 
