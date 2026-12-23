@@ -351,15 +351,26 @@
   [n]
   (str "'" placeholder-char n placeholder-char "'"))
 
+(defn- tokens-with-call
+  "The tokens of `sql` as [[ast/tokenize]] gives them, each `[token call]`, `call` the name in upper case of the
+  function whose first argument begins with the token, or nil."
+  [sql dialect]
+  (let [tokens (ast/tokenize sql dialect)]
+    (map (fn [token [_ paren] [_ call]]
+           [token (when (= "(" paren) (some-> call u/upper-case-en))])
+         tokens
+         (cons nil tokens)
+         (list* nil nil tokens))))
+
 (defn- string-tokens
   "The string literals of `sql`, of any kind, in order: each with its `:type`, its `:text` as the tokenizer reads it,
-  its `:start` and `:end`, and `:raw`, the literal as written."
+  its `:start` and `:end`, `:raw`, the literal as written, and its `:call` (see [[tokens-with-call]])."
   [sql dialect]
   (into []
-        (keep (fn [[token-type text start end]]
+        (keep (fn [[[token-type text start end] call]]
                 (when (str/includes? token-type "STRING")
-                  {:type token-type :text text :start start :end end :raw (subs sql start end)})))
-        (ast/tokenize sql dialect)))
+                  {:type token-type :text text :start start :end end :raw (subs sql start end) :call call})))
+        (tokens-with-call sql dialect)))
 
 (defn- with-strings
   "`sql` with each of its [[string-tokens]] `tokens` replaced by the one of `replacements` at the same position, unless
@@ -383,7 +394,7 @@
 
 (defn- placeholders
   "A placeholder for each of the [[string-tokens]] `tokens` of `sql`, the same for the same literal, or nil for one that
-  the parser has to read: a date unit (`date_part('month', d)`), a JSON path, the number of `INTERVAL '3' MONTH`. A
+  the parser has to read: the field of `date_part('month', d)`, a JSON path, the number of `INTERVAL '3' MONTH`. A
   literal is one of those when its placeholder does not come back as a string of its own."
   [sql tokens dialect]
   (let [hidden   (map-indexed (fn [i {token-type :type}]
@@ -404,10 +415,11 @@
           tokens hidden)))
 
 (defn- kept?
-  "Whether the token `[token-type text start end]` of the SQL `rendered` is the author's string literal `token`: as
-  written, or, for one that the parser had to read, with the same text, also as the quoted name that MySQL takes from
-  `AS \"x\"`; with the unit of its `INTERVAL` added; or as the date unit that it names."
-  [{:keys [raw] author-text :text} hidden rendered [token-type text start end]]
+  "Whether the token `[token-type text start end]` of the SQL `rendered`, in `rendered-call`, is the author's string
+  literal: as written, or, for one that the parser had to read, with the same text, also as the quoted name that MySQL
+  takes from `AS \"x\"`, or with the unit of its `INTERVAL` added. The one string that may become another thing is the
+  field of `date_part`, which the parser writes as `EXTRACT(MONTH FROM d)`."
+  [{:keys [raw call] author-text :text} hidden rendered [[token-type text start end] rendered-call]]
   (or (= raw (subs rendered start end))
       (and (not hidden)
            ;; The text of an escape string does not tell `\\d` from `\d`.
@@ -422,12 +434,13 @@
                       (= author-text (first (str/split text #" ")))))
 
              :else
-             (and (re-matches #"[A-Za-z]+" author-text)
+             (and (= "DATE_PART" call)
+                  (= "EXTRACT" rendered-call)
                   (= text (u/upper-case-en author-text)))))))
 
 (defn- check-strings
-  "Throw unless `rendered` holds each of the author's string literals `tokens`, in order. It can hold others, which the
-  parser adds: the separator of `GROUP_CONCAT`, say."
+  "Throw unless `rendered` holds each of the author's string literals `tokens`, in order (see [[kept?]]). It can hold
+  others, which the parser adds: the separator of `GROUP_CONCAT`, say."
   [tokens hidden rendered dialect]
   (when (seq (reduce (fn [[[token hidden] & more :as left] rendered-token]
                        (cond
@@ -435,7 +448,7 @@
                          (kept? token hidden rendered rendered-token) more
                          :else                                        left))
                      (map vector tokens hidden)
-                     (ast/tokenize rendered dialect)))
+                     (tokens-with-call rendered dialect)))
     (throw (ast/python-error "ValueError" "the SQL cannot be written with the same string literals"))))
 
 (defn mutants
