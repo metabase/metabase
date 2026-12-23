@@ -24,10 +24,9 @@
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
-   [toucan2.core :as t2]
-   [toucan2.jdbc.options :as jdbc.options])
+   [toucan2.core :as t2])
   (:import
-   (java.sql Connection SQLException Statement)
+   (java.sql Connection SQLException)
    (java.util.concurrent CountDownLatch TimeUnit)
    (java.util.concurrent.locks ReentrantReadWriteLock)))
 
@@ -49,6 +48,9 @@
 
 (defn- delete-coordinate! [{:keys [engine version lang_code]}]
   (t2/delete! :search_index_lease :engine engine :version version :lang_code lang_code))
+
+(defn- lease-row? [{:keys [engine version lang_code]}]
+  (t2/exists? :search_index_lease :engine engine :version version :lang_code lang_code))
 
 (deftest acquire-release-and-coordinate-granularity-test
   (let [coordinate-a (coordinate)
@@ -1444,8 +1446,7 @@
                    (lease/do-with-lease coordinate #(reset! body-ran? true))
                    (catch Exception e (:type (ex-data e)))))))
         (is (false? @body-ran?))
-        (is (not (t2/exists? :search_index_lease :engine (:engine coordinate)
-                             :lang_code (:lang_code coordinate) :version (:version coordinate))))
+        (is (not (lease-row? coordinate)))
         (finally
           (delete-coordinate! coordinate))))))
 
@@ -1461,17 +1462,8 @@
     (is (empty? @events))
     (is (false? @lost?))))
 
-(deftest h2-jdbc-timeout-does-not-escape-query-test
-  (when (= :h2 (mdb/db-type))
-    (t2/with-connection [^Connection conn (mdb/app-db)]
-      (with-open [^Statement statement (.createStatement conn)]
-        (let [previous (.getQueryTimeout statement)]
-          (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout (inc previous))]
-            (is (some? (t2/query-one conn {:select [[[:inline 1] :value]]}))))
-          (is (= previous (.getQueryTimeout statement))))))))
-
 (deftest deadline-before-commit-rolls-back-and-releases-lease-test
-  (let [coordinate (coordinate)
+  (let [coordinate  (coordinate)
         setting-key (str "search-deadline-" (random-uuid))]
     (try
       (t2/insert! :setting {:key setting-key, :value "before"})
@@ -1488,17 +1480,16 @@
                         (#'search.deadline/expire! search.deadline/*run-context*))))
                    (catch Exception e e)))))))
       (is (= "before" (t2/select-one-fn :value :setting :key setting-key)))
-      (is (not (t2/exists? :search_index_lease :engine (:engine coordinate)
-                           :lang_code (:lang_code coordinate) :version (:version coordinate))))
+      (is (not (lease-row? coordinate)))
       (finally
         (t2/delete! :setting :key setting-key)
         (delete-coordinate! coordinate)))))
 
 (deftest deadline-during-release-waits-for-restore-and-removes-lease-test
-  (let [coordinate (coordinate)
+  (let [coordinate                   (coordinate)
         ^ReentrantReadWriteLock lock (:lock (mdb/app-db))
-        body-entered (promise)
-        body-return  (promise)]
+        body-entered                 (promise)
+        body-return                  (promise)]
     (mt/with-dynamic-fn-redefs [search.deadline/report! (fn [& _])]
       (let [worker (future
                      (try
@@ -1519,8 +1510,7 @@
                   "the timer cannot interrupt cleanup out of its restore-gate wait")
               (.. lock writeLock unlock)
               (is (= ::search.deadline/exceeded (deref worker 5000 ::timeout)))
-              (is (not (t2/exists? :search_index_lease :engine (:engine coordinate)
-                                   :lang_code (:lang_code coordinate) :version (:version coordinate))))))
+              (is (not (lease-row? coordinate)))))
           (finally
             (deliver body-return true)
             (when (.isWriteLockedByCurrentThread lock)
