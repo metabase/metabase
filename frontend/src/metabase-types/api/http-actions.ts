@@ -6,6 +6,7 @@ import type {
 import type { CollectionId } from "./collection";
 import type { BaseEntityId } from "./entity-id";
 import type { UserId, UserInfo } from "./user";
+import type { JSONValue } from "./util";
 
 export type HttpActionType = HttpAction["type"];
 
@@ -15,6 +16,8 @@ export type HttpActionBody =
   | { type: "json"; content: unknown }
   | { type: "form"; content: Record<string, string> }
   | { type: "text"; content: string }
+  /** `query` is sent as written; `variables` is filled in as a `json` body's content is. */
+  | { type: "graphql"; query: string; variables?: Record<string, unknown> }
   | { type: "none" };
 
 type HttpActionRunSettings = {
@@ -75,9 +78,21 @@ export type HttpActionResultField =
   | { type: HttpActionResultFieldType; path?: string }
   | { type: "enum"; path?: string; values: string[] };
 
+/**
+ * What makes a response with a success status a failure: the value at `path` isn't empty (missing, null, `false`, `""`,
+ * `[]` or `{}`), equals `equals` as JSON, or, with `absent`, is missing or null. It has `equals` or `absent`, not both.
+ */
+export type HttpActionFailureCondition = {
+  path: string;
+  equals?: JSONValue;
+  absent?: true;
+};
+
 export type HttpActionResponse = {
   success_status?: number[];
   error_message?: string;
+  /** With a `graphql` body, `[{path: "errors"}]` when absent; a list of the action's own, empty included, replaces it. */
+  failure_when?: HttpActionFailureCondition[];
   result?: Record<string, HttpActionResultField>;
 };
 
@@ -194,6 +209,8 @@ export type ActionTestResult = {
   error?: {
     message: string;
     "error-code": string;
+    /** The `failure_when` condition a success status matched, by its index in the list. */
+    "failure-condition"?: { index: number; path: string };
   };
 };
 

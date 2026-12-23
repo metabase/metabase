@@ -20,6 +20,10 @@ declare module "@codemirror/legacy-modes/mode/pug" {
   export { pug } from "../../../node_modules/@codemirror/legacy-modes/mode/pug";
 }
 
+declare module "@codemirror/legacy-modes/mode/simple-mode" {
+  export { simpleMode } from "../../../node_modules/@codemirror/legacy-modes/mode/simple-mode";
+}
+
 declare module "@codemirror/legacy-modes/mode/ruby" {
   export { ruby } from "../../../node_modules/@codemirror/legacy-modes/mode/ruby";
 }

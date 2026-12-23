@@ -3,7 +3,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase-enterprise.http-actions.parameter :as parameter]
-   [metabase-enterprise.http-actions.test-util :refer [crm-service-eid request-discount saved! thrown with-crm-service]]
+   [metabase-enterprise.http-actions.test-util :as http-actions.tu
+    :refer [call! crm-service-eid graphql-action request-discount saved! thrown with-crm-service]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.models :as http-request.models]
    [metabase.actions.core :as actions]
@@ -80,7 +81,36 @@
                                                                [:http_action :request :body :content :requested_by :note]
                                                                (str "token " secret))}]
         (testing k
-          (is (= {k message} (select-keys (import-errors! action) [k]))))))))
+          (is (= {k message} (select-keys (import-errors! action) [k])))))
+      (testing "nor in a GraphQL body's variables"
+        (is (=? {:http_action.request.body message}
+                (import-errors! (assoc-in (graphql-action nil) [:http_action :request :body :variables :team] secret))))))))
+
+(deftest failure-condition-test-run-only-test
+  (testing "a matched condition is named in the admin test's error, and not in the app's"
+    (http-actions.tu/do-with-http-action!
+     (assoc-in (request-discount) [:http_action :response]
+               {:error_message "error" :failure_when [{:path "ok" :equals false}]})
+     (constantly (http-actions.tu/json-response 200 {:ok false :error "not_in_channel"}))
+     (fn [action _requests]
+       (let [params {:deal_id 5 :discount_pct 10}]
+         (is (= {:message "not_in_channel" :error-code "upstream-rejected" :upstream-status 200}
+                (:body (call! :rasta 400 action params))))
+         (is (=? {:response {:status 200}
+                  :error    {:message           "not_in_channel"
+                             :error-code        "upstream-rejected"
+                             :failure-condition {:index 0 :path "ok"}}}
+                 (mt/user-http-request :crowberto :post 200 "ee/http-action/test"
+                                       {:action_id (:id action) :parameters params}))))))))
+
+(deftest graphql-defaults-test
+  (testing "an answer with data and errors fails by default"
+    (http-actions.tu/do-with-http-action!
+     (graphql-action {:result {:a {:path "data.a" :type "integer"}}})
+     (constantly (http-actions.tu/json-response 200 {:data {:a 1} :errors [{:message "x"}]}))
+     (fn [action _requests]
+       (is (= {:message "x" :error-code "upstream-rejected" :upstream-status 200}
+              (:body (call! :rasta 400 action {:team "ENG" :first 5}))))))))
 
 (def ^:private placement-message
   "The 400 message of an HTTP action outside the data actions namespace."

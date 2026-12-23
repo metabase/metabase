@@ -5,8 +5,10 @@
    [malli.error :as me]
    [metabase-enterprise.http-request.builtin-services :as builtin-services]
    [metabase-enterprise.http-request.models :as models]
+   [metabase-enterprise.http-request.response :as response]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase-enterprise.http-request.service :as http-request.service]
+   [metabase-enterprise.http-request.test-util :as http-request.tu]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase.app-db.core :as mdb]
    [metabase.events.test-util :as events.tu]
@@ -25,6 +27,13 @@
         (is (= [] (vec (http-request.service/service-problems service))))))
     (testing "each built-in has its own entity id"
       (is (apply distinct? (map :entity_id services))))))
+
+(deftest ^:parallel slack-failure-test
+  (testing "the built-in Slack service fails on Slack's 200 {ok: false}, with Slack's error as its message"
+    (let [{spec :response} (first (filter #(= "slack" (:builtin %)) (builtin-services/all)))
+          answer           (http-request.tu/response 200 {:ok false :error "channel_not_found"})]
+      (is (=? {:error-code "upstream-rejected" :upstream-status 200 :message "channel_not_found"}
+              (http-request.tu/thrown #(response/map-response spec answer [])))))))
 
 (def ^:private alpha
   {:builtin     "alpha"

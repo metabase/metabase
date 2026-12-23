@@ -2,6 +2,7 @@
   "What an HTTP action is: its definition merged with its service's, the check every write of one runs, and the
   secrets and variables it uses."
   (:require
+   [medley.core :as m]
    [metabase-enterprise.http-actions.definition :as definition]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
@@ -80,7 +81,9 @@
           merged  (merge-definition service definition)]
       (when-let [errors (not-empty (http-request/problem-errors (definition/effective-problems path merged)))]
         (throw (invalid errors)))
-      {:definition merged :variable-defaults (variable-defaults service)})))
+      {:definition        (m/assoc-some merged :response
+                                        (http-request/effective-response (:request merged) (:response merged)))
+       :variable-defaults (variable-defaults service)})))
 
 (defn resolve-action
   "What the HTTP `action` resolves to, `{:definition :variable-defaults}`: its definition merged with its service's, and the
