@@ -1,6 +1,9 @@
 import * as Lib from "metabase-lib";
 
-import { getPrimaryKeyColumns, withInputFields } from "./custom-column-preview";
+import {
+  withInputFields,
+  withPrimaryKeyColumns,
+} from "./custom-column-preview";
 import { getUniqueTitles } from "./summary-preview";
 import type { FilterPreviewSpec } from "./types";
 
@@ -78,15 +81,11 @@ export function getFilterPreview(
     );
   }, unfilteredQuery);
 
-  const primaryKeyColumns = getPrimaryKeyColumns(query, stageIndex);
-  const inputColumns = [
-    ...primaryKeyColumns,
-    ...getColumnsRead(query, stageIndex, filters).filter(
-      (column) =>
-        Lib.findMatchingColumn(query, stageIndex, column, primaryKeyColumns) ===
-        null,
-    ),
-  ];
+  const inputColumns = withPrimaryKeyColumns(
+    query,
+    stageIndex,
+    getColumnsRead(query, stageIndex, filters),
+  );
   // the projection adds every custom column of the stage on its own
   const projectedQuery = withInputFields(
     queryWithOutcomes,

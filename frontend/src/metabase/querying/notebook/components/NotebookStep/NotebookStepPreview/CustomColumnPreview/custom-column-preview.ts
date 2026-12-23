@@ -23,20 +23,11 @@ export function getCustomColumnPreview(
     return null;
   }
 
-  const readColumns = getColumnsReadByExpressions(
+  const inputColumns = withPrimaryKeyColumns(
     query,
     stageIndex,
-    expressions,
+    getColumnsReadByExpressions(query, stageIndex, expressions),
   );
-  const primaryKeyColumns = getPrimaryKeyColumns(query, stageIndex);
-  const inputColumns = [
-    ...primaryKeyColumns,
-    ...readColumns.filter(
-      (column) =>
-        Lib.findMatchingColumn(query, stageIndex, column, primaryKeyColumns) ===
-        null,
-    ),
-  ];
 
   const previewQuery = Lib.limit(
     withInputFields(query, stageIndex, inputColumns),
@@ -89,10 +80,27 @@ function getColumnsReadByExpressions(
 }
 
 /** All the primary key columns, because a key can span several columns. */
-export function getPrimaryKeyColumns(query: Lib.Query, stageIndex: number) {
+function getPrimaryKeyColumns(query: Lib.Query, stageIndex: number) {
   return Lib.fieldableColumns(query, stageIndex).filter((column) =>
     Lib.isPrimaryKey(column),
   );
+}
+
+/** The primary key columns first, then the read columns that aren't part of the key. */
+export function withPrimaryKeyColumns(
+  query: Lib.Query,
+  stageIndex: number,
+  readColumns: Lib.ColumnMetadata[],
+) {
+  const primaryKeyColumns = getPrimaryKeyColumns(query, stageIndex);
+  return [
+    ...primaryKeyColumns,
+    ...readColumns.filter(
+      (column) =>
+        Lib.findMatchingColumn(query, stageIndex, column, primaryKeyColumns) ===
+        null,
+    ),
+  ];
 }
 
 /**
