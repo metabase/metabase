@@ -219,10 +219,14 @@
   "Give every legacy `vNN.` major in the changelog its own deployment (`mjr0NN`) with an `x.NN.0.0` ran-version row, as
   if the database had been upgraded release by release: a single update run covers many majors but records only one
   deployment and one version, while the deployment-based rollback needs a boundary at every major. Version-less ids and
-  synthetic `legacy-version-tracking` marker rows keep their deployment. Any untracked deployment owning version-less
-  rows is recorded at the next release major above the highest legacy major (or the highest already-recorded release
-  major, if higher) so rollback targets stay accurate without recording `dev-version`. Version rows of deployments left
-  without any changelog row are removed. Idempotent."
+  synthetic `legacy-version-tracking` marker rows keep their deployment. In a full test replay, version-less changesets
+  share the first post-legacy major (currently 66), so migrating down to 66 undoes nothing. This grouping describes test
+  history only. Changesets from different releases can interleave on master, so one boundary per major cannot reconstruct
+  release history. To undo only the changes under test, see [[metabase.app-db.liquibase.rollback/rollback-to-deployment!]]
+  and [[metabase.app-db.schema-migrations-test/search-index-metadata-worktree-rollback-test]].
+
+  Untracked deployments with version-less rows use the first post-legacy major or the highest already-recorded release
+  major, whichever is higher. Version rows of deployments left without any changelog row are removed. Idempotent."
   [conn changelog-table]
   (let [rows         (jdbc/query {:connection conn} (format-sql {:select [:id :filename :deployment_id]
                                                                  :from   [(keyword changelog-table)]}))

@@ -29,8 +29,11 @@
   Boundaries at a legacy `vNN.` id omit `databasechangelog_version` so the loader backfills versions from those ids.
   Boundaries at a version-less id write `databasechangelog_version` rows: `mjrNNN` for each legacy major and
   [[metabase.app-db.snapshot-test-util/deployment-id]] for the version-less rows at `x.<major>.0.0`.
-  This supports the first version-less major (e.g. `v66`); a later version-less major needs per-major boundary
-  metadata so earlier version-less majors remain distinct rollback targets.
+  This groups all version-less changesets in the test history under the first post-legacy major (currently `v66`).
+  After a full replay, migrating down to 66 undoes nothing. Changesets from different releases can interleave on
+  master, so one boundary per major cannot reconstruct release history. To undo only the changes under test, see
+  [[metabase.app-db.liquibase.rollback/rollback-to-deployment!]] and
+  [[metabase.app-db.schema-migrations-test/search-index-metadata-worktree-rollback-test]].
 
   On an arm64 Mac, a fresh container of the amd64 `metabase/mariadb:10.6` image can have a stray `.cache` directory in
   its data directory. MariaDB lists it as a database named `#mysql50#.cache`, and a v65 precondition that scans every
@@ -101,8 +104,8 @@
                          (if (and (.next rs) (.getString rs 1))
                            (parse-long (subs (.getString rs 1) 3))
                            0))]
-    (when (> major (inc highest-legacy))
-      (throw (ex-info (format "Cannot generate %s snapshot yet: only the first version-less major (v%d) is supported without per-major version-less boundary metadata"
+    (when (not= major (inc highest-legacy))
+      (throw (ex-info (format "Cannot generate a %s snapshot at a version-less boundary. Use the first version-less major (v%d)."
                               version (inc highest-legacy))
                       {:version version, :major major, :highest-legacy highest-legacy})))
     (with-open [stmt (.prepareStatement conn "UPDATE DATABASECHANGELOG SET DATEEXECUTED = ?")]

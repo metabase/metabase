@@ -565,6 +565,11 @@
                   (partitions/manage-partitions conn now nil))
                 (is (= before (set (partitions/current-partitions conn))))))))))))
 
+(deftest version-less-snapshot-rejects-legacy-major-test
+  (mt/with-dynamic-fn-redefs [snapshot/through-changeset-id (constantly "ks9hno")]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"first version-less major \(v66\)"
+                          (generate/dump-snapshot! :h2 "v65" (t/offset-date-time "2026-11-28T00:00:00Z"))))))
+
 (deftest version-less-snapshot-generation-and-drift-test
   (testing "generating a version-less snapshot on H2 preserves version tracking, rollback, and matches a full replay"
     (let [version (first (filter #(nil? (versions/legacy-major (snapshot/through-changeset-id %)))
@@ -583,6 +588,9 @@
               (mt/with-dynamic-fn-redefs [snapshot/snapshot-file (constantly tmp-file)]
                 (snapshot/load-snapshot! conn :h2 version))
               (is (versions/versions-table-exists? conn))
+              (testing "the loaded snapshot matches scratch version tracking before backfill"
+                (is (= [] (invalid-deployment-versions conn)))
+                (is (= (:versions from-scratch) (versions-fingerprint conn))))
               (liquibase/with-liquibase [lb conn]
                 (let [db (.getDatabase lb)]
                   (is (= :valid (do (.validate lb) :valid)))
