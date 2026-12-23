@@ -7,9 +7,14 @@
   consumed on successful verification so one token cannot mint two sessions."
   (:require
    [buddy.sign.jwt :as jwt]
+   [metabase.session.db :as session.db]
    [metabase.session.settings :as session.settings]
    [metabase.util :as u]
-   [metabase.util.log :as log]))
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
+   [recognitum.core :as rek])
+  (:import
+   (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
 
@@ -43,35 +48,44 @@
   [user-id provider]
   (create-token user-id provider "mfa-enrollment" challenge-ttl-seconds))
 
-(defn- verify-token
-  "Helper for verifying a token's signature, expiry and `purpose`. Returns nil if the token is invalid, expired or
-  tampered with, or if the `:purpose` in its claims don't match what we expect.
-
-  Returns the claims map if successful."
-  [token expected-purpose]
+(defn- unsign
+  "The claims that this instance signed as `jwt`, or nil if it is invalid, expired or tampered with."
+  [jwt]
   (try
-    (let [claims (jwt/unsign token (session.settings/mfa-challenge-signing-key) {:alg :hs256})]
-      (if (= (:purpose claims) expected-purpose)
-        claims
-        (log/debugf "Invalid MFA token - unexpected :purpose %s (expected %s)"
-                    (:purpose claims) expected-purpose)))
+    (jwt/unsign jwt (session.settings/mfa-challenge-signing-key) {:alg :hs256})
     (catch Exception e
       (log/debug e "Invalid MFA token")
       nil)))
 
-;; NOTE: The `:purpose` claim checked by these verifiers is a critical check! If a `mfa-challenge` token were
-;; accepted by the enrollment API, an attacker with the password but not the MFA could bypass an existing MFA by
-;; using the challenge token to instead enroll their own authenticator instead.
-(defn verify-challenge-token
-  "Verify an `mfa-challenge` token's signature and expiry. Returns its claims map, or nil if
-  invalid/expired/tampered. Does NOT consume the `jti` — that happens only on successful
-  second-factor verification, so a user can retry codes on the same token."
-  [token]
-  (verify-token token "mfa-challenge"))
+;; NOTE: `purpose` is a critical check! If a `mfa-challenge` token were accepted by the enrollment API, an attacker with
+;; the password but not the MFA could bypass an existing MFA by using the challenge token to enroll their own
+;; authenticator instead.
+(rek/defproven LoginToken [jwt purpose user-id provider jti]
+  rek/checks
+  (signed [] "this instance signed these claims, for this purpose, and they have not expired"
+    (= {:purpose purpose, :user-id user-id, :provider provider, :jti jti}
+       (dissoc (unsign jwt) :exp)))
+  (jti [] "the token can be consumed" (string? jti))
+  (active [signed] "the account is active"
+    (true? (:is_active (session.db/user-login-status user-id)))))
 
-(defn verify-enrollment-token
-  "Verify an `mfa-enrollment` token's signature and expiry. Returns its claims map, or nil if
-  invalid/expired/tampered. Does NOT consume the `jti` — that happens only on successful
-  second-factor verification, so a user can retry codes on the same token."
-  [token]
-  (verify-token token "mfa-enrollment"))
+(defn verify-token
+  "The [[LoginToken]] signed as `jwt` for `purpose`, \"mfa-challenge\" or \"mfa-enrollment\". Throws the same 401 whichever
+  check fails. Does NOT consume the `jti`: that happens only on successful second-factor verification, so a user can
+  retry codes on the same token."
+  [jwt purpose]
+  (let [{:keys [user-id provider jti]} (unsign jwt)]
+    (try
+      (->LoginToken jwt purpose user-id provider jti)
+      (catch ExceptionInfo e
+        (if (= :recognitum/check-failed (:error (ex-data e)))
+          (throw (ex-info (tru "Authentication session expired. Please log in again.") {:status-code 401}))
+          (throw e))))))
+
+(defn check-token
+  "Returns `token` if it is a proven [[LoginToken]] for `purpose`, otherwise throws. Call it first in any function that
+  acts on a token."
+  [token purpose]
+  (when-not (and (instance? LoginToken token) (rek/sealed? token) (= purpose (::purpose token)))
+    (throw (ex-info "Expected a verified MFA login token" {:purpose purpose})))
+  token)

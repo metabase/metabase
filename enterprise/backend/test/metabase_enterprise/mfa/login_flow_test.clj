@@ -9,6 +9,8 @@
    [metabase-enterprise.mfa.totp :as totp]
    [metabase-enterprise.mfa.verification :as verification]
    [metabase.auth-identity.core :as auth-identity]
+   [metabase.channel.email :as channel.email]
+   [metabase.channel.settings :as channel.settings]
    [metabase.request.core :as request]
    [metabase.session.api :as api.session]
    [metabase.session.settings :as session.settings]
@@ -157,6 +159,36 @@
                                                {:challenge_token (:challenge_token challenge)
                                                 :code      code})]
         (is (nil? (get-in response [:cookies request/metabase-session-cookie :expires])))))))
+
+(deftest deactivated-user-is-not-emailed-a-code-test
+  (with-enrolled-rasta! [_secret]
+    (let [sent (atom [])]
+      (mt/with-dynamic-fn-redefs [channel.settings/email-configured?   (constantly true)
+                                  channel.email/send-message-or-throw! (fn [msg] (swap! sent conj msg))]
+        (let [{:keys [challenge_token]} (mt/client :post 200 "session" (mt/user->credentials :rasta))]
+          (t2/update! :model/User :id (mt/user->id :rasta) {:is_active false})
+          (try
+            (testing "a user deactivated after the password step gets the same 401 as a bad token"
+              (is (= (mt/client :post 401 "session/mfa/send-email-otp" {:challenge_token "bogus"})
+                     (mt/client :post 401 "session/mfa/send-email-otp" {:challenge_token challenge_token}))))
+            (is (= [] @sent))
+            (finally
+              (t2/update! :model/User :id (mt/user->id :rasta) {:is_active true}))))))))
+
+(deftest deactivated-user-cannot-enroll-test
+  (mt/with-premium-features #{:multi-factor-auth}
+    (mt/with-temporary-setting-values [mfa-enforcement :required]
+      (try
+        (let [{:keys [enrollment_token secret]} (mt/client :post 200 "session" (mt/user->credentials :rasta))]
+          (t2/update! :model/User :id (mt/user->id :rasta) {:is_active false})
+          (mt/client :post 401 "session/mfa/enroll" {:enrollment_token enrollment_token
+                                                     :code             (totp/generate-code secret)})
+          (testing "the refused request leaves the enrollment unconfirmed"
+            (is (=? {:confirmed_at nil}
+                    (t2/select-one :model/AuthIdentity :user_id (mt/user->id :rasta) :provider "totp")))))
+        (finally
+          (t2/update! :model/User :id (mt/user->id :rasta) {:is_active true})
+          (t2/delete! :model/AuthIdentity :user_id (mt/user->id :rasta) :provider "totp"))))))
 
 (deftest deactivated-user-cannot-verify-test
   (with-enrolled-rasta! [secret]

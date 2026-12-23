@@ -12,6 +12,7 @@
    [metabase.channel.email.messages :as messages]
    [metabase.mfa.settings]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.session.challenge :as session.challenge]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [potemkin :as p]))
@@ -38,16 +39,17 @@
   (gate/apply-mfa-gate provider login-result))
 
 (defenterprise verify-second-factor!
-  "Verify a second-factor code (TOTP, recovery, or emailed one-time code) for user-id, atomically
-  consuming it plus the challenge jti.
+  "Verify a second-factor code (TOTP, recovery, or emailed one-time code) for the user of `token`, a proven
+  \"mfa-challenge\" [[session.challenge/LoginToken]], atomically consuming the code plus the token's jti.
 
   Returns the AuthIdentity of the 2nd factor method verified, else nil.
 
   OSS fallback returns nil — OSS can never have issued a challenge token (the MFA gate lives in
   EE), so this is unreachable in practice."
   :feature :none
-  [user-id code jti]
-  (verification/verify-attempt! user-id code jti))
+  [token code]
+  (let [{::session.challenge/keys [user-id jti]} (session.challenge/check-token token "mfa-challenge")]
+    (verification/verify-attempt! user-id code jti)))
 
 (defenterprise start-enrollment!
   "Begin enrollment of a new authenticator for a user who is not currently enrolled, and attempting to log in.
@@ -64,8 +66,8 @@
   (enrollment/start-enrollment! user-id))
 
 (defenterprise confirm-enrollment!
-  "Complete enrollment of a new authenticator for a currently pending enrollment. Requires the `user-id` and `code`,
-  plus the single-use `jti` from a [[metabase.session.challenge/issue-enrollment-token]].
+  "Complete enrollment of a new authenticator for a currently pending enrollment. Requires the `code` and
+  `token`, a proven \"mfa-enrollment\" [[session.challenge/LoginToken]].
 
   On success, marks the enrollment as confirmed, consumes the OTP's time step (so it can't be reused), generates the
   recovery codes, and consumes the `jti` so it can't be reused either.
@@ -76,32 +78,34 @@
   Note that this actually requires the `:multi-factor-auth` feature. [[verify-second-factor!]] above will still verify
   existing OTPs after a downgrade, but we won't allow new enrollments. The OSS counterpart always returns nil."
   :feature :multi-factor-auth
-  [user-id code jti]
-  (enrollment/confirm-enrollment! user-id code jti))
+  [token code]
+  (let [{::session.challenge/keys [user-id jti]} (session.challenge/check-token token "mfa-enrollment")]
+    (enrollment/confirm-enrollment! user-id code jti)))
 
 (defenterprise send-mfa-email-otp!
-  "Generate + email a one-time fallback code for user-id's confirmed enrollment; rejects a jti that
-  already minted a session.
+  "Generate + email a one-time fallback code for the confirmed enrollment of the user of `token`, a proven
+  \"mfa-challenge\" [[session.challenge/LoginToken]]; rejects a token that already minted a session.
 
   OSS fallback throws (unreachable, as above)."
   :feature :none
-  [user-id jti]
-  ;; a token that already minted a session must not keep sending codes for its remaining TTL
-  (when (verification/jti-consumed? user-id jti)
-    (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                    {:status-code 401})))
-  (let [code       (or (verification/set-email-otp! user-id)
-                       ;; nil = no confirmed enrollment — same message, no oracle semantics
-                       (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                                       {:status-code 401})))
-        user-email (mfa.db/user-email user-id)]
-    (try
-      (messages/send-mfa-login-code-email! user-email code)
-      (catch Throwable e
-        (log/warnf "Failed to send MFA email OTP: %s" (ex-message e))
-        ;; don't tell an unauthenticated caller "the code exists but the email failed"
-        (throw (ex-info (tru "Failed to send the sign-in code. Please try again or contact your administrator.")
-                        {:status-code 500}))))))
+  [token]
+  (let [{::session.challenge/keys [user-id jti]} (session.challenge/check-token token "mfa-challenge")]
+    ;; a token that already minted a session must not keep sending codes for its remaining TTL
+    (when (verification/jti-consumed? user-id jti)
+      (throw (ex-info (tru "Authentication session expired. Please log in again.")
+                      {:status-code 401})))
+    (let [code       (or (verification/set-email-otp! user-id)
+                         ;; nil = no confirmed enrollment — same message, no oracle semantics
+                         (throw (ex-info (tru "Authentication session expired. Please log in again.")
+                                         {:status-code 401})))
+          user-email (mfa.db/user-email user-id)]
+      (try
+        (messages/send-mfa-login-code-email! user-email code)
+        (catch Throwable e
+          (log/warnf "Failed to send MFA email OTP: %s" (ex-message e))
+          ;; don't tell an unauthenticated caller "the code exists but the email failed"
+          (throw (ex-info (tru "Failed to send the sign-in code. Please try again or contact your administrator.")
+                          {:status-code 500})))))))
 
 (defenterprise mfa-required?
   "Whether MFA is currently required for all users on the instance"
