@@ -217,9 +217,13 @@ describe("issue 39102", () => {
     cy.wait("@dataset");
     cy.findByTestId("preview-root").within(() => {
       cy.findByText("Count").should("be.visible");
-      cy.findByText("3,610").should("be.visible");
-      cy.findByText("744").should("not.exist");
-      cy.icon("close").click();
+      cy.findByRole("row", { name: /(?:^|\s)744\s+Excluded$/ }).should(
+        "be.visible",
+      );
+      cy.findByRole("row", { name: /(?:^|\s)3,610\s+Matches$/ }).should(
+        "be.visible",
+      );
+      cy.findByText("Preview").parent().icon("close").click();
     });
 
     H.getNotebookStep("summarize", { stage: 1 }).icon("play").click();

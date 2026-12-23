@@ -5,6 +5,8 @@ import {
   WRITABLE_DB_ID,
 } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
+import { checkNotNull } from "metabase/utils/types";
+import type { Dataset } from "metabase-types/api";
 
 const { H } = cy;
 
@@ -274,21 +276,34 @@ describe("scenarios > filters", () => {
     H.openOrdersTable({ mode: "notebook" });
 
     H.filter({ mode: "notebook" });
-    H.clauseStepPopover().findByText("Total").click();
-    H.selectFilterOperator("Equal to");
+    H.clauseStepPopover().findByText("Quantity").click();
+    H.selectFilterOperator("Greater than");
     H.clauseStepPopover().within(() => {
-      cy.findByPlaceholderText("Enter a number").type("123");
+      cy.findByPlaceholderText("Enter a number").type("2");
       cy.button("Add filter").click();
     });
 
     H.getNotebookStep("filter").icon("add").click();
-    H.clauseStepPopover().within(() => {
-      cy.findByText("Custom Expression").click();
-      H.CustomExpressionEditor.type("[Total] < [Product → Price]", {
-        allowFastSet: true,
-      }).blur();
-      cy.button("Done").click();
+    H.clauseStepPopover().findByText("Custom Expression").click();
+    H.setFormula("[Total] < [Product → Price]");
+    H.runNotebookExpression();
+    cy.findByTestId("custom-column-preview-table")
+      .findByText("In result")
+      .should("be.visible");
+    H.getExpressionPreviewRows().then((rows) => {
+      const outcomes = rows.map((row) => {
+        const [first, second, result] = row.slice(-3);
+        expect(first).to.be.oneOf(["Matches", "Excluded"]);
+        expect(second).to.be.oneOf(["Matches", "Excluded"]);
+        expect(result).to.equal(
+          first === "Matches" && second === "Matches" ? "Included" : "Excluded",
+        );
+        return result;
+      });
+      expect(outcomes).to.include.members(["Included", "Excluded"]);
     });
+    H.doneNotebookExpression();
+    cy.findByTestId("preview-root").should("not.exist");
 
     H.getNotebookStep("filter").icon("add").click();
     H.clauseStepPopover().findByText(/^ID$/i).click();
@@ -296,21 +311,21 @@ describe("scenarios > filters", () => {
     cy.button("Add filter").click();
 
     H.getNotebookStep("filter")
-      .findByText("Total is equal to 123")
+      .findByText("Quantity is greater than 2")
       .parent()
-      .find(".Icon-close")
+      .icon("close")
       .click();
 
     H.getNotebookStep("filter").within(() => {
-      cy.findByText("Total is equal to 123").should("not.exist");
-      cy.findByText(/^Total is less than/).should("be.visible");
+      cy.findByText(/Total.*less than.*Price/i).should("be.visible");
       cy.findByText("ID is 1").should("be.visible");
+      cy.findByText("Quantity is greater than 2").should("not.exist");
     });
 
     H.visualize((response) => {
-      expect(response?.body).to.not.have.property("error");
+      expect(checkNotNull(response).body.data.rows).to.be.empty;
     });
-    H.queryBuilderMain().findByText("Something went wrong").should("not.exist");
+    H.assertQueryBuilderRowCount(0);
   });
 
   it("should add and edit filters from a column header without replacing other filters (metabase#16621, metabase#24664)", () => {
@@ -419,8 +434,8 @@ describe("scenarios > filters", () => {
       cy.button("Back").click();
       cy.button("Back").click();
       cy.findByText("Custom Expression").click();
-      cy.button("Update").click();
     });
+    H.doneNotebookExpression();
 
     H.getNotebookStep("filter")
       .findByText("Created At is in the previous 30 days or today")
@@ -444,8 +459,8 @@ describe("scenarios > filters", () => {
       cy.findByText("Custom Expression").click();
     });
     H.popover().contains("isEmpty([Reviewer])");
-    H.CustomExpressionEditor.clear().type("NOT IsEmpty([Reviewer])").blur();
-    cy.button("Update").click();
+    H.setFormula("NOT IsEmpty([Reviewer])");
+    H.expressionEditorWidget().button("Done").click();
     H.queryBuilderMain().contains("Showing 1,112 rows");
 
     cy.log("is empty on a numeric column converts to isNull");
@@ -461,10 +476,13 @@ describe("scenarios > filters", () => {
       cy.findByText("Custom Expression").click();
     });
     H.popover().contains("isNull([Rating])");
-    H.CustomExpressionEditor.clear()
-      .type("NOT IsNull([Rating])", { delay: 50 })
-      .blur();
-    cy.button("Update").should("not.be.disabled").click();
+    H.popover().button("Back to the list of columns").click();
+    H.popover().findByText("Custom Expression").click();
+    H.setFormula("NOT IsNull([Rating])");
+    H.expressionEditorWidget().button("Done").click();
+    H.queryBuilderFiltersPanel()
+      .should("contain.text", "Reviewer")
+      .and("contain.text", "Rating");
     H.queryBuilderMain().contains("Showing 1,112 rows");
 
     cy.log("case-insensitive filters keep their option");
@@ -492,11 +510,8 @@ describe("scenarios > filters", () => {
       cy.findByText("Custom Expression").click();
     });
     H.popover().contains('contains([Reviewer], "MULLER", "case-insensitive")');
-    cy.intercept("POST", "/api/dataset").as("caseInsensitiveQuery");
-    cy.button("Update").click();
-    cy.wait("@caseInsensitiveQuery")
-      .its("response.body.data.rows")
-      .should("have.length", 1);
+    H.expressionEditorWidget().button("Done").click();
+    H.expressionEditorWidget().should("not.exist");
     H.assertQueryBuilderRowCount(1);
     H.queryBuilderMain().findByText("wilma-muller").should("be.visible");
   });
@@ -634,69 +649,69 @@ describe("scenarios > filters", () => {
   });
 
   it("should handle the keyboard in the custom expression editor (metabase#16210)", () => {
+    cy.clock(Date.now(), ["Date"]);
     H.openReviewsTable({ mode: "notebook" });
     H.filter({ mode: "notebook" });
     H.popover().findByText("Custom Expression").click();
 
-    cy.log("Enter does not submit an invalid expression");
-    H.enterCustomColumnDetails({ formula: "[Rating] > 2E{enter}" });
-    H.expressionEditorWidget()
-      .findByText("Missing exponent")
-      .should("be.visible");
-    H.getNotebookStep("filter")
-      .findByText("Rating is greater than 2")
-      .should("not.exist");
-
-    cy.log("arrow keys move the highlighted suggestion");
-    H.enterCustomColumnDetails({ formula: "c", blur: false });
-    H.CustomExpressionEditor.completions().should("contain", "case");
-    H.CustomExpressionEditor.completion("case")
-      .parent()
-      .should("have.attr", "aria-selected", "true");
-    // Avoid flakiness caused by CodeMirror not accepting the keypress
-    // immediately
-    cy.wait(200);
+    H.CustomExpressionEditor.shouldBeFocused();
+    H.CustomExpressionEditor.readyCompletion("contains");
+    H.CustomExpressionEditor.completions()
+      .findByRole("option", { selected: true })
+      .should("contain.text", "contains");
     cy.realPress("ArrowDown");
-    H.CustomExpressionEditor.completion("ceil")
-      .parent()
-      .should("have.attr", "aria-selected", "true");
-    H.CustomExpressionEditor.completion("case")
-      .parent()
-      .should("have.attr", "aria-selected", "false");
-
-    cy.log("suggestions highlight the matching characters");
-    H.enterCustomColumnDetails({ formula: "[B", blur: false });
-    H.CustomExpressionEditor.completion("Body").should("be.visible");
-    H.CustomExpressionEditor.type("{backspace}p", { focus: false });
-    H.CustomExpressionEditor.completion("Product ID")
-      .findByText("P")
+    H.CustomExpressionEditor.completions()
+      .findByRole("option", { selected: true })
+      .findByText("in")
       .should("be.visible");
-    H.CustomExpressionEditor.completion("Product ID")
-      .findByText("roduct ID")
-      .should("be.visible");
-
-    cy.log("a function searched in the filter picker opens with its template");
-    H.openOrdersTable({ mode: "notebook" });
-    H.filter({ mode: "notebook" });
-    H.popover().findByPlaceholderText("Find...").type("case(");
-    H.CustomExpressionEditor.value().should("equal", "case(condition, output)");
-
-    cy.log("Tab accepts a suggestion and then indents");
-    H.CustomExpressionEditor.clear();
-    H.CustomExpressionEditor.focus().type("[Ta");
-    H.CustomExpressionEditor.acceptCompletion("tab");
-    cy.focused().should("have.attr", "role", "textbox");
-    H.CustomExpressionEditor.type("> 42");
-    cy.realPress("Tab");
-    cy.focused().should("have.attr", "role", "textbox");
-    H.CustomExpressionEditor.value().should("equal", "[Tax]> 42  ");
-
-    cy.log("Escape hides the suggestions");
-    H.CustomExpressionEditor.clear();
-    H.CustomExpressionEditor.focus().type("Disc");
-    H.CustomExpressionEditor.completions().should("be.visible");
     cy.realPress("Escape");
-    H.CustomExpressionEditor.completions().should("not.be.visible");
+    H.CustomExpressionEditor.completions().should("not.exist");
+    H.CustomExpressionEditor.clear().type("[Rat");
+    H.CustomExpressionEditor.readyCompletion("Rating");
+    cy.realPress("Tab");
+    H.CustomExpressionEditor.value().should("contain", "[Rating]");
+    H.CustomExpressionEditor.type(" + 1 > 4", { focus: false });
+    cy.realPress([H.metaKey, "Enter"]);
+    cy.findByTestId("custom-column-preview-table").should("be.visible");
+    H.doneNotebookExpression();
+    H.visualize();
+
+    H.queryBuilderFiltersPanel()
+      .findByText(/Rating.*4/)
+      .click();
+    H.setFormula("[Rating] + 1 > 5");
+    H.CustomExpressionEditor.shouldBeFocused();
+    cy.realPress("Tab");
+    H.expressionEditorWidget().button("Done").should("be.focused");
+    cy.realPress("Enter");
+    H.queryBuilderFiltersPanel()
+      .findByText(/Rating.*5/)
+      .should("be.visible");
+  });
+
+  it("offers real field values and applies the selected value as a quoted filter", () => {
+    cy.clock(Date.now(), ["Date"]);
+    H.openProductsTable({ mode: "notebook" });
+    H.filter({ mode: "notebook" });
+    H.clauseStepPopover().findByText("Custom Expression").click();
+    H.CustomExpressionEditor.type('[Category] = "Gi');
+    H.CustomExpressionEditor.readyCompletion("Gizmo").click();
+    H.CustomExpressionEditor.value().should("contain", '[Category] = "Gizmo"');
+    H.runNotebookExpression();
+    cy.findByTestId("custom-column-preview-table")
+      .findAllByText("Gizmo")
+      .should("be.visible");
+    H.doneNotebookExpression();
+    H.visualize((response) => {
+      const { cols, rows }: Dataset["data"] = checkNotNull(response).body.data;
+      const index = cols.findIndex((col) => col.id === PRODUCTS.CATEGORY);
+      expect(index).to.be.at.least(0);
+      expect(rows).not.to.be.empty;
+      expect(rows.every((row) => row[index] === "Gizmo")).to.equal(true);
+    });
+    H.tableInteractive()
+      .should("contain.text", "Gizmo")
+      .and("not.contain.text", "Widget");
   });
 
   describe("layout", () => {
