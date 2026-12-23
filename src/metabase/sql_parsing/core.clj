@@ -593,9 +593,10 @@
   pretty printer, so it shows only the edit. The work grows with `max-mutants` and with the size of the query.
 
   Always made by the Java port of sqlglot, whatever the parser backend. Throws a parse error when `sql` does not
-  parse, and another error when the parser cannot write it with each string literal of `sql`, in order. It can add
-  strings, such as the separator of `GROUP_CONCAT`. One string can become a keyword: the field of
-  `date_part('month', d)`, which is written as `EXTRACT(MONTH FROM d)`, a number of another type (VER-293)."
+  parse, and another error when the parser cannot write it with each string literal of `sql`. It can add strings, such
+  as the separator of `GROUP_CONCAT`. A date unit that is the first argument of `date_part`, `dateDiff`, `DATEDIFF` or
+  `DATEADD` can become a keyword: `date_part('month', d)` is written as `EXTRACT(MONTH FROM d)`, which gives a number of
+  another type (VER-293)."
   [dialect sql max-mutants]
   ;; Loaded on first use, as the parser backends are in [[base-parser]].
   ((requiring-resolve 'metabase.sql-parsing.sqlglot-java/mutants) dialect sql max-mutants))

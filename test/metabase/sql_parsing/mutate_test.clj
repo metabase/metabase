@@ -223,14 +223,28 @@
       "tsql"       "SELECT SPACE(3) AS x, 'y' AS b FROM t"        "SELECT REPLICATE(' ', 3) AS x, 'y' AS b FROM t"
       "tsql"       "SELECT FORMAT(d, '\"Month\" MM') AS x FROM t" "SELECT FORMAT(d, '\"Month\" MM') AS x FROM t"
       "clickhouse" "SELECT toStartOfMonth(d) AS x, 'y' AS b FROM t" "SELECT dateTrunc('MONTH', d) AS x, 'y' AS b FROM t"
+      ;; Date units, as the first argument of a date function.
+      "clickhouse" "SELECT dateDiff('day', c, d) AS x FROM t"     "SELECT DATE_DIFF(DAY, c, d) AS x FROM t"
+      "postgres"   "SELECT date_part('milliseconds', d) AS x FROM t" "SELECT EXTRACT(MILLISECONDS FROM d) AS x FROM t"
+      "redshift"   "SELECT DATEADD('day', 1, d) AS x FROM t"      "SELECT DATEADD(DAY, 1, d) AS x FROM t"
+      "redshift"   "SELECT DATEDIFF('day', c, d) AS x FROM t"     "SELECT DATEDIFF(DAY, c, d) AS x FROM t"
       "mysql"      "SELECT JSON_EXTRACT(a, '$.b') AS x FROM t"    "SELECT JSON_EXTRACT(a, '$.b') AS x FROM t"))
+  (testing "the parser may swap the arguments of a function that holds two strings"
+    (are [dialect sql] (:original (sql-parsing/mutants dialect sql 1))
+      "postgres" "SELECT trim(coalesce(s, ''), '\"') AS a FROM t"
+      "postgres" "SELECT strpos(coalesce(s, ''), 'y') AS a FROM t"
+      "mysql"    "SELECT INSTR(COALESCE(s, ''), 'a') AS a FROM t"))
   (testing "SQL that the parser would write without one of its strings gets no mutants"
     (are [dialect sql] (thrown-with-msg? Exception #"cannot be written with the same string literals"
                                          (mutate/mutants dialect sql 3))
       ;; The parser writes the second string without its quotes, which makes it a subtraction.
       "postgres" "SELECT date_bin('15 minutes', d, '2001-01-01') AS a FROM t"
-      ;; Only the field of `date_part` may become a keyword.
-      "redshift" "SELECT DATEADD('day', 1, d) AS a FROM t"))
+      ;; The parser drops the string; the FROM of the query is not it, nor would a unit outside a date function be.
+      "postgres" "SELECT INITCAP(a, 'from') AS b FROM t"
+      "postgres" "SELECT INITCAP(a, 'day') AS b, DAY FROM t"
+      ;; One escape string on two lines, whose second part the parser takes for a string of its own.
+      "postgres" "SELECT E'a'\n'b\\\\c' AS b FROM t"
+      "postgres" "SELECT E'a' -- note\n'b\\\\c' AS b FROM t"))
   (testing "nor does SQL that holds the character of the placeholders"
     (is (thrown-with-msg? Exception #"U\+E000" (mutate/mutants "postgres" "SELECT '\uE000' AS a FROM t" 3)))))
 

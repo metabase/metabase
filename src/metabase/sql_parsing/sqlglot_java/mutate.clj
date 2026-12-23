@@ -352,37 +352,37 @@
   (str "'" placeholder-char n placeholder-char "'"))
 
 (defn- tokens-with-call
-  "The tokens of `sql` as [[ast/tokenize]] gives them, each `[token call]`, `call` the name in upper case of the
-  function whose first argument begins with the token, or nil."
+  "The tokens of `sql` as [[ast/tokenize]] gives them, each `[token call raw after]`: `call` is the name in upper case
+  of the function whose first argument begins with the token, or nil, `raw` the token as written, and `after` the type
+  of the token before it."
   [sql dialect]
   (let [tokens (ast/tokenize sql dialect)]
-    (map (fn [token [_ paren] [_ call]]
-           [token (when (= "(" paren) (some-> call u/upper-case-en))])
+    (map (fn [[_ _ start end :as token] [after paren] [_ call]]
+           [token (when (= "(" paren) (some-> call u/upper-case-en)) (subs sql start end) after])
          tokens
          (cons nil tokens)
          (list* nil nil tokens))))
 
 (defn- string-tokens
   "The string literals of `sql`, of any kind, in order: each with its `:type`, its `:text` as the tokenizer reads it,
-  its `:start` and `:end`, `:raw`, the literal as written, and its `:call` (see [[tokens-with-call]])."
+  its `:start` and `:end`, and `:raw`, `:call` and `:after` (see [[tokens-with-call]])."
   [sql dialect]
   (into []
-        (keep (fn [[[token-type text start end] call]]
+        (keep (fn [[[token-type text start end] call raw after]]
                 (when (str/includes? token-type "STRING")
-                  {:type token-type :text text :start start :end end :raw (subs sql start end) :call call})))
+                  {:type token-type :text text :start start :end end :raw raw :call call :after after})))
         (tokens-with-call sql dialect)))
 
 (defn- with-strings
   "`sql` with each of its [[string-tokens]] `tokens` replaced by the one of `replacements` at the same position, unless
   that is nil."
   [sql tokens replacements]
-  (reduce (fn [sql [{:keys [start end]} replacement]]
-            (if replacement
-              (str (subs sql 0 start) replacement (subs sql end))
-              sql))
-          sql
-          ;; From the last, so that a replacement moves no token still to come.
-          (reverse (map vector tokens replacements))))
+  (str/join (concat (mapcat (fn [from {:keys [start raw]} replacement]
+                              [(subs sql from start) (or replacement raw)])
+                            (cons 0 (map :end tokens))
+                            tokens
+                            replacements)
+                    [(subs sql (:end (peek tokens) 0))])))
 
 (defn- parse-statement
   "The tree of `sql`, one statement in `dialect`."
@@ -414,42 +414,58 @@
               (placeholder (numbers raw))))
           tokens hidden)))
 
+(def ^:private date-units
+  "The date units, and the other fields of Postgres's `date_part`."
+  #{"MICROSECOND" "MICROSECONDS" "MILLISECOND" "MILLISECONDS" "SECOND" "MINUTE" "HOUR" "DAY" "WEEK" "MONTH" "QUARTER"
+    "YEAR" "DECADE" "CENTURY" "MILLENNIUM" "DOW" "ISODOW" "DOY" "ISOYEAR" "EPOCH" "JULIAN" "TIMEZONE"})
+
 (defn- kept?
-  "Whether the token `[token-type text start end]` of the SQL `rendered`, in `rendered-call`, is the author's string
-  literal: as written, or, for one that the parser had to read, with the same text, also as the quoted name that MySQL
-  takes from `AS \"x\"`, or with the unit of its `INTERVAL` added. The one string that may become another thing is the
-  field of `date_part`, which the parser writes as `EXTRACT(MONTH FROM d)`."
-  [{:keys [raw call] author-text :text} hidden rendered [[token-type text start end] rendered-call]]
-  (or (= raw (subs rendered start end))
-      (and (not hidden)
-           ;; The text of an escape string does not tell `\\d` from `\d`.
-           (not (str/includes? raw "\\"))
-           (cond
-             (= "IDENTIFIER" token-type)
-             (= author-text text)
+  "Whether the token `[token-type text]` of the printed SQL, written `printed-raw` in `printed-call`, is the author's
+  string literal `text` in `call`, which the parser had to read. It is when it is written the same; when it has the same
+  text, also as the quoted name that MySQL takes from `AS \"x\"`; when it adds the unit of an `INTERVAL` to its number;
+  and when it is the date unit that the string names as the first argument of a date function: `date_part('month', d)`
+  is printed as `EXTRACT(MONTH FROM d)` (VER-293)."
+  [{:keys [raw call] author-text :text} [[token-type text] printed-call printed-raw]]
+  (cond
+    (= raw printed-raw)
+    true
 
-             (str/includes? token-type "STRING")
-             (or (= author-text text)
-                 (and (re-matches #"-?\d+ [A-Z]+" text)
-                      (= author-text (first (str/split text #" ")))))
+    ;; The text of an escape string does not tell `\\d` from `\d`.
+    (str/includes? raw "\\")
+    false
 
-             :else
-             (and (= "DATE_PART" call)
-                  (= "EXTRACT" rendered-call)
-                  (= text (u/upper-case-en author-text)))))))
+    (or (= "IDENTIFIER" token-type) (str/includes? token-type "STRING"))
+    (or (= author-text text)
+        (and (re-matches #"-?\d+ [A-Z]+" text)
+             (= author-text (first (str/split text #" ")))))
+
+    (= "VAR" token-type)
+    (and printed-call
+         (#{"DATE_PART" "DATEDIFF" "DATEADD"} call)
+         (date-units text)
+         (= text (u/upper-case-en author-text)))))
 
 (defn- check-strings
-  "Throw unless `rendered` holds each of the author's string literals `tokens`, in order (see [[kept?]]). It can hold
-  others, which the parser adds: the separator of `GROUP_CONCAT`, say."
-  [tokens hidden rendered dialect]
-  (when (seq (reduce (fn [[[token hidden] & more :as left] rendered-token]
-                       (cond
-                         (empty? left)                                (reduced nil)
-                         (kept? token hidden rendered rendered-token) more
-                         :else                                        left))
-                     (map vector tokens hidden)
-                     (tokens-with-call rendered dialect)))
-    (throw (ast/python-error "ValueError" "the SQL cannot be written with the same string literals"))))
+  "Throw unless `printed`, the SQL with its placeholders, holds each of the author's string literals `tokens`: each
+  placeholder of `hidden` as often as the author wrote its string, and the others in order, as [[kept?]] says. It can
+  hold more, which the parser adds: the separator of `GROUP_CONCAT`, say."
+  [tokens hidden printed dialect]
+  (let [printed-tokens (tokens-with-call printed dialect)
+        placeholder?   (set (remove nil? hidden))
+        visible        (keep (fn [[token placeholder]] (when-not placeholder token)) (map vector tokens hidden))
+        lost           (reduce (fn [[token & more :as left] printed-token]
+                                 (cond
+                                   (empty? left)               (reduced nil)
+                                   (kept? token printed-token) more
+                                   :else                       left))
+                               visible
+                               (remove (fn [[_ _ raw]] (placeholder? raw)) printed-tokens))]
+    (when (or (seq lost)
+              (not= (frequencies (remove nil? hidden))
+                    (frequencies (filter placeholder? (map #(nth % 2) printed-tokens))))
+              ;; Postgres reads a string that follows an escape string, on the next line, as more of that string.
+              (some #(= "BYTE_STRING" (:after %)) tokens))
+      (throw (ast/python-error "ValueError" "the SQL cannot be written with the same string literals")))))
 
 (defn mutants
   "The one-edit mutants of `sql`, one statement in `dialect`, at most `max-mutants` of them, as
@@ -462,15 +478,15 @@
         written    (dissoc (zipmap hidden (map :raw strings)) nil)
         tree       (parse-statement (with-strings sql strings hidden) dialect)
         ;; No edit changes a string, so a mutant writes each string that it keeps as the original does.
-        pretty     (fn [tree]
-                     (str/replace (ast/pretty-sql tree dialect) #"'\uE000\d+\uE000'" written))
-        original   (pretty tree)
-        _          (check-strings strings hidden original dialect)
+        restored   (fn [printed] (str/replace printed #"'\uE000\d+\uE000'" written))
+        printed    (ast/pretty-sql tree dialect)
+        _          (check-strings strings hidden printed dialect)
+        original   (restored printed)
         all        (candidates tree dialect)
         render     (fn [{:keys [id operator index edit!]}]
                      (let [copy (ast/copy tree)]
                        (edit! (nth (ast/dfs copy) index))
-                       (let [mutated (pretty copy)]
+                       (let [mutated (restored (ast/pretty-sql copy dialect))]
                          (when (not= original mutated)
                            {:id id :operator operator :sql mutated :diff (unified-diff original mutated)}))))]
     {:original original
