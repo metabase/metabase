@@ -69,6 +69,28 @@ summary: Breaking changes to the Metabase API, listed by release.
   - Returns `400 Bad Request` with an `error-code` and creates no copies if any question cannot be copied
     (`missing-question`, `circular-reference`, inlining errors, or `no-sandbox-questions` in a remote sync worktree).
 
+- New `POST /api/mt/gtap/reread` (superuser, Sandboxes feature; returns `200 OK`) copies the original questions of some
+  of a sandbox draft's copies again, and replaces those copies in the draft query. Nothing that a sandbox uses changes
+  until a sandbox write saves the returned `query`.
+  - **Request:** `query` (required; the sandbox's draft query) and `snapshot_ids` (required, non-empty list of IDs of the
+    copies to replace, each reachable from `query` at any depth).
+  - **Reuse:** other copies reachable from `query` are reused as by `POST /api/mt/gtap/copy`, except for the copies that
+    those in `snapshot_ids` reference at any depth, which are not reused.
+  - **Response:**
+    - `questions`: newly created copies, in the same object shape as sandbox `questions`.
+    - `query`: the draft query updated with `replacements`, and with direct references to copied originals replaced by
+      their copies.
+    - `replacements`: map of replaced copy ID to replacement copy ID for copies reachable from the draft `query` that
+      were superseded by a fresh copy or by a higher-ID copy of the same original. Any copy referencing a replaced copy
+      is replaced by a new copy appended to `questions`.
+    - `added`: IDs of copies reachable from the returned `query` whose original had no copy reachable from the draft
+      `query`.
+    - `dropped`: IDs of copies reachable from the draft `query` whose original no longer has a copy reachable from the
+      returned `query`.
+  - Returns `400 Bad Request` with an `error-code` and creates no copies if an ID in `snapshot_ids` is not a copy
+    reachable from `query` (`not-a-snapshot`), if its original was deleted or archived (`source-question-deleted`,
+    `source-question-archived`), or if a question cannot be copied (the codes of `POST /api/mt/gtap/copy`).
+
 - New `POST /api/mt/gtap/translate` (superuser, Sandboxes feature; returns `200 OK`, writes nothing) translates card
   references in a sandbox draft `query` between the draft's copies (`snapshot_ids`) and the original saved questions
   they were copied from.

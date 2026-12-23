@@ -338,7 +338,13 @@
               {:keys [copies copy-ids]} (queries/copy-questions! [y] {:snapshot-ids [x-copy]})]
           (is (= [] copies))
           (is (= y-copy (copy-ids y)))
-          (is (= before (newest-card-id))))))))
+          (is (= before (newest-card-id)))))
+      (testing "a re-read copies the original again, with what its snapshot reads, and replaces those snapshots"
+        (let [{:keys [copies replacements query]} (queries/reread-originals! (queries.tu/card-query x-copy) [x] nil)
+              copy-ids                            (into {} (map (juxt :source_question_id :id)) copies)]
+          (is (= {x-copy (copy-ids x), y-copy (copy-ids y)} replacements))
+          (is (= #{(copy-ids x)} (lib/all-source-card-ids query)))
+          (is (= (card-rows y) (card-rows (copy-ids y)))))))))
 
 (deftest unreferenced-snippet-tag-is-removed-test
   (with-snippets-cleanup
@@ -434,3 +440,17 @@
         (is (= 0 (metadata-runs with-meta))))
       (testing "copying a native card with nil result_metadata does not query the warehouse"
         (is (= 0 (metadata-runs without-meta)))))))
+
+(deftest snapshot-states-reports-corrupt-source-question-error-test
+  (with-cards-cleanup
+    (let [original        (queries.tu/card! (queries.tu/price-venues-query 1))
+          {[snapshot] :copies} (queries.tu/copy-question! original)]
+      (testing "control: an unchanged original reports :current"
+        (is (= {(:id snapshot) {:state :current}}
+               (queries/snapshot-states [snapshot]))))
+      (testing "an original whose dataset_query is corrupt reports :changed with :error instead of throwing"
+        (t2/update! :model/Card :id original {:dataset_query {}})
+        (is (=? {(:id snapshot) {:state :changed
+                                 :error {:reason  keyword?
+                                         :message string?}}}
+                (queries/snapshot-states [snapshot])))))))

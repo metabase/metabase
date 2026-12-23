@@ -50,6 +50,10 @@
   [sandbox]
   (dissoc sandbox :questions))
 
+(defn- without-states
+  [sandbox]
+  (update sandbox :questions (partial mapv #(dissoc % :state))))
+
 (deftest validate-token-test
   (testing "POST /api/mt/gtap"
     (testing "Must have a valid token to use GTAPs"
@@ -107,7 +111,8 @@
               (is (= default-gtap-results
                      (mt/boolean-ids-and-timestamps (without-questions post-results))))
               (is (= post-results
-                     (mt/user-http-request :crowberto :get 200 (format "mt/gtap/%s" (:id post-results)))))))))
+                     (without-states
+                      (mt/user-http-request :crowberto :get 200 (format "mt/gtap/%s" (:id post-results))))))))))
       (testing "Test that we can create a new GTAP without a card, a card_id of null being ignored"
         (with-gtap-cleanup!
           (let [post-results (gtap-post {:table_id             table-id

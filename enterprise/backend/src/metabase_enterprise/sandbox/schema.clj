@@ -122,7 +122,7 @@
    [false ::lib-be.schema/maybe-legacy-query]])
 
 (mr/def ::question
-  "A sandbox question as the API serves it."
+  "A sandbox question as the API serves it. `:state` and `:reread_error` are on the questions of a single-sandbox read."
   [:map {:closed true}
    [:id                 ::lib.schema.id/card]
    [:name               :string]
@@ -130,13 +130,26 @@
    [:source_question_id [:maybe ::lib.schema.id/card]]
    [:copied_at          ms/TemporalInstant]
    [:query              [:maybe [:map [:database ::lib.schema.id/database]]]]
-   [:question_ids       [:sequential ::lib.schema.id/card]]])
+   [:question_ids       [:sequential ::lib.schema.id/card]]
+   [:state              {:optional true} [:maybe [:enum "current" "changed" "archived" "deleted"]]]
+   [:reread_error       {:optional true} [:map {:closed true}
+                                          [:error_code :string]
+                                          [:message    :string]]]])
 
 (mr/def ::copy.response
   "What the copy action returns."
   [:map {:closed true}
    [:questions [:sequential ::question]]
    [:copy_ids  [:map-of ::lib.schema.id/card ::lib.schema.id/card]]])
+
+(mr/def ::reread.response
+  "What a re-read of snapshots returns."
+  [:map {:closed true}
+   [:questions    [:sequential ::question]]
+   [:query        [:map [:database ::lib.schema.id/database]]]
+   [:replacements [:map-of ::lib.schema.id/card ::lib.schema.id/card]]
+   [:added        [:sequential ::lib.schema.id/card]]
+   [:dropped      [:sequential ::lib.schema.id/card]]])
 
 (mr/def ::translate.response
   "What the translation of a draft query returns; `:cards` only for a translation to original ids."
