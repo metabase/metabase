@@ -37,6 +37,22 @@
                #"\Qright-join is not supported by mock-driver driver.\E"
                (check-features/check-features query))))))))
 
+(deftest ^:parallel check-date-arithmetic-expression-amount-test
+  (driver/with-driver ::mock-driver
+    (let [query-with-amount (fn [f amount]
+                              (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                  (lib/expression "shifted" (f (meta/field-metadata :orders :created-at) amount :day))))]
+      (doseq [[op f] {"datetime-add" lib/datetime-add, "datetime-subtract" lib/datetime-subtract}]
+        (testing (str op " with a literal amount should be ok")
+          (let [query (query-with-amount f 2)]
+            (is (= query
+                   (check-features/check-features query)))))
+        (testing (str op " with an expression as the amount should trigger an error")
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               #"\Qexpression-amount is not supported by mock-driver driver.\E"
+               (check-features/check-features (query-with-amount f (meta/field-metadata :orders :quantity))))))))))
+
 (deftest ^:parallel check-standard-deviations-test
   (driver/with-driver ::mock-driver
     (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))

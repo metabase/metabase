@@ -5,7 +5,11 @@ import type { SegmentedControlItem } from "metabase/ui";
 import { ChartSettingToggle } from "metabase/visualizations/components/settings/ChartSettingToggle";
 import type * as LibAnalysis from "metabase-lib/analysis";
 import type {
+  CohortsLines,
   CohortsReturnRule,
+  CohortsValues,
+  CohortsView,
+  CohortsXAxis,
   ProductAnalysisGranularity,
 } from "metabase-types/api";
 
@@ -14,6 +18,13 @@ import type { SetupSettingsProps } from "../analyses/types";
 import { SegmentedControlWidget } from "./SegmentedControlWidget";
 import { SetupSetting } from "./SetupSetting";
 import { EventDefinitionWidget } from "./event-definition/EventDefinitionWidget";
+
+export const getOffsetTitle = (granularity: ProductAnalysisGranularity) =>
+  match(granularity)
+    .with("day", () => t`Days since start`)
+    .with("week", () => t`Weeks since start`)
+    .with("month", () => t`Months since start`)
+    .exhaustive();
 
 type ReturnRuleLabels = Record<CohortsReturnRule, string>;
 
@@ -43,6 +54,28 @@ const getReturnRuleItems = (
     { label: labels["or-later"], value: "or-later" },
   ];
 };
+
+const getViewItems = (): SegmentedControlItem<CohortsView>[] => [
+  { label: t`Table`, value: "table" },
+  { label: t`Retention curves`, value: "curves" },
+];
+
+const getLinesItems = (): SegmentedControlItem<CohortsLines>[] => [
+  { label: t`Each cohort`, value: "each" },
+  { label: t`Average`, value: "average" },
+];
+
+const getXAxisItems = (
+  granularity: ProductAnalysisGranularity,
+): SegmentedControlItem<CohortsXAxis>[] => [
+  { label: getOffsetTitle(granularity), value: "since-start" },
+  { label: t`Date`, value: "date" },
+];
+
+const getValuesItems = (): SegmentedControlItem<CohortsValues>[] => [
+  { label: t`Percentages`, value: "percent" },
+  { label: t`Counts`, value: "count" },
+];
 
 // Without both ends, the planner always ends the table at the last period
 // that has an event, whatever the setting says.
@@ -82,6 +115,14 @@ export const CohortsSetupSettings = ({
         onChange={(event) => onChange({ "cohorts.return": event })}
       />
     </SetupSetting>
+    <SetupSetting id="cohorts.view" title={t`How to display the cohorts`}>
+      <SegmentedControlWidget
+        id="cohorts.view"
+        value={info["cohorts.view"]}
+        data={getViewItems()}
+        onChange={(view) => onChange({ "cohorts.view": view })}
+      />
+    </SetupSetting>
   </>
 );
 
@@ -89,36 +130,74 @@ export const CohortsSetupSettings = ({
 export const CohortsAdvancedSettings = ({
   info,
   onChange,
-}: SetupSettingsProps<"cohorts">) => (
-  <>
-    <SetupSetting
-      id="cohorts.return_rule"
-      title={t`Counts as retained if they return…`}
-    >
-      <SegmentedControlWidget
-        id="cohorts.return_rule"
-        value={info["cohorts.return_rule"]}
-        data={getReturnRuleItems(info.granularity)}
-        onChange={(returnRule) =>
-          onChange({ "cohorts.return_rule": returnRule })
-        }
-      />
-    </SetupSetting>
-    {hasDateRangeBounds(info.date_range) && (
+}: SetupSettingsProps<"cohorts">) => {
+  const lines = info["cohorts.lines"];
+  const xAxis = info["cohorts.x_axis"];
+  return (
+    <>
       <SetupSetting
-        id="cohorts.show_empty_periods"
-        title={t`Show periods after the last event`}
-        hint={t`The table ends at the last period that has any event. Turn this on to show the periods up to the end of the date range.`}
-        inline
+        id="cohorts.values"
+        title={t`What value do you want to see?`}
       >
-        <ChartSettingToggle
-          id="cohorts.show_empty_periods"
-          value={info["cohorts.show_empty_periods"]}
-          onChange={(showEmptyPeriods) =>
-            onChange({ "cohorts.show_empty_periods": showEmptyPeriods })
+        <SegmentedControlWidget
+          id="cohorts.values"
+          value={info["cohorts.values"]}
+          data={getValuesItems()}
+          onChange={(values) => onChange({ "cohorts.values": values })}
+        />
+      </SetupSetting>
+      <SetupSetting
+        id="cohorts.return_rule"
+        title={t`Counts as retained if they return…`}
+      >
+        <SegmentedControlWidget
+          id="cohorts.return_rule"
+          value={info["cohorts.return_rule"]}
+          data={getReturnRuleItems(info.granularity)}
+          onChange={(returnRule) =>
+            onChange({ "cohorts.return_rule": returnRule })
           }
         />
       </SetupSetting>
-    )}
-  </>
-);
+      {lines !== null && (
+        <SetupSetting
+          id="cohorts.lines"
+          title={t`Which lines do you want to see?`}
+        >
+          <SegmentedControlWidget
+            id="cohorts.lines"
+            value={lines}
+            data={getLinesItems()}
+            onChange={(lines) => onChange({ "cohorts.lines": lines })}
+          />
+        </SetupSetting>
+      )}
+      {xAxis !== null && (
+        <SetupSetting id="cohorts.x_axis" title={t`X-axis`}>
+          <SegmentedControlWidget
+            id="cohorts.x_axis"
+            value={xAxis}
+            data={getXAxisItems(info.granularity)}
+            onChange={(xAxis) => onChange({ "cohorts.x_axis": xAxis })}
+          />
+        </SetupSetting>
+      )}
+      {hasDateRangeBounds(info.date_range) && (
+        <SetupSetting
+          id="cohorts.show_empty_periods"
+          title={t`Show periods after the last event`}
+          hint={t`The table ends at the last period that has any event. Turn this on to show the periods up to the end of the date range.`}
+          inline
+        >
+          <ChartSettingToggle
+            id="cohorts.show_empty_periods"
+            value={info["cohorts.show_empty_periods"]}
+            onChange={(showEmptyPeriods) =>
+              onChange({ "cohorts.show_empty_periods": showEmptyPeriods })
+            }
+          />
+        </SetupSetting>
+      )}
+    </>
+  );
+};

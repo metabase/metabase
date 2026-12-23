@@ -429,6 +429,17 @@ describe("formatting and cell data", () => {
         ),
       ).toBe("Pro");
     });
+
+    it("names a cohort without a value, like a group of people who lack the property", () => {
+      const columns = {
+        ...COLUMNS,
+        cohort: createMockColumn({ name: "cohort" }),
+      };
+
+      expect(
+        formatCohortLabel({ ...ROW, cohort: null }, columns, getColumnSettings),
+      ).toBe("(empty)");
+    });
   });
 
   describe("formatInitialCount", () => {
@@ -452,7 +463,17 @@ describe("formatting and cell data", () => {
 
   describe("formatPeriodHeader", () => {
     it("names the period by the cohort column's unit", () => {
-      expect(formatPeriodHeader(COLUMNS, 3)).toBe("Month 3");
+      expect(formatPeriodHeader(COLUMNS, 3, null)).toBe("Month 3");
+    });
+
+    it("names the period by the unit it's given, whatever the cohort column's is", () => {
+      const columns = {
+        ...COLUMNS,
+        cohort: createMockColumn({ name: "cohort", base_type: "type/Text" }),
+      };
+
+      expect(formatPeriodHeader(COLUMNS, 3, "week")).toBe("Week 3");
+      expect(formatPeriodHeader(columns, 3, "week")).toBe("Week 3");
     });
 
     it("names a period of a unit it has no phrase for by the unit's own name", () => {
@@ -461,7 +482,7 @@ describe("formatting and cell data", () => {
         cohort: createMockColumn({ name: "cohort", unit: "quarter-of-year" }),
       };
 
-      expect(formatPeriodHeader(columns, 3)).toBe("Quarter of year 3");
+      expect(formatPeriodHeader(columns, 3, null)).toBe("Quarter of year 3");
     });
 
     it("gives the number alone when the cohort has no unit", () => {
@@ -470,7 +491,7 @@ describe("formatting and cell data", () => {
         cohort: createMockColumn({ name: "cohort" }),
       };
 
-      expect(formatPeriodHeader(columns, 3)).toBe("3");
+      expect(formatPeriodHeader(columns, 3, null)).toBe("3");
     });
   });
 
@@ -526,7 +547,14 @@ describe("formatting and cell data", () => {
   describe("getCellTooltipData", () => {
     it("lists the cohort, the period with the cell's text, and the details", () => {
       expect(
-        getCellTooltipData(ROW, CELL, COLUMNS, "41.1%", getColumnSettings),
+        getCellTooltipData({
+          row: ROW,
+          cell: CELL,
+          columns: COLUMNS,
+          periodHeader: "Month 2",
+          cellText: "41.1%",
+          getColumnSettings,
+        }),
       ).toEqual([
         { key: "Cohort", value: JANUARY, col: COLUMNS.cohort },
         { key: "Month 2", value: "41.1%", col: null },
@@ -541,9 +569,14 @@ describe("formatting and cell data", () => {
       });
 
       expect(
-        getCellTooltipData(ROW, CELL, COLUMNS, "41.1%", getTitledSettings).at(
-          -1,
-        ),
+        getCellTooltipData({
+          row: ROW,
+          cell: CELL,
+          columns: COLUMNS,
+          periodHeader: "Month 2",
+          cellText: "41.1%",
+          getColumnSettings: getTitledSettings,
+        }).at(-1),
       ).toMatchObject({ key: "Events per returning person" });
     });
   });

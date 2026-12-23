@@ -250,6 +250,23 @@
                                  [:field {} "periods"]]}
                   stage2)))))))
 
+(deftest ^:parallel extraction-breakout-test
+  (testing "a breakout by an extraction, like the day of the week, is taken from the column once: it gives integers"
+    (let [analysis (make-analysis)
+          columns  (m/index-by :name (lib/returned-columns (:base-query analysis)))
+          breakout (lib/with-temporal-bucket (lib/ref (columns "CREATED_AT")) :day-of-week)
+          absent   (symbol "nil #_\"key is not present.\"")
+          [_stage0 stage1 stage2] (:stages (analysis/->mbql (assoc analysis
+                                                                   :breakout     breakout
+                                                                   :habit.values :percent)))]
+      (is (=? [:field {:temporal-unit :day-of-week} "breakout"]
+              (-> stage1 :breakout second)))
+      (is (=? {:aggregation [[:/ {} [:count {}] [:window {} some? {:partition-by [[:field {:temporal-unit absent}
+                                                                                   "breakout"]]}]]]
+               :breakout    [[:field {:temporal-unit absent} "breakout"]
+                             [:field {} "periods"]]}
+              stage2)))))
+
 (deftest ^:parallel breakout-column-inherits-fingerprint-test
   (testing "the breakout column carries the underlying field's fingerprint — it's drawn from first-value, whose result
             values are drawn from the field, so min/max still hold and the QP's binner can resolve bin bounds"
@@ -293,7 +310,8 @@
 (def ^:private cohorts-metadata-provider
   "A database with the features a Cohorts analysis needs."
   (meta/updated-metadata-provider update :features into [:stage-ctes :row-generators :window-functions
-                                                         :expressions/datetime :now]))
+                                                         :expressions/datetime
+                                                         :date-arithmetics/expression-amount]))
 
 (defn- cohorts-orders-query []
   (lib/query cohorts-metadata-provider (lib.metadata/table cohorts-metadata-provider (meta/id :orders))))
@@ -382,14 +400,20 @@
                                            [:= {} [:field {} "offset"] [:field {:join-alias "returns"} "offset"]]]}]
                :expressions [[:coalesce {:lib/expression-name "retained"}
                               [:field {:join-alias "returns"} "returners"] 0]
-                             [:/ {:lib/expression-name "avg_events"}
-                              [:field {:join-alias "returns"} "events"]
-                              [:field {:join-alias "returns"} "returners"]]]}
+                             [:coalesce {:lib/expression-name "events"}
+                              [:field {:join-alias "returns"} "events"] 0]
+                             [:coalesce {:lib/expression-name "returners"}
+                              [:field {:join-alias "returns"} "returners"] 0]]}
               joined)))
-    (testing "the last stage counts the people of each cohort and offset, and those who came back"
+    (testing "the last stage counts the people of each cohort and offset, and those who came back, also as a share"
       (is (=? {:aggregation [[:max {:name "cohort_size"} [:field {} "cohort_size"]]
                              [:max {:name "retained"} [:field {} "retained"]]
-                             [:max {:name "avg_events"} [:field {} "avg_events"]]]
+                             [:/ {:name "avg_events"}
+                              [:max {} [:field {} "events"]]
+                              [:max {} [:field {} "returners"]]]
+                             [:/ {:name "retention"}
+                              [:max {} [:field {} "retained"]]
+                              [:max {} [:field {} "cohort_size"]]]]
                :breakout    [[:field {:temporal-unit :week} "cohort"]
                              [:field {} "offset"]]}
               cells))
@@ -397,7 +421,16 @@
         (is (=? {:order-by [[:desc {} [:field {:temporal-unit :week} "cohort"]]
                             [:asc {} [:field {} "offset"]]]}
                 cells)))
-      (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events"]
+      (testing "the curves keep the order of their breakouts, the oldest cohort first, which is the order of their lines"
+        (doseq [x-axis [:since-start :date]]
+          (is (=? {:order-by absent}
+                  (-> (analysis/->mbql (assoc (make-cohorts-analysis)
+                                              :cohorts.view   :curves
+                                              :cohorts.lines  :each
+                                              :cohorts.x-axis x-axis))
+                      :stages
+                      last)))))
+      (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
              (map :name (lib/returned-columns query)))))))
 
 (defn- table-reads
@@ -428,12 +461,10 @@
                         :activity (-> query :ctes first :query :stages second :expressions)
                         :offsets  (first (:stages query))
                         :people   (-> query :stages second :joins first :stages)}))
-        until      (let [last-moment [:+ {}
-                                      [:+ {} [:datetime {} "2024-03-31"] [:interval {} 1 :day]]
-                                      [:interval {} -1 :second]]]
-                     [:case {} [[[:> {} last-moment [:now {}]] [:now {}]]] last-moment])]
-    (testing (str "a range with bounds observes the cohorts to its end, to now or to the last event, whichever is "
-                  "earliest, and reads the events once less than without bounds")
+        ;; The range's last moment.
+        until      [:+ {} [:+ {} [:datetime {} "2024-03-31"] [:interval {} 1 :day]] [:interval {} -1 :second]]]
+    (testing (str "a range with bounds observes the cohorts to its end or to the last event, whichever is earlier, "
+                  "and reads the events once less than without bounds")
       (let [to-until [:datetime-diff {} [:field {} "cohort"] until :week]
             to-last  [:datetime-diff {} [:field {} "cohort"] [:field {} "last"] :week]]
         (is (=? {:valid?   true
@@ -451,7 +482,7 @@
                                             to-last]]}
                             some?]}
                 (plan (lib/between created-at "2024-01-01" "2024-03-31")))))
-      (testing "or, with the empty periods shown, to its end or to now"
+      (testing "or, with the empty periods shown, to its end"
         (is (=? {:valid?   true
                  :reads    2
                  :activity [[:window {:lib/expression-name "cohort"} some? some?]]
@@ -478,7 +509,8 @@
                 (plan (lib/> created-at "2024-01-01") show-empty-periods?)))))))
 
 (deftest ^:parallel cohorts-unsupported-database-test
-  (doseq [features (let [needed #{:stage-ctes :row-generators :window-functions :expressions/datetime :now}]
+  (doseq [features (let [needed #{:stage-ctes :row-generators :window-functions :expressions/datetime
+                                  :date-arithmetics/expression-amount}]
                      (cons #{} (map #(disj needed %) needed)))
           :let [mp       (meta/updated-metadata-provider assoc :features features)
                 analysis (assoc (make-cohorts-analysis)
@@ -505,7 +537,7 @@
 
 (deftest ^:parallel required-features-test
   (testing "Cohorts needs the features its plan is built on"
-    (is (= #{:stage-ctes :row-generators :window-functions :expressions/datetime :now}
+    (is (= #{:stage-ctes :row-generators :window-functions :expressions/datetime :date-arithmetics/expression-amount}
            (set (analysis/required-features :cohorts)))))
   (testing "Habit needs its stages, its events and the windows of its percent and breakout"
     (is (= #{:nested-queries :expressions :window-functions}
@@ -581,6 +613,7 @@
                               [:sum {} [:coalesce {} [:field {:join-alias "returns"} "last_returners"] 0]]
                               {:partition-by [[:field {} "cohort"]]
                                :order-by     [[[:field {} "offset"] :desc]]}]
+                             some?
                              some?]}]
     (testing "\"or later\" counts the people whose last return is at the offset or later"
       (is (=? or-later
@@ -592,7 +625,7 @@
                           some?]
                :returns  [{:expressions [some?]}
                           {:aggregation [some? some?]}]
-               :cells    [[:coalesce {:lib/expression-name "retained"} some? 0] some?]}
+               :cells    [[:coalesce {:lib/expression-name "retained"} some? 0] some? some?]}
               (plan (make-cohorts-analysis)))))
     (testing "the rule can come in as JSON, under its API name"
       (let [->json (fn [x] (walk/postwalk #(cond-> % (keyword? %) u/qualified-name) x))
@@ -606,6 +639,196 @@
     (testing "an unknown rule"
       (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"unsupported return rule"
                             (analysis/->mbql (assoc (make-cohorts-analysis) :cohorts.return-rule :never)))))))
+
+(deftest ^:parallel cohorts-average-test
+  (let [average (assoc (make-cohorts-analysis) :cohorts.view :curves, :cohorts.lines :average)
+        query   (analysis/->mbql average)]
+    (testing "the average of the curves pools the people of every cohort that can be observed at an offset"
+      (is (mr/validate ::lib.schema/query query))
+      (is (=? {:aggregation [[:sum {:name "cohort_size"} [:field {} "cohort_size"]]
+                             [:sum {:name "retained"} [:field {} "retained"]]
+                             [:/ {:name "avg_events"}
+                              [:sum {} [:field {} "events"]]
+                              [:sum {} [:field {} "returners"]]]
+                             [:/ {:name "retention"}
+                              [:sum {} [:field {} "retained"]]
+                              [:sum {} [:field {} "cohort_size"]]]]
+               :breakout    [[:field {} "offset"]]}
+              (last (:stages query))))
+      (is (= ["offset" "cohort_size" "retained" "avg_events" "retention"]
+             (map :name (lib/returned-columns query)))))
+    (testing "\"or later\" still counts a cohort's people up to their last return before they are pooled"
+      (is (=? [[:window {:lib/expression-name "retained"} some? {:partition-by [[:field {} "cohort"]]}]
+               [:coalesce {:lib/expression-name "events"} some? 0]
+               [:coalesce {:lib/expression-name "returners"} some? 0]]
+              (-> (analysis/->mbql (assoc average :cohorts.return-rule :or-later)) :stages (nth 2) :expressions))))
+    (testing "only the curves have an average: the table keeps a row per cohort"
+      (doseq [view [:table nil]]
+        (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
+               (map :name (lib/returned-columns (analysis/->mbql (assoc average :cohorts.view view))))))))
+    (testing "a drill from the average names only the offset, and lists the people of every cohort who came back at it"
+      (let [offset (m/find-first (comp #{"offset"} :name) (lib/returned-columns query))
+            drill  (analysis/->mbql (assoc average :drill {:type       :actors
+                                                           :dimensions [{:column (column/column-unique-key offset)
+                                                                         :value  2}]}))]
+        (is (mr/validate ::lib.schema/query drill))
+        (is (=? {:filters [[:= {} [:field {} "returned"] 1]
+                           [:= {} [:field {} "offset"] 2]]}
+                (last (:stages drill))))
+        (is (= ["USER_ID" "cohort" "offset" "events"]
+               (take 4 (map :name (lib/returned-columns drill)))))))))
+
+(defn- join-named
+  "The join with `join-alias` anywhere in `query`."
+  [query join-alias]
+  (m/find-first #(and (map? %) (= join-alias (:alias %))) (tree-seq coll? seq query)))
+
+(deftest ^:parallel cohorts-breakout-test
+  (let [base     (cohorts-orders-query)
+        columns  (m/index-by :name (lib/returned-columns base))
+        big      {:name "Big order", :conditions [(lib/> (columns "TOTAL") 100)]}
+        analysis (assoc (make-cohorts-analysis) :breakout (lib/ref (columns "DISCOUNT")))
+        query    (analysis/->mbql analysis)]
+    (testing "a breakout gives a row per group and offset, with the group as the cohort"
+      (is (mr/validate ::lib.schema/query query))
+      (is (=? {:aggregation [[:count {:name "cohort_size"}]
+                             [:sum {:name "retained"} [:field {} "returned"]]
+                             [:/ {:name "avg_events"}
+                              [:sum {} [:field {} "events"]]
+                              [:sum {} [:case {} [[[:> {} [:field {} "events"] 0] 1]] 0]]]
+                             [:/ {:name "retention"} [:sum {} [:field {} "returned"]] [:count {}]]]
+               :breakout    [[:field {} "cohort"] [:field {} "offset"]]}
+              (last (:stages query))))
+      (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
+             (map :name (lib/returned-columns query)))))
+    (testing "a person's group is the value in the first of their start events that has one"
+      (is (=? {:stages [{:expressions [[:> {:lib/expression-name "cohorts.start"} some? 100]
+                                       [:window {:lib/expression-name "breakout"}
+                                        [:first-value {} [:field {} (:id (columns "DISCOUNT"))]]
+                                        {:partition-by [[:field {} (:id (columns "USER_ID"))]]
+                                         :order-by     [[[:is-null {} [:field {} (:id (columns "DISCOUNT"))]] :asc]
+                                                        [[:field {} (:id (columns "CREATED_AT"))] :asc]]}]]
+                         :filters     [[:expression {} "cohorts.start"]]}
+                        {:breakout [[:field {} (:id (columns "USER_ID"))]
+                                    [:field {} "breakout"]]}]}
+              (join-named (analysis/->mbql (assoc analysis :cohorts.start big)) "groups"))))
+    (testing "the people carry their group, which the people in a cell are listed by"
+      (is (=? {:expressions [[:field {:lib/expression-name "group", :join-alias "groups"} "breakout"] some?]}
+              (-> (join-named query "people") :stages last)))
+      (is (=? [[:field {:lib/expression-name "cohort", :join-alias "people"} "group"] some? some?]
+              (-> query :stages second :expressions))))
+    (testing "a temporal bucket or a binning of the breakout is on the groups"
+      (doseq [[description breakout on-groups on-cohort]
+              [["A truncation is on the result's cohort too, which then has its unit."
+                (lib/with-temporal-bucket (lib/ref (columns "CREATED_AT")) :month)
+                {:temporal-unit :month}
+                {:temporal-unit :month}]
+               ["An extraction gives integers, which it can't be taken from again."
+                (lib/with-temporal-bucket (lib/ref (columns "CREATED_AT")) :day-of-week)
+                {:temporal-unit :day-of-week}
+                {:temporal-unit absent}]
+               ["A binning needs the field's fingerprint, which the result's cohort doesn't have."
+                (lib/with-binning (lib/ref (columns "DISCOUNT")) {:strategy :num-bins, :num-bins 10})
+                {:binning {:strategy :num-bins, :num-bins 10}}
+                {:binning absent}]]
+              :let [query (analysis/->mbql (assoc analysis :breakout breakout))]]
+        (testing description
+          (is (=? [[:field {} (:id (columns "USER_ID"))] [:field on-groups "breakout"]]
+                  (-> (join-named query "groups") :stages last :breakout)))
+          (is (=? [[:field on-cohort "cohort"] [:field {} "offset"]]
+                  (:breakout (last (:stages query))))))))
+    (testing "the groups have no average: a breakout keeps a row per group whatever the lines are"
+      (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
+             (map :name (lib/returned-columns
+                         (analysis/->mbql (assoc analysis :cohorts.view :curves, :cohorts.lines :average)))))))
+    (testing "a drill lists the people of the cell's group who came back at its offset"
+      (let [result-cols (m/index-by :name (lib/returned-columns query))
+            drill       (analysis/->mbql
+                         (assoc analysis :drill {:type       :actors
+                                                 :dimensions [{:column (column/column-unique-key (result-cols "cohort"))
+                                                               :value  0.5}
+                                                              {:column (column/column-unique-key (result-cols "offset"))
+                                                               :value  2}]}))]
+        (is (mr/validate ::lib.schema/query drill))
+        (is (=? {:filters [[:= {} [:field {} "returned"] 1]
+                           [:= {} [:field {} "cohort"] 0.5]
+                           [:= {} [:field {} "offset"] 2]]}
+                (last (:stages drill))))
+        (is (= ["USER_ID" "cohort" "offset" "events"]
+               (take 4 (map :name (lib/returned-columns drill)))))))))
+
+(deftest ^:parallel cohorts-by-date-test
+  (let [by-date (assoc (make-cohorts-analysis) :cohorts.view :curves, :cohorts.lines :each, :cohorts.x-axis :date)
+        query   (analysis/->mbql by-date)
+        columns (fn [analysis] (map :name (lib/returned-columns (analysis/->mbql analysis))))]
+    (testing "the curves by date have a row per cohort and date, with the offset as a value"
+      (is (mr/validate ::lib.schema/query query))
+      (is (=? {:aggregation [[:max {:name "offset"} [:field {} "offset"]]
+                             [:max {:name "cohort_size"} some?]
+                             [:max {:name "retained"} some?]
+                             [:/ {:name "avg_events"} some? some?]
+                             [:/ {:name "retention"} some? some?]]
+               :breakout    [[:field {:temporal-unit :week} "cohort"]
+                             [:field {:temporal-unit :week} "date"]]}
+              (last (:stages query))))
+      (is (= ["cohort" "date" "offset" "cohort_size" "retained" "avg_events" "retention"]
+             (columns by-date))))
+    (testing "the dates are the cohort's offsets, so a period nobody did anything in has its cells too"
+      (is (=? [{:source-sequence some?}
+               {:joins       [{:alias      "cohorts"
+                               :strategy   :inner-join
+                               :conditions [[:<= {}
+                                             [:field {} "offset"]
+                                             [:field {:join-alias "cohorts"} "max_offset"]]]}]
+                :expressions [[:field {:lib/expression-name "cohort", :join-alias "cohorts"} "cohort"]
+                              [:field {:lib/expression-name "cohort_size", :join-alias "cohorts"} "cohort_size"]
+                              [:datetime-add {:lib/expression-name "date"}
+                               [:field {:join-alias "cohorts"} "cohort"]
+                               [:field {} "offset"]
+                               :week]]}]
+              (take 2 (:stages query)))))
+    (testing "the \"or later\" rule has the same columns"
+      (is (= (columns by-date)
+             (columns (assoc by-date :cohorts.return-rule :or-later)))))
+    (testing "only the curves of each cohort can run along the dates"
+      (doseq [[description changes] {"the table"         {:cohorts.view :table}
+                                     "the average"       {:cohorts.lines :average}
+                                     "the periods since" {:cohorts.x-axis :since-start}
+                                     "a breakout"        {:breakout (lib/ref (meta/field-metadata :orders :discount))}}]
+        (testing description
+          (is (not-any? #{"date"} (columns (merge by-date changes)))))))
+    (testing "a drill names the cohort and the date, and lists the people who came back in that period"
+      (let [result-cols (m/index-by :name (lib/returned-columns query))
+            drill       (analysis/->mbql
+                         (assoc by-date :drill {:type       :actors
+                                                :dimensions [{:column (column/column-unique-key (result-cols "cohort"))
+                                                              :value  "2026-01-05T00:00:00Z"}
+                                                             {:column (column/column-unique-key (result-cols "date"))
+                                                              :value  "2026-01-19T00:00:00Z"}]}))]
+        (is (mr/validate ::lib.schema/query drill))
+        (is (=? {:filters [[:= {} [:field {} "returned"] 1]
+                           [:= {} [:field {} "cohort"] "2026-01-05T00:00:00Z"]
+                           [:= {} [:field {} "date"] "2026-01-19T00:00:00Z"]]}
+                (last (:stages drill))))
+        (is (= ["USER_ID" "cohort" "offset" "events" "date"]
+               (take 5 (map :name (lib/returned-columns drill)))))))))
+
+(deftest ^:parallel cohorts-lines-and-x-axis-test
+  (let [curves (assoc (make-cohorts-analysis) :cohorts.view :curves, :cohorts.lines :each, :cohorts.x-axis :date)]
+    (testing "the curves of each cohort have their lines and their x-axis, by either return rule"
+      (doseq [return-rule [:exactly :or-later]
+              :let        [analysis (assoc curves :cohorts.return-rule return-rule)]]
+        (is (= :each (analysis/cohorts-lines analysis)))
+        (is (= :date (analysis/cohorts-x-axis analysis)))))
+    (testing "the average has its lines, and no x-axis"
+      (let [average (assoc curves :cohorts.lines :average)]
+        (is (= :average (analysis/cohorts-lines average)))
+        (is (nil? (analysis/cohorts-x-axis average)))))
+    (testing "the table and a breakout have neither"
+      (doseq [analysis [(assoc curves :cohorts.view :table)
+                        (assoc curves :breakout (lib/ref (meta/field-metadata :orders :discount)))]]
+        (is (nil? (analysis/cohorts-lines analysis)))
+        (is (nil? (analysis/cohorts-x-axis analysis)))))))
 
 (deftest ^:parallel cohorts-drill-test
   (let [analysis    (make-cohorts-analysis)
@@ -851,13 +1074,22 @@
       (is (=? {:kind :habit, :habit.values :percent, :granularity :week}
               (normalize {"kind" "habit", "habit.values" "percent", "granularity" "week"})))
       (is (=? {:kind :cohorts, :cohorts.return-rule :or-later, :granularity :month}
-              (normalize {"kind" "cohorts", "cohorts.return_rule" "or-later", "granularity" "month"}))))
+              (normalize {"kind" "cohorts", "cohorts.return_rule" "or-later", "granularity" "month"})))
+      (is (=? {:cohorts.view :curves, :cohorts.lines :average, :cohorts.x-axis :date, :cohorts.values :count}
+              (normalize {"kind"           "cohorts"
+                          "cohorts.view"   "curves"
+                          "cohorts.lines"  "average"
+                          "cohorts.x_axis" "date"
+                          "cohorts.values" "count"}))))
     (testing "an unknown or a missing kind is not an analysis"
       (is (= ["Invalid analysis :kind"] (error (assoc habit :kind "determination"))))
       (is (= ["Invalid analysis :kind"] (error (dissoc habit :kind)))))
     (testing "a kind requires its own settings"
       (is (=? {:habit.values ["missing required key"]} (error (dissoc habit :habit.values))))
-      (is (=? {:cohorts.return-rule ["missing required key"]} (error (dissoc cohorts :cohorts.return-rule)))))
+      (is (=? {:cohorts.return-rule ["missing required key"]} (error (dissoc cohorts :cohorts.return-rule))))
+      (doseq [setting [:cohorts.view :cohorts.lines :cohorts.x-axis :cohorts.values]]
+        (is (=? {setting ["missing required key"]} (error (dissoc cohorts setting))))
+        (is (=? {setting [some?]} (error (assoc cohorts setting "funnel"))))))
     (testing "a setting that no kind has is not accepted"
       (is (=? {:funnel.steps ["disallowed key"]} (error (assoc habit :funnel.steps [])))))
     (testing "a setting of another kind is not accepted"
@@ -869,10 +1101,9 @@
         (is (=? {:cohorts.show-empty-periods [some?]} (error (assoc cohorts :cohorts.show-empty-periods "yes"))))
         (is (=? {:cohorts.show-empty-periods ["disallowed key"]}
                 (error (assoc habit :cohorts.show-empty-periods true)))))
-      (testing "nor a granularity or a breakout that the kind doesn't have"
+      (testing "nor a granularity that the kind doesn't have"
         (is (=? {:granularity [some?]} (error (assoc habit :granularity "month"))))
-        (is (=? {:granularity [some?]} (error (assoc cohorts :granularity "year"))))
-        (is (=? {:breakout ["disallowed key"]} (error (assoc cohorts :breakout nil))))))
+        (is (=? {:granularity [some?]} (error (assoc cohorts :granularity "year"))))))
     (testing "the settings every kind shares are accepted"
       (doseq [analysis [habit cohorts]]
         (is (nil? (error (assoc analysis

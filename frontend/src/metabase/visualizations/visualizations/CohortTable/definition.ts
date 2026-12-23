@@ -9,7 +9,7 @@ import {
   getDefaultSize,
   getMinSize,
 } from "metabase/viz-core";
-import type { DatasetColumn } from "metabase-types/api";
+import { type DatasetColumn, dateTimeUnits } from "metabase-types/api";
 import { isOneOf } from "metabase-types/guards";
 
 import {
@@ -127,6 +127,13 @@ const COHORT_TABLE_SETTINGS: CohortTableSettingDefinitions = {
         { name: t`Compact`, value: "compact" },
       ],
     }),
+  },
+  "cohort.period_unit": {
+    getDefault: () => null,
+    isValid: (_series, settings) => {
+      const unit: unknown = settings["cohort.period_unit"];
+      return unit === null || isOneOf(dateTimeUnits, unit);
+    },
   },
 };
 

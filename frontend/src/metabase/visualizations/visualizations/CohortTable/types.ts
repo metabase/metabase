@@ -1,4 +1,4 @@
-import type { DatasetColumn, RowValue } from "metabase-types/api";
+import type { DatasetColumn, DatetimeUnit, RowValue } from "metabase-types/api";
 
 export const COHORT_COLUMN_NAMES = [
   "cohort",
@@ -32,6 +32,11 @@ export type CohortTableSettings = {
   "cohort.color_scale": CohortColorScale;
   "cohort.show_initial_count": boolean;
   "cohort.density": CohortDensity;
+  /**
+   * The unit of a period. `null` to read it from the cohort column, which
+   * lacks it when a cohort is a group of people, not a period.
+   */
+  "cohort.period_unit": DatetimeUnit | null;
 };
 
 export type CohortColumns = Record<CohortColumnName, DatasetColumn>;

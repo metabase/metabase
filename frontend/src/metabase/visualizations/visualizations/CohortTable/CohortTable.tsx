@@ -97,6 +97,7 @@ const CohortGridView = memo(function CohortGridView({
   const colorScale = cohortSettings["cohort.color_scale"];
   const showInitialCount = cohortSettings["cohort.show_initial_count"];
   const density = cohortSettings["cohort.density"];
+  const periodUnit = cohortSettings["cohort.period_unit"];
 
   const surfaceColor = useMantineTheme().fn.themeColor(
     "background_page-primary",
@@ -107,8 +108,11 @@ const CohortGridView = memo(function CohortGridView({
   );
 
   const periodHeaders = useMemo(
-    () => grid.offsets.map((offset) => formatPeriodHeader(columns, offset)),
-    [grid, columns],
+    () =>
+      grid.offsets.map((offset) =>
+        formatPeriodHeader(columns, offset, periodUnit),
+      ),
+    [grid, columns, periodUnit],
   );
 
   const getColumnSettings = (column: DatasetColumn): ColumnSettings =>
@@ -207,13 +211,14 @@ const CohortGridView = memo(function CohortGridView({
                       onHover={(element) =>
                         onHoverChange({
                           element,
-                          data: getCellTooltipData(
+                          data: getCellTooltipData({
                             row,
                             cell,
                             columns,
-                            text,
+                            periodHeader: periodHeaders[index],
+                            cellText: text,
                             getColumnSettings,
-                          ),
+                          }),
                         })
                       }
                       onLeave={() => onHoverChange(null)}

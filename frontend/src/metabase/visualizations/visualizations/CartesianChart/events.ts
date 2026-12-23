@@ -405,9 +405,11 @@ const getAdditionalTooltipRowsData = (
         entry.col != null && additionalColumns.has(getColumnKey(entry.col)),
     )
     .map((data) => {
+      const columnTitle =
+        data.col != null ? settings.column?.(data.col)?.column_title : null;
       return {
         isSecondary: true,
-        name: data.key,
+        name: columnTitle || data.key,
         values: [
           formatValueForTooltip({
             value: data.value,

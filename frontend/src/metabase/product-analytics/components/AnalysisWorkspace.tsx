@@ -242,11 +242,13 @@ export const AnalysisWorkspace = ({
   };
 
   // A rerun has no result until it finishes, so the chart and the display
-  // panel keep the last run's. The panel still shows the current settings.
+  // panel keep the last run's. The panel still shows the current settings,
+  // unless the last run drew another display, whose options aren't these.
   const shownRawSeries = useSettledValue(rawSeries, isRunning);
   const displayChart = useMemo(
     (): DisplayPanelChart | null =>
       shownRawSeries !== null &&
+      shownRawSeries[0]?.card.display === display &&
       analysisVizSettings !== undefined &&
       vizSettings !== undefined &&
       colorSlots !== undefined
@@ -257,7 +259,7 @@ export const AnalysisWorkspace = ({
             colorSlots,
           }
         : null,
-    [shownRawSeries, analysisVizSettings, vizSettings, colorSlots],
+    [shownRawSeries, display, analysisVizSettings, vizSettings, colorSlots],
   );
 
   const mode = useMemo(

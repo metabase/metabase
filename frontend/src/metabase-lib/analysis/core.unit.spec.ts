@@ -3,6 +3,7 @@ import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
 import type {
+  CohortsReturnRule,
   DatetimeUnit,
   JsProductAnalysis,
   ProductAnalyticsKind,
@@ -32,6 +33,7 @@ import type {
   AnalysisDateRange,
   AnalysisDrill,
   AnalysisEvent,
+  CohortsAnalysisDisplayInfo,
   HabitAnalysisDisplayInfo,
 } from "./types";
 
@@ -261,7 +263,7 @@ describe("fromTableMetadata", () => {
     });
   });
 
-  it("gives every Cohorts setting its default, without a breakout", () => {
+  it("gives every Cohorts setting its default", () => {
     expect(LibAnalysis.displayInfo(setup({ kind: "cohorts" }))).toEqual({
       kind: "cohorts",
       date_range: PAST_90_DAYS,
@@ -276,6 +278,11 @@ describe("fromTableMetadata", () => {
       "cohorts.return": null,
       "cohorts.return_rule": "exactly",
       "cohorts.show_empty_periods": false,
+      "cohorts.view": "table",
+      "cohorts.lines": null,
+      "cohorts.x_axis": null,
+      "cohorts.values": "percent",
+      breakout: null,
     });
   });
 
@@ -320,7 +327,12 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
         "cohorts.return": getEvent(300),
         "cohorts.return_rule": "or-later",
         "cohorts.show_empty_periods": true,
-        "display.settings": { "cohort.value_format": "counts" },
+        "cohorts.view": "curves",
+        "cohorts.lines": "average",
+        "cohorts.x_axis": "date",
+        "cohorts.values": "count",
+        breakout: getBreakout("Product → Category"),
+        "display.settings": { "cohort.density": "compact" },
       },
     });
     const jsAnalysis = LibAnalysis.toJsAnalysis(
@@ -343,6 +355,11 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
       "cohorts.start",
       "cohorts.return",
       "cohorts.show_empty_periods",
+      "cohorts.view",
+      "cohorts.lines",
+      "cohorts.x_axis",
+      "cohorts.values",
+      "breakout",
     ]);
 
     expect(
@@ -460,6 +477,22 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
     const jsAnalysis = {
       ...LibAnalysis.toJsAnalysis(setup()),
       granularity: "month",
+    };
+
+    expect(() => LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis)).toThrow(
+      "Invalid analysis",
+    );
+  });
+
+  it.each([
+    "cohorts.view",
+    "cohorts.lines",
+    "cohorts.x_axis",
+    "cohorts.values",
+  ])("throw on Cohorts JSON with a %s it doesn't have", (key) => {
+    const jsAnalysis = {
+      ...LibAnalysis.toJsAnalysis(setup({ kind: "cohorts" })),
+      [key]: "funnel",
     };
 
     expect(() => LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis)).toThrow(
@@ -627,6 +660,74 @@ describe("updateAnalysis", () => {
 });
 
 describe("updateAnalysis for Cohorts", () => {
+  type CurvesSettings = Pick<
+    CohortsAnalysisDisplayInfo,
+    "cohorts.lines" | "cohorts.x_axis"
+  >;
+
+  it("changes how the cohorts are shown", () => {
+    const analysis = LibAnalysis.updateAnalysis(setup({ kind: "cohorts" }), {
+      "cohorts.view": "curves",
+      "cohorts.x_axis": "date",
+      "cohorts.values": "count",
+    });
+
+    expect(LibAnalysis.displayInfo(analysis)).toMatchObject({
+      "cohorts.view": "curves",
+      "cohorts.lines": "each",
+      "cohorts.x_axis": "date",
+      "cohorts.values": "count",
+    });
+  });
+
+  it.each<[string, AnalysisChanges<"cohorts">, CurvesSettings]>([
+    [
+      "the table",
+      { "cohorts.view": "table" },
+      { "cohorts.lines": null, "cohorts.x_axis": null },
+    ],
+    [
+      "the average",
+      { "cohorts.lines": "average" },
+      { "cohorts.lines": "average", "cohorts.x_axis": null },
+    ],
+    [
+      "a breakout",
+      { breakout: getBreakout("Product → Category") },
+      { "cohorts.lines": null, "cohorts.x_axis": null },
+    ],
+  ])(
+    "gives no lines or x-axis that don't apply to %s",
+    (_name, changes, curvesSettings) => {
+      const analysis = setup({
+        kind: "cohorts",
+        changes: { "cohorts.view": "curves", ...changes },
+      });
+
+      expect(LibAnalysis.displayInfo(analysis)).toMatchObject(curvesSettings);
+    },
+  );
+
+  it("keeps the lines and the x-axis while they don't apply", () => {
+    const table = setup({
+      kind: "cohorts",
+      changes: { "cohorts.lines": "average", "cohorts.x_axis": "date" },
+    });
+    const curves = LibAnalysis.updateAnalysis(table, {
+      "cohorts.view": "curves",
+    });
+
+    expect(LibAnalysis.displayInfo(curves)).toMatchObject({
+      "cohorts.lines": "average",
+      "cohorts.x_axis": null,
+    });
+    expect(
+      LibAnalysis.displayInfo(
+        LibAnalysis.updateAnalysis(curves, { "cohorts.lines": "each" }),
+      ),
+    ).toMatchObject({ "cohorts.lines": "each", "cohorts.x_axis": "date" });
+  });
+
   it.each<[string, AnalysisChanges, AnalysisChanges]>([
     [
       "a start event",
@@ -655,7 +756,6 @@ describe("updateAnalysis for Cohorts", () => {
   );
 
   it.each<[string, AnalysisChanges]>([
-    ["a breakout", { breakout: getBreakout("Product → Category") }],
     ["another kind's setting", { "habit.values": "percent" }],
     [
       "an event without conditions",
@@ -1007,6 +1107,11 @@ describe("buildQuery for Cohorts", () => {
       { "cohorts.show_empty_periods": false },
       { "cohorts.show_empty_periods": true },
     ],
+    [
+      "breakout",
+      { breakout: getBreakout("Product → Category") },
+      { breakout: null },
+    ],
   ])(
     "builds a query that depends on the %s",
     (_name, changes, otherChanges) => {
@@ -1025,7 +1130,118 @@ describe("buildQuery for Cohorts", () => {
   it("gives a query with the planner's result columns", () => {
     expect(
       getColumnNames(LibAnalysis.buildQuery(setup({ kind: "cohorts" }))),
-    ).toEqual(["cohort", "offset", "cohort_size", "retained", "avg_events"]);
+    ).toEqual([
+      "cohort",
+      "offset",
+      "cohort_size",
+      "retained",
+      "avg_events",
+      "retention",
+    ]);
+  });
+
+  it("gives the average of the curves a row per offset, without the cohort", () => {
+    const average = setup({
+      kind: "cohorts",
+      changes: { "cohorts.view": "curves", "cohorts.lines": "average" },
+    });
+
+    expect(getColumnNames(LibAnalysis.buildQuery(average))).toEqual([
+      "offset",
+      "cohort_size",
+      "retained",
+      "avg_events",
+      "retention",
+    ]);
+  });
+
+  it.each<CohortsReturnRule>(["exactly", "or-later"])(
+    'gives the curves by date a row per cohort and date by the "%s" rule',
+    (returnRule) => {
+      const byDate = setup({
+        kind: "cohorts",
+        changes: {
+          "cohorts.view": "curves",
+          "cohorts.x_axis": "date",
+          "cohorts.return_rule": returnRule,
+        },
+      });
+
+      expect(getColumnNames(LibAnalysis.buildQuery(byDate))).toEqual([
+        "cohort",
+        "date",
+        "offset",
+        "cohort_size",
+        "retained",
+        "avg_events",
+        "retention",
+      ]);
+    },
+  );
+
+  it.each<[string, AnalysisChanges]>([
+    ["the table", { "cohorts.view": "table" }],
+    ["the average", { "cohorts.view": "curves", "cohorts.lines": "average" }],
+    [
+      "a breakout",
+      { "cohorts.view": "curves", breakout: getBreakout("Product → Category") },
+    ],
+  ])("builds the query of %s whatever the x-axis is", (_name, changes) => {
+    const setupXAxis = (xAxis: "since-start" | "date") =>
+      setup({
+        kind: "cohorts",
+        changes: { ...changes, "cohorts.x_axis": xAxis },
+      });
+
+    expect(
+      areBuiltQueriesEqual(setupXAxis("since-start"), setupXAxis("date")),
+    ).toBe(true);
+  });
+
+  it("gives a breakout a row per group, whatever the lines are", () => {
+    const setupGroups = (changes: AnalysisChanges) =>
+      setup({
+        kind: "cohorts",
+        changes: {
+          ...changes,
+          "cohorts.view": "curves",
+          breakout: getBreakout("Product → Category"),
+        },
+      });
+
+    expect(
+      getColumnNames(
+        LibAnalysis.buildQuery(setupGroups({ "cohorts.lines": "average" })),
+      ),
+    ).toEqual([
+      "cohort",
+      "offset",
+      "cohort_size",
+      "retained",
+      "avg_events",
+      "retention",
+    ]);
+    expect(
+      areBuiltQueriesEqual(
+        setupGroups({ "cohorts.lines": "each" }),
+        setupGroups({ "cohorts.lines": "average" }),
+      ),
+    ).toBe(true);
+  });
+
+  it("builds the table's query whatever the lines are, which only the curves have", () => {
+    const setupTable = (changes: AnalysisChanges) =>
+      setup({
+        kind: "cohorts",
+        changes: { ...changes, "cohorts.view": "table" },
+      });
+
+    expect(
+      areBuiltQueriesEqual(
+        setupTable({ "cohorts.lines": "each" }),
+        setupTable({ "cohorts.lines": "average" }),
+      ),
+    ).toBe(true);
   });
 
   it("builds a query that lists a cell's people for a drill", () => {

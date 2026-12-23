@@ -569,12 +569,29 @@
 (def ^:private clickhouse-interval-units
   #{:millisecond :second :minute :hour :day :week :month :quarter :year})
 
+(defn- interval-honeysql-form
+  "The interval of `amount` `unit`s. `amount` is a number or a HoneySQL form that returns an integer."
+  [amount unit]
+  (if (number? amount)
+    [:raw (format "INTERVAL %d %s" (int amount) (name unit))]
+    [(case unit
+       :millisecond :'toIntervalMillisecond
+       :second      :'toIntervalSecond
+       :minute      :'toIntervalMinute
+       :hour        :'toIntervalHour
+       :day         :'toIntervalDay
+       :week        :'toIntervalWeek
+       :month       :'toIntervalMonth
+       :quarter     :'toIntervalQuarter
+       :year        :'toIntervalYear)
+     amount]))
+
 (defmethod sql.qp/add-interval-honeysql-form :clickhouse
   [_ dt amount unit]
   (when-not (contains? clickhouse-interval-units unit)
     (throw (ex-info (str "Invalid temporal unit: " (pr-str unit)) {:unit unit})))
   (let [type-info (h2x/type-info dt)]
-    (cond-> (h2x/+ dt [:raw (format "INTERVAL %d %s" (int amount) (name unit))])
+    (cond-> (h2x/+ dt (interval-honeysql-form amount unit))
       type-info (h2x/with-type-info type-info))))
 
 (defn- clickhouse-string-fn
