@@ -87,10 +87,10 @@
                                                 :created_at    (t/minus (t/offset-date-time) (t/days 1))}]
        (do-with-rule! :created_at (rule-set-at) (fn [] ~@body)))))
 
-(def ^:private violation-message "Queries on Orders need a filter on Created At.")
+(def ^:private violation-message "Queries on Orders need a filter.")
 
 (defn- violation-of-orders?
-  "Whether `body`, the body of a 400 response, is the message that names `orders` and `created_at`."
+  "Whether `body`, the body of a 400 response, is the message that names `orders`."
   [body]
   (= violation-message body))
 
@@ -140,7 +140,7 @@
 (deftest ^:synchronized unfiltered-create-is-rejected-test
   (with-rule [_]
     (let [before (t2/count :model/Card)]
-      (testing "the 400 names the Table and the field"
+      (testing "the 400 names the Table"
         (is (violation-of-orders? (mt/user-http-request :crowberto :post 400 "card" (card-body (orders))))))
       (testing "a legacy query is rejected the same way"
         (is (violation-of-orders? (mt/user-http-request :crowberto :post 400 "card" (card-body (legacy-orders))))))
@@ -162,6 +162,23 @@
         (testing "a change of its query saves"
           (mt/user-http-request :crowberto :put 200 (str "card/" (:id created))
                                 {:dataset_query (body-query (lib/limit query 10))}))))))
+
+(deftest ^:synchronized any-first-stage-filter-runs-and-saves-test
+  (mt/with-temp [:model/Segment {segment-id :id} {:name       "Big orders"
+                                                  :table_id   (mt/id :orders)
+                                                  :definition
+                                                  (let [query (orders)]
+                                                    (lib/filter query (lib/> (orders-column query "QUANTITY") 4)))}]
+    (with-rule [_]
+      (doseq [[description query] [["a filter on another column"
+                                    (lib/filter (orders) (lib/> (orders-column (orders) "TOTAL") 0))]
+                                   ["only a segment"
+                                    (lib/filter (orders) (lib.metadata/segment (mp) segment-id))]]]
+        (testing description
+          (is (=? {:status "completed"}
+                  (mt/user-http-request :crowberto :post 202 "dataset" (body-query (lib/limit query 1)))))
+          (is (=? {:id pos-int?}
+                  (mt/user-http-request :crowberto :post 200 "card" (card-body query)))))))))
 
 ;;; ---------------------------------------------------- Write paths -----------------------------------------------
 

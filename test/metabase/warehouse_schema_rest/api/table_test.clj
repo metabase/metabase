@@ -299,10 +299,16 @@
                             rows)))
               (testing "every row is in the default segment"
                 (is (every? #(> (nth % quantity) 4) rows)))))
-          (testing "returns a 400 that names the Table and the field when the required filter has no default value"
+          (testing "with a default segment and no default value, returns the rows of the segment"
+            (mt/user-http-request :crowberto :put 200 (str "table/" table-id) {:required_filter_default nil})
+            (let [{{:keys [cols rows]} :data} (mt/user-http-request :rasta :get 202 path)
+                  quantity                    (u/index-of #(= "QUANTITY" (:name %)) cols)]
+              (is (seq rows))
+              (is (every? #(> (nth % quantity) 4) rows))))
+          (testing "returns a 400 that names the Table when there is no default value and no default segment"
             (mt/user-http-request :crowberto :put 200 (str "table/" table-id) {:required_filter_default nil
                                                                                :default_segment_id      nil})
-            (is (= "Queries on Orders need a filter on Created At."
+            (is (= "Queries on Orders need a filter."
                    (mt/user-http-request :rasta :get 400 path))))
           (finally
             (mt/user-http-request :crowberto :put 200 (str "table/" table-id) {:required_filter_field_id nil

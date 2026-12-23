@@ -1,7 +1,6 @@
 (ns metabase.lib.required-filter-test
   (:require
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
-   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -53,7 +52,8 @@
                     (lib/with-join-alias "Orders 2")))))
 
 (defn- cases
-  "Queries on `mp`, each with whether it violates the rule on `orders`."
+  "Queries on `mp`, each with whether it violates the rule on `orders`. `:own-filter?` says whether a filter refers to
+  `created_at` of `orders` itself."
   [mp]
   (let [created-at (field mp :orders :created-at)
         quantity   (field mp :orders :quantity)]
@@ -65,10 +65,10 @@
       :violates? false}
      {:desc      "a filter on another column only"
       :query     (lib/filter (orders-query mp) (lib/= quantity 1))
-      :violates? true}
+      :violates? false}
      {:desc      "created_at only inside a segment"
       :query     (lib/filter (orders-query mp) (lib.metadata/segment mp segment-id))
-      :violates? true}
+      :violates? false}
      {:desc      "created_at only in a second stage after an aggregation"
       :query     (let [q (-> (orders-query mp)
                              (lib/aggregate (lib/count))
@@ -80,7 +80,8 @@
      {:desc      "created_at only on a self-joined copy"
       :query     (lib/filter (self-join-query mp)
                              (lib/> (lib/with-join-alias created-at "Orders 2") "1900-01-01"))
-      :violates? true}
+      :violates? false
+      :own-filter? false}
      {:desc      "created_at only through an implicit join"
       :query     (lib/filter (orders-query mp)
                              [:> {:lib/uuid (str (random-uuid))}
@@ -89,7 +90,8 @@
                                        :source-field (meta/id :orders :id)}
                                (meta/id :orders :created-at)]
                               "1900-01-01"])
-      :violates? true}
+      :violates? false
+      :own-filter? false}
      {:desc      "created_at by name"
       :query     (lib/filter (orders-query mp)
                              [:> {:lib/uuid (str (random-uuid))}
@@ -97,14 +99,17 @@
                                        :base-type :type/DateTimeWithLocalTZ}
                                "CREATED_AT"]
                               "1900-01-01"])
-      :violates? false}
+      :violates? false
+      :own-filter? true}
      {:desc      "created_at inside OR"
       :query     (lib/filter (orders-query mp)
                              (lib/or (lib/> created-at "1900-01-01") (lib/= quantity 1)))
-      :violates? false}
+      :violates? false
+      :own-filter? true}
      {:desc      "created_at inside NOT"
       :query     (lib/filter (orders-query mp) (lib/not (lib/> created-at "1900-01-01")))
-      :violates? false}
+      :violates? false
+      :own-filter? true}
      {:desc      "a parameter on created_at and no filter"
       :query     (lib/with-parameters (orders-query mp)
                    [{:id     "date"
@@ -154,21 +159,14 @@
           (is (not (contains? result :needs-value))))))))
 
 (deftest ^:parallel required-filter-violation-error-test
-  (let [violation (lib/required-filter-violation (orders-query (provider)))]
-    (testing "a visible field is named"
-      (let [e (lib/required-filter-violation-error violation true)]
-        (is (=? {:status-code 400
-                 :table-id    (meta/id :orders)
-                 :field-id    (meta/id :orders :created-at)
-                 :type        keyword?}
-                (ex-data e)))
-        (is (str/includes? (ex-message e) "Orders"))
-        (is (str/includes? (ex-message e) "Created At"))))
-    (testing "a field the user cannot see is left out"
-      (let [e (lib/required-filter-violation-error violation false)]
-        (is (= "Queries on Orders need a filter on a column you cannot access." (ex-message e)))
-        (is (=? {:status-code 400, :table-id (meta/id :orders)} (ex-data e)))
-        (is (not (contains? (ex-data e) :field-id)))))))
+  (let [e (lib/required-filter-violation-error (lib/required-filter-violation (orders-query (provider))))]
+    (testing "the message names the Table and no field"
+      (is (= "Queries on Orders need a filter." (ex-message e)))
+      (is (=? {:status-code 400
+               :table-id    (meta/id :orders)
+               :field-id    (symbol "nil #_\"key is not present.\"")
+               :type        keyword?}
+              (ex-data e))))))
 
 (deftest ^:parallel apply-new-query-defaults-test
   (let [created-at-ref [:field {} (meta/id :orders :created-at)]]
@@ -196,23 +194,56 @@
                                            [:time-interval {:include-current true} created-at-ref -30 :day]]}]}}
               (lib/apply-new-query-defaults
                (orders-query (provider {:required-filter-default (assoc thirty-days :include_current true)}))))))
-    (testing "no default value: the segment is added, no filter, and the field needs a value"
-      (let [mp     (provider {:required-filter-default nil})
-            result (lib/apply-new-query-defaults (orders-query mp))]
-        (is (=? {:query       {:stages [{:filters [[:segment {} segment-id]]}]}
+    (testing "no default value: the segment is added, and it satisfies the rule"
+      (is (=? {:query       {:stages [{:filters [[:segment {} segment-id]]}]}
+               :needs-value (symbol "nil #_\"key is not present.\"")}
+              (lib/apply-new-query-defaults (orders-query (provider {:required-filter-default nil}))))))
+    (testing "no default value and no default segment: nothing is added, and the field needs a value"
+      (let [query (orders-query (provider {:required-filter-default nil, :default-segment-id nil}))]
+        (is (=? {:query       query
                  :needs-value {:table {:id (meta/id :orders)}
                                :field {:id (meta/id :orders :created-at)}}}
-                result))))
+                (lib/apply-new-query-defaults query)))))
     (testing "a default on a field that is not temporal: the field needs a value"
-      (let [mp (provider {:required-filter-field-id (meta/id :orders :quantity)})]
-        (is (=? {:query       {:stages [{:filters [[:segment {} segment-id]]}]}
+      (let [query (orders-query (provider {:required-filter-field-id (meta/id :orders :quantity)
+                                           :default-segment-id       nil}))]
+        (is (=? {:query       query
                  :needs-value {:field {:id (meta/id :orders :quantity)}}}
-                (lib/apply-new-query-defaults (orders-query mp))))))
+                (lib/apply-new-query-defaults query)))))
     (testing "a default on a time field: the field needs a value"
-      (let [mp (provider {} [{:id (meta/id :orders :created-at), :effective-type :type/Time}])]
-        (is (=? {:query       {:stages [{:filters [[:segment {} segment-id]]}]}
+      (let [query (orders-query (provider {:default-segment-id nil}
+                                          [{:id (meta/id :orders :created-at), :effective-type :type/Time}]))]
+        (is (=? {:query       query
                  :needs-value {:field {:id (meta/id :orders :created-at)}}}
-                (lib/apply-new-query-defaults (orders-query mp))))))
+                (lib/apply-new-query-defaults query)))))
+    (testing "a query with a filter on another column gets both"
+      (let [mp (provider)]
+        (is (=? {:query {:stages [{:filters [[:= {} [:field {} (meta/id :orders :quantity)] 1]
+                                             [:segment {} segment-id]
+                                             [:time-interval {} created-at-ref -30 :day]]}]}}
+                (lib/apply-new-query-defaults
+                 (lib/filter (orders-query mp) (lib/= (field mp :orders :quantity) 1)))))))
+    (testing "a query with a segment gets the default filter"
+      (let [mp (provider)]
+        (is (=? {:query {:stages [{:filters [[:segment {} segment-id]
+                                             [:time-interval {} created-at-ref -30 :day]]}]}}
+                (lib/apply-new-query-defaults
+                 (lib/filter (orders-query mp) (lib.metadata/segment mp segment-id)))))))
+    (testing "a query with a filter on the required field gets the segment and no second filter on it"
+      (let [mp (provider)]
+        (is (=? {:query {:stages [{:filters [[:> {} created-at-ref "1900-01-01"]
+                                             [:segment {} segment-id]]}]}}
+                (lib/apply-new-query-defaults
+                 (lib/filter (orders-query mp) (lib/> (field mp :orders :created-at) "1900-01-01")))))))
+    (testing "a field that is not visible gets no default filter"
+      (testing "and the segment satisfies the rule"
+        (is (=? {:query       {:stages [{:filters [[:segment {} segment-id]]}]}
+                 :needs-value (symbol "nil #_\"key is not present.\"")}
+                (lib/apply-new-query-defaults (orders-query (provider)) (constantly false)))))
+      (testing "and with no segment the field needs a value"
+        (let [query (orders-query (provider {:default-segment-id nil}))]
+          (is (=? {:query query, :needs-value {:field {:id (meta/id :orders :created-at)}}}
+                  (lib/apply-new-query-defaults query (constantly false)))))))
     (testing "nothing is added to a query that only joins orders in"
       (let [mp    (provider)
             query (-> (lib/query mp (lib.metadata/table mp (meta/id :products)))
@@ -223,12 +254,16 @@
 
 (deftest ^:parallel apply-new-query-defaults-satisfies-the-rule-test
   (let [mp (provider)]
-    (doseq [{:keys [desc query]} (cases mp)
+    (doseq [{:keys [desc query own-filter?]} (cases mp)
             :when (= (meta/id :orders) (lib.util/source-table-id query))]
       (testing desc
         (let [once (lib/apply-new-query-defaults query)]
           (is (not (contains? once :needs-value)))
           (is (nil? (lib/required-filter-violation (:query once))))
+          (when (some? own-filter?)
+            (testing "the default filter is added unless a filter is on created_at of orders itself"
+              (is (= (not own-filter?)
+                     (boolean (some #(= :time-interval (first %)) (lib/filters (:query once) 0)))))))
           (testing "applying the defaults twice is the same as once"
             (is (= once (lib/apply-new-query-defaults (:query once))))))))))
 
@@ -245,10 +280,16 @@
                  :needs-value {:table {:id (meta/id :orders)}
                                :field {:id (meta/id :orders :created-at)}}}
                 (lib/apply-required-filter-default query)))))
-    (testing "a query with a filter on the required field gets no second one"
-      (let [mp    (provider)
-            query (lib/filter (orders-query mp) (lib/> (field mp :orders :created-at) "1900-01-01"))]
-        (is (= {:query query} (lib/apply-required-filter-default query)))))))
+    (testing "a field that is not visible: adds nothing, and the field needs a value"
+      (let [query (orders-query (provider))]
+        (is (=? {:query query, :needs-value {:field {:id (meta/id :orders :created-at)}}}
+                (lib/apply-required-filter-default query (constantly false))))))
+    (testing "a query with a filter on any column gets none"
+      (let [mp (provider)]
+        (doseq [filter-clause [(lib/> (field mp :orders :created-at) "1900-01-01")
+                               (lib/= (field mp :orders :quantity) 1)]]
+          (let [query (lib/filter (orders-query mp) filter-clause)]
+            (is (= {:query query} (lib/apply-required-filter-default query)))))))))
 
 (deftest ^:parallel required-filter-rule-test
   (let [created-at-ref [:field {} (meta/id :orders :created-at)]]
@@ -270,16 +311,22 @@
                  (orders-query (provider {:required-filter-field-id nil, :default-segment-id nil}))))))))
 
 (deftest ^:parallel required-filter-clause?-test
-  (let [mp                      (provider)
-        created-at              (field mp :orders :created-at)
-        query                   (:query (lib/apply-new-query-defaults (orders-query mp)))
-        [segment default-range] (lib/filters query 0)]
-    (testing "the default filter is the required filter, the segment is not"
-      (is (true? (lib/required-filter-clause? query 0 default-range)))
-      (is (false? (lib/required-filter-clause? query 0 segment))))
-    (testing "with two filters on the field, neither is the required filter"
-      (let [query (lib/filter query (lib/> created-at "1900-01-01"))]
-        (is (not-any? #(lib/required-filter-clause? query 0 %) (lib/filters query 0)))))
+  (let [mp       (provider)
+        quantity (field mp :orders :quantity)
+        query    (:query (lib/apply-new-query-defaults (orders-query mp)))
+        segment  (lib.metadata/segment mp segment-id)]
+    (testing "the only filter is the required filter, on any column or a segment"
+      (doseq [[desc only-filter] [["a filter on the required field" (lib/> (field mp :orders :created-at) "1900-01-01")]
+                                  ["a filter on another column" (lib/= quantity 1)]
+                                  ["a segment" segment]]]
+        (testing desc
+          (let [query (lib/filter (orders-query mp) only-filter)]
+            (is (true? (lib/required-filter-clause? query 0 (first (lib/filters query 0)))))))))
+    (testing "with two filters, neither is the required filter"
+      (let [filters (lib/filters query 0)]
+        (is (= 2 (count filters)))
+        (doseq [filter-clause filters]
+          (is (false? (lib/required-filter-clause? query 0 filter-clause))))))
     (testing "a filter in a later stage is not the required filter"
       (let [query (lib/append-stage query)
             col   (some #(when (= "CREATED_AT" (:name %)) %) (lib/filterable-columns query))
@@ -287,7 +334,7 @@
         (is (false? (lib/required-filter-clause? query 1 (first (lib/filters query 1)))))))
     (testing "the Table has no rule"
       (let [mp    (provider {:required-filter-field-id nil, :required-filter-default nil})
-            query (lib/filter (orders-query mp) (lib/> created-at "1900-01-01"))]
+            query (lib/filter (orders-query mp) (lib/> (field mp :orders :created-at) "1900-01-01"))]
         (is (false? (lib/required-filter-clause? query 0 (first (lib/filters query 0)))))))))
 
 (deftest ^:parallel pre-existing-for-table?-test

@@ -35,7 +35,7 @@
 
 (def ^:private past-30-days {:type "relative-date" :value -30 :unit "day"})
 
-(def ^:private violation-message "Queries on Orders need a filter on Created At.")
+(def ^:private violation-message "Queries on Orders need a filter.")
 
 (defn- set-orders-rule! [rule]
   (mt/user-http-request :crowberto :put 200 (str "table/" (mt/id :orders)) rule))
@@ -128,6 +128,22 @@
      (testing "a query with a filter on created_at runs"
        (is (ran? (run-query! (:query (construct! (orders-query (created-at-filter)))))))))))
 
+(deftest ^:synchronized metabot-own-filter-gets-no-default-test
+  (do-with-orders-rule!
+   past-30-days
+   (fn [segment-id]
+     (let [entity-id (t2/select-one-fn :entity_id :model/Segment :id segment-id)]
+       (testing "construct_notebook_query adds no default to a query with a filter on another column"
+         (let [query (:query (construct! (orders-query [">" {} ["field" {} (orders-ref "TOTAL")] 0])))]
+           (is (=? [[:> {} [:field {} (mt/id :orders :total)] 0]]
+                   (lib/filters query)))
+           (is (ran? (run-query! query)))))
+       (testing "construct_notebook_query adds no default to a query with only a segment"
+         (let [query (:query (construct! (orders-query ["segment" {} entity-id])))]
+           (is (=? [[:segment {} segment-id]]
+                   (lib/filters query)))
+           (is (ran? (run-query! query)))))))))
+
 (deftest metabot-no-rule-test
   (testing "a Table with no rule gets no filter"
     (is (empty? (lib/filters (:query (construct! (orders-query))))))))
@@ -150,9 +166,16 @@
                                            entity-id)))
          (is (re-find (re-pattern (format "<segment id=\"%d\"[^>]* portable_entity_id=\"%s\"" segment-id entity-id))
                       output)))
-       (testing "construct_notebook_query takes that id"
-         (is (=? (into [[:segment {} segment-id]] (default-filters))
-                 (lib/filters (:query (construct! (orders-query ["segment" {} entity-id])))))))))))
+       (testing "construct_notebook_query takes that id, and adds no default filter beside the segment"
+         (is (=? [[:segment {} segment-id]]
+                 (lib/filters (:query (construct! (orders-query ["segment" {} entity-id])))))))
+       (testing "a query with the default filter and the segment, as the note asks for, keeps one of each and runs"
+         (let [query (:query (construct! (orders-query ["time-interval" {} ["field" {} (orders-ref "CREATED_AT")]
+                                                        (:value past-30-days) (:unit past-30-days)]
+                                                       ["segment" {} entity-id])))]
+           (is (=? (conj (default-filters) [:segment {} segment-id])
+                   (lib/filters query)))
+           (is (ran? (run-query! query)))))))))
 
 ;;; ---------------------------------------------------- MCP tools -----------------------------------------------------
 
@@ -235,10 +258,17 @@
    past-30-days
    (fn [segment-id]
      (testing "get_fields shows the rule"
-       (is (=? {:note            #(str/includes? % (str "Its default filter is \"Created At is in the previous 30 "
-                                                        "days\". The query-building tools add it when a new query "
-                                                        "has no filter on the field, but the query of a saved "
-                                                        "question must contain it."))
+       (is (=? {:note            #(str/starts-with? % (str "Queries on this table must have a filter or segment in "
+                                                           "the first stage. A filter can be on any column. The "
+                                                           "preferred column is "
+                                                           "\"Created At\" (id " (mt/id :orders :created_at) "). New "
+                                                           "queries on this table start with the default filter "
+                                                           "\"Created At is in the previous 30 days\": add it, and "
+                                                           "leave it out only when the user asks for other rows. The "
+                                                           "query-building tools add it back when the first stage "
+                                                           "has no filter or segment, so a query for all rows needs "
+                                                           "another filter. The query of a saved question must "
+                                                           "contain a filter or segment."))
                 :required_filter {:field_id       (mt/id :orders :created_at)
                                   :field_name     "CREATED_AT"
                                   :default_filter "Created At is in the previous 30 days"}
@@ -257,11 +287,20 @@
                (statements))
              (statements))))))
 
+(deftest ^:synchronized mcp-get-fields-no-default-value-test
+  (do-with-orders-rule!
+   nil
+   (fn [_segment-id]
+     (testing "with no default value the note says that the tools add no filter, and that the segment is enough"
+       (is (str/includes? (:note (:new_query_rule (get-fields! (mt/id :orders))))
+                          "The query-building tools add no filter, so add the segment below or another filter."))))))
+
 (deftest ^:synchronized mcp-default-segment-id-test
   (do-with-orders-rule!
    past-30-days
    (fn [segment-id]
-     (testing "execute_query takes the default segment by the id in the Table details, and runs"
+     (testing (str "execute_query takes the default segment by the id in the Table details, adds no default filter "
+                   "beside it, and runs")
        (let [session-id (str (random-uuid))
              outcome    (execute-query! session-id
                                         (orders-query ["segment" {} (get-in (get-fields! (mt/id :orders))
@@ -271,5 +310,5 @@
              stored     (mt/with-current-user (mt/user->id :rasta)
                           (:query (v2.queries/resolve-query-handle! session-id (mt/user->id :rasta) handle)))]
          (is (not (mcp-error? outcome)))
-         (is (=? (into [[:segment {} segment-id]] (default-filters))
+         (is (=? [[:segment {} segment-id]]
                  (lib/filters (lib/query (lib-be/application-database-metadata-provider (mt/id)) stored)))))))))

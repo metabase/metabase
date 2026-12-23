@@ -1,6 +1,6 @@
 (ns metabase.lib.required-filter
-  "A Table's required filter and default segment: finding a query whose first stage has no filter on the required field,
-  and adding the defaults to a new query."
+  "A Table's required filter and default segment: finding a query whose first stage has no filter, and
+  adding the defaults to a new query."
   (:require
    #?@(:clj  ([java-time.api :as t]
               [metabase.util.date-2 :as u.date])
@@ -21,7 +21,7 @@
    [metabase.util.performance :as perf]))
 
 (mr/def ::violation
-  "A query that starts from `:table` has no first-stage filter on `:field`, the Table's required field."
+  "A query that starts from `:table`, whose required field is `:field`, has no first-stage filter."
   [:map
    [:table ::lib.schema.metadata/table]
    [:field ::lib.schema.metadata/column]])
@@ -51,11 +51,11 @@
 
 (mu/defn required-filter-violation :- [:maybe ::violation]
   "Returns the starting Table and its required field when `query` starts from a Table whose required filter is in
-  effect and no first-stage filter refers to the field. Returns nil otherwise."
+  effect and has no first-stage filter. Returns nil otherwise."
   [query :- ::lib.schema/query]
   (when-let [table (starting-table query)]
     (when-let [field (required-field query table)]
-      (when-not (perf/some #(refers-to-field? % field) (lib.filter/filters query 0))
+      (when (perf/empty? (lib.filter/filters query 0))
         {:table table, :field field}))))
 
 (mu/defn required-filter-clause? :- :boolean
@@ -66,10 +66,8 @@
    filter-clause :- ::lib.schema.expression/boolean]
   (boolean
    (and (zero? (lib.util/canonical-stage-index query stage-number))
-        ;; Only a clause on the required field can be the one that satisfies the rule, and a query that has one has no
-        ;; violation. Checking that first keeps the removal below off every other clause, and off every query on a
-        ;; Table with no rule.
-        (some->> (starting-table query) (required-field query) (refers-to-field? filter-clause))
+        ;; keeps the removal below off every query on a Table with no rule
+        (some->> (starting-table query) (required-field query))
         (required-filter-violation (lib.remove-replace/remove-clause query stage-number filter-clause)))))
 
 #?(:clj
@@ -110,18 +108,12 @@
      (pre-existing-for-table? table created-at (lib.util/source-table-id stored-query)))))
 
 (mu/defn required-filter-violation-error
-  "A 400 that names the Table of `violation`, and names its field in the message and ex-data only when
-  `field-visible?`."
-  [{:keys [table field]} :- ::violation
-   field-visible?        :- :boolean]
-  (let [table-name (or (:display-name table) (:name table))]
-    (ex-info (if field-visible?
-               (i18n/tru "Queries on {0} need a filter on {1}." table-name (or (:display-name field) (:name field)))
-               (i18n/tru "Queries on {0} need a filter on a column you cannot access." table-name))
-             (cond-> {:status-code 400
-                      :type        ::missing-required-filter
-                      :table-id    (:id table)}
-               field-visible? (assoc :field-id (:id field))))))
+  "A 400 that names the Table of `violation`."
+  [{:keys [table]} :- ::violation]
+  (ex-info (i18n/tru "Queries on {0} need a filter." (or (:display-name table) (:name table)))
+           {:status-code 400
+            :type        ::missing-required-filter
+            :table-id    (:id table)}))
 
 (defn- default-filter-clause
   "The filter clause for the Table's default value on `field`, or nil when there is no default value that fits."
@@ -161,29 +153,43 @@
                         segment (assoc :segment segment))))))
 
 (mr/def ::defaults-result
-  "The query with the defaults added, and the violation under `:needs-value` when the rule has no default value that
-  fits the field."
+  "The query with the defaults added, and its violation under `:needs-value` when it still has one."
   [:map
    [:query ::lib.schema/query]
    [:needs-value {:optional true} ::violation]])
 
 (mu/defn apply-required-filter-default :- ::defaults-result
   "Adds the required filter with its default value to the first stage of `query` when the query starts from a Table
-  whose rule is in effect and has no filter on the required field. Adds no segment. When there is no default value
-  that fits the field, adds no filter and returns the violation under `:needs-value`."
-  [query :- ::lib.schema/query]
-  (if-let [violation (required-filter-violation query)]
-    (if-let [clause (default-filter-clause violation)]
-      {:query (lib.filter/filter query 0 clause)}
-      {:query query, :needs-value violation})
-    {:query query}))
+  whose rule is in effect and has no first-stage filter. Adds no segment. When there is no default value that fits the
+  field, or `visible-field?` is false for it, adds no filter and returns the violation under `:needs-value`."
+  ([query :- ::lib.schema/query]
+   (apply-required-filter-default query (constantly true)))
+  ([query          :- ::lib.schema/query
+    visible-field? :- ifn?]
+   (if-let [violation (required-filter-violation query)]
+     (if-let [clause (when (visible-field? (:field violation))
+                       (default-filter-clause violation))]
+       {:query (lib.filter/filter query 0 clause)}
+       {:query query, :needs-value violation})
+     {:query query})))
 
 (mu/defn apply-new-query-defaults :- ::defaults-result
   "Adds the default segment and the required filter with its default value to the first stage of a `query` that starts
-  from a Table. Returns `{:query query}`. When the rule is in effect and has no default value that fits the field, adds
-  no filter and also returns the violation under `:needs-value`. A query that already has the required filter gets no
-  second one."
-  [query :- ::lib.schema/query]
-  (let [segment (some->> (starting-table query) :default-segment-id (lib.metadata/segment query))]
-    (apply-required-filter-default (cond-> query
-                                     segment (lib.filter/filter 0 segment)))))
+  from a Table. Adds no default filter when no default value fits the field, when the query already has a filter on the
+  field, or when `visible-field?` is false for it. When the result still has a violation, returns it under
+  `:needs-value`."
+  ([query :- ::lib.schema/query]
+   (apply-new-query-defaults query (constantly true)))
+  ([query          :- ::lib.schema/query
+    visible-field? :- ifn?]
+   (let [{:keys [field default-filter segment]} (required-filter-rule query)
+         ;; any other filter satisfies the rule, but a new query still starts with the default
+         add-default? (and default-filter
+                           (not (perf/some #(refers-to-field? % field) (lib.filter/filters query 0)))
+                           (visible-field? field))
+         defaulted    (cond-> query
+                        segment      (lib.filter/filter 0 segment)
+                        add-default? (lib.filter/filter 0 default-filter))
+         violation    (required-filter-violation defaulted)]
+     (cond-> {:query defaulted}
+       violation (assoc :needs-value violation)))))

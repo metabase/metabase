@@ -82,24 +82,20 @@
    #{:type/Integer}))
 
 (mu/defn apply-query-defaults :- ::ads/query
-  "Adds the starting Table's defaults that the `:query-defaults` of `root` names to `query`. Throws a 400 when the rule
-  has no default value that fits the field, or when the user's column sandbox hides the field, which the default would
-  show. Never throws under `:deferred`, which adds nothing."
+  "Adds the starting Table's defaults that the `:query-defaults` of `root` names to `query`. Leaves out
+  the default filter when the user's column sandbox hides its field. Throws a 400 when the query still has a violation.
+  Never throws under `:deferred`, which adds nothing."
   [query                                                   :- ::ads/query
    {:keys [query-defaults required-field-visible?] :as _root} :- ::ads/root]
-  (let [violation (when-not (= query-defaults :deferred)
-                    (lib/required-filter-violation query))
-        hidden?   (some-> violation :field ((or required-field-visible? perms/sandbox-keeps-field?)) not)
+  (let [visible-field? (or required-field-visible? perms/sandbox-keeps-field?)
         {query       :query
-         needs-value :needs-value} (if hidden?
-                                     {:needs-value violation}
-                                     (case (or query-defaults :new-query)
-                                       :new-query       (lib/apply-new-query-defaults query)
-                                       :required-filter (lib/apply-required-filter-default query)
-                                       :deferred        {:query query}))]
+         needs-value :needs-value} (case (or query-defaults :new-query)
+                                     :new-query       (lib/apply-new-query-defaults query visible-field?)
+                                     :required-filter (lib/apply-required-filter-default query visible-field?)
+                                     :deferred        {:query query})]
     (when needs-value
       (analytics/inc! :metabase-required-filter/rejections {:source "x-ray"})
-      (throw (lib/required-filter-violation-error needs-value (not hidden?))))
+      (throw (lib/required-filter-violation-error needs-value)))
     query))
 
 (mu/defn- add-dataset-query :- [:map

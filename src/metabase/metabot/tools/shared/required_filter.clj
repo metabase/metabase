@@ -10,22 +10,24 @@
   no required field or the user cannot see it. `segment-ref` returns the text that identifies `segment` in a query."
   [field {:keys [field_id field_display_name default_filter] :as required-filter} segment segment-ref]
   (str/join " " (cond-> []
-                  (and field (not required-filter))
-                  (conj (str "New queries on this table need a filter on a column the user cannot access, so the user "
-                             "cannot start a new query from this table and should use saved questions or queries "
-                             "built on them."))
+                  field
+                  (conj (str "Queries on this table must have a filter or segment in the first stage. A filter can be "
+                             "on any column."))
 
                   required-filter
-                  (conj (format "Queries on this table must filter on the field \"%s\" (id %d)."
-                                field_display_name field_id))
+                  (conj (format "The preferred column is \"%s\" (id %d)." field_display_name field_id))
 
                   default_filter
-                  (conj (format (str "Its default filter is \"%s\". The query-building tools add it when a new query "
-                                     "has no filter on the field, but the query of a saved question must contain it.")
+                  (conj (format (str "New queries on this table start with the default filter \"%s\": add it, and "
+                                     "leave it out only when the user asks for other rows. The query-building tools "
+                                     "add it back when the first stage has no filter or segment, so a query for all "
+                                     "rows needs another filter. The query of a saved question must contain a filter "
+                                     "or segment.")
                                 default_filter))
 
-                  (and required-filter (not default_filter))
-                  (conj "There is no default value, so add a filter on it yourself.")
+                  (and field (not default_filter))
+                  (conj (str "The query-building tools add no filter, so add "
+                             (if segment "the segment below or another filter." "one yourself.")))
 
                   segment
                   (conj (format (str "New queries on this table start with the segment \"%s\" (%s): add it, "

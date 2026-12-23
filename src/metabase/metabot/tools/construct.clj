@@ -1276,9 +1276,7 @@
   "Adds the default of the starting Table's required filter to `query`, unless the current user's column sandbox
   hides the required field, which the filter would show to them."
   [query]
-  (if (some-> (lib/required-filter-violation query) :field perms/sandbox-keeps-field? not)
-    query
-    (:query (lib/apply-required-filter-default query))))
+  (:query (lib/apply-required-filter-default query perms/sandbox-keeps-field?)))
 
 (defn- notebook-warning [repaired-query {:keys [path reason]}]
   (let [input-path (repr/original-query-path repaired-query path)]
@@ -1330,7 +1328,7 @@
        failing is a retryable `:agent-error?` - success on a query the editor rejects is
        BOT-1442.
     6.6. With `:required-filter-default?`, add the default of the starting Table's required filter when the query
-       has no filter on the required field ([[apply-visible-required-filter-default]]). With no default value that
+       has no first-stage filter ([[apply-visible-required-filter-default]]). With no default value that
        fits, or a required field that the user's column sandbox hides, add nothing: running the query returns the
        error of the required filter.
     7. Export that final numeric MBQL 5 back to the portable form for the LLM-facing
