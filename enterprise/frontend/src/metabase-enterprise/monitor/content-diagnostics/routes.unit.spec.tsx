@@ -292,9 +292,7 @@ describe("content diagnostics tab state", () => {
     entity_display_name: "Thin dashboard",
     content_count: 1,
   });
-  const SPARSE_RESPONSE_DELAY = 200;
-
-  const getImbalancedResponse = (url: string) => {
+  const getImbalancedResponse = (url: string, sparseGate: Promise<void>) => {
     const params = new URL(url, "http://localhost").searchParams;
     const query = params.get("query")?.toLowerCase();
     const entityTypes = params.getAll("entity-types");
@@ -324,76 +322,74 @@ describe("content diagnostics tab state", () => {
       query == null &&
       entityTypes.length === 0;
     const data = isCleanSparseRequest ? [SPARSE_FINDING] : [];
-    return new Promise<ListImbalancedFindingsResponse>((resolve) =>
-      setTimeout(
-        () =>
-          resolve(
-            createMockListImbalancedFindingsResponse({
-              data,
-              total: data.length,
-            }),
-          ),
-        SPARSE_RESPONSE_DELAY,
-      ),
+    return sparseGate.then(() =>
+      createMockListImbalancedFindingsResponse({ data, total: data.length }),
     );
   };
 
   it("starts a neighbouring tab clean, with no search, filters or sidebar", async () => {
-    setup({
-      initialRoute: Urls.imbalancedContent("empty"),
-      getImbalancedResponse,
-    });
-    const list = await screen.findByRole("treegrid");
-    expect(
-      await within(list).findByText("Blank orders dashboard"),
-    ).toBeInTheDocument();
-
-    await userEvent.type(screen.getByLabelText("Search"), "orders");
-    await waitFor(() => {
+    const sparse = defer<void>();
+    try {
+      setup({
+        initialRoute: Urls.imbalancedContent("empty"),
+        getImbalancedResponse: (url) =>
+          getImbalancedResponse(url, sparse.promise),
+      });
+      const list = await screen.findByRole("treegrid");
       expect(
-        fetchMock.callHistory
-          .calls("path:/api/ee/content-diagnostics/imbalanced")
-          .some(
-            (call) => new URL(call.url).searchParams.get("query") === "orders",
-          ),
-      ).toBe(true);
-    });
+        await within(list).findByText("Blank orders dashboard"),
+      ).toBeInTheDocument();
 
-    await userEvent.click(
-      screen.getByTestId("content-diagnostics-filter-button"),
-    );
-    await userEvent.click(
-      within(await screen.findByRole("dialog")).getByRole("checkbox", {
-        name: "Dashboards",
-      }),
-    );
-    await waitFor(() => {
+      await userEvent.type(screen.getByLabelText("Search"), "orders");
+      await waitFor(() => {
+        expect(
+          fetchMock.callHistory
+            .calls("path:/api/ee/content-diagnostics/imbalanced")
+            .some(
+              (call) =>
+                new URL(call.url).searchParams.get("query") === "orders",
+            ),
+        ).toBe(true);
+      });
+
+      await userEvent.click(
+        screen.getByTestId("content-diagnostics-filter-button"),
+      );
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("checkbox", {
+          name: "Dashboards",
+        }),
+      );
+      await waitFor(() => {
+        expect(
+          within(list).queryByText("Blank orders dashboard"),
+        ).not.toBeInTheDocument();
+      });
+      await userEvent.click(
+        screen.getByTestId("content-diagnostics-filter-button"),
+      );
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      });
+
+      await userEvent.click(within(list).getByText("Blank orders collection"));
+      const sidebar = await screen.findByTestId("content-diagnostics-sidebar");
+      expect(sidebar).toHaveTextContent("Blank orders collection");
+      expect(screen.getByLabelText("Search")).toHaveValue("orders");
       expect(
-        within(list).queryByText("Blank orders dashboard"),
+        screen.getByTestId("content-diagnostics-filter-indicator"),
+      ).toBeInTheDocument();
+
+      await userEvent.click(getTab("Sparse"));
+
+      // Before the neighbouring tab's findings arrive.
+      expect(
+        screen.queryByTestId("content-diagnostics-sidebar"),
       ).not.toBeInTheDocument();
-    });
-    await userEvent.click(
-      screen.getByTestId("content-diagnostics-filter-button"),
-    );
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    });
-
-    await userEvent.click(within(list).getByText("Blank orders collection"));
-    const sidebar = await screen.findByTestId("content-diagnostics-sidebar");
-    expect(sidebar).toHaveTextContent("Blank orders collection");
-    expect(screen.getByLabelText("Search")).toHaveValue("orders");
-    expect(
-      screen.getByTestId("content-diagnostics-filter-indicator"),
-    ).toBeInTheDocument();
-
-    await userEvent.click(getTab("Sparse"));
-
-    // Before the neighbouring tab's findings arrive.
-    expect(
-      screen.queryByTestId("content-diagnostics-sidebar"),
-    ).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Search")).toHaveValue("");
+      expect(screen.getByLabelText("Search")).toHaveValue("");
+    } finally {
+      sparse.resolve();
+    }
 
     expect(await screen.findByText("Thin dashboard")).toBeInTheDocument();
     expect(

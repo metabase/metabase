@@ -1331,64 +1331,140 @@ describe("CollectionItemsTable", () => {
       .slice(PAGE_SIZE)
       .map((item) => item.name);
 
+    function configurePaginationRoute(routeName: string) {
+      const response = fetchMock.router.routes.find(
+        ({ config }) => config.name === routeName,
+      )?.config.response;
+      if (typeof response !== "function") {
+        throw new Error("Expected collection items response factory");
+      }
+      const pending = {
+        initial: defer<void>(),
+        next: defer<void>(),
+        sort: defer<void>(),
+      };
+      fetchMock.modifyRoute(routeName, {
+        response: async (call) => {
+          const params = new URL(call.url).searchParams;
+          const phase =
+            params.get("sort-column") === "last_edited_at"
+              ? "sort"
+              : params.get("offset") === "0"
+                ? "initial"
+                : "next";
+          await pending[phase].promise;
+          return response(call);
+        },
+      });
+      return (phase: keyof typeof pending) => pending[phase].resolve();
+    }
+
     it("pages back and forth and returns to the first page when the sort changes on another page", async () => {
       setup({ collectionItems: pagedItems, showFilterBar: false });
-      // The page label changes before the response replaces the rows, so the
-      // assertions must wait for the returned rows, not the label.
-      fetchMock.modifyRoute(`collection-${collection.id}-items`, {
-        delay: 500,
-      });
+      const routeName = `collection-${collection.id}-items`;
+      type Phase = "initial" | "next" | "sort";
+      const release = configurePaginationRoute(routeName);
+      const complete = async (phase: Phase) => {
+        await act(async () => {
+          release(phase);
+        });
+      };
+      const expectRequest = async (
+        count: number,
+        offset: number,
+        col: "name" | "last_edited_at",
+      ) => {
+        await waitFor(() => expect(getItemsCalls()).toHaveLength(count));
+        const call = getItemsCalls()[count - 1];
+        expect(call.request?.method).toBe("GET");
+        expect(call.request?.body).toBeNull();
+        const { pathname, searchParams } = new URL(call.url);
+        expect(pathname).toBe(`/api/collection/${collection.id}/items`);
+        expect(getLastItemsParams().get("offset")).toBe(String(offset));
+        expect(Array.from(searchParams.entries())).toEqual([
+          ...[
+            "dashboard",
+            "dataset",
+            "card",
+            "metric",
+            "snippet",
+            "collection",
+            "document",
+            "table",
+            "exploration",
+          ].map((model) => ["models", model]),
+          ["show-dashboard-questions", "false"],
+          ["limit", String(PAGE_SIZE)],
+          ["offset", String(offset)],
+          ["sort-column", col],
+          ["sort-direction", "asc"],
+        ]);
+      };
+      try {
+        await expectRequest(1, 0, "name");
+        expect(
+          await screen.findByTestId("items-table-skeleton"),
+        ).toBeInTheDocument();
+        expect(getEntryNames()).toEqual([]);
+        await complete("initial");
+        await waitFor(() => {
+          expect(getEntryNames()).toEqual(FIRST_PAGE_NAMES);
+        });
+        expect(screen.getByText(`1 - ${PAGE_SIZE}`)).toBeInTheDocument();
+        expect(screen.getByTestId("pagination-total")).toHaveTextContent(
+          String(TOTAL),
+        );
 
-      await waitFor(() => {
+        await userEvent.click(
+          screen.getByRole("button", { name: "Next page" }),
+        );
+        await expectRequest(2, PAGE_SIZE, "name");
         expect(getEntryNames()).toEqual(FIRST_PAGE_NAMES);
-      });
-      expect(screen.getByText(`1 - ${PAGE_SIZE}`)).toBeInTheDocument();
-      expect(screen.getByTestId("pagination-total")).toHaveTextContent(
-        String(TOTAL),
-      );
+        expect(
+          screen.getByText(`${PAGE_SIZE + 1} - ${TOTAL}`),
+        ).toBeInTheDocument();
+        await complete("next");
+        await waitFor(() => {
+          expect(getEntryNames()).toEqual(SECOND_PAGE_NAMES);
+        });
+        expect(screen.getByTestId("pagination-total")).toHaveTextContent(
+          String(TOTAL),
+        );
+        expect(
+          screen.getByRole("button", { name: "Next page" }),
+        ).toBeDisabled();
 
-      await userEvent.click(screen.getByRole("button", { name: "Next page" }));
-      await waitFor(() => {
+        await userEvent.click(
+          screen.getByRole("button", { name: "Previous page" }),
+        );
+        await waitFor(() => {
+          expect(getEntryNames()).toEqual(FIRST_PAGE_NAMES);
+        });
+        expect(screen.getByText(`1 - ${PAGE_SIZE}`)).toBeInTheDocument();
+        expect(getItemsCalls()).toHaveLength(2);
+
+        await userEvent.click(
+          screen.getByRole("button", { name: "Next page" }),
+        );
+        await waitFor(() => {
+          expect(getEntryNames()).toEqual(SECOND_PAGE_NAMES);
+        });
+        expect(getItemsCalls()).toHaveLength(2);
+
+        await userEvent.click(screen.getByText("Last edited at"));
+        await expectRequest(3, 0, "last_edited_at");
         expect(getEntryNames()).toEqual(SECOND_PAGE_NAMES);
-      });
-      expect(getLastItemsParams().get("offset")).toBe(String(PAGE_SIZE));
-      expect(
-        screen.getByText(`${PAGE_SIZE + 1} - ${TOTAL}`),
-      ).toBeInTheDocument();
-      expect(screen.getByTestId("pagination-total")).toHaveTextContent(
-        String(TOTAL),
-      );
-      expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
-
-      await userEvent.click(
-        screen.getByRole("button", { name: "Previous page" }),
-      );
-      await waitFor(() => {
-        expect(getEntryNames()).toEqual(FIRST_PAGE_NAMES);
-      });
-      expect(screen.getByText(`1 - ${PAGE_SIZE}`)).toBeInTheDocument();
-      expect(screen.getByTestId("pagination-total")).toHaveTextContent(
-        String(TOTAL),
-      );
-
-      await userEvent.click(screen.getByRole("button", { name: "Next page" }));
-      await waitFor(() => {
-        expect(getEntryNames()).toEqual(SECOND_PAGE_NAMES);
-      });
-
-      const callsBeforeSort = getItemsCalls().length;
-      await userEvent.click(screen.getByText("Last edited at"));
-
-      await waitFor(() => {
-        expect(getItemsCalls()).toHaveLength(callsBeforeSort + 1);
-      });
-      const sortedParams = getLastItemsParams();
-      expect(sortedParams.get("sort-column")).toBe("last_edited_at");
-      expect(sortedParams.get("offset")).toBe("0");
-      await waitFor(() => {
-        expect(getEntryNames()).toEqual(FIRST_PAGE_NAMES);
-      });
-      expect(screen.getByText(`1 - ${PAGE_SIZE}`)).toBeInTheDocument();
+        await complete("sort");
+        await waitFor(() => {
+          expect(getEntryNames()).toEqual(FIRST_PAGE_NAMES);
+        });
+        expect(screen.getByText(`1 - ${PAGE_SIZE}`)).toBeInTheDocument();
+        expect(getItemsCalls()).toHaveLength(3);
+      } finally {
+        await complete("initial");
+        await complete("next");
+        await complete("sort");
+      }
     });
   });
 

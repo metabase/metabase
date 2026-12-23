@@ -5,11 +5,13 @@ import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupCollectionItemsEndpoint,
   setupDatabaseListEndpoint,
+  setupLogRecentItemEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -17,6 +19,7 @@ import {
   within,
 } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
+import { defer } from "metabase/utils/promise";
 import {
   createMockCollection,
   createMockCollectionItem,
@@ -45,12 +48,13 @@ const LIBRARY_METRICS_COLLECTION = createMockCollectionItem({
   here: ["metric"],
 });
 
-function setup() {
+function setup(
+  libraryResponse: Promise<typeof LIBRARY_COLLECTION>,
+  onSelect: () => void,
+) {
   mockGetBoundingClientRect();
 
-  fetchMock.get("path:/api/ee/library", LIBRARY_COLLECTION, {
-    delay: 100,
-  });
+  fetchMock.get("path:/api/ee/library", () => libraryResponse, { delay: 100 });
   setupCollectionItemsEndpoint({
     collection: LIBRARY_COLLECTION,
     collectionItems: [LIBRARY_METRICS_COLLECTION],
@@ -74,11 +78,11 @@ function setup() {
     }),
   );
   setupEnterprisePlugins();
-
+  setupLogRecentItemEndpoint();
   renderWithProviders(
     <MetricSearchDropdown
       searchQuery=""
-      onSelect={jest.fn()}
+      onSelect={onSelect}
       onClose={jest.fn()}
     />,
     { storeInitialState: { settings } },
@@ -91,9 +95,25 @@ describe("MetricSearchDropdown", () => {
   });
 
   it("waits for library metric search scope before searching", async () => {
-    setup();
+    const libraryResponse = defer<typeof LIBRARY_COLLECTION>();
+    const onSelect = jest.fn();
 
-    expect(fetchMock.callHistory.calls("path:/api/search")).toHaveLength(0);
+    try {
+      setup(libraryResponse.promise, onSelect);
+      await waitFor(
+        () =>
+          expect(
+            fetchMock.callHistory.calls("path:/api/ee/library"),
+          ).toHaveLength(1),
+        { timeout: 1000, interval: 10 },
+      );
+      expect(screen.queryByTestId("mini-picker")).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.calls("path:/api/search")).toHaveLength(0);
+    } finally {
+      await act(async () => {
+        libraryResponse.resolve(LIBRARY_COLLECTION);
+      });
+    }
 
     await waitFor(() => {
       expect(fetchMock.callHistory.calls("path:/api/search")).toHaveLength(1);
@@ -111,6 +131,14 @@ describe("MetricSearchDropdown", () => {
     expect(searchUrl.searchParams.get("collection")).toBe(
       String(LIBRARY_METRICS_COLLECTION.id),
     );
+
+    await userEvent.click(await screen.findByText("Revenue"));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith({
+      id: 1,
+      name: "Revenue",
+      sourceType: "metric",
+    });
   });
 });
 

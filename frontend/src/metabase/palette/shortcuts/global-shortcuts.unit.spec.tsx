@@ -8,7 +8,7 @@ import {
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { Palette } from "metabase/palette/components/Palette";
 import { PLUGIN_DATA_APPS } from "metabase/plugins";
@@ -57,11 +57,11 @@ const setup = async ({
     }),
   });
 
-  // The palette registers its actions from an effect fed by /api/search. A
-  // keystroke dispatched before that registration lands is lost.
   await waitFor(() =>
     expect(fetchMock.callHistory.called("path:/api/search")).toBe(true),
   );
+  // Let the palette's initial requests and action registration effects settle.
+  await act(() => fetchMock.callHistory.flush(true));
 
   return view;
 };

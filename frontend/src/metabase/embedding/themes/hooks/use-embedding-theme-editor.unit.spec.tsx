@@ -26,6 +26,10 @@ const TEST_THEME: EmbeddingTheme = {
   updated_at: "2024-01-01T00:00:00Z",
 };
 
+// Hook-only hydration does not notify waitFor's DOM observer.
+const waitForThemeHydration = (assertHydrated: () => void) =>
+  waitFor(assertHydrated, { interval: 10 });
+
 function setup(themeId: ThemeEditorId = 1, applicationColors?: ColorSettings) {
   if (typeof themeId === "number") {
     fetchMock.get(`path:/api/embed-theme/${themeId}`, TEST_THEME);
@@ -61,7 +65,7 @@ describe("useEmbeddingThemeEditor", () => {
 
     // The theme is copied into the editor state in an effect, after the
     // request has stopped loading.
-    await waitFor(() => {
+    await waitForThemeHydration(() => {
       expect(result.current.currentTheme?.name).toBe("My theme");
     });
 
@@ -73,7 +77,7 @@ describe("useEmbeddingThemeEditor", () => {
   it("tracks dirty state when name changes", async () => {
     const { result } = setup();
 
-    await waitFor(() => {
+    await waitForThemeHydration(() => {
       expect(result.current.currentTheme).not.toBeNull();
     });
 
@@ -88,7 +92,7 @@ describe("useEmbeddingThemeEditor", () => {
   it("tracks dirty state when a color changes", async () => {
     const { result } = setup();
 
-    await waitFor(() => {
+    await waitForThemeHydration(() => {
       expect(result.current.currentTheme).not.toBeNull();
     });
 
@@ -103,7 +107,7 @@ describe("useEmbeddingThemeEditor", () => {
   it("discards changes and reverts to pristine state", async () => {
     const { result } = setup();
 
-    await waitFor(() => {
+    await waitForThemeHydration(() => {
       expect(result.current.currentTheme).not.toBeNull();
     });
 
@@ -292,7 +296,7 @@ describe("useEmbeddingThemeEditor", () => {
     it("derives the expected harmony for the Metabase brand color", async () => {
       const { result } = setup();
 
-      await waitFor(() => {
+      await waitForThemeHydration(() => {
         expect(result.current.currentTheme).not.toBeNull();
       });
 
@@ -342,7 +346,7 @@ describe("useEmbeddingThemeEditor", () => {
     it("resets brand / background / text-primary to defaults", async () => {
       const { result } = setup();
 
-      await waitFor(() => {
+      await waitForThemeHydration(() => {
         expect(result.current.currentTheme).not.toBeNull();
       });
 
@@ -361,7 +365,7 @@ describe("useEmbeddingThemeEditor", () => {
     it("queues an undo entry that restores the prior main colors when invoked", async () => {
       const { result, store } = setup();
 
-      await waitFor(() => {
+      await waitForThemeHydration(() => {
         expect(result.current.currentTheme).not.toBeNull();
       });
 
@@ -399,7 +403,7 @@ describe("useEmbeddingThemeEditor", () => {
     it("removes fontFamily from settings when cleared", async () => {
       const { result } = setup();
 
-      await waitFor(() => {
+      await waitForThemeHydration(() => {
         expect(result.current.currentTheme).not.toBeNull();
       });
 
@@ -418,7 +422,7 @@ describe("useEmbeddingThemeEditor", () => {
     it("removes fontSize from settings when cleared", async () => {
       const { result } = setup();
 
-      await waitFor(() => {
+      await waitForThemeHydration(() => {
         expect(result.current.currentTheme).not.toBeNull();
       });
 

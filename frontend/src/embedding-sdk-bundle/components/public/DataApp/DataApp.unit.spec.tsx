@@ -7,7 +7,6 @@ import {
   act,
   render as renderWithoutProviders,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactElement, type ReactNode, useState } from "react";
@@ -274,18 +273,19 @@ describe("DataApp", () => {
     expect(postMessage).not.toHaveBeenCalled();
 
     const nextSession = { ...SESSION, id: "next-session" };
-    requestSession.mockResolvedValueOnce(nextSession);
-    message(iframe, "metabase.embed.requestSessionToken");
+    const nextRequest = defer<typeof SESSION>();
+    requestSession.mockReturnValueOnce(nextRequest.promise);
+    try {
+      message(iframe, "metabase.embed.requestSessionToken");
 
-    // new session request uses the updated auth config
-    expect(requestSession).toHaveBeenLastCalledWith(nextConfig, store);
-
-    await waitFor(() =>
-      // sends the new session back to the iframe
-      expect(postMessage).toHaveBeenCalledWith(
-        sessionMessage(nextSession),
-        ORIGIN,
-      ),
+      // new session request uses the updated auth config
+      expect(requestSession).toHaveBeenLastCalledWith(nextConfig, store);
+    } finally {
+      await act(async () => nextRequest.resolve(nextSession));
+    }
+    expect(postMessage).toHaveBeenCalledWith(
+      sessionMessage(nextSession),
+      ORIGIN,
     );
   });
 
@@ -580,13 +580,15 @@ describe("DataApp", () => {
     const salesMessage = jest.spyOn(sales.contentWindow!, "postMessage");
     const ordersMessage = jest.spyOn(orders.contentWindow!, "postMessage");
 
-    message(sales, "metabase.embed.requestSessionToken");
-    expect(requestSession).toHaveBeenCalledWith(CONFIG, store);
-
-    await waitFor(() =>
-      // sales iframe should receive a session reply
-      expect(salesMessage).toHaveBeenCalledWith(sessionMessage(), ORIGIN),
-    );
+    const pending = defer<typeof SESSION>();
+    requestSession.mockReturnValueOnce(pending.promise);
+    try {
+      message(sales, "metabase.embed.requestSessionToken");
+      expect(requestSession).toHaveBeenCalledWith(CONFIG, store);
+    } finally {
+      await act(async () => pending.resolve(SESSION));
+    }
+    expect(salesMessage).toHaveBeenCalledWith(sessionMessage(), ORIGIN);
 
     // orders iframe should not receive a session reply
     expect(ordersMessage).not.toHaveBeenCalled();
@@ -766,10 +768,19 @@ describe("DataApp", () => {
     const nextIframe =
       await screen.findByTestId<HTMLIFrameElement>("data-app-frame");
     const postMessage = jest.spyOn(nextIframe.contentWindow!, "postMessage");
-    message(nextIframe, "metabase.embed.requestSessionToken");
-    await waitFor(() =>
-      expect(postMessage).toHaveBeenCalledWith(sessionMessage(), ORIGIN),
-    );
+    const pending = defer<typeof SESSION>();
+    requestSession.mockReturnValueOnce(pending.promise);
+    try {
+      message(nextIframe, "metabase.embed.requestSessionToken");
+    } finally {
+      await act(async () => pending.resolve(SESSION));
+    }
+    expect(postMessage).toHaveBeenCalledWith(sessionMessage(), ORIGIN);
+
+    rerender(<DataApp path="boba-hq/orders" />);
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByTestId("data-app-frame")).toBe(nextIframe);
   });
 
   it("keeps the new iframe when going back to the route that failed before it authenticates", async () => {

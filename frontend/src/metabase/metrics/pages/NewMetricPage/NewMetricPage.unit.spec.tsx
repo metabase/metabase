@@ -27,10 +27,15 @@ import * as Analytics from "metabase/analytics";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { createMockEntitiesState } from "metabase/metadata-store";
 import { Route } from "metabase/router";
+import { defer } from "metabase/utils/promise";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { CardType, CollectionItemModel } from "metabase-types/api";
+import type {
+  CardQueryMetadata,
+  CardType,
+  CollectionItemModel,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockCardQueryMetadata,
@@ -178,12 +183,19 @@ function setupFromBrowsePage() {
 describe("NewMetricPage", () => {
   it("does not offer a new stage after the formula of a metric based on a model", async () => {
     setup();
-    // The source and its Count load only after the card metadata arrives.
-    fetchMock.modifyRoute(`card-${ORDERS_MODEL.id}-query-metadata`, {
-      delay: 750,
-    });
+    const metadata = defer<CardQueryMetadata>();
+    const route = `card-${ORDERS_MODEL.id}-query-metadata`;
+    fetchMock.modifyRoute(route, { response: () => metadata.promise });
 
-    await pickFromMiniPicker(["Our analytics", "Orders Model"]);
+    try {
+      await pickFromMiniPicker(["Our analytics", "Orders Model"]);
+      await waitFor(() =>
+        expect(fetchMock.callHistory.called(route)).toBe(true),
+      );
+      expect(screen.queryByText("Count")).not.toBeInTheDocument();
+    } finally {
+      metadata.resolve(createMockCardQueryMetadata({ databases: [SAMPLE_DB] }));
+    }
 
     const dataStep = await screen.findByTestId("step-data-0-0");
     expect(

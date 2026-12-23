@@ -1,7 +1,6 @@
-import { waitForElementToBeRemoved } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import { render, screen } from "__support__/ui";
+import { act, render, screen } from "__support__/ui";
 import { getParameterFieldInfo } from "metabase-lib/v1/parameters/utils/parameter-fields";
 import type {
   ColumnSettings,
@@ -46,7 +45,7 @@ function setup(opts = {}) {
   const onChange = jest.fn();
   const onSearchChange = jest.fn();
 
-  render(
+  const { unmount } = render(
     <SingleSelectListField
       onChange={onChange}
       onSearchChange={onSearchChange}
@@ -60,6 +59,7 @@ function setup(opts = {}) {
   return {
     onChange,
     onSearchChange,
+    unmount,
   };
 }
 
@@ -84,11 +84,27 @@ describe("SingleSelectListField", () => {
   });
 
   it("should not create duplicate options when searching with non-string values", async () => {
-    setup({ value: [], options: [[true], [false]] });
-    const input = screen.getByPlaceholderText("Find...");
-    await userEvent.type(input, "false");
-    await waitForElementToBeRemoved(() => screen.queryByText("true"));
-    expect(screen.getAllByText("false")).toHaveLength(1);
+    jest.useFakeTimers();
+    try {
+      const { unmount } = setup({ value: [], options: [[true], [false]] });
+      try {
+        const input = screen.getByPlaceholderText("Find...");
+        await userEvent.type(input, "false", {
+          advanceTimers: jest.advanceTimersByTime,
+        });
+        expect(input).toHaveValue("false");
+        await act(() => jest.advanceTimersByTimeAsync(99));
+        expect(screen.getByText("true")).toBeInTheDocument();
+        expect(screen.getAllByText("false")).toHaveLength(1);
+        await act(() => jest.advanceTimersByTimeAsync(1));
+        expect(screen.queryByText("true")).not.toBeInTheDocument();
+        expect(screen.getAllByText("false")).toHaveLength(1);
+      } finally {
+        unmount();
+      }
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("should not create duplicate options on pressing Enter for non-string values", async () => {

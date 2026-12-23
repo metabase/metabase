@@ -11,8 +11,9 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderHookWithProviders, waitFor } from "__support__/ui";
+import { act, renderHookWithProviders, waitFor } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
+import { defer } from "metabase/utils/promise";
 import type {
   Collection,
   CollectionItem,
@@ -846,23 +847,20 @@ describe("useGetPathFromValue", () => {
         ],
       });
 
-      // Delayed by hand, so the loading state stays observable for longer than
-      // waitFor's 50ms polling interval.
-      fetchMock.get(
-        `path:/api/collection/${parentCollection.id}/items`,
-        () => {
-          return {
-            data: [
-              // Unjustified type cast. FIXME
-              createMockCollectionItem({
-                ...childCollection,
-                model: "collection",
-              } as CollectionItem),
-            ],
-          };
-        },
-        { name: `collection-${parentCollection.id}-items`, delay: 300 },
-      );
+      const parentItemsEndpoint = `path:/api/collection/${parentCollection.id}/items`;
+      const parentItems = defer<{ data: CollectionItem[] }>();
+      const response = {
+        data: [
+          // Unjustified type cast. FIXME
+          createMockCollectionItem({
+            ...childCollection,
+            model: "collection",
+          } as CollectionItem),
+        ],
+      };
+      fetchMock.get(parentItemsEndpoint, () => parentItems.promise, {
+        name: `collection-${parentCollection.id}-items`,
+      });
 
       setupCollectionItemsEndpoint({
         collection: childCollection,
@@ -892,15 +890,50 @@ describe("useGetPathFromValue", () => {
         collections: [parentCollection, childCollection],
       });
 
-      await waitFor(() => {
-        const [, , { isLoadingPath }] = result.current;
-        expect(isLoadingPath).toBe(true);
-      });
+      try {
+        await waitFor(() =>
+          expect(
+            fetchMock.callHistory.calls(parentItemsEndpoint, { method: "GET" }),
+          ).toHaveLength(1),
+        );
+        const [call] = fetchMock.callHistory.calls(parentItemsEndpoint, {
+          method: "GET",
+        });
+        const request =
+          call.request ??
+          new Request(new URL(call.url, window.location.origin), call.options);
+        expect(request.method).toBe("GET");
+        expect(request.body).toBeNull();
+        const { pathname, searchParams } = new URL(request.url);
+        expect(pathname).toBe(`/api/collection/${parentCollection.id}/items`);
+        expect(Array.from(searchParams.entries())).toEqual([
+          ["models", "collection"],
+          ["models", "card"],
+          ["include-library", "true"],
+        ]);
+        await waitFor(() => {
+          const [path, , { isLoadingPath }] = result.current;
+          expect(isLoadingPath).toBe(true);
+          expect(path).toEqual([]);
+        });
+      } finally {
+        await act(async () => {
+          parentItems.resolve(response);
+        });
+      }
 
       await waitFor(() => {
-        const [, , { isLoadingPath }] = result.current;
+        const [path, , { isLoadingPath }] = result.current;
         expect(isLoadingPath).toBe(false);
+        expectPathToMatch(path, [
+          { id: "root", model: "collection" },
+          { id: parentCollection.id, name: "Parent", model: "collection" },
+          { id: childCollection.id, name: "Child", model: "collection" },
+        ]);
       });
+      expect(
+        fetchMock.callHistory.calls(parentItemsEndpoint, { method: "GET" }),
+      ).toHaveLength(1);
     });
   });
 

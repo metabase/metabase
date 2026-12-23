@@ -15,6 +15,7 @@ import { waitFor } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import type { State, StoreDashcard } from "metabase/redux/store";
 import { performUndo } from "metabase/redux/undo";
+import { defer } from "metabase/utils/promise";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
@@ -23,6 +24,7 @@ import type {
   DashCardId,
   Dashboard,
   DashboardTabId,
+  Dataset,
   QuestionDashboardCard,
   VisualizerVizDefinition,
 } from "metabase-types/api";
@@ -308,26 +310,33 @@ describe("dashboard/actions/cards", () => {
       const abort = jest.spyOn(AbortController.prototype, "abort");
       const dataset = createMockDataset();
       const { store } = setup();
-      setupDashcardQueryEndpoints(DASHBOARD.id, TABLE_DASHCARD, dataset, {
-        delay: 100,
-      });
+      const response = defer<Dataset>();
+      setupDashcardQueryEndpoints(
+        DASHBOARD.id,
+        TABLE_DASHCARD,
+        response.promise,
+      );
 
       const initialFetch = fetchCardData(
         ORDERS_TABLE_CARD,
         TABLE_DASHCARD,
       )(store.dispatch);
-      await waitFor(() =>
-        expect(fetchMock.callHistory.calls(DASHCARD_QUERY_PATH)).toHaveLength(
-          1,
-        ),
-      );
-      abort.mockClear();
+      try {
+        await waitFor(() =>
+          expect(fetchMock.callHistory.calls(DASHCARD_QUERY_PATH)).toHaveLength(
+            1,
+          ),
+        );
+        abort.mockClear();
 
-      await removeCardFromDashboard({
-        dashcardId: TABLE_DASHCARD.id,
-        cardId: ORDERS_TABLE_CARD.id,
-      })(store.dispatch, store.getState);
-      await initialFetch;
+        await removeCardFromDashboard({
+          dashcardId: TABLE_DASHCARD.id,
+          cardId: ORDERS_TABLE_CARD.id,
+        })(store.dispatch, store.getState);
+      } finally {
+        response.resolve(dataset);
+        await initialFetch;
+      }
 
       expect(abort).toHaveBeenCalled();
       expect(

@@ -1,6 +1,6 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-
-import { act, render, screen } from "__support__/ui";
 
 import { RenderIfHasContent } from "./RenderIfHasContent";
 
@@ -113,9 +113,7 @@ describe("RenderIfHasContent", () => {
 
     expect(screen.queryByTestId("wrapper")).not.toBeInTheDocument();
 
-    await act(async () => {
-      screen.getByText("Show").click();
-    });
+    await userEvent.click(screen.getByRole("button", { name: "Show" }));
 
     expect(await screen.findByTestId("wrapper")).toBeInTheDocument();
     expect(screen.getByText("Dynamic content")).toBeVisible();
@@ -139,9 +137,7 @@ describe("RenderIfHasContent", () => {
     expect(screen.getByTestId("wrapper")).toBeInTheDocument();
     expect(screen.getByText("Content")).toBeVisible();
 
-    await act(async () => {
-      screen.getByText("Hide").click();
-    });
+    await userEvent.click(screen.getByRole("button", { name: "Hide" }));
 
     expect(screen.queryByTestId("wrapper")).not.toBeInTheDocument();
   });

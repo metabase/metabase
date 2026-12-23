@@ -30,9 +30,10 @@ function setup() {
     );
   }
 
-  renderWithProviders(<TestEditor />);
+  const { unmount } = renderWithProviders(<TestEditor />);
 
   return {
+    unmount,
     // Block nodes carry generated `_id` attributes, and the trailing-node
     // extension appends an empty paragraph after them.
     getHTML: () =>
@@ -78,21 +79,39 @@ describe("EditorBubbleMenu", () => {
   });
 
   it("should still show the bubble menu again after it has been hidden", async () => {
-    const { selectText, deleteText, restoreText } = setup();
+    jest.useFakeTimers();
+    try {
+      const { selectText, deleteText, restoreText, unmount } = setup();
+      try {
+        const advanceSelection = async () => {
+          await act(() => jest.advanceTimersByTimeAsync(249));
+          expect(
+            screen.queryByRole("button", { name: "text_bold icon" }),
+          ).not.toBeInTheDocument();
+          await act(() => jest.advanceTimersByTimeAsync(1));
+        };
 
-    selectText();
-    expect(await findBoldButton()).toBeInTheDocument();
+        selectText();
+        await advanceSelection();
+        expect(await findBoldButton()).toBeInTheDocument();
 
-    deleteText();
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("button", { name: "text_bold icon" }),
-      ).not.toBeInTheDocument();
-    });
+        deleteText();
+        await waitFor(() => {
+          expect(
+            screen.queryByRole("button", { name: "text_bold icon" }),
+          ).not.toBeInTheDocument();
+        });
 
-    restoreText();
-    selectText();
-    expect(await findBoldButton()).toBeInTheDocument();
+        restoreText();
+        selectText();
+        await advanceSelection();
+        expect(await findBoldButton()).toBeInTheDocument();
+      } finally {
+        unmount();
+      }
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it.each([

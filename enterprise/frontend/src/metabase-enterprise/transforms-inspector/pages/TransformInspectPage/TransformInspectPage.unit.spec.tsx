@@ -18,6 +18,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   act,
+  cleanup,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -491,58 +492,71 @@ function getCellTexts(row: HTMLElement) {
 describe("TransformInspectPage", () => {
   describe("pre-run state", () => {
     it("keeps the alert while the run is started and shows the Summary lens once a poll reports success", async () => {
-      setup({ lastRun: null });
+      jest.useFakeTimers();
+      try {
+        const user = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+        });
+        setup({ lastRun: null });
 
-      const alert = await screen.findByRole("alert");
-      expect(alert).toHaveTextContent(
-        /^To inspect the transform you need to run it first\.$/,
-      );
-      expect(
-        screen.queryByRole("tab", { name: /Summary/ }),
-      ).not.toBeInTheDocument();
-      expect(fetchMock.callHistory.called(DISCOVERY_PATH)).toBe(false);
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent(
+          /^To inspect the transform you need to run it first\.$/,
+        );
+        expect(
+          screen.queryByRole("tab", { name: /Summary/ }),
+        ).not.toBeInTheDocument();
+        expect(fetchMock.callHistory.called(DISCOVERY_PATH)).toBe(false);
 
-      await userEvent.click(screen.getByTestId("run-button"));
+        await user.click(screen.getByTestId("run-button"));
 
-      await waitFor(() =>
-        expect(fetchMock.callHistory.calls(TRANSFORM_PATH)).toHaveLength(2),
-      );
-      await act(() => fetchMock.callHistory.flush(true));
-      expect(screen.getByRole("alert")).toBeInTheDocument();
-      expect(await screen.findByTestId("cancel-button")).toBeInTheDocument();
-      expect(fetchMock.callHistory.called(DISCOVERY_PATH)).toBe(false);
+        await waitFor(() =>
+          expect(fetchMock.callHistory.calls(TRANSFORM_PATH)).toHaveLength(2),
+        );
+        await act(() => fetchMock.callHistory.flush(true));
+        expect(screen.getByRole("alert")).toBeInTheDocument();
+        expect(await screen.findByTestId("cancel-button")).toBeInTheDocument();
+        expect(fetchMock.callHistory.called(DISCOVERY_PATH)).toBe(false);
 
-      expect(
-        await screen.findByRole(
-          "tab",
-          { name: /Summary/ },
-          { timeout: POLLING_WAIT_MS },
-        ),
-      ).toBeInTheDocument();
-      expect(fetchMock.callHistory.calls(TRANSFORM_PATH)).toHaveLength(3);
-      expect(fetchMock.callHistory.called(DISCOVERY_PATH)).toBe(true);
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(
-        await screen.findByRole("heading", { name: /1 input table/i }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("heading", { name: /1 output table/i }),
-      ).toBeInTheDocument();
+        expect(
+          await screen.findByRole(
+            "tab",
+            { name: /Summary/ },
+            { timeout: POLLING_WAIT_MS },
+          ),
+        ).toBeInTheDocument();
+        expect(fetchMock.callHistory.calls(TRANSFORM_PATH)).toHaveLength(3);
+        expect(fetchMock.callHistory.called(DISCOVERY_PATH)).toBe(true);
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(
+          await screen.findByRole("heading", { name: /1 input table/i }),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByRole("heading", { name: /1 output table/i }),
+        ).toBeInTheDocument();
 
-      const treegrids = screen.getAllByRole("treegrid");
-      expect(treegrids).toHaveLength(4);
-      const [inputTables, outputTables] = within(
-        screen.getByTestId("generic-summary-tables"),
-      ).getAllByRole("treegrid");
-      expect(
-        await within(inputTables).findByText("Animals"),
-      ).toBeInTheDocument();
-      expect(
-        within(outputTables).queryByText("Animals"),
-      ).not.toBeInTheDocument();
-      expect(
-        within(outputTables).getByText(TARGET_TABLE_NAME),
-      ).toBeInTheDocument();
+        const treegrids = screen.getAllByRole("treegrid");
+        expect(treegrids).toHaveLength(4);
+        const [inputTables, outputTables] = within(
+          screen.getByTestId("generic-summary-tables"),
+        ).getAllByRole("treegrid");
+        expect(
+          await within(inputTables).findByText("Animals"),
+        ).toBeInTheDocument();
+        expect(
+          within(outputTables).queryByText("Animals"),
+        ).not.toBeInTheDocument();
+        expect(
+          within(outputTables).getByText(TARGET_TABLE_NAME),
+        ).toBeInTheDocument();
+      } finally {
+        try {
+          cleanup();
+          await jest.runOnlyPendingTimersAsync();
+        } finally {
+          jest.useRealTimers();
+        }
+      }
     }, 15000);
   });
 

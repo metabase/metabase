@@ -128,6 +128,11 @@ async function enterFormula(formula: string) {
   return input;
 }
 
+async function enterExpressionName(name: string) {
+  await userEvent.click(screen.getByTestId("expression-name"));
+  await userEvent.paste(name);
+}
+
 async function addCustomColumn({
   formula,
   name,
@@ -139,7 +144,7 @@ async function addCustomColumn({
   const input = await enterFormula(formula);
   await userEvent.tab();
   expect(input).toHaveValue(formula);
-  await userEvent.type(screen.getByTestId("expression-name"), name);
+  await enterExpressionName(name);
   const doneButton = screen.getByRole("button", { name: "Done" });
   await waitFor(() => expect(doneButton).toBeEnabled());
   await userEvent.click(doneButton);
@@ -428,7 +433,7 @@ describe("Notebook > custom aggregation", () => {
     await userEvent.click(await screen.findByText("Custom Expression"));
     await enterFormula("DistinctIf([ID], [Category] = 'Gadget')");
     await userEvent.tab();
-    await userEvent.type(screen.getByTestId("expression-name"), "Distinct");
+    await enterExpressionName("Distinct");
     const doneButton = screen.getByRole("button", { name: "Done" });
     await waitFor(() => expect(doneButton).toBeEnabled());
     await userEvent.click(doneButton);
@@ -518,7 +523,7 @@ describe("Notebook > sorting by a custom aggregation", () => {
     await userEvent.click(await screen.findByText("Custom Expression"));
     await enterFormula("CountIf([Total] > 0)");
     await userEvent.tab();
-    await userEvent.type(screen.getByTestId("expression-name"), "CE");
+    await enterExpressionName("CE");
     const doneButton = screen.getByRole("button", { name: "Done" });
     await waitFor(() => expect(doneButton).toBeEnabled());
     await userEvent.click(doneButton);
@@ -746,7 +751,7 @@ describe("Notebook > custom aggregation > in a follow up stage", () => {
       );
       await enterFormula("[Foo] + [Bar]");
       await userEvent.tab();
-      await userEvent.type(screen.getByTestId("expression-name"), "Sum");
+      await enterExpressionName("Sum");
       const doneButton = screen.getByRole("button", { name: "Done" });
       await waitFor(() => expect(doneButton).toBeEnabled());
       await userEvent.click(doneButton);

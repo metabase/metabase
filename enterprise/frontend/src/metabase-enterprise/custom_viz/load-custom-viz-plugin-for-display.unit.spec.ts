@@ -1,4 +1,3 @@
-import { waitFor } from "@testing-library/react";
 import fetchMock from "fetch-mock";
 
 import { getStore } from "__support__/entities-store";
@@ -6,9 +5,12 @@ import { Api } from "metabase/api";
 import { createMockCustomVizPluginRuntime } from "metabase-types/api/mocks";
 
 import { loadCustomVizPluginForDisplay } from "./custom-viz-plugins";
+import { resetUnavailableCustomVizPluginReports } from "./utils/unavailable-toast";
 
 const PLUGIN = createMockCustomVizPluginRuntime({
   id: 901,
+  display_name: "My Viz",
+  warnings: [],
   identifier: "loader-demo-viz",
   bundle_url: "/api/ee/custom-viz-plugin/901/bundle",
 });
@@ -28,6 +30,7 @@ function setup() {
 
 describe("loadCustomVizPluginForDisplay", () => {
   afterEach(() => {
+    resetUnavailableCustomVizPluginReports();
     fetchMock.removeRoutes().clearHistory();
     jest.restoreAllMocks();
   });
@@ -78,23 +81,49 @@ describe("loadCustomVizPluginForDisplay", () => {
   it("resolves unavailable and reports when the plugin bundle fails to load", async () => {
     fetchMock.get(LIST_ROUTE, [PLUGIN]);
     fetchMock.get(BUNDLE_ROUTE, 500);
-    jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const consoleError = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
     const { dispatch, bundleCalls } = setup();
     const onMessage = jest.fn();
 
-    const result = await loadCustomVizPluginForDisplay(dispatch, DISPLAY, {
-      onMessage,
-    });
+    const expectWarning = () => {
+      expect(onMessage).toHaveBeenCalledTimes(1);
+      expect(onMessage).toHaveBeenCalledWith({
+        variant: "warning",
+        message: 'The "My Viz" visualization is currently unavailable.',
+      });
+    };
 
-    expect(result).toEqual({ status: "unavailable" });
-    expect(bundleCalls()).toHaveLength(1);
-    await waitFor(() => {
-      expect(onMessage).toHaveBeenCalledWith(
+    jest.useFakeTimers();
+    try {
+      const result = await loadCustomVizPluginForDisplay(dispatch, DISPLAY, {
+        onMessage,
+      });
+
+      expect(result).toEqual({ status: "unavailable" });
+      expect(bundleCalls()).toHaveLength(1);
+      expect(consoleError).toHaveBeenCalledWith(
+        'Failed to load plugin "My Viz":',
         expect.objectContaining({
-          message: expect.stringContaining("currently unavailable"),
+          name: "BundleFetchError",
+          message: "HTTP 500",
+          status: 500,
         }),
       );
-    });
+      expect(onMessage).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(299);
+      expect(onMessage).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expectWarning();
+    } finally {
+      try {
+        resetUnavailableCustomVizPluginReports();
+        dispatch(Api.util.resetApiState());
+      } finally {
+        jest.useRealTimers();
+      }
+    }
   });
 
   it("shares a single in-flight load between concurrent callers", async () => {

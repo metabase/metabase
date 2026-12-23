@@ -94,20 +94,29 @@ describe("content diagnostics access (enterprise build)", () => {
   });
 
   it("shows the upsell and asks for no findings without the token", async () => {
-    setup({ hasContentDiagnosticsFeature: false });
+    jest.useFakeTimers();
+    let unmount: (() => void) | undefined;
+    try {
+      unmount = setup({ hasContentDiagnosticsFeature: false }).unmount;
 
-    expect(
-      await screen.findByRole("heading", { name: "Content diagnostics" }),
-    ).toBeVisible();
-    expect(
-      await within(await screen.findByTestId("monitor-main")).findByText(
-        UPSELL_TITLE,
-      ),
-    ).toBeVisible();
-    // Give a request that the page would send after mounting time to go out.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 1000)));
-    expect(screen.queryByText(STALE_DASHBOARD_NAME)).not.toBeInTheDocument();
-    expect(getContentDiagnosticsCalls()).toHaveLength(0);
+      expect(
+        await screen.findByRole("heading", { name: "Content diagnostics" }),
+      ).toBeVisible();
+      expect(
+        await within(await screen.findByTestId("monitor-main")).findByText(
+          UPSELL_TITLE,
+        ),
+      ).toBeVisible();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1000);
+        await fetchMock.callHistory.flush(true);
+      });
+      expect(screen.queryByText(STALE_DASHBOARD_NAME)).not.toBeInTheDocument();
+      expect(getContentDiagnosticsCalls()).toHaveLength(0);
+    } finally {
+      unmount?.();
+      jest.useRealTimers();
+    }
   });
 
   it("loads the findings instead of the upsell with the token", async () => {

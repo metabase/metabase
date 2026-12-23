@@ -9,11 +9,12 @@ import {
   setupCollectionsEndpoints,
 } from "__support__/server-mocks";
 import { createMockDashboardState, createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
 import { getNextId } from "__support__/utils";
 import { dashboardApi } from "metabase/api";
 import { ROOT_COLLECTION as ROOT } from "metabase/common/collections/constants";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 // TODO: Move this to a more suitable location for sharing.
 import type { Collection, CollectionItem, Dashboard } from "metabase-types/api";
@@ -86,7 +87,7 @@ interface SetupOpts {
   dashboard?: Dashboard;
   canCreateQueries?: boolean;
   canCreateNativeQueries?: boolean;
-  collectionsDelayMs?: number;
+  collectionListGate?: Promise<void>;
 }
 
 async function setup({
@@ -97,13 +98,25 @@ async function setup({
   }),
   canCreateQueries,
   canCreateNativeQueries,
-  collectionsDelayMs,
+  collectionListGate,
 }: SetupOpts) {
   setupCollectionsEndpoints({
     collections,
   });
-  if (collectionsDelayMs != null) {
-    fetchMock.modifyRoute("collection-list", { delay: collectionsDelayMs });
+  if (collectionListGate) {
+    const route = fetchMock.router.routes.find(
+      ({ config }) => config.name === "collection-list",
+    );
+    const response = route?.config.response;
+    if (typeof response !== "function") {
+      throw new Error("Expected a collection-list response factory");
+    }
+    fetchMock.modifyRoute("collection-list", {
+      response: async (call) => {
+        await collectionListGate;
+        return response(call);
+      },
+    });
   }
   setupCollectionItemsEndpoint({
     collection: createMockCollection(checkNotNull(dashboard.collection)),
@@ -520,19 +533,33 @@ describe("AddCardSideBar", () => {
       collection: PERSONAL_SUBCOLLECTION,
     });
 
-    const { store } = await setup({
+    const response = defer<void>();
+    const pending = setup({
       collections: COLLECTIONS,
       dashboard,
       collectionItems: [],
       canCreateQueries: false,
       canCreateNativeQueries: false,
-      collectionsDelayMs: 300,
+      collectionListGate: response.promise,
     });
-
-    expect(await screen.findByText("Nothing here")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("menuitem", { name: card.name }),
-    ).not.toBeInTheDocument();
+    try {
+      await pending;
+      expect(await screen.findByText("Nothing here")).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(/Search/)).toBeInTheDocument();
+      expect(screen.queryByTestId("new-button-bar")).not.toBeInTheDocument();
+      expect(
+        fetchMock.callHistory.calls("path:/api/collection", { method: "GET" }),
+      ).toHaveLength(1);
+      expect(screen.queryByText(ROOT_COLLECTION.name)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("menuitem", { name: card.name }),
+      ).not.toBeInTheDocument();
+    } finally {
+      await act(async () => {
+        response.resolve();
+      });
+    }
+    const { store } = await pending;
 
     await userEvent.click(await screen.findByText(ROOT_COLLECTION.name));
 
