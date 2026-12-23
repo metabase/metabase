@@ -44,16 +44,16 @@
     "tar-stream": "^3.1.8"
   },
   "devDependencies": {
-    "@types/node": "^25.5.0",
+    "@types/node": "25.5.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@types/tar-stream": "^3.1.4",
-    "np": "^11.0.2",
-    "oxlint": "^1.59.0",
-    "prettier": "^3.8.1",
-    "typescript": "^5.9.3",
+    "@types/tar-stream": "3.1.4",
+    "np": "11.0.2",
+    "oxlint": "1.59.0",
+    "prettier": "3.8.1",
+    "typescript": "5.9.3",
     "vite": "8.1.7",
-    "vite-plugin-dts": "^4.5.4",
-    "vitest": "^4.1.3"
+    "vite-plugin-dts": "4.5.4",
+    "vitest": "4.1.3"
   }
 }
