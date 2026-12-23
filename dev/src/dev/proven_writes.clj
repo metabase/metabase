@@ -191,6 +191,7 @@
           :let [models (str/join " " (sort (map :model problems)))]]
       (str f " (" (place (or (definitions f) (first (sort-by start (by-function f))))) ") can write " models
            " without a sealed value:\n  "
-           (str/join "\n  -> " path) "\n  -> " (:to write) "/" (:name write) " (" (place write) ")\n"
+           (str/join "\n  -> " (conj path (if (:to write) (qualified (:to write) (:name write)) (token-keyword write))))
+           " (" (place write) ")\n"
            "Call a write function of the model with a sealed value, or take a sealed value as an argument and write "
            "inside (u.rec/with-proven-write [" models "] <its type> [<the value>] ...)."))))

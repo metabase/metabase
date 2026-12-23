@@ -121,4 +121,7 @@
                  "inside (u.rec/with-proven-write [:model/Note] <its type> [<the value>] ...).")]
            (problems {"sample.model"  proven-model
                       "sample.db"     "(defn insert-note! [row] (t2/insert! :model/Note row))"
-                      "sample.caller" "\n(defn create! [row] (db/insert-note! row))"})))))
+                      "sample.caller" "\n(defn create! [row] (db/insert-note! row))"}))))
+  (testing "a write by HoneySQL is named by its keyword"
+    (is (=? [#"(?s).*\n  -> :insert-into \(sample\.model\.clj:10\)\n.*"]
+            (problems {"sample.model" (str proven-model "(t2/query {:insert-into (t2/table-name :model/Note)})")})))))
