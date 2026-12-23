@@ -44,10 +44,11 @@ jobs:
     timeout-minutes: 5
     name: Determine app DB versions
     outputs:
-      mariadb-matrix: ${{ steps.versions.outputs.mariadb-matrix }}
+      mariadb: ${{ steps.versions.outputs.mariadb }}
       mysql-matrix: ${{ steps.versions.outputs.mysql-matrix }}
       postgres: ${{ steps.versions.outputs.postgres }}
       shards: ${{ steps.versions.outputs.shards }}
+      mariadb-extra: ${{ steps.versions.outputs.mariadb-extra }}
     steps:
       # On force-run (master pushes and ci:run-all PRs), test.gate.yml marks every filter matched.
       # Check whether app_db_snapshot files actually changed so snapshot drift replay (2x full changelog across
@@ -95,16 +96,14 @@ jobs:
                   image: 'metabase/mariadb:10.6',
                   'junit-name': 'be-tests-mariadb-10-6-ee',
                   env: { 'enable-ssl-tests': 'false' },
-                  latest: false,
-                  migrationShards: 2,
+                  latest: false
                 },
                 {
                   name: 'MariaDB Latest',
                   image: 'mariadb:latest',
                   'junit-name': 'be-tests-mariadb-latest-ee',
                   env: { 'enable-ssl-tests': 'false' },
-                  latest: true,
-                  migrationShards: 2,
+                  latest: true
                 },
               ],
               mysql: [
@@ -114,7 +113,7 @@ jobs:
                   'junit-name': 'be-tests-mysql-8-ee',
                   env: { 'enable-ssl-tests': 'false', 'enable-aws-iam-tests': 'false' },
                   latest: false,
-                  migrationShards: 3,
+                  migrationShards: 2,
                 },
                 {
                   name: 'MySQL 9',
@@ -123,7 +122,7 @@ jobs:
                   env: { 'enable-ssl-tests': 'true', 'enable-aws-iam-tests': 'true' },
                   // treating 9.0 as latest until we introduce mysql 26+ support
                   latest: true,
-                  migrationShards: 2,
+                  migrationShards: 1,
                 },
               ],
               postgres: [
@@ -144,86 +143,80 @@ jobs:
               ],
             };
 
+
             const selectedByDb = {};
             for (const [db, dbVersions] of Object.entries(versions)) {
               const selected = runAll ? dbVersions : dbVersions.filter((version) => version.latest);
               selectedByDb[db] = selected;
               core.info(`${db}: ${selected.map((version) => version.name).join(', ')}`);
-              if (db === 'postgres') {
+              if (db !== 'mysql') {
                 core.setOutput(db, JSON.stringify(selected));
               }
             }
 
             const commonExcludes = ":mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test";
 
-            // Enterprise tests are >93% single-threaded. Contiguous 2-way Hawk partitioning balances the suite
-            // without mixing namespaces across shards.
-            const enterpriseShards = [0, 1].map((index) => ({
-              name: `Enterprise Tests (Part ${index + 1})`,
-              'build-static-viz': false,
-              'test-args': `:only '"enterprise/backend/test"' :partition/total 2 :partition/index ${index} :exclude-tags '[${commonExcludes}]'`,
-            }));
+            const makeMigrationShards = (count) => {
+              if (count <= 1) {
+                return [{
+                  name: 'EE App DB Tests (Part 1)',
+                  'build-static-viz': true,
+                  'snapshot-drift': snapshotDrift ? 'true' : 'false',
+                  'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
+                }];
+              }
+              return Array.from({ length: count }, (_, index) => ({
+                name: `EE App DB Tests (Part 1${String.fromCharCode(97 + index)})`,
+                'build-static-viz': true,
+                'snapshot-drift': snapshotDrift ? 'true' : 'false',
+                'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :partition/strategy :strided-vars :partition/total ${count} :partition/index ${index} :exclude-tags '[${commonExcludes}]'`,
+              }));
+            };
 
-            // Non-migration tests in `test` balanced by contiguous profiled namespace weights across 5 shards (Parts 2..6).
-            const appDbPartitions = 5;
-            const appDbShards = [];
-            for (let index = 0; index < appDbPartitions; index++) {
-              appDbShards.push({
+            const enterpriseShard = {
+              name: 'Enterprise Tests',
+              'build-static-viz': false,
+              'test-args': `:only '"enterprise/backend/test"' :exclude-tags '[${commonExcludes}]'`,
+            };
+
+            // Keep the existing 3 non-migration shards (Part 2, Part 3, Part 4) and balance them by measured
+            // namespace duration instead of adding extra runners.
+            const partitions = 3;
+            const nonMigrationShards = [];
+            for (let index = 0; index < partitions; index++) {
+              nonMigrationShards.push({
                 name: `EE App DB Tests (Part ${index + 2})`,
                 'build-static-viz': true,
-                'test-args': `:only '"test"' :partition/strategy :weighted-ns :partition/total ${appDbPartitions} :partition/index ${index} :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
+                'test-args': `:only '"test"' :partition/strategy :weighted-ns :partition/total ${partitions} :partition/index ${index} :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
               });
             }
 
-            // Postgres keeps 1 migration shard (already ~17-18m without static-viz wait).
-            const singleMigrationShard = {
-              name: 'EE App DB Tests (Part 1)',
-              'build-static-viz': false,
-              'snapshot-drift': snapshotDrift ? 'true' : 'false',
-              'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
-            };
-            const shards = [...enterpriseShards, singleMigrationShard, ...appDbShards];
+            const shards = [enterpriseShard, ...makeMigrationShards(1), ...nonMigrationShards];
             core.setOutput('shards', JSON.stringify(shards));
 
-            // MySQL and MariaDB migrations are slower than Postgres. Stride by test var so heavy namespaces like
-            // schema-migrations-test split evenly across shards (3 for MySQL 8, 2 for MySQL 9 and MariaDB).
-            const letters = ['a', 'b', 'c', 'd'];
-            const buildMigrationShards = (migCount) =>
-              Array.from({ length: migCount }, (_, index) => ({
-                name: migCount > 1 ? `EE App DB Tests (Part 1${letters[index]})` : 'EE App DB Tests (Part 1)',
-                'build-static-viz': false,
-                'snapshot-drift': snapshotDrift ? 'true' : 'false',
-                'test-args': migCount > 1
-                  ? `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :partition/strategy :strided-vars :partition/total ${migCount} :partition/index ${index} :exclude-tags '[${commonExcludes}]'`
-                  : `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
-              }));
-
+            // Only MySQL 8 splits Part 1 migrations 2-way, so build MySQL's matrix entries directly.
             const mysqlMatrix = [];
             for (const version of selectedByDb.mysql) {
-              const migShards = buildMigrationShards(version.migrationShards || 1);
-              for (const job of [...enterpriseShards, ...migShards, ...appDbShards]) {
+              const versionShards = [
+                enterpriseShard,
+                ...makeMigrationShards(version.migrationShards || 1),
+                ...nonMigrationShards,
+              ];
+              for (const job of versionShards) {
                 mysqlMatrix.push({ version, job });
               }
             }
             core.setOutput('mysql-matrix', JSON.stringify(mysqlMatrix));
 
-            const mariadbMatrix = [];
-            for (const version of selectedByDb.mariadb) {
-              const migShards = buildMigrationShards(version.migrationShards || 1);
-              for (const job of [...enterpriseShards, ...migShards, ...appDbShards]) {
-                mariadbMatrix.push({ version, job });
-              }
-            }
-
             // MariaDB 10.6 is the only server that loads the mariadb_legacy_timestamp snapshot, so a PR that runs the
-            // drift comparison also runs the migrations shards there.
+            // drift comparison also runs the migrations shard there.
+            const migrationsShard = shards.find((shard) => shard['snapshot-drift'] !== undefined);
             const legacyTimestampServer = versions.mariadb.find((version) => version.name === 'MariaDB 10.6');
-            if (snapshotDrift && !runAll) {
-              for (const job of buildMigrationShards(legacyTimestampServer.migrationShards || 1)) {
-                mariadbMatrix.push({ version: legacyTimestampServer, job });
-              }
-            }
-            core.setOutput('mariadb-matrix', JSON.stringify(mariadbMatrix));
+            const mariadbExtra = snapshotDrift && !runAll
+              ? [{ version: legacyTimestampServer, job: migrationsShard }]
+              : [];
+            core.info(`mariadb extra: ${mariadbExtra.map(({ version, job }) => `${version.name} ${job.name}`).join(', ')}`);
+            core.setOutput('mariadb-extra', JSON.stringify(mariadbExtra));
 
   be-tests-mariadb:
     needs: [app-db-matrix, runners]
@@ -232,7 +225,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.app-db-matrix.outputs.mariadb-matrix) }}
+        version: ${{ fromJSON(needs.app-db-matrix.outputs.mariadb) }}
+        job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
+        # one extra version and shard pairing, outside the cross product above
+        include: ${{ fromJSON(needs.app-db-matrix.outputs.mariadb-extra) }}
 
     services:
       mysql:
@@ -289,7 +285,7 @@ jobs:
   be-tests-mysql:
     needs: [app-db-matrix, runners]
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-mysql'] }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

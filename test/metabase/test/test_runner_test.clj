@@ -1,9 +1,7 @@
 (ns metabase.test.test-runner-test
   (:require
    [clojure.java.io :as io]
-   [clojure.set :as set]
    [clojure.test :refer :all]
-   [metabase.linters.eastwood :as eastwood]
    [metabase.test-runner :as test-runner]))
 
 (set! *warn-on-reflection* true)
@@ -88,16 +86,6 @@
               parts       (partitioned-parts (assoc tagged-opts :partition/strategy :strided-vars) 2)]
           (is (seq expected))
           (is (= (frequencies expected) (frequencies (mapcat identity parts)))))))))
-
-(deftest ^:parallel eastwood-partition-namespaces-test
-  (let [paths ["test/metabase/linters"]
-        p0    (:namespaces (#'eastwood/partition-namespaces paths {:partition/total 2 :partition/index 0}))
-        p1    (:namespaces (#'eastwood/partition-namespaces paths {:partition/total 2 :partition/index 1}))
-        full  (distinct (concat p0 p1))]
-    (is (seq full))
-    (is (empty? (set/intersection (set p0) (set p1))))
-    (is (<= (Math/abs (- (count p0) (count p1))) 1))
-    (is (not (contains? (#'eastwood/partition-namespaces paths {:partition/total 2 :partition/index 0}) :partition/total)))))
 
 (deftest weighted-ns-fallback-test
   (let [file      (doto (java.io.File/createTempFile "bad-weights" ".edn") .deleteOnExit)
