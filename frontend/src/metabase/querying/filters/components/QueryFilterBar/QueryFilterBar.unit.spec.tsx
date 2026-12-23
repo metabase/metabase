@@ -1657,6 +1657,39 @@ describe("QueryFilterBar", () => {
       },
     );
 
+    it.each([
+      { thumb: "left", from: 0, to: 50, expected: "Tax is between 5 and 500" },
+      {
+        thumb: "right",
+        from: 200,
+        to: 150,
+        expected: "Tax is between -10 and 15",
+      },
+    ])(
+      "keeps the other value outside the data when the $thumb thumb moves",
+      async ({ from, to, expected }) => {
+        setupHistogram();
+        const { getNewQuery, onChange } = await setup({
+          query: createAutoRunQuery(),
+        });
+        await goToValues("tax", "between");
+        const track = await screen.findByTestId("histogram-slider");
+        jest
+          .spyOn(track, "getBoundingClientRect")
+          .mockReturnValue(new DOMRect(0, 0, 200, 10));
+        await typeText("-10");
+        await userEvent.keyboard("{Tab}");
+        await typeText("500");
+
+        fireEvent.mouseDown(track, { clientX: from, clientY: 5 });
+        fireEvent.mouseMove(document, { clientX: to, clientY: 5 });
+        fireEvent.mouseUp(document);
+
+        await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+        expect(getFilterNames(getNewQuery(), 0)).toEqual([expected]);
+      },
+    );
+
     it("shows two thumbs for a range", async () => {
       setupHistogram();
       await setup({ query: createAutoRunQuery() });

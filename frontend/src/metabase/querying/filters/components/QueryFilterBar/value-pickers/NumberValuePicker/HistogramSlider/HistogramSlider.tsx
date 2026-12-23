@@ -48,7 +48,7 @@ export const HistogramSlider = ({
       const thumbIndex =
         activeIndexRef.current ?? getNearestIndex(positions, value);
       activeIndexRef.current = thumbIndex;
-      onChange(moveThumb(positions, thumbIndex, value), thumbIndex);
+      onChange(moveThumb(values, thumbIndex, value), thumbIndex);
     },
     {
       // useMove delays onChange to the next frame, so on a quick click
