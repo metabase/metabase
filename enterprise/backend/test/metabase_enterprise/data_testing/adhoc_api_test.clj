@@ -881,6 +881,12 @@
                  :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
                                                 :name   "adhoc_named"})]
                          [(only-ann)]]}
+     ;; Another table than the people table that this instance has: names are exact, as an import reads them.
+     "spaced-target"  (let [spaced (str people-tbl " ")]
+                        {:files {"collections/transforms/writes_spaced.yaml"
+                                 (query-transform "adhocArchiveWriter003" spaced (:query (:source (transform-entity))))}
+                         :query (mbql-stage (named-people-stage spaced))
+                         :test  [[(assoc-in people [:table :name] spaced)] [(only-ann)]]})
      "card-on-target" {:files {"collections/transforms/writes_named.yaml"
                                (query-transform "adhocArchiveWriter001" "adhoc_named"
                                                 (:query (:source (transform-entity))))
