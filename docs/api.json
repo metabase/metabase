@@ -3731,7 +3731,7 @@
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..action-test.response" : {
-        "description" : "An action test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean\n  for an action what `::card-test.response` says they mean for a card. `database_refusal` also gives the refusal of a\n  database with actions turned off, and `can_run` is also false for an action that is not a query action.",
+        "description" : "An action test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean\n  for an action what `::card-test.response` says they mean for a card. `database_refusal` also gives the refusal of a\n  database with actions turned off or with no writable connection of its own, and `can_run` is also false for an\n  action that is not a query action. Neither key accounts for the default login's table privileges: a run of a test\n  with `can_run` true can still be refused for a default login that may change a table.",
         "type" : "object",
         "properties" : {
           "entity_id" : {
@@ -3812,7 +3812,7 @@
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..card-test.response" : {
-        "description" : "A card test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`.\n  `database_refusal` is nil, or the refusal that every run on the card's Database gets for how the Database is\n  configured. `can_run` is whether the current user has the permissions that a run needs, the card is not archived,\n  `database_refusal` is nil, and the user may read the test fixtures that the inputs name, all of which exist. A run\n  of a test with `can_run` true can still be refused for other reasons, such as a default login that may change a\n  table, or an input that lacks a column the card reads.",
+        "description" : "A card test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`.\n  `database_refusal` is nil, or the refusal that every run on the card's Database gets for how the Database is\n  configured. `can_run` is whether the current user has the permissions that a run needs, the card is not archived,\n  `database_refusal` is nil, and the user may read the test fixtures that the inputs name, all of which exist. A run\n  of a test with `can_run` true can still be refused for other reasons, such as an input that lacks a column the card\n  reads.",
         "type" : "object",
         "properties" : {
           "entity_id" : {
@@ -4168,9 +4168,16 @@
         "description" : "A check that the output of the query under test holds exactly the expected rows, over exactly their columns."
       },
       "metabase-enterprise.data-testing.schema..measure-test.response" : {
-        "description" : "A measure test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean\n  for a measure what `::card-test.response` says they mean for a card.",
+        "description" : "A measure test as the read endpoints return it, with the Table of its measure, its newest run, `database_refusal`\n  and `can_run`. The last two mean for a measure what `::card-test.response` says they mean for a card.",
         "type" : "object",
         "properties" : {
+          "table" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.subject-table"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "measure_id" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.id.measure"
           },
@@ -4245,13 +4252,20 @@
             } ]
           }
         },
-        "required" : [ "id", "last_run", "database_refusal", "can_run" ],
+        "required" : [ "id", "table", "last_run", "database_refusal", "can_run" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..segment-test.response" : {
-        "description" : "A segment test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean\n  for a segment what `::card-test.response` says they mean for a card.",
+        "description" : "A segment test as the read endpoints return it, with the Table of its segment, its newest run, `database_refusal`\n  and `can_run`. The last two mean for a segment what `::card-test.response` says they mean for a card.",
         "type" : "object",
         "properties" : {
+          "table" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.subject-table"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "segment_id" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.id.segment"
           },
@@ -4326,7 +4340,7 @@
             } ]
           }
         },
-        "required" : [ "id", "last_run", "database_refusal", "can_run" ],
+        "required" : [ "id", "table", "last_run", "database_refusal", "can_run" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..test-fixture.request" : {
@@ -4522,24 +4536,7 @@
       },
       "metabase-enterprise.data-testing.schema..test-fixture.using-test.table" : {
         "anyOf" : [ {
-          "type" : "object",
-          "properties" : {
-            "db_id" : {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.database"
-            },
-            "id" : {
-              "$ref" : "#/components/schemas/metabase.lib.schema.id.table"
-            },
-            "schema" : {
-              "anyOf" : [ {
-                "type" : "string"
-              }, {
-                "type" : "null"
-              } ]
-            }
-          },
-          "required" : [ "id", "db_id", "schema" ],
-          "additionalProperties" : false
+          "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.subject-table"
         }, {
           "type" : "null"
         } ],
@@ -4608,6 +4605,71 @@
         "description" : "The outcome of one member of a suite run. The suite passes only when every member is `:passed`.\n\n  `:missing`: no test has the member's type and entity id, its type is one this version does not know, or the thing it\n  tests is gone. `:forbidden`: the user who ran the suite may not run the test. `:refused`: the test's own run endpoint\n  would have refused the run, before or after it started. `:error`: loading the test's subject, checking the user's\n  permission, or the run failed for any other reason.",
         "type" : "string",
         "enum" : [ "passed", "failed", "refused", "error", "forbidden", "missing" ]
+      },
+      "metabase-enterprise.data-testing.schema..test-suite-run.response" : {
+        "description" : "A run of a suite as the API returns it, with the user who started it.",
+        "type" : "object",
+        "properties" : {
+          "members" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-suite-run.stored-members"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "initiated_by" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "status" : {
+            "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.run-status"
+          },
+          "end_time" : {
+            "anyOf" : [ {
+              "description" : "value must be a valid date/time/datetime",
+              "type" : "string",
+              "format" : "date-time"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "suite_id" : {
+            "anyOf" : [ {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "last_heartbeat" : {
+            "description" : "value must be a valid date/time/datetime",
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "initiated_by_user" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.user"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "start_time" : {
+            "description" : "value must be a valid date/time/datetime",
+            "type" : "string",
+            "format" : "date-time"
+          }
+        },
+        "required" : [ "id", "status", "start_time", "end_time", "suite_id", "initiated_by", "last_heartbeat", "members", "initiated_by_user" ],
+        "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..test-suite-run.result" : {
         "description" : "The outcome of a suite run as the run endpoint returns it. `:status` is `:timeout` when the cluster reaper timed the\n  run out while it ran, which happens only when the process running it stopped heartbeating it.",
@@ -4681,69 +4743,7 @@
           "data" : {
             "type" : "array",
             "items" : {
-              "description" : "A run of a test suite. `:members` is nil while the run is started, and stays nil when it ends in `:error`, or in\n  `:timeout` because the process running it stopped. `:suite_id` is nil once the suite is deleted.",
-              "type" : "object",
-              "properties" : {
-                "members" : {
-                  "anyOf" : [ {
-                    "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-suite-run.stored-members"
-                  }, {
-                    "type" : "null"
-                  } ]
-                },
-                "id" : {
-                  "description" : "value must be an integer greater than zero.",
-                  "type" : "integer",
-                  "minimum" : 1
-                },
-                "initiated_by" : {
-                  "anyOf" : [ {
-                    "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
-                  }, {
-                    "type" : "null"
-                  } ]
-                },
-                "status" : {
-                  "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.run-status"
-                },
-                "end_time" : {
-                  "anyOf" : [ {
-                    "description" : "value must be a valid date/time/datetime",
-                    "type" : "string",
-                    "format" : "date-time"
-                  }, {
-                    "type" : "null"
-                  } ]
-                },
-                "suite_id" : {
-                  "anyOf" : [ {
-                    "description" : "value must be an integer greater than zero.",
-                    "type" : "integer",
-                    "minimum" : 1
-                  }, {
-                    "type" : "null"
-                  } ]
-                },
-                "last_heartbeat" : {
-                  "description" : "value must be a valid date/time/datetime",
-                  "type" : "string",
-                  "format" : "date-time"
-                },
-                "initiated_by_user" : {
-                  "anyOf" : [ {
-                    "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.user"
-                  }, {
-                    "type" : "null"
-                  } ]
-                },
-                "start_time" : {
-                  "description" : "value must be a valid date/time/datetime",
-                  "type" : "string",
-                  "format" : "date-time"
-                }
-              },
-              "required" : [ "id", "suite_id", "initiated_by", "status", "start_time", "end_time", "last_heartbeat", "members", "initiated_by_user" ],
-              "additionalProperties" : false
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-suite-run.response"
             }
           },
           "limit" : {
@@ -4758,6 +4758,36 @@
           }
         },
         "required" : [ "data", "limit", "offset", "total" ],
+        "additionalProperties" : false
+      },
+      "metabase-enterprise.data-testing.schema..test-suite.last-run" : {
+        "description" : "The newest run of a test suite.",
+        "type" : "object",
+        "properties" : {
+          "end_time" : {
+            "anyOf" : [ {
+              "description" : "value must be a valid date/time/datetime",
+              "type" : "string",
+              "format" : "date-time"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "start_time" : {
+            "description" : "value must be a valid date/time/datetime",
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "status" : {
+            "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.run-status"
+          }
+        },
+        "required" : [ "id", "status", "start_time", "end_time" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..test-suite.member.request" : {
@@ -4782,40 +4812,105 @@
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..test-suite.member.response" : {
-        "description" : "A test in a suite as the API returns it. `:status` says whether the test exists and the caller can read it; only a\n  `:readable` member has its `:test_id` and `:name`.",
+        "anyOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "name" : {
+              "type" : "string"
+            },
+            "position" : {
+              "type" : "integer"
+            },
+            "status" : {
+              "const" : "readable"
+            },
+            "subject_id" : {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "table" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.subject-table"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "test_entity_id" : {
+              "description" : "String must be a valid 21-character NanoID string.",
+              "type" : "string",
+              "pattern" : "^[A-Za-z0-9_\\-]{21}$"
+            },
+            "test_id" : {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "test_type" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "test_type", "test_entity_id", "position", "status", "test_id", "name", "subject_id" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "position" : {
+              "type" : "integer"
+            },
+            "status" : {
+              "type" : "string",
+              "enum" : [ "unreadable", "missing" ]
+            },
+            "test_entity_id" : {
+              "description" : "String must be a valid 21-character NanoID string.",
+              "type" : "string",
+              "pattern" : "^[A-Za-z0-9_\\-]{21}$"
+            },
+            "test_type" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "test_type", "test_entity_id", "position", "status" ],
+          "additionalProperties" : false
+        } ],
+        "description" : "A test in a suite as the API returns it. `:status` says whether the test exists and the caller can read it.\n  Only a `:readable` member has `:test_id`, `:name` and `:subject_id`, the id of the thing the test checks. The API\n  gives `:table` only to readable segment and measure tests: the Table of their segment or measure, or nil when the\n  segment, the measure or its Table was deleted during the request."
+      },
+      "metabase-enterprise.data-testing.schema..test-suite.response" : {
+        "description" : "A test suite as the API returns it, with its members in order and its newest run. `:last_run` is nil when the suite\n  has never run, or when run retention has deleted its runs.",
         "type" : "object",
         "properties" : {
-          "name" : {
-            "type" : "string"
+          "members" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-suite.member.response"
+            }
           },
-          "position" : {
-            "type" : "integer"
-          },
-          "status" : {
-            "type" : "string",
-            "enum" : [ "readable", "unreadable", "missing" ]
-          },
-          "test_entity_id" : {
+          "entity_id" : {
             "description" : "String must be a valid 21-character NanoID string.",
             "type" : "string",
             "pattern" : "^[A-Za-z0-9_\\-]{21}$"
           },
-          "test_id" : {
+          "last_run" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-suite.last-run"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "id" : {
             "description" : "value must be an integer greater than zero.",
             "type" : "integer",
             "minimum" : 1
           },
-          "test_type" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "test_type", "test_entity_id", "position", "status" ],
-        "additionalProperties" : false
-      },
-      "metabase-enterprise.data-testing.schema..test-suite.response" : {
-        "description" : "A test suite as the API returns it, with its members in order.",
-        "type" : "object",
-        "properties" : {
+          "name" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "updated_at" : {
+            "description" : "value must be a valid date/time/datetime",
+            "type" : "string",
+            "format" : "date-time"
+          },
           "created_at" : {
             "description" : "value must be a valid date/time/datetime",
             "type" : "string",
@@ -4830,33 +4925,9 @@
             }, {
               "type" : "null"
             } ]
-          },
-          "entity_id" : {
-            "description" : "String must be a valid 21-character NanoID string.",
-            "type" : "string",
-            "pattern" : "^[A-Za-z0-9_\\-]{21}$"
-          },
-          "id" : {
-            "description" : "value must be an integer greater than zero.",
-            "type" : "integer",
-            "minimum" : 1
-          },
-          "members" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-suite.member.response"
-            }
-          },
-          "name" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
-          },
-          "updated_at" : {
-            "description" : "value must be a valid date/time/datetime",
-            "type" : "string",
-            "format" : "date-time"
           }
         },
-        "required" : [ "id", "entity_id", "name", "creator_id", "created_at", "updated_at", "members" ],
+        "required" : [ "id", "entity_id", "name", "creator_id", "created_at", "updated_at", "members", "last_run" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema..test-suite.synced-item" : {
@@ -5572,6 +5643,27 @@
           "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.run-refusal"
         } ]
       },
+      "metabase-enterprise.data-testing.schema.subject-table" : {
+        "description" : "The Table of a segment or measure test's subject, with the Database and schema that a link to it needs.",
+        "type" : "object",
+        "properties" : {
+          "db_id" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.id.database"
+          },
+          "id" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.id.table"
+          },
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        },
+        "required" : [ "id", "db_id", "schema" ],
+        "additionalProperties" : false
+      },
       "metabase-enterprise.data-testing.schema.table" : {
         "description" : "A table read by the query under test, by schema and name.",
         "type" : "object",
@@ -5729,7 +5821,7 @@
             } ]
           }
         },
-        "required" : [ "id", "suite_id", "initiated_by", "status", "start_time", "end_time", "last_heartbeat", "members" ],
+        "required" : [ "id", "status", "start_time", "end_time", "suite_id", "initiated_by", "last_heartbeat", "members" ],
         "additionalProperties" : false
       },
       "metabase-enterprise.data-testing.schema.test-type" : {
@@ -7289,6 +7381,13 @@
             "properties" : { }
           },
           "impersonations" : {
+            "type" : "array",
+            "items" : {
+              "type" : "object",
+              "properties" : { }
+            }
+          },
+          "refusals" : {
             "type" : "array",
             "items" : {
               "type" : "object",
@@ -37708,6 +37807,78 @@
         "required" : [ "id", "branch", "is_default", "creator_id", "created_at", "updated_at" ],
         "additionalProperties" : false
       },
+      "metabase.revisions.schema.revision-vs-current" : {
+        "description" : "A Revision of an object, with the snapshot it recorded; the snapshot of the object now; and the diff between them.",
+        "type" : "object",
+        "properties" : {
+          "current" : {
+            "type" : "object",
+            "properties" : { }
+          },
+          "diff" : {
+            "anyOf" : [ {
+              "type" : "object",
+              "properties" : { }
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "revision" : {
+            "type" : "object",
+            "properties" : {
+              "id" : {
+                "description" : "value must be an integer greater than zero.",
+                "type" : "integer",
+                "minimum" : 1
+              },
+              "object" : {
+                "type" : "object",
+                "properties" : { }
+              },
+              "timestamp" : {
+                "description" : "value must be a valid date/time/datetime",
+                "type" : "string",
+                "format" : "date-time"
+              },
+              "user" : {
+                "type" : "object",
+                "properties" : {
+                  "common_name" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "first_name" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "id" : {
+                    "$ref" : "#/components/schemas/metabase.lib.schema.id.user"
+                  },
+                  "last_name" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "required" : [ "id", "first_name", "last_name", "common_name" ],
+                "additionalProperties" : false
+              }
+            },
+            "required" : [ "id", "timestamp", "user", "object" ],
+            "additionalProperties" : false
+          }
+        },
+        "required" : [ "revision", "current", "diff" ],
+        "additionalProperties" : false
+      },
       "metabase.security-center.schema.advisory-id" : {
         "type" : "string",
         "minLength" : 1
@@ -57103,7 +57274,7 @@
       "post" : {
         "operationId" : "post-api-ee-card-test-id-run",
         "summary" : "POST /api/ee/card-test/{id}/run",
-        "description" : "Run a card test. Needs read access to the test, permission to run its card's query, and native query access to the\n  database of that query, with no connection impersonation there.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed`, `query-failed` or\n  `duplicate-output-columns` means the run started and failed: it is recorded in the run history with the status\n  `error`. Any other 4xx status means the run was refused and nothing ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the two 403s: the one for a user whose connection to the database\n  is impersonated, and `card-test.unreadable-fixture`, for an input that names a test fixture when the user may not read\n  test fixtures. A missing test (404), missing read or run permission (403) or missing feature (402) carries none.\n\n  A run of a test whose card is archived is refused. A run of a test of a card with no query returns 403 for every\n  user, admins included: native query access is checked on the database of the card's query, and there is none. A run of\n  a test of a card whose query is on the audit database returns 403 for every user, admins included: no one has native\n  query access to the audit database.",
+        "description" : "Run a card test. Needs read access to the test, permission to run its card's query, and native query access to the\n  database of that query, with no connection impersonation there.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started\n  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was\n  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,\n  including the two 403s: the one for a user whose connection to the database is impersonated, and\n  `card-test.unreadable-fixture`, for an input that names a test fixture when the user may not read test fixtures. A\n  missing test (404), missing read or run permission (403) or missing feature (402) carries none.\n\n  A run of a test whose card is archived is refused. A run of a test of a card with no query returns 403 for every\n  user, admins included: native query access is checked on the database of the card's query, and there is none. A run of\n  a test of a card whose query is on the audit database returns 403 for every user, admins included: no one has native\n  query access to the audit database.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -62108,7 +62279,7 @@
       "get" : {
         "operationId" : "get-api-ee-measure-test-id",
         "summary" : "GET /api/ee/measure-test/{id}",
-        "description" : "Get a measure test with its newest run.\n\n  A measure test, with its inputs and expectations, is readable by every user who can read its measure. `id` is a\n  numeric id or an entity id.",
+        "description" : "Get a measure test with its newest run. Needs Data Studio access.\n\n  A Data Studio user who can read the measure can read the test, with its inputs and expectations. `id` is a numeric\n  id or an entity id.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -62239,7 +62410,7 @@
       "post" : {
         "operationId" : "post-api-ee-measure-test-id-run",
         "summary" : "POST /api/ee/measure-test/{id}/run",
-        "description" : "Run a measure test. Needs read access to the test, permission to run its measure's definition, and native query\n  access to the database of that definition. The checks come in this order: read access; a typed 403 for a user whose\n  connection to that database is impersonated; run permission and native query access; then the test's other\n  refusals. A definition that is empty or cannot be read names no database, so a run of a test of it returns 403 for\n  every user, admins included. A run of a test of a measure on a table of the audit database returns\n  403 for every user, admins included: no one has native query access to the audit database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed`, `query-failed` or\n  `duplicate-output-columns` means the run started and failed: it is recorded in the run history with the status\n  `error`. Any other 4xx status means the run was refused and nothing ran. A refusal carries the `:error-code` naming\n  which refusal it was, including the two 403s: the one for a user whose connection to the database is\n  impersonated, and `measure-test.unreadable-fixture`, for an input that names a test fixture when the user may not\n  read test fixtures. A missing test (404), missing read, run or native query permission (403), or missing\n  feature (402) carries none.\n\n  A run of a test whose measure is archived is refused. A run of a test of a measure whose definition names no table,\n  names a table that no longer exists, or has other than one aggregation is refused as one whose query cannot be\n  compiled.",
+        "description" : "Run a measure test. Needs read access to the test, permission to run its measure's definition, and native query\n  access to the database of that definition. The checks come in this order: read access; a typed 403 for a user whose\n  connection to that database is impersonated; run permission and native query access; then the test's other\n  refusals. A definition that is empty or cannot be read names no database, so a run of a test of it returns 403 for\n  every user, admins included. A run of a test of a measure on a table of the audit database returns\n  403 for every user, admins included: no one has native query access to the audit database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started\n  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was\n  refused and nothing ran. A refusal carries the `:error-code` naming which refusal it was, including the two 403s:\n  the one for a user whose connection to the database is impersonated, and `measure-test.unreadable-fixture`, for an\n  input that names a test fixture when the user may not read test fixtures. A missing test (404), missing read, run or\n  native query permission (403), or missing feature (402) carries none.\n\n  A run of a test whose measure is archived is refused. A run of a test of a measure whose definition names no table,\n  names a table that no longer exists, or has other than one aggregation is refused as one whose query cannot be\n  compiled.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -66599,7 +66770,7 @@
       "get" : {
         "operationId" : "get-api-ee-segment-test-id",
         "summary" : "GET /api/ee/segment-test/{id}",
-        "description" : "Get a segment test with its newest run.\n\n  A segment test, with its inputs and expectations, is readable by every user who can read its segment. `id` is a\n  numeric id or an entity id.",
+        "description" : "Get a segment test with its newest run. Needs Data Studio access.\n\n  A Data Studio user who can read the segment can read the test, with its inputs and expectations. `id` is a numeric\n  id or an entity id.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -66730,7 +66901,7 @@
       "post" : {
         "operationId" : "post-api-ee-segment-test-id-run",
         "summary" : "POST /api/ee/segment-test/{id}/run",
-        "description" : "Run a segment test. Needs read access to the test, permission to run its segment's definition, and native query\n  access to the database of that definition, with no connection impersonation there. These are checked before any\n  refusal of the test. A definition that is empty or cannot be read names no database, so a run of a test of it\n  returns 403 for every user, admins included. A run of a test of a segment on a table of the audit database returns\n  403 for every user, admins included: no one has native query access to the audit database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed`, `query-failed` or\n  `duplicate-output-columns` means the run started and failed: it is recorded in the run history with the status\n  `error`. Any other 4xx status means the run was refused and nothing ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the two 403s: the one for a user whose connection to the database\n  is impersonated, and `segment-test.unreadable-fixture`, for an input that names a test fixture when the user may not\n  read test fixtures. A missing test (404), missing read or run permission (403) or missing feature (402) carries none.\n\n  A run of a test whose segment is archived is refused. A run of a test of a segment whose definition names no table,\n  or names a table that no longer exists, is refused as one whose query cannot be compiled.",
+        "description" : "Run a segment test. Needs read access to the test, permission to run its segment's definition, and native query\n  access to the database of that definition, with no connection impersonation there. These are checked before any\n  refusal of the test. A definition that is empty or cannot be read names no database, so a run of a test of it\n  returns 403 for every user, admins included. A run of a test of a segment on a table of the audit database returns\n  403 for every user, admins included: no one has native query access to the audit database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started\n  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was\n  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,\n  including the two 403s: the one for a user whose connection to the database is impersonated, and\n  `segment-test.unreadable-fixture`, for an input that names a test fixture when the user may not read test fixtures.\n  A missing test (404), missing read or run permission (403) or missing feature (402) carries none.\n\n  A run of a test whose segment is archived is refused. A run of a test of a segment whose definition names no table,\n  or names a table that no longer exists, is refused as one whose query cannot be compiled.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -68261,7 +68432,7 @@
       "get" : {
         "operationId" : "get-api-ee-test-suite",
         "summary" : "GET /api/ee/test-suite",
-        "description" : "List the test suites, in name order, with their members.\n\n  A member's `status` is `readable`, `unreadable` when the caller cannot read its test, or `missing` when this instance\n  lacks the test; only a `readable` member has `test_id` and `name`.",
+        "description" : "List the test suites, in name order, each with its members and `last_run`, the newest run of the suite.\n\n  A member's `status` is `readable`, `unreadable` when the caller cannot read its test, or `missing` when this instance\n  lacks the test.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68346,7 +68517,7 @@
       "get" : {
         "operationId" : "get-api-ee-test-suite-id",
         "summary" : "GET /api/ee/test-suite/{id}",
-        "description" : "Get a test suite with its members. A member's `status` is `readable`, `unreadable` when the caller cannot read its\n  test, or `missing` when this instance lacks the test; only a `readable` member has `test_id` and `name`. `id` is a\n  numeric id or an entity id.",
+        "description" : "Get a test suite in the shape that `GET /` gives each suite. `id` is a numeric id or an entity id.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -68580,6 +68751,51 @@
         "tags" : [ "/api/ee/test-suite" ]
       }
     },
+    "/api/ee/test-suite/{id}/runs/{run-id}" : {
+      "get" : {
+        "operationId" : "get-api-ee-test-suite-id-runs-run-id",
+        "summary" : "GET /api/ee/test-suite/{id}/runs/{run-id}",
+        "description" : "Get one run of a test suite, as `GET /:id/runs` lists it. A 404 when the run is not a run of this suite.",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "description" : "value must be an integer greater than zero."
+        }, {
+          "in" : "path",
+          "name" : "run-id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "description" : "value must be an integer greater than zero."
+        } ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-suite-run.response"
+                }
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/ee/test-suite" ]
+      }
+    },
     "/api/ee/transform-test" : {
       "get" : {
         "operationId" : "get-api-ee-transform-test",
@@ -68793,7 +69009,7 @@
       "post" : {
         "operationId" : "post-api-ee-transform-test-id-run",
         "summary" : "POST /api/ee/transform-test/{id}/run",
-        "description" : "Run a transform test. Needs read access to the test and its transform, and native query access to the transform's\n  source database, with no connection impersonation there: a test's inputs and expectations are SQL run on that\n  database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation\n  reports what it found — including one that could not be evaluated, which comes back as that\n  expectation's own `:error` rather than discarding the answers of the others.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed`, `query-failed` or\n  `duplicate-output-columns` means the run started and failed: it is recorded in the run history with the status\n  `error`. Any other 4xx status means the run was refused and nothing ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, as [[refusing]] describes, including the 403 for a user whose connection\n  to the database is impersonated; a missing test (404), missing read or run permission (403) or missing feature\n  (402) carries none.",
+        "description" : "Run a transform test. Needs read access to the test and its transform, and native query access to the transform's\n  source database, with no connection impersonation there: a test's inputs and expectations are SQL run on that\n  database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation\n  reports what it found — including one that could not be evaluated, which comes back as that\n  expectation's own `:error` rather than discarding the answers of the others.\n\n  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started\n  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was\n  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was, as\n  [[refusing]] describes, including the 403 for a user whose connection to the database is impersonated; a missing\n  test (404), missing read or run permission (403) or missing feature (402) carries none.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -85983,6 +86199,59 @@
           },
           "5XX" : {
             "description" : "Server error response"
+          }
+        },
+        "tags" : [ "/api/revision" ]
+      }
+    },
+    "/api/revision/{entity}/{id}/{revision-id}" : {
+      "get" : {
+        "operationId" : "get-api-revision-entity-id-revision-id",
+        "summary" : "GET /api/revision/{entity}/{id}/{revision-id}",
+        "description" : "Fetch the Revision `revision-id` of an object against the object now: `:revision` holds the Revision's id,\n  timestamp, user and the snapshot it recorded, under `:object`; `:current` holds the snapshot of the object now; and\n  `:diff` goes from the first snapshot to the second, in the shape of the diffs of the object's history.\n\n  404 when the object has no Revision `revision-id`, for example when it was pruned or belongs to another object. 403\n  when the caller may not read the object, or that Revision's snapshot; the history of the object omits such a\n  Revision.\n\n  402 for a data test when the instance lacks `:transforms-testing`, as the test's own API answers.",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "entity",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "dashboard", "transform-test", "measure-test", "segment", "measure", "segment-test", "transform", "document", "card-test", "card", "action-test" ]
+          }
+        }, {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "description" : "value must be an integer greater than zero."
+        }, {
+          "in" : "path",
+          "name" : "revision-id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "description" : "value must be an integer greater than zero."
+        } ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase.revisions.schema.revision-vs-current"
+                }
+              }
+            }
           }
         },
         "tags" : [ "/api/revision" ]

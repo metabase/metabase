@@ -67,6 +67,50 @@
     (format "ALTER DATABASE CHARACTER SET %s COLLATE %s"
             default_character_set_name default_collation_name)))
 
+(defn- quote-identifier [identifier]
+  (str "`" (str/replace identifier "`" "``") "`"))
+
+(defn- table-copy-statements [^java.sql.Connection conn db]
+  (let [columns (jdbc/query {:connection conn}
+                            ["SELECT c.table_name, c.column_name FROM information_schema.columns c
+                              JOIN information_schema.tables t USING (table_schema, table_name)
+                              WHERE c.table_schema = ? AND t.table_type = 'BASE TABLE'
+                                AND c.generation_expression = ''
+                              ORDER BY c.ordinal_position" db])]
+    (for [[table-name table-columns] (group-by :table_name columns)
+          :let [table (quote-identifier table-name)
+                cols  (str/join ", " (map (comp quote-identifier :column_name) table-columns))]
+          sql [;; SHOW CREATE preserves foreign keys and the live AUTO_INCREMENT value.
+               (with-open [stmt (.createStatement conn)
+                           rs   (.executeQuery stmt (str "SHOW CREATE TABLE " table))]
+                 (.next rs)
+                 (.getString rs 2))
+               (format "INSERT INTO %s (%s) SELECT %s FROM %s.%s" table cols cols (quote-identifier db) table)]]
+      sql)))
+
+(defn fixture-copier
+  "Return a function that copies this MySQL app DB's tables, data and views into an empty DB on the same server.
+  The source DB must stay unchanged until the last copy finishes."
+  [^java.sql.Connection conn]
+  (let [db      (.getCatalog conn)
+        charset (database-charset-statement conn db)
+        tables  (vec (table-copy-statements conn db))
+        views   (vec (view-statements conn db))]
+    (fn [^javax.sql.DataSource target]
+      ;; Use a disposable connection so relaxed session settings never reach the migration under test.
+      (with-open [copy-conn (.getConnection target)
+                  stmt      (.createStatement copy-conn)]
+        (.execute stmt charset)
+        (.execute stmt "SET SESSION FOREIGN_KEY_CHECKS = 0")
+        (.execute stmt "SET @fixture_sql_mode = @@SESSION.sql_mode")
+        (.execute stmt "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@fixture_sql_mode, ''), 'NO_AUTO_VALUE_ON_ZERO')")
+        (doseq [sql tables]
+          (.execute stmt ^String sql))
+        (.execute stmt "SET SESSION sql_mode = @fixture_sql_mode")
+        (.execute stmt "SET SESSION FOREIGN_KEY_CHECKS = 1")
+        (doseq [sql views]
+          (.execute stmt ^String sql))))))
+
 ;; MySQL and MariaDB do not share a client: MySQL's asks any server reporting 8.0 or newer for
 ;; `information_schema.COLUMN_STATISTICS`, a table only MySQL has, and so fails outright against MariaDB 11 and up.
 (def ^:private flavor->client

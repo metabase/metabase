@@ -5,6 +5,7 @@ import { t } from "ttag";
 import { Link } from "metabase/common/components/Link";
 import { type FileUpload, UploadMode } from "metabase/redux/store/upload";
 import { Box, Button, Stack } from "metabase/ui";
+import * as Urls from "metabase/urls";
 
 import { PLUGIN_FILE_UPLOAD_STATUS } from "../../plugins";
 import {
@@ -52,7 +53,9 @@ const FileUploadLarge = ({
       id: upload.id,
       title: getName(upload),
       icon: "table2",
-      href: upload.cardId ? `/question/${upload.cardId}` : undefined,
+      href: upload.cardId
+        ? Urls.card({ id: Number(upload.cardId), type: "question" })
+        : undefined,
       description: Description({ upload }),
       isInProgress: isUploadInProgress(upload),
       isCompleted: isUploadCompleted(upload),
@@ -77,7 +80,11 @@ const FileUploadLarge = ({
 
 const getName = (upload: FileUpload) => {
   if (upload.status === "complete") {
-    return <Link to={`/question/${upload.cardId}`}>{upload.name}</Link>;
+    return (
+      <Link to={Urls.card({ id: Number(upload.cardId), type: "question" })}>
+        {upload.name}
+      </Link>
+    );
   }
   return upload.name;
 };
