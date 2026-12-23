@@ -7,8 +7,18 @@ import type * as Jsdom from "jsdom";
 
 import { runnerDirectory } from "../jest-config.ts";
 
+import {
+  installFastGetComputedStyle,
+  patchJsdomHelpers,
+  patchJsdomPrototypes,
+} from "./jsdom-fast-path.ts";
 import { project } from "./project.ts";
 import { globals, propertiesOf, tryTo } from "./properties.ts";
+
+// Patch jsdom's form-control helper and inline-style mixin before requiring
+// "jsdom", because labelable element modules destructure getLabelsForLabelable
+// and HTMLElement/SVGElement mix in ElementCSSInlineStyle at load time.
+patchJsdomHelpers();
 
 const require = createRequire(import.meta.url);
 // The jsdom version that jest's environment uses, not the one at the top of
@@ -16,6 +26,8 @@ const require = createRequire(import.meta.url);
 const { JSDOM }: typeof Jsdom = createRequire(
   require.resolve("jest-environment-jsdom"),
 )("jsdom");
+
+patchJsdomPrototypes();
 
 // Globals that stay Node's own. Everything else that the window has is copied
 // onto the global object.
@@ -46,12 +58,14 @@ const nodeGlobals = new Set([
   "ReadableStream",
   "WritableStream",
   "TransformStream",
+  "URL",
+  "URLSearchParams",
   "constructor",
 ]);
 
 // Globals that Node and the window both have, where the window's wins.
-// The URL classes and WebSocket are jsdom's under jest. So are atob and btoa,
-// but jsdom's call the global ones, which have to stay Node's.
+// WebSocket is jsdom's under jest. URL and URLSearchParams stay Node's native
+// C++ implementation instead of jsdom's slower pure-JS whatwg-url.
 const windowGlobals = new Set([
   "Event",
   "EventTarget",
@@ -76,8 +90,6 @@ const windowGlobals = new Set([
   "dispatchEvent",
   "postMessage",
   "MutationObserver",
-  "URL",
-  "URLSearchParams",
   "WebSocket",
 ]);
 
@@ -214,7 +226,7 @@ export function mirrorGlobalsOntoWindow(): void {
 // jsdom. Its html option is the markup of the page.
 function createDom(options: Record<string, unknown> = {}): Jsdom.JSDOM {
   const { html, ...jsdomOptions } = options;
-  return new JSDOM(
+  const created = new JSDOM(
     typeof html === "string"
       ? html
       : "<!DOCTYPE html><html><head></head><body></body></html>",
@@ -224,6 +236,22 @@ function createDom(options: Record<string, unknown> = {}): Jsdom.JSDOM {
       ...jsdomOptions,
     },
   );
+  // Share Node's native URL classes on the window too so window.URL matches
+  // globalThis.URL.
+  tryTo(() => {
+    Object.defineProperty(created.window, "URL", {
+      value: globalThis.URL,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(created.window, "URLSearchParams", {
+      value: globalThis.URLSearchParams,
+      configurable: true,
+      writable: true,
+    });
+  });
+  installFastGetComputedStyle(created.window);
+  return created;
 }
 
 function replaceNodeFetch(): void {

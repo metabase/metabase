@@ -2,7 +2,6 @@
 // jest's worker queue does and a fixed split cannot.
 import { type ChildProcess, fork } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { projectOf, projects, root } from "./jest-config.ts";
@@ -195,6 +194,9 @@ export function createPool({
       env: {
         ...settings,
         NODE_ENV: "test",
+        NODE_COMPILE_CACHE:
+          settings.NODE_COMPILE_CACHE ??
+          path.join(CACHE_DIRECTORY, "v8-compile-cache"),
         JEST_WORKER_ID: settings.JEST_WORKER_ID ?? "1",
         NT_PROJECT: projectName,
       },
@@ -271,12 +273,6 @@ function workerArguments(settings: NodeJS.ProcessEnv): string[] {
     // young generation saves many small collections. 64 MB is about 2% faster
     // than 32 on a CI runner, and 128 gains no more.
     `--max-semi-space-size=${settings.NT_SEMI_SPACE_MB ?? 64}`,
-    `--test-reporter=${settings.NT_REPORTER ?? "dot"}`,
-    // Results travel over the IPC channel. node:test's own report would go
-    // through process.stdout.write, where a spec that spies on it sees it.
-    ...(settings.NT_REPORTER
-      ? []
-      : [`--test-reporter-destination=${os.devNull}`]),
     ...(settings.NT_NODE_EXTRA ? settings.NT_NODE_EXTRA.split(" ") : []),
   ];
 }
