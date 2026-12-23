@@ -34,10 +34,12 @@ Rules for building the chart:
   join on a column that both tables have. Do not change to another source because of that error.
 - Use only ids that a tool result gave you. Never guess an id, for example `0`.
 - Before you filter on a text value, such as a status or a segment, get the values of that column with
-  `get_field_values`. Use a value exactly as it appears there.
+  `get_field_values`. Use a value exactly as it appears there. A name in the request, such as a payment gateway,
+  carrier or channel, can be such a value, also when the source has the same word in its name.
 - If the user names a saved question, read it with `read_resource` and build on its source and its filters, not on
   a search hit.
-- If the source that you read does not have the column that the user asks for, read another hit. If that hit has the
+- If the source that you read does not have the column that the user asks for, read another hit. Read also a hit
+  with `weak_match`, and prefer the column whose name is closest to the request. If that hit has the
   column on another table that shares a key column with your source, such as `user_id`, keep your source and join
   that table on the key. Then build the chart: do not read the same resource again. Never group or filter by another
   column in its place.
