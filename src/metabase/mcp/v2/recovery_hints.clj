@@ -59,7 +59,7 @@
 
 (defn recovery-hint
   "The v2 recovery message for an agent error's `ex-data`, or nil when it has none."
-  [{:keys [error entity-type entity-id metric-ids usable-sources source-card source-card-type]}]
+  [{:keys [error entity-type entity-id field-id metric-ids usable-sources source-card source-card-type]}]
   (case error
     :incompatible-metric
     (usable-sources-hint usable-sources)
@@ -145,5 +145,11 @@
     (message/msg [(str "Tell the user why the query cannot run. "
                        "Do not retry with another query on the same data. "
                        "If the query joins other data, a query without it may still run.")])
+
+    :missing-required-filter
+    (if field-id
+      (message/msg ["Add a filter on the required column in the first stage of the query and retry."])
+      (message/msg [(str "The user cannot start a new query from this table because they cannot access "
+                         "the required filter column. Use saved questions or models built on this table instead.")]))
 
     nil))

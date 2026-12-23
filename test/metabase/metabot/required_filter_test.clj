@@ -6,6 +6,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.api-scope.core :as api-scope]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -24,6 +25,7 @@
    [metabase.metabot.tools.recoverable.pipeline :as recoverable.pipeline]
    [metabase.metabot.tools.resources :as resources]
    [metabase.metabot.tools.slackbot-query :as slackbot-query]
+   [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
@@ -38,6 +40,13 @@
 (def ^:private past-30-days {:type "relative-date" :value -30 :unit "day"})
 
 (def ^:private violation-message "Queries on Orders need a filter on Created At.")
+
+(def ^:private visible-recovery-hint
+  "Add a filter on the required column in the first stage of the query and retry.")
+
+(def ^:private hidden-recovery-hint
+  (str "The user cannot start a new query from this table because they cannot access "
+       "the required filter column. Use saved questions or models built on this table instead."))
 
 (defn- set-orders-rule! [rule]
   (mt/user-http-request :crowberto :put 200 (str "table/" (mt/id :orders)) rule))
@@ -123,16 +132,32 @@
   (do-with-orders-rule!
    nil
    (fn [_segment-id]
-     (testing "with no default value construct_notebook_query rejects with the curated violation message"
+     (testing "with no default value construct_notebook_query rejects with the curated violation message, recovery hint, and metric"
+       (let [counted (atom [])]
+         (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
+           (is (= {:class :recoverable
+                   :code  ::recoverable.pipeline/missing-required-filter
+                   :text  (str violation-message "\n" visible-recovery-hint)}
+                  (mt/with-current-user (mt/user->id :rasta)
+                    (metabot.tu/tool-failure construct/construct-notebook-query-tool {:query (orders-query)})))))
+         (is (= [[:metabase-required-filter/rejections {:source "agent-query"}]]
+                @counted))))
+     (testing "when the required field is hidden by a sandbox, recovery tells the agent to use saved questions or models"
+       (let [counted (atom [])]
+         (mt/with-dynamic-fn-redefs [perms/sandbox-keeps-field? (constantly false)
+                                     analytics/inc!             (fn [& args] (swap! counted conj (vec args)))]
+           (is (= {:class :recoverable
+                   :code  ::recoverable.pipeline/missing-required-filter
+                   :text  (str "Queries on Orders need a filter on a column you cannot access.\n"
+                               hidden-recovery-hint)}
+                  (mt/with-current-user (mt/user->id :rasta)
+                    (metabot.tu/tool-failure construct/construct-notebook-query-tool {:query (orders-query)})))))
+         (is (= [[:metabase-required-filter/rejections {:source "agent-query"}]]
+                @counted))))
+     (testing "with no default value slackbot_query rejects with the curated violation message and recovery hint"
        (is (= {:class :recoverable
                :code  ::recoverable.pipeline/missing-required-filter
-               :text  violation-message}
-              (mt/with-current-user (mt/user->id :rasta)
-                (metabot.tu/tool-failure construct/construct-notebook-query-tool {:query (orders-query)})))))
-     (testing "with no default value slackbot_query rejects with the curated violation message"
-       (is (= {:class :recoverable
-               :code  ::recoverable.pipeline/missing-required-filter
-               :text  violation-message}
+               :text  (str violation-message "\n" visible-recovery-hint)}
               (mt/with-current-user (mt/user->id :rasta)
                 (metabot.tu/tool-failure slackbot-query/slackbot-construct-notebook-query-tool
                                          {:reasoning "test" :query (orders-query)})))))
