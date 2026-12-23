@@ -364,13 +364,29 @@
   `[schema table-name field-name]` triples in `schema+table+names`, with a nil schema spelled `\"__null__\"`."
   [database-id        :- ::lib.schema.id/database
    schema+table+names :- [:sequential [:tuple :string :string :string]]]
-  (app-db/select-batched-reducible #(t2/reducible-query {:select     [[:f.id]]
-                                                         :from       [[(t2/table-name :model/Field) :f]]
-                                                         :inner-join [[(t2/table-name :model/Table) :t] [:= :f.table_id :t.id]]
-                                                         :where      [:and
-                                                                      [:in [:composite [:coalesce :t.schema "__null__"] :t.name :f.name] %]
-                                                                      [:= :t.db_id database-id]
-                                                                      [:= :parent_id nil]]}) schema+table+names))
+  (app-db/select-batched-reducible
+   (fn [batch]
+     ;; Split nil and non-nil schemas instead of wrapping `t.schema` in COALESCE inside a row constructor IN list.
+     ;; MariaDB 13.1 returns 0 rows for `(coalesce(t.schema, ?), t.name, f.name) IN (...)` over prepared statements.
+     (let [nil-schema-pairs    (into [] (comp (filter #(= "__null__" (first %))) (map (comp vec next))) batch)
+           with-schema-triples (into [] (remove #(= "__null__" (first %))) batch)
+           nil-clause          (when (seq nil-schema-pairs)
+                                 [:and
+                                  [:= :t.schema nil]
+                                  [:in [:composite :t.name :f.name] nil-schema-pairs]])
+           with-schema-clause  (when (seq with-schema-triples)
+                                 [:in [:composite :t.schema :t.name :f.name] with-schema-triples])
+           match-clause        (if (and nil-clause with-schema-clause)
+                                 [:or nil-clause with-schema-clause]
+                                 (or nil-clause with-schema-clause))]
+       (t2/reducible-query {:select     [[:f.id]]
+                            :from       [[(t2/table-name :model/Field) :f]]
+                            :inner-join [[(t2/table-name :model/Table) :t] [:= :f.table_id :t.id]]
+                            :where      [:and
+                                         match-clause
+                                         [:= :t.db_id database-id]
+                                         [:= :parent_id nil]]})))
+   schema+table+names))
 
 (mu/defn indexed-field-ids-for-table
   "The IDs of the Fields of the Table with `table-id` marked as indexed."
