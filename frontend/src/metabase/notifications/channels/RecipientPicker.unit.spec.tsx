@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 
 import { renderWithProviders, screen } from "__support__/ui";
 import { RecipientPicker } from "metabase/notifications/channels/RecipientPicker";
+import type { RecipientPickerValue } from "metabase/pulse";
 import { createMockUser } from "metabase-types/api/mocks";
 
 const TEST_USERS = [
@@ -129,6 +130,25 @@ describe("recipient picker", () => {
         TEST_USERS[0],
         { email: "foo@bar.com" },
       ]);
+    });
+
+    it("should not turn a user pill into its user ID when clicked (metabase#87175)", async () => {
+      const onRecipientsChange = jest.fn<void, [RecipientPickerValue[]]>();
+
+      renderWithProviders(
+        <RecipientPicker
+          recipients={[TEST_USERS[0]]}
+          users={TEST_USERS}
+          onRecipientsChange={onRecipientsChange}
+          invalidRecipientText={() => ""}
+        />,
+      );
+
+      await userEvent.click(screen.getByText("Barb"));
+
+      expect(screen.getByText("Barb")).toBeVisible();
+      expect(screen.getByRole("combobox")).toHaveValue("");
+      expect(onRecipientsChange).not.toHaveBeenCalled();
     });
   });
 });

@@ -292,6 +292,24 @@ describe("MultiAutocomplete", () => {
     expect(onChange).toHaveBeenLastCalledWith(["3", "4", "2"]);
   });
 
+  it("should not allow editing a value when allowEditValues is false", async () => {
+    const { input, onChange } = setup({
+      initialValue: ["1", "2"],
+      data: REMAPPED_DATA,
+      allowEditValues: false,
+      renderValue: ({ value }) =>
+        REMAPPED_DATA.find((option) => option.value === value)?.label ?? value,
+    });
+
+    await userEvent.click(screen.getByText("One"));
+    expect(screen.getByText("One")).toBeInTheDocument();
+    expect(input).toHaveValue("");
+    expect(onChange).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getAllByLabelText("Remove")[0]);
+    expect(onChange).toHaveBeenLastCalledWith(["2"]);
+  });
+
   it("should display the remapped value with renderValue", () => {
     setup({
       initialValue: ["1", "2", "5"],
