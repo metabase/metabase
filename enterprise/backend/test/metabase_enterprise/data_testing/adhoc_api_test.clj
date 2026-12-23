@@ -1115,6 +1115,15 @@
                                                                    (mbql-stage {:source-card "adhocSubjModel0000001"}))
                         "collections/c/archived.yaml" (assoc (card-entity "adhocSubjArchived0001" "question" named)
                                                              :archived true)
+                        ;; SQL whose second statement would change nothing if it ran.
+                        "collections/c/drops.yaml"    (card-entity
+                                                       "adhocSubjDrops0000001" "question"
+                                                       {:lib/type "mbql/query"
+                                                        :database (:name (mt/db))
+                                                        :stages   [{:lib/type "mbql.stage/native"
+                                                                    :native   (str "SELECT id, name FROM "
+                                                                                   (data-testing.test-util/qualified :people)
+                                                                                   "; DROP TABLE IF EXISTS adhoc_no_such_table")}]})
                         "databases/d/segment.yaml"    (definition-entity "Segment" "adhocSubjSegment00001" has-name)
                         "databases/d/measure.yaml"    (definition-entity "Measure" "adhocSubjMeasure00001" counted)
                         "databases/d/two_aggs.yaml"   (definition-entity "Measure" "adhocSubjTwoAggs00001"
@@ -1146,6 +1155,8 @@
                                   [(people-with-a-nameless "adhoc_named")] [(only-ann)])
                         "collections/tests/archived.yaml"
                         (card-test "adhocTestArchived0001" "adhocSubjArchived0001" nameless [(only-ann)])
+                        "collections/tests/drops.yaml"
+                        (card-test "adhocTestDrops0000001" "adhocSubjDrops0000001" nameless [(only-ann)])
                         "collections/tests/two_aggs.yaml"
                         (meas-test "adhocTestTwoAggs00001" "adhocSubjTwoAggs00001" nameless [(result-expectation 2)])
                         "collections/tests/action.yaml"
@@ -1166,6 +1177,8 @@
         (testing "a subject is refused as a saved test of it would be"
           (is (=? {:status "refused" :error {:error_code "card-test.archived-subject"}}
                   (result "collections/tests/archived.yaml")))
+          (is (=? {:status "refused" :error {:error_code "card-test.modifying-statement"}}
+                  (result "collections/tests/drops.yaml")))
           (is (=? {:status "refused" :error {:error_code "measure-test.uncompilable-subject"}}
                   (result "collections/tests/two_aggs.yaml"))))
         (testing "an action test is still refused"
