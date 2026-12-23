@@ -4,7 +4,7 @@ import { createMockEntityId } from "./entity-id";
 import { createMockUserInfo } from "./user";
 
 /** The entity id of [[createMockHttpService]]'s service, which [[createMockHttpAction]] names. */
-const MOCK_HTTP_SERVICE_ENTITY_ID: BaseEntityId = createMockEntityId(
+export const MOCK_HTTP_SERVICE_ENTITY_ID: BaseEntityId = createMockEntityId(
   "crmservicehttpaction1",
 );
 

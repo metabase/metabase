@@ -9,9 +9,9 @@ import type { UserId, UserInfo } from "./user";
 
 export type HttpActionType = HttpAction["type"];
 
-type HttpRequestMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+export type HttpRequestMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-type HttpActionBody =
+export type HttpActionBody =
   | { type: "json"; content: unknown }
   | { type: "form"; content: Record<string, string> }
   | { type: "text"; content: string }
@@ -26,7 +26,7 @@ type HttpActionRunSettings = {
  * The part of the request an HTTP action adds to its service's: the path after the service's URL, and the rest. Whether
  * the user's identity is sent is the service's alone.
  */
-type HttpActionRequest = Pick<HttpActionRunSettings, "timeout_ms"> & {
+export type HttpActionRequest = Pick<HttpActionRunSettings, "timeout_ms"> & {
   method: HttpRequestMethod;
   path?: string;
   headers?: Record<string, string>;
@@ -164,6 +164,41 @@ export type HttpActionTestParameters = Record<
   string,
   string | number | boolean | null
 >;
+
+/** An HTTP action as a list of the actions that use something names it. */
+export type HttpActionReference = { id: WritebackActionId; name: string };
+
+/** A stored secret or variable of a service, with the unarchived actions that use its name. */
+type StoredHttpRequestItem<TStoredFields> = TStoredFields & {
+  id: number;
+  service_entity_id: string;
+  name: string;
+  set: true;
+  actions: HttpActionReference[];
+  creator?: Pick<UserInfo, "id" | "common_name"> | null;
+  creator_id?: UserId | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** A name that the service or its actions use and that no stored item has. */
+type UnstoredHttpRequestItem = { name: string; set: false };
+
+export type StoredHttpRequestSecret = StoredHttpRequestItem<{
+  allowed_hosts: string[];
+}>;
+
+export type HttpRequestSecret =
+  | StoredHttpRequestSecret
+  | UnstoredHttpRequestItem;
+
+export type StoredHttpRequestVariable = StoredHttpRequestItem<{
+  value: string | null;
+}>;
+
+export type HttpRequestVariable =
+  | StoredHttpRequestVariable
+  | UnstoredHttpRequestItem;
 
 export type HttpServiceId = number;
 

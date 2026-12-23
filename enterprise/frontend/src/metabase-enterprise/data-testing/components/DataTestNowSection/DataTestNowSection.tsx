@@ -1,10 +1,10 @@
 import { t } from "ttag";
 
+import { DataTestSection } from "metabase/common/data-studio/components/DataTestSection";
 import { useSetting } from "metabase/settings";
 import { Card, Group, Text } from "metabase/ui";
 
 import { formatDataTestNow } from "../../utils";
-import { DataTestSection } from "../DataTestSection";
 
 type DataTestNowSectionProps = {
   readonly description: string;

@@ -1,18 +1,44 @@
-import type { ComponentType } from "react";
+import { type ComponentType, Suspense, lazy } from "react";
 import { t } from "ttag";
 
+import { loadCodeEditor } from "metabase/common/components/CodeEditor";
+import { DelayedLoadingSpinner } from "metabase/common/components/DelayedLoading";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { Outlet, Route } from "metabase/router";
+import type { HttpAction } from "metabase-types/api";
 
 import type * as Pages from "./pages";
 
 const loadPages = () =>
   import(/* webpackChunkName: "http-actions" */ "./pages");
 
-type PageName = keyof typeof Pages;
+type PageName = Exclude<keyof typeof Pages, "HttpActionPage">;
 
 const page = (name: PageName) => () =>
   loadPages().then((pages) => ({ Component: pages[name] }));
+
+// the editor of a JSON or text body is ready when the page appears
+const loadActionPages = () => Promise.all([loadPages(), loadCodeEditor()]);
+
+const HttpActionPage = lazy(() =>
+  loadActionPages().then(([{ HttpActionPage }]) => ({
+    default: HttpActionPage,
+  })),
+);
+
+type LazyHttpActionPageProps = {
+  action: HttpAction;
+  tab: string | undefined;
+};
+
+/** The page of an HTTP action, in the HTTP actions chunk, for the Data actions page of its id. */
+export function LazyHttpActionPage(props: LazyHttpActionPageProps) {
+  return (
+    <Suspense fallback={<DelayedLoadingSpinner />}>
+      <HttpActionPage {...props} />
+    </Suspense>
+  );
+}
 
 function ServicesSectionLayout() {
   usePageTitle(t`Services`);
