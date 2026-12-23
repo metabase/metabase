@@ -520,7 +520,7 @@
         (mt/user-http-request :crowberto :post 202 "dataset" query)
         (mt/user-http-request :crowberto :post 202 "dataset/stats" query)
         (mt/user-http-request :crowberto :post 202 "dataset/stats" query)
-        (mt/user-http-request :crowberto :post 202 "dataset/stats" bad-query)
+        (mt/user-http-request :crowberto :post 400 "dataset/stats" bad-query)
         (is (= 1.0 (query-count "success" false)))
         (is (= 2.0 (query-count "success" true)))
         (is (= 1.0 (query-count "failure" true)))))))
