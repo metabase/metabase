@@ -28,7 +28,12 @@
     ;; `timestampadd` as a LocalDateTime.
     (let [{:keys [now later]} (t2/query-one {:select [[[:current-timestamp-plus-ms 0] :now]
                                                       [[:current-timestamp-plus-ms 60000] :later]]})]
-      (is (= 60000 (.until ^Temporal now ^Temporal later ChronoUnit/MILLIS))))))
+      (is (= 60000 (.until ^Temporal now ^Temporal later ChronoUnit/MILLIS)))))
+  (testing "offsets past 32-bit int milliseconds work on PostgreSQL 14 and every other app DB"
+    (let [thirty-days-ms        (* 30 24 60 60 1000)
+          {:keys [now earlier]} (t2/query-one {:select [[[:current-timestamp-plus-ms 0] :now]
+                                                        [[:current-timestamp-plus-ms (- thirty-days-ms)] :earlier]]})]
+      (is (= thirty-days-ms (.until ^Temporal earlier ^Temporal now ChronoUnit/MILLIS))))))
 
 (deftest mysql-native-query-timeout-restores-session-settings-test
   ;; CI has no MySQL server that rejects JDBC timeouts, so force the native fallback on every MySQL server.

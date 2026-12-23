@@ -1,5 +1,7 @@
 (ns metabase.linters.eastwood
   (:require
+   [clojure.java.io :as io]
+   [clojure.tools.namespace.find :as ns.find]
    [eastwood.lint :as eastwood]
    [metabase.linters.common :as common])
   (:import (java.io File)))
@@ -76,18 +78,34 @@
   (let [cwd (.toAbsolutePath (.toPath (File. "")))]
     (str (.relativize cwd (.toAbsolutePath (.toPath f))))))
 
+(defn- partition-namespaces
+  "When `:partition/total` and `:partition/index` are set, deterministically select that strided slice of all
+  namespaces under `source-paths` so Eastwood can run across multiple CI shards without dropping namespaces."
+  [source-paths {:partition/keys [total index] :as options}]
+  (let [clean-opts (dissoc options :partition/total :partition/index)]
+    (if (and (pos-int? total) (> total 1) (nat-int? index) (< index total))
+      (let [all-nses (->> source-paths
+                          (mapcat #(ns.find/find-namespaces-in-dir (io/file %) ns.find/clj))
+                          distinct
+                          (sort-by str)
+                          vec)
+            selected (into [] (keep-indexed (fn [i ns-sym] (when (= index (mod i total)) ns-sym))) all-nses)]
+        (assoc clean-opts :namespaces selected))
+      clean-opts)))
+
 (defn eastwood
   "Entry-point for the :eastwood alias. Lints `src`, `enterprise/backend/src` and every driver's `src` directory on
   the classpath, which `:drivers` puts there, so a new driver is linted without listing it in deps.edn."
   [options]
-  (eastwood/eastwood-from-cmdline
-   (merge
-    default-options
-    {:source-paths (into ["src" "enterprise/backend/src"]
-                         (comp (filter driver-source-path?)
-                               (map relative-path))
-                         (sort (common/source-paths)))}
-    options)))
+  (let [source-paths (into ["src" "enterprise/backend/src"]
+                           (comp (filter driver-source-path?)
+                                 (map relative-path))
+                           (sort (common/source-paths)))]
+    (eastwood/eastwood-from-cmdline
+     (merge
+      default-options
+      {:source-paths source-paths}
+      (partition-namespaces source-paths options)))))
 
 (defn eastwood-tests
   "Entry-point for the :eastwood/test alias. Derives :source-paths from classpath directories

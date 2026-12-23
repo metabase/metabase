@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Single definition of every CI dependency cache: what it holds, what identifies it, what it falls back to.
+# Single definition of shared CI caches: what they hold, what identifies them, what they fall back to.
 #
 # A GitHub cache entry is identified by its key, a hash of the declared path list, and the ref that saved
 # it. A step declaring a different path list than the one a cache was saved with computes a different
@@ -14,11 +14,11 @@
 #
 #   .github/scripts/cache-keys.sh
 #   .github/scripts/cache-keys.sh m2-key
+#   .github/scripts/cache-keys.sh font-subsets  # Generated output; only used by the EE uberjar
 #
-# Hashes are computed here rather than with GitHub's hashFiles() so that a local run and a CI run of the
-# same commit produce the same keys, and so that an empty match can fail loudly - a hashFiles() call that
-# matches nothing silently yields "", collapsing the key onto its own restore prefix and pointing every
-# dependency set at one entry.
+# Hashes are computed here rather than with GitHub's hashFiles() so they can be checked locally with the
+# same inputs, and so an empty match can fail loudly - a hashFiles() call that matches nothing silently
+# yields "", collapsing the key onto its own restore prefix and pointing every dependency set at one entry.
 
 set -euo pipefail
 
@@ -48,6 +48,28 @@ digest() {
     sha256 < "$f"
   done | sha256
 }
+
+font_subsets_spec() {
+  export LC_ALL=C
+  local fonts=(frontend/fonts/*/*.woff2)
+  shopt -s nullglob
+  local patches=(patches/*.patch)
+  shopt -u nullglob
+  local inputs_hash node_version bun_version key_hash
+  inputs_hash="$(digest frontend/build/shared/rspack/fonts.js \
+    frontend/build/shared/rspack/loaders/font-subset-loader.js \
+    bun.lock "${fonts[@]}" "${patches[@]}")"
+  node_version="$(node --version)"
+  bun_version="$(bun --version)"
+  key_hash="$(printf '%s\n' "$inputs_hash" "$node_version" "$bun_version" "${fonts[@]}" "${patches[@]}" | sha256)"
+  echo 'font-subsets-path=node_modules/.cache/font-subsets'
+  echo "font-subsets-key=font-subsets-$OS-${RUNNER_ARCH:-$(uname -m)}-$key_hash"
+}
+
+if [ "${1:-}" = "font-subsets" ]; then
+  font_subsets_spec
+  exit
+fi
 
 shopt -s nullglob
 DEPS_FILES=(deps.edn

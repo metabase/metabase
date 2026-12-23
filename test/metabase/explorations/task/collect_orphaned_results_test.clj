@@ -17,6 +17,15 @@
 
 (set! *warn-on-reflection* true)
 
+(defmacro ^:private with-cleanup [& body]
+  `(mt/with-model-cleanup [:model/ExplorationQueryResult
+                           :model/StoredResultUse
+                           :model/Exploration
+                           :model/Card
+                           :model/Document
+                           :model/StoredResult]
+     ~@body))
+
 (defn- venues-count-query
   "A valid metric query. These rows are inserted raw (no `with-temp` cleanup) and so outlive the test,
   and `metabase.health-inspector` scores every non-archived card in the app DB against the query
@@ -68,63 +77,67 @@
             `exploration_query_result` rows through thread → query, and the `stored_result_use` rows
             through their own FK — but cannot touch the blobs themselves, because every FK points
             *at* `stored_result`. The sweep is what collects them."
-    (let [{:keys [exploration-id query-id]} (exploration-with-query!)
-          orphan (blob!)]
-      (t2/insert! :model/ExplorationQueryResult
-                  {:exploration_query_id query-id :stored_result_id orphan})
-      (t2/insert! :model/StoredResultUse
-                  {:stored_result_id orphan :exploration_id exploration-id})
-      (testing "control: while the exploration lives, the blob is reachable and kept"
+    (with-cleanup
+      (let [{:keys [exploration-id query-id]} (exploration-with-query!)
+            orphan (blob!)]
+        (t2/insert! :model/ExplorationQueryResult
+                    {:exploration_query_id query-id :stored_result_id orphan})
+        (t2/insert! :model/StoredResultUse
+                    {:stored_result_id orphan :exploration_id exploration-id})
+        (testing "control: while the exploration lives, the blob is reachable and kept"
+          (collect/collect-orphaned-results!)
+          (is (true? (t2/exists? :model/StoredResult :id orphan))))
+        (t2/delete! :model/Exploration :id exploration-id)
+        (is (true? (t2/exists? :model/StoredResult :id orphan))
+            "sanity: the delete itself leaves the blob behind — that is the bug being swept up")
         (collect/collect-orphaned-results!)
-        (is (true? (t2/exists? :model/StoredResult :id orphan))))
-      (t2/delete! :model/Exploration :id exploration-id)
-      (is (true? (t2/exists? :model/StoredResult :id orphan))
-          "sanity: the delete itself leaves the blob behind — that is the bug being swept up")
-      (collect/collect-orphaned-results!)
-      (is (false? (t2/exists? :model/StoredResult :id orphan))))))
+        (is (false? (t2/exists? :model/StoredResult :id orphan)))))))
 
 (deftest collects-blobs-stranded-by-a-restart-test
   (testing "restarting a thread deletes its query rows, taking the `exploration_query_result` rows
             with them while leaving `stored_result_use` behind — the exploration still exists. The
             blob is unreachable from that moment, so keying the sweep on reachability rather than on
             `stored_result_use` is what stops a blob leaking on every restart."
-    (let [{:keys [exploration-id query-id]} (exploration-with-query!)
-          orphan (blob!)]
-      (t2/insert! :model/ExplorationQueryResult
-                  {:exploration_query_id query-id :stored_result_id orphan})
-      (t2/insert! :model/StoredResultUse
-                  {:stored_result_id orphan :exploration_id exploration-id})
-      ;; what `reset-thread-for-rerun!` does
-      (t2/delete! :model/ExplorationQuery :id query-id)
-      (is (= 1 (t2/count :model/StoredResultUse :stored_result_id orphan))
-          "sanity: the use row survives a restart, so it cannot be the keep-alive signal")
-      (collect/collect-orphaned-results!)
-      (is (false? (t2/exists? :model/StoredResult :id orphan))))))
+    (with-cleanup
+      (let [{:keys [exploration-id query-id]} (exploration-with-query!)
+            orphan (blob!)]
+        (t2/insert! :model/ExplorationQueryResult
+                    {:exploration_query_id query-id :stored_result_id orphan})
+        (t2/insert! :model/StoredResultUse
+                    {:stored_result_id orphan :exploration_id exploration-id})
+        ;; what `reset-thread-for-rerun!` does
+        (t2/delete! :model/ExplorationQuery :id query-id)
+        (is (= 1 (t2/count :model/StoredResultUse :stored_result_id orphan))
+            "sanity: the use row survives a restart, so it cannot be the keep-alive signal")
+        (collect/collect-orphaned-results!)
+        (is (false? (t2/exists? :model/StoredResult :id orphan)))))))
 
 (deftest keeps-reachable-and-too-recent-blobs-test
-  (testing "a blob an `exploration_query_result` still points at is reachable and must be kept"
-    (let [{:keys [query-id]} (exploration-with-query!)
-          live               (blob!)]
-      (t2/insert! :model/ExplorationQueryResult
-                  {:exploration_query_id query-id :stored_result_id live})
-      (collect/collect-orphaned-results!)
-      (is (true? (t2/exists? :model/StoredResult :id live)))))
-  (testing "an unreferenced blob inside the grace period is left alone, so a writer that links its
-            result row in a later transaction can never have it collected mid-flight"
-    (let [fresh (blob! :fresh? true)]
-      (collect/collect-orphaned-results!)
-      (is (true? (t2/exists? :model/StoredResult :id fresh))))))
+  (with-cleanup
+    (testing "a blob an `exploration_query_result` still points at is reachable and must be kept"
+      (let [{:keys [query-id]} (exploration-with-query!)
+            live               (blob!)]
+        (t2/insert! :model/ExplorationQueryResult
+                    {:exploration_query_id query-id :stored_result_id live})
+        (collect/collect-orphaned-results!)
+        (is (true? (t2/exists? :model/StoredResult :id live)))))
+    (testing "an unreferenced blob inside the grace period is left alone, so a writer that links its
+              result row in a later transaction can never have it collected mid-flight"
+      (let [fresh (blob! :fresh? true)]
+        (collect/collect-orphaned-results!)
+        (is (true? (t2/exists? :model/StoredResult :id fresh)))))))
 
 (deftest collecting-a-blob-cascades-its-use-rows-test
   (testing "deleting the blob takes its `stored_result_use` bookkeeping with it, so the sweep leaves
             no dangling rows behind"
-    (let [{:keys [exploration-id]} (exploration-with-query!)
-          orphan                   (blob!)]
-      (t2/insert! :model/StoredResultUse
-                  {:stored_result_id orphan :exploration_id exploration-id})
-      (collect/collect-orphaned-results!)
-      (is (false? (t2/exists? :model/StoredResult :id orphan)))
-      (is (zero? (t2/count :model/StoredResultUse :stored_result_id orphan))))))
+    (with-cleanup
+      (let [{:keys [exploration-id]} (exploration-with-query!)
+            orphan                   (blob!)]
+        (t2/insert! :model/StoredResultUse
+                    {:stored_result_id orphan :exploration_id exploration-id})
+        (collect/collect-orphaned-results!)
+        (is (false? (t2/exists? :model/StoredResult :id orphan)))
+        (is (zero? (t2/count :model/StoredResultUse :stored_result_id orphan)))))))
 
 (defn- summary-embed-card!
   "The ephemeral `report_card` a Summary `cardEmbed` renders through, scoped to an exploration's
@@ -148,43 +161,46 @@
             `exploration_query_result` of its own — a Summary `cardEmbed`'s Card is its only
             referent. That reference is durable (unlike an `exploration_id` use row, which
             outlives a restart), so it has to keep the blob alive."
-    (let [{:keys [exploration-id]} (exploration-with-query!)
-          card                     (summary-embed-card! exploration-id)
-          composite                (blob!)]
-      (t2/insert! :model/StoredResultUse
-                  {:stored_result_id composite :card_id card})
-      (collect/collect-orphaned-results!)
-      (is (true? (t2/exists? :model/StoredResult :id composite))))))
+    (with-cleanup
+      (let [{:keys [exploration-id]} (exploration-with-query!)
+            card                     (summary-embed-card! exploration-id)
+            composite                (blob!)]
+        (t2/insert! :model/StoredResultUse
+                    {:stored_result_id composite :card_id card})
+        (collect/collect-orphaned-results!)
+        (is (true? (t2/exists? :model/StoredResult :id composite)))))))
 
 (deftest keeps-single-query-embed-blobs-past-a-restart-test
   (testing "a single-query embed reuses the source snapshot rather than copying it, so after a
             restart drops the `exploration_query_result` the Card use row is all that is left
             standing between the Summary embed and a sweep."
-    (let [{:keys [exploration-id query-id]} (exploration-with-query!)
-          card                              (summary-embed-card! exploration-id)
-          shared                            (blob!)]
-      (t2/insert! :model/ExplorationQueryResult
-                  {:exploration_query_id query-id :stored_result_id shared})
-      (t2/insert! :model/StoredResultUse
-                  {:stored_result_id shared :card_id card})
-      (t2/delete! :model/ExplorationQuery :id query-id)
-      (collect/collect-orphaned-results!)
-      (is (true? (t2/exists? :model/StoredResult :id shared))))))
+    (with-cleanup
+      (let [{:keys [exploration-id query-id]} (exploration-with-query!)
+            card                              (summary-embed-card! exploration-id)
+            shared                            (blob!)]
+        (t2/insert! :model/ExplorationQueryResult
+                    {:exploration_query_id query-id :stored_result_id shared})
+        (t2/insert! :model/StoredResultUse
+                    {:stored_result_id shared :card_id card})
+        (t2/delete! :model/ExplorationQuery :id query-id)
+        (collect/collect-orphaned-results!)
+        (is (true? (t2/exists? :model/StoredResult :id shared)))))))
 
 (deftest collects-composite-blobs-once-the-summary-card-is-gone-test
   (testing "deleting the embed's Card cascades its use row away, and with the last referent gone
             the blob becomes collectable — the reference keeps the blob alive, it does not pin it
             forever"
-    (let [{:keys [exploration-id]} (exploration-with-query!)
-          card                     (summary-embed-card! exploration-id)
-          composite                (blob!)]
-      (t2/insert! :model/StoredResultUse
-                  {:stored_result_id composite :card_id card})
-      (t2/delete! :model/Card :id card)
-      (is (zero? (t2/count :model/StoredResultUse :stored_result_id composite))
-          "sanity: the card_id FK cascade takes the use row with the Card")
-      (collect/collect-orphaned-results!)
-      (is (false? (t2/exists? :model/StoredResult :id composite))))))
+    (with-cleanup
+      (let [{:keys [exploration-id]} (exploration-with-query!)
+            card                     (summary-embed-card! exploration-id)
+            composite                (blob!)]
+        (t2/insert! :model/StoredResultUse
+                    {:stored_result_id composite :card_id card})
+        (t2/delete! :model/Card :id card)
+        (is (zero? (t2/count :model/StoredResultUse :stored_result_id composite))
+            "sanity: the card_id FK cascade takes the use row with the Card")
+        (collect/collect-orphaned-results!)
+        (is (false? (t2/exists? :model/StoredResult :id composite)))))))
 
 (deftest collects-blobs-of-every-worktree-test
   (when config/ee-available?

@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 
+/** @type {{ convert: (font: Buffer, format: string) => Promise<Buffer> }} */
 const fontverter = require("fontverter");
 
 // --- How each face is split -------------------------------------------------
@@ -80,9 +81,18 @@ const SUBSET_OPTIONS = {
   notdefOutline: true,
 };
 
-/** Cuts a face down to `characters`, the way the build does. */
-const subsetFace = async (buf, characters, options = SUBSET_OPTIONS) =>
-  (await import("subset-font")).default(buf, characters, options);
+/**
+ * Cuts a face down to `characters`, the way the build does.
+ * @param {Buffer} buf
+ * @param {string} characters
+ * @param {typeof SUBSET_OPTIONS} options
+ * @returns {Promise<Buffer>}
+ */
+const subsetFace = async (buf, characters, options = SUBSET_OPTIONS) => {
+  /** @type {(font: Buffer, text: string, options: typeof SUBSET_OPTIONS) => Promise<Buffer>} */
+  const subsetFont = (await import("subset-font")).default;
+  return subsetFont(buf, characters, options);
+};
 
 const LAST_CODEPOINT = 0x10ffff;
 
@@ -222,7 +232,12 @@ const DEFAULT_FAMILY = "Lato";
 const fallbackFormatsFor = (directory) =>
   directory.replace(/_/g, " ") === DEFAULT_FAMILY ? FALLBACK_FORMATS : [];
 
-/** Re-wraps a chunk in another container format, leaving the glyphs alone. */
+/**
+ * Re-wraps a chunk in another container format, leaving the glyphs alone.
+ * @param {Buffer} chunk
+ * @param {string} extension
+ * @returns {Promise<Buffer>}
+ */
 const convertFace = (chunk, extension) =>
   fontverter.convert(chunk, extension === "ttf" ? "truetype" : extension);
 

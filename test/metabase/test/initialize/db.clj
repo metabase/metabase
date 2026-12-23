@@ -10,7 +10,10 @@
    [metabase.util.log :as log]
    [next.jdbc :as next.jdbc]
    [next.jdbc.result-set :as jdbc.rs]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (com.mchange.v2.c3p0 PoolBackedDataSource)
+   (java.lang Thread$State)))
 
 (set! *warn-on-reflection* true)
 
@@ -37,24 +40,75 @@
           [_ to] (re-find #"TO \('([^']+)'\)" bound)]
       (partitions/create-partition conn (assoc catch-all-partition :from to)))))
 
-(defn- load-snapshot-if-empty!
+(defn load-snapshot-if-empty!
   "Seed a not-yet-migrated test app DB from the pinned snapshot, so the Liquibase run that follows only applies
   what the snapshot does not record.
   It does nothing when the DB already has tables (a reused app DB), when no snapshot is available for this server's
   dialect, for example without network (see [[snapshot/loadable?]]), or when this JVM does not set up an app DB the
   way the snapshot was made (see [[snapshot/matches-environment?]]).
   On Postgres it then creates one `query_execution` partition from the end of the snapshot's newest one to 2099."
-  []
-  (let [db-type (mdb/db-type)]
-    (with-open [conn (.getConnection (mdb/data-source))]
-      (when (and (snapshot/matches-environment?)
-                 (empty? (snapshot/user-tables conn db-type))
-                 (snapshot/loadable? conn db-type))
-        (log/info (u/format-color 'blue "Loading %s app DB snapshot %s (migrated through %s)..."
-                                  (snapshot/flavor conn db-type) snapshot/snapshot-version
-                                  (snapshot/through-changeset-id)))
-        (snapshot/load-snapshot! conn db-type)
-        (create-catch-all-partition! conn db-type)))))
+  ([]
+   (load-snapshot-if-empty! (mdb/db-type) (mdb/data-source)))
+  ([db-type ^javax.sql.DataSource data-source]
+   (with-open [conn (.getConnection data-source)]
+     (when (and (snapshot/matches-environment?)
+                (empty? (snapshot/user-tables conn db-type))
+                (snapshot/loadable? conn db-type))
+       (log/info (u/format-color 'blue "Loading %s app DB snapshot %s (migrated through %s)..."
+                                 (snapshot/flavor conn db-type) snapshot/snapshot-version
+                                 (snapshot/through-changeset-id)))
+       (snapshot/load-snapshot! conn db-type)
+       (create-catch-all-partition! conn db-type)))))
+
+(defn- stall-thread-kind [[^Thread thread frames]]
+  (let [classes (map #(.getClassName ^StackTraceElement %) frames)]
+    (cond
+      (some (fn [^StackTraceElement frame]
+              (and (= "com.mchange.v2.resourcepool.BasicResourcePool" (.getClassName frame))
+                   (= "awaitAvailable" (.getMethodName frame))))
+            frames) :checkout
+      (some #(.startsWith ^String % "com.mchange.v2.async.") classes) :c3p0-helper
+      (or (= Thread$State/BLOCKED (.getState thread))
+          (some #(.startsWith ^String % "toucan2.jdbc.") classes)) :possible-blocker
+      :else :other)))
+
+(defn- print-stall-diagnostic! [^PoolBackedDataSource pool waiters]
+  (let [threads (group-by stall-thread-kind (Thread/getAllStackTraces))]
+    (.print System/err
+            (apply str "Presto CI app DB stall "
+                   {:total         (.getNumConnectionsDefaultUser pool)
+                    :busy          (.getNumBusyConnectionsDefaultUser pool)
+                    :idle          (.getNumIdleConnectionsDefaultUser pool)
+                    :waiters       waiters
+                    :pending-tasks (.getThreadPoolNumTasksPending pool)}
+                   "\n"
+                   (for [[kind limit] [[:checkout 8] [:c3p0-helper 16] [:possible-blocker 16] [:other 8]]
+                         [^Thread thread frames] (take limit (threads kind))]
+                     (apply str (str kind " thread " (.threadId thread) " " (.getState thread) "\n")
+                            (for [^StackTraceElement frame (take 32 frames)]
+                              (format "  at %s.%s:%d%n"
+                                      (.getClassName frame)
+                                      (.getMethodName frame)
+                                      (.getLineNumber frame)))))))))
+
+(defn- watch-checkout-waiters! [^PoolBackedDataSource pool]
+  (u/ignore-exceptions
+    (loop [consecutive-polls 0]
+      (Thread/sleep 1000)
+      (let [waiters (.getNumThreadsAwaitingCheckoutDefaultUser pool)
+            consecutive-polls (if (pos? waiters) (inc consecutive-polls) 0)]
+        (if (= 3 consecutive-polls)
+          (print-stall-diagnostic! pool waiters)
+          (recur consecutive-polls))))))
+
+(defn- start-presto-stall-watcher! []
+  (u/ignore-exceptions
+    (when (= (System/getenv "GITHUB_JOB") "be-tests-presto-jdbc-ee")
+      (let [pool (mdb/data-source)]
+        (when (instance? PoolBackedDataSource pool)
+          (doto (Thread. #(watch-checkout-waiters! pool) "presto-ci-app-db-stall")
+            (.setDaemon true)
+            (.start)))))))
 
 ;; The initialized marker is global, so setting up a temporarily bound DB (e.g. inside `with-temp-empty-app-db`) would
 ;; leave the shared one empty for every later test.
@@ -72,4 +126,5 @@
                 (let [metadata (.getMetaData conn)]
                   (u/format-color 'blue "Application DB is %s %s"
                                   (.getDatabaseProductName metadata)
-                                  (.getDatabaseProductVersion metadata)))))))
+                                  (.getDatabaseProductVersion metadata)))))
+    (start-presto-stall-watcher!)))

@@ -24,6 +24,9 @@ const {
   getBannerOptions,
 } = require("./frontend/build/shared/rspack/get-banner-options");
 const {
+  JSON_SOURCE_MAP_RULE,
+} = require("./frontend/build/shared/rspack/json-source-map-rule");
+const {
   CssVarsDeclarationPlugin,
 } = require("./frontend/build/shared/rspack/plugins/CssVarsDeclarationPlugin/css-vars-declaration-plugin");
 const {
@@ -45,6 +48,7 @@ const {
   SVGO_CONFIG,
   SVGO_ASSET_CONFIG,
 } = require("./frontend/build/shared/rspack/svgo-config");
+const { SWC_LOADER } = require("./frontend/build/shared/rspack/swc-loader");
 
 const SRC_PATH = __dirname + "/frontend/src/metabase";
 const ENTERPRISE_SRC_PATH =
@@ -75,37 +79,6 @@ const TEST_CUSTOM_DOMAINS =
   process.env.MB_TEST_CUSTOM_DOMAINS?.split(",")
     .map((domain) => domain.trim())
     .filter(Boolean) ?? [];
-
-const SWC_LOADER = {
-  loader: "builtin:swc-loader",
-  options: {
-    jsc: {
-      loose: true,
-      transform: {
-        react: {
-          runtime: "automatic",
-          refresh: shouldEnableHotRefresh,
-        },
-      },
-      parser: {
-        syntax: "typescript",
-        tsx: true,
-      },
-      experimental: {
-        plugins: [
-          // instrumentation slows builds significantly and should only run in the nightly coverage CI job.
-          ...(process.env.INSTRUMENT_COVERAGE === "true"
-            ? [["swc-plugin-coverage-instrument", {}]]
-            : []),
-        ],
-      },
-    },
-
-    sourceMaps: true,
-    minify: false, // produces same bundle size, but cuts 1s locally
-    env: {},
-  },
-};
 
 class OnScriptError {
   apply(/** @type {import("webpack").Compiler} */ compiler) {
@@ -224,6 +197,7 @@ const config = {
         include: [SDK_DOCS_SNIPPETS_PATH],
         type: "asset/source",
       },
+      JSON_SOURCE_MAP_RULE,
       {
         test: /\.(tsx?|jsx?)$/,
         exclude: [/node_modules/, /cljs/, SDK_DOCS_SNIPPETS_PATH],

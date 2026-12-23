@@ -14,6 +14,7 @@
    [humane-are.core :as humane-are]
    [mb.hawk.core :as hawk]
    [mb.hawk.hooks]
+   [mb.hawk.partition :as hawk.partition]
    [metabase.analytics.core :as analytics.core]
    [metabase.config.core :as config]
    [metabase.core.bootstrap]
@@ -157,25 +158,153 @@
         (comp (map str/trim) (remove str/blank?))
         (str/split-lines (slurp file))))
 
+(def ^:private partition-weights-file "test_resources/ci/partition-weights.edn")
+
+(defn- partition-weights []
+  (try
+    (when (.isFile (io/file partition-weights-file))
+      (with-open [reader (java.io.PushbackReader. (io/reader partition-weights-file))]
+        (let [opts    {:eof ::eof}
+              weights (edn/read opts reader)]
+          (when (and (= ::eof (edn/read opts reader))
+                     (map? weights)
+                     (seq weights)
+                     (every? simple-symbol? (keys weights))
+                     (every? pos-int? (vals weights)))
+            weights))))
+    (catch java.io.IOException _ nil)
+    (catch RuntimeException _ nil)))
+
+(defn- contiguous-partition-fits?
+  "True when positive `weights-vec` can be split into at most `total` contiguous slices each summing to at most `cap`."
+  [weights-vec total cap]
+  (loop [i 0, shards 1, acc 0N]
+    (if (= i (count weights-vec))
+      true
+      (let [w (weights-vec i)]
+        (if (<= (+' acc w) cap)
+          (recur (inc i) shards (+' acc w))
+          (if (< shards total)
+            (recur (inc i) (inc shards) (bigint w))
+            false))))))
+
+(defn- contiguous-weighted-slices
+  "Partition `items` with matching positive integer `weights-vec` into `total` contiguous slices, minimizing the
+  maximum slice weight while giving each slice at least one item whenever `(count items) >= total`."
+  [items weights-vec total]
+  (let [n (count items)]
+    (if (<= n total)
+      (into (mapv vector items) (repeat (- total n) []))
+      (let [lo  (apply max weights-vec)
+            hi  (reduce +' 0N weights-vec)
+            cap (loop [l (bigint lo), h hi]
+                  (if (< l h)
+                    (let [mid (quot (+' l h) 2)]
+                      (if (contiguous-partition-fits? weights-vec total mid)
+                        (recur l mid)
+                        (recur (inc mid) h)))
+                    l))]
+        (loop [i 0, shard-idx 0, acc 0N, cur [], out []]
+          (if (= i n)
+            (let [out (conj out cur)]
+              (into out (repeat (- total (count out)) [])))
+            (let [item        (items i)
+                  w           (weights-vec i)
+                  last-shard? (= shard-idx (dec total))
+                  must-split? (and (not last-shard?)
+                                   (seq cur)
+                                   (or (> (+' acc w) cap)
+                                       (= (- n i) (- total (inc shard-idx)))))]
+              (if must-split?
+                (recur (inc i) (inc shard-idx) (bigint w) [item] (conj out cur))
+                (recur (inc i) shard-idx (+' acc w) (conj cur item) out)))))))))
+
+(defn- weighted-ns-shard [tests weights total index]
+  (let [test-namespace (comp ns-name :ns meta)
+        times          (vec (sort (vals weights)))
+        middle         (quot (count times) 2)
+        median         (max 1 (if (odd? (count times))
+                                (times middle)
+                                (quot (+' (times (dec middle)) (times middle)) 2)))
+        namespaces     (vec (sort-by str (into #{} (map test-namespace) tests)))
+        ns-weights     (mapv #(get weights % median) namespaces)
+        selected       (set (nth (contiguous-weighted-slices namespaces ns-weights total) index))]
+    (filterv (comp selected test-namespace) tests)))
+
+(defn- strided-ns-shard [tests total index]
+  (let [test-namespace (comp ns-name :ns meta)
+        namespaces     (sort-by str (into #{} (map test-namespace) tests))
+        selected       (into #{} (keep-indexed (fn [i ns-sym] (when (= index (mod i total)) ns-sym))) namespaces)]
+    (filterv (comp selected test-namespace) tests)))
+
+(defn- strided-vars-shard [tests total index]
+  (let [ordered (sort-by (fn [v]
+                           (let [m (meta v)]
+                             [(str (ns-name (:ns m)))
+                              (if (:parallel m) 0 1)
+                              (str (:name m))]))
+                         tests)]
+    (into [] (keep-indexed (fn [i v] (when (= index (mod i total)) v))) ordered)))
+
+(defn- directory-target? [only]
+  (or (string? only)
+      (and (sequential? only) (seq only) (every? string? only))))
+
+(defrecord ^:private PartitionedTests [strategy target total index skip-file])
+
+(defmethod hawk/find-tests PartitionedTests
+  [{:keys [strategy target total index skip-file]} options]
+  (let [find-arg (if (and (seq (:only-tags options)) (directory-target? target))
+                   (let [dirs (map io/file (if (string? target) [target] target))]
+                     (tagged-namespaces dirs options))
+                   target)
+        tests    (vec (hawk/find-tests find-arg options))
+        passed   (when skip-file (read-skipped-tests skip-file))
+        pending  #(if passed (remove (comp passed str symbol) %) %)]
+    (case strategy
+      :weighted-ns
+      (if-let [weights (partition-weights)]
+        ;; Assign before removing passed tests so resuming never shifts shard ownership.
+        (pending (weighted-ns-shard tests weights total index))
+        (hawk.partition/partition-tests (pending tests) {:partition/total total :partition/index index}))
+
+      :strided-ns
+      (pending (strided-ns-shard tests total index))
+
+      :strided-vars
+      (pending (strided-vars-shard tests total index))
+
+      (hawk.partition/partition-tests (pending tests) {:partition/total total :partition/index index}))))
+
 (defn parse-options
   "Merge `options` into the defaults and expand the Metabase-only options.
 
   The `:module` or `:modules` option selects the test directories of those modules.
-  The `:skip-tests-file` option names a file of `ns/var` names, one per line, which hawk ignores."
-  [options]
-  (let [base (merge (default-options) options)]
-    (cond-> base
-      (or (:modules options) (:module options))
-      (-> (assoc :only (let [modules (cond-> #{}
-                                       (:module options) (conj (:module options))
-                                       (:modules options) (into (:modules options)))]
-                         (module-folders modules)))
-          (dissoc :modules))
+  The `:skip-tests-file` option names a file of `ns/var` names, one per line, which hawk ignores.
+  The `:partition/strategy` option (`:weighted-ns`, `:strided-ns`, or `:strided-vars`) replaces Hawk's default
+  count-based partitioning when `:partition/total` and `:partition/index` are set on directory targets."
+  [{:keys [module modules only skip-tests-file]
+    strategy :partition/strategy, total :partition/total, index :partition/index, :as options}]
+  (let [base (dissoc (merge (default-options) options) :partition/strategy :skip-tests-file)]
+    (cond
+      (and (#{:weighted-ns :strided-ns :strided-vars} strategy)
+           (directory-target? only)
+           (not (or module modules))
+           (pos-int? total) (> total 1)
+           (nat-int? index) (< index total))
+      (-> base
+          (assoc :only (->PartitionedTests strategy only total index skip-tests-file))
+          (dissoc :partition/total :partition/index))
 
-      ;; CI resumes a run that stopped before the end this way, without repeating the tests that already passed.
-      (:skip-tests-file options)
-      (-> (update-in [:ignored :vars] (fnil into #{}) (read-skipped-tests (:skip-tests-file options)))
-          (dissoc :skip-tests-file)))))
+      :else
+      (cond-> base
+        (or module modules)
+        (-> (assoc :only (module-folders (cond-> (set modules) module (conj module))))
+            (dissoc :modules))
+
+        ;; CI resumes a run that stopped before the end this way, without repeating the tests that already passed.
+        skip-tests-file
+        (update-in [:ignored :vars] (fnil into #{}) (read-skipped-tests skip-tests-file))))))
 
 (comment
   (parse-options {:modules '[sql-parsing]})

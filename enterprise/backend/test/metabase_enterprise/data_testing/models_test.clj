@@ -16,6 +16,8 @@
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.impersonation.util-test :as impersonation.util-test]
    [metabase-enterprise.sandbox.test-util :as met]
+   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
@@ -538,14 +540,23 @@
                           (range) [a1 a2 a3 a4 a5 a6])
             hydrate (fn [k n]
                       (t2/with-call-count [call-count]
-                        (doall (t2/hydrate (vec (take n tests)) k))
-                        (call-count)))]
-        (doseq [user [:crowberto :rasta]
-                k    [:can_write :can_query]]
-          (testing (str user " " k)
-            (mt/with-current-user (mt/user->id user)
-              (hydrate k 1)
-              (is (= (hydrate k 2) (hydrate k 6))))))))))
+                        (let [values (mapv k (t2/hydrate (vec (take n tests)) k))]
+                          [(call-count) values])))]
+        ;; This fixture has no workspace remappings; a shared cache refill must not skew the count.
+        (binding [ws.remapping/*remapping-store* (ws.remapping/map-store {})]
+          (doseq [user [:crowberto :rasta]
+                  k    [:can_write :can_query]]
+            (testing (str user " " k)
+              (mt/with-current-user (mt/user->id user)
+                (hydrate k 1)
+                (let [[two two-values] (hydrate k 2)
+                      _ (when (= k :can_query)
+                          (table-remapping/invalidate-database-ids!))
+                      [six six-values] (hydrate k 6)
+                      expected (or (= k :can_query) (= user :crowberto))]
+                  (is (= (repeat 2 expected) two-values))
+                  (is (= (repeat 6 expected) six-values))
+                  (is (= two six)))))))))))
 
 ;;; ------------------------------------------ Native query Databases ------------------------------------------
 

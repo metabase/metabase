@@ -43,7 +43,7 @@ jobs:
       ${{ needs.gate.outputs.verdict == 'defer'
       && !contains(fromJSON(needs.gate.outputs.matched), 'backend_all') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - static-viz-files-changed'] }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
       static_viz: ${{ steps.static_viz.outputs.static_viz }}
     steps:
@@ -213,14 +213,22 @@ jobs:
     needs: *backend-gate-needs
     if: *backend-gate
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-linter-eastwood'] }}
-    timeout-minutes: 45
-    name: Eastwood
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: 1
+            index: 0
+          - name: 2
+            index: 1
+    name: "Eastwood (Part ${{ matrix.shard.name }})"
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
       - name: Run Eastwood on the source code
-        run: clojure -X:dev:ee:ee-dev:drivers:drivers-dev:test:eastwood
+        run: clojure -X:dev:ee:ee-dev:drivers:drivers-dev:test:eastwood :partition/total 2 :partition/index ${{ matrix.shard.index }}
 
   be-tests:
     needs: *backend-gate-needs
@@ -232,39 +240,104 @@ jobs:
       matrix:
         java-version: [25]
         job:
-          - name: Enterprise Tests
+          - name: Enterprise Tests (Part 1)
             edition: ee
-            test-group-name: ee
+            test-group-name: ee-1
+            test-suite: ee
+            build-static-viz: false
             test-args: >-
               :only '"enterprise/backend/test"'
+              :partition/total 2
+              :partition/index 0
+          - name: Enterprise Tests (Part 2)
+            edition: ee
+            test-group-name: ee-2
+            test-suite: ee
+            build-static-viz: false
+            test-args: >-
+              :only '"enterprise/backend/test"'
+              :partition/total 2
+              :partition/index 1
           - name: EE App DB Tests (Part 1)
             edition: ee
             test-group-name: ee-app-db-1
+            test-suite: ee-app-db
+            build-static-viz: true
             test-args: >-
               :only '["test" ".clj-kondo/test"]'
-              :partition/total 2
+              :partition/strategy :weighted-ns
+              :partition/total 4
               :partition/index 0
           - name: EE App DB Tests (Part 2)
             edition: ee
             test-group-name: ee-app-db-2
+            test-suite: ee-app-db
+            build-static-viz: true
             test-args: >-
               :only '["test" ".clj-kondo/test"]'
-              :partition/total 2
+              :partition/strategy :weighted-ns
+              :partition/total 4
               :partition/index 1
+          - name: EE App DB Tests (Part 3)
+            edition: ee
+            test-group-name: ee-app-db-3
+            test-suite: ee-app-db
+            build-static-viz: true
+            test-args: >-
+              :only '["test" ".clj-kondo/test"]'
+              :partition/strategy :weighted-ns
+              :partition/total 4
+              :partition/index 2
+          - name: EE App DB Tests (Part 4)
+            edition: ee
+            test-group-name: ee-app-db-4
+            test-suite: ee-app-db
+            build-static-viz: true
+            test-args: >-
+              :only '["test" ".clj-kondo/test"]'
+              :partition/strategy :weighted-ns
+              :partition/total 4
+              :partition/index 3
           - name: OSS App DB Tests (Part 1)
             edition: oss
             test-group-name: oss-app-db-1
+            test-suite: oss-app-db
+            build-static-viz: true
             test-args: >-
               :only '["test" ".clj-kondo/test"]'
-              :partition/total 2
+              :partition/strategy :weighted-ns
+              :partition/total 4
               :partition/index 0
           - name: OSS App DB Tests (Part 2)
             edition: oss
             test-group-name: oss-app-db-2
+            test-suite: oss-app-db
+            build-static-viz: true
             test-args: >-
               :only '["test" ".clj-kondo/test"]'
-              :partition/total 2
+              :partition/strategy :weighted-ns
+              :partition/total 4
               :partition/index 1
+          - name: OSS App DB Tests (Part 3)
+            edition: oss
+            test-group-name: oss-app-db-3
+            test-suite: oss-app-db
+            build-static-viz: true
+            test-args: >-
+              :only '["test" ".clj-kondo/test"]'
+              :partition/strategy :weighted-ns
+              :partition/total 4
+              :partition/index 2
+          - name: OSS App DB Tests (Part 4)
+            edition: oss
+            test-group-name: oss-app-db-4
+            test-suite: oss-app-db
+            build-static-viz: true
+            test-args: >-
+              :only '["test" ".clj-kondo/test"]'
+              :partition/strategy :weighted-ns
+              :partition/total 4
+              :partition/index 3
     name: "Java ${{ matrix.java-version }} ${{ matrix.job.name }}"
     env:
       # __ADDITIONAL_EXCLUDED_TAG__: ${{ !inputs.force-run && ':mb/old-migrations-test' || '' }}
@@ -278,6 +351,7 @@ jobs:
           java-version: "${{ matrix.java-version }}"
           restore-app-db-snapshots: "true"
       - name: Download static-viz bundle
+        if: ${{ matrix.job.build-static-viz }}
         uses: ./.github/actions/download-static-viz
         with:
           edition: ${{ matrix.job.edition }}
@@ -376,7 +450,7 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/report-failures-to-ci-conductor
         with:
-          test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
+          test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-suite }}
           adapter: backend
 
       # Rerun the full partition after an incomplete run so tests that never started run too.
@@ -407,7 +481,7 @@ jobs:
         uses: ./.github/actions/quarantine-gate
         with:
           adapter: backend
-          test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
+          test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-suite }}
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
           incomplete-run: ${{ steps.run-java-tests.outputs.incomplete }}
 
