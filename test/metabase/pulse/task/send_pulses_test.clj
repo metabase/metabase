@@ -264,7 +264,7 @@
                        :model/DashboardCard {dc-id :id}   {:dashboard_id dash-id :card_id card-id}]
           (perms/grant-collection-read-permissions! (perms/all-users-group) coll)
           (let [pulse-id (:id (mt/user-http-request :rasta :post 200 "pulse"
-                                                    {:name         "Quokka subscription"
+                                                    {:name         "Quokka <subscription>"
                                                      :dashboard_id dash-id
                                                      :cards        [{:id card-id :include_csv false :include_xls false
                                                                      :dashboard_card_id dc-id}]
@@ -351,8 +351,9 @@
               (is (= ["rasta@metabase.com" "A dashboard subscription you created is no longer sent" nil]
                      [recipient subject more]))
               (is (str/includes? (str body) "Its recipients get nothing until you can read the dashboard again."))
-              (testing "and the email names neither the dashboard nor the subscription, and offers no way to unsubscribe"
-                (is (not (re-find #"(?i)quokka|unsubscribe" (str subject body))))))))))))
+              (testing "and the email names the subscription, with its name escaped, and offers no way to unsubscribe"
+                (is (str/includes? (str body) "Quokka &lt;subscription&gt;"))
+                (is (not (re-find #"(?i)unsubscribe" (str subject body))))))))))))
 
 (deftest creator-cannot-read-dashboard-skip-without-email-test
   (testing "the run of a skipped subscription succeeds when email is not configured, as it may not be for a Slack subscription"

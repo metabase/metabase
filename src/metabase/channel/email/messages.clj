@@ -550,10 +550,10 @@
                                       {:unsubscribeUrl (urls/subscription-unsubscribe-url pulse-id)})))
 
 (defn send-subscription-not-sent-email!
-  "Email `email`, the address of the creator of the subscription `pulse-id`, that the subscription is not sent to its
-  recipients while the creator cannot read its dashboard. Throws when the email cannot be sent."
-  [email pulse-id]
+  "Email `email`, the address of the creator of the subscription `pulse-id`, named `pulse-name`, that the subscription is
+  not sent to its recipients while the creator cannot read its dashboard. Throws when the email cannot be sent."
+  [email pulse-id pulse-name]
   (send-unreadable-dashboard-email! email pulse-id
                                     (trs "A dashboard subscription you created is no longer sent")
                                     "dashboard_subscription_not_sent"
-                                    nil))
+                                    {:subscriptionName pulse-name}))

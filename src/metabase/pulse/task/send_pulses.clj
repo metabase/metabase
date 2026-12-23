@@ -70,7 +70,8 @@
                   skip-reason (do
                                 (log/info "Skipping" {:pulse-id pulse-id :skip-reason skip-reason})
                                 (when (channel.settings/email-configured?)
-                                  (messages/send-subscription-not-sent-email! (get-in pulse [:creator :email]) pulse-id)))
+                                  (messages/send-subscription-not-sent-email!
+                                   (get-in pulse [:creator :email]) pulse-id (:name pulse))))
                   notice?     (messages/send-unreadable-dashboard-subscription-email!
                                (get-in pulse [:creator :email]) pulse-id (:disable_links pulse))
                   :else       (pulse.send/send-pulse! pulse :channel-ids channel-ids :async? true))
