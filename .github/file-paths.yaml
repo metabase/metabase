@@ -23,8 +23,7 @@ shared_ci: &shared_ci
   - ".github/actions/prepare-backend/**"
   - ".github/actions/prepare-cljs/**"
   - ".github/actions/download-static-viz/**"
-  - ".github/scripts/cljs-cache-key.mjs"
-  - ".github/scripts/static-viz-cache-key.mjs"
+  - ".github/scripts/cache-keys.sh"
   - ".github/workflows/run-tests.yml"
   # Every suite's gate calls it, so a change here can turn any suite off.
   - ".github/workflows/test.gate.yml"
@@ -510,9 +509,7 @@ embedder_plugin:
 api_contracts:
   - ".nvmrc"
   - ".github/scripts/cache-keys.sh"
-  - ".github/scripts/cljs-cache-key.mjs"
   - "shadow-cljs.edn"
-  - "dev/shadow/**"
   - ".github/actions/prepare-*/**"
   - "patches/**"
   - ".github/file-paths.yaml"

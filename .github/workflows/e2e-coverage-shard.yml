@@ -71,11 +71,8 @@ jobs:
         id: cypress-prep
         uses: ./.github/actions/prepare-cypress
 
-      - name: Prepare CLJS
-        uses: ./.github/actions/prepare-cljs
-        with:
-          try-artifact: "false"
-          prepare-backend-on-miss: "false"
+      - name: Compile CLJS
+        run: bun run build-pure:cljs
 
       - name: Run Metabase
         run: node e2e/runner/run_cypress_ci.js start

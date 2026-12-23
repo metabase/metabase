@@ -91,7 +91,7 @@ jobs:
 
       - name: CLJS and static-viz cache spec
         id: cljs-spec
-        run: node .github/scripts/static-viz-cache-key.mjs | tee -a "$GITHUB_OUTPUT"
+        run: .github/scripts/cache-keys.sh --static-viz | tee -a "$GITHUB_OUTPUT"
 
       # `lookup-only` with no restore-keys asks whether this exact dependency set is already cached.
       # Paths come from the spec, the same ones the save below declares - a lookup that named different
@@ -304,7 +304,7 @@ jobs:
         run: |
           set -euo pipefail
           env -u MB_RUN_MODE bun run build-release:cljs
-          node .github/scripts/cljs-cache-key.mjs --verify-ana .shadow-cljs/builds/app/release/ana
+          .github/scripts/cache-keys.sh --verify-cljs-ana .shadow-cljs/builds/app/release/ana
           test -s target/cljs_release/cljs.core.js
           test -s target/cljs_release/metabase.lib.js.d.ts
 
@@ -340,7 +340,7 @@ jobs:
           test -s target/cljs_release/cljs.core.js
           rm -rf resources/frontend_client/app/dist .github/static-viz-sources.yaml
           bun run build-release:static-viz
-          node .github/scripts/static-viz-cache-key.mjs --verify-manifest .github/static-viz-sources.yaml
+          .github/scripts/cache-keys.sh --verify-static-viz-manifest .github/static-viz-sources.yaml
           test -s resources/frontend_client/app/dist/lib-static-viz.bundle.js
 
       - name: Save static-viz (ee)
@@ -360,7 +360,7 @@ jobs:
           test -s target/cljs_release/cljs.core.js
           rm -rf resources/frontend_client/app/dist .github/static-viz-sources.yaml
           bun run build-release:static-viz
-          node .github/scripts/static-viz-cache-key.mjs --verify-manifest .github/static-viz-sources.yaml
+          .github/scripts/cache-keys.sh --verify-static-viz-manifest .github/static-viz-sources.yaml
           test -s resources/frontend_client/app/dist/lib-static-viz.bundle.js
 
       - name: Save static-viz (oss)

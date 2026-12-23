@@ -17,7 +17,7 @@ runs:
       run: |
         set -euo pipefail
         rm -rf resources/frontend_client/app/dist .github/static-viz-sources.yaml
-        node .github/scripts/static-viz-cache-key.mjs --edition "${{ inputs.edition }}" | tee -a "$GITHUB_OUTPUT"
+        .github/scripts/cache-keys.sh --static-viz --edition "${{ inputs.edition }}" | tee -a "$GITHUB_OUTPUT"
 
     - name: Restore static-viz bundle from cache (${{ inputs.edition }})
       id: restore

@@ -82,7 +82,7 @@ jobs:
           persist-credentials: false
       - name: Compute CLJS and static-viz cache specs
         id: spec
-        run: node .github/scripts/static-viz-cache-key.mjs | tee -a "$GITHUB_OUTPUT"
+        run: .github/scripts/cache-keys.sh --static-viz | tee -a "$GITHUB_OUTPUT"
       - name: Look up CLJS release cache
         id: cljs-lookup
         uses: actions/cache/restore@v5

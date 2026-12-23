@@ -44,11 +44,8 @@ jobs:
         uses: ./.github/actions/prepare-frontend
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
-      - name: Prepare CLJS
-        uses: ./.github/actions/prepare-cljs
-        with:
-          try-artifact: "false"
-          prepare-backend-on-miss: "false"
+      - name: Build CLJS
+        run: bun run build-pure:cljs
       - name: Generate OpenAPI spec
         run: bun run generate-openapi
       - name: Validate OpenAPI spec

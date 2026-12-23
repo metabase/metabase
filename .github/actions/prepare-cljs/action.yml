@@ -27,7 +27,7 @@ inputs:
     required: false
     default: "false"
   verify-ana:
-    description: Verify shadow-cljs analyzer inputs are covered by cljs-cache-key.mjs after compiling.
+    description: Verify shadow-cljs analyzer inputs are covered by cache-keys.sh after compiling.
     required: false
     default: "false"
   java-version:
@@ -46,7 +46,7 @@ runs:
       run: |
         set -euo pipefail
         rm -rf target/cljs_release target/cljs_dev
-        node .github/scripts/cljs-cache-key.mjs | tee -a "$GITHUB_OUTPUT"
+        .github/scripts/cache-keys.sh --cljs | tee -a "$GITHUB_OUTPUT"
 
     - name: Restore CLJS release from cache
       id: restore
@@ -87,7 +87,7 @@ runs:
     - name: Verify CLJS cache key covers analyzer inputs
       if: steps.compile.outcome == 'success' && inputs.verify-ana == 'true'
       shell: bash
-      run: node .github/scripts/cljs-cache-key.mjs --verify-ana .shadow-cljs/builds/app/release/ana
+      run: .github/scripts/cache-keys.sh --verify-cljs-ana .shadow-cljs/builds/app/release/ana
 
     - name: Save CLJS release to cache
       if: steps.compile.outcome == 'success' && inputs.save-cache == 'true'

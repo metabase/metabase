@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf resources/frontend_client/app/dist .github/static-viz-sources.yaml
-          node .github/scripts/static-viz-cache-key.mjs --edition "${{ matrix.edition }}" | tee -a "$GITHUB_OUTPUT"
+          .github/scripts/cache-keys.sh --static-viz --edition "${{ matrix.edition }}" | tee -a "$GITHUB_OUTPUT"
       - name: Restore static-viz bundle from cache (${{ matrix.edition }})
         id: sv-cache
         uses: actions/cache/restore@v5
@@ -58,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           bun run build-release:static-viz
-          node .github/scripts/static-viz-cache-key.mjs --verify-manifest .github/static-viz-sources.yaml
+          .github/scripts/cache-keys.sh --verify-static-viz-manifest .github/static-viz-sources.yaml
       - name: Upload static-viz bundle
         uses: actions/upload-artifact@v7
         with:
