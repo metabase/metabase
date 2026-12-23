@@ -5,19 +5,25 @@ import {
   setupActionEndpoints,
   setupCollectionByIdEndpoint,
   setupDatabaseListEndpoint,
+  setupHttpActionsEndpoints,
   setupTableQueryMetadataEndpoint,
 } from "__support__/server-mocks";
 import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { Route } from "metabase/router";
-import type { WritebackImplicitQueryAction } from "metabase-types/api";
+import type {
+  HttpAction,
+  WritebackImplicitQueryAction,
+} from "metabase-types/api";
 import {
   createMockCollection,
   createMockDatabase,
   createMockField,
+  createMockHttpAction,
   createMockImplicitQueryAction,
   createMockTable,
 } from "metabase-types/api/mocks";
+import { isHttpAction } from "metabase-types/guards";
 
 import { ActionDefinitionPage } from "./ActionDefinitionPage";
 
@@ -54,7 +60,7 @@ const TABLE = createMockTable({
 });
 
 type SetupOpts = {
-  action: WritebackImplicitQueryAction;
+  action: WritebackImplicitQueryAction | HttpAction;
 };
 
 const OTHER_TABLE = createMockTable({
@@ -74,7 +80,11 @@ const OTHER_TABLE = createMockTable({
 });
 
 function setup({ action }: SetupOpts) {
-  setupActionEndpoints(action);
+  if (isHttpAction(action)) {
+    setupHttpActionsEndpoints([action]);
+  } else {
+    setupActionEndpoints(action);
+  }
   setupTableQueryMetadataEndpoint(TABLE);
   setupTableQueryMetadataEndpoint(OTHER_TABLE);
   setupDatabaseListEndpoint([DATABASE]);
@@ -126,6 +136,12 @@ function getLastUpdate(): unknown {
 }
 
 describe("ActionDefinitionPage", () => {
+  it("should not find an HTTP action, which has pages of its own", async () => {
+    setup({ action: createMockHttpAction({ id: 3 }) });
+
+    expect(await screen.findByText("Action not found.")).toBeInTheDocument();
+  });
+
   it("should show the table and the operation of a table action", async () => {
     setup({
       action: createMockImplicitQueryAction({

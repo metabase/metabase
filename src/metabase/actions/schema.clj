@@ -144,6 +144,23 @@
 (mr/def ::action.parameters
   [:sequential [:ref ::action.parameter]])
 
+(mr/def ::http-action.status
+  "Whether an HTTP action can run on this instance, and why not: `ok`; `needs-setup` when a secret or variable it uses
+  has no value on its service, or it sends the user's identity and the instance can't sign it; `broken` when its
+  service is missing, or its definition was stored unchecked, by an import without the data apps feature, and doesn't
+  pass the checks."
+  [:map {:closed true}
+   [:status  [:enum {:decode/normalize keyword} :ok :needs-setup :broken]]
+   [:reasons [:sequential :string]]])
+
+(mr/def ::http-action.template-names
+  "The names of the parameters, secrets and variables that the request of an HTTP action, merged with its service's,
+  uses, each sorted."
+  [:map {:closed true}
+   [:params    [:sequential :string]]
+   [:secrets   [:sequential :string]]
+   [:variables [:sequential :string]]])
+
 (def ^:private properties
   "The schema of each property of an Action, hydrated and serialized keys included."
   {:id                     ::id
@@ -174,6 +191,8 @@
    :collection             :metabase.collections.schema/collection-or-root
    :model                  :metabase.queries.schema/card
    :can_write              :boolean
+   :status                 ::http-action.status
+   :template_names         ::http-action.template-names
    :query                  [:sequential {:default []} [:ref ::external-query-action]]
    :implicit               [:sequential {:default []} [:ref ::external-implicit-action]]
    ;; an HTTP action's definition, which the write functions check with the data apps feature
@@ -191,7 +210,7 @@
    {:required         [:id]
     :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
                        :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
-                       :legacy_query :table_id :creator :collection :model :http_action]
+                       :legacy_query :table_id :creator :collection :model :http_action :status :template_names]
     :optional-not-nil [:name :type :archived :archived_directly :created_at :updated_at :dataset_query :kind
                        :can_write]}))
 

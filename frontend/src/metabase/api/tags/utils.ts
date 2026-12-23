@@ -18,6 +18,7 @@ import type {
   Dashboard,
   DashboardQueryMetadata,
   DashboardSubscription,
+  DataActionListItem,
   Database,
   DatabaseXray,
   Field,
@@ -58,7 +59,6 @@ import type {
   TransformRun,
   TransformTag,
   UserInfo,
-  WritebackAction,
 } from "metabase-types/api";
 import {
   ACTIVITY_MODELS,
@@ -103,13 +103,13 @@ export function invalidateTags(
 // ----------------------------------------------------------------------- //
 
 export function provideActionListTags(
-  actions: WritebackAction[],
+  actions: DataActionListItem[],
 ): TagDescription<TagType>[] {
   return [listTag("action"), ...actions.flatMap(provideActionTags)];
 }
 
 export function provideActionTags(
-  action: WritebackAction,
+  action: DataActionListItem,
 ): TagDescription<TagType>[] {
   return [
     idTag("action", action.id),

@@ -5,6 +5,7 @@ import type {
   DashCardId,
   DashboardId,
   GetPublicAction,
+  HttpAction,
   ParametersForActionExecution,
   WritebackAction,
   WritebackActionId,
@@ -58,6 +59,13 @@ export function setupActionsEndpoints(actions: WritebackAction[]) {
   setupActionPostEndpoint();
 
   actions.forEach((action) => setupActionEndpoints(action));
+}
+
+/** `GET /api/action/:id` serves each action. */
+export function setupHttpActionsEndpoints(actions: HttpAction[]) {
+  actions.forEach((action) => {
+    fetchMock.get(`path:/api/action/${action.id}`, action);
+  });
 }
 
 export function setupModelActionsEndpoints(

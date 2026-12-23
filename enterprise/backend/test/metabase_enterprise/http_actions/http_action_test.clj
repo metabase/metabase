@@ -279,6 +279,43 @@
           (perms/grant-collection-read-permissions! (perms/all-users-group) coll-id)
           (is (not (contains? (item-ids :rasta coll-id) id))))))))
 
+(defn- listed-row
+  "The row of the action `id` in the list `GET /api/action` with `args` gives `user`, nil when it isn't there."
+  [user id & args]
+  (some #(when (= id (:id %)) %) (apply mt/user-http-request user :get 200 "action" args)))
+
+(deftest include-http-list-test
+  (let [action       (request-discount)
+        {:keys [id]} (saved! action)]
+    (testing "with include-http, an admin's list holds HTTP actions with their definitions"
+      (is (=? {:id id :type "http_action" :http_action (:http_action action)}
+              (listed-row :crowberto id :include-http true))))))
+
+(deftest template-names-test
+  (testing "an HTTP action comes with the names that its request, merged with its service's, uses, each sorted"
+    (let [{:keys [id]} (saved! (request-discount))
+          expected     {:params    ["deal_id" "discount_pct" "priority" "reason" "source"]
+                        :secrets   ["crm_api_token"]
+                        :variables ["crm_base_url"]}]
+      (is (= expected (:template_names (mt/user-http-request :crowberto :get 200 (str "action/" id)))))
+      (is (= expected (:template_names (listed-row :crowberto id :include-http true))))))
+  (testing "and with null for one that is broken"
+    (let [{:keys [id]} (saved! (assoc-in (request-discount) [:http_action :service] "missingservice0000001"))
+          action       (mt/user-http-request :crowberto :get 200 (str "action/" id))]
+      (is (=? {:status {:status "broken"}} action))
+      (is (contains? action :template_names))
+      (is (nil? (:template_names action))))))
+
+(deftest include-http-without-feature-test
+  (let [action       (request-discount)
+        {:keys [id]} (saved! action)]
+    (mt/with-premium-features #{}
+      (testing "without the data apps feature, an admin's list with include-http holds an HTTP action without its
+               definition, so the tree can show it locked"
+        (let [row (listed-row :crowberto id :include-http true)]
+          (is (=? {:id id :type "http_action" :name (:name action) :collection_id nil} row))
+          (is (not (contains? row :http_action))))))))
+
 (deftest dependency-items-test
   (let [{:keys [id]} (saved! (request-discount))
         items        (fn [user superuser?]

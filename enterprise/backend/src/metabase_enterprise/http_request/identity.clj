@@ -24,7 +24,7 @@
 
 (def ^:private ttl-seconds 60)
 
-(defn- signing-error
+(defn signing-error
   "What keeps this instance from signing any identity, or nil: no JWT SSO, or no shared secret."
   []
   (cond
