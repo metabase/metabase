@@ -87,10 +87,18 @@ describe("AppBarControls", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("renders nothing on read-only instances", () => {
-    setup({ syncType: "read-only" });
+  it("offers only pulling on read-only instances", async () => {
+    setup({ syncType: "read-only", hasRemoteChanges: true });
+    await openSyncMenu();
 
-    expect(screen.queryByTestId("git-sync-controls")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("menuitem", { name: /Pull changes/ }),
+      ).toBeEnabled(),
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: /Push changes/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("fetches pull and push status only once menu opens", async () => {
