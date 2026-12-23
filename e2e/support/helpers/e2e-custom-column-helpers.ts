@@ -10,6 +10,72 @@ export function expressionEditorTextfield() {
   return CustomExpressionEditor.get();
 }
 
+export function setFormula(formula: string) {
+  CustomExpressionEditor.selectAll();
+  expressionEditorWidget().within(() => {
+    CustomExpressionEditor.paste(formula);
+  });
+}
+
+export function renameExpressionPill(name: string) {
+  cy.findByRole("group", { current: true }).dblclick();
+  cy.findByRole("textbox", { name: /^Rename / })
+    .clear()
+    .type(name, { parseSpecialCharSequences: false })
+    .type("{enter}");
+}
+
+export function runNotebookExpression() {
+  expressionEditorWidget().button("Run").click();
+  expressionEditorWidget().button("Done").should("be.enabled");
+}
+
+export function doneNotebookExpression() {
+  expressionEditorWidget().button("Done").click();
+  expressionEditorWidget().should("not.exist");
+}
+
+export function applyNotebookExpression({
+  formula,
+  name,
+}: {
+  formula: string;
+  name?: string;
+}) {
+  setFormula(formula);
+  if (name) {
+    renameExpressionPill(name);
+  }
+  runNotebookExpression();
+  doneNotebookExpression();
+}
+
+/** One key or grouping, two inputs and the calculated result. */
+export function assertCalculatedPreview(
+  calculate: (first: number, second: number) => number,
+) {
+  cy.findByTestId("custom-column-preview-table")
+    .findAllByRole("row")
+    .should(($rows) => {
+      const row = $rows
+        .toArray()
+        .find((row) => row.querySelector('[role="gridcell"]'));
+      const cells = Array.from(
+        row?.querySelectorAll('[role="gridcell"]') ?? [],
+      );
+      expect(cells).to.have.length(4);
+      const [, first, second, result] = cells.map((cell) =>
+        Number(cell.textContent?.replace(/[$,]/g, "")),
+      );
+      expect(result).to.be.closeTo(calculate(first, second), 0.01);
+    });
+}
+
+export function openExpressionList() {
+  expressionEditorWidget().button("Open list of expressions").click();
+  return cy.findByTestId("expression-list-panel");
+}
+
 export function enterCustomColumnDetails({
   formula,
   name,

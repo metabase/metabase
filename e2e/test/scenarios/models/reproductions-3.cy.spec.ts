@@ -107,11 +107,10 @@ describe("issue 28193", () => {
 
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText("Custom column").click();
-    H.enterCustomColumnDetails({
+    H.applyNotebookExpression({
       formula: "[Tax]",
       name: ccName,
     });
-    cy.button("Done").click();
 
     cy.findByTestId("run-button").click();
     cy.wait("@dataset");
@@ -179,10 +178,7 @@ describe("issue 29951", { requestTimeout: 10000, viewportWidth: 1600 }, () => {
     type: "model",
   };
   const removeExpression = (name: string) => {
-    H.getNotebookStep("expression")
-      .findByText(name)
-      .findByLabelText("close icon")
-      .click();
+    H.getNotebookStep("expression").button(`Remove ${name}`).click();
   };
 
   beforeEach(() => {

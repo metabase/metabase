@@ -375,11 +375,20 @@ describe("scenarios > embedding > modular embedding", () => {
 
       cy.findByRole("button", { name: "Custom column" }).click();
 
-      cy.log("injected codemirror styles should be set");
       cy.findByTestId("custom-expression-query-editor")
         .should("be.visible")
-        .find(".cm-editor .cm-placeholder")
-        .and("have.css", "color", "rgb(136, 136, 136)");
+        .should(($editor) => {
+          const styles = Array.from(
+            $editor[0].ownerDocument.querySelectorAll("style"),
+          );
+          const editorStyles = styles.filter((style) =>
+            style.textContent?.includes(".cm-scroller"),
+          );
+          expect(editorStyles).not.to.be.empty;
+          for (const style of editorStyles) {
+            expect(style.nonce).to.be.a("string").and.not.be.empty;
+          }
+        });
 
       cy.findByRole("button", { name: "Cancel" }).click();
     });

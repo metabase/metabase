@@ -191,13 +191,14 @@ describe(
 
       cy.log("Modify the expression in the notebook editor");
       H.openNotebook();
-      H.getNotebookStep("expression").findByText("Year").click();
-      H.enterCustomColumnDetails({
-        name: "custom formula",
+      H.getNotebookStep("expression").findByText("Year").dblclick();
+      cy.findByRole("textbox", { name: "Rename Year" })
+        .clear()
+        .type("custom formula{enter}");
+      H.getNotebookStep("expression").findByText("custom formula").click();
+      H.applyNotebookExpression({
         formula: "year([Created At]) + 2",
-        format: true,
       });
-      H.popover().button("Update").should("not.be.disabled").click();
       H.visualize();
       H.tableHeaderColumn("custom formula").should("be.visible");
       cy.findByRole("gridcell", { name: "2,030" }).should("be.visible");

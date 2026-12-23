@@ -8,7 +8,7 @@ import {
   ORDERS_DASHBOARD_ID,
 } from "e2e/support/cypress_sample_instance_data";
 import { checkNotNull } from "metabase/utils/types";
-import type { CardId } from "metabase-types/api";
+import type { CardId, Dataset } from "metabase-types/api";
 import { DataPermissionValue } from "metabase-types/api";
 
 const { H } = cy;
@@ -83,6 +83,64 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
 
       cy.signOut();
       cy.signInAsNormalUser();
+    });
+
+    it("restricts matching and excluded rows in a custom filter preview to the sandbox", () => {
+      cy.viewport(1280, 1100);
+      H.openOrdersTable();
+      H.assertDatasetReqIsSandboxed({
+        columnId: ORDERS.USER_ID,
+        columnAssertion: Number(ATTRIBUTE_VALUE),
+      });
+      cy.get<Interception<unknown, Dataset>>("@dataset").then(
+        ({ response }) => {
+          const { cols, rows } = checkNotNull(response).body.data;
+          const idColumn = cols.findIndex((column) => column.id === ORDERS.ID);
+          expect(idColumn).to.be.at.least(0);
+          const allowed = rows
+            .map((row) => Number(row[idColumn]))
+            .sort((a, b) => a - b);
+          expect(allowed).to.have.length(10);
+          const threshold = allowed[4];
+
+          H.openNotebook();
+          H.filter({ mode: "notebook" });
+          H.clauseStepPopover().findByText("Custom Expression").click();
+          H.setFormula(`[ID] > ${threshold}`);
+          cy.intercept("POST", "/api/dataset").as("preview");
+          H.runNotebookExpression();
+          cy.wait(["@preview", "@preview"]).then(
+            (requests: Interception<unknown, Dataset>[]) => {
+              const ids = requests.flatMap((request) => {
+                const data = checkNotNull(request.response).body.data;
+                const index = data.cols.findIndex(
+                  (column) => column.id === ORDERS.ID,
+                );
+                expect(index).to.be.at.least(0);
+                expect(data.rows).to.have.length(5);
+                return data.rows.map((row) => row[index]);
+              });
+              expect(ids).to.have.members(allowed);
+            },
+          );
+          cy.findByTestId("custom-column-preview-table").within(() => {
+            for (const id of allowed) {
+              cy.findByRole("row", {
+                name: new RegExp(
+                  `^${id.toLocaleString("en-US")}\\s+${id > threshold ? "Matches" : "Excluded"}$`,
+                ),
+              }).should("be.visible");
+            }
+          });
+          H.doneNotebookExpression();
+          H.visualize();
+          H.assertQueryBuilderRowCount(5);
+          H.assertDatasetReqIsSandboxed({
+            columnId: ORDERS.USER_ID,
+            columnAssertion: Number(ATTRIBUTE_VALUE),
+          });
+        },
+      );
     });
 
     it("should sandbox a table on a user attribute, a question with joins, and a table sandboxed on a saved parameterized SQL question", () => {

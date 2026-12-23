@@ -49,11 +49,10 @@ describe("scenarios > question > custom column", () => {
 
     cy.log("custom columns");
     H.getNotebookStep("data").button("Custom column").click();
-    H.enterCustomColumnDetails({
+    H.applyNotebookExpression({
       formula: 'if([ID] = 1, "First", [ID] = 2, "Second", "Other")',
       name: "If",
     });
-    H.expressionEditorWidget().button("Done").click();
     H.getNotebookStep("expression").button("Filter").click();
     H.clauseStepPopover().within(() => {
       cy.findByText("If").click();
@@ -67,17 +66,15 @@ describe("scenarios > question > custom column", () => {
     H.assertQueryBuilderRowCount(198);
     H.openNotebook();
     H.getNotebookStep("filter").findByText("If is Other").icon("close").click();
-    H.getNotebookStep("expression").findByText("If").icon("close").click();
+    H.getNotebookStep("expression").button("Remove If").click();
 
     cy.log("filters");
     H.getNotebookStep("data").button("Filter").click();
-    H.clauseStepPopover().within(() => {
-      cy.findByText("Custom Expression").click();
-      H.enterCustomColumnDetails({
-        formula: 'if([Category] = "Gadget", 1, [Category] = "Widget", 2) = 2',
-      });
-      cy.button("Done").click();
+    H.clauseStepPopover().findByText("Custom Expression").click();
+    H.applyNotebookExpression({
+      formula: 'if([Category] = "Gadget", 1, [Category] = "Widget", 2) = 2',
     });
+
     H.visualize();
     H.assertQueryBuilderRowCount(54);
     H.openNotebook();
@@ -88,15 +85,68 @@ describe("scenarios > question > custom column", () => {
 
     cy.log("aggregations");
     H.getNotebookStep("data").button("Summarize").click();
-    H.clauseStepPopover().within(() => {
-      cy.findByText("Custom Expression").click();
-      H.enterCustomColumnDetails({
-        formula: 'sum(if([Category] = "Gadget", 1, 2))',
-        name: "SumIf",
-      });
-      cy.button("Done").click();
+    H.clauseStepPopover().findByText("Custom Expression").click();
+    H.applyNotebookExpression({
+      formula: 'sum(if([Category] = "Gadget", 1, 2))',
+      name: "SumIf",
     });
+
     H.visualize();
     cy.findByTestId("scalar-value").should("have.text", "347");
+  });
+
+  it("keeps a snippet draft, previews the calculation and saves the applied column", () => {
+    H.openOrdersTable({ mode: "notebook" });
+    H.addCustomColumn();
+    H.openExpressionList().within(() => {
+      cy.findByText("Snippets").click();
+      cy.findByText("Multiply two columns").click();
+    });
+    H.CustomExpressionEditor.completion("Tax").click();
+    cy.realPress("Tab");
+    H.CustomExpressionEditor.completion("Total").click();
+    H.CustomExpressionEditor.value().should("contain", "[Tax] * [Total]");
+    H.getNotebookStep("expression").findByTestId("expression-pill").click();
+    H.modal().button("Keep editing").click();
+    H.CustomExpressionEditor.value().should("contain", "[Tax] * [Total]");
+    H.renameExpressionPill("Tax product");
+    H.runNotebookExpression();
+    H.assertCalculatedPreview((tax, total) => tax * total);
+    H.doneNotebookExpression();
+    cy.findByTestId("preview-root").should("not.exist");
+    H.visualize();
+    H.saveQuestion("Order tax calculation");
+    cy.reload();
+    cy.findByTestId("table-scroll-container").scrollTo("right");
+    H.tableHeaderColumn("Tax product").should("be.visible");
+    H.openNotebook();
+    H.getNotebookStep("expression").findByText("Tax product").click();
+    H.CustomExpressionEditor.value().should("contain", "[Tax] * [Total]");
+  });
+
+  it("keeps references after a rename and protects a dependent draft before removal", () => {
+    H.openOrdersTable({ mode: "notebook" });
+    H.addCustomColumn();
+    H.applyNotebookExpression({ formula: "[Subtotal] * 2", name: "Doubled" });
+    H.getNotebookStep("expression").icon("add").click();
+    H.applyNotebookExpression({ formula: "[Doubled] + 1", name: "Adjusted" });
+    H.getNotebookStep("expression").findByText("Doubled").dblclick();
+    cy.findByRole("textbox", { name: "Rename Doubled" })
+      .clear()
+      .type("Base{enter}");
+    H.getNotebookStep("expression").findByText("Adjusted").click();
+    H.CustomExpressionEditor.value().should("contain", "[Base] + 1");
+    H.setFormula("[Base] + 2");
+    H.getNotebookStep("expression").button("Remove Base").click();
+    H.modal().button("Cancel").click();
+    H.CustomExpressionEditor.value().should("contain", "[Base] + 2");
+    H.runNotebookExpression();
+    H.doneNotebookExpression();
+    H.visualize();
+    H.saveQuestion("Renamed expressions");
+    cy.reload();
+    H.openNotebook();
+    H.getNotebookStep("expression").findByText("Adjusted").click();
+    H.CustomExpressionEditor.value().should("contain", "[Base] + 2");
   });
 });

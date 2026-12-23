@@ -151,15 +151,18 @@ describe("scenarios > question > summarize sidebar > values made in the notebook
 
     H.openOrdersTable({ mode: "notebook" });
     H.summarize({ mode: "notebook" });
-    addNotebookFormula({
-      formula: "Sum([Total]) / Count()",
-      name: "Average order",
-    });
+    H.addSummaryGroupingField({ field: "Created At" });
+    H.addSummaryField({ metric: "Custom Expression" });
+    H.setFormula("Sum([Total]) / Count()");
+    H.renameExpressionPill("Average order");
+    H.runNotebookExpression();
+    H.assertCalculatedPreview((sum, count) => sum / count);
+    H.doneNotebookExpression();
+    cy.findByTestId("preview-root").should("not.exist");
     addNotebookFormula({
       formula: "CountIf([Total] > 100)",
       name: "Big orders",
     });
-    H.addSummaryGroupingField({ field: "Created At" });
     cy.intercept("POST", "/api/dataset").as("summaryQuery");
     H.visualize();
     waitForQueriedValues().as("notebookValues");
@@ -201,8 +204,10 @@ describe("scenarios > question > summarize sidebar > values made in the notebook
       .findByText("Big orders")
       .should("be.visible");
     H.getNotebookStep("summarize").findByText("Average order").click();
-    H.CustomExpressionEditor.value().should("eq", "Sum([Total]) / Count()");
-    H.CustomExpressionEditor.nameInput().should("have.value", "Average order");
+    H.CustomExpressionEditor.value().should("eq", "=Sum([Total]) / Count()");
+    H.getNotebookStep("summarize")
+      .findByRole("group", { name: "Average order", current: true })
+      .should("be.visible");
   });
 });
 
@@ -759,7 +764,7 @@ function addNotebookFormula({
   name: string;
 }) {
   H.addSummaryField({ metric: "Custom Expression" });
-  H.enterCustomColumnDetails({ formula, name, clickDone: true });
+  H.applyNotebookExpression({ formula, name });
 }
 
 function withoutClauseIds(clauses: unknown): unknown {
