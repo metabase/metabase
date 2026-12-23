@@ -19,6 +19,7 @@ import {
   Button,
   Flex,
   Group,
+  Icon,
   Select,
   type SelectProps,
   Stack,
@@ -37,7 +38,6 @@ import {
   type RemappingValue,
 } from "./DisplayValuesPicker";
 import { NamingTip } from "./NamingTip";
-import SubInputIllustration from "./illustrations/sub-input.svg?component";
 import {
   getFkTargetTableEntityNameOrNull,
   getOptions,
@@ -287,7 +287,13 @@ export const RemappingPicker = ({
       {isFkMapping && (
         <>
           <Flex ml={rem(12)}>
-            <SubInputIllustration />
+            <Icon
+              name="sub_input"
+              width={2}
+              height={16}
+              color="border-neutral"
+              aria-hidden
+            />
           </Flex>
 
           {fkTargetTable && disabled && (

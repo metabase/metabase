@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { t } from "ttag";
 
 import { useUpdateTableMutation } from "metabase/api";
@@ -11,7 +12,7 @@ import type {
   UpdateTableRequest,
 } from "metabase-types/api";
 
-import { canHaveDefaultValue } from "./utils";
+import { isRelativeDateDefault, isRelativeDateField } from "./utils";
 
 type TableChanges = Omit<UpdateTableRequest, "id">;
 
@@ -24,20 +25,49 @@ export function useRequiredFilterUpdateHandlers({
   table,
   onUpdate,
 }: UseRequiredFilterUpdateHandlersOpts) {
-  const [updateTable] = useUpdateTableMutation();
+  const [updateTable, { isLoading: isUpdating }] = useUpdateTableMutation();
+  const mutationIdRef = useRef(0);
+  const isUpdatingRef = useRef(false);
   const { sendErrorToast, sendSuccessToast, sendUndoToast } =
     useMetadataToasts();
+
+  const runUpdate = async (
+    changes: TableChanges,
+    expectedMutationId?: number,
+  ): Promise<{ mutationId: number; error: unknown } | null> => {
+    if (
+      isUpdatingRef.current ||
+      (expectedMutationId !== undefined &&
+        mutationIdRef.current !== expectedMutationId)
+    ) {
+      return null;
+    }
+
+    isUpdatingRef.current = true;
+    mutationIdRef.current += 1;
+    const mutationId = mutationIdRef.current;
+
+    try {
+      const { error } = await updateTable({ id: table.id, ...changes });
+      return { mutationId, error };
+    } finally {
+      isUpdatingRef.current = false;
+    }
+  };
 
   const update = async (
     changes: TableChanges,
     successMessage: string,
     undoChanges?: TableChanges,
   ) => {
-    const { error } = await updateTable({ id: table.id, ...changes });
+    const result = await runUpdate(changes);
+    if (result === null) {
+      return;
+    }
 
-    if (error) {
+    if (result.error) {
       sendErrorToast(
-        getErrorMessage(error, t`Failed to update required filter`),
+        getErrorMessage(result.error, t`Failed to update required filter`),
       );
       return;
     }
@@ -46,11 +76,14 @@ export function useRequiredFilterUpdateHandlers({
     const undo =
       undoChanges &&
       (async () => {
-        const { error } = await updateTable({ id: table.id, ...undoChanges });
-        if (!error) {
+        const undoResult = await runUpdate(undoChanges, result.mutationId);
+        if (undoResult === null) {
+          return;
+        }
+        if (!undoResult.error) {
           onUpdate?.();
         }
-        sendUndoToast(error);
+        sendUndoToast(undoResult.error);
       });
     sendSuccessToast(successMessage, undo);
   };
@@ -58,11 +91,8 @@ export function useRequiredFilterUpdateHandlers({
   // No undo: each change of the field moves the time the rule starts, and
   // undo cannot move it back.
   const handleFieldChange = (field: Field | null) => {
-    const changes: TableChanges =
-      field == null || canHaveDefaultValue(field)
-        ? { required_filter_field_id: field?.id ?? null }
-        : { required_filter_field_id: field.id, required_filter_default: null };
-    return update(changes, t`Required field updated`);
+    const { changes, successMessage } = getFieldChangeUpdate(table, field);
+    return update(changes, successMessage);
   };
 
   const handleDefaultValueChange = (value: TableRequiredFilterDefault | null) =>
@@ -76,8 +106,34 @@ export function useRequiredFilterUpdateHandlers({
     });
 
   return {
+    isUpdating,
     handleFieldChange,
     handleDefaultValueChange,
     handleDefaultSegmentChange,
   };
+}
+
+function getFieldChangeUpdate(table: Table, field: Field | null) {
+  const currentField = table.fields?.find(
+    (candidate) => candidate.id === table.required_filter_field_id,
+  );
+  const currentDefault = table.required_filter_default;
+  const canKeepDefault =
+    field !== null &&
+    currentField !== undefined &&
+    isRelativeDateField(currentField) &&
+    isRelativeDateField(field) &&
+    currentDefault != null &&
+    isRelativeDateDefault(currentDefault);
+  const changes: TableChanges = canKeepDefault
+    ? { required_filter_field_id: field.id }
+    : {
+        required_filter_field_id: field?.id ?? null,
+        required_filter_default: null,
+      };
+  const successMessage =
+    currentDefault != null && !canKeepDefault
+      ? t`Required field updated and default value removed`
+      : t`Required field updated`;
+  return { changes, successMessage };
 }

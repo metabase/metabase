@@ -4,7 +4,6 @@ import type { Database, DatabaseId, InitialSyncStatus } from "./database";
 import type { DatasetData } from "./dataset";
 import type { Field, FieldId } from "./field";
 import type { Measure } from "./measure";
-import type { DateTimeAbsoluteUnit } from "./query";
 import type { Segment, SegmentId } from "./segment";
 import type { Transform } from "./transform";
 import type { UserId, UserInfo } from "./user";
@@ -72,18 +71,43 @@ export type Table = {
   default_segment_id?: SegmentId | null;
 };
 
-export type TableRequiredFilterDefaultUnit =
-  | "millisecond"
-  | "second"
-  | DateTimeAbsoluteUnit;
+export const TABLE_REQUIRED_FILTER_DEFAULT_OPERATORS = [
+  "=",
+  "!=",
+  "in",
+  "not-in",
+  ">",
+  ">=",
+  "<",
+  "<=",
+  "between",
+  "contains",
+  "does-not-contain",
+  "starts-with",
+  "ends-with",
+  "is-empty",
+  "not-empty",
+  "is-null",
+  "not-null",
+  "time-interval",
+  "relative-time-interval",
+] as const;
+
+export type TableRequiredFilterDefaultOperator =
+  (typeof TABLE_REQUIRED_FILTER_DEFAULT_OPERATORS)[number];
+
+export type TableRequiredFilterDefaultArg = string | number | boolean;
+
+export type TableRequiredFilterDefaultOptions = {
+  "include-current"?: boolean;
+  "case-sensitive"?: boolean;
+};
 
 export type TableRequiredFilterDefault = {
-  type: "relative-date";
-  value: number;
-  unit: TableRequiredFilterDefaultUnit;
-  offset_value?: number;
-  offset_unit?: TableRequiredFilterDefaultUnit;
-  include_current?: boolean;
+  type: "filter";
+  operator: TableRequiredFilterDefaultOperator;
+  args: TableRequiredFilterDefaultArg[];
+  options?: TableRequiredFilterDefaultOptions;
 };
 
 export type TableOwner = Pick<
