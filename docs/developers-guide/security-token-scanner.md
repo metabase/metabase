@@ -1,5 +1,6 @@
 ---
 summary: Catch leaked API keys and secrets before they get committed, with a scanner that runs as a git pre-commit hook.
+nav: false
 ---
 
 # Security Token Scanner

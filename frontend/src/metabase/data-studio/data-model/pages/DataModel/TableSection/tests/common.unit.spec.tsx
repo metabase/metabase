@@ -244,7 +244,7 @@ describe("TableSection", () => {
   });
 
   describe("table created by a transform (metabase#69904)", () => {
-    it("says the transform does not exist anymore when it was deleted", () => {
+    it("says the transform is not available when the table has no transform", () => {
       setup({
         table: createMockTable({
           data_source: "metabase-transform",
@@ -254,7 +254,7 @@ describe("TableSection", () => {
 
       expect(
         within(screen.getByTestId("table-section")).getByText(
-          "Transform does not exist anymore",
+          "Transform not available",
         ),
       ).toBeInTheDocument();
     });
@@ -271,7 +271,7 @@ describe("TableSection", () => {
         screen.getByRole("link", { name: /Orders transform/ }),
       ).toHaveAttribute("href", "/data-studio/transforms/12");
       expect(
-        screen.queryByText("Transform does not exist anymore"),
+        screen.queryByText("Transform not available"),
       ).not.toBeInTheDocument();
     });
   });

@@ -36,6 +36,9 @@ endpoints read or write it, and all of them follow from the spec of the model an
 - Anything a file may hold in two forms gets a `:decode/normalize` that turns the older into the current one. A decoder
   returns a value of an unexpected type as it is, for the schema to report: `(cond-> x (string? x) keyword)`.
 - A schema called inside a decoder (`mr/validate`) does not see the registry, so it refuses references.
+- Normalize and strip in the schema, never by hand in a transform or the loader. A key that is computed on read and
+  must not be stored or exported is dropped by the `:decode/normalize` of its map, as `::actions.schema/action.parameter`
+  drops its namespaced keys. Normalizing then removes it on write, on export and on import of an older file.
 
 ## References
 

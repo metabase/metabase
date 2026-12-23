@@ -338,6 +338,12 @@
               (keep command-word))
         (ast/parse sql dialect)))
 
+(defn statement-types
+  "The sqlglot expression type of each statement in `sql`, in order, as names such as `\"Select\"`, `\"Insert\"`
+  and `\"Drop\"`; the empty statements of [[ast/nonempty-statements]] are left out. Port of `statement_types`."
+  [dialect sql]
+  (mapv #(.getSimpleName (class %)) (ast/nonempty-statements (ast/parse sql dialect))))
+
 (defn- hidden-sql
   "`[reason detail]` when `sql` holds text its database would run and sqlglot would not parse as a statement of its
   own, else nil.

@@ -66,7 +66,8 @@
                                         (fn [qry & options]
                                           (swap! observed conj qry)
                                           (apply original-query qry options))]
-              (is (= 37 (count (db/scored-search-rows (index/active-table) ctx text {:model [:inline 1]}
+              ;; One row past the cap, which shows whether the cap cut the result short.
+              (is (= 38 (count (db/scored-search-rows (index/active-table) ctx text {:model [:inline 1]}
                                                       (collections.curation/official-signals) nil)))))
-            (is (= [(when (and (nil? text) (= :postgres (mdb/db-type))) 37)] (mapv :limit @observed))
+            (is (= [(when (and (nil? text) (= :postgres (mdb/db-type))) 38)] (mapv :limit @observed))
                 (pr-str {:search-string text, :app-db-type (mdb/db-type)}))))))))

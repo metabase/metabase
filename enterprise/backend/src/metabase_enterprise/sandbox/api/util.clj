@@ -2,12 +2,10 @@
   "Enterprise specific API utility functions"
   (:require
    [clojure.set :as set]
-   [medley.core :as m]
    [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase.api.common :refer [*current-user-id* *is-superuser?*]]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.users.models.user :as user]
    [metabase.util.i18n :refer [tru]]
    [toucan2.core :as t2]))
 
@@ -42,32 +40,36 @@
             sandboxes)))
 
 (defenterprise enforced-sandboxes-for-user
-  "Given a user-id, returns the set of sandboxes that should be enforced for the provided user ID. This result is cached
-  for the duration of a request in [[metabase.permissions.data-permissions/*sandboxes-for-user*]].
-
-  WARNING: This should NOT be used directly for sandboxing enforcement. Use `*sandboxes-for-user*` or
-  `enforced-sandboxes-for-tables` below, so that the cache is used."
+  "The sandboxes enforced for `user-id`, or nil when no user ID is supplied.
+  For request-scoped caching, call `perms/sandboxes-for-user` or [[enforced-sandboxes-for-tables]]."
   ;; This needs to be `:none` because we need to be able to decide whether sandboxing is *configured* for a user, even
   ;; if the feature isn't actually available to be enforced. (This way, we can block all requests that *would
   ;; otherwise be* sandboxed when sandboxing is turned off.)
   :feature :none
   [user-id]
   (when user-id
-    (let [user-group-ids           (user/group-ids user-id)
-          sandboxes-with-group-ids (t2/hydrate (sandbox.db/user-sandboxes-with-group-ids user-id) :table)
+    (let [memberships (sandbox.db/user-sandboxes-with-group-ids user-id)
+          rows        (for [row memberships :when (:table_id row)]
+                        (dissoc row :membership_group_id))]
+      (if (seq rows)
+        (let [user-group-ids           (into #{} (map :membership_group_id) memberships)
+              sandboxes                (set (t2/hydrate rows :table))
+              group-id->sandboxes      (group-by :group_id sandboxes)
+              group-id->impersonations (group-by :group_id (sandbox.db/impersonations-for-groups user-group-ids))]
+          (enforced-sandboxes sandboxes user-group-ids group-id->sandboxes group-id->impersonations))
+        []))))
 
-          impersonations-with-group-ids (when (seq user-group-ids)
-                                          (sandbox.db/impersonations-for-groups user-group-ids))
-          group-id->impersonations (->> impersonations-with-group-ids
-                                        (group-by :group_id))
-          group-id->sandboxes (->> sandboxes-with-group-ids
-                                   (group-by :group_id)
-                                   (m/map-vals (fn [sandboxes]
-                                                 (->> sandboxes
-                                                      (filter :table_id)
-                                                      (into #{})))))]
-      (enforced-sandboxes (reduce set/union #{} (vals group-id->sandboxes))
-                          user-group-ids group-id->sandboxes group-id->impersonations))))
+(defenterprise enforced-sandboxes-for-groups
+  "Enterprise version. Those of `sandboxes`, Sandboxes of the groups with `group-ids`, each with the `:db_id` of its
+  Table, that are enforced for a user in exactly those groups, by the rule of [[enforced-sandboxes-for-user]]."
+  :feature :none
+  [sandboxes group-ids]
+  (when (seq sandboxes)
+    (let [sandboxes (map #(assoc % :table {:db_id (:db_id %)}) sandboxes)]
+      (set (enforced-sandboxes sandboxes
+                               (set group-ids)
+                               (group-by :group_id sandboxes)
+                               (group-by :group_id (sandbox.db/impersonations-for-groups (set group-ids))))))))
 
 (defn enforced-sandboxes-for-tables
   "Given collection of table-ids, return the sandboxes that should be enforced for the current user on any of the tables. A
