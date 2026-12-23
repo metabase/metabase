@@ -465,7 +465,20 @@
                                                           (update (mutants driver sql n) :original
                                                                   str/replace " AND name IS NOT NULL" ""))]
             (is (=? (not-measured "control-not-green" string?)
-                    (post-health)))))))))
+                    (post-health)))))
+        (testing "a transform whose SQL changes the database: its test says why it is refused, and no bug is planted"
+          (mt/with-dynamic-fn-redefs [sql-tools/mutants (fn [& _] (throw (ex-info "no mutants are made" {})))]
+            (is (=? {:results [{:entity_id "adhocHealthTest000001"
+                                :status    "refused"
+                                :error     {:error_code "transform-test.modifying-statement"
+                                            :message    #".*holds statement\(s\) that change the database: DROP\. .*"}}]
+                     :health  [{:subject {:entity_id "adhocHealthPeople0001"}
+                                :status  "not_measured"
+                                :reason  {:code    "baseline-not-green"
+                                          :message "Every test of the transform must pass before bugs are planted in it."}}]}
+                    (post-with-health (update-in archive ["collections/transforms/a_named_people.yaml"
+                                                          :source :query :stages 0 :native]
+                                                 str "; DROP TABLE IF EXISTS adhoc_no_such_table"))))))))))
 
 (deftest adhoc-run-health-rewritten-column-name-test
   (testing "health gives the error as its reason when the parser's rewrite of the SQL renames an unaliased column"

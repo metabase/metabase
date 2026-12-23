@@ -131,6 +131,24 @@
     (is (re-find #"one statement" (try (sql-parsing/mutants "postgres" "SELECT 1; SELECT 2" 30)
                                        (catch Exception e (ex-message e)))))))
 
+(deftest ^:parallel statement-type-is-kept-test
+  (testing (str "of SQL that changes no database at its top level, the SQL as printed and each mutant are one statement "
+                "of the same type, so a data test, which refuses SQL that does by that type, refuses none of them")
+    (doseq [[dialect sqls] {"postgres" ["SELECT DISTINCT COALESCE(b, 0) AS c FROM t LEFT JOIN u ON u.id = t.id WHERE a > 1 AND NOT d"
+                                        "WITH d AS (DELETE FROM t WHERE x > 0 RETURNING a) SELECT a FROM d WHERE a <> 1"
+                                        "(SELECT a FROM t WHERE x > 0) UNION ALL (SELECT 1)"
+                                        "(SELECT a FROM t WHERE x > 0)"
+                                        "SELECT a INTO made FROM t WHERE x > 0"]
+                            "mysql"    ["SELECT a, COUNT(*) FROM t WHERE x > 0 GROUP BY a"]}
+            sql            sqls
+            :let           [{:keys [original mutants]} (sql-parsing/mutants dialect sql 100)]
+            backend        [:sqlglot :sqlglot-java]]
+      (testing (str backend " " dialect ": " sql)
+        (let [types (partial sql-parsing/statement-types (sql-parsing/parser backend) dialect)]
+          (is (seq mutants))
+          (is (= #{(types sql)}
+                 (into #{(types original)} (map (comp types :sql)) mutants))))))))
+
 (defn- operators-of
   "The operators of the mutants of `sql`, in Postgres."
   [sql]

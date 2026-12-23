@@ -367,12 +367,12 @@
         (testing "the run is refused"
           (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
                                       (fn [& _]
-                                        (throw (data-testing.errors/ex ::data-testing.errors/shared-write-login
-                                                                       "Data tests require a writable connection."
+                                        (throw (data-testing.errors/ex ::data-testing.errors/routing-database
+                                                                       "The database uses database routing."
                                                                        {})))]
             (is (=? {:status :not_measured
                      :reason {:code    "control-not-green"
-                              :message #".* at least one test ended in an error: Data tests require a writable .*"}}
+                              :message #".* at least one test ended in an error: The database uses database routing\."}}
                     (named-people-health!)))))
         (testing "the run throws an exception without a message"
           (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test! (fn [& _] (throw (NullPointerException.)))]
