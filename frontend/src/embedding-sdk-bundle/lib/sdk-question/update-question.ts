@@ -15,7 +15,7 @@ import type Question from "metabase-lib/v1/Question";
 import type { ParameterValuesMap } from "metabase-types/api";
 import type { EntityToken } from "metabase-types/api/entity";
 
-import { runQuestionQuerySdk } from "./run-question-query";
+import { runQuestionQueryForComponent } from "./run-question-query";
 
 interface UpdateQuestionParams {
   previousQuestion: Question;
@@ -128,7 +128,7 @@ export const updateQuestionSdk =
     // In most cases, we only update the question when the query change.
     // We don't usually run the query right away unless specified.
     if (shouldRunQueryOnQuestionChange) {
-      return runQuestionQuerySdk({
+      return runQuestionQueryForComponent({
         question: nextQuestion,
         isGuestEmbed,
         token,
