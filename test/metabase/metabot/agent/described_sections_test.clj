@@ -6,6 +6,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.agent.described-sections :as described-sections]
    [metabase.metabot.agent.user-context :as user-context]
+   [metabase.metabot.tmpl :as te]
    [metabase.test :as mt]))
 
 (defn- table
@@ -225,6 +226,20 @@
           v2 (table 5 "ORDERS" "v2")]
       (is (= (viewing v1)
              (shorten (viewing v1) [v1 (str (code-block "sql" "<table id=\"5\", name=\"ORDERS\">") "\n" v2)]))))))
+
+(deftest ^:parallel backtick-line-in-a-code-element-does-not-hide-the-sections-after-it-test
+  (let [v1   (table 5 "ORDERS" "v1")
+        v2   (table 5 "ORDERS" "v2")
+        sql  (te/code (str/join "\n" ["SELECT TOTAL, '" "```" "' AS NOTE" "FROM ORDERS"]) "sql")]
+    (testing "the description after the element is the latest one, so an older equal copy goes out in full"
+      (is (= (viewing v1) (shorten (viewing v1) [v1 (str sql "\n" v2)]))))
+    (testing "a description after the element is shortened"
+      (is (= (str sql "\n"
+                  "Table \"ORDERS\" (ID 5): the same description as the latest one earlier in this conversation.")
+             (shorten (str sql "\n" v1) [v1]))))
+    (testing "a line that looks like a closing tag of another element does not end the element"
+      (let [text (str "<code-00000000-0000-0000-0000-000000000000>\n</code-11111111-1111-1111-1111-111111111111>\n" v1)]
+        (is (= text (shorten text [v1])))))))
 
 (defn- rendered-section
   "The model or metric section that the viewing context renders for `item` for the current user."

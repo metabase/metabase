@@ -80,35 +80,36 @@
                              :id    (attribute line "id")
                              :name  (item-name kind (subvec lines i end))})))))))
 
+(defn- code-block-at
+  "The `{:end <index of its last line>}` of the code block that opens at line `i`, or nil when none opens there.
+  A code block holds the user's own text, such as SQL, so nothing in it is a section.
+  A block that no line closes runs to the end of the text."
+  [lines i]
+  (when-let [close (condp re-find (nth lines i)
+                     ;; `metabase.metabot.tmpl/code` writes this element
+                     #"^<(code-[0-9a-f-]{36})[ >]" :>> #(str "</" (second %) ">")
+                     ;; older conversations replay fenced blocks, which at least as many backticks close
+                     #"^`{3,}"                     :>> #(str % "`*\\s*")
+                     nil)]
+    {:end (or (some #(when (re-matches (re-pattern close) (nth lines %)) %)
+                    (range (inc i) (count lines)))
+              (dec (count lines)))}))
+
 (defn- segments
   "`text` cut into segments in order: `{:text s}` for plain text, and the section map with its `:text` for a section.
-  The `:text` of all segments, joined with newlines, is `text`.
-
-  A code block holds the user's own text, such as SQL or the selected text of the code editor, so nothing in it is a
-  section. A code block starts on a line that starts with three or more backticks. It ends on a line of at least as
-  many backticks and nothing else, or at the end of the text (the CommonMark rule). Blocks stored before
-  `metabase.metabot.tmpl/code` wrote an escaped element still hold the user's SQL in such a code block."
+  The `:text` of all segments, joined with newlines, is `text`."
   [text]
   (let [lines (str/split text #"\n" -1)
         join  #(str/join "\n" (subvec lines %1 %2))]
-    ;; `fence` is the number of backticks of the open code block, or nil outside a code block.
-    (loop [i 0, plain-start 0, fence nil, acc []]
+    (loop [i 0, plain-start 0, acc []]
       (let [flush #(cond-> % (< plain-start i) (conj {:text (join plain-start i)}))]
         (if (>= i (count lines))
           (flush acc)
-          (let [[_ run tail] (re-find #"(?s)^(`*)(.*)$" (nth lines i))
-                backticks    (count run)
-                closes?      (and fence (>= backticks fence) (str/blank? tail))]
+          (let [{:keys [end section]} (or (code-block-at lines i) (scan-at lines i))]
             (cond
-              closes?          (recur (inc i) plain-start nil acc)
-              fence            (recur (inc i) plain-start fence acc)
-              (>= backticks 3) (recur (inc i) plain-start backticks acc)
-              :else
-              (let [{:keys [end section]} (scan-at lines i)]
-                (cond
-                  section (recur (inc end) (inc end) nil (conj (flush acc) (assoc section :text (join i (inc end)))))
-                  end     (recur (inc end) plain-start nil acc)
-                  :else   (recur (inc i) plain-start nil acc))))))))))
+              section (recur (inc end) (inc end) (conj (flush acc) (assoc section :text (join i (inc end)))))
+              end     (recur (inc end) plain-start acc)
+              :else   (recur (inc i) plain-start acc))))))))
 
 (defn- latest-descriptions
   "A map of each section key to the text of its latest full section in `texts`, which are in message order."

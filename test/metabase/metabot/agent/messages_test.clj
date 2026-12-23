@@ -656,13 +656,16 @@
                                                   :database_schema "PUBLIC" :description nil}]})]
         (is (str/includes? block (escaped section-like-sql)))
         (is (str/includes? block (same-orders-line)))))
-    (testing "SQL with a line of backticks before the lines that look like a section stays as written"
+    (testing "SQL with a line of backticks stays as written, and the table it uses is still shortened"
       (let [sql   (str/replace-first section-like-sql "SELECT '\n" "SELECT '\n```\n")
-            block (later-block-of {:type       "adhoc"
-                                   :id         "query-1"
-                                   :query      (lib/native-query (mt/metadata-provider) sql)
-                                   :sql_engine "h2"})]
-        (is (str/includes? block (escaped sql)))))
+            block (later-block-of {:type        "adhoc"
+                                   :id          "query-1"
+                                   :query       (lib/native-query (mt/metadata-provider) sql)
+                                   :sql_engine  "h2"
+                                   :used_tables [{:id (mt/id :orders) :type :table :name "ORDERS"
+                                                  :database_schema "PUBLIC" :description nil}]})]
+        (is (str/includes? block (escaped sql)))
+        (is (str/includes? block (same-orders-line)))))
     (testing "the selected text of the code editor stays as written"
       (let [block (later-block-of {:type    "code_editor"
                                    :buffers [{:id        "buffer-1"
@@ -680,6 +683,27 @@
             v2    (str/replace v1 "### Description" "### Description\nA changed description.")
             block (orders-block [v1 v2] false)]
         (is (not= v1 v2))
+        (is (str/includes? block v1))
+        (is (not (str/includes? block "earlier in this conversation")))))))
+
+(deftest later-turn-block-keeps-a-table-described-again-after-sql-with-backticks-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (testing "turn 2 shows SQL with a line of backticks, then a changed ORDERS: turn 3 describes ORDERS in full"
+      (let [v1     (orders-section)
+            v2     (str/replace v1 "### Description" "### Description\nA changed description.")
+            turn-2 (user-context/format-viewing-context
+                    {:user_is_viewing [{:type        "adhoc"
+                                        :id          "query-2"
+                                        :query       (lib/native-query (mt/metadata-provider)
+                                                                       "SELECT TOTAL, '\n```\n' AS NOTE\nFROM ORDERS")
+                                        :sql_engine  "h2"
+                                        :used_tables [{:id (mt/id :orders) :type :table :name "ORDERS"
+                                                       :database_schema "PUBLIC" :description nil}]}]})
+            block  (orders-block [(str "<context>\n" v1 "\n</context>\nHi")
+                                  (str "<context>\n" (str/replace turn-2 v1 v2) "\n</context>\nAnd this?")]
+                                 false)]
+        (is (not= v1 v2))
+        (is (str/includes? turn-2 v1))
         (is (str/includes? block v1))
         (is (not (str/includes? block "earlier in this conversation")))))))
 
