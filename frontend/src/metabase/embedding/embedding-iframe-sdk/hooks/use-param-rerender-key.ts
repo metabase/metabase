@@ -28,6 +28,8 @@ export const useParamRerenderKey = (settings: SdkIframeEmbedSettings) =>
             initialParameters: settings.initialSqlParameters,
             hiddenParameters: settings.hiddenParameters,
             token: settings.token,
+            // a question reads the allowlist only while it loads
+            allowedCustomVisualizations: settings.allowedCustomVisualizations,
           },
         }),
       )
