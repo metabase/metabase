@@ -1406,6 +1406,16 @@ describe("View Header | Filter bar", () => {
   const clickFilterButton = () => userEvent.click(getFilterButton());
   const pressFilterKey = () => userEvent.keyboard("f");
 
+  const setupTracking = () =>
+    jest.spyOn(Analytics, "trackSimpleEvent").mockClear();
+
+  const getOpenedEvents = (
+    trackSimpleEvent: ReturnType<typeof setupTracking>,
+  ) =>
+    trackSimpleEvent.mock.calls
+      .map(([event]) => event)
+      .filter(({ event }) => event === "filter_bar_opened");
+
   const OPEN_CASES = [
     { name: "the button", open: clickFilterButton },
     { name: "the F key", open: pressFilterKey },
@@ -1467,6 +1477,41 @@ describe("View Header | Filter bar", () => {
     await userEvent.keyboard("{Shift>}F{/Shift}");
 
     expect(getFilterButton()).toHaveTextContent(/^Filter$/);
+  });
+
+  it.each([
+    { name: "the button", open: clickFilterButton, source: "filter_button" },
+    { name: "the F key", open: pressFilterKey, source: "keyboard_shortcut" },
+    {
+      name: "Shift+F",
+      open: () => userEvent.keyboard("{Shift>}F{/Shift}"),
+      source: "keyboard_shortcut",
+    },
+  ])("tracks opening a bar from $name", async ({ open, source }) => {
+    const trackSimpleEvent = setupTracking();
+    const card = getSavedGUIQuestionCard();
+    await setupFilterBar({ card });
+
+    await open();
+
+    expect(getOpenedEvents(trackSimpleEvent)).toEqual([
+      {
+        event: "filter_bar_opened",
+        triggered_from: source,
+        target_id: card.id,
+      },
+    ]);
+  });
+
+  it("does not track focusing or collapsing an open bar", async () => {
+    const trackSimpleEvent = setupTracking();
+    await setupFilterBar({ card: getAdHocQuestionCard(FILTERED_GUI_QUESTION) });
+
+    await pressFilterKey();
+    await clickFilterButton();
+
+    expect(getFilterButton()).toHaveTextContent("Show filters");
+    expect(getOpenedEvents(trackSimpleEvent)).toEqual([]);
   });
 
   it("collapses an open bar from the button", async () => {
