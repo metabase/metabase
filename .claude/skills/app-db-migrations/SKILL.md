@@ -7,7 +7,8 @@ description: Add, test, run and roll back application-database (Liquibase) migra
 
 Schema changes to the Metabase application database are Liquibase changesets in YAML under `resources/migrations/`.
 Every changeset in the repository is linted by `./bin/lint-migrations-file.sh` (`mage lint-migrations`); run it before
-pushing.
+pushing. A migration changes rows, never files that users exported: when the table belongs to an exported model, follow
+the `backend-serialization-rules` skill too.
 
 ## Where a new changeset goes
 

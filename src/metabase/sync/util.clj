@@ -91,13 +91,6 @@
 ;; In-JVM only, same scope as `operation->db-ids`.
 (defonce ^:private external-busy-predicates (atom []))
 
-(defn register-busy-predicate!
-  "Register a 0-arity `pred` to be checked before each `do-sync-operation`.
-  `pred` returns nil to permit the sync, or `{:reason \"...\"}` to skip it
-  (logged at WARN by the caller)."
-  [pred]
-  (swap! external-busy-predicates conj pred))
-
 (defn- external-busy []
   (some (fn [p] (p)) @external-busy-predicates))
 
@@ -275,12 +268,16 @@
            e)
          (throw e))))))
 
+(defn fatal-exception?
+  "Whether `e` is a Throwable with an Error or an interrupt in its chain, which no sync step retries past."
+  [e]
+  (boolean (and (instance? Throwable e)
+                (some #(or (instance? Error %) (instance? InterruptedException %)) (u/full-exception-chain e)))))
+
 (defn rethrow-fatal
-  "Throw `result` when it is a Throwable with an Error or an interrupt in its chain, which no sync step retries past,
-  and return it otherwise."
+  "Throw `result` when it is a [[fatal-exception?]], and return it otherwise."
   [result]
-  (if (and (instance? Throwable result)
-           (some #(or (instance? Error %) (instance? InterruptedException %)) (u/full-exception-chain result)))
+  (if (fatal-exception? result)
     (throw result)
     result))
 
@@ -321,6 +318,14 @@
 
 (declare set-initial-database-sync-aborted!)
 
+(defn- log-escaped-error
+  "Logs `e`, which stopped the sync operation that `message` describes: at WARN when the cause is the connection or the
+  customer's environment, else at ERROR."
+  [message e]
+  (if (or (transient-exception? e) (customer-environment-exception? e))
+    (log/warnf "Error in %s: %s" message (ex-message e))
+    (log/errorf "Error in %s: %s" message (ex-message e))))
+
 (mu/defn- do-sync-operation*
   "Shared core of [[do-sync-operation]] and [[do-explicit-sync-operation]]. Runs the sync work `f`
   wrapped in the surrounding machinery (task-history, events, logging, duplicate-op prevention).
@@ -329,32 +334,34 @@
    database  :- ::lib.schema.metadata/database
    message   :- ms/NonBlankString
    f         :- fn?]
-  (if-let [busy (external-busy)]
-    (log/warnf "Skipping %s for database %d: %s"
-               (name operation) (u/the-id database) (:reason busy))
-    (let [run-type (operation->run-type operation)]
-      (task-history/with-task-run (when run-type
-                                    {:run_type    run-type
-                                     :entity_type :database
-                                     :entity_id   (u/the-id database)})
-        (let [sync-fn (with-duplicate-ops-prevented
-                       operation database
-                       (with-sync-events
-                        operation database
-                        (with-start-and-finish-logging
-                         message
-                         (with-db-logging-disabled
-                          (sync-in-context database
-                                           (partial do-with-error-handling (format "Error in sync step %s" message) f))))))
-              result (try
-                       (database-routing/with-anonymous-router-access (sync-fn))
-                       (catch Throwable e
-                         (when (#{:sync :sync-metadata} operation)
-                           (set-initial-database-sync-aborted! database e))
-                         (throw e)))]
-          (when (instance? Throwable result)
-            (analytics/inc! :metabase-sync/failures {:driver (name (:engine database))}))
-          result)))))
+  (driver.u/with-database-log-context database
+    (if-let [busy (external-busy)]
+      (log/warnf "Skipping %s for database %d: %s"
+                 (name operation) (u/the-id database) (:reason busy))
+      (let [run-type (operation->run-type operation)]
+        (task-history/with-task-run (when run-type
+                                      {:run_type    run-type
+                                       :entity_type :database
+                                       :entity_id   (u/the-id database)})
+          (let [sync-fn (with-duplicate-ops-prevented
+                         operation database
+                         (with-sync-events
+                          operation database
+                          (with-start-and-finish-logging
+                           message
+                           (with-db-logging-disabled
+                            (sync-in-context database
+                                             (partial do-with-error-handling (format "Error in sync step %s" message) f))))))
+                result (try
+                         (database-routing/with-anonymous-router-access (sync-fn))
+                         (catch Throwable e
+                           (log-escaped-error message e)
+                           (when (#{:sync :sync-metadata} operation)
+                             (set-initial-database-sync-aborted! database e))
+                           (throw e)))]
+            (when (instance? Throwable result)
+              (analytics/inc! :metabase-sync/failures {:driver (name (:engine database))}))
+            result))))))
 
 (mu/defn do-sync-operation
   "Internal implementation of [[sync-operation]]; use that instead of calling this directly. Runs
@@ -466,11 +473,6 @@
 ;; when they have finished syncing, as well as the corresponding field on the database itself when the entire sync
 ;; is complete (excluding analysis). This powers a UX that displays the progress of the initial sync to the admin who
 ;; added the database, and enables individual tables when they become usable for queries.
-
-#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:dynamic *batch-size*
-  "Size of table update partition."
-  20000)
 
 (defn set-initial-database-sync-complete!
   "Marks initial sync as complete for this database so that this is reflected in the UI, if not already set"
@@ -813,16 +815,6 @@
                          :steps      step-metadata}]
       (log-sync-summary operation database sync-metadata)
       sync-metadata)))
-
-(defn sum-numbers
-  "Similar to a 2-arg call to `map`, but will add all numbers that result from the invocations of `f`. Used mainly for
-  logging purposes, such as to count and log the number of Fields updated by a sync operation. See also
-  `sum-for`, a `for`-style macro version."
-  [f coll]
-  (reduce + (for [item coll
-                  :let [result (f item)]
-                  :when (number? result)]
-              result)))
 
 (defn sum-for*
   "Impl for `sum-for` macro; see its docstring;"

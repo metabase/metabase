@@ -1,0 +1,12 @@
+description: null
+entity_id: denormalized_00000058
+job_tags:
+- entity_id: null
+  position: 0
+  tag_id: tag_00000000000000000
+  unexpected: true
+name: Transform job every key
+schedule: 0 0 0 * * ? *
+ui_display_type: null
+serdes/meta:
+- model: TransformJob

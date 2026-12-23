@@ -1,0 +1,18 @@
+# A Field with its remapping nested in it, named by the path of entities around it.
+name: OLDER
+display_name: Older
+table_id: [Fixture Database, PUBLIC, OLDER]
+base_type: type/Integer
+database_type: INTEGER
+dimensions:
+- name: Older
+  type: external
+  entity_id: older_field_dimension
+  human_readable_field_id: [Fixture Database, PUBLIC, ORDERS, ID]
+  serdes/meta:
+  - {id: older_field_dimension, model: Dimension}
+serdes/meta:
+- {id: Fixture Database, model: Database}
+- {id: PUBLIC, model: Schema}
+- {id: OLDER, model: Table}
+- {id: OLDER, model: Field}

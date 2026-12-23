@@ -5,12 +5,14 @@
   (:require
    [metabase.pulse.db]
    [metabase.pulse.models.pulse]
+   [metabase.pulse.schema]
    [metabase.pulse.update-alerts]
    [potemkin :as p]))
 
 (comment
   metabase.pulse.db/keep-me
   metabase.pulse.models.pulse/keep-me
+  metabase.pulse.schema/keep-me
   metabase.pulse.update-alerts/keep-me)
 
 (p/import-vars
@@ -20,7 +22,10 @@
   card->ref
   maybe-filter-pulse-recipients
   maybe-strip-sensitive-metadata
-  retrieve-pulse]
+  retrieve-pulse
+  retrieve-pulses]
+ [metabase.pulse.schema
+  pulse-channel-cron-string]
  [metabase.pulse.update-alerts
   card-change-invalidates-alerts?
   notify-alerts-deleted!])

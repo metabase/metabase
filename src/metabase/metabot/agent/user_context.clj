@@ -5,10 +5,12 @@
   recent views, user time formatting, and SQL dialect extraction from context."
   (:require
    [clojure.string :as str]
+   [clojure.walk :as walk]
    [medley.core :as m]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema.util :as lib.schema.util]
    [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.query-export :as query-export]
@@ -119,12 +121,20 @@
     (str database_schema "." name)
     name))
 
+(defn- one-line-name
+  "`s` on one line that can't close the `<context>` element around it.
+  Line breaks and invisible characters become `\\uXXXX` escapes; anything else stays as written, since the model
+  copies table and column names into SQL."
+  [s]
+  (some-> s str llm-shape/escape-xml-content (quoting/escape-code-points quoting/invisible-code-point?)))
+
 (defn- format-simple-entity
+  "One entity from its name and description, which other users or the warehouse can write."
   [entity]
   (te/lines
-   (te/field (:type entity) (str (fully-qualified-name entity) " (ID: " (or (:id entity) "-") ")"))
-   (te/field "Description" (:description entity))
-   (te/field "Fields" (some->> (:fields entity) (map :name) (str/join ", ")))))
+   (te/field (:type entity) (str (one-line-name (fully-qualified-name entity)) " (ID: " (or (:id entity) "-") ")"))
+   (te/field "Description" (llm-shape/quoted-description (:description entity)))
+   (te/field "Fields" (some->> (:fields entity) (keep (comp one-line-name :name)) seq (str/join ", ")))))
 
 (defn- dispatch-format-entity [entity] (effective-context-type entity))
 (defmulti format-entity "Format an entity for LLM representation." {:arglists '([entity])} dispatch-format-entity)
@@ -318,7 +328,7 @@
   "The most columns that the ad-hoc query's column list shows."
   100)
 
-(def ^:private columns-header
+(def columns-header
   "The text before the column list. It tells the LLM how to refer to each column."
   (str "Columns the query can use (name, display name, type, and the portable FK of a table column). "
        "Refer to an `[expression]` column, a custom column of this stage, as `[\"expression\", {}, name]`. "
@@ -374,20 +384,6 @@
       [:join join-alias]
       [:source])))
 
-(defn- fair-shares
-  "How many lines each group keeps, for groups of `sizes` that share `limit` lines.
-
-    (fair-shares [150 150 3] 100) ;=> [49 48 3]
-
-  A group smaller than an equal share keeps all its lines, and its unused lines go to the other groups. The
-  lines that do not divide evenly go to the first groups that are still cut."
-  [sizes limit]
-  (let [used        (fn [level] (reduce + (map #(min % level) sizes)))
-        level       (last (take-while #(<= (used %) limit) (range (inc limit))))
-        spare       (- limit (used level))
-        extra-line? (set (take spare (keep-indexed (fn [i size] (when (> size level) i)) sizes)))]
-    (into [] (map-indexed (fn [i size] (if (extra-line? i) (inc level) (min size level)))) sizes)))
-
 (defn- hidden-count-line
   "The line that counts the `hidden` columns of a cut group.
 
@@ -417,7 +413,7 @@
           one-group? (= 1 (count groups))
           shares     (if (<= (count columns) max-listed-columns)
                        (map count groups)
-                       (fair-shares (map count groups) max-listed-columns))]
+                       (metabot.u/fair-shares (map count groups) max-listed-columns))]
       (te/lines (map (fn [group share]
                        (let [hidden (- (count group) share)]
                          [(map #(column-line query %) (take share group))
@@ -540,6 +536,40 @@
          :columns     (when lib-query
                         (permitted-column-list lib-query))}))))
 
+(def ^:private query-noise-keys
+  "The keys that two equal queries can differ in: the browser and the server each add their own."
+  [:lib/uuid :base-type :effective-type :ident])
+
+(defn comparable-query
+  "`query` normalized to MBQL 5, without its metadata provider and without the keys in [[query-noise-keys]], or nil
+  when it cannot be normalized. Two queries are the same query when their comparable forms are equal.
+
+  An aggregation ref names its aggregation by position, not by uuid, because a copy of the query can have new uuids."
+  [query]
+  (try
+    ;; Strict, so that a failure throws here and logs no error. An empty query normalizes to `{}` without a throw.
+    (some->> (some-> (lib-be/normalize-query nil query {:strict? true}) not-empty (dissoc :lib/metadata))
+             ;; Before the uuids go: a stage finds the position of each aggregation from its uuid.
+             (walk/postwalk #(cond-> %
+                               (and (map? %) (= :mbql.stage/mbql (:lib/type %)))
+                               lib.schema.util/indexed-aggregation-refs-for-stage))
+             (walk/postwalk #(if (map? %) (apply dissoc % query-noise-keys) %)))
+    (catch Exception e
+      (log/debug e "Cannot compare a query")
+      nil)))
+
+(defn- built-query-line
+  "The line that names the query and the chart that Metabot built, for an ad-hoc `item` that views that query, or nil.
+  The item says so with a `:built_query` map of `:query-id` and `:chart-id` (see
+  [[metabase.metabot.agent.messages/render-context-block]]). The chart type is the one on screen now."
+  [{:keys [built_query chart_configs]}]
+  (when-let [{:keys [query-id chart-id]} built_query]
+    (let [chart-type (some-> chart_configs first :display_type name not-empty)]
+      (if chart-id
+        (str "This is chart " chart-id (when chart-type (str " (" chart-type ")"))
+             ", which you built in this conversation. The query is the same as query " query-id ".")
+        (str "This query is the same as query " query-id ", which you built in this conversation.")))))
+
 ;; Format adhoc query (notebook editor) viewing context.
 (defmethod format-entity "adhoc"
   [item]
@@ -551,7 +581,9 @@
                 (te/field "Database ID" (get-in item [:query :database]))
                 source-card
                 metrics
-                (te/field "Query" text)
+                ;; Only a query that the permission check cleared for this user gets the line.
+                (or (when text (built-query-line item))
+                    (te/field "Query" text))
                 (when columns
                   (te/lines columns-header columns ""))
                 (when-let [config-ids (format-chart-config-ids item)]
@@ -574,7 +606,9 @@
                  (when-let [{:keys [start end text]} selection]
                    (te/lines
                     (te/field "Selected lines" (str (:line start) "-" (:line end)))
-                    (te/field "Selected text" text))))))))
+                    ;; In a code block, so that nothing in it is read as an item description (see
+                    ;; `metabase.metabot.agent.described-sections`).
+                    (te/field "Selected text" (te/code text (:language source))))))))))
 
 (defn format-viewing-context
   "Format user's current viewing context.

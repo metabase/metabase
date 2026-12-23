@@ -10,6 +10,7 @@ export function ContentDiagnosticsUpsellPage() {
     <BaseUpsellPage
       campaign="monitor-content-diagnostics"
       location="monitor-content-diagnostics-page"
+      feature="content_diagnostics"
       header={t`Content diagnostics`}
       title={t`Find and clean up stale content without hunting it down`}
       description={t`Surface questions and dashboards that have gone stale so you can keep your instance clean and tidy.`}

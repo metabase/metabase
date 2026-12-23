@@ -3432,7 +3432,7 @@
   (testing (str "BOT-2656: a refresh token issued before 0.67 can hold scopes of the removed Agent API. They are not "
                 "removed from stored tokens. Eleven are no longer registered, and a refresh treats them as any other "
                 "scope that is not registered. A token that holds them gets no access from them, see "
-                "`metabase.mcp.v2.api-test/removed-agent-api-scopes-reach-nothing-test`.")
+                "`metabase.mcp.v2.api-test/retired-scopes-reach-nothing-test`.")
     (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
                                        oauth-server-dynamic-registration-enabled true]
       (t2/with-transaction [_conn nil {:rollback-only true}]

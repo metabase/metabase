@@ -58,7 +58,7 @@
   (let [counted (atom [])
         ctx     (fn [caller] (assoc (search-context :search.engine/appdb) :telemetry-caller caller))]
     (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! counted conj (vec args)))]
-      (instrumentation/with-stage (ctx :mcp) :page (constantly {:data []}))
+      (instrumentation/with-stage (ctx :mcp) :page (constantly []))
       (is (thrown? ArithmeticException (instrumentation/with-stage (ctx :metabot) :enrich #(/ 1 0))))
       (instrumentation/with-stage (ctx :metabot) :queue (constantly nil))
       ;; Not counted: stages that overlap the summed ones, and a search with no instrumented caller.

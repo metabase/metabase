@@ -1,0 +1,15 @@
+name: Metabot every key
+description: text
+entity_id: dangling_000000000028
+serdes/meta:
+- model: Metabot
+collection_id: missing_0000000000345
+prompts:
+- card_id: missing_0000000000346
+  entity_id: metabotprompt_0000100
+  model: keyword
+  prompt: text
+- card_id: card_0000000000000000
+  entity_id: metabotprompt_0000101
+  model: keyword
+  prompt: text

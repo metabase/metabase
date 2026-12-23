@@ -20,8 +20,9 @@
   ephemeral cached-snapshot record, not a first-class serdes entity — so exporting the integer
   verbatim would, on import, either dangle or silently resolve to an unrelated instance's
   snapshot. Dropping it degrades a static (snapshot-backed) embed to a live embed of the Card,
-  which travels and renders the same query."
-  [:stored_result_id])
+  which travels and renders the same query. `:host_data` describes that snapshot, by the ids of its queries and the
+  Fields it is filtered on."
+  [:stored_result_id :host_data])
 
 (defn- serdes-rewritable-node?
   "The AST nodes whose ids serdes rewrites between database ids and entity ids.
@@ -47,15 +48,19 @@
   (let [id-of (fn [model] (some #(when (= model (:model %)) (:id %)) path))]
     [(id-of "Database") (id-of "Schema") (id-of "Table")]))
 
+(defn- without-local-ids
+  "`node` without the [[local-id-card-embed-attrs]] when it is a cardEmbed."
+  [{:keys [type] :as node}]
+  (cond-> node
+    (= prose-mirror/card-embed-type type) (update :attrs #(apply dissoc % local-id-card-embed-attrs))))
+
 (defn- walk-export-node
   "`node`, a cardEmbed or smartLink, with its database id replaced by the path of the entity it names, which `visit`
   resolves, or unchanged when that entity no longer exists."
   [visit {{:keys [model] :or {model "card"}} :attrs type :type :as node}]
   (let [id-key       (if (= prose-mirror/smart-link-type type) :entityId :id)
         id           (prose-mirror/node-entity-id node)
-        node         (cond-> node
-                       (= prose-mirror/card-embed-type type)
-                       (update :attrs #(apply dissoc % local-id-card-embed-attrs)))
+        node         (without-local-ids node)
         serdes-model (model->serdes-model model)
         path         (when (and id serdes-model)
                        (if (= serdes-model "Table")
@@ -74,7 +79,8 @@
   "`node`, a cardEmbed or smartLink, with the path it names replaced by the id `visit` resolves it to, or unchanged
   when that entity is missing."
   [visit {:keys [attrs type] :as node}]
-  (let [id-key                        (if (= prose-mirror/smart-link-type type) :entityId :id)
+  (let [node                          (without-local-ids node)
+        id-key                        (if (= prose-mirror/smart-link-type type) :entityId :id)
         path                          (get attrs id-key)
         {:keys [model] entity-id :id} (when (sequential? path) (last path))
         id                            (cond
@@ -125,18 +131,21 @@
     ;; NOTE: unlike the readers below, this feeds `deserialization-dependencies`, which runs on the already-serialized
     ;; form where `:entityId` is a serdes path (a vector of {:model :id} maps), not a raw id — so it is not guarded
     ;; with `node-entity-id` here.
-    (set (prose-mirror/collect-ast (update document :document prose-mirror/normalize-document)
-                                   (fn document-deps [{:keys [type attrs]}]
-                                     (cond
-                                       (and (= prose-mirror/smart-link-type type)
-                                            (contains? model->serdes-model (:model attrs)))
-                                       (:entityId attrs)
+    ;; A node whose entity was gone at the export keeps its local id, which names no entity.
+    (into #{}
+          (filter sequential?)
+          (prose-mirror/collect-ast (update document :document prose-mirror/normalize-document)
+                                    (fn document-deps [{:keys [type attrs]}]
+                                      (cond
+                                        (and (= prose-mirror/smart-link-type type)
+                                             (contains? model->serdes-model (:model attrs)))
+                                        (:entityId attrs)
 
-                                       (= prose-mirror/card-embed-type type)
-                                       (:id attrs)
+                                        (= prose-mirror/card-embed-type type)
+                                        (:id attrs)
 
-                                       :else
-                                       nil))))))
+                                        :else
+                                        nil))))))
 
 (defn- path-key
   "The `[model ref]` of the entity a document names by `path`."

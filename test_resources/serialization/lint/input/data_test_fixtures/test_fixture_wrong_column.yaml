@@ -1,0 +1,12 @@
+columns:
+- cast_type: text
+  name: column_4
+creator_id: user@example.com
+entity_id: malformed_00000000111
+format: rows
+name: Test fixture every key
+rows:
+- column_0:
+    unexpected: true
+serdes/meta:
+- model: TestFixture

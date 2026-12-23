@@ -57,6 +57,9 @@
                                                    :fingerprint {:global {:distinct-count 10 :nil% 0.0}
                                                                  :type   {:type/Number {:min 1.0 :max 9.5}}}
                                                    :fingerprint_version 5
+                                                   :fingerprint_origin {:source :sample :method :unspecified
+                                                                        :row-count 7
+                                                                        :collected-at "2026-01-02T03:04:05Z"}
                                                    :last_analyzed #t "2026-01-02T03:04:05Z"
                                                    :dimension_interestingness 0.25
                                                    :data_sensitivity :PUBLIC}
@@ -127,6 +130,21 @@
       (is (=? {:tables_inserted 0 :tables_updated 0 :tables_unchanged 1 :fields_inserted 0 :fields_updated 0}
               counts))
       (is (= [] (writes statements))))))
+
+(deftest a-fingerprint-origin-merges-without-the-keys-this-version-does-not-know-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (let [entry (update-in orders-entry [:fields 1] assoc
+                           :fingerprint {:global {:distinct-count 10}}
+                           :fingerprint_version 5
+                           :fingerprint_origin {:source "sample" :row-count 7 :later-key {:raw "1=1"}})]
+      (merge! db-id [entry])
+      (let [total-id (:id (field-row (:id (table-row db-id "orders")) "total"))]
+        (is (= {total-id {:source :sample :row-count 7}} (field/fingerprint-origins [total-id])))
+        (testing "a merge that changes only the Table does not write the Field again"
+          (is (=? {:tables_updated 1 :fields_updated 0} (merge! db-id [(assoc entry :description "Changed")]))))
+        (testing "a merge of an entry without an origin clears it"
+          (merge! db-id [(update-in entry [:fields 1] dissoc :fingerprint_origin)])
+          (is (= {} (field/fingerprint-origins [total-id]))))))))
 
 (deftest a-changed-entry-updates-its-table-in-place-test
   (mt/with-temp [:model/Database {db-id :id} {}]
@@ -503,12 +521,14 @@
                                     :fingerprint {:global {:distinct-count 10}
                                                   :type   {:type/Number {:min 1.0 :max 9.5}}}
                                     :fingerprint_version 5
+                                    :fingerprint_origin {:source "sample"}
                                     :last_analyzed "2026-01-02T03:04:05Z")])
           (testing "the sender's other values arrive"
             (is (=? {:description "Changed"} (field-row table-id "total"))))
           (testing "the Field stays sensitive, and takes none of the sender's analysis of its column"
             (is (=? {:visibility_type :sensitive :fingerprint nil :fingerprint_version 0 :last_analyzed nil}
-                    (field-row table-id "total"))))
+                    (field-row table-id "total")))
+            (is (= {} (field/fingerprint-origins [total-id]))))
           (testing "and its settings row marks it as sensitive"
             (is (=? {:visibility_type :sensitive}
                     (t2/select-one :model/FieldUserSettings :field_id total-id)))))))))

@@ -20,11 +20,11 @@
 (set! *warn-on-reflection* true)
 
 (defn- sandboxed?
-  [database-or-id rows]
+  [database-or-id]
   (when api/*current-user-id*
-    (sandbox.api.util/sandboxed-user-for-db? (u/id database-or-id) (delay rows))))
+    (sandbox.api.util/sandboxed-user-for-db? (u/id database-or-id))))
 
-(defn- enforce-impersonations?
+(defn enforce-impersonations?
   "Given a list of Connection Impersonation policies and a list of permission group IDs that the current user is in,
   returns a Boolean indicating whether the policies should be enforced. They are not enforced if any of the *other*
   groups the user is in provide unrestricted data access to the DB."
@@ -51,25 +51,21 @@
          (qp.store/cached-fn [::impersonation-exists-for-db db-id] lookup)
          (lookup))))))
 
-(defn group-ids-and-impersonations
-  "The IDs of the groups of the user with `user-id`, and the ConnectionImpersonations of those groups, as
-  `{:group-ids #{...} :impersonations [...]}`."
-  [user-id]
-  (let [group-ids (impersonation.db/group-ids-for-user user-id)]
-    {:group-ids      group-ids
-     :impersonations (when (seq group-ids)
-                       (impersonation.db/impersonations-for-groups group-ids))}))
-
-(defn- current-user-group-ids-and-impersonations
-  "[[group-ids-and-impersonations]] of the current user, or nil when no user is bound."
-  []
+(defn- impersonations-for-current-user-and-db
+  "The current user's group IDs and their ConnectionImpersonations on the Database with `db-id`."
+  [db-id]
   (when-let [user-id api/*current-user-id*]
-    (if (qp.store/initialized?)
-      ;; once per query run, like [[impersonation-enabled-for-db?]]; the key holds the user because a caller that
-      ;; binds the QP store itself can run several queries in it
-      #_{:clj-kondo/ignore [:deprecated-var]}
-      (qp.store/cached-fn [::group-ids-and-impersonations user-id] #(group-ids-and-impersonations user-id))
-      (group-ids-and-impersonations user-id))))
+    (let [lookup (fn []
+                   (let [group-ids (impersonation.db/group-ids-for-user user-id)]
+                     {:group-ids           group-ids
+                      :conn-impersonations (when (seq group-ids)
+                                             (impersonation.db/impersonations-for-groups-and-database group-ids db-id))}))]
+      (if (qp.store/initialized?)
+        ;; once per query run, like [[impersonation-enabled-for-db?]]; the key holds the user because a caller that
+        ;; binds the QP store itself can run several queries in it
+        #_{:clj-kondo/ignore [:deprecated-var]}
+        (qp.store/cached-fn [::impersonations-for-user-and-db db-id user-id] lookup)
+        (lookup)))))
 
 (defn enforced-impersonations-for-db
   "Returns the connection impersonation policies which should be enforced for the provided DB for the current user, if
@@ -80,10 +76,8 @@
   Note: this returns a list of policies. Typically a user should only be in one group with an impersonation policy at a time,
   but there may be policies in multiple groups if they use the same user attribute."
   [db-or-id]
-  (let [{:keys [group-ids impersonations] :as rows} (current-user-group-ids-and-impersonations)
-        db-id                                       (u/the-id db-or-id)
-        conn-impersonations                         (filterv #(= db-id (:db_id %)) impersonations)]
-    (when (and (seq conn-impersonations) (sandboxed? db-or-id rows))
+  (let [{:keys [group-ids conn-impersonations]} (impersonations-for-current-user-and-db (u/the-id db-or-id))]
+    (when (and (seq conn-impersonations) (sandboxed? db-or-id))
       (throw (ex-info (tru "Conflicting sandboxing and impersonation policies found.")
                       {:user-id api/*current-user-id*
                        :database-id (u/id db-or-id)})))
@@ -94,7 +88,10 @@
 (defn connection-impersonation-role
   "Fetches the database role that should be used for the current user, if connection impersonation is in effect.
   Returns `nil` if connection impersonation should not be used for the current user. Throws an exception if multiple
-  conflicting connection impersonation policies are found, or the role is not a single string."
+  conflicting connection impersonation policies are found, or the role is not a single string.
+
+  Each error about the role has `:conn-impersonations` in its data, and its message does not hold the value of the user
+  attribute: the permission check shows that message to an admin and to an LLM."
   [database-or-id]
   (when (and database-or-id (not api/*is-superuser?*))
     (let [conn-impersonations  (enforced-impersonations-for-db database-or-id)

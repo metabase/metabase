@@ -1,0 +1,6 @@
+name: Collection snippets
+entity_id: snippets_000000000000
+slug: collection_snippets
+namespace: snippets
+serdes/meta:
+- model: Collection

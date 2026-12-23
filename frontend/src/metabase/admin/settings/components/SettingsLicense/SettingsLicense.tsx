@@ -1,18 +1,14 @@
 import { t } from "ttag";
 
 import { ExternalLink } from "metabase/common/components/ExternalLink";
-import { useSelector } from "metabase/redux";
-import type { State } from "metabase/redux/store";
-import { getUpgradeUrl } from "metabase/selectors/settings";
+import { useUpgradeUrl } from "metabase/common/hooks";
 import { SettingHeader, SettingsSection } from "metabase/settings-components";
 import { Box, Button, Divider, Flex, Text } from "metabase/ui";
 
 import { ExplorePlansIllustration } from "./ExplorePlansIllustration";
 
 export const SettingsLicense = () => {
-  const upgradeUrl = useSelector((state: State) =>
-    getUpgradeUrl(state, { utm_content: "license" }),
-  );
+  const upgradeUrl = useUpgradeUrl({ location: "license" });
 
   return (
     <SettingsSection>

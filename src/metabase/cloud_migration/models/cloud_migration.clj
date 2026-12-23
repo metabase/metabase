@@ -56,8 +56,9 @@
                 ;; Cards need to able to update their last used at timestamp, but we don't want to create
                 ;; new cards or update other fields.
                 :model/Card #{:id :last_used_at :updated_at}
-                ;; Reading filter values stamps last_used_at so sync knows the values are in use.
-                :model/FieldValues #{:last_used_at :updated_at}
+                ;; Reading filter values stamps last_used_at so sync knows the values are in use, and reading an
+                ;; inactive list again from the warehouse stamps last_scanned_at.
+                :model/FieldValues #{:last_used_at :last_scanned_at :updated_at}
                 ;; OAuth clients such as MCP need to exchange codes and refresh tokens.
                 :model/OAuthClientEvent :all
                 :model/OAuthAuthorizationCode :all

@@ -2,10 +2,7 @@
   "Malli schemas for the data-apps module."
   (:require
    [clojure.string :as str]
-   [malli.util :as mut]
-   [metabase.actions.schema :as actions.schema]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.lib.schema.test-spec :as lib.schema.test-spec]
    [metabase.models.schema :as models.schema]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
@@ -20,6 +17,14 @@
 (def ^:private reserved-slugs
   "Slugs that collide with literal `/api/ee/apps/*` sub-routes, so an app with one would be unreachable."
   #{"repo-status" "generate"})
+
+(def ^:private reserved-export-names
+  "The names a generated file cannot export: the reserved words of JavaScript, and the functions the file imports. The
+  CLI keeps a copy of this list."
+  #{"arguments" "await" "break" "case" "catch" "class" "const" "continue" "debugger" "default" "defineAction"
+    "defineQuery" "delete" "do" "else" "enum" "eval" "export" "extends" "false" "finally" "for" "function" "if"
+    "implements" "import" "in" "instanceof" "interface" "let" "new" "null" "package" "private" "protected" "public"
+    "return" "static" "super" "switch" "this" "throw" "true" "try" "typeof" "var" "void" "while" "with" "yield"})
 
 (defn- trim [x]
   (cond-> x (string? x) str/trim))
@@ -43,6 +48,12 @@
    [:string {:max 100}]
    [:re #"^[a-z0-9]+(?:-[a-z0-9]+)*(?![\s\S])"]
    [:fn {:error/message "must not be a reserved slug"} (complement reserved-slugs)]])
+
+(mr/def ::export-name
+  "A name that a generated TypeScript file can export."
+  [:and
+   [:re {:error/message "must be a JavaScript identifier"} #"\A[A-Za-z_$][A-Za-z0-9_$]*\z"]
+   [:fn {:error/message "must not be a reserved name"} (complement reserved-export-names)]])
 
 (mr/def ::name
   "A data app's name, which people see."
@@ -84,7 +95,7 @@
    bytes?
    [:fn {:error/message "must be less than 10 MiB"} #(<= (alength ^bytes %) max-bundle-bytes)]])
 
-(def ^:private properties
+(def ^:private data-app-properties
   "The schema of each property of a DataApp, with the keys that hydration and serialization add."
   {:id                     ms/PositiveInt
    :entity_id              ms/NanoIdString
@@ -103,12 +114,13 @@
    :serdes/meta            ::models.schema/external-meta
    :collection             ::lib.schema.id/collection
    :path                   ::bundle-path
-   :serdes/resources       [:map-of :string [:maybe :string]]})
+   :serdes/resources       [:map-of :string [:maybe :string]]
+   :allowed_actions        [:sequential {:default []} [:ref ::external-data-app-action]]})
 
 (mr/def ::data-app
   "A DataApp as selected from the app DB: every column of `:data_app`."
   (mu/map-of
-   properties
+   data-app-properties
    {:required         [:id]
     :optional         [:entity_id :bundle :bundle_hash :enabled :created_at :updated_at :resource_collection_id]
     :optional-not-nil [:slug :name :allowed_hosts :bundle_path :description :version]}))
@@ -125,8 +137,8 @@
    [:preview ::data-app-preview]])
 
 (def ^:private unnormalized-properties
-  "The [[properties]] as a caller gives them, before the hooks of the model normalize them."
-  (assoc properties
+  "The [[data-app-properties]] as a caller gives them, before the hooks of the model normalize them."
+  (assoc data-app-properties
          :slug          :string
          :name          :string
          :allowed_hosts [:sequential :string]
@@ -152,32 +164,40 @@
     :optional [:entity_id :allowed_hosts :bundle :enabled :created_at :updated_at :description :version
                :resource_collection_id]}))
 
-(mr/def ::query-stage-spec
-  "A stage of a Lib test query spec with only what a data app's question may hold, as the card hooks check it: a table
-  source, and no joins or custom expressions."
-  [:merge
-   (mut/select-keys ::lib.schema.test-spec/test-stage-spec [:fields :filters :aggregations :breakouts :order-bys :limit])
-   [:map {:closed true}
-    [:source [:ref ::lib.schema.test-spec/test-table-source-spec]]]])
-
-(mr/def ::query-spec
-  "A Lib test query spec of a data app's question: one stage."
-  [:map {:closed true}
-   [:stages [:tuple [:ref ::query-stage-spec]]]])
-
-(mr/def ::action-spec
-  "An action of a data app: an implicit action of `kind` on a table."
-  [:map {:closed true}
-   [:kind  ::actions.schema/implicit-action.kind]
-   [:table [:map {:closed true}
-            [:id ::lib.schema.id/table]]]])
-
 (mr/def ::external-data-app
   "A DataApp as serialization writes it, with portable references in place of ids, its bundle path under the key of its
-  manifest, and its bundle as a resource file."
+  manifest, its bundle as a resource file, and the actions it opts in to."
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
-    properties
-    {:required         [:entity_id :slug :name :path :version :allowed_hosts]
+    data-app-properties
+    {:required         [:entity_id :slug :name :path :version :allowed_hosts :allowed_actions]
      :optional         [:serdes/meta :collection]
      :optional-not-nil [:description :serdes/resources]})])
+
+(def ^:private data-app-action-properties
+  "The schema of each property of a DataAppAction, with the keys that serialization adds."
+  {:id          ms/PositiveInt
+   :data_app_id ms/PositiveInt
+   :action_id   ::lib.schema.id/action
+   :serdes/meta ::models.schema/external-meta})
+
+(mr/def ::data-app-action
+  "A DataAppAction as selected from the app DB: an action of the data actions namespace that a data app may run."
+  (mu/map-of
+   data-app-action-properties
+   {:required [:id]
+    :optional [:data_app_id :action_id]}))
+
+(mr/def ::data-app-action.create
+  "What creating a DataAppAction takes: its DataApp and its Action."
+  (mu/map-of
+   data-app-action-properties
+   {:required [:data_app_id :action_id]}))
+
+(mr/def ::external-data-app-action
+  "A DataAppAction as serialization writes it in its data app, with a portable reference in place of the id."
+  [:schema {:registry lib.schema.id/external-registry}
+   (mu/map-of
+    data-app-action-properties
+    {:required [:action_id]
+     :optional [:serdes/meta]})])

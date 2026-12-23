@@ -28,9 +28,10 @@
              (resolve/entity-ids store :model/Collection #{coll-id Integer/MAX_VALUE}))))))
 
 (deftest database-refs-test
-  (mt/with-temp [:model/Database {db-id :id} {:name "serdes-db"}]
-    (is (= {db-id "serdes-db" Integer/MAX_VALUE nil}
-           (resolve/database-refs store #{db-id Integer/MAX_VALUE})))))
+  (testing "exports the names of existing Databases, leaving out missing ones"
+    (mt/with-temp [:model/Database {db-id :id} {:name "serdes-db"}]
+      (is (= {db-id "serdes-db"}
+             (resolve/database-refs store #{db-id Integer/MAX_VALUE}))))))
 
 (deftest table-refs-test
   (mt/with-temp [:model/Database {db-id :id}       {:name "serdes-db"}

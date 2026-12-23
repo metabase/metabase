@@ -1,11 +1,13 @@
 export { FormulaEditor } from "./FormulaEditor";
-export { trackFormulaBarOpened } from "./analytics";
+export { trackFormulaBarOpened, trackFormulaBarSubmitted } from "./analytics";
 export type {
   FormulaBarTriggerLocation,
   FormulaBarOpenedEventDetail,
 } from "./analytics";
 export type {
   FormulaEditorProps,
+  FormulaPosition,
+  FormulaRename,
   FormulaSourceStatus,
   NamedExpression,
   StageExpression,
@@ -15,4 +17,7 @@ export {
   findExpression,
   getFormulaColumns,
   isDefaultFormulaName,
+  renameAggregationDependents,
+  renameDependentFormulas,
+  renameFormula,
 } from "./utils";

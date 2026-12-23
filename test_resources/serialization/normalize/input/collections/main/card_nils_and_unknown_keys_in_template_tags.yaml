@@ -1,0 +1,53 @@
+name: Card metric
+entity_id: denormalized_00000015
+creator_id: user@example.com
+dataset_query:
+  stages:
+  - collection: text
+    native: []
+    params: []
+    projections:
+    - field
+    - date
+    template-tags:
+    - alias: text
+      default:
+      - field
+      - date
+      display-name: text
+      field-id:
+      - Fixture Database
+      - null
+      - EVENTS
+      - PAYLOAD
+      - KIND
+      id: 00000000-0000-4000-8000-000000000001
+      name: tag 1
+      required: false
+      sectionid: text
+      type: temporal-unit
+      unexpected: true
+    - alias: text
+      default:
+      - field
+      - date
+      display-name: text
+      field-id:
+      - Fixture Database
+      - null
+      - EVENTS
+      - PAYLOAD
+      - KIND
+      id: 00000000-0000-4000-8000-000000000001
+      name: tag 6
+      options:
+        case-sensitive: false
+        include-current: false
+        unexpected: true
+      required: false
+      sectionid: text
+      type: dimension
+      widget-type: none
+    lib/type: mbql.stage/native
+serdes/meta:
+- model: Card

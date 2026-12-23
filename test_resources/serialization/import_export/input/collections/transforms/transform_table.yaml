@@ -1,0 +1,36 @@
+creator_id: user@example.com
+entity_id: transform_00000000004
+indexes: []
+name: Transform table
+source:
+  query:
+    database: Fixture Database
+    stages:
+    - filters:
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+      - - segment
+        - {}
+        - segment_0000000000000
+      source-table:
+      - Fixture Database
+      - PUBLIC
+      - ORDERS
+      lib/type: mbql.stage/mbql
+    lib/type: mbql/query
+  type: query
+source_database_id: Fixture Database
+tags: []
+target:
+  database: Fixture Database
+  name: transform_4
+  schema: text
+  type: table
+serdes/meta:
+- model: Transform

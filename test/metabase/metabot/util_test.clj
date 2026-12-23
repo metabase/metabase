@@ -3,6 +3,15 @@
    [clojure.test :refer :all]
    [metabase.metabot.util :as metabot.u]))
 
+(deftest ^:parallel fair-shares-test
+  (testing "a size under an equal share gets all of it, and the others share the rest"
+    (is (= [10 45 45] (metabot.u/fair-shares [10 100 200] 100)))
+    (is (= [49 48 3] (metabot.u/fair-shares [150 150 3] 100))))
+  (testing "sizes that fit get all of them"
+    (is (= [10 20 30] (metabot.u/fair-shares [10 20 30] 100))))
+  (testing "the part that does not divide evenly goes to the first sizes that are cut"
+    (is (= [34 33 33] (metabot.u/fair-shares [50 50 50] 100)))))
+
 (deftest ^:parallel apply-application-name-inflected-form-test
   (testing "a word that starts with Metabase and goes on with a case ending gets the name"
     (is (= "Slack ei ole yhdistetty Betamaseen."

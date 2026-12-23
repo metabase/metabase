@@ -130,11 +130,6 @@
   [pulse-id :- ::lib.schema.id/pulse]
   (t2/select-one-pk :model/Pulse :id pulse-id))
 
-(mu/defn pulse-id-of-channel
-  "The id of the Pulse of the PulseChannel with `pulse-channel-id`, or nil."
-  [pulse-channel-id :- ms/PositiveInt]
-  (t2/select-one-fn :pulse_id :model/PulseChannel :id pulse-channel-id))
-
 (mu/defn unarchived-pulse
   "The unarchived Pulse with `pulse-id`, or nil."
   [pulse-id :- ::lib.schema.id/pulse]
@@ -147,12 +142,15 @@
 
 (mu/defn pulses
   "The dashboard-subscription Pulses (unarchived unless `archived?`), optionally narrowed to `dashboard-id` and/or
-  those with a recipient or creator `user-id`, ordered by lower-cased name."
+  those with a recipient or creator `user-id`, ordered by lower-cased name. With `dashboard-name?`, each Pulse also has
+  the `:dashboard_name` of its Dashboard, nil when it has none."
   [archived?    :- :boolean
    dashboard-id :- [:maybe ::lib.schema.id/dashboard]
-   user-id      :- [:maybe ::lib.schema.id/user]]
+   user-id         :- [:maybe ::lib.schema.id/user]
+   dashboard-name? :- :boolean]
   (t2/select :model/Pulse
-             {:select-distinct [:p.* [[:lower :p.name] :lower-name]]
+             {:select-distinct (cond-> [:p.* [[:lower :p.name] :lower-name]]
+                                 dashboard-name? (conj [:d.name :dashboard_name]))
               :from            [[(t2/table-name :model/Pulse) :p]]
               :left-join       (into
                                 [[(t2/table-name :model/Dashboard) :d] [:= :p.dashboard_id :d.id]]

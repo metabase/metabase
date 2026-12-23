@@ -68,7 +68,7 @@ export function NewSnippetPage() {
 
   useEffect(() => {
     if (savedSnippet) {
-      navigate(Urls.dataStudioSnippet(savedSnippet.id));
+      navigate(Urls.dataStudioSnippet(savedSnippet));
     }
   }, [savedSnippet, navigate]);
 

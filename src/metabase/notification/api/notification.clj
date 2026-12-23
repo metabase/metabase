@@ -10,7 +10,6 @@
    [metabase.channel.settings :as channel.settings]
    [metabase.embedding.util :as embed.util]
    [metabase.events.core :as events]
-   [metabase.models.interface :as mi]
    [metabase.notification.core :as notification]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
@@ -23,8 +22,7 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
-   [toucan2.core :as t2]
-   [toucan2.realize :as t2.realize])
+   [toucan2.core :as t2])
   (:import
    (metabase.notification.write NotificationWrite)))
 
@@ -94,7 +92,7 @@
   "List notifications, with the recipients `viewer` may not see removed. See `GET /` for parameters."
   [viewer {:keys [creator_id creator_or_recipient_id recipient_id card_id payload_type include_inactive legacy-active legacy-user-id]
            :as   filters}]
-  (->> (notification.db/notifications-matching
+  (->> (models.notification/readable-notifications
         {:creator-id               creator_id
          :creator-or-recipient-id  creator_or_recipient_id
          :recipient-id             recipient_id
@@ -104,9 +102,6 @@
          ;; legacy-active and legacy-user-id only used by alert api, will be removed soon
          :legacy-active            legacy-active
          :legacy-user-id           legacy-user-id})
-       (into [] (map t2.realize/realize))
-       mi/readable
-       models.notification/hydrate-notification
        (notification.recipients/visible-notifications viewer (named-recipient-visible filters))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest

@@ -1,6 +1,7 @@
 import { match } from "ts-pattern";
 import _ from "underscore";
 
+import { SIGNED_EMBED_TOKEN_PLACEHOLDER } from "metabase/embedding/constants";
 import { buildEmbedAttributes } from "metabase/embedding/embedding-iframe-sdk-setup/utils/build-embed-attributes";
 import {
   ALLOWED_EMBED_SETTING_KEYS_MAP,
@@ -11,17 +12,16 @@ import type { SdkIframeEmbedSetupExperience } from "metabase/embedding/types";
 import type { SdkIframeEmbedSetupSettings } from "../types";
 
 import { filterEmptySettings } from "./filter-empty-settings";
+import { isQuestionOrDashboardSettings } from "./is-question-or-dashboard-settings";
 
 export function getEmbedSnippet({
   settings,
   instanceUrl,
   experience,
-  guestEmbedSignedTokenForSnippet,
 }: {
   settings: SdkIframeEmbedSetupSettings;
   instanceUrl: string;
   experience: SdkIframeEmbedSetupExperience;
-  guestEmbedSignedTokenForSnippet: string | null;
 }): string {
   // eslint-disable-next-line metabase/no-literal-metabase-strings -- This string only shows for admins.
   return `<script defer src="${instanceUrl}/app/embed.js"></script>
@@ -43,20 +43,21 @@ function defineMetabaseConfig(config) {
 ${getEmbedCustomElementSnippet({
   settings,
   experience,
-  guestEmbedSignedTokenForSnippet,
 })}`;
 }
 
 export function getEmbedCustomElementSnippet({
   settings,
   experience,
-  guestEmbedSignedTokenForSnippet,
 }: {
   settings: SdkIframeEmbedSetupSettings;
   experience: SdkIframeEmbedSetupExperience;
-  guestEmbedSignedTokenForSnippet: string | null;
 }): string {
   const isGuestEmbed = !!settings.isGuest;
+  const tokenPlaceholder =
+    isGuestEmbed && isQuestionOrDashboardSettings(experience, settings)
+      ? SIGNED_EMBED_TOKEN_PLACEHOLDER
+      : null;
 
   const elementName = match(experience)
     .with("dashboard", () => "metabase-dashboard")
@@ -70,7 +71,7 @@ export function getEmbedCustomElementSnippet({
   const attributes = buildEmbedAttributes({
     experience,
     settings,
-    token: guestEmbedSignedTokenForSnippet,
+    token: tokenPlaceholder,
     wrapWithQuotes: true,
   });
 
@@ -79,8 +80,8 @@ export function getEmbedCustomElementSnippet({
     .join(" ");
 
   const customElementSnippetParts = [
-    isGuestEmbed && guestEmbedSignedTokenForSnippet
-      ? `<!--\nTHIS IS THE EXAMPLE!\nNEVER HARDCODE THIS JWT TOKEN DIRECTLY IN YOUR HTML!\n\nFetch the JWT token from your backend and programmatically pass it to the '${elementName}'.\n-->`
+    tokenPlaceholder
+      ? `<!--\n${tokenPlaceholder} is a placeholder.\nReplace it with a token that your backend signs with the embedding secret.\n\nFetch the token from your backend and pass it to the '${elementName}' in your code.\n-->`
       : "",
     `<${elementName}${attributesString.trim() ? ` ${attributesString}` : ""}></${elementName}>`,
   ].filter(Boolean);

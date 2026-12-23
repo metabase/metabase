@@ -58,7 +58,10 @@ export const AgentSuggestionMessage = ({
 
   const url = useLocation();
   const isViewing =
-    url.pathname?.startsWith(getTransformUrl(suggestedTransform)) ?? false;
+    url.pathname != null &&
+    Urls.stripSlugs(url.pathname).startsWith(
+      Urls.stripSlugs(getTransformUrl(suggestedTransform)),
+    );
 
   const isNew = !isViewing && existingTransformId == null;
 
@@ -116,8 +119,9 @@ export const AgentSuggestionMessage = ({
       </Group>
 
       <Collapse
-        in={opened}
+        expanded={opened}
         transitionDuration={0}
+        keepMounted={false}
         transitionTimingFunction="linear"
       >
         {match({ isLoading: isLoading || !isPreviewLoaded, error })
@@ -209,7 +213,7 @@ function useSourceCode(
 
 function getTransformUrl(transform: SuggestedTransform): string {
   return match(transform)
-    .with({ id: P.number }, ({ id }) => Urls.transformEdit(id))
+    .with({ id: P.number }, ({ id, name }) => Urls.transformEdit({ id, name }))
     .with({ source: { type: "python" } }, () => Urls.newPythonTransform())
     .with({ source: { type: "query" } }, () => Urls.newNativeTransform())
     .exhaustive();

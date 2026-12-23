@@ -61,17 +61,13 @@
      dimension
      dimension-target->field-id
      dimensionable-query
-     dimensions-changed?
      dimensions-for-measure
      dimensions-for-metric
      dimensions-for-table
-     extract-persisted-dimensions
      field-ref->key
      get-persisted-dimension-mappings
      get-persisted-dimensions
      group-by-source
-     mappings-changed?
-     reconcile-dimensions-and-mappings
      same-source?
      resolve-dimension-to-field-id]
     [lib-metric.dimension.curated
@@ -91,6 +87,7 @@
      default-dimension
      default-dimensions
      earlier-format-curated-dimensions
+     measure-dimensions
      metric-dimensions]
     [lib-metric.metadata.provider
      database-provider-for-table

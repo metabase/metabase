@@ -1,0 +1,8 @@
+description: Set by a user
+field_id:
+- Fixture Database
+- PUBLIC
+- OLDER
+- OLDER
+serdes/meta:
+- model: FieldUserSettings

@@ -40,7 +40,7 @@
    :name                ::document.name
    :document            ::document.document
    :content_type        [:string {:decode/normalize lib.schema.common/normalize-string-key}]
-   :creator_id          ::lib.schema.id/user
+   :creator_id          ::models.schema/creator-id
    :collection_id       ::lib.schema.id/collection
    :archived            [:boolean {:default false}]
    :archived_directly   [:boolean {:default false}]
@@ -108,9 +108,11 @@
 
 (def ^:private external-registry
   "[[lib.schema.id/external-registry]], plus the serdes paths serialization writes in place of the ids a document's
-  nodes refer to, or the id it keeps when the entity is gone."
+  nodes refer to, or the id it keeps when the entity is gone, and any host data, which only older exports hold and an
+  import drops."
   (assoc lib.schema.id/external-registry
-         ::prose-mirror/node.entity-id [:maybe [:or :int :string ::external-path]]))
+         ::prose-mirror/card-embed.host-data :any
+         ::prose-mirror/node.entity-id       [:maybe [:or :int :string ::external-path]]))
 
 (mr/def ::external-document
   "A Document as serialization writes it, with portable references in place of ids."

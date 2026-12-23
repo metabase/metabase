@@ -1,9 +1,7 @@
 import { MetabaseProvider } from "@metabase/embedding-sdk-react";
 import {
-  type DefinedQuery,
   aggregations,
   breakout,
-  defineQuery,
   filter,
   orderBy,
   useMetabaseQuery,
@@ -14,6 +12,7 @@ import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import { createCard, createTestQuery } from "e2e/support/helpers";
 import {
   DEFAULT_SDK_AUTH_PROVIDER_CONFIG,
+  defineOlderAppQuery,
   mountSdk,
 } from "e2e/support/helpers/embedding-sdk-component-testing";
 import {
@@ -86,10 +85,8 @@ type UseQueryStates = (cardId: number) => {
   fromCard: QueryState;
 };
 
-const asCardQuery = <TQuery extends DefinedQuery>(cardId: number) =>
-  // Public types admit only table sources; the card holds `TQuery`, so its
-  // result columns match.
-  ({ source: { type: "card", id: cardId } }) as unknown as TQuery;
+const asCardQuery = (cardId: number) =>
+  defineOlderAppQuery({ source: { type: "card", id: cardId } });
 
 const describeState = ({ data, error }: QueryState, check: RowCheck) =>
   error
@@ -174,14 +171,14 @@ describe("scenarios > embedding-sdk > query runtime clauses", () => {
   };
 
   it("filters on a result column that a foreign key also makes joinable", () => {
-    const staticQuery = defineQuery({
+    const staticQuery: TestStageWithSourceSpec = {
       source: tableSource,
       aggregations: [aggregations.count()],
       breakouts: [
         breakout(createdAtField, { unit: "month" }),
         breakout(userIdField),
       ],
-    });
+    };
     const dynamicQuery = {
       filters: [filter(createdAtField, ">=", "2024-01-01")],
     };
@@ -189,11 +186,11 @@ describe("scenarios > embedding-sdk > query runtime clauses", () => {
     expectRuntimeClauses({
       staticQuery,
       useQueryStates: (cardId) => ({
-        fromTable: useMetabaseQuery(staticQuery, dynamicQuery),
-        fromCard: useMetabaseQuery(
-          asCardQuery<typeof staticQuery>(cardId),
+        fromTable: useMetabaseQuery(
+          defineOlderAppQuery(staticQuery),
           dynamicQuery,
         ),
+        fromCard: useMetabaseQuery(asCardQuery(cardId), dynamicQuery),
       }),
       check: ({ rawRows }) => {
         const earlier = rawRows.find(
@@ -222,14 +219,14 @@ describe("scenarios > embedding-sdk > query runtime clauses", () => {
         mappedTableIds: [ORDERS_ID],
         columns: [{ name: "count", jsType: "number" as const }],
       };
-      const staticQuery = defineQuery({
+      const staticQuery: TestStageWithSourceSpec = {
         source: tableSource,
         aggregations: [ordersCount],
         breakouts: [
           breakout(productsIdField, { name: "product_id" }),
           breakout(peopleIdField, { name: "people_id" }),
         ],
-      });
+      };
       const dynamicQuery = {
         filters: [filter({ ...peopleIdField, name: "people_id" }, "<", 10)],
       };
@@ -237,11 +234,11 @@ describe("scenarios > embedding-sdk > query runtime clauses", () => {
       expectRuntimeClauses({
         staticQuery,
         useQueryStates: (cardId) => ({
-          fromTable: useMetabaseQuery(staticQuery, dynamicQuery),
-          fromCard: useMetabaseQuery(
-            asCardQuery<typeof staticQuery>(cardId),
+          fromTable: useMetabaseQuery(
+            defineOlderAppQuery(staticQuery),
             dynamicQuery,
           ),
+          fromCard: useMetabaseQuery(asCardQuery(cardId), dynamicQuery),
         }),
         check: ({ rawRows }) => {
           const outside = rawRows.find(
@@ -260,11 +257,11 @@ describe("scenarios > embedding-sdk > query runtime clauses", () => {
     // tell apart.
     const totalSum = aggregations.sum(totalField, { name: "total" });
     const subtotalSum = aggregations.sum(subtotalField, { name: "subtotal" });
-    const staticQuery = defineQuery({
+    const staticQuery: TestStageWithSourceSpec = {
       source: tableSource,
       aggregations: [totalSum, subtotalSum],
       breakouts: [breakout(productIdField)],
-    });
+    };
 
     [
       { aggregation: totalSum, name: "total", index: 1 },
@@ -276,11 +273,11 @@ describe("scenarios > embedding-sdk > query runtime clauses", () => {
         expectRuntimeClauses({
           staticQuery,
           useQueryStates: (cardId) => ({
-            fromTable: useMetabaseQuery(staticQuery, dynamicQuery),
-            fromCard: useMetabaseQuery(
-              asCardQuery<typeof staticQuery>(cardId),
+            fromTable: useMetabaseQuery(
+              defineOlderAppQuery(staticQuery),
               dynamicQuery,
             ),
+            fromCard: useMetabaseQuery(asCardQuery(cardId), dynamicQuery),
           }),
           check: ({ columns, rawRows }) =>
             columns[index]?.name !== name

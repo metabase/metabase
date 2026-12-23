@@ -72,6 +72,7 @@
       (let [og-breakouts (vec (lib/breakouts query))
             og-aggs      (vec (lib/aggregations query))
             og-pivot     (lib.pivot/pivot query)
+            zero-limit?  (= 0 (lib/current-limit query))
             og-order-bys (vec (lib.order-by/order-bys query))
             nfc-set      (set nfc-positions)
             ;; Generate one expression name per nested-field breakout. Prime with visible-column names so
@@ -95,7 +96,8 @@
                              lib/remove-all-breakouts
                              lib/remove-all-aggregations
                              lib.order-by/remove-all-order-bys
-                             (lib.pivot/with-pivot nil))
+                             (lib.pivot/with-pivot nil)
+                             (cond-> zero-limit? (lib.util/update-query-stage -1 dissoc :limit)))
             outer-base   (lib/append-stage inner-only)
             outer-cols   (lib/visible-columns outer-base)
             id->col      (m/index-by :id (filter :id outer-cols))
@@ -145,7 +147,8 @@
                     with-aggs
                     og-order-bys)]
         (cond-> with-order-bys
-          og-pivot (lib.pivot/with-pivot og-pivot))))))
+          og-pivot    (lib.pivot/with-pivot og-pivot)
+          zero-limit? (lib.util/update-query-stage -1 assoc :limit 0))))))
 
 (mu/defn nest-for-pivot :- ::lib.schema/query
   "Preprocessing entry point: applies [[remove-non-aggregation-order-bys]] and (when there are nested-field

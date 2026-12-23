@@ -29,6 +29,8 @@ export type DataTestingPlugin = {
   getActionTestRoutes: () => ReactNode;
   getPublishedTableMeasureTestRoutes: () => ReactNode;
   getDataModelMeasureTestRoutes: () => ReactNode;
+  getTestSuiteRoutes: () => ReactNode;
+  getDataStudioTestFixtureRoutes: () => ReactNode;
 };
 
 const getDefaultPluginDataTesting = (): DataTestingPlugin => ({
@@ -44,6 +46,8 @@ const getDefaultPluginDataTesting = (): DataTestingPlugin => ({
   getActionTestRoutes: () => null,
   getPublishedTableMeasureTestRoutes: () => null,
   getDataModelMeasureTestRoutes: () => null,
+  getTestSuiteRoutes: () => null,
+  getDataStudioTestFixtureRoutes: () => null,
 });
 
 export const PLUGIN_DATA_TESTING = definePluginSlot(

@@ -49,6 +49,7 @@ import { SyncTaskModal } from "../SyncTaskModal";
 
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
+import { LibrarySwitch } from "./LibrarySwitch";
 import { MainCollectionList } from "./MainCollectionList";
 import { MarkOfficialSwitch } from "./MarkOfficialSwitch";
 import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
@@ -57,6 +58,7 @@ import { SyncTypeRadioGroup } from "./SyncTypeRadioGroup";
 import { TenantCollectionList } from "./TenantCollectionList";
 import { TestConnectionButton } from "./TestConnectionButton";
 import { TokenInput } from "./TokenInput";
+import { TransformsSwitch } from "./TransformsSwitch";
 import { TurnOffButton } from "./TurnOffButton";
 import { UnsyncedDependenciesModal } from "./UnsyncedDependenciesModal";
 import { UrlInput } from "./UrlInput";
@@ -70,6 +72,7 @@ import {
 const ROOT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
   id: "root",
   models: ["collection"],
+  "include-library": true,
 };
 
 const TENANT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
@@ -236,7 +239,6 @@ function LoadedSettingsForm({
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
                 hasSyncedContent={hasSyncedContent}
-                hasNonDefaultWorktrees={hasNonDefaultWorktrees}
                 onCancel={onCancel}
               />
             ))
@@ -287,10 +289,7 @@ function PageFormBody({
             titleProps={SETTINGS_CARD_TITLE_PROPS}
             stackProps={SETTINGS_CARD_STACK_PROPS}
           >
-            <SyncTypeRadioGroup
-              hasSyncedContent={hasSyncedContent}
-              hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-            />
+            <SyncTypeRadioGroup hasSyncedContent={hasSyncedContent} />
           </SettingsSection>
         )}
         <SettingsSection
@@ -328,7 +327,6 @@ type ModalFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasSyncedContent: boolean;
-  hasNonDefaultWorktrees: boolean;
   onCancel?: () => void;
 };
 
@@ -337,7 +335,6 @@ function ModalFormBody({
   regularCollections,
   tenantCollections,
   hasSyncedContent,
-  hasNonDefaultWorktrees,
   onCancel,
 }: ModalFormBodyProps) {
   return (
@@ -347,7 +344,6 @@ function ModalFormBody({
           <SyncTypeRadioGroup
             label={t`How do you want to sync with git?`}
             hasSyncedContent={hasSyncedContent}
-            hasNonDefaultWorktrees={hasNonDefaultWorktrees}
           />
         )}
         <ConnectionSection mode={mode} />
@@ -427,10 +423,16 @@ function CollectionsSection({
   tenantCollections,
 }: CollectionsSectionProps) {
   const isTenantsEnabled = useSetting("use-tenants");
+  const library = regularCollections.find(({ type }) => type === "library");
+  const mainCollections = regularCollections.filter(
+    ({ type }) => type !== "library",
+  );
 
   return (
     <>
-      <MainCollectionList collections={regularCollections} />
+      {library && <LibrarySwitch library={library} />}
+      <TransformsSwitch />
+      <MainCollectionList collections={mainCollections} />
       {isTenantsEnabled && (
         <TenantCollectionList collections={tenantCollections} />
       )}

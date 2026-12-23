@@ -22,12 +22,15 @@
    "/api/dashboard/:dashboard-id/dashcard/:dashcard-id/card/:card-id/query"
    "/api/dashboard/:dashboard-id/dashcard/:dashcard-id/card/:card-id/query/:export-format"
    "/api/dataset"
+   "/api/dataset/external"
+   "/api/dataset/instance"
    "/api/dataset/native"
    "/api/dataset/parameter/remapping"
    "/api/dataset/parameter/search/:query"
    "/api/dataset/parameter/values"
    "/api/dataset/pivot"
    "/api/dataset/query_metadata"
+   "/api/dataset/stats"
    "/api/dataset/:export-format"])
 
 (def ^:private reading-post-matchers

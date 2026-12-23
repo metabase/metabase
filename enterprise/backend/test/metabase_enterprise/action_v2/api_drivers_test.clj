@@ -351,8 +351,9 @@
   (mt/with-premium-features #{actions-feature-flag}
     (mt/test-drivers (mt/normal-drivers-with-feature :actions/data-editing)
       (testing "40x returned if user/database not configured for editing"
-        (let [test-endpoints (fn [flags status-code]
-                               (action-v2.tu/with-test-tables! [table-id action-v2.tu/default-test-table]
+        ;; All cases share one table; each successful case updates and deletes the row it created.
+        (action-v2.tu/with-test-tables! [table-id action-v2.tu/default-test-table]
+          (let [test-endpoints (fn [flags status-code]
                                  (let [actions-enabled (:a flags)
                                        editing-enabled (:d flags)
                                        superuser       (:s flags)
@@ -360,34 +361,39 @@
                                                         :database-enable-actions       (boolean actions-enabled)}
                                        user            (if superuser :crowberto :rasta)]
                                    (mt/with-temp-vals-in-db :model/Database (mt/id) {:settings settings}
-                                     {:settings settings
-                                      :user     user
-                                      :responses {:create (action-v2.tu/create-rows! table-id user status-code [{:name "Pidgey" :song "Car alarms"}])
-                                                  :update (action-v2.tu/update-grouped! table-id user status-code [{:id 1 :song "Join us now and share the software"}])
-                                                  :delete (action-v2.tu/delete-rows! table-id user status-code [{:id 1}])}}))))
-              error-or-ok (fn [res]
-                            (cond
-                              (string? res)  res
-                              (:message res) (:message res)
-                              :else          :ok))
-              ;; Shorthand config notation
-              ;; :a == action-editing should not affect result
-              ;; :d == data-editing   only allowed to edit if editing enabled
-              ;; :s == super-user     only allowed to edit if a superuser
-              tests
-              [#{:a}       ["You don't have permissions to do that." 403]
-               #{:d}       ["You don't have permissions to do that." 403]
-               #{:a :d}    ["You don't have permissions to do that." 403]
-               #{:s}       ["Data editing is not enabled."           400]
-               #{:s :a}    ["Data editing is not enabled."           400]
-               #{:s :d}    :ok
-               #{:s :a :d} :ok]]
-          (doseq [[flags expected] (partition 2 tests)
-                  :let [[expected-msg expected-status-code] (if (sequential? expected) expected [expected 200])
-                        {:keys [settings user responses]} (test-endpoints flags expected-status-code)]
-                  [verb response] responses]
-            (testing (format "%s user: %s, settings: %s" verb user settings)
-              (is (= expected-msg (error-or-ok response))))))))))
+                                     (let [create (action-v2.tu/create-rows! table-id user status-code [{:name "Pidgey" :song "Car alarms"}])
+                                           ;; a refused create returns no row, and any id will do for the refused update and delete
+                                           id     (or (-> create :outputs first :row :id) 1)]
+                                       {:settings  settings
+                                        :user      user
+                                        :responses {:create create
+                                                    :update (action-v2.tu/update-grouped! table-id user status-code [{:id id :song "Join us now and share the software"}])
+                                                    :delete (action-v2.tu/delete-rows! table-id user status-code [{:id id}])}}))))
+                error-or-ok (fn [res]
+                              (cond
+                                (string? res)  res
+                                (:message res) (:message res)
+                                :else          :ok))
+                ;; Shorthand config notation
+                ;; :a == action-editing should not affect result
+                ;; :d == data-editing   only allowed to edit if editing enabled
+                ;; :s == super-user     only allowed to edit if a superuser
+                tests
+                [#{:a}       ["You don't have permissions to do that." 403]
+                 #{:d}       ["You don't have permissions to do that." 403]
+                 #{:a :d}    ["You don't have permissions to do that." 403]
+                 #{:s}       ["Data editing is not enabled."           400]
+                 #{:s :a}    ["Data editing is not enabled."           400]
+                 #{:s :d}    :ok
+                 #{:s :a :d} :ok]]
+            (doseq [[flags expected] (partition 2 tests)
+                    :let [[expected-msg expected-status-code] (if (sequential? expected) expected [expected 200])
+                          {:keys [settings user responses]} (test-endpoints flags expected-status-code)]
+                    [verb response] responses]
+              (testing (format "%s user: %s, settings: %s" verb user settings)
+                (is (= expected-msg (error-or-ok response)))))
+            (testing "every successful case deleted the row it created"
+              (is (= [] (table-rows table-id))))))))))
 
 (deftest ^:synchronized editing-refused-in-workspace-mode-test
   (mt/with-premium-features #{actions-feature-flag}
@@ -440,6 +446,8 @@
        (is (= exclusions missing))))
    test-cases))
 
+#_(-/prof (-/time (run-test)))
+
 (deftest coercion-test
   (mt/with-premium-features #{actions-feature-flag}
     (mt/test-drivers (mt/normal-drivers-with-feature :actions/data-editing)
@@ -451,37 +459,52 @@
                            :postgres #{:Coercion/UNIXMilliSeconds->DateTime}
                            #{})
             lossy? (set/union always-lossy driver-lossy)
-            do-test (fn [t coercion-strategy input expected]
-                      (testing (str t " " coercion-strategy " " input)
-                        (action-v2.tu/with-test-tables! [table-id [{:id 'auto-inc-type
-                                                                    :o  [t :null]}
-                                                                   {:primary-key [:id]}]]
-                          (let [table-name-kw (t2/select-one-fn (comp keyword :name) [:model/Table :name] :id table-id)
-                                field-id      (t2/select-one-fn :id [:model/Field :id] :table_id table-id :name "o")
-                                driver        driver/*driver*
-                                get-qp-state  (fn [] (map #(zipmap [:id :o] %) (table-rows table-id)))
-                                get-db-state  (fn [] (sql-jdbc/query driver (lib.metadata/database (mt/metadata-provider)) {:select [:*] :from [table-name-kw]}))]
-                            (t2/update! :model/Field :id field-id {:coercion_strategy coercion-strategy})
-                            (testing "create"
-                              (let [row                {:o input}
-                                    {outputs :outputs} (action-v2.tu/create-rows! table-id [row])
-                                    qp-state           (get-qp-state)
-                                    _                  (is (= 1 (count outputs)))]
-                                (when-not (lossy? coercion-strategy)
-                                  (is (= qp-state (map :row outputs)) "we should return the same coerced output that table/$table-id/data would return")
-                                  (is (= input (:o (first qp-state))) "the qp value should be the same as the input"))
-                                (is (= expected (:o (first (get-db-state)))))))
-                            (testing "update"
-                              (let [[{id :id}]         (map :row (:outputs (action-v2.tu/create-rows! table-id [{:o nil}])))
-                                    _ (is (some? id))
-                                    {outputs :outputs} (action-v2.tu/update-grouped! table-id [{:id id, :o input}])
-                                    [qp-row] (filter (comp #{id} :id) (get-qp-state))]
-                                (is (= 1 (count outputs)))
-                                (is (some? qp-row))
-                                (when-not (lossy? coercion-strategy)
-                                  (is (= [qp-row] (map :row outputs)))
-                                  (is (= input (:o qp-row))))
-                                (is (= expected (:o (first (get-db-state)))))))))))]
+            ;; Every case gets its own column (and coercion strategy) in one shared table: creating a table per case
+            ;; made this test slow. A case only ever reads back the rows it created.
+            run-tests (fn [test-cases]
+                        (let [cols (mapv #(keyword (str "o" %)) (range (count test-cases)))]
+                          (action-v2.tu/with-test-tables! [table-id [(into (ordered-map :id 'auto-inc-type)
+                                                                           (map (fn [col [t]] [col [t :null]])
+                                                                                cols test-cases))
+                                                                     {:primary-key [:id]}]]
+                            (let [table-name-kw (t2/select-one-fn (comp keyword :name) [:model/Table :name] :id table-id)
+                                  driver        driver/*driver*
+                                  qp-row        (fn [id]
+                                                  (->> (table-rows table-id)
+                                                       (map #(zipmap (cons :id cols) %))
+                                                       (filter (comp #{id} :id))
+                                                       first))
+                                  db-value      (fn [col id]
+                                                  (-> (sql-jdbc/query driver (lib.metadata/database (mt/metadata-provider))
+                                                                      {:select [col] :from [table-name-kw] :where [:= :id id]})
+                                                      first
+                                                      (get col)))]
+                              (doseq [[col [_t coercion-strategy]] (map vector cols test-cases)]
+                                (t2/update! :model/Field {:table_id table-id :name (name col)}
+                                            {:coercion_strategy coercion-strategy}))
+                              (doseq [[col [t coercion-strategy input expected]] (map vector cols test-cases)]
+                                (testing (str t " " coercion-strategy " " input)
+                                  (testing "create"
+                                    (let [{outputs :outputs} (action-v2.tu/create-rows! table-id [{col input}])
+                                          _                  (is (= 1 (count outputs)))
+                                          id                 (:id (:row (first outputs)))
+                                          row                (qp-row id)]
+                                      (is (some? row))
+                                      (when-not (lossy? coercion-strategy)
+                                        (is (= [row] (map :row outputs)) "we should return the same coerced output that table/$table-id/data would return")
+                                        (is (= input (get row col)) "the qp value should be the same as the input"))
+                                      (is (= expected (db-value col id)))))
+                                  (testing "update"
+                                    (let [[{id :id}]         (map :row (:outputs (action-v2.tu/create-rows! table-id [{col nil}])))
+                                          _                  (is (some? id))
+                                          {outputs :outputs} (action-v2.tu/update-grouped! table-id [{:id id, col input}])
+                                          row                (qp-row id)]
+                                      (is (= 1 (count outputs)))
+                                      (is (some? row))
+                                      (when-not (lossy? coercion-strategy)
+                                        (is (= [row] (map :row outputs)))
+                                        (is (= input (get row col))))
+                                      (is (= expected (db-value col id)))))))))))]
         ;;    type     coercion                                     input                          database
         (->> (concat
               [:text    nil                                          "a"                            "a"
@@ -504,7 +527,7 @@
                #_#_#_#_:text :Coercion/YYYYMMDDHHMMSSString->Temporal     "2025-03-25T14:34:42Z"     "20250325143442"])
              (partition 4)
              (check-coercion-fn-coverage @#'coerce/unimplemented-coercion-functions)
-             (run! #(apply do-test %)))))))
+             run-tests)))))
 
 (deftest native-temporal-columns-output-roundtrip-test
   (testing "execute-bulk echoes native date/timestamp columns in the same format the QP returns"

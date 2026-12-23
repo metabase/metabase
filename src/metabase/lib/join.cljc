@@ -213,21 +213,6 @@
   (or (maybe-resolve-join query stage-number join-alias)
       (throw (join-not-found-error query stage-number join-alias))))
 
-;; HACK: This is only necessary to handle broken legacy refs that refer to a :join-alias from another stage.
-;; If such refs can be excluded, this can be dropped. The best approach is likely for conversion from legacy to heal
-;; such a bad ref in advance.
-(mu/defn maybe-resolve-join-across-stages :- [:maybe ::lib.schema.join/join]
-  "Resolves a join with a specific `join-alias`, in the specified stage **and** earlier stages.
-
-  This can heal some bad legacy references which use a `join-alias` for a previous stage even when they should not."
-  [query        :- ::lib.schema/query
-   stage-number :- :int
-   join-alias   :- ::lib.schema.common/non-blank-string]
-  (let [stage-index (lib.util/canonical-stage-index query stage-number)]
-    (some #(maybe-resolve-join query % join-alias)
-          ;; Every stage from the input `stage-number` down to 0.
-          (range stage-index -1 -1))))
-
 (defn- stage-source-display-name
   [query {:keys [source-table source-card], :as _stage}]
   (or

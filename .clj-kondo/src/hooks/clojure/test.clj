@@ -5,27 +5,56 @@
    [hooks.common]
    [hooks.common.modules :as modules]))
 
+(def ^:private isolated-app-db-macros
+  "Macros that run their body against a thread-local, freshly created throwaway app DB."
+  #{'metabase.app-db.schema-migrations-test.impl/test-migrations
+    'metabase.app-db.schema-migrations-test.impl/with-temp-empty-app-db})
+
+(def ^:private isolated-app-db-writes
+  '#{clojure.java.jdbc/execute!
+     metabase.app-db.custom-migrations.llm-providers-test/insert-llm-settings!
+     metabase.app-db.liquibase.rollback/rollback-to-deployment!
+     metabase.app-db.schema-migrations-test.impl/run-migrations-in-range!
+     metabase.app-db.schema-migrations-test/insert-legacy-collection-rso!
+     metabase.app-db.schema-migrations-test/insert-legacy-library-collection!
+     metabase.app-db.schema-migrations-test/insert-legacy-library-dashboards!
+     metabase.app-db.schema-migrations-test/insert-snippet!
+     metabase.app-db.schema-migrations-test/library-collection-id!
+     toucan2.core/delete!
+     toucan2.core/insert!
+     toucan2.core/insert-returning-pk!
+     toucan2.core/insert-returning-pks!
+     toucan2.core/update!})
+
+(defn- isolated-app-db-form? [form]
+  (and (hooks/list-node? form)
+       (contains? isolated-app-db-macros
+                  (some-> form :children first hooks.common/node->qualified-symbol))))
+
 (defn- warn-about-disallowed-parallel-forms [form config]
   (letfn [(error! [form message]
             (hooks/reg-finding! (assoc (meta form)
                                        :message message
                                        :type :metabase/validate-deftest)))
-          (f [form]
+          (f [form in-isolated-app-db?]
             (when-let [qualified-symbol (hooks.common/node->qualified-symbol form)]
               (cond
                 (contains? (:parallel/unsafe config) qualified-symbol)
                 (error! form (format "%s is not allowed inside a ^:parallel test or test fixture [:metabase/validate-deftest]" qualified-symbol))
 
-                (and (not (contains? (:parallel/safe config) qualified-symbol))
-                     (str/ends-with? (name qualified-symbol) "!"))
+                (and (str/ends-with? (name qualified-symbol) "!")
+                     (not (contains? (:parallel/safe config) qualified-symbol))
+                     (not (and in-isolated-app-db?
+                               (contains? isolated-app-db-writes qualified-symbol))))
                 (error! form (format "destructive functions like %s are not allowed inside a ^:parallel test or test fixture. If this should be allowed, add it to the whitelist in the Kondo config file [:metabase/validate-deftest]"
                                      qualified-symbol)))))
-          (walk [form]
+          (walk [form in-isolated-app-db?]
             (when-not (contains? (hooks.common/ignored-linters form) :metabase/validate-deftest)
-              (f form)
-              (doseq [child (:children form)]
-                (walk child))))]
-    (walk form)))
+              (f form in-isolated-app-db?)
+              (let [in-isolated? (or in-isolated-app-db? (isolated-app-db-form? form))]
+                (doseq [child (:children form)]
+                  (walk child in-isolated?)))))]
+    (walk form false)))
 
 (defn- deftest-check-parallel
   "1. Check if test is marked `^:parallel` / `^:synchronized` correctly.

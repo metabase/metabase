@@ -3,6 +3,7 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
@@ -199,14 +200,32 @@
     :optional [:description :archived :location :personal_owner_id :slug :namespace :authority_level :entity_id
                :created_at :type :is_sample :archive_operation_id :archived_directly :is_remote_synced]}))
 
+(def ^:private ^:const collection-slug-max-length
+  "Maximum number of characters allowed in a Collection `slug`."
+  510)
+
+(defn slug
+  "The slug a collection named `collection-name` is stored with."
+  [collection-name]
+  (u/slugify collection-name {:max-length collection-slug-max-length}))
+
+(defn- add-slug
+  "The serialized `collection` with the slug of its name when it has none, as an import gives it."
+  [{collection-name :name, :as collection}]
+  (cond-> collection
+    (and (map? collection) (nil? (:slug collection)) (string? collection-name))
+    (assoc :slug (slug collection-name))))
+
 (mr/def ::external-collection
   "A Collection as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (mu/map-of
-    properties
-    {:required [:name :archived :entity_id :is_sample :is_remote_synced]
-     :optional [:description :personal_owner_id :slug :namespace :authority_level :type :archive_operation_id
-                :archived_directly :serdes/meta :parent_id]})])
+   [:merge
+    [:map {:closed true, :decode/normalize {:leave add-slug}}]
+    (mu/map-of
+     properties
+     {:required [:name :archived :entity_id :is_sample :is_remote_synced]
+      :optional [:description :personal_owner_id :slug :namespace :authority_level :type :archive_operation_id
+                 :archived_directly :serdes/meta :parent_id]})]])
 
 (mr/def ::official-signals
   "A set of the official signals that count, of `:verified`, `:official_collection` and `:is_remote_synced`."

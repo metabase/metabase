@@ -1,0 +1,7 @@
+display_name: Renamed table
+table_id:
+- Fixture Database
+- PUBLIC
+- OLDER
+serdes/meta:
+- model: TableUserSettings

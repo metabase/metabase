@@ -4,7 +4,6 @@
   (:require
    [clojure.string :as str]
    [metabase.api.common :as api]
-   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.application-permissions-revision :as application-permissions-revision]
    [metabase.permissions.models.collection-permission-graph-revision :as collection-permission-graph-revision]
    [metabase.permissions.models.permissions-revision :as permissions-revision]
@@ -318,37 +317,31 @@
 
 (defenterprise sandboxed-user?
   "Returns a boolean if the current user uses sandboxing for any database. In OSS this is always false. Will throw an
-  error if [[api/*current-user-id*]] is not bound. `rows`, a delay of the current user's
-  [[data-perms/user-group-ids-and-impersonations]], saves reading them again."
+  error if [[api/*current-user-id*]] is not bound."
   metabase-enterprise.sandbox.api.util
-  ([]
-   (sandboxed-user? nil))
-  ([_rows]
-   (when-not api/*current-user-id*
-     ;; If no *current-user-id* is bound we can't check for sandboxes, so we should throw in this case to avoid
-     ;; returning `false` for users who should actually be sandboxes.
-     (throw (ex-info (str (tru "No current user found"))
-                     {:status-code 403})))
-   ;; oss doesn't have sandboxing. But we throw if no current-user-id so the behavior doesn't change when ee version
-   ;; becomes available
-   false))
+  []
+  (when-not api/*current-user-id*
+    ;; If no *current-user-id* is bound we can't check for sandboxes, so we should throw in this case to avoid
+    ;; returning `false` for users who should actually be sandboxes.
+    (throw (ex-info (str (tru "No current user found"))
+                    {:status-code 403})))
+  ;; oss doesn't have sandboxing. But we throw if no current-user-id so the behavior doesn't change when ee version
+  ;; becomes available
+  false)
 
 (defenterprise impersonated-user?
   "Returns a boolean if the current user uses connection impersonation for any database. In OSS this is always false.
-  Will throw an error if [[api/*current-user-id*]] is not bound. `rows`, a delay of the current user's
-  [[data-perms/user-group-ids-and-impersonations]], saves reading them again."
+  Will throw an error if [[api/*current-user-id*]] is not bound."
   metabase-enterprise.impersonation.util
-  ([]
-   (impersonated-user? nil))
-  ([_rows]
-   (when-not api/*current-user-id*
-     ;; If no *current-user-id* is bound we can't check for impersonations, so we should throw in this case to avoid
-     ;; returning `false` for users who should actually be using impersonations.
-     (throw (ex-info (str (tru "No current user found"))
-                     {:status-code 403})))
-   ;; oss doesn't have connection impersonation. But we throw if no current-user-id so the behavior doesn't change when
-   ;; ee version becomes available
-   false))
+  []
+  (when-not api/*current-user-id*
+    ;; If no *current-user-id* is bound we can't check for impersonations, so we should throw in this case to avoid
+    ;; returning `false` for users who should actually be using impersonations.
+    (throw (ex-info (str (tru "No current user found"))
+                    {:status-code 403})))
+  ;; oss doesn't have connection impersonation. But we throw if no current-user-id so the behavior doesn't change when
+  ;; ee version becomes available
+  false)
 
 (defenterprise impersonation-enforced-for-db?
   "Returns a boolean if the current user has an enforced connection impersonation policy for a provided database. In OSS
@@ -363,6 +356,20 @@
   ;; oss doesn't have connection impersonation. But we throw if no current-user-id so the behavior doesn't change when
   ;; ee version becomes available
   false)
+
+(defenterprise impersonation-enabled-for-db?
+  "Whether any group has a connection impersonation policy on the Database `db-or-id`. On such a Database, the native
+  SQL of every user who is not an admin must be one statement of the type the query needs. Always false in OSS."
+  metabase-enterprise.impersonation.util
+  [_db-or-id]
+  false)
+
+(defenterprise enforced-impersonations-for-groups
+  "Those of `impersonations`, ConnectionImpersonations of the groups with `group-ids`, that are enforced for a user in
+  exactly those groups, who is not an admin. Empty on OSS instances."
+  metabase-enterprise.impersonation.util
+  [_impersonations _group-ids]
+  #{})
 
 (defenterprise sandboxed-user-for-db?
   "Returns a boolean if the current user has any enforced sandbox for the given database. In OSS this is always false.
@@ -390,9 +397,7 @@
 
 (defn sandboxed-or-impersonated-user?
   "Returns a boolean if the current user uses sandboxing or connection impersonation for any database. In OSS is always
-  false. Will throw an error if [[api/*current-user-id*]] is not bound. Reads the user's group memberships and
-  impersonation policies at most once per call."
+  false. Will throw an error if [[api/*current-user-id*]] is not bound."
   []
-  (let [rows (delay (data-perms/user-group-ids-and-impersonations api/*current-user-id*))]
-    (or (sandboxed-user? rows)
-        (impersonated-user? rows))))
+  (or (sandboxed-user?)
+      (impersonated-user?)))

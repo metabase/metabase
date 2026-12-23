@@ -24,8 +24,15 @@
     "CREATE INDEX IF NOT EXISTS %s_model_archived_idx ON %s (model, archived)"
     "CREATE INDEX IF NOT EXISTS %s_archived_idx ON %s (archived)"]))
 
-(defmethod specialization/batch-upsert! :postgres [table entries]
-  (search.db/postgres-batch-upsert! table entries))
+(defmethod specialization/batch-delete! :postgres
+  ([table model ids] (specialization/batch-delete! nil table model ids))
+  ([conn table model ids]
+   (search.db/delete-index-batch! conn table model ids)))
+
+(defmethod specialization/batch-upsert! :postgres
+  ([table entries] (specialization/batch-upsert! nil table entries))
+  ([conn table entries]
+   (search.db/postgres-batch-upsert! conn table entries)))
 
 (defmethod specialization/base-query :postgres
   [active-table search-term search-ctx select-items]

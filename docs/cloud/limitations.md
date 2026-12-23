@@ -33,7 +33,7 @@ Metabase Cloud does not support customization of the "from address" for emailed 
 
 ## No access to application database
 
-You won't be able to access the application database; if you want insights into how people are using your Metabase, check out [Usage analytics](../usage-and-performance-tools/usage-analytics.md).
+You won't be able to access the application database; if you want insights into how people are using your Metabase, check out [Usage analytics](../monitor/usage-analytics.md).
 
 ## Queries time out after 20 minutes
 

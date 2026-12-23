@@ -35,10 +35,8 @@ import { environmentOptionsOf } from "./docblock.ts";
 import { currentWindow, replaceWindow } from "./dom.ts";
 import {
   clearCallHistory,
-  dropUnmatchedCalls,
   flushAndRemoveRoutes,
   removeRoutes,
-  setTestPhase,
 } from "./fetch-mock.ts";
 import { logFile } from "./file-log.ts";
 import {
@@ -498,7 +496,7 @@ async function runHooksAndBody(
   hooks: HookChain,
 ): Promise<Failure | null> {
   let failure = await runBeforeEachAndBody(test, hooks.beforeEach);
-  setTestPhase("afterEach");
+  await yieldMicrotaskTurns(MICROTASK_TURNS_BEFORE_AFTER_EACH);
   for (const fn of hooks.afterEach) {
     // A hook that never settles would skip every cleanup after it, and the
     // routes and timers it leaves behind would fail the following tests.
@@ -507,12 +505,24 @@ async function runHooksAndBody(
     } catch (error) {
       failure ??= { error };
     }
+    await yieldMicrotaskTurns(MICROTASK_TURNS_AFTER_HOOK);
   }
-  tryTo(() => {
-    removeRoutes();
-    setTestPhase("between");
-  });
+  tryTo(removeRoutes);
   return failure;
+}
+
+// jest-circus awaits its own work after each beforeEach and afterEach hook, and
+// between a test body and its first afterEach hook. Work that a hook or the
+// body left in promise chains goes on for that many turns. A request that app
+// code sends a few awaits after a render thus reaches fetch before the
+// unmatched-route check, as under jest.
+const MICROTASK_TURNS_BEFORE_AFTER_EACH = 12;
+const MICROTASK_TURNS_AFTER_HOOK = 13;
+
+async function yieldMicrotaskTurns(turns: number): Promise<void> {
+  for (let turn = 0; turn < turns; turn++) {
+    await undefined;
+  }
 }
 
 // A test that already passed fails when async work it left behind starts
@@ -529,22 +539,18 @@ async function runBeforeEachAndBody(
 ): Promise<Failure | null> {
   try {
     tryTo(clearCallHistory);
-    setTestPhase("beforeEach");
     for (const fn of beforeEach) {
       await runHook(fn);
+      await yieldMicrotaskTurns(MICROTASK_TURNS_AFTER_HOOK);
     }
-    tryTo(dropUnmatchedCalls);
-    setTestPhase("body");
     const body = test.fn ?? (() => {});
     await withDeadline(
       () => invokeTestFunction(body, "test"),
       test.timeoutMs ?? defaultTestTimeoutMs(),
       "test",
     );
-    setTestPhase("afterBody");
     return null;
   } catch (error) {
-    setTestPhase("afterBody");
     // A body that ran out of time keeps running. Under a fake clock that
     // advances in real time it also keeps allocating, so its timers go and
     // the real clock comes back before the next test. Any other failure

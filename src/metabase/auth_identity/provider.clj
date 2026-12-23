@@ -180,6 +180,12 @@
   [user-id :- ::lib.schema.id/user]
   (password-auth-identity-reset-required? (auth-identity.db/auth-identity user-id "password")))
 
+(mu/defn user-ids-with-password-reset-required :- [:set ::lib.schema.id/user]
+  "The ids among `user-ids` of the Users for whom [[password-reset-required?]] is true."
+  [user-ids :- [:set ::lib.schema.id/user]]
+  ;; The rule of [[password-auth-identity-reset-required?]], for many Users in one statement.
+  (auth-identity.db/user-ids-with-expired-password-and-no-support-access-grant user-ids (t/offset-date-time)))
+
 (methodical/defmethod authenticate :after ::provider
   [_provider result]
   (if (and (:success? result)

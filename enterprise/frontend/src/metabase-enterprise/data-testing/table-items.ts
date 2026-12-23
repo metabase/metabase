@@ -1,8 +1,11 @@
 import { t } from "ttag";
 
 import { useGetMeasureQuery, useGetSegmentQuery } from "metabase/api";
+import { PLUGIN_LIBRARY } from "metabase/plugins";
 import * as Urls from "metabase/urls";
 import type {
+  DataTestId,
+  DataTestSubjectTable,
   DatabaseId,
   MeasureId,
   SchemaName,
@@ -13,6 +16,11 @@ import type {
 export type TableItemKind = "segment" | "measure";
 
 export type TableItemId = SegmentId | MeasureId;
+
+export type TableItemUrlOpts = {
+  id: TableItemId;
+  name?: string;
+};
 
 type DataModelTableParams = {
   readonly databaseId: DatabaseId;
@@ -30,11 +38,11 @@ type TableItemConfig = {
   readonly getPublishedListUrl: (tableId: TableId) => string;
   readonly getPublishedItemUrl: (
     tableId: TableId,
-    itemId: TableItemId,
+    item: TableItemUrlOpts,
   ) => string;
   readonly getDataModelItemUrl: (
     params: DataModelTableParams,
-    itemId: TableItemId,
+    item: TableItemUrlOpts,
   ) => string;
 };
 
@@ -46,8 +54,12 @@ export const TABLE_ITEMS: Record<TableItemKind, TableItemConfig> = {
     dataModelTab: "segments",
     getPublishedListUrl: Urls.dataStudioTableSegments,
     getPublishedItemUrl: Urls.dataStudioPublishedTableSegment,
-    getDataModelItemUrl: (params, segmentId) =>
-      Urls.dataStudioDataModelSegment({ ...params, segmentId }),
+    getDataModelItemUrl: (params, { id, name }) =>
+      Urls.dataStudioDataModelSegment({
+        ...params,
+        segmentId: id,
+        segmentName: name,
+      }),
   },
   measure: {
     itemIdParam: "measureId",
@@ -56,7 +68,41 @@ export const TABLE_ITEMS: Record<TableItemKind, TableItemConfig> = {
     dataModelTab: "measures",
     getPublishedListUrl: Urls.dataStudioTableMeasures,
     getPublishedItemUrl: Urls.dataStudioPublishedTableMeasure,
-    getDataModelItemUrl: (params, measureId) =>
-      Urls.dataStudioDataModelMeasure({ ...params, measureId }),
+    getDataModelItemUrl: (params, { id, name }) =>
+      Urls.dataStudioDataModelMeasure({
+        ...params,
+        measureId: id,
+        measureName: name,
+      }),
   },
 };
+
+type TableItemTestUrlOpts = {
+  kind: TableItemKind;
+  table: DataTestSubjectTable | null;
+  item: TableItemUrlOpts;
+  testId: DataTestId;
+};
+
+export function getTableItemTestUrlOutsideSubject({
+  kind,
+  table,
+  item,
+  testId,
+}: TableItemTestUrlOpts): string | undefined {
+  if (table === null) {
+    return undefined;
+  }
+  const { getPublishedItemUrl, getDataModelItemUrl } = TABLE_ITEMS[kind];
+  const itemUrl = PLUGIN_LIBRARY.isEnabled
+    ? getPublishedItemUrl(table.id, item)
+    : getDataModelItemUrl(
+        {
+          databaseId: table.db_id,
+          schemaName: table.schema ?? "",
+          tableId: table.id,
+        },
+        item,
+      );
+  return Urls.dataTest(itemUrl, testId);
+}

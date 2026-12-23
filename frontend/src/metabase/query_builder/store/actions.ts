@@ -1,10 +1,18 @@
+import { createAction as createTypedAction } from "@reduxjs/toolkit";
 import { createAction } from "redux-actions";
 
+import type { UndoHistoryRecordInput } from "metabase/common/undo-history";
 import {
   NAVIGATE_BACK_TO_DASHBOARD,
   RESET_QB,
 } from "metabase/redux/query-builder";
-import type { ParameterId, ParameterValueOrArray } from "metabase-types/api";
+import type { QuestionHistorySnapshot } from "metabase/redux/store";
+import type {
+  Card,
+  ParameterId,
+  ParameterValueOrArray,
+  UnsavedCard,
+} from "metabase-types/api";
 
 export const RESET_UI_CONTROLS = "metabase/qb/RESET_UI_CONTROLS";
 export type ResetUIControlsPayload = { keepSummarySidebar: boolean };
@@ -129,3 +137,21 @@ export const TOGGLE_TEMPLATE_TAGS_EDITOR =
 export const UPDATE_QUESTION = "metabase/qb/UPDATE_QUESTION";
 
 export const CLOSE_QB_NEWB_MODAL = "metabase/qb/CLOSE_QB_NEWB_MODAL";
+
+/** Replaces the card without a run. `originalCard` is the saved card that the dirty check compares with. */
+export const restoreQuestionCard = createTypedAction<{
+  card: Card | UnsavedCard;
+  originalCard: Card | null;
+}>(SET_CARD_AND_RUN);
+export const recordQuestionHistoryEntry = createTypedAction<
+  UndoHistoryRecordInput<QuestionHistorySnapshot>
+>("metabase/qb/RECORD_QUESTION_HISTORY_ENTRY");
+export const resetQuestionHistory = createTypedAction(
+  "metabase/qb/RESET_QUESTION_HISTORY",
+);
+export const undoQuestionHistoryEntry = createTypedAction(
+  "metabase/qb/UNDO_QUESTION_HISTORY_ENTRY",
+);
+export const redoQuestionHistoryEntry = createTypedAction(
+  "metabase/qb/REDO_QUESTION_HISTORY_ENTRY",
+);

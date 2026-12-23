@@ -17,12 +17,13 @@ With this set up, a typical workflow using an agent with a development instance 
 
 1. Prompt the agent with `/metabase-cli Create a dashboard based on the sales table.`
 2. Agent creates questions and a dashboard.
-3. View the dashboard in your dev instance.
-4. Iterate either in your Metabase or via the agent until you're happy with the dashboard.
-5. Use Git integration to push your changes to a repo.
-6. Create a PR.
-7. Merge the changes.
-8. Once merged, your production Metabase pulls in the changes via Git integration.
+3. Ask the agent to write tests for the content, like the metrics and segments that the dashboard uses.
+4. View the dashboard in your dev instance.
+5. Iterate either in your Metabase or via the agent until you're happy with the dashboard.
+6. Use Git integration to push your changes to a repo.
+7. Create a PR.
+8. Merge the changes.
+9. Once merged, your production Metabase pulls in the changes via Git integration.
 
 ## The agent-driven development toolkit
 
@@ -32,6 +33,7 @@ To develop your Metabase content with an agent, we've put together a set of tool
 - [**Metabase CLI**](../installation-and-operation/metabase-cli.md): a command-line client (`mb`) your agent uses to create content directly in your Metabase. Use the CLI with the [`/metabase-cli` skill](https://github.com/metabase/agent-skills/tree/main/skills/metabase-cli).
 - [**Metabase Representation Format**](https://github.com/metabase/representations): the YAML schema and spec for every Metabase entity (questions, dashboards, collections, transforms, and so on). This is the format your content takes once you version it as files.
 - [**Git integration**](../data-modeling/semantic-layer/git-integration.md): push content from a development Metabase into a git repo, and pull it into a production Metabase that publishes from Git.
+- [**Tests**](../data-modeling/tools/tests.md): checks that your agent writes to make sure that your metrics, segments, measures, data actions, and transforms return what you expect.
 
 ## Initial setup
 
@@ -48,7 +50,7 @@ Once you have these set up, you can step through the example workflow.
 
 1. Set up a Metabase instance to check your work before pushing changes to production. This Metabase should connect to the same data warehouse(s) your production Metabase connects to. A [config file](../configuring-metabase/config-file.md) will come in handy here.
 
-2. Make sure the agent can log in as an admin, so it can create content and work with Git integration. The CLI can sign in through your browser with an admin account. If you'll run the CLI from a script, create an [API key](../people-and-groups/api-keys.md#create-an-api-key) in this development Metabase and assign it to the Admin group.
+2. Make sure the agent can log in as an admin, so it can create content and work with Git integration. The CLI can sign in through your browser with an admin account. If you'll run the CLI from a script, create an [API key](../authentication/api-keys.md#create-an-api-key) in this development Metabase and assign it to the Admin group.
 
 3. We also recommend turning off the sample content and usage analytics, so they don't pollute the data model. If you're using a [docker compose file](../installation-and-operation/running-metabase-on-docker.md), add these [environment variables](../configuring-metabase/environment-variables.md):
 
@@ -75,7 +77,7 @@ Then authenticate it against your development Metabase:
 mb auth login --url your-metabase-url-here
 ```
 
-The CLI offers to open your Metabase in a browser so you can sign in and approve the CLI. On Metabase versions before 63, or if you pick **With an API key** at the prompt, paste the API key you created in your development Metabase. Check out [Authenticate the CLI](../installation-and-operation/metabase-cli.md#authenticate-the-cli) for details.
+The CLI offers to open your Metabase in a browser so you can sign in and approve the CLI. On versions before Metabase 62.3.3, or if you pick **With an API key** at the prompt, paste the API key you created in your development Metabase. Check out [Authenticate the CLI](../installation-and-operation/metabase-cli.md#authenticate-the-cli) for details.
 
 ### Add the agent skill
 
@@ -119,19 +121,37 @@ In your development Metabase, [create a worktree](../data-modeling/semantic-laye
 
 Run the `/metabase-cli` skill and prompt the agent to build your questions and dashboards in a [synced collection](../data-modeling/semantic-layer/git-integration.md#syncing-other-collections). The agent creates the content directly in your development Metabase.
 
-### 4. Verify the content in your development Metabase
+### 4. Ask the agent to write tests for the content
+
+Ask the agent to write [tests](../data-modeling/tools/tests.md) for the items that your content depends on, like metrics, segments, and transforms. A test runs an item on a few rows of test data and checks the result, so you find out when a later change breaks the item. For example:
+
+```text
+/metabase-cli Write a test for the Open tickets segment. Check that the segment keeps open tickets, and leaves out closed and resolved tickets. Run the test and fix the test until it passes.
+```
+
+The agent creates the tests in your development Metabase. Git integration pushes the tests to your repo along with the items that they test. Tests need some database setup first. See [Prerequisites and permissions for tests](../data-modeling/tools/tests.md#prerequisites-and-permissions-for-tests).
+
+### 5. Verify the content in your development Metabase
 
 Open your development Metabase and confirm the dashboard renders correctly and the questions return expected results. Make any changes you want, either in the UI or via the agent.
 
-### 5. If you make any changes in your Metabase, push the new content to the branch
+### 6. If you make any changes in your Metabase, push the new content to the branch
 
 To commit the work, [push the change from your Metabase](../data-modeling/semantic-layer/git-integration.md#committing-and-pushing-your-changes). If you don't push your changes from your Metabase to your repo, you could lose work the next time you pull changes into that Metabase.
 
-### 6. Open a pull request
+### 7. Open a pull request
 
 Open a pull request so your team can review the YAML diff. They can also use Git integration to pull the branch into a development Metabase and see the changes live.
 
-### 7. Merge the PR so production picks up the changes
+To test the branch before you merge it, run this command in your local checkout of the branch:
+
+```sh
+mb ci run --base main
+```
+
+The CLI runs the tests of every item that the branch changed, on your development Metabase, and checks all the content in that Metabase for broken references. You can run the same command in your CI, against a Metabase that holds the branch's content.
+
+### 8. Merge the PR so production picks up the changes
 
 If [automatic pulls](../data-modeling/semantic-layer/git-integration.md#pulling-changes-automatically) are on, your production Metabase pulls the new main branch automatically on its next interval.
 
@@ -146,6 +166,7 @@ Since the agent uses the CLI to create content directly in Metabase, to undo cha
 
 - [Git integration](../data-modeling/semantic-layer/git-integration.md)
 - [Metabase CLI](../installation-and-operation/metabase-cli.md)
+- [Tests](../data-modeling/tools/tests.md)
 - [Data apps](../data-apps/start.md): custom apps that your agent builds on your semantic layer, and ships with Git integration.
 - [Metabase Representation Format](https://github.com/metabase/representations)
 - [Agent skills](https://github.com/metabase/agent-skills)

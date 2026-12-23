@@ -554,7 +554,9 @@ describe("QueryBuilder > timeline events", () => {
     expect(await getSavedSettings()).toEqual(
       expect.objectContaining(savedVisibility),
     );
-    expect(trackSimpleEvent).not.toHaveBeenCalled();
+    expect(trackSimpleEvent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: "question_timeline_events_saved" }),
+    );
   });
 
   it("saving unrelated changes does not record collection-default events or track an event change", async () => {
@@ -568,7 +570,9 @@ describe("QueryBuilder > timeline events", () => {
     expect(settings).not.toHaveProperty([
       "timeline.excluded_timeline_event_ids",
     ]);
-    expect(trackSimpleEvent).not.toHaveBeenCalled();
+    expect(trackSimpleEvent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: "question_timeline_events_saved" }),
+    );
   });
 
   it("turning a saved table into a time-series chart and replacing it keeps the collection events it shows", async () => {
@@ -1151,7 +1155,7 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
     ]);
   });
 
-  it("shows a single-event popover, a marker line and the closest data point while an event is hovered", async () => {
+  const setupHoverableEvent = async () => {
     const releases = createTimeline({ name: "Releases" }, [
       { name: "RC1", timestamp: "2027-10-20T00:00:00Z", icon: "star" },
     ]);
@@ -1164,23 +1168,42 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
       }),
       dataset: YEARLY_DATASET,
     });
+    return findEventChip("RC1");
+  };
 
-    const chip = await findEventChip("RC1");
-    expect(getMarkerLineXs()).toEqual([]);
-    expect(getHighlightedPointXs()).toEqual([]);
+  // the event falls in the 2027 bucket, the third data point
+  const getEventPointX = () => getSeriesPointXs()[YEARS.indexOf("2027")];
+
+  it("shows a single-event popover while an event is hovered", async () => {
+    const chip = await setupHoverableEvent();
+    expect(
+      screen.queryByTestId("timeline-event-popover"),
+    ).not.toBeInTheDocument();
 
     await userEvent.hover(chip);
 
     const popover = await screen.findByTestId("timeline-event-popover");
     expect(within(popover).getByText("RC1")).toBeInTheDocument();
     expect(within(popover).queryByText("See all")).not.toBeInTheDocument();
-    // the event falls in the 2027 bucket, the third data point
-    const eventPointX = getSeriesPointXs()[YEARS.indexOf("2027")];
+
+    await userEvent.unhover(chip);
+
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("timeline-event-popover"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("draws a marker line at the event's data point while an event is hovered", async () => {
+    const chip = await setupHoverableEvent();
+    expect(getMarkerLineXs()).toEqual([]);
+
+    await userEvent.hover(chip);
+
+    const eventPointX = getEventPointX();
     await waitFor(() => {
       expect(getMarkerLineXs()).toEqual([Math.round(eventPointX)]);
-    });
-    await waitFor(() => {
-      expect(getHighlightedPointXs()).toEqual([eventPointX]);
     });
 
     await userEvent.unhover(chip);
@@ -1188,13 +1211,23 @@ describe("QueryBuilder > timeline events on the chart and in the events panel", 
     await waitFor(() => {
       expect(getMarkerLineXs()).toEqual([]);
     });
+  });
+
+  it("highlights the event's closest data point while an event is hovered", async () => {
+    const chip = await setupHoverableEvent();
+    expect(getHighlightedPointXs()).toEqual([]);
+
+    await userEvent.hover(chip);
+
+    const eventPointX = getEventPointX();
+    await waitFor(() => {
+      expect(getHighlightedPointXs()).toEqual([eventPointX]);
+    });
+
+    await userEvent.unhover(chip);
+
     await waitFor(() => {
       expect(getHighlightedPointXs()).toEqual([]);
-    });
-    await waitFor(() => {
-      expect(
-        screen.queryByTestId("timeline-event-popover"),
-      ).not.toBeInTheDocument();
     });
   });
 

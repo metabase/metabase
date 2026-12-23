@@ -388,7 +388,7 @@ function ScoreDisplayInline({
 
       return (
         <Badge
-          size="sm"
+          size="lg"
           color={RATING_BADGE_COLORS[rating ?? "default"]}
           ml="auto"
           {...rest}

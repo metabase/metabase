@@ -8,6 +8,7 @@
    [metabase.search.impl :as search.impl]
    [metabase.search.options-test :as options.tu]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.json :as json]
    [next.jdbc :as jdbc]
    [next.jdbc.result-set :as jdbc.rs]))
 
@@ -15,7 +16,7 @@
 
 (defn- fixture-select [row]
   (let [index-row (-> row
-                      (dissoc :native-content)
+                      (dissoc :native-content :last_edited_at)
                       (assoc :root_collection_type nil
                              :data_layer nil
                              :official_collection false
@@ -23,7 +24,8 @@
                       (update :model_created_at t/offset-date-time)
                       (update :model_updated_at t/offset-date-time))]
     {:select (into (mapv (fn [[k v]] [[:lift v] k]) (sort-by key index-row))
-                   [[[:to_tsvector [:lift (:name row)]] :text_search_vector]
+                   [[[:cast (json/encode (select-keys row [:last_edited_at])) :jsonb] :metadata]
+                    [[:to_tsvector [:lift (:name row)]] :text_search_vector]
                     [[:to_tsvector [:lift (str (:name row) " " (:native-content row))]]
                      :text_search_with_native_query_vector]])}))
 

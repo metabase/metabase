@@ -8,5 +8,6 @@ export type SettingsFormValues = {
   autoImport: boolean;
   protectMainBranch: boolean;
   markOfficial: boolean;
+  syncTransforms: boolean;
   collectionIds: Record<RegularCollectionId, boolean>;
 };

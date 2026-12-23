@@ -13,6 +13,7 @@ import { useDashboardContext } from "metabase/dashboard/context";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import type { SelectedTabId } from "metabase/redux/store";
 import { ActionIcon, Flex, Icon, List, Text } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import { isVirtualDashCard } from "metabase/utils/dashboard";
 
 import S from "./DashboardTabs.module.css";
@@ -106,7 +107,10 @@ export function DashboardTabs({
                   (dashcard) => (
                     <List.Item key={dashcard.card.id}>
                       <Link
-                        to={`/question/${dashcard.card.id}`}
+                        to={Urls.card({
+                          id: dashcard.card.id,
+                          name: dashcard.card.name ?? undefined,
+                        })}
                         className={CS.link}
                       >
                         {dashcard.card.name}

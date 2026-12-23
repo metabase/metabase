@@ -1,0 +1,38 @@
+# `dimensions` and `dimension_mappings` became `curated_dimensions`.
+name: Orders by day
+entity_id: older_metric_dimensio
+creator_id: user@example.com
+display: table
+type: metric
+dataset_query:
+  database: Fixture Database
+  stages:
+  - lib/type: mbql.stage/mbql
+    source-table: [Fixture Database, PUBLIC, ORDERS]
+    aggregation:
+    - [count, {}]
+  lib/type: mbql/query
+parameters: []
+parameter_mappings: []
+visualization_settings: {}
+card_schema: 24
+dimensions:
+- id: 22222222-2222-4222-8222-222222222222
+  name: ID
+  display-name: Order
+  effective-type: type/Integer
+  default: true
+  status: status/active
+  lib/source: source/table-defaults
+  sources:
+  - type: field
+    field-id: [Fixture Database, PUBLIC, ORDERS, ID]
+dimension_mappings:
+- dimension-id: 22222222-2222-4222-8222-222222222222
+  type: table
+  table-id: [Fixture Database, PUBLIC, ORDERS]
+  target: [field, {base-type: type/Integer}, [Fixture Database, PUBLIC, ORDERS, ID]]
+serdes/meta:
+- id: older_metric_dimensio
+  label: orders_by_day
+  model: Card

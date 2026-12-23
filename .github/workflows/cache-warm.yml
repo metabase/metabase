@@ -40,7 +40,7 @@ concurrency:
 jobs:
   app-db-snapshots:
     name: app-db-snapshots (${{ matrix.name }})
-    if: github.repository == 'metabase/metabase'
+    if: github.repository_owner == 'metabase'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -65,10 +65,10 @@ jobs:
         run: bin/app-db-snapshots/fetch
 
   warm:
-    # Forks read the upstream default branch's caches and cannot usefully write their own, so warming
-    # there would burn a runner for nothing.
+    # Each repository has its own caches, so every repository in the org warms its own. Forks outside the
+    # org do not have the Blacksmith runners that this matrix needs.
     name: warm (${{ matrix.name }})
-    if: ${{ github.repository == 'metabase/metabase' }}
+    if: github.repository_owner == 'metabase'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false

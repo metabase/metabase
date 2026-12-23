@@ -65,9 +65,9 @@
        (map :name)))
 
 (mu/defn date-range-filter-clause :- [:sequential :any]
-  "Build a date filter for `dt-col` from a search date string. An open-ended range excludes its bound's whole day, or
-  its whole minute for a datetime, as the query processor's \"before\" and \"after\" filters do."
-  [dt-col :- :keyword dt-val :- :string]
+  "Build a date filter for a column or SQL expression from a search date string.
+  An open-ended range excludes the bound's whole day for dates and whole minute for datetimes."
+  [dt-col :- [:or :keyword vector?] dt-val :- :string]
   (let [step       (fn [bound n]
                      (if (instance? LocalDate bound)
                        (u.date/add bound :day n)
@@ -185,7 +185,7 @@
     (transform-source-type-where-clause search-context source-type-col)]))
 
 (defn filter-clause
-  "Build the predicate for a registered filter against a column."
+  "Build the predicate for a registered filter against a column or SQL expression."
   [filter-key column value]
   (let [{filter-type :type, :keys [supported-value?]} (get search.config/filters filter-key)]
     (assert filter-type (str "Unknown filter: " filter-key))

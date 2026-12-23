@@ -10,6 +10,7 @@
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase-enterprise.security-center.task.sync-advisories :as sync-advisories]
+   [metabase-enterprise.security-center.version :as version]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :as routes.common :refer [+auth]]
@@ -80,7 +81,7 @@
   who acknowledged each advisory and the raw error of the last sync. For other users, `acknowledged_by` is absent
   and `last_sync_error` is a fixed message."
   []
-  (let [advisories (cond-> (security-center.db/advisories-newest-first)
+  (let [advisories (cond-> (version/assoc-effective-match-statuses (security-center.db/advisories-newest-first))
                      api/*is-superuser?* (t2/hydrate :acknowledged_by_user))
         sync-error (settings/security-center-last-sync-error)]
     {:last_checked_at        (settings/security-center-last-synced-at)

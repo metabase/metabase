@@ -499,6 +499,24 @@
                             (chunked #(permissions.db/database-most-restrictive-rank-pairs user-id perm-type %)
                                      db-ids)))))
 
+(mu/defn every-table-in-database-permissions-for-groups :- [:map-of ::lib.schema.id/database
+                                                            ::permissions.schema/data-permission-value]
+  "[[every-table-in-database-permissions-for-user]] for a user in exactly the groups with `group-ids`, who is neither an
+  admin nor a data analyst."
+  [group-ids :- [:set ms/PositiveInt]
+   perm-type :- ::permissions.schema/data-permission-type
+   db-ids    :- [:sequential ::lib.schema.id/database]]
+  (check-table-level perm-type)
+  (let [db-ids (vec (distinct db-ids))
+        least  (least-permissive-value perm-type)
+        ranks  (if (or (empty? group-ids) (empty? db-ids))
+                 {}
+                 (into {}
+                       (map (fn [{:keys [db_id mn mx]}] [db_id (coalesce-ranks perm-type mn mx)]))
+                       (chunked #(permissions.db/groups-database-most-restrictive-rank-pairs group-ids perm-type %)
+                                db-ids)))]
+    (into {} (map (fn [db-id] [db-id (or (get ranks db-id) least)])) db-ids)))
+
 (mu/defn some-table-in-database-permissions-for-user :- [:map-of ::lib.schema.id/database
                                                          ::permissions.schema/data-permission-value]
   "The most permissive `perm-type` value that the user of `user-info` has on some Table of each of the Databases with
@@ -555,37 +573,17 @@
 
 (defenterprise enforced-sandboxes-for-user
   "Given a user-id, returns the set of sandboxes that should be enforced for the provided user ID. Empty on OSS
-  instances. `rows`, a delay of the user's [[user-group-ids-and-impersonations]], saves reading them again."
+  instances."
   metabase-enterprise.sandbox.api.util
-  ([_user-id]
-   #{})
-  ([_user-id _rows]
-   #{}))
-
-(defenterprise user-group-ids-and-impersonations
-  "The IDs of the groups of the user with `user-id`, and the connection impersonations of those groups, as
-  `{:group-ids #{...} :impersonations [...]}`. Nil on OSS instances, which have no impersonations."
-  metabase-enterprise.impersonation.util
   [_user-id]
-  nil)
+  #{})
 
-(deftype SandboxesCell [user-id sandboxes]
-  clojure.lang.IDeref
-  (deref [_] @@sandboxes))
-
-(defn sandboxes-cell
-  "The value [[with-sandboxes-for-user]] binds to [[*sandboxes-for-user*]]: deref returns the enforced sandboxes of
-  `user-id`, computed once and kept. [[fill-sandboxes-cell]] computes them from rows read already."
-  [user-id]
-  (->SandboxesCell user-id (atom (delay (enforced-sandboxes-for-user user-id)))))
-
-(defn- fill-sandboxes-cell
-  "The sandboxes `cell` holds. When nothing has computed them yet and `user-id` is the cell's user, computes them from
-  `rows`, a delay of the user's [[user-group-ids-and-impersonations]], without reading those again."
-  [^SandboxesCell cell user-id rows]
-  (if (= user-id (.-user-id cell))
-    @(swap! (.-sandboxes cell) #(if (realized? %) % (delay (enforced-sandboxes-for-user user-id rows))))
-    @cell))
+(defenterprise enforced-sandboxes-for-groups
+  "Those of `sandboxes`, Sandboxes of the groups with `group-ids`, each with the `:db_id` of its Table, that are
+  enforced for a user in exactly those groups. Empty on OSS instances."
+  metabase-enterprise.sandbox.api.util
+  [_sandboxes _group-ids]
+  #{})
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *sandboxes-for-user*
@@ -594,21 +592,14 @@
   (delay nil))
 
 (defn sandboxes-for-user
-  "The sandboxes enforced for the user of the request (see [[*sandboxes-for-user*]]). Given the user id and a delay of
-  the user's [[user-group-ids-and-impersonations]] (or nil), a request that has not computed the sandboxes yet
-  computes them from those rows."
-  ([]
-   @*sandboxes-for-user*)
-  ([user-id rows]
-   (let [cell *sandboxes-for-user*]
-     (if (and rows (instance? SandboxesCell cell))
-       (fill-sandboxes-cell cell user-id rows)
-       @cell))))
+  "The sandboxes enforced for the user of the request (see [[*sandboxes-for-user*]])."
+  []
+  @*sandboxes-for-user*)
 
 (defmacro with-sandboxes-for-user
   "Runs `body` with the sandboxes enforced for the user with `user-id` looked up at most once."
   [user-id & body]
-  `(binding [*sandboxes-for-user* (sandboxes-cell ~user-id)]
+  `(binding [*sandboxes-for-user* (delay (enforced-sandboxes-for-user ~user-id))]
      ~@body))
 
 ;;; ---------------------------------------- Fetching a user's permissions --------------------------------------------

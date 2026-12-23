@@ -1,6 +1,7 @@
 ---
 title: Database feature support
 summary: Which Metabase features each officially supported database can use, from joins and custom expressions to uploads, actions, and permissions.
+generated: true
 ---
 
 # Database feature support
@@ -31,12 +32,12 @@ Metabase supports these features on every database on this page:
 - [Custom expressions in columns and filters](../questions/query-builder/expressions.md)
 - [Custom expressions in summaries](../questions/query-builder/expressions.md#aggregations)
 
-| Feature                                                                                                         | Amazon Athena | Amazon Redshift | BigQuery | ClickHouse | Databricks | Druid JDBC | MariaDB | MongoDB | MotherDuck | MySQL | Oracle | PostgreSQL | Presto | Snowflake | Spark SQL | SQL Server | SQLite | Starburst (Trino) | Vertica |
-| --------------------------------------------------------------------------------------------------------------- | ------------- | --------------- | -------- | ---------- | ---------- | ---------- | ------- | ------- | ---------- | ----- | ------ | ---------- | ------ | --------- | --------- | ---------- | ------ | ----------------- | ------- |
-| [Right outer join](../questions/query-builder/join.md)                                                          | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ✅       | ❌       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ✅         | ✅          | ❌      | ✅                 | ✅       |
-| [Full outer join](../questions/query-builder/join.md)                                                           | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ❌       | ❌       | ✅          | ❌     | ✅      | ✅          | ✅      | ✅         | ✅         | ✅          | ❌      | ✅                 | ✅       |
-| [Binning numbers and coordinates](../questions/query-builder/summarizing-and-grouping.md#grouping-your-metrics) | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ✅       | ❌       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ✅         | ✅          | ✅      | ✅                 | ✅       |
-| Case-sensitive text filters                                                                                     | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ❌       | ✅       | ✅          | ❌     | ✅      | ✅          | ✅      | ✅         | ✅         | ❌          | ❌      | ✅                 | ✅       |
+| Feature                                                                                                       | Amazon Athena | Amazon Redshift | BigQuery | ClickHouse | Databricks | Druid JDBC | MariaDB | MongoDB | MotherDuck | MySQL | Oracle | PostgreSQL | Presto | Snowflake | Spark SQL | SQL Server | SQLite | Starburst (Trino) | Vertica |
+| ------------------------------------------------------------------------------------------------------------- | ------------- | --------------- | -------- | ---------- | ---------- | ---------- | ------- | ------- | ---------- | ----- | ------ | ---------- | ------ | --------- | --------- | ---------- | ------ | ----------------- | ------- |
+| [Right outer join](../questions/query-builder/join.md)                                                        | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ✅       | ❌       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ✅         | ✅          | ❌      | ✅                 | ✅       |
+| [Full outer join](../questions/query-builder/join.md)                                                         | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ❌       | ❌       | ✅          | ❌     | ✅      | ✅          | ✅      | ✅         | ✅         | ✅          | ❌      | ✅                 | ✅       |
+| [Binning numbers and coordinates](../questions/query-builder/summarizing-and-grouping.md#groupings-breakouts) | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ✅       | ❌       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ✅         | ✅          | ✅      | ✅                 | ✅       |
+| Case-sensitive text filters                                                                                   | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ❌       | ✅       | ✅          | ❌     | ✅      | ✅          | ✅      | ✅         | ✅         | ❌          | ❌      | ✅                 | ✅       |
 
 ## Aggregations
 
@@ -82,7 +83,7 @@ Metabase supports these features on every database on this page:
 | [JSON unfolding](../data-modeling/metadata/json-unfolding.md)     | ❌             | ❌               | ✅        | ✅          | ❌          | ✅          | ❌       | ✅       | ✅          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ❌          | ❌      | ❌                 | ❌       |
 | [Query transforms](../data-modeling/transforms/query.md)          | ❌             | ✅               | ✅        | ✅          | ❌          | ❌          | ✅       | ❌       | ✅          | ✅     | ❌      | ✅          | ❌      | ✅         | ❌         | ✅          | ❌      | ❌                 | ❌       |
 | [Python transforms](../data-modeling/transforms/python.md)        | ❌             | ✅               | ✅        | ✅          | ❌          | ❌          | ✅       | ✅       | ✅          | ✅     | ❌      | ✅          | ❌      | ✅         | ❌         | ✅          | ❌      | ❌                 | ❌       |
-| [Transform tests](../data-modeling/transforms/tests.md)           | ❌             | ✅               | ❌        | ✅          | ❌          | ❌          | ✅       | ❌       | ✅          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ✅          | ❌      | ❌                 | ❌       |
+| [Transform tests](../data-modeling/tools/tests.md)                | ❌             | ✅               | ❌        | ✅          | ❌          | ❌          | ✅       | ❌       | ✅          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ✅          | ❌      | ❌                 | ❌       |
 
 ## Writing data
 
@@ -90,7 +91,7 @@ Metabase supports these features on every database on this page:
 | ---------------------------------------------------------- | ------------- | --------------- | -------- | ---------- | ---------- | ---------- | ------- | ------- | ---------- | ----- | ------ | ---------- | ------ | --------- | --------- | ---------- | ------ | ----------------- | ------- |
 | [CSV uploads](uploads.md)                                  | ❌             | ✅               | ❌        | ✅ (1)      | ❌          | ❌          | ✅       | ❌       | ✅          | ✅     | ❌      | ✅          | ❌      | ✅         | ❌         | ❌          | ❌      | ❌                 | ❌       |
 | [Actions](../data-modeling/models/actions/introduction.md) | ❌             | ❌               | ❌        | ❌          | ❌          | ❌          | ✅       | ❌       | ❌          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ❌          | ❌      | ❌                 | ❌       |
-| [Editable tables](../data-modeling/editable-tables.md)     | ❌             | ❌               | ❌        | ❌          | ❌          | ❌          | ✅       | ❌       | ❌          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ❌          | ❌      | ❌                 | ❌       |
+| [Editable tables](./editable-tables.md)                    | ❌             | ❌               | ❌        | ❌          | ❌          | ❌          | ✅       | ❌       | ❌          | ✅     | ❌      | ✅          | ❌      | ❌         | ❌         | ❌          | ❌      | ❌                 | ❌       |
 
 1. ClickHouse Cloud and self-managed single-node deployments.
 
@@ -100,7 +101,7 @@ Metabase supports these features on every database on this page:
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | --------------- | -------- | ---------- | ---------- | ---------- | ------- | ------- | ---------- | ----- | ------ | ---------- | ------ | --------- | --------- | ---------- | ------ | ----------------- | ------- |
 | [Custom row and column security](../permissions/row-and-column-security.md#custom-row-and-column-security-use-a-sql-question-to-create-a-custom-view-of-a-table) | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ✅       | ❌       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ✅         | ✅          | ✅      | ✅                 | ✅       |
 | [Connection impersonation](../permissions/impersonation.md)                                                                                                      | ❌             | ✅               | ❌        | ✅ (1)      | ❌          | ❌          | ✅       | ❌       | ❌          | ✅     | ❌      | ✅          | ❌      | ✅         | ❌         | ✅          | ❌      | ✅                 | ❌       |
-| [Database routing](../permissions/database-routing.md)                                                                                                           | ✅             | ✅               | ✅        | ❌          | ✅          | ✅          | ✅       | ✅       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ❌         | ✅          | ✅      | ✅                 | ❌       |
+| [Database routing](./database-routing.md)                                                                                                                        | ✅             | ✅               | ✅        | ❌          | ✅          | ✅          | ✅       | ✅       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ❌         | ✅          | ✅      | ✅                 | ❌       |
 
 1. ClickHouse 24.4 and later.
 

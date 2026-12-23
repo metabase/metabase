@@ -95,7 +95,9 @@
 
    Is lenient on case and hyphens."
   [s]
-  (get datetime-mode-map (datetime-mode->string s) s))
+  (if (or (string? s) (keyword? s))
+    (get datetime-mode-map (datetime-mode->string s) s)
+    s))
 
 (mbql-clause/define-mbql-clause :datetime :- :type/DateTime
   [:cat

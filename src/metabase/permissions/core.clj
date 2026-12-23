@@ -51,6 +51,7 @@
  [metabase.permissions.db
   group-tenant-flags
   groups-by-ids
+  held-permission-pairs
   select-tables-and-groups-granting-perm]
  [metabase.permissions.data-permissions
   at-least-as-permissive?
@@ -59,6 +60,7 @@
   database-permissions-for-user
   download-perms-level
   download-perms-levels
+  every-table-in-database-permissions-for-groups
   every-table-in-database-permissions-for-user
   every-table-in-schema-permission-for-user
   group-table-permissions
@@ -67,6 +69,7 @@
   is-data-analyst?
   permission-implications
   permissions-for-user
+  enforced-sandboxes-for-groups
   sandboxes-for-user
   with-sandboxes-for-user
   some-table-in-database-permissions-for-user
@@ -80,7 +83,6 @@
   table-level-value
   table-permissions-for-groups
   table-permissions-for-user
-  user-group-ids-and-impersonations
   user-has-highest-permission-anywhere?
   user-has-permission-for-databases?
   user-has-permission-for-tables?
@@ -100,6 +102,7 @@
  [metabase.permissions.models.permissions
   namespace-clause
   collection-read-access-group-ids
+  collection-read-grants
   current-user-has-application-permissions?
   grant-application-permissions!
   grant-collection-read-permissions!
@@ -132,7 +135,9 @@
  [metabase.permissions.util
   PathSchema
   check-revision-numbers
+  enforced-impersonations-for-groups
   impersonated-user?
+  impersonation-enabled-for-db?
   impersonation-enforced-for-db?
   log-permissions-changes
   routed-user?
@@ -152,6 +157,7 @@
   update-graph!]
  [metabase.permissions.published-tables
   can-access-via-collection?
+  published-table-collection-ids
   published-table-permissions
   user-has-any-published-table-permission?
   user-has-published-table-permission-for-database?])
@@ -165,6 +171,7 @@
   data-access-compatible?
   data-access-token-transform
   data-access-token-reader
+  impersonation-token-for-db
   routing-token-for-db])
 
 ;;; import these vars with different names to make their purpose more obvious.

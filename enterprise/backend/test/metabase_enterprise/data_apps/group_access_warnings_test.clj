@@ -4,6 +4,8 @@
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
    [metabase-enterprise.dependencies.test-util :as deps.test]
+   [metabase.collections.models.collection.root :as collection.root]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
@@ -292,7 +294,8 @@
                                     {:id (:id owls) :name "Owls" :schema "PUBLIC"
                                      :database_id (:id aviary) :database_name "Aviary"}
                                     {:id (:id albatrosses) :name "Albatrosses" :schema nil
-                                     :database_id (:id zoo) :database_name "Zoo"}]}]
+                                     :database_id (:id zoo) :database_name "Zoo"}]
+                   :missing_actions []}]
                  (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings")))))))))
 
 (deftest tenant-group-warnings-do-not-inherit-internal-access-test
@@ -310,3 +313,81 @@
               (is (= [] (group-access/permission-warnings app))))
             (perms/set-table-permission! group (mt/id :venues) :perms/view-data :unrestricted)
             (is (= [] (group-access/permission-warnings app)))))))))
+
+(deftest group-permission-warnings-list-opted-in-actions-test
+  (mt/with-premium-features #{:data-apps :advanced-permissions}
+    (mt/with-no-data-perms-for-all-users!
+      (with-app-reading! [app []]
+        (mt/with-temp [:model/PermissionsGroup group {}
+                       :model/Collection {collection-id :id} {:name "Shop actions" :namespace :data-actions}
+                       :model/Action {action-id :id} {:type :implicit :name "Refund" :collection_id collection-id}
+                       :model/Action {archived-id :id} {:type :implicit :name "Old" :collection_id collection-id :archived true}
+                       :model/DataAppAction _ {:data_app_id (:id app) :action_id action-id}
+                       :model/DataAppAction _ {:data_app_id (:id app) :action_id archived-id}]
+          (group-access/add-groups! app [(:id group)])
+          (let [warnings #(mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app "group-permission-warnings"))]
+            (testing "a group that can't read the collection of an unarchived action the app opts in to can't run it"
+              (is (= [{:group_id        (:id group)
+                       :missing_tables  []
+                       :missing_actions [{:id              action-id
+                                          :name            "Refund"
+                                          :collection_id   collection-id
+                                          :collection_name "Shop actions"}]}]
+                     (warnings))))
+            (testing "read access to the collection clears the warning, as the group's own or that of All Users"
+              (doseq [reader [group (perms/all-users-group)]]
+                (perms/grant-collection-read-permissions! reader collection-id)
+                (is (= [] (warnings)))
+                (perms/revoke-collection-permissions! reader collection-id)
+                (is (= 1 (count (warnings))))))))))))
+
+(deftest group-permission-warnings-list-actions-in-root-test
+  (mt/with-premium-features #{:data-apps :advanced-permissions}
+    (mt/with-no-data-perms-for-all-users!
+      (with-app-reading! [app []]
+        (let [root (assoc collection.root/root-collection :namespace :data-actions)]
+          (mt/with-temp [:model/PermissionsGroup group {}
+                         :model/Action {action-id :id} {:type :implicit :name "Refund"}
+                         :model/DataAppAction _ {:data_app_id (:id app) :action_id action-id}]
+            (mt/with-model-cleanup [:model/Permissions]
+              (perms/revoke-collection-permissions! (perms/all-users-group) root)
+              (group-access/add-groups! app [(:id group)])
+              (is (= [{:id action-id :name "Refund" :collection_id nil :collection_name nil}]
+                     (:missing_actions (first (group-access/permission-warnings app)))))
+              (perms/grant-collection-read-permissions! group root)
+              (is (= [] (group-access/permission-warnings app))))))))))
+
+(deftest group-permission-warnings-include-tables-of-opted-in-actions-test
+  (mt/with-premium-features #{:data-apps :advanced-permissions :dependencies}
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+        (with-app-reading! [app []]
+          (mt/with-temp [:model/PermissionsGroup group {}
+                         :model/Action {action-id :id} {:type :implicit :name "Delete"}
+                         :model/ImplicitAction _ {:action_id action-id :kind "row/delete" :table_id (mt/id :checkins)}
+                         :model/DataAppAction _ {:data_app_id (:id app) :action_id action-id}]
+            (deps.test/synchronously-run-dependency-job!)
+            (perms/set-database-permission! (:id group) (mt/id) :perms/view-data :blocked)
+            (group-access/add-groups! app [(:id group)])
+            (is (=? [{:group_id (:id group) :missing_tables [{:id (mt/id :checkins)} {:id (mt/id :venues)}]}]
+                    (group-access/permission-warnings app)))))))))
+
+(deftest opted-in-action-warning-lookups-are-batched-test
+  (with-app-reading! [app []]
+    (mt/with-temp [:model/PermissionsGroup group {}]
+      (group-access/add-groups! app [(:id group)])
+      (let [statements (fn [n]
+                         (mt/with-temp [:model/Collection {a :id} {:namespace :data-actions}
+                                        :model/Collection {b :id} {:namespace :data-actions}]
+                           (let [action-ids (t2/insert-returning-pks! :model/Action
+                                                                      (for [i (range n)]
+                                                                        {:type :implicit :name (str "Action " i)
+                                                                         :collection_id (if (even? i) a b)}))]
+                             (try
+                               (t2/insert! :model/DataAppAction
+                                           (for [id action-ids] {:data_app_id (:id app) :action_id id}))
+                               (is (= n (count (:missing_actions (first (group-access/permission-warnings app))))))
+                               (events.tu/statement-count! #(group-access/permission-warnings app))
+                               (finally
+                                 (t2/delete! :model/Action :id [:in action-ids]))))))]
+        (is (= (statements 2) (statements 6)))))))
