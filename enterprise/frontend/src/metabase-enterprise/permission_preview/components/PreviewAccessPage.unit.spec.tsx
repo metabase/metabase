@@ -1355,5 +1355,24 @@ describe("PreviewAccessPage", () => {
       ]);
       expect(calls[0].options.keepalive).toBe(true);
     });
+
+    it("starts the preview again when the browser's Back button restores the page", async () => {
+      setup();
+      await userEvent.click(await screen.findByText("Sandy Sales"));
+      await getFrame("Sandy Sales");
+
+      fireEvent(window, new Event("pagehide"));
+      fireEvent(
+        window,
+        Object.assign(new Event("pageshow"), { persisted: true }),
+      );
+
+      await waitFor(() =>
+        expect(startedBodies()).toEqual([
+          JSON.stringify({ user_id: 2 }),
+          JSON.stringify({ user_id: 2 }),
+        ]),
+      );
+    });
   });
 });

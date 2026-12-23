@@ -293,8 +293,19 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
       });
     }
 
+    // The browser's Back button can bring the page back as it was left, after its preview has ended
+    function handlePageShow({ persisted }: PageTransitionEvent) {
+      if (persisted) {
+        setRestartCount((count) => count + 1);
+      }
+    }
+
     window.addEventListener("pagehide", handlePageHide);
-    return () => window.removeEventListener("pagehide", handlePageHide);
+    window.addEventListener("pageshow", handlePageShow);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("pageshow", handlePageShow);
+    };
   }, [session]);
 
   const handleLocationChange = useCallback(
