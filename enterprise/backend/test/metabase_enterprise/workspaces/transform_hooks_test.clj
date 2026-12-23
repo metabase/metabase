@@ -13,6 +13,7 @@
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.transforms-base.interface :as transforms-base.i]
+   [metabase.transforms-base.output :as transforms-base.output]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.execute :as transforms.execute]
    [metabase.transforms.interface :as transforms.i]
@@ -23,31 +24,41 @@
 
 (use-fixtures :each (fn [f] (mt/with-premium-features #{:workspaces} (f))))
 
-(deftest workspace-transform-target-no-workspace-passthrough-test
-  (testing "without a provisioned WorkspaceDatabase, target passes through unchanged"
+(defn- copy-of
+  "The target map of the copy that a run writes in place of `target`, a target in the test Database."
+  [target]
+  (transforms-base.output/write-target (ws.transform-hooks/workspace-output (mt/id) target)))
+
+(defn- record-remapping!
+  "Record the remapping of `target`, a target in the test Database, as a run that wrote its copy does."
+  [target]
+  (transforms-base.output/written! (ws.transform-hooks/workspace-output (mt/id) target)))
+
+(deftest no-workspace-output-without-a-workspace-test
+  (testing "without a workspace for the Database there is no copy to write"
     (mt/with-dynamic-fn-redefs [ws/database-workspace  (constantly nil)
                                 ws.table-remapping/transform-target-remapping
                                 (fn [& _] (throw (ex-info "transform-target-remapping must not be called when no workspace is active" {})))]
       (let [target {:schema "public" :name "orders" :type :table}]
-        (is (= target (ws.transform-hooks/workspace-transform-target 42 target)))))))
+        (is (nil? (ws.transform-hooks/workspace-output 42 target)))))))
 
-(deftest workspace-transform-target-rewrites-schema-test
-  (testing "with a provisioned WorkspaceDatabase, target's :schema and :name come from the computed to-spec, and nothing is recorded"
+(deftest workspace-output-write-target-test
+  (testing "with a workspace for the Database, the written target's :schema and :name come from the computed to-spec, and nothing is recorded"
     (mt/with-dynamic-fn-redefs [ws/database-workspace  (constantly {:schema "ws_alice"})
                                 ws.table-remapping/transform-target-remapping
                                 (constantly {:schema "ws_alice" :name "public__orders"})
                                 ws.table-remapping/add-transform-target-mapping!
                                 (fn [& _] (throw (ex-info "rewriting the target must not record a remapping" {})))]
-      (let [result (ws.transform-hooks/workspace-transform-target 42 {:schema "public" :name "orders" :type :table})]
+      (let [result (transforms-base.output/write-target
+                    (ws.transform-hooks/workspace-output 42 {:schema "public" :name "orders" :type :table}))]
         (is (= {:schema "ws_alice" :name "public__orders" :type :table} result)
             "schema and collision-resistant name come from the to-spec; other target keys are preserved")))))
 
 (defn- with-workspace-for-test-db!
-  "Make the transforms of the test database write to `output-schema` in the default worktree, run `body-fn`, undo it on
-  the way out, and delete the remappings that `body-fn` left. No transform runs in another worktree."
+  "Make the test database write to `output-schema`, so `database-workspace`
+   returns it, run `body-fn`, undo it on the way out."
   [output-schema body-fn]
-  (mt/with-dynamic-fn-redefs [ws/database-workspace #(when (= (mt/id) %) {:schema output-schema})]
-    (workspaces.tu/do-with-remappings-in-the-default-worktree! body-fn)))
+  (workspaces.tu/with-workspace-db! (mt/id) output-schema body-fn))
 
 (deftest workspace-target-end-to-end-test
   (testing "end-to-end against the test app DB"
@@ -58,10 +69,10 @@
           (let [target {:schema "PUBLIC" :name "ORDERS" :type :table}]
             (testing "the rewrite gives the workspace schema and the collision-resistant name, and records nothing"
               (is (= {:schema "ws_test_schema" :name "PUBLIC__ORDERS" :type :table}
-                     (ws.transform-hooks/workspace-transform-target (mt/id) target)))
+                     (copy-of target)))
               (is (zero? (t2/count :model/TableRemapping :database_id (mt/id)))))
             (testing "recording inserts the row the rewrite pointed at, with the canonical (schema, name) on the from-side"
-              (ws.transform-hooks/record-workspace-target-remapping! (mt/id) target)
+              (record-remapping! target)
               (let [row (t2/select-one :model/TableRemapping
                                        :database_id     (mt/id)
                                        :from_schema     "PUBLIC"
@@ -91,10 +102,10 @@
           (ws.table-remapping/clear-mappings-for-db! (mt/id))
           (let [first-target  {:schema "A__B" :name "C" :type :table}
                 second-target {:schema "A" :name "B__C" :type :table}]
-            (ws.transform-hooks/record-workspace-target-remapping! (mt/id) first-target)
-            (is (= "A__B__C" (:name (ws.transform-hooks/workspace-transform-target (mt/id) first-target)))
+            (record-remapping! first-target)
+            (is (= "A__B__C" (:name (copy-of first-target)))
                 "the target that owns the copy still resolves to it")
-            (is (= 409 (:status-code (try (ws.transform-hooks/workspace-transform-target (mt/id) second-target)
+            (is (= 409 (:status-code (try (copy-of second-target)
                                           nil
                                           (catch clojure.lang.ExceptionInfo e (ex-data e)))))
                 "resolving the second target's copy is refused")
@@ -138,8 +149,8 @@
             (is (= "PUBLIC__FOO" (get-in @captured [:target :name]))
                 ":name is rewritten to the collision-resistant warehouse identifier")
             (is (= {:database (mt/id) :schema "PUBLIC" :name "FOO" :type "table"}
-                   (:workspace-canonical-target @captured))
-                "the canonical target travels with the transform so the executor can record its remapping")
+                   (get-in @captured [:output :target]))
+                "the output, which records the remapping, knows the canonical target")
             (is (zero? (t2/count :model/TableRemapping :database_id (mt/id)))
                 "the rewrite itself records nothing; the executor records after the run succeeds"))
           (finally
@@ -238,7 +249,7 @@
       (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
         (with-pg-workspace-transform! "ws_record_fail_iso" "ws_record_fail"
           (fn [transform]
-            (mt/with-dynamic-fn-redefs [transforms-base.u/record-workspace-target-remapping!
+            (mt/with-dynamic-fn-redefs [transforms-base.u/record-output-written!
                                         (fn [_] (throw (ex-info "record failed" {})))]
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"record failed"
                                     (transforms.execute/execute! transform {:run-method :manual}))))
@@ -260,7 +271,7 @@
             (with-pg-workspace-transform! "ws_drop_failed_iso" "ws_drop_failed"
               (fn [transform]
                 ;; The run writes its copy, then fails before recording the remapping.
-                (mt/with-dynamic-fn-redefs [transforms-base.u/record-workspace-target-remapping!
+                (mt/with-dynamic-fn-redefs [transforms-base.u/record-output-written!
                                             (fn [_] (throw (ex-info "record failed" {})))]
                   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"record failed"
                                         (transforms.execute/execute! transform {:run-method :manual}))))
@@ -292,23 +303,6 @@
                                                :target target}))
     {:dropped @dropped :deactivated @deactivated}))
 
-(deftest delete-off-workspace-follows-a-remap-row-test
-  (workspaces.tu/do-with-remappings-in-the-default-worktree!
-   (fn []
-     (testing "without a workspace schema, a leftover remap row decides the copy to drop, as it does for reads"
-       (try
-         (ws.table-remapping/clear-mappings-for-db! (mt/id))
-         (ws.table-remapping/add-mapping! (mt/id)
-                                          {:schema "PUBLIC" :table "OFF_WS_DROP"}
-                                          {:schema "LEFTOVER_COPY" :table "OFF_WS_DROP_COPY"})
-         (let [target {:type :table :schema "PUBLIC" :name "OFF_WS_DROP"}]
-           (is (= {:dropped     [{:type :table :schema "LEFTOVER_COPY" :name "OFF_WS_DROP_COPY"}]
-                   :deactivated [target]}
-                  (record-deletion! target))
-               "the row's copy is dropped, never the canonical table, and the canonical Table row is deactivated"))
-         (finally
-           (ws.table-remapping/clear-mappings-for-db! (mt/id))))))))
-
 (deftest delete-off-workspace-without-a-remap-row-drops-the-canonical-table-test
   (testing "without a workspace schema and with no remap row, the canonical table is dropped and its Table row deactivated"
     (ws.table-remapping/clear-mappings-for-db! (mt/id))
@@ -316,70 +310,18 @@
       (is (= {:dropped [target] :deactivated [target]}
              (record-deletion! target))))))
 
-(deftest delete-in-workspace-follows-a-stale-remap-row-test
-  (testing "in a workspace, a row pointing at another schema than the workspace schema still decides the copy"
+(deftest delete-in-a-worktree-drops-its-copy-test
+  (testing "the copy is dropped, its remapping goes, and the Table row, which the main app reads, stays active"
     (with-workspace-for-test-db! "ws_current_schema"
       (fn []
-        (try
-          (ws.table-remapping/clear-mappings-for-db! (mt/id))
-          (ws.table-remapping/add-mapping! (mt/id)
-                                           {:schema "PUBLIC" :table "STALE_ROW"}
-                                           {:schema "ws_old_schema" :table "PUBLIC__STALE_ROW"})
-          (let [target {:type :table :schema "PUBLIC" :name "STALE_ROW"}]
-            (is (= {:dropped     [{:type :table :schema "ws_old_schema" :name "PUBLIC__STALE_ROW"}]
-                    :deactivated [target]}
-                   (record-deletion! target))
-                "the row's copy in the old schema is dropped, not a table in the current workspace schema"))
-          (finally
-            (ws.table-remapping/clear-mappings-for-db! (mt/id))))))))
-
-(deftest delete-in-workspace-without-a-remap-row-drops-the-computed-copy-test
-  (testing "in a workspace with no remap row, the copy the transform would write to is dropped and the canonical Table row stays"
-    (with-workspace-for-test-db! "ws_current_schema"
-      (fn []
-        (ws.table-remapping/clear-mappings-for-db! (mt/id))
-        (let [target {:type :table :schema "PUBLIC" :name "NO_ROW"}
-              {:keys [dropped deactivated]} (record-deletion! target)]
-          (is (= ["ws_current_schema"] (map :schema dropped)))
-          (is (not= (:name target) (:name (first dropped))))
-          (is (empty? deactivated)))))))
-
-(deftest delete-off-workspace-drops-the-copy-a-remap-row-names-pg-test
-  (workspaces.tu/do-with-remappings-in-the-default-worktree!
-   (fn []
-     (testing "Postgres, without a workspace schema: with a canonical table, a copy and a remap row, the delete drops the copy and keeps the canonical table"
-       (mt/test-driver :postgres
-         (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
-           (let [spec    (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
-                 exists? (fn [schema table-name]
-                           (= 1 (:count (first (jdbc/query spec ["SELECT count(*) AS count FROM information_schema.tables
-                                                                  WHERE table_schema = ? AND table_name = ?"
-                                                                 schema table-name])))))
-                 transform (atom nil)]
-             (try
-               (ws.table-remapping/clear-mappings-for-db! (mt/id))
-               (jdbc/execute! spec ["CREATE SCHEMA IF NOT EXISTS ws_leftover_iso"])
-               (jdbc/execute! spec ["CREATE TABLE public.off_ws_drop_pg (id INT)"])
-               (jdbc/execute! spec ["CREATE TABLE ws_leftover_iso.public__off_ws_drop_pg (id INT)"])
-               (ws.table-remapping/add-mapping! (mt/id)
-                                                {:schema "public" :table "off_ws_drop_pg"}
-                                                {:schema "ws_leftover_iso" :table "public__off_ws_drop_pg"})
-               (reset! transform (t2/insert-returning-instance!
-                                  :model/Transform
-                                  {:name   "off-ws-drop-pg"
-                                   :source {:type :query :query (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")}
-                                   :target {:type :table :schema "public" :name "off_ws_drop_pg"}}))
-               (transforms-base.u/delete-target-table! @transform)
-               (is (not (exists? "ws_leftover_iso" "public__off_ws_drop_pg"))
-                   "the copy the remap row names is dropped")
-               (is (exists? "public" "off_ws_drop_pg")
-                   "the canonical table is untouched")
-               (finally
-                 (when-let [{transform-id :id} @transform]
-                   (t2/delete! :model/Transform :id transform-id))
-                 (ws.table-remapping/clear-mappings-for-db! (mt/id))
-                 (jdbc/execute! spec ["DROP TABLE IF EXISTS public.off_ws_drop_pg"])
-                 (jdbc/execute! spec ["DROP SCHEMA IF EXISTS ws_leftover_iso CASCADE"]))))))))))
+        (let [target {:type :table :schema "PUBLIC" :name "SOME_TARGET"}
+              copy   {:type :table :schema "ws_current_schema" :name "PUBLIC__SOME_TARGET"}]
+          (testing "after a run that recorded it"
+            (record-remapping! target)
+            (is (= {:dropped [copy] :deactivated []} (record-deletion! target)))
+            (is (not (t2/exists? :model/TableRemapping :database_id (mt/id)))))
+          (testing "after runs that all failed"
+            (is (= {:dropped [copy] :deactivated []} (record-deletion! target)))))))))
 
 (deftest append-retry-after-record-failure-writes-each-row-once-test
   (testing "an incremental append run whose remapping can't be recorded fails, and its retry leaves each source row in the workspace copy once"
@@ -416,7 +358,7 @@
                 (run-append!)
                 (is (= 5 (count (copy-ids))))
                 (jdbc/execute! spec ["INSERT INTO public.ws_append_src SELECT g, g FROM generate_series(6, 8) g"])
-                (mt/with-dynamic-fn-redefs [transforms-base.u/record-workspace-target-remapping!
+                (mt/with-dynamic-fn-redefs [transforms-base.u/record-output-written!
                                             (fn [_] (throw (ex-info "record failed" {})))]
                   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"record failed" (run-append!))))
                 (is (= [:succeeded :failed]
@@ -433,51 +375,53 @@
               (jdbc/execute! spec [(format "DROP SCHEMA IF EXISTS %s CASCADE" iso-schema)])
               (jdbc/execute! spec ["DROP TABLE IF EXISTS public.ws_append_src"]))))))))
 
-(deftest refused-overlapping-run-keeps-remapping-test
+(deftest ^:synchronized refused-overlapping-run-keeps-remapping-test
   (testing "a run refused because the transform is already running leaves the running run's remapping in place"
-    (mt/test-driver :postgres
-      (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
-        (with-pg-workspace-transform! "ws_overlap_iso" "ws_overlap"
-          (fn [transform]
-            ;; Order the two runs so the refused one resolves its target first, then is held
-            ;; before it asks for the run lock until the other run holds it.
-            (let [refused-resolved (promise)
-                  running-started  (promise)
-                  refused-done     (promise)
-                  refused-thread   (atom nil)
-                  real-check       transforms.u/check-source-query-permissions!
-                  real-base        transforms-base.i/execute-base!]
-              (with-redefs [transforms.u/check-source-query-permissions!
-                            (fn [& args]
-                              (when (= (Thread/currentThread) @refused-thread)
-                                (deliver refused-resolved true)
-                                (deref running-started 60000 ::timeout))
-                              (apply real-check args))
-                            transforms-base.i/execute-base!
-                            (fn [& args]
-                              (deliver running-started true)
-                              (deref refused-done 60000 ::timeout)
-                              (apply real-base args))]
-                (let [refused (future
-                                (reset! refused-thread (Thread/currentThread))
-                                (try (transforms.execute/execute! transform {:run-method :manual})
-                                     :ran
-                                     (catch Throwable t (:error (ex-data t)))
-                                     (finally (deliver refused-done true))))
-                      _       (is (not= ::timeout (deref refused-resolved 60000 ::timeout)))
-                      running (future (transforms.execute/execute! transform {:run-method :manual}))]
-                  (is (= :already-running (deref refused 60000 ::timeout)))
-                  (is (nil? (deref running 60000 ::timeout)))))
-              (is (= [{:from_schema "public" :from_table_name "ws_overlap"}]
-                     (t2/select [:model/TableRemapping :from_schema :from_table_name] :database_id (mt/id)))
-                  "the run that succeeded keeps its remapping"))))))))
+    ;; committed rows: two threads run it, and the refused insert would abort the one transaction they shared
+    (mt/test-helpers-set-global-values!
+      (mt/test-driver :postgres
+        (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
+          (with-pg-workspace-transform! "ws_overlap_iso" "ws_overlap"
+            (fn [transform]
+              ;; Order the two runs so the refused one resolves its target first, then is held
+              ;; before it asks for the run lock until the other run holds it.
+              (let [refused-resolved (promise)
+                    running-started  (promise)
+                    refused-done     (promise)
+                    refused-thread   (atom nil)
+                    real-check       transforms.u/check-source-query-permissions!
+                    real-base        transforms-base.i/execute-base!]
+                (with-redefs [transforms.u/check-source-query-permissions!
+                              (fn [& args]
+                                (when (= (Thread/currentThread) @refused-thread)
+                                  (deliver refused-resolved true)
+                                  (deref running-started 60000 ::timeout))
+                                (apply real-check args))
+                              transforms-base.i/execute-base!
+                              (fn [& args]
+                                (deliver running-started true)
+                                (deref refused-done 60000 ::timeout)
+                                (apply real-base args))]
+                  (let [refused (future
+                                  (reset! refused-thread (Thread/currentThread))
+                                  (try (transforms.execute/execute! transform {:run-method :manual})
+                                       :ran
+                                       (catch Throwable t (:error (ex-data t)))
+                                       (finally (deliver refused-done true))))
+                        _       (is (not= ::timeout (deref refused-resolved 60000 ::timeout)))
+                        running (future (transforms.execute/execute! transform {:run-method :manual}))]
+                    (is (= :already-running (deref refused 60000 ::timeout)))
+                    (is (nil? (deref running 60000 ::timeout)))))
+                (is (= [{:from_schema "public" :from_table_name "ws_overlap"}]
+                       (t2/select [:model/TableRemapping :from_schema :from_table_name] :database_id (mt/id)))
+                    "the run that succeeded keeps its remapping")))))))))
 
 (deftest no-workspace-target-handling-makes-no-app-db-calls-test
   (testing "off-workspace, rewriting and recording the target cost no app-DB calls"
     (let [target {:database (mt/id) :schema "PUBLIC" :name "X" :type "table"}]
       (t2/with-call-count [call-count]
-        (is (= target (ws.transform-hooks/workspace-transform-target (mt/id) target)))
-        (transforms-base.u/record-workspace-target-remapping!
+        (is (nil? (ws.transform-hooks/workspace-output (mt/id) target)))
+        (transforms-base.u/record-output-written!
          {:id 995 :source {:type :python :body "" :source-tables []} :target target})
         (is (zero? (call-count)))))))
 
@@ -496,8 +440,8 @@
           (transforms.execute/execute! python-transform)))
       (is (= "PUBLIC" (get-in @captured [:target :schema]))
           ":schema is unchanged when DB is not workspaced")
-      (is (not (contains? @captured :workspace-canonical-target))
-          "no canonical target travels with the transform, so the record step has nothing to do")
+      (is (= (:target python-transform) (transforms-base.output/write-target (:output @captured)))
+          "the output is the target itself")
       (is (nil? (t2/select-one :model/TableRemapping
                                :database_id     (mt/id)
                                :from_schema     "PUBLIC"
@@ -656,49 +600,11 @@
                       (is (= [{:schema "ws" :name "PUBLIC__t3a_no_row"}] @drops))))))
               (finally
                 (ws.table-remapping/clear-mappings-for-db! (mt/id))))))
-        (testing "with a remap row to another schema than the database's workspace schema, the drop names the row's copy"
-          (with-workspace-for-test-db! "ws_new"
-            (fn []
-              (let [target {:type "table" :schema "PUBLIC" :name "t3a_stale_row"}]
-                (mt/with-temp [:model/Transform transform {:name "t3a stale row" :source {:type :query :query query} :target target}]
-                  (try
-                    (ws.table-remapping/clear-mappings-for-db! (mt/id))
-                    (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_schema "PUBLIC"
-                                                       :from_table_name "t3a_stale_row"
-                                                       :to_schema "ws_old" :to_table_name "PUBLIC__t3a_stale_row"})
-                    (is (= 204 (:status (delete (:id transform)))))
-                    (is (= [{:schema "ws_old" :name "PUBLIC__t3a_stale_row"}] @drops))
-                    (finally
-                      (ws.table-remapping/clear-mappings-for-db! (mt/id)))))))))
         (testing "without a workspace schema, the canonical table is dropped"
           (let [target {:type "table" :schema "PUBLIC" :name "t3a_off_workspace"}]
             (mt/with-temp [:model/Transform transform {:name "t3a off workspace" :source {:type :query :query query} :target target}]
               (is (= 204 (:status (delete (:id transform)))))
               (is (= [{:schema "PUBLIC" :name "t3a_off_workspace"}] @drops)))))))))
-
-(deftest delete-transform-table-drops-the-copy-of-a-leftover-remap-row-without-a-workspace-schema-test
-  (workspaces.tu/do-with-remappings-in-the-default-worktree!
-   (fn []
-     (testing "without a workspace schema, DELETE /api/transform/:id/table with a remap row for the target drops the row's copy, not the canonical table"
-       ;; :hosting with :transforms-basic turns transforms on without a write to `transforms-enabled`.
-       (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
-         (let [mp     (mt/metadata-provider)
-               query  (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-               target {:type "table" :schema "PUBLIC" :name "t3a_leftover_row"}
-               drops  (atom [])]
-           (mt/with-temp [:model/Transform transform {:name "t3a leftover row" :source {:type :query :query query} :target target}]
-             (try
-               (ws.table-remapping/clear-mappings-for-db! (mt/id))
-               (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_schema "PUBLIC"
-                                                  :from_table_name "t3a_leftover_row"
-                                                  :to_schema "ws_old" :to_table_name "PUBLIC__t3a_leftover_row"})
-               (with-redefs [driver/drop-transform-target! (fn [_driver _database target]
-                                                             (swap! drops conj (select-keys target [:schema :name])))]
-                 (is (= 204 (:status (mt/user-http-request-full-response
-                                      :crowberto :delete (str "transform/" (:id transform) "/table"))))))
-               (is (= [{:schema "ws_old" :name "PUBLIC__t3a_leftover_row"}] @drops))
-               (finally
-                 (ws.table-remapping/clear-mappings-for-db! (mt/id)))))))))))
 
 (deftest rewrite-native-sql-for-workspace-names-without-a-schema-test
   (workspaces.tu/do-in-a-worktree

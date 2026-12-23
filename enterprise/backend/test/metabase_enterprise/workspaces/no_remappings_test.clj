@@ -42,10 +42,8 @@
                                {:database db-id :qp/compiled {:query "SELECT 1"}}
                                identity)))))))
 
-(deftest name-hooks-cost-no-statements-test
+(deftest sync-hooks-cost-no-statements-test
   (let [db-id (mt/id)
         spec  {:schema "PUBLIC" :name "VENUES"}]
     (is (zero? (call-count
-                #(do
-                   (oss.table-remapping/workspace-remap-schema+name db-id spec)
-                   (oss.table-remapping/canonical-schema+name db-id spec)))))))
+                #(oss.table-remapping/canonical-schema+name db-id spec))))))

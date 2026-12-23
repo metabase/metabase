@@ -1,5 +1,5 @@
 (ns metabase-enterprise.workspaces.worktree-run-test
-  "What a remote sync worktree with a workspace connects with."
+  "What a remote sync worktree with a workspace connects with, and which transforms can run in it."
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
@@ -12,10 +12,13 @@
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.util :as driver.u]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
    [metabase.query-processor :as qp]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [next.jdbc :as next.jdbc]))
+   [next.jdbc :as next.jdbc]
+   [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
@@ -100,6 +103,49 @@
           (testing "a run can still read a source there"
             (is (= ["owner" :default [other :default]]
                    (driver.conn/with-transform-source-connection (connects-with other))))))))))
+
+(defn- transform-of
+  "A transform row that reads and writes the Database with `db-id`."
+  [db-id]
+  {:source {:type :query :query (lib/native-query (lib-be/application-database-metadata-provider db-id) "SELECT 1")}
+   :target {:type :table :schema "public" :name "t"}})
+
+(deftest can-run-follows-the-workspace-test
+  (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+    (mt/with-temp [:model/Database {in-it :id} {:engine :postgres :details own-details}
+                   :model/Database {other :id} {:engine :postgres :details own-details}]
+      (ws.tu/with-workspace-db!
+        in-it "mb__isolation_a" login
+        (fn []
+          (mt/with-temp [:model/Transform {runs :id}    (transform-of in-it)
+                         :model/Transform {refused :id} (transform-of other)]
+            (testing "the list and the item say which transforms run"
+              (is (= {runs true, refused false}
+                     (into {} (keep #(when (#{runs refused} (:id %)) [(:id %) (:can_run %)]))
+                           (mt/user-http-request :crowberto :get 200 "transform"))))
+              (is (= [true false]
+                     (map #(:can_run (mt/user-http-request :crowberto :get 200 (str "transform/" %))) [runs refused]))))
+            (testing "a run of the other is refused with the reason, and none is booked"
+              (is (= "This worktree has no workspace for the database that the transform writes to, so the transform cannot write there."
+                     (mt/user-http-request :crowberto :post 400 (format "transform/%d/run" refused))))
+              (is (not (t2/exists? :model/TransformRun :transform_id refused))))
+            (testing "once the workspace is taken away, the first is refused too"
+              (worktree-workspace/delete-worktree-workspace! (mdb/worktree-id))
+              (is (false? (:can_run (mt/user-http-request :crowberto :get 200 (str "transform/" runs)))))
+              (mt/user-http-request :crowberto :post 400 (format "transform/%d/run" runs)))))))))
+
+(deftest nothing-runs-without-the-feature-test
+  (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+    (mt/with-temp [:model/Database {db :id} {:engine :postgres :details own-details}]
+      (ws.tu/with-workspace-db!
+        db "mb__isolation_a" login
+        (fn []
+          (mt/with-temp [:model/Transform {runs :id} (transform-of db)]
+            (testing "control"
+              (is (true? (:can_run (mt/user-http-request :crowberto :get 200 (str "transform/" runs))))))
+            (testing "without the workspaces feature"
+              (mt/with-premium-features #{:remote-sync :transforms-basic :hosting}
+                (is (false? (:can_run (mt/user-http-request :crowberto :get 200 (str "transform/" runs)))))))))))))
 
 (deftest taking-a-workspace-away-closes-its-pools-test
   (let [details {:db (str "mem:" (mt/random-name) ";DB_CLOSE_DELAY=-1")}]

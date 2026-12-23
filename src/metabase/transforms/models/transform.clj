@@ -27,6 +27,7 @@
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.ordering :as transforms-base.ordering]
    [metabase.transforms-base.util :as transforms-base.u]
+   [metabase.transforms-base.workspace-hooks :as transforms-base.workspace-hooks]
    [metabase.transforms.audit :as transforms.audit]
    [metabase.transforms.db :as transforms.db]
    [metabase.transforms.dependencies :as transforms.dependencies]
@@ -181,8 +182,10 @@
 (mr/def ::database-permissions
   "What the current user may do on the source and target Databases of some transforms, as
   [[prefetch-database-permissions]] answers it: whether they hold the transforms permission, and their level of
-  `:perms/create-queries` on every table, for each Database."
+  `:perms/create-queries` on every table, for each Database. `:writable` are the only Databases that a run can write
+  to, as [[transforms-base.workspace-hooks/writable-database-ids]] gives them, or nil for all."
   [:map {:closed true}
+   [:writable {:optional true} [:maybe [:set ::lib.schema.id/database]]]
    [:transforms     [:map-of ::lib.schema.id/database :boolean]]
    [:create-queries [:map-of ::lib.schema.id/database [:or :keyword :string]]]])
 
@@ -304,8 +307,9 @@
   {:can_read    (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
    :can_write   transform-deletable?
    :can_query   (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
-   :can_run     (fn [transform models-cache _db-perms]
-                  (and (not (mdb/non-default-worktree?))
+   :can_run     (fn [transform models-cache {:keys [writable]}]
+                  (and (or (nil? writable)
+                           (contains? writable (transforms-base.i/target-db-id transform)))
                        (transform-readable? transform models-cache)))})
 
 (mr/def ::permission-key
@@ -318,9 +322,10 @@
   [transforms   :- [:sequential [:maybe ::instance]]
    models-cache :- ::transforms.u/source-models
    ks           :- [:sequential ::permission-key]]
-  (let [db-perms (if (or api/*is-superuser?* (not-any? #{:can_write} ks))
-                   {:transforms {} :create-queries {}}
-                   (prefetch-database-permissions (into [] (remove nil?) transforms)))]
+  (let [db-perms (cond-> (if (or api/*is-superuser?* (not-any? #{:can_write} ks))
+                           {:transforms {} :create-queries {}}
+                           (prefetch-database-permissions (into [] (remove nil?) transforms)))
+                   (some #{:can_run} ks) (assoc :writable (transforms-base.workspace-hooks/writable-database-ids)))]
     (reduce (fn [acc k]
               (cond->> (hydrate-permission k acc models-cache db-perms (permission-preds k))
                 (= k :can_read) (mapv #(when % (vary-meta % assoc k (boolean (get % k)))))))
@@ -350,7 +355,7 @@
 
 (methodical/defmethod t2/batched-hydrate [:model/Transform :can_run]
   "Whether the current user may run each of `transforms`: they can query it, and the request is in the default remote
-  sync worktree, the only one where transforms run."
+  sync worktree or in one that has a workspace for the transform's target Database."
   [_model _k transforms]
   (hydrate-permissions transforms [:can_run]))
 

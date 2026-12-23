@@ -5,54 +5,52 @@
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
-   [metabase.premium-features.core :refer [defenterprise]]))
+   [metabase.app-db.core :as app-db]
+   [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.transforms-base.output :as transforms-base.output]
+   [metabase.util.i18n :refer [tru]]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
-(defn- retarget
-  "Point `target` at the workspace to-spec: its schema and name replace the target's."
-  [target {to-schema :schema to-name :name}]
-  (assoc target :schema to-schema :name to-name))
+(defenterprise writable-database-ids
+  "Enterprise impl: the Databases of the workspace of the remote sync worktree of this thread. Without the workspaces
+   feature the OSS fallback says that there are none, so nothing runs in the worktree."
+  :feature :workspaces
+  []
+  (when-let [workspace (ws/current-workspace)]
+    (set (keys workspace))))
 
-(defenterprise workspace-transform-target
-  "Enterprise impl of the read-only transform-target hook.
+(declare workspace-output)
 
-   When a `WorkspaceDatabase` is provisioned for `db-id`, the transform writes to the
-   workspace's output namespace rather than the canonical target. Returns the target with
-   `:schema` and `:name` rewritten to the to-side
-   [[ws.table-remapping/transform-target-remapping]] computes, without recording anything.
-   The remapped table name is derived deterministically from the canonical `(schema, name)`
-   so that two source tables sharing a name across different schemas land at distinct
-   warehouse identifiers in the single workspace namespace, and so that the row
-   [[record-workspace-target-remapping!]] records later points at the same place.
+(defrecord ^:private WorkspaceCopy [database-id target copy]
+  transforms-base.output/TransformOutput
+  (write-target [_output]
+    copy)
+  (check-current! [output]
+    (ws.db/lock-worktree! (app-db/worktree-id))
+    (when-not (= output (workspace-output database-id target))
+      (throw (ex-info (tru "The workspace of this worktree changed while the transform ran. Run the transform again.")
+                      {:status-code 409, :database-id database-id}))))
+  (written! [output]
+    (t2/with-transaction [_conn]
+      (transforms-base.output/check-current! output)
+      (ws.table-remapping/add-transform-target-mapping! database-id target)))
+  (dropped! [_output]
+    (ws.table-remapping/remove-transform-target-mapping! database-id target)))
 
-   On a database whose transforms write their own targets the canonical target passes
-   through unchanged.
+(defenterprise workspace-output
+  "Enterprise impl: a copy in the schema of the workspace, with the name that
+   [[ws.table-remapping/transform-target-remapping]] derives from the schema and name of `target`, so that two targets
+   with one name in different schemas have a copy each. A run records the `TableRemapping` that sends the reads of
+   `target` to the copy once its write has returned, so a run that fails before that changes no read.
 
-   Deliberately ungated on premium features: a token expiry shouldn't silently cause
-   workspace transforms to overwrite production tables. If a `WorkspaceDatabase` is
-   provisioned, the rewrite must apply."
+   Deliberately ungated on premium features: a token expiry must not make the transforms of a worktree overwrite the
+   real tables."
   :feature :none
   [db-id target]
-  (if (some? (ws/database-workspace db-id))
-    (retarget target (ws.table-remapping/transform-target-remapping db-id target))
-    target))
-
-(defenterprise record-workspace-target-remapping!
-  "Enterprise impl: record the `TableRemapping` from the canonical transform `target` to its
-   workspace copy via [[ws.table-remapping/add-transform-target-mapping!]] (idempotent, so a row
-   from an earlier successful run stays as it was). A run calls this only once its write has
-   returned, so a run that fails before writing leaves the canonical table's remapping state
-   unchanged.
-
-   Subsequent reads of the canonical `(schema, name)` pair resolve to the workspace copy via
-   the QP middleware (see `metabase-enterprise.workspaces.query-processor.middleware`).
-   Deliberately ungated on premium features, like [[workspace-transform-target]]."
-  :feature :none
-  [db-id target]
-  (when (some? (ws/database-workspace db-id))
-    (ws.table-remapping/add-transform-target-mapping! db-id target))
-  nil)
+  (when (ws/database-workspace db-id)
+    (->WorkspaceCopy db-id target (merge target (ws.table-remapping/transform-target-remapping db-id target)))))
 
 (defenterprise rewrite-native-sql-for-workspace
   "Workspace-isolation SQL rewrite for the native-transform exec path. Reuses the same
@@ -61,8 +59,8 @@
 
    Short-circuits when no remappings are active for `db-id`.
 
-   Deliberately ungated on premium features. See [[workspace-transform-target]] for the
-   rationale -- if a workspace child has `TableRemapping` rows, isolation must engage
+   Deliberately ungated on premium features. See [[workspace-output]] for the
+   rationale -- if a worktree has `TableRemapping` rows, isolation must engage
    regardless of token state."
   :feature :none
   [driver db-id sql]

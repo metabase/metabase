@@ -1,7 +1,7 @@
 (ns ^:mb/driver-tests metabase-enterprise.workspaces.e2e-test
   "Workspace tests against a real warehouse. Each makes a workspace with its schema and login, loads the `config.yml`
   that [[ws.config/build-workspace-config]] gives, which connects the Database with the workspace's login, and runs
-  transforms that write to the workspace's schema."
+  transforms that write to the workspace's schema, in a remote sync worktree that has the workspace."
   (:require
    [clj-http.client :as http]
    [clojure.java.jdbc :as jdbc]
@@ -10,12 +10,13 @@
    [metabase-enterprise.advanced-config.file :as advanced-config.file]
    [metabase-enterprise.workspaces.config :as ws.config]
    [metabase-enterprise.workspaces.core :as ws]
-   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
-   [metabase-enterprise.workspaces.test-util :as ws.tu]
+   [metabase-enterprise.workspaces.worktree-workspace :as worktree-workspace]
+   [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.driver.postgres :as postgres]
+   [metabase.driver.sql-jdbc :as sql-jdbc]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql.util :as sql.u]
    [metabase.lib.core :as lib]
@@ -197,24 +198,29 @@
                    [(format "DROP SCHEMA IF EXISTS %s CASCADE"
                             (sql.u/quote-name driver :schema schema))])))
 
-(defn- workspace-database-namespace
-  "The output schema of the provisioned WorkspaceDatabase of the Database with `db-id`, as
-  [[ws/database-workspace]] gives it, or nil."
-  [db-id]
-  (when-let [schema (t2/select-one-fn :output_namespace :model/WorkspaceDatabase :database_id db-id :status :provisioned)]
-    {:schema schema}))
-
 (defmacro ^:private with-committed-app-db-rows
-  "Run `body` with the transforms of a Database that has a workspace writing to that workspace, and with the test
-  helpers committing what they write to the app DB, where a top-level `mt/with-temp` would hold it in a rollback-only
-  transaction. A workspace teardown deletes the workspace's TableRemapping rows on a connection of its own (see
-  [[provisioning/teardown-workspace-database!]]). On MySQL and MariaDB that delete waits for a row that an open
-  transaction inserted, and gives up only when the lock wait times out, after 50 seconds."
+  "Run `body` with the test helpers committing what they write to the app DB, where a top-level `mt/with-temp` would
+  hold it in a rollback-only transaction, which the other connections that a run uses do not see, and on MySQL and
+  MariaDB wait for."
   [& body]
   `(mt/test-helpers-set-global-values!
-     (mt/with-dynamic-fn-redefs [ws/database-workspace workspace-database-namespace]
-       (ws.tu/do-with-remappings-in-the-default-worktree!
-        (fn [] ~@body)))))
+     ~@body))
+
+(defn- databases-to-give
+  "The databases of the workspace with `ws-id` as another instance gets them from the API, to give to a worktree."
+  [ws-id]
+  (:databases (json/decode+kw (json/encode (ws.config/worktree-workspace ws-id)))))
+
+(defn- do-with-worktree-of-workspace!
+  "Call `f` with the id of a new remote sync worktree, in its scope, after giving it a workspace of `databases`."
+  [databases f]
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch (mt/random-name)}]
+    (try
+      (worktree-workspace/set-worktree-workspace! worktree-id nil databases)
+      (mdb/with-worktree-scope worktree-id
+        (f worktree-id))
+      (finally
+        (sql-jdbc/close-worktree-pools! worktree-id)))))
 
 (deftest ^:synchronized native-transform-references-prior-canonical-output-test
   ;; Redshift omitted: `workspace-full-e2e-test` already fails on Redshift because
@@ -247,72 +253,69 @@
                   (try
                     (add-database! ws-id (:id ws-db)
                                    [main-schema])
-                    (let [cfg-map  (ws.config/build-workspace-config ws-id)
-                          yaml-str (ws.config/config->yaml cfg-map)
-                          reparsed (yaml/parse-string yaml-str)]
-                      (advanced-config.file/initialize! reparsed)
-                      (let [ws-db (t2/select-one :model/Database :id (:id ws-db))]
-                        (mt/with-db ws-db
-                          (sync/sync-database! (:id ws-db) {:scan :schema})
-                          (let [src-table (t2/select-one :model/Table
-                                                         :db_id  (:id ws-db)
-                                                         :schema main-schema
-                                                         :name   src-name)
-                                _         (is (some? src-table) "input source table is synced")
-                                mp        (mt/metadata-provider)
-                                mbql-q    (lib/query mp (lib.metadata/table mp (:id src-table)))]
-                            ;; Transform A: MBQL -> writes to canonical (main_schema, t_a).
-                            ;; Hook redirects target to iso.<derived> and records a TableRemapping
-                            ;; for the canonical (main_schema, t_a) pair.
-                            (mt/with-temp [:model/Transform transform-a
-                                           {:name   (str "transform-a-" run-id)
-                                            :source {:type :query :query mbql-q}
-                                            :target {:type   :table
-                                                     :schema main-schema
-                                                     :name   tgt-a-name}}]
-                              (transforms.execute/execute! transform-a {:run-method :manual})
-                              (testing "transform A produced a remap row for its canonical target"
-                                (is (some? (t2/select-one :model/TableRemapping
-                                                          :database_id     (:id ws-db)
-                                                          :from_schema     main-schema
-                                                          :from_table_name tgt-a-name))
-                                    "MBQL transform A's canonical target became a remap row"))
-                              ;; Transform B: native SQL referencing the canonical name of A's
-                              ;; output. Pre-fix, this would fail at the warehouse with
-                              ;; `relation does not exist`. Post-fix, `rewrite-native-sql-for-workspace`
-                              ;; substitutes the iso table name before driver/run-transform!.
-                              (let [native-sql (format "SELECT count(*) AS n FROM %s"
-                                                       (qualified-table-sql admin-driver admin-details main-schema tgt-a-name))]
-                                (mt/with-temp [:model/Transform transform-b
-                                               {:name   (str "transform-b-" run-id)
-                                                :source {:type  :query
-                                                         :query (lib/native-query mp native-sql)}
-                                                :target {:type   :table
-                                                         :schema main-schema
-                                                         :name   tgt-b-name}}]
-                                  (testing "native transform B referencing A's canonical output runs without warehouse error"
-                                    (let [outcome (try (transforms.execute/execute! transform-b {:run-method :manual})
-                                                       :ok
-                                                       (catch Throwable t
-                                                         [::failed (ex-message t)]))]
-                                      (is (= :ok outcome)
-                                          (str "native transform B failed; outcome=" (pr-str outcome)))))
-                                  (testing "B's iso output table contains the count of A's source rows"
-                                    (let [b-row (t2/select-one :model/TableRemapping
-                                                               :database_id     (:id ws-db)
-                                                               :from_schema     main-schema
-                                                               :from_table_name tgt-b-name)
-                                          b-iso-table (qualified-table-sql admin-driver admin-details
-                                                                           (:to_schema b-row) (:to_table_name b-row))
-                                          rows (jdbc/query admin-spec [(format "SELECT n FROM %s" b-iso-table)])]
-                                      (is (= [{:n 3}] (vec rows))
-                                          "B's iso output reflects rewriter routing B's SELECT to A's iso table"))))))))))
+                    (do-with-worktree-of-workspace!
+                     (databases-to-give ws-id)
+                     (fn [_worktree-id]
+                       (let [ws-db (t2/select-one :model/Database :id (:id ws-db))]
+                         (mt/with-db ws-db
+                           (sync/sync-database! (:id ws-db) {:scan :schema})
+                           (let [src-table (t2/select-one :model/Table
+                                                          :db_id  (:id ws-db)
+                                                          :schema main-schema
+                                                          :name   src-name)
+                                 _         (is (some? src-table) "input source table is synced")
+                                 mp        (mt/metadata-provider)
+                                 mbql-q    (lib/query mp (lib.metadata/table mp (:id src-table)))]
+                             ;; Transform A: MBQL -> writes to canonical (main_schema, t_a).
+                             ;; Hook redirects target to iso.<derived> and records a TableRemapping
+                             ;; for the canonical (main_schema, t_a) pair.
+                             (mt/with-temp [:model/Transform transform-a
+                                            {:name   (str "transform-a-" run-id)
+                                             :source {:type :query :query mbql-q}
+                                             :target {:type   :table
+                                                      :schema main-schema
+                                                      :name   tgt-a-name}}]
+                               (transforms.execute/execute! transform-a {:run-method :manual})
+                               (testing "transform A produced a remap row for its canonical target"
+                                 (is (some? (t2/select-one :model/TableRemapping
+                                                           :database_id     (:id ws-db)
+                                                           :from_schema     main-schema
+                                                           :from_table_name tgt-a-name))
+                                     "MBQL transform A's canonical target became a remap row"))
+                               ;; Transform B: native SQL referencing the canonical name of A's
+                               ;; output. Pre-fix, this would fail at the warehouse with
+                               ;; `relation does not exist`. Post-fix, `rewrite-native-sql-for-workspace`
+                               ;; substitutes the iso table name before driver/run-transform!.
+                               (let [native-sql (format "SELECT count(*) AS n FROM %s"
+                                                        (qualified-table-sql admin-driver admin-details main-schema tgt-a-name))]
+                                 (mt/with-temp [:model/Transform transform-b
+                                                {:name   (str "transform-b-" run-id)
+                                                 :source {:type  :query
+                                                          :query (lib/native-query mp native-sql)}
+                                                 :target {:type   :table
+                                                          :schema main-schema
+                                                          :name   tgt-b-name}}]
+                                   (testing "native transform B referencing A's canonical output runs without warehouse error"
+                                     (let [outcome (try (transforms.execute/execute! transform-b {:run-method :manual})
+                                                        :ok
+                                                        (catch Throwable t
+                                                          [::failed (ex-message t)]))]
+                                       (is (= :ok outcome)
+                                           (str "native transform B failed; outcome=" (pr-str outcome)))))
+                                   (testing "B's iso output table contains the count of A's source rows"
+                                     (let [b-row (t2/select-one :model/TableRemapping
+                                                                :database_id     (:id ws-db)
+                                                                :from_schema     main-schema
+                                                                :from_table_name tgt-b-name)
+                                           b-iso-table (qualified-table-sql admin-driver admin-details
+                                                                            (:to_schema b-row) (:to_table_name b-row))
+                                           rows (jdbc/query admin-spec [(format "SELECT n FROM %s" b-iso-table)])]
+                                       (is (= [{:n 3}] (vec rows))
+                                           "B's iso output reflects rewriter routing B's SELECT to A's iso table")))))))))))
                     (finally
-                      (t2/update! :model/Database :id (:id ws-db) {:details admin-details})
                       (try (ws/delete-workspace! ws-id)
                            (catch Throwable t
-                             (log/warn t "delete-workspace! failed during native-transform repro cleanup")))
-                      (table-remapping/delete-all-table-remappings!)))))
+                             (log/warn t "delete-workspace! failed during native-transform repro cleanup")))))))
               (finally
                 (try (drop-canonical-schema! admin-driver admin-spec admin-details main-schema)
                      (catch Throwable _ nil))
@@ -346,52 +349,51 @@
                   (try
                     (add-database! ws-id (:id ws-db)
                                    [main-schema])
-                    (advanced-config.file/initialize!
-                     (yaml/parse-string (ws.config/config->yaml (ws.config/build-workspace-config ws-id))))
-                    (let [ws-db (t2/select-one :model/Database :id (:id ws-db))]
-                      (mt/with-db ws-db
-                        (sync/sync-database! (:id ws-db) {:scan :schema})
-                        (let [src-table   (t2/select-one :model/Table
-                                                         :db_id (:id ws-db) :schema main-schema :name src-name)
-                              mp          (mt/metadata-provider)
-                              failing-q   (lib/native-query mp (format "SELECT * FROM %s"
-                                                                       (qualified-table-sql admin-driver admin-details
-                                                                                            main-schema (str "missing_" run-id))))
-                              remap-rows  #(t2/select :model/TableRemapping :database_id (:id ws-db))
-                              run-failed? (fn [transform]
-                                            (try (transforms.execute/execute! transform {:run-method :manual})
-                                                 false
-                                                 (catch Throwable _ true)))]
-                          (is (some? src-table) "input source table is synced")
-                          (mt/with-temp [:model/Transform ok-transform
-                                         {:name   (str "transform-ok-" run-id)
-                                          :source {:type :query :query (lib/query mp (lib.metadata/table mp (:id src-table)))}
-                                          :target {:type :table :schema main-schema :name tgt-name}}
-                                         :model/Transform new-target-transform
-                                         {:name   (str "transform-new-" run-id)
-                                          :source {:type :query :query failing-q}
-                                          :target {:type :table :schema main-schema :name new-tgt-name}}]
-                            (transforms.execute/execute! ok-transform {:run-method :manual})
-                            (let [after-success (remap-rows)]
-                              (is (= 1 (count after-success)) "the successful run recorded its remapping")
-                              (testing "a failed run on a target with no remapping records none"
-                                (is (run-failed? new-target-transform))
-                                (is (= :failed (t2/select-one-fn :status :model/TransformRun
-                                                                 :transform_id (:id new-target-transform)))
-                                    "the run was booked and then failed at the warehouse")
-                                (is (= after-success (remap-rows))))
-                              (testing "a failed run on a target an earlier run remapped keeps that row as it was"
-                                (t2/update! :model/Transform :id (:id ok-transform) {:source {:type :query :query failing-q}})
-                                (is (run-failed? (t2/select-one :model/Transform :id (:id ok-transform))))
-                                (is (= after-success (remap-rows))))
-                              (testing "the main table still reads the earlier run's output"
-                                (is (= 3 (count (mt/rows (qp/process-query
-                                                          (lib/native-query mp (format "SELECT * FROM %s"
-                                                                                       (qualified-table-sql admin-driver admin-details
-                                                                                                            main-schema tgt-name))))))))))))))
+                    (do-with-worktree-of-workspace!
+                     (databases-to-give ws-id)
+                     (fn [_worktree-id]
+                       (let [ws-db (t2/select-one :model/Database :id (:id ws-db))]
+                         (mt/with-db ws-db
+                           (sync/sync-database! (:id ws-db) {:scan :schema})
+                           (let [src-table   (t2/select-one :model/Table
+                                                            :db_id (:id ws-db) :schema main-schema :name src-name)
+                                 mp          (mt/metadata-provider)
+                                 failing-q   (lib/native-query mp (format "SELECT * FROM %s"
+                                                                          (qualified-table-sql admin-driver admin-details
+                                                                                               main-schema (str "missing_" run-id))))
+                                 remap-rows  #(t2/select :model/TableRemapping :database_id (:id ws-db))
+                                 run-failed? (fn [transform]
+                                               (try (transforms.execute/execute! transform {:run-method :manual})
+                                                    false
+                                                    (catch Throwable _ true)))]
+                             (is (some? src-table) "input source table is synced")
+                             (mt/with-temp [:model/Transform ok-transform
+                                            {:name   (str "transform-ok-" run-id)
+                                             :source {:type :query :query (lib/query mp (lib.metadata/table mp (:id src-table)))}
+                                             :target {:type :table :schema main-schema :name tgt-name}}
+                                            :model/Transform new-target-transform
+                                            {:name   (str "transform-new-" run-id)
+                                             :source {:type :query :query failing-q}
+                                             :target {:type :table :schema main-schema :name new-tgt-name}}]
+                               (transforms.execute/execute! ok-transform {:run-method :manual})
+                               (let [after-success (remap-rows)]
+                                 (is (= 1 (count after-success)) "the successful run recorded its remapping")
+                                 (testing "a failed run on a target with no remapping records none"
+                                   (is (run-failed? new-target-transform))
+                                   (is (= :failed (t2/select-one-fn :status :model/TransformRun
+                                                                    :transform_id (:id new-target-transform)))
+                                       "the run was booked and then failed at the warehouse")
+                                   (is (= after-success (remap-rows))))
+                                 (testing "a failed run on a target an earlier run remapped keeps that row as it was"
+                                   (t2/update! :model/Transform :id (:id ok-transform) {:source {:type :query :query failing-q}})
+                                   (is (run-failed? (t2/select-one :model/Transform :id (:id ok-transform))))
+                                   (is (= after-success (remap-rows))))
+                                 (testing "the main table still reads the earlier run's output"
+                                   (is (= 3 (count (mt/rows (qp/process-query
+                                                             (lib/native-query mp (format "SELECT * FROM %s"
+                                                                                          (qualified-table-sql admin-driver admin-details
+                                                                                                               main-schema tgt-name))))))))))))))))
                     (finally
-                      (table-remapping/delete-all-table-remappings!)
-                      (t2/update! :model/Database :id (:id ws-db) {:details admin-details})
                       ;; If the teardown fails, force-clear the rows, so the
                       ;; `with-temp` Database cleanup is not refused for active workspace_database rows.
                       (let [deleted? (try (ws/delete-workspace! ws-id)
@@ -406,6 +408,115 @@
               (finally
                 (try (drop-canonical-schema! admin-driver admin-spec admin-details main-schema)
                      (catch Throwable _ nil))))))))))
+
+(defn- do-with-worktree-workspace!
+  "Make a workspace of the Database with `database-id` that reads `schema`, give it to a new remote sync worktree, and
+  call `f` with the `:worktree-id`, the `:schema` that the worktree writes to and the `:login` it uses."
+  [database-id schema f]
+  (let [{ws-id :id} (ws/create-workspace! {:name       (str "ws-" (random-suffix))
+                                           :creator_id (mt/user->id :crowberto)})]
+    (try
+      (add-database! ws-id database-id [schema])
+      (let [databases (databases-to-give ws-id)
+            given     (first databases)]
+        (do-with-worktree-of-workspace!
+         databases
+         (fn [worktree-id]
+           (f {:worktree-id worktree-id
+               :schema      (:output_namespace given)
+               :login       (get-in given [:details :user])}))))
+      (finally
+        (ws/delete-workspace! ws-id)))))
+
+(deftest ^:synchronized each-worktree-runs-through-its-own-workspace-test
+  (mt/test-driver :postgres
+    (with-committed-app-db-rows
+      (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
+        (let [details (:details (mt/db))
+              spec    (admin-warehouse :postgres details)
+              run-id  (random-suffix)
+              home    (canonical-schema-name run-id)
+              target  (str "t_" run-id)]
+          (try
+            (create-canonical-schema! :postgres spec details home)
+            (create-source-table! :postgres spec details home (str "x_" run-id))
+            (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :details details :name (str "wt-run-" run-id)}]
+              (sync/sync-database! db-id {:scan :schema})
+              (do-with-worktree-workspace!
+               db-id home
+               (fn [a]
+                 (do-with-worktree-workspace!
+                  db-id home
+                  (fn [b]
+                    (let [main      {:worktree-id mdb/default-worktree-id :schema home :login (:user details)}
+                          mp        (mt/with-db (t2/select-one :model/Database :id db-id) (mt/metadata-provider))
+                          in        (fn [{:keys [worktree-id]} thunk]
+                                      (mdb/with-worktree-scope worktree-id (thunk)))
+                          ;; a transform whose one row says which run wrote it, and with which login
+                          run!      (fn [worktree v]
+                                      (in worktree
+                                          #(mt/with-temp [:model/Transform transform
+                                                          {:source {:type  :query
+                                                                    :query (lib/native-query
+                                                                            mp (format "SELECT %d AS v, current_user::text AS who" v))}
+                                                           :target {:type :table :schema home :name target}}]
+                                             (transforms.execute/execute! transform {:run-method :manual}))))
+                          query     (fn [worktree sql]
+                                      (in worktree
+                                          #(mt/with-current-user (mt/user->id :crowberto)
+                                             (mt/rows (qp/process-query (lib/native-query mp sql))))))
+                          tables    (fn []
+                                      (into (sorted-map)
+                                            (for [{:keys [schemaname tablename]}
+                                                  (jdbc/query spec [(str "SELECT schemaname, tablename FROM pg_tables"
+                                                                         " WHERE schemaname IN (?, ?, ?) AND tablename LIKE ?")
+                                                                    home (:schema a) (:schema b) (str "%" target)])]
+                                              [schemaname tablename])))
+                          written   (fn []
+                                      (into {}
+                                            (for [[schema table] (tables)]
+                                              [schema (-> (jdbc/query spec [(format "SELECT v, who FROM %s"
+                                                                                    (qualified-table-sql :postgres details schema table))])
+                                                          first
+                                                          ((juxt :v :who)))])))
+                          read-name (fn [worktree]
+                                      (query worktree (format "SELECT v FROM %s"
+                                                              (qualified-table-sql :postgres details home target))))]
+                      (testing "premise: three logins and three schemas"
+                        (is (= 3 (count (set (map :login [main a b]))) (count (set (map :schema [main a b]))))))
+                      (testing "a run in a worktree writes its workspace's schema with its login, and not the target"
+                        (run! a 1)
+                        (is (= {(:schema a) [1 (:login a)]} (written))))
+                      (testing "a run in the default worktree writes the target with the Database's own login"
+                        (run! main 0)
+                        (is (= {home       [0 (:login main)]
+                                (:schema a) [1 (:login a)]}
+                               (written))))
+                      (testing "a run in another worktree writes another schema"
+                        (run! b 2)
+                        (is (= {home        [0 (:login main)]
+                                (:schema a) [1 (:login a)]
+                                (:schema b) [2 (:login b)]}
+                               (written))))
+                      (testing "each reads its own under the name of the target"
+                        (is (= [[[0]] [[1]] [[2]]] (map read-name [main a b]))))
+                      (testing "a query connects with the login of the worktree's workspace"
+                        (is (= (map :login [main a b])
+                               (map #(ffirst (query % "SELECT current_user::text")) [main a b]))))
+                      (testing "which cannot read the schema of another workspace"
+                        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission denied"
+                                              (query a (format "SELECT * FROM %s"
+                                                               (qualified-table-sql :postgres details (:schema b)
+                                                                                    (get (tables) (:schema b))))))))
+                      (testing "without its workspace the worktree reads with the Database's own login, and runs nothing"
+                        (let [before (written)]
+                          (worktree-workspace/delete-worktree-workspace! (:worktree-id a))
+                          (is (= [[(:login main)]] (query a "SELECT current_user::text")))
+                          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"This worktree has no workspace for the database"
+                                                (run! a 3)))
+                          (is (= before (written)))))))))))
+            (finally
+              (drop-canonical-schema! :postgres spec details home))))))))
 
 (deftest input-schemas-sync-literally-test
   (mt/test-driver :postgres
@@ -531,18 +642,18 @@
                                                  :creator_id (mt/user->id :crowberto)})]
           (try
             (add-database! ws-id (:id receiver-db) [main-schema])
-            ;; a receiver starts no sync of its own while it is seeded
-            (mt/with-temporary-setting-values [config-from-file-sync-databases false]
-              (advanced-config.file/initialize!
-               (yaml/parse-string (ws.config/config->yaml (ws.config/build-workspace-config ws-id)))))
-            (f {:sender-name (:name sender-db)
-                :sender      (:id sender-db)
-                :receiver    (:id receiver-db)
-                :main-schema main-schema
-                :src-name    src-name
-                :out-name    out-name})
+            (let [config (yaml/parse-string (ws.config/config->yaml (ws.config/build-workspace-config ws-id)))]
+              ;; a receiver starts no sync of its own while it is seeded
+              (mt/with-temporary-setting-values [config-from-file-sync-databases false]
+                (advanced-config.file/initialize! config))
+              (f {:sender-name (:name sender-db)
+                  :sender      (:id sender-db)
+                  :receiver    (:id receiver-db)
+                  :databases   (databases-to-give ws-id)
+                  :main-schema main-schema
+                  :src-name    src-name
+                  :out-name    out-name}))
             (finally
-              (table-remapping/delete-all-table-remappings!)
               (t2/update! :model/Database :id (:id receiver-db) {:details admin-details})
               (try (ws/delete-workspace! ws-id)
                    (catch Throwable t
@@ -559,7 +670,7 @@
         (do-with-admin-api-key!
          (fn [api-key]
            (do-with-sender-and-receiver-of-a-workspace!
-            (fn [{:keys [sender-name sender receiver main-schema src-name out-name]}]
+            (fn [{:keys [sender-name sender receiver databases main-schema src-name out-name]}]
               (let [table     (fn [db-id table-name]
                                 (t2/select-one :model/Table :db_id db-id :schema main-schema :name table-name
                                                :active true))
@@ -599,14 +710,16 @@
                           (seed!))))
                 (mt/with-db (t2/select-one :model/Database :id receiver)
                   (let [mp (mt/metadata-provider)]
-                    (mt/with-temp [:model/Transform transform
-                                   {:name   (str "transform-" out-name)
-                                    :source {:type  :query
-                                             :query (lib/query mp (lib.metadata/table mp (:id (table receiver
-                                                                                                     src-name))))}
-                                    :target {:type :table :schema main-schema :name out-name}}]
-                      (testing "a transform run on a seeded Table writes its copy, read under the canonical name"
-                        (transforms.execute/execute! transform {:run-method :manual})
-                        (is (some? (ws.table-remapping/workspace-remap-schema+name
-                                    receiver {:schema main-schema :name out-name})))
-                        (is (= written (rows out-name))))))))))))))))
+                    (do-with-worktree-of-workspace!
+                     databases
+                     (fn [_worktree-id]
+                       (mt/with-temp [:model/Transform transform
+                                      {:name   (str "transform-" out-name)
+                                       :source {:type  :query
+                                                :query (lib/query mp (lib.metadata/table mp (:id (table receiver
+                                                                                                        src-name))))}
+                                       :target {:type :table :schema main-schema :name out-name}}]
+                         (testing "a transform run on a seeded Table writes its copy, read under the canonical name"
+                           (transforms.execute/execute! transform {:run-method :manual})
+                           (is (some? (ws.table-remapping/remap-table receiver {:schema main-schema :name out-name})))
+                           (is (= written (rows out-name))))))))))))))))))

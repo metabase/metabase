@@ -2,6 +2,7 @@
   "Workspace-isolation hooks for transform execution paths that bypass the QP middleware
    pipeline. EE implementations live in `metabase-enterprise.workspaces.transform-hooks`."
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.premium-features.core :refer [defenterprise]]))
 
 (set! *warn-on-reflection* true)
@@ -17,21 +18,22 @@
   [_driver _db-id sql]
   sql)
 
-(defenterprise workspace-transform-target
-  "The target a transform targeting `target` on `db-id` would write to, without recording
-   anything. On a workspaced database that is the workspace's remapped copy; checks such as
-   \"does the target table already exist\" must ask about that table, not the canonical one.
+(defenterprise writable-database-ids
+  "The ids of the only Databases that a transform run in the remote sync worktree of this thread can write to: those
+  that the worktree has a workspace for. Nil when a run writes to any, in the default worktree.
 
-   OSS / no-workspace fallback: returns `target` unchanged."
+  OSS / no-workspace fallback: none, or nil in the default worktree."
   metabase-enterprise.workspaces.transform-hooks
-  [_db-id target]
-  target)
+  []
+  (when (mdb/non-default-worktree?)
+    #{}))
 
-(defenterprise record-workspace-target-remapping!
-  "Record the `TableRemapping` from the canonical `target` on `db-id` to the workspace copy
-  [[workspace-transform-target]] resolves it to. Idempotent.
+(defenterprise workspace-output
+  "The `metabase.transforms-base.output/TransformOutput` of a transform with `target` on `db-id`, when the workspace of
+  this thread's remote sync worktree has the Database: the worktree's own copy of the target. Nil otherwise. Writes
+  nothing.
 
-  OSS / no-workspace fallback: no-op."
+  OSS / no-workspace fallback: nil."
   metabase-enterprise.workspaces.transform-hooks
   [_db-id _target]
   nil)

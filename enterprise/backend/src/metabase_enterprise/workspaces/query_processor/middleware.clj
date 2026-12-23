@@ -1,10 +1,10 @@
 (ns metabase-enterprise.workspaces.query-processor.middleware
   "QP middleware for workspace table remapping.
 
-   The job: when a query references a canonical production table (e.g. `public.orders`) on a
-   workspace child instance, redirect it to the workspace-isolated copy
-   (e.g. `ws_alice.public__orders`). This is the security boundary that makes workspace
-   isolation real — a silent miss here would let a workspace child read or write production.
+   The job: when a query in a remote sync worktree references a table (e.g. `public.orders`)
+   that the worktree has a copy of, redirect it to the copy (e.g.
+   `mb__isolation_x.public__orders`). A silent miss here would let the worktree read or write
+   the real table.
 
    The work is split across **two phases** because there is no single point in the QP pipeline
    where both structured query data AND fully-resolved SQL are available simultaneously:
@@ -153,13 +153,9 @@
 
    ## Why `:feature :none` and not `:feature :workspaces`
 
-   Workspace child instances bootstrap from `config.yml` *before* their token is installed
-   (see `metabase-enterprise.advanced-config.file/initialize!`). A child whose remap rows
-   exist but whose `:workspaces` token isn't yet active must still rewrite reads — otherwise
-   the child silently leaks production data. The same rationale documented on
-   [[metabase-enterprise.workspaces.transform-hooks/workspace-transform-target]] applies here:
-   if remap rows exist, isolation must engage regardless of token state. The internal
-   `(ws.remapping/enabled-for-db? db-id)` check is the actual gate."
+   The remappings of a worktree outlive an expired token. While they exist its queries must read
+   the copies, or they would silently read the real tables.
+   `(ws.remapping/enabled-for-db? db-id)` is the actual gate."
   :feature :none
   [{db-id :database, mp :lib/metadata, :as query}]
   (if-not (ws.remapping/enabled-for-db? db-id)
@@ -264,9 +260,8 @@
 
    ## Why `:feature :none` and not `:feature :workspaces`
 
-   See the rationale on [[apply-workspace-remapping]]. Same answer: workspace children
-   must rewrite reads even when the `:workspaces` token isn't active (boot sequence,
-   token expiry, etc.). The internal `(enabled-for-db? db-id)` is the gate."
+   See the rationale on [[apply-workspace-remapping]]. Same answer: a worktree's
+   reads must be rewritten even when the `:workspaces` token isn't active. The internal `(enabled-for-db? db-id)` is the gate."
   :feature :none
   [qp]
   (fn [{:keys [database] :as query} rff]

@@ -335,8 +335,10 @@
   (transforms.core/delete-transforms-folder! (api/write-check :model/Collection id) (boolean delete-tables)))
 
 (defn- check-can-run
-  "Returns `transform`. Throws a 403 unless its `:can_run` is true for the current user."
+  "Returns `transform`. Throws a 400 in a worktree whose runs cannot write to its target Database, and a 403 unless its
+  `:can_run` is true for the current user."
   [transform]
+  (transforms-base.u/check-target-writable! transform)
   (api/check-403 (:can_run (t2/hydrate transform :can_run)))
   transform)
 

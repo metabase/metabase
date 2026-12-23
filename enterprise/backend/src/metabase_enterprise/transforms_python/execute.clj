@@ -116,7 +116,7 @@
                                                                                                                     :parent-run parent-run)]
       (when on-start (on-start run-id))
       (with-open [_ (open-python-message-update-future! run-id message-log)]
-        (driver.conn/with-write-connection
+        (driver.conn/with-transform-run-connection
           (let [target-type (keyword (:type target))]
             (tracing/with-span :tasks "task.transform.python"
               {:transform/id                   transform-id
