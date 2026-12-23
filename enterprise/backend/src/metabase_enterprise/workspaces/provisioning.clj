@@ -136,6 +136,35 @@
   [t]
   (false? (:workspace/cleanup? (ex-data t))))
 
+(defn- grant-both-ways!
+  "Let the login of the provisioned workspace `ws-details` read the output schema of `other`, and the other way around."
+  [provisioner driver db ws-details other]
+  (grant! provisioner driver db ws-details [(:schema other)])
+  (grant! provisioner driver db other [(:schema ws-details)]))
+
+(defn- grant-to-base!
+  "[[grant-both-ways!]] between `ws-details`, for `db`, and the Workspace `base-id` that it builds on, with the row of
+  the base locked, so that no teardown of its login runs meanwhile. Throws a 409 when the base has no provisioned login
+  for the Database any more."
+  [provisioner driver db ws-details base-id]
+  (letfn [(base-row []
+            (or (ws.db/provisioned-workspace-database base-id (:id db))
+                (throw (ex-info "The workspace that base_workspace_id names is no longer provisioned for this database."
+                                {:status-code 409, :workspace_id base-id, :database_id (:id db)}))))]
+    (with-workspace-database-lock (:id (base-row))
+      (grant-both-ways! provisioner driver db ws-details (provisioned-workspace (base-row))))))
+
+(defn- grant-to-workspaces-built-on!
+  "[[grant-both-ways!]] between `ws-details`, for `db`, and each workspace that builds on the Workspace `workspace-id`
+  and has the Database: a base that gets a Database again has a new login and schema there."
+  [provisioner driver db ws-details workspace-id]
+  (doseq [id (ws.db/ids-of-workspaces-built-on workspace-id)]
+    (when-let [row (ws.db/provisioned-workspace-database id (:id db))]
+      (with-workspace-database-lock (:id row)
+        ;; a teardown may have run while this waited for the lock
+        (when-let [row (ws.db/provisioned-workspace-database id (:id db))]
+          (grant-both-ways! provisioner driver db ws-details (provisioned-workspace row)))))))
+
 (defn- provision-locked!
   "The work of [[provision-workspace-database!]], under the per-row lock. When init's error says that it left nothing
   to tear down, deletes the row and returns that error; that return commits the delete with the lock's transaction,
@@ -175,6 +204,9 @@
             refusal)
         (do (try
               (grant! provisioner driver db ws-details schemas)
+              (when-let [base-id (:base_workspace_id (ws.db/workspace (:workspace_id wsd)))]
+                (grant-to-base! provisioner driver db ws-details base-id))
+              (grant-to-workspaces-built-on! provisioner driver db ws-details (:workspace_id wsd))
               (catch Throwable t
                 (cleanup!)
                 (throw t)))
@@ -189,7 +221,9 @@
 
 (defn provision-workspace-database!
   "Provision an isolated output schema and user for a `:provisioning`
-  WorkspaceDatabase row. State transitions: `:provisioning` -> `:provisioned`
+  WorkspaceDatabase row. Its login and those of the workspace it builds on, or
+  of those that build on it, can read each other's output schemas.
+  State transitions: `:provisioning` -> `:provisioned`
   on success, or back to `:unprovisioned` on failure. An init failure that
   leaves nothing to tear down deletes the row instead, before the per-row lock is
   released: a teardown waiting on that lock then finds no row, and destroys

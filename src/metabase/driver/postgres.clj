@@ -1911,9 +1911,11 @@
   "Throws when objects in `schema-name` are owned by roles whose privileges the
    current user does not inherit, since grant's
    `ALTER DEFAULT PRIVILEGES FOR ROLE <owner> IN SCHEMA …` for each owner would
-   fail. Default privileges cover only tables their target role creates, so a
-   role that owns no relation in the schema at grant time, or a member of an
-   owner role creating a table as itself, is not covered."
+   fail. Default privileges cover only tables their target role creates. The grant
+   also covers a role that owns no relation in the schema but may create one, when
+   the current user inherits its privileges ([[future-table-owners]]). It does not
+   cover any other such role, or a member of an owner role that creates a table as
+   itself."
   [conn schema-name]
   (when-let [missing (seq (unmemberable-owners-in-schema conn schema-name))]
     (raise-unmemberable-default-priv-owners! (current-login conn) schema-name missing (server-version-num conn))))
@@ -2552,13 +2554,27 @@
         (throw (drop-user-error user e))))
     nil))
 
+(defn- future-table-owners
+  "The roles other than this login whose future tables in `schema` the grant covers with `FOR ROLE`: those that own a
+  relation there, and those that may create one (the schema's owner, or a holder of CREATE on it) whose privileges this
+  login inherits, such as the user of another workspace whose output schema this is."
+  [conn schema]
+  (distinct
+   (concat (other-owners-in-schema conn schema)
+           (map :role (jdbc/query conn [(str "SELECT r.rolname AS role FROM pg_catalog.pg_roles r "
+                                             "WHERE r.rolname = ANY(?) AND r.rolname <> current_user "
+                                             "  AND pg_catalog.pg_has_role(current_user, r.oid, 'USAGE') "
+                                             "ORDER BY 1")
+                                        (into-array String (table-creators conn schema))])))))
+
 (defn- grant-workspace-read-access-sqls
   "Build the sequence of SQL statements that grant `username` read access to every
-  table in each schema of `owners-by-schema`, a map of input schema to the roles
-  other than the granting role that own a relation in it. Per schema we emit:
+  table in each schema of `owners-by-schema`, a map of schema to the roles other
+  than the granting role whose future tables there the grant covers
+  ([[future-table-owners]]). Per schema we emit:
   USAGE on the schema, SELECT on all existing tables in the schema, and an
   ALTER DEFAULT PRIVILEGES covering future tables created by the granting role
-  and, with FOR ROLE, by each of those owners. Default privileges apply only to
+  and, with FOR ROLE, by each of those roles. Default privileges apply only to
   tables their target role creates."
   [username owners-by-schema]
   (let [quoted-user (quote-field username)]
@@ -2588,7 +2604,7 @@
          (assert-has-usage-grant-option!       conn s)
          (assert-has-grant-option!             conn s)
          (assert-can-alter-default-privileges! conn s))
-       (grant-workspace-read-access-sqls username (into {} (map (juxt identity #(other-owners-in-schema conn %)))
+       (grant-workspace-read-access-sqls username (into {} (map (juxt identity #(future-table-owners conn %)))
                                                         (set schemas))))
      (constantly nil))))
 

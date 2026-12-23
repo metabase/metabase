@@ -223,6 +223,9 @@ paths:
             whitespace (#86825).
 
             Also a `name` longer than 254 UTF-16 code units (#87214, decision 0022).
+
+            Also a `base_workspace_id` that does not exist, that another user created, that builds on another workspace
+            itself, or that does not have every one of the databases `provisioned`.
           content:
             text/plain: { schema: { type: string } }
             application/json: { schema: { $ref: "#/components/schemas/ValidationError" } }
@@ -232,7 +235,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: |
-            Two cases. Only the first has `error-code` in its body.
+            Three cases. Only the first has `error-code` in its body.
 
             `"error-code": "workspace_busy"` (#86825, decisions 0020 and 0033): the request carries an
             `Idempotency-Key`, and a create or delete of the workspace with that key is still running. `message` is
@@ -257,7 +260,10 @@ paths:
               name, already exists.
             - SQL Server (#86801): a login or a database user with the workspace user's name, or a schema with the
               output namespace's name, already exists.
-          x-pr: [86587, 86601, 86797, 86798, 86801, 86825, 87217, 87242]
+
+            No `error-code`: the workspace that `base_workspace_id` names lost its login for a database while the
+            create ran. The new workspace is cleaned up as after any failure.
+          x-pr: [86587, 86601, 86797, 86798, 86801, 86825, 87217, 87242, 90916]
           content:
             application/json:
               schema:
@@ -433,7 +439,11 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: |
-            Two kinds. Only the first has `error-code` in its body.
+            Three kinds. Only the first two have `error-code` in their body.
+
+            `"error-code": "workspace_is_base"` (#90916): other workspaces build on this one, and `workspace_ids`
+            lists them. One counts until its own DELETE has succeeded. Nothing was changed, also with `force=true`.
+            Waiting does not help: delete those workspaces first.
 
             `"error-code": "workspace_busy"` (#86789; decisions 0008, 0019, 0033): a create or another delete of
             this workspace is running, or (#88563) an add or a remove of one of its databases. Nothing was changed,
@@ -527,7 +537,8 @@ paths:
         "400":
           description: |
             The body failed validation (`ValidationError`), the database is not eligible for workspaces, or it has
-            no synced schemas. The last two answer the plain-text message.
+            no synced schemas, or the workspace's base does not have the database `provisioned`. The last three
+            answer the plain-text message.
           content:
             application/json: { schema: { $ref: "#/components/schemas/ValidationError" } }
             text/plain: { schema: { type: string } }
@@ -547,7 +558,8 @@ paths:
             `"error-code": "workspace_database_not_provisioned"` or `"workspace_has_no_databases"`: see
             `WorkspaceDatabaseConflict`. Nothing was changed, and waiting does not help.
 
-            No `error-code`: the warehouse refused the provisioning, as for createWorkspace. The body has
+            No `error-code`: the warehouse refused the provisioning, or the workspace's base lost its login for the
+            database during the request, as for createWorkspace. The body has
             `cleanup_required: false`: the database was removed from the workspace again.
           content:
             application/json:
@@ -1070,6 +1082,18 @@ components:
           uniqueItems: true
           description: A repeated id is not rejected up front; it fails the create with a 500 from a unique constraint.
           items: { type: integer, minimum: 1 }
+        base_workspace_id:
+          x-status: hardening
+          x-pr: [90916]
+          type: [integer, "null"]
+          minimum: 1
+          description: |
+            The workspace that the new one builds on: another workspace of the same user, which builds on none itself
+            and has every one of the databases `provisioned` (400 otherwise). The warehouse logins of each of the two
+            can read the output namespaces of the other, also of a database added later, or removed from the base and
+            added again. This covers the tables that the users of the two make later. The `input_schemas`
+            and the config of the base do not change. The base cannot be deleted before the workspaces that build on
+            it: see deleteWorkspace.
 
     WorkspaceStatus:
       type: string
@@ -1134,7 +1158,7 @@ components:
     Workspace:
       type: object
       additionalProperties: false
-      required: [id, name, creator, created_at, updated_at]
+      required: [id, name, creator, base_workspace_id, created_at, updated_at]
       x-source: EE/api/workspace_manager.clj:70
       properties:
         id: { type: integer }
@@ -1150,6 +1174,12 @@ components:
             last_name: { type: [string, "null"] }
             email: { type: string }
             common_name: { type: [string, "null"] }
+        base_workspace_id:
+          x-status: hardening
+          x-pr: [90916]
+          type: [integer, "null"]
+          description: |
+            The workspace that this one builds on. Null when the create named none. It never changes.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         databases:

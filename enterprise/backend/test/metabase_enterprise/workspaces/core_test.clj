@@ -1313,3 +1313,161 @@
               (is (= #{(:password jdbc-details) h2-password}
                      (set (ws/isolation-passwords))))
               (is (empty? (messages))))))))))
+
+;;; ------------------------------------------- Base workspace --------------------------------------------------
+
+(defn- granting-provisioner
+  "A provisioner whose output schemas and logins carry the id of the row, and that adds `[login schemas]` of each grant
+  to the vector in `grants`."
+  [grants]
+  (reify provisioning/Provisioner
+    (details  [_ _ _ ws]         {:schema (str "out_" (:id ws)) :database_details {:user (str "login_" (:id ws))}})
+    (init!    [_ _ _ _]          nil)
+    (grant!   [_ _ _ ws schemas] (swap! grants conj [(-> ws :database_details :user) schemas]) nil)
+    (revoke!  [_ _ _ _ _]        nil)
+    (destroy! [_ _ _ _]          nil)))
+
+(defn- wsd-id
+  "The id of the row of `ws` for the Database with `database-id`."
+  [ws database-id]
+  (t2/select-one-pk :model/WorkspaceDatabase :workspace_id (:id ws) :database_id database-id))
+
+(defn- do-with-eligible-databases!
+  "Call `f` with the ids of two Databases eligible for workspaces and the atom of a [[granting-provisioner]]."
+  [f]
+  (let [database {:engine :postgres :details {} :settings {:database-enable-workspaces true}}
+        grants   (atom [])]
+    (mt/with-temp [:model/Database {db-1 :id} database
+                   :model/Database {db-2 :id} database
+                   :model/Table    _          {:db_id db-1 :schema "public" :active true}
+                   :model/Table    _          {:db_id db-2 :schema "public" :active true}]
+      (mt/with-model-cleanup [:model/Workspace]
+        (try
+          (with-redefs [provisioning/dispatching-provisioner (granting-provisioner grants)]
+            (f db-1 db-2 grants))
+          (finally
+            ;; MySQL refuses the one DELETE of the cleanup while one of its rows builds on another
+            (t2/update! :model/Workspace {:base_workspace_id [:not= nil]} {:base_workspace_id nil})))))))
+
+(defn- create!
+  "Create a workspace of `user` on `database-ids` that builds on `base`, if any."
+  ([user database-ids]
+   (create! user database-ids nil))
+  ([user database-ids base]
+   (ws/create-workspace! {:name              (mt/random-name)
+                          :creator_id        (mt/user->id user)
+                          :database_ids      database-ids
+                          :base_workspace_id (:id base)})))
+
+(deftest base-workspace-test
+  (do-with-eligible-databases!
+   (fn [db-1 db-2 grants]
+     (let [base    (create! :crowberto [db-1 db-2])
+           _       (reset! grants [])
+           ws      (create! :crowberto [db-1] base)
+           login   #(str "login_" (wsd-id %1 %2))
+           schema  #(str "out_" (wsd-id %1 %2))
+           between (fn [a b db]
+                     #{[(login a db) [(schema b db)]] [(login b db) [(schema a db)]]})
+           new-grants (fn [thunk]
+                        (reset! grants [])
+                        (thunk)
+                        (set @grants))]
+       (testing "the logins of the two get read access on each other's output schema"
+         (is (= (:id base) (:base_workspace_id ws)))
+         (is (= (conj (between ws base db-1) [(login ws db-1) ["public"]])
+                (set @grants))))
+       (testing "also for a database that is added later"
+         (let [granted (new-grants #(ws/add-workspace-database! (:id ws) db-2))]
+           (is (= (conj (between ws base db-2) [(login ws db-2) ["public"]])
+                  granted))))
+       (testing "a database that the base loses and gets again: its new login and schema, with every workspace on it"
+         (let [other   (create! :crowberto [db-1] base)
+               before  (schema base db-1)
+               granted (new-grants #(do (ws/remove-workspace-database! (:id base) db-1)
+                                        (ws/add-workspace-database! (:id base) db-1)))]
+           (is (not= before (schema base db-1)) "premise")
+           (is (= (into #{[(login base db-1) ["public"]]}
+                        (mapcat #(between % base db-1))
+                        [ws other])
+                  granted))
+           (ws/delete-workspace! (:id other))))
+       (testing "the input schemas of the base do not change"
+         (is (= #{["public"]} (into #{} (map :input_schemas) (:databases (ws/get-workspace (:id base)))))))
+       (testing "a workspace without a base grants nothing to another"
+         (is (= 1 (count (new-grants #(create! :crowberto [db-1]))))))
+       (testing "the base cannot be deleted while a workspace builds on it, also when that one is not torn down"
+         (t2/update! :model/WorkspaceDatabase {:workspace_id (:id ws)} {:status :teardown_failed})
+         (doseq [delete! [ws/delete-workspace! ws/abandon-teardown-failed-databases!]]
+           (is (=? {:status-code 409 :error-code "workspace_is_base" :workspace_ids [(:id ws)]}
+                   (ex-data (is (thrown? ExceptionInfo (delete! (:id base))))))))
+         (is (=? {:databases [{:status :provisioned} {:status :provisioned}]} (ws/get-workspace (:id base))))
+         (ws/delete-workspace! (:id ws))
+         (is (nil? (ws/delete-workspace! (:id base)))))))))
+
+(deftest refused-base-workspace-test
+  (do-with-eligible-databases!
+   (fn [db-1 db-2 grants]
+     (let [base   (create! :crowberto [db-1])
+           refused? (fn [message thunk]
+                      (let [before (t2/select-pks-set :model/WorkspaceDatabase)]
+                        (reset! grants [])
+                        (is (=? {:status-code 400} (ex-data (is (thrown-with-msg? ExceptionInfo message (thunk))))))
+                        (is (= [] @grants))
+                        (is (= before (t2/select-pks-set :model/WorkspaceDatabase)))))]
+       (testing "a workspace that does not exist"
+         (refused? #"must name a workspace that you created" #(create! :crowberto [db-1] {:id Integer/MAX_VALUE})))
+       (testing "a workspace of another creator"
+         (refused? #"must name a workspace that you created" #(create! :rasta [db-1] base)))
+       (testing "a workspace without one of the databases"
+         (refused? #"is not provisioned for every database" #(create! :crowberto [db-1 db-2] base)))
+       (testing "a workspace that builds on another"
+         (let [ws (create! :crowberto [db-1] base)]
+           (refused? #"builds on another workspace itself" #(create! :crowberto [db-1] ws))))
+       (testing "adding a database that the base does not have"
+         (let [ws (create! :crowberto [db-1] base)]
+           (refused? #"is not provisioned for every database" #(ws/add-workspace-database! (:id ws) db-2))))
+       (testing "a workspace whose database is not provisioned"
+         (t2/update! :model/WorkspaceDatabase :id (wsd-id base db-1) {:status :teardown_failed})
+         (refused? #"is not provisioned for every database" #(create! :crowberto [db-1] base)))))))
+
+(deftest base-workspace-torn-down-during-the-create-test
+  (testing "the create fails and leaves nothing when the base loses its login before the grant"
+    (do-with-eligible-databases!
+     (fn [db-1 _db-2 grants]
+       (let [base (create! :crowberto [db-1])
+             stub   (granting-provisioner grants)]
+         (with-redefs [provisioning/dispatching-provisioner
+                       (reify provisioning/Provisioner
+                         (details  [_ driver db ws] (provisioning/details stub driver db ws))
+                         (init!    [_ _ _ _]        (t2/update! :model/WorkspaceDatabase :id (wsd-id base db-1)
+                                                                {:status :teardown_failed}))
+                         (grant!   [_ _ _ _ _]      nil)
+                         (revoke!  [_ _ _ _ _]      nil)
+                         (destroy! [_ _ _ _]        nil))]
+           (is (=? {:status-code 409 :cleanup_required false}
+                   (ex-data (is (thrown-with-msg? ExceptionInfo #"no longer provisioned"
+                                                  (create! :crowberto [db-1] base)))))))
+         (is (= [(:id base)] (t2/select-fn-vec :workspace_id :model/WorkspaceDatabase :database_id db-1))))))))
+
+(deftest base-workspace-removed-during-the-create-test
+  (testing "the create is refused when the base loses the database after its check and before the grant"
+    (do-with-committed-databases!
+     (fn [db-1 db-2]
+       (let [stub (granting-provisioner (atom []))]
+         (with-redefs [provisioning/dispatching-provisioner stub]
+           (let [base (create! :crowberto [db-1 db-2])]
+             (with-redefs [provisioning/dispatching-provisioner
+                           (reify provisioning/Provisioner
+                             (details  [_ driver db ws] (provisioning/details stub driver db ws))
+                             ;; on a connection of its own, as a request on another thread
+                             (init!    [_ _ _ _]        (binding [t2.connection/*current-connectable* nil]
+                                                          (ws/remove-workspace-database! (:id base) db-1)))
+                             (grant!   [_ _ _ _ _]      nil)
+                             (revoke!  [_ _ _ _ _]      nil)
+                             (destroy! [_ _ _ _]        nil))]
+               (is (=? {:status-code 409 :cleanup_required false}
+                       (try
+                         (create! :crowberto [db-1] base)
+                         (catch ExceptionInfo e (ex-data e))))))
+             (is (not (t2/exists? :model/WorkspaceDatabase :database_id db-1))))))))))

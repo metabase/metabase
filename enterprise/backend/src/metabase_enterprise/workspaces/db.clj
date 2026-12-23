@@ -187,14 +187,26 @@
   (t2/select-one-pk :model/Workspace :creator_id creator-id :idempotency_key idempotency-key))
 
 (mu/defn insert-workspace!
-  "Insert a Workspace and return its id. Throws a duplicate-key error when `creator-id` already has a Workspace with
-  `idempotency-key`."
-  [workspace-name  :- :string
-   creator-id      :- [:maybe ::lib.schema.id/user]
-   idempotency-key :- [:maybe :string]]
-  (t2/insert-returning-pk! :model/Workspace {:name            workspace-name
-                                             :creator_id      creator-id
-                                             :idempotency_key idempotency-key}))
+  "Insert a Workspace and return its id. Throws a duplicate-key error when its creator already has a Workspace with
+  its idempotency key."
+  [workspace :- [:map {:closed true}
+                 [:name              :string]
+                 [:creator_id        [:maybe ::lib.schema.id/user]]
+                 [:idempotency_key   [:maybe :string]]
+                 [:base_workspace_id [:maybe ms/PositiveInt]]]]
+  (t2/insert-returning-pk! :model/Workspace workspace))
+
+(mu/defn ids-of-workspaces-built-on :- [:maybe [:sequential ms/PositiveInt]]
+  "The ids of the Workspaces whose base is the Workspace with `workspace-id`, in order, or nil when there are none."
+  [workspace-id :- ms/PositiveInt]
+  (t2/select-pks-vec :model/Workspace :base_workspace_id workspace-id {:order-by [[:id :asc]]}))
+
+(mu/defn provisioned-workspace-database
+  "The `:provisioned` WorkspaceDatabase of the Workspace with `workspace-id` for the Database with `database-id`, or
+  nil."
+  [workspace-id :- ms/PositiveInt
+   database-id  :- ::lib.schema.id/database]
+  (t2/select-one :model/WorkspaceDatabase :workspace_id workspace-id :database_id database-id :status :provisioned))
 
 (mu/defn update-workspace-name!
   "Rename the Workspace with `workspace-id` that this instance made."

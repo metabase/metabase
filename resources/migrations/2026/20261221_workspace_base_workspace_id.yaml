@@ -1,0 +1,38 @@
+databaseChangeLog:
+  - changeSet:
+      id: r4vn8c
+      author: nvoxland
+      comment: Add workspace.base_workspace_id, the workspace that this one builds on
+      changes:
+        - addColumn:
+            tableName: workspace
+            columns:
+              - column:
+                  name: base_workspace_id
+                  type: int
+                  remarks: The workspace that this one builds on; the logins of each can read the output schemas of the other
+
+  - changeSet:
+      id: x2jq6m
+      author: nvoxland
+      comment: Index workspace.base_workspace_id
+      changes:
+        - createIndex:
+            tableName: workspace
+            indexName: idx_workspace_base_workspace_id
+            columns:
+              - column:
+                  name: base_workspace_id
+      rollback: # not needed, dropping the column drops its index
+
+  - changeSet:
+      id: b9ft5k
+      author: nvoxland
+      comment: Refuse to delete a workspace that another one builds on
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: workspace
+            baseColumnNames: base_workspace_id
+            referencedTableName: workspace
+            referencedColumnNames: id
+            constraintName: fk_workspace_base_workspace_id

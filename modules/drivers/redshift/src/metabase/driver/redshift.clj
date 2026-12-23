@@ -1544,6 +1544,31 @@
           (throw error))))
     nil))
 
+(defn- future-table-creators
+  "The users other than this login whose future tables in `schema-name` the grant covers with `FOR USER`: the schema's
+  owner and those that own a relation there, as far as they may still create one, and those that hold CREATE on the
+  schema, such as the user of another workspace whose output schema this is. Leaves out `rdsdb`, the user of the
+  Redshift system itself."
+  [conn schema-name]
+  (->> (concat
+        (jdbc/query conn
+                    [(str "SELECT DISTINCT u.usename AS creator "
+                          "FROM pg_catalog.pg_namespace n "
+                          "LEFT JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relkind IN ('r','v','m') "
+                          "JOIN pg_catalog.pg_user u ON u.usesysid = n.nspowner OR u.usesysid = c.relowner "
+                          "WHERE n.nspname = ? AND u.usename <> current_user AND u.usename <> 'rdsdb' "
+                          "  AND has_schema_privilege(u.usename, n.nspname, 'CREATE')")
+                     schema-name])
+        ;; its own query: Redshift does not join the svv_ views with the pg_ functions above
+        (jdbc/query conn
+                    [(str "SELECT DISTINCT identity_name AS creator FROM svv_schema_privileges "
+                          "WHERE namespace_name = ? AND privilege_type = 'CREATE' AND identity_type = 'user' "
+                          "  AND identity_name <> current_user")
+                     schema-name]))
+       (map :creator)
+       distinct
+       sort))
+
 (defmethod driver/grant-workspace-read-access! :redshift
   [_driver database workspace schemas]
   (let [username       (-> workspace :database_details :user)
@@ -1574,15 +1599,20 @@
       (with-open [^Statement stmt (.createStatement ^Connection (:connection t-conn))]
         (doseq [s   source-schemas
                 :let [quoted-schema (quote-schema s)]
-                sql [(format "GRANT USAGE ON SCHEMA %s TO %s" quoted-schema quoted-user)
-                     (format "REVOKE CREATE ON SCHEMA %s FROM %s" quoted-schema quoted-user)
-                     (format "REVOKE INSERT, UPDATE, DELETE, REFERENCES ON ALL TABLES IN SCHEMA %s FROM %s"
-                             quoted-schema quoted-user)
-                     ;; Schema-wide SELECT — workspace-scoped users receive whole-schema access.
-                     ;; Per-table granularity intentionally discarded (API contract is namespace-grained).
-                     (format "GRANT SELECT ON ALL TABLES IN SCHEMA %s TO %s" quoted-schema quoted-user)
-                     (format "ALTER DEFAULT PRIVILEGES IN SCHEMA %s GRANT SELECT ON TABLES TO %s"
-                             quoted-schema quoted-user)]]
+                sql (into
+                     [(format "GRANT USAGE ON SCHEMA %s TO %s" quoted-schema quoted-user)
+                      (format "REVOKE CREATE ON SCHEMA %s FROM %s" quoted-schema quoted-user)
+                      (format "REVOKE INSERT, UPDATE, DELETE, REFERENCES ON ALL TABLES IN SCHEMA %s FROM %s"
+                              quoted-schema quoted-user)
+                      ;; Schema-wide SELECT — workspace-scoped users receive whole-schema access.
+                      ;; Per-table granularity intentionally discarded (API contract is namespace-grained).
+                      (format "GRANT SELECT ON ALL TABLES IN SCHEMA %s TO %s" quoted-schema quoted-user)
+                      (format "ALTER DEFAULT PRIVILEGES IN SCHEMA %s GRANT SELECT ON TABLES TO %s"
+                              quoted-schema quoted-user)]
+                     ;; default privileges apply only to the tables that their own user creates
+                     (for [creator (future-table-creators t-conn s)]
+                       (format "ALTER DEFAULT PRIVILEGES FOR USER %s IN SCHEMA %s GRANT SELECT ON TABLES TO %s"
+                               (quote-field creator) quoted-schema quoted-user)))]
           (.addBatch ^Statement stmt ^String sql))
         (try
           (.executeBatch ^Statement stmt)
@@ -1653,6 +1683,22 @@
            "WHERE  d.defaclobjtype = 'r' "
            "  AND (',' || array_to_string(d.defaclacl, ',')) LIKE ? ESCAPE '|'")
       (str "%," esc "=%")])))
+
+(defn- default-acl-grantees-of-user
+  "`{:grantee :schema}` for each other user that `username`'s own default privileges grant something, per schema. Reads
+  the entries `grantee=privileges/grantor` of the ACL text, see [[default-acl-grants-for-user]]. An entry for a group
+  or for PUBLIC names no user and is left out."
+  [conn username]
+  (for [{:keys [schema acl]} (jdbc/query conn
+                                         [(str "SELECT n.nspname AS schema, array_to_string(d.defaclacl, ',') AS acl "
+                                               "FROM pg_catalog.pg_default_acl d "
+                                               "JOIN pg_catalog.pg_user      u ON u.usesysid = d.defacluser "
+                                               "JOIN pg_catalog.pg_namespace n ON n.oid      = d.defaclnamespace "
+                                               "WHERE d.defaclobjtype = 'r' AND u.usename = ?")
+                                          username])
+        [_ grantee]          (re-seq #"(?:^|,)\"?([^\",= ]+)\"?=" acl)
+        :when                (not= username grantee)]
+    {:grantee grantee, :schema schema}))
 
 (defn- revoke-read-access-sqls
   "The statements that revoke every grant `username` holds in `schemas`, from its schema, table and column grants and
@@ -1740,6 +1786,11 @@
                          (.addBatch ^Statement stmt
                                     ^String (format "ALTER DEFAULT PRIVILEGES FOR USER %s IN SCHEMA %s REVOKE ALL ON TABLES FROM %s"
                                                     (quote-field grantor) (quote-schema schema) quoted-user)))
+                       ;; and the other way around: what this user's own future tables grant to others
+                       (doseq [{:keys [grantee schema]} (default-acl-grantees-of-user t-conn username)]
+                         (.addBatch ^Statement stmt
+                                    ^String (format "ALTER DEFAULT PRIVILEGES FOR USER %s IN SCHEMA %s REVOKE ALL ON TABLES FROM %s"
+                                                    quoted-user (quote-schema schema) (quote-field grantee))))
                        (doseq [schema granted-schemas
                                :let [quoted-granted-schema (quote-schema schema)]]
                          (.addBatch ^Statement stmt
