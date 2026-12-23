@@ -2155,3 +2155,98 @@ describe("endpoint identities", () => {
     ).toThrow(/give its API or factory a named declaration/);
   });
 });
+
+describe("batch queryFn requests", () => {
+  const backend = `
+    export type PostUserData = { url: "/api/user"; body: { id: number | null }; query?: never; path?: never };
+    export type PostUserResponses = { "2XX": { id: number } };
+  `;
+  const frontend = "type Item = { id: number }; type Reply = { id: number };";
+  const batchEndpoint = `builder.query<Reply[], Item[]>({
+    queryFn: (items, _api, _extraOptions, baseQuery) =>
+      Promise.all(
+        items.map(async (body) => {
+          const response = await baseQuery({ method: "POST", url: "/api/user", body });
+          if (response.error !== undefined) {
+            return Promise.reject({ error: response.error });
+          }
+          return response.data as Reply;
+        }),
+      ).then((data) => ({ data }), (failure: { error: unknown }) => failure),
+  })`;
+
+  it("should compare the request of each item and the response it resolves to", () => {
+    const results = check({ frontend, backend, endpoint: batchEndpoint });
+    expect(statuses(results)).toEqual({
+      [`${ENDPOINT_ID}:request.body`]: "compatible",
+      [`${ENDPOINT_ID}:request.query`]: "compatible",
+      [`${ENDPOINT_ID}:response.2XX`]: "compatible",
+    });
+  });
+
+  it("should report a mismatched item body and item response", () => {
+    const results = check({
+      frontend: "type Item = { id: string }; type Reply = { id: string };",
+      backend,
+      endpoint: batchEndpoint,
+    });
+    expect(statuses(results)).toEqual({
+      [`${ENDPOINT_ID}:request.body`]: "mismatch",
+      [`${ENDPOINT_ID}:request.query`]: "compatible",
+      [`${ENDPOINT_ID}:response.2XX`]: "mismatch",
+    });
+  });
+
+  it.each([
+    [
+      "a second request",
+      "if (response.error !== undefined) {",
+      'await baseQuery({ method: "POST", url: "/api/user", body }); if (response.error !== undefined) {',
+    ],
+    [
+      "a request that some items skip",
+      "const response = await",
+      "if (body.id < 0) { return Promise.reject({ error: null }); } const response = await",
+    ],
+    [
+      "a body other than the item",
+      'url: "/api/user", body }',
+      'url: "/api/user", body: { id: 1 } }',
+    ],
+    [
+      "a mapped list other than the argument",
+      "items.map(",
+      "items.slice(1).map(",
+    ],
+    [
+      "a changed response",
+      "return response.data as Reply;",
+      "return { ...(response.data as Reply) };",
+    ],
+  ])("should leave %s unverified", (_name, target, replacement) => {
+    const results = check({
+      frontend,
+      backend,
+      endpoint: replaceOnce(batchEndpoint, target, replacement),
+    });
+    expect(statuses(results)).toEqual({
+      [`${ENDPOINT_ID}:endpoint`]: "unverified",
+    });
+  });
+
+  it("should not take an array result for a list of item responses", () => {
+    const results = check({
+      frontend,
+      backend,
+      endpoint: `builder.query<Reply[], Item>({
+        queryFn: async (item, _api, _extraOptions, baseQuery) => {
+          const response = await baseQuery({ method: "POST", url: "/api/user", body: item });
+          return { data: [response.data as Reply] };
+        },
+      })`,
+    });
+    expect(statuses(results)).toEqual({
+      [`${ENDPOINT_ID}:endpoint`]: "unverified",
+    });
+  });
+});
