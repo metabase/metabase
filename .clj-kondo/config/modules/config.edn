@@ -4390,6 +4390,7 @@
            transforms.base
            transforms.schema
            util
+           warehouses.schema
            enterprise/workspaces}
    :model-exports #{:model/ActionTest
                     :model/CardTest

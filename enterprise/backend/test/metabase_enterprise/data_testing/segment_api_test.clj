@@ -45,7 +45,10 @@
     (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/Segment {other-id :id}   (data-testing.test-util/from-google-segment)]
-        (let [created (mt/user-http-request :crowberto :post 200 "ee/segment-test" (assoc (body segment-id) :description "abc"))
+        (let [segment-table (into {} (t2/select-one [:model/Table :id :db_id :schema]
+                                                    :id (t2/select-one-fn :table_id :model/Segment :id segment-id)))
+              created (mt/user-http-request :crowberto :post 200 "ee/segment-test"
+                                            (assoc (body segment-id) :description "abc"))
               path    (str "ee/segment-test/" (:id created))]
           (try
             (testing "POST creates the test as the current user"
@@ -62,12 +65,13 @@
               (is (= {:message    (format "This segment already has a test named \"My test\", with id %d." (:id created))
                       :error-code "segment-test.duplicate-name"}
                      (mt/user-http-request :crowberto :post 400 "ee/segment-test" (body segment-id)))))
-            (testing "GET returns the test with its newest run and whether the user may run it"
-              (is (= (assoc created :last_run nil :database_refusal nil :can_run true)
+            (testing "GET returns the test with its segment's Table, newest run and whether the user may run it"
+              (is (= (assoc created :table segment-table :last_run nil :database_refusal nil :can_run true)
                      (mt/user-http-request :crowberto :get 200 path))))
-            (testing "GET / filters by segment"
-              (is (= [(:id created)]
-                     (map :id (mt/user-http-request :crowberto :get 200 "ee/segment-test" :segment-id segment-id))))
+            (testing "GET / filters by segment, and gives each test the Table of its segment"
+              (is (= [[(:id created) segment-table]]
+                     (map (juxt :id :table)
+                          (mt/user-http-request :crowberto :get 200 "ee/segment-test" :segment-id segment-id))))
               (is (= [] (mt/user-http-request :crowberto :get 200 "ee/segment-test" :segment-id other-id)))
               (is (some #{(:id created)} (map :id (mt/user-http-request :crowberto :get 200 "ee/segment-test")))))
             (testing "PUT changes only the given keys"
@@ -252,18 +256,21 @@
             (finally
               (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))
 
-(deftest list-needs-data-studio-access-test
+(deftest reads-need-data-studio-access-test
   (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder}
         (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                        :model/SegmentTest {test-id :id}    {:segment_id segment-id}]
-          (testing "a user who can read the segment but not enter Data Studio cannot list segment tests"
-            (is (= test-id (:id (mt/user-http-request :rasta :get 200 (str "ee/segment-test/" test-id)))))
+          (testing "premise: the user reads the Table of the segment"
+            (mt/user-http-request :rasta :get 200 (str "table/" (mt/id :people))))
+          (testing "a user who can read the Table but not enter Data Studio can neither list nor read segment tests"
+            (mt/user-http-request :rasta :get 403 (str "ee/segment-test/" test-id))
             (mt/user-http-request :rasta :get 403 "ee/segment-test"))
           (mt/with-data-analyst-role! (mt/user->id :lucky)
-            (testing "a user who can enter Data Studio lists the tests of the segments they can read"
+            (testing "a user who can enter Data Studio lists and reads the tests of the segments they can read"
+              (is (= test-id (:id (mt/user-http-request :lucky :get 200 (str "ee/segment-test/" test-id)))))
               (is (contains? (set (map :id (mt/user-http-request :lucky :get 200 "ee/segment-test"))) test-id)))))))))
 
 (deftest run-history-without-a-test-id-lists-segment-test-runs-test
@@ -306,8 +313,7 @@
                   (mt/user-http-request :rasta :post 403 (str path "/run"))))
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                             :perms/create-queries :query-builder-and-native}
-                (testing "a user who may read the segment and write native queries: get, run and create, but not update or delete"
-                  (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
+                (testing "a user who may read the segment and write native queries: run and create, not edit or delete"
                   (is (= "passed" (:status (mt/user-http-request :rasta :post 200 (str path "/run")))))
                   (let [created (mt/user-http-request :rasta :post 200 "ee/segment-test" (assoc (body segment-id) :name (mt/random-name)))]
                     (t2/delete! :model/SegmentTest :id (:id created)))
@@ -693,3 +699,34 @@
               (testing "an admin may not run a test of an audit Database segment, and the refused run is not recorded"
                 (mt/user-http-request :crowberto :post 403 (str "ee/segment-test/" audit-test-id "/run"))
                 (is (not (t2/exists? :model/DataTestRun :test_type "segment" :test_id audit-test-id)))))))))))
+
+(deftest table-hydration-statements-do-not-grow-with-subjects-test
+  ;; the statements of the whole endpoint grow with the segments for other reasons, so this counts the hydration alone
+  (mt/with-premium-features #{:transforms-testing}
+    (let [calls (fn [model ids]
+                  (let [tests (t2/select model :id [:in ids])]
+                    (t2/with-call-count [call-count]
+                      {:tables (count (filter :table (t2/hydrate tests :table)))
+                       :calls  (call-count)})))]
+      (mt/with-temp [:model/Segment     {segment-1 :id}
+                     (data-testing.test-util/segment-on (mt/id :people) "Segment 1")
+                     :model/Segment     {segment-2 :id}
+                     (data-testing.test-util/segment-on (mt/id :venues) "Segment 2")
+                     :model/Segment     {segment-3 :id}
+                     (data-testing.test-util/segment-on (mt/id :checkins) "Segment 3")
+                     :model/SegmentTest {seg-test-1 :id} {:segment_id segment-1 :name "S1"}
+                     :model/SegmentTest {seg-test-2 :id} {:segment_id segment-2 :name "S2"}
+                     :model/SegmentTest {seg-test-3 :id} {:segment_id segment-3 :name "S3"}
+                     :model/Measure     {measure-1 :id}
+                     (data-testing.test-util/measure-on (mt/id :venues) "Measure 1")
+                     :model/Measure     {measure-2 :id}
+                     (data-testing.test-util/measure-on (mt/id :checkins) "Measure 2")
+                     :model/MeasureTest {mea-test-1 :id} {:measure_id measure-1 :name "M1"}
+                     :model/MeasureTest {mea-test-2 :id} {:measure_id measure-2 :name "M2"}]
+        (testing "the Tables of segment tests of three segments take as many statements as of one"
+          (is (= [{:tables 1 :calls 1} {:tables 3 :calls 1}]
+                 [(calls :model/SegmentTest [seg-test-1])
+                  (calls :model/SegmentTest [seg-test-1 seg-test-2 seg-test-3])])))
+        (testing "the Tables of measure tests of two measures take as many statements as of one"
+          (is (= [{:tables 1 :calls 1} {:tables 2 :calls 1}]
+                 [(calls :model/MeasureTest [mea-test-1]) (calls :model/MeasureTest [mea-test-1 mea-test-2])])))))))

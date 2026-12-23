@@ -34,25 +34,23 @@
    [:members     {:optional true} [:sequential ::data-testing.schema/test-suite.member.request]]])
 
 (mu/defn- suite-response :- ::data-testing.schema/test-suite.response
-  "The TestSuite with `id` as the current user sees it. Throws a 404 when it does not exist, and a 403 when the user may
-  not read it."
   [id :- ms/PositiveInt]
-  (first (data-testing.suite/with-members [(api/read-check (data-testing.db/test-suite id))])))
+  (first (data-testing.suite/responses [(api/read-check (data-testing.db/test-suite id))])))
 
 (api.macros/defendpoint :get "/" :- [:sequential ::data-testing.schema/test-suite.response]
-  "List the test suites, in name order, with their members.
+  "List the test suites, in name order, each with its members and `last_run`, the newest run of the suite.
 
   A member's `status` is `readable`, `unreadable` when the caller cannot read its test, or `missing` when this instance
-  lacks the test; only a `readable` member has `test_id` and `name`."
+  lacks the test."
   []
   (api/check-data-studio-access)
-  (data-testing.suite/with-members (mi/readable (data-testing.db/test-suites))))
+  (data-testing.suite/responses (mi/readable (data-testing.db/test-suites))))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/test-suite.response
-  "Get a test suite with its members. A member's `status` is `readable`, `unreadable` when the caller cannot read its
-  test, or `missing` when this instance lacks the test; only a `readable` member has `test_id` and `name`."
+  "Get a test suite in the shape that `GET /` gives each suite."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (suite-response id))
 
 (api.macros/defendpoint :post "/" :- ::data-testing.schema/test-suite.response
@@ -75,6 +73,7 @@
                     [:id ms/PositiveInt]]
    _query-params
    body :- UpdateTestSuiteRequest]
+  (api/check-data-studio-access)
   (api/update-check (api/read-check (data-testing.db/test-suite id)) body)
   (test-suite/update-test-suite!
    id
@@ -89,6 +88,7 @@
   "Delete a test suite. The tests in it are not deleted."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (api/write-check (data-testing.db/test-suite id))
   (test-suite/delete-test-suites! [id])
   nil)
@@ -108,6 +108,7 @@
   otherwise `passed` when every member passed, and `failed` when not."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (data-testing.suite-run/run-suite! (api/read-check (data-testing.db/test-suite id))))
 
 (api.macros/defendpoint :get "/:id/runs" :- ::data-testing.schema/test-suite-runs.response
@@ -116,6 +117,7 @@
   Every member's `status` is shown, even to a caller who cannot read the member's test."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
+  (api/check-data-studio-access)
   (api/read-check (data-testing.db/test-suite id))
   (let [limit  (or (request/limit) 20)
         offset (or (request/offset) 0)]
@@ -125,6 +127,19 @@
      :limit  limit
      :offset offset
      :total  (data-testing.db/suite-run-count id)}))
+
+(api.macros/defendpoint :get "/:id/runs/:run-id" :- ::data-testing.schema/test-suite-run.response
+  "Get one run of a test suite, as `GET /:id/runs` lists it. A 404 when the run is not a run of this suite."
+  [{:keys [id run-id]} :- [:map {:closed true}
+                           [:id     ms/PositiveInt]
+                           [:run-id ms/PositiveInt]]]
+  (api/check-data-studio-access)
+  (api/read-check (data-testing.db/test-suite id))
+  (-> (api/check-404 (data-testing.db/suite-run id run-id))
+      vector
+      data-testing.suite/runs-for-reader
+      (t2/hydrate :initiated_by_user)
+      first))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/test-suite` routes."
