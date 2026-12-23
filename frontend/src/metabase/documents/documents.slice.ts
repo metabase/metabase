@@ -189,6 +189,18 @@ const documentsSlice = createSlice({
         state.draftCardOriginalIds[draftId] = savedOriginalId;
       }
     },
+    addDraftCards: (
+      state,
+      action: PayloadAction<
+        Pick<DocumentsState, "draftCards" | "draftCardOriginalIds">
+      >,
+    ) => {
+      Object.assign(state.draftCards, action.payload.draftCards);
+      Object.assign(
+        state.draftCardOriginalIds,
+        action.payload.draftCardOriginalIds,
+      );
+    },
     clearDraftCards: (state) => {
       state.draftCards = {};
       state.draftCardOriginalIds = {};
@@ -231,6 +243,7 @@ export const {
   setCurrentDocument,
   resetDocuments,
   createDraftCard,
+  addDraftCards,
   clearDraftCards,
   updateMentionsCache,
   setChildTargetId,
