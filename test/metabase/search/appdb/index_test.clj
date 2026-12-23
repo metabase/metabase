@@ -17,6 +17,7 @@
    [metabase.search.appdb.specialization.mysql :as search.mysql]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
+   [metabase.search.deadline :as search.deadline]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.lease :as search.lease]
@@ -1357,6 +1358,30 @@
               (is (= active (search.index/active-table))))
             (finally
               (search.db/drop-search-index-table-if-exists! stale))))))))
+
+(deftest ^:synchronized leased-reindex-records-its-commit-before-cleanup-test
+  (when (search/supports-index?)
+    (doseq [[label in-place? expected] [["a staged rebuild"    false [:activated :committed :cleaned]]
+                                        ["an in-place rebuild" true  [:completed :committed]]]]
+      (testing label
+        (with-temp-index-version "reindex-commit-test"
+          (mc/with-bindings {(search.index/indexes-handle) nil}
+            (search.index/reset-index!)
+            (let [steps (atom [])
+                  spy   (fn [fn-var step]
+                          (let [original (mt/original-fn fn-var)]
+                            (fn [& args]
+                              (u/prog1 (apply original args)
+                                (swap! steps conj step)))))]
+              (mt/with-dynamic-fn-redefs [;; Only what follows the population matters here.
+                                          search.ingestion/searchable-documents (fn [& _] (reset! steps []) [])
+                                          search.index/activate-table!          (spy #'search.index/activate-table! :activated)
+                                          search.index/complete-rebuild!        (spy #'search.index/complete-rebuild! :completed)
+                                          search.index/delete-obsolete-tables!  (spy #'search.index/delete-obsolete-tables! :cleaned)
+                                          search.deadline/committed!            (spy #'search.deadline/committed! :committed)]
+                (search.lease/do-with-lease (search.lease/coordinates :search.engine/appdb)
+                                            #(search.engine/reindex! :search.engine/appdb {:in-place? in-place?}))
+                (is (= expected @steps))))))))))
 
 (deftest ^:synchronized reset-sweeps-replaced-pending-index-before-population-test
   (when (search/supports-index?)
