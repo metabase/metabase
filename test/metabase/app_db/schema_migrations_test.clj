@@ -6589,3 +6589,35 @@
             (liquibase/with-liquibase [liquibase conn]
               (rollback/rollback-to-deployment! conn liquibase boundary)))
           (is (= (if mysql? broken expected) (flags))))))))
+
+(deftest worktree-foreign-keys-on-log-tables-skip-table-copy-test
+  (testing "ge00l6..ks9hno: MySQL and MariaDB add the worktree foreign keys of the large log tables without a table copy"
+    (impl/test-migrations ["ge00l6" "ks9hno"] [migrate!]
+      (when (= :mysql (mdb/db-type))
+        (let [tables    ["audit_log" "query_execution" "view_log"]
+              schema    (:db (t2/query-one {:select [[[:database] :db]]}))
+              ;; innodb_tables names a table <schema>/<table>, writing the hyphens of the test schema as @002d
+              prefix    (str (str/replace schema "-" "@002d") "/")
+              ;; InnoDB gives a table a new id when ALTER TABLE copies it, and keeps the id when it changes it in place
+              table-ids (fn []
+                          (into {}
+                                (map (juxt #(subs (:name %) (count prefix)) :table_id))
+                                (t2/query {:select [:name :table_id]
+                                           :from   [:information_schema.innodb_tables]
+                                           :where  [:in :name (map #(str prefix %) tables)]})))
+              before    (table-ids)]
+          (is (= (set tables) (set (keys before))))
+          (migrate!)
+          (is (= before (table-ids)))
+          (testing "each foreign key deletes the rows of a deleted worktree"
+            (is (= {"audit_log"       "CASCADE"
+                    "query_execution" "CASCADE"
+                    "view_log"        "CASCADE"}
+                   (into {}
+                         (map (juxt :table_name :delete_rule))
+                         (t2/query {:select [:table_name :delete_rule]
+                                    :from   [:information_schema.referential_constraints]
+                                    :where  [:and
+                                             [:= :constraint_schema schema]
+                                             [:= :referenced_table_name "remote_sync_worktree"]
+                                             [:in :table_name tables]]}))))))))))
