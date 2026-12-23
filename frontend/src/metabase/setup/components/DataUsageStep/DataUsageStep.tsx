@@ -42,9 +42,7 @@ export const DataUsageStep = ({
     }
   };
 
-  const { url: docsUrl } = useDocsUrl(
-    "installation-and-operation/information-collection",
-  );
+  const { url: docsUrl } = useDocsUrl("other-resources/information-collection");
 
   if (!isStepActive) {
     return (

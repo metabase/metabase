@@ -14,30 +14,25 @@
   Everything a tool returns goes to the AI provider and into the saved conversation. So a tool never shows a secret
   that it reads as a setting or a channel detail. The `settings` tool shows a setting value only when
   [[metabase-enterprise.metabot.doctor.tools.setting-disclosure]] allows it, and another tool shows one only when its
-  area names that setting, for example `disable-auto-sync` in the warehouse tools. A stored error text can quote a
-  secret: [[redactor]] replaces the configured values that it knows, as they are, URL-encoded or cut, but not a part of
-  a value or a secret that Metabase does not store. A log line from `read_logs` can quote a setting value, for example
-  the host of a failed SMTP or LDAP test.
-
-  [[tool-output]] puts the whole text through [[redact/redact]], which does not change the text yet. [[error-text]]
-  also redacts each error before it shortens it, so a redaction rule sees the whole error. A tool that knows
-  configured secrets an error can quote replaces them with [[redactor]] first."
+  area names that setting, for example `disable-auto-sync` in the warehouse tools. A stored error text or a log line
+  can quote a secret: [[tool-output]] puts the whole text through [[redact/instance-redactor]], which replaces each
+  secret that the instance stores. [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted. A log
+  line from `read_logs` can quote a setting value that is not a secret, for example the host of a failed SMTP or LDAP
+  test."
   (:require
-   [clojure.java.io :as io]
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase.api-scope.core :as api-scope]
-   [metabase.util :as u]
+   [metabase.metabot.tools.core :as tools]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.util.quoting :as quoting]
-   [metabase.util.string :as u.str])
+   [metabase.util.string :as u.str]
+   [metabase.warehouses.core :as warehouses])
   (:import
-   (java.net URL)
-   (java.time OffsetDateTime ZonedDateTime)
-   (java.util.regex Pattern)))
+   (java.time OffsetDateTime ZonedDateTime)))
 
 (set! *warn-on-reflection* true)
 
@@ -45,30 +40,55 @@
   (deferred-tru "Read the status of this Metabase instance"))
 
 (mu/defn tool-output :- [:map {:closed true} [:output :string]]
-  "The result of a doctor tool, with `text` as its output. It redacts the whole text, so a field that a tool adds is
-  redacted too. Each tool returns its result through this function."
-  [text :- :string]
-  {:output (redact/redact text)})
+  "The result of a doctor tool, with `text` as its output. It redacts the whole text with `redact-text`, by default a new
+  [[redact/instance-redactor]], so a field that a tool adds is redacted too. Each call of a tool, except the docs tools,
+  returns its result through this function once.
+
+  The `text` must not quote a free-text argument of the call, for example a name, a query or a time. A quoted argument
+  that shows as `[redacted]` tells that it matches a secret, so a caller could find a secret one character at a time.
+
+  A tool that also redacts a text before it is done, for example to filter it, gives its own redactor, so that a call
+  builds one."
+  ([text :- :string]
+   (tool-output (redact/instance-redactor) text))
+  ([redact-text :- ifn?
+    text        :- :string]
+   {:output (redact-text text)}))
 
 (def max-error-length
   "The longest error text that a doctor tool shows for one task, connection test or query run."
   500)
 
 (mu/defn error-text :- :string
-  "`error` as one line of at most `max-length` characters, by default [[max-error-length]]. It first puts the whole
-  error through [[redact/redact]], so that a secret is not split by a line break or by the cut. Then it joins the lines
-  of a multi-line driver error, so the error stays on its line of the output, and it ends a shortened error with
-  `...`."
+  "`error` as one line of at most `max-length` characters, by default [[max-error-length]]. It joins the lines of a
+  multi-line driver error, so the error stays on its line of the output, and it ends a shortened error with `...`.
+  [[tool-output]] then redacts a secret in it, also one whose whitespace this joined or whose end this cut."
   ([error :- [:maybe :string]]
    (error-text error max-error-length))
   ([error      :- [:maybe :string]
     max-length :- pos-int?]
-   (u.str/elide (str/trim (str/replace (redact/redact error) #"\s+" " ")) max-length)))
+   (u.str/elide (str/trim (str/replace (str error) #"\s+" " ")) max-length)))
 
 (mu/defn label :- :string
   "The name and the id of a database, a table or a question, as a tool shows it."
   [{:keys [id name]} :- [:map [:id pos-int?] [:name :string]]]
   (str name " (id " id ")"))
+
+(mu/defn database :- :map
+  "The database with `id`, also a destination database of database routing. A missing database is the declared
+  `not-found` tool error."
+  [id :- pos-int?]
+  (tools/with-entity {:kind :database :id id}
+    (warehouses/get-database id {:include-destination-databases? true})))
+
+(mu/defn database-label :- :string
+  "The name and the id of `database`, as [[label]] gives them. A destination database of database routing has no name
+  in the output, because its name can be the value of a login attribute: only its id and the id of its router
+  database."
+  [{router-id :router_database_id :keys [id] :as database} :- [:map [:id pos-int?] [:name :string]]]
+  (if router-id
+    (str "a destination database of database routing (id " id ", router database id " router-id ")")
+    (label database)))
 
 (def ^:private max-name-length
   "The longest name that an output shows, for example of a question, a channel, a person or a group."
@@ -149,69 +169,3 @@
   (if time
     (str (t/truncate-to (t/offset-date-time time) :seconds))
     "not yet"))
-
-(def ^:private min-cut-length
-  "The shortest start of a value that [[redactor]] replaces at the end of a cut text. A shorter start also
-  matches the end of many texts that do not quote the value."
-  4)
-
-(defn- cut-span
-  "The `[start end]` of the longest start of `value` that ends `text` before its last `...`, from [[min-cut-length]]
-  characters on, compared with no regard to case. It is nil when there is none, or when `text` does not end with `...`."
-  [^String text ^String value]
-  (when (str/ends-with? text "...")
-    (let [end (- (count text) 3)]
-      (some (fn [^long length]
-              (let [start (- end length)]
-                (when (.regionMatches text true start value 0 length)
-                  [start end])))
-            (range (min (count value) end) (dec min-cut-length) -1)))))
-
-(defn- match-spans
-  "The `[start end]` of each match of `pattern` in `text`, also of the matches that overlap."
-  [^Pattern pattern ^String text]
-  (let [matcher (.matcher pattern text)]
-    (loop [from 0, spans []]
-      (if (.find matcher from)
-        (recur (inc (.start matcher)) (conj spans [(.start matcher) (.end matcher)]))
-        spans))))
-
-(defn- merge-spans
-  "The `spans` in order, with those that overlap joined to one."
-  [spans]
-  (reduce (fn [merged [start end :as span]]
-            (let [[last-start last-end] (peek merged)]
-              (if (and last-end (< start last-end))
-                (conj (pop merged) [last-start (max last-end end)])
-                (conj merged span))))
-          []
-          (sort spans)))
-
-(mu/defn redactor :- ifn?
-  "A function that gives a text with each match of the `values` replaced with `[redacted]`. It compiles the patterns
-  once, so a tool that redacts many texts with the same values calls it once. It trims each value and skips nil and
-  blank values. A match ignores case and can be a part of a word, so a short value also changes the words that hold it.
-
-  When a text ends with `...`, as a text that [[u.str/elide]] cut does, the start of a value at that end is a match
-  too, from [[min-cut-length]] characters on. Matches that overlap are replaced as one, so no part of a value stays."
-  [values :- [:maybe [:sequential [:maybe :string]]]]
-  (let [values   (into [] (comp (keep u/trimmed-string) (distinct)) values)
-        ;; CASE_INSENSITIVE alone ignores the case of ASCII letters only
-        flags    (bit-or Pattern/CASE_INSENSITIVE Pattern/UNICODE_CASE)
-        patterns (mapv #(Pattern/compile (Pattern/quote %) flags) values)]
-    (fn [text]
-      ;; all matches are found in the original text, before a replacement changes it
-      (let [spans (merge-spans (concat (mapcat #(match-spans % text) patterns)
-                                       (keep #(cut-span text %) values)))]
-        (str/join "[redacted]" (map (fn [[_ end] [start _]] (subs text end start))
-                                    (cons [0 0] spans)
-                                    (concat spans [[(count text) nil]])))))))
-
-(mu/defn parse-url :- [:maybe (ms/InstanceOfClass URL)]
-  "`url` as a `java.net.URL`, or nil when it is not a URL. It reads a host that `java.net.URI` refuses, such as one with
-  an underscore."
-  [url :- [:maybe :string]]
-  (try
-    (some-> url io/as-url)
-    (catch Exception _
-      nil)))

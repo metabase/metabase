@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb nano-id"
 summary: "Mint random NanoIDs, the entity IDs of Metabase content."
 ---

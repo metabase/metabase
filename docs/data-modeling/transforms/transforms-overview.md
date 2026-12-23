@@ -37,7 +37,7 @@ Currently, Metabase can create transforms on the following databases:
 - Snowflake
 - SQL Server
 
-You can't create transforms on databases that have [Database routing](../../permissions/database-routing.md) enabled, or on Metabase's Sample Database (which is SQLite).
+You can't create transforms on databases that have [Database routing](../../databases/database-routing.md) enabled, or on Metabase's Sample Database (which is SQLite).
 
 Transforms will create tables in your database, so the database user you use for your connection must have [appropriate privileges](../../databases/users-roles-privileges.md). We suggest using a [Writable connection](../../databases/writable-connection.md) for your database.
 

@@ -84,8 +84,8 @@
   (testing "a superuser's unrestricted scope set gets the doctor's tools"
     (binding [scope/*current-user-scope* api-scope/unrestricted]
       (is (= #{"instance_status" "database_overview" "database_status" "check_database_connection" "question_status"
-               "filter_status" "read_logs" "read_task_logs" "notification_channels" "notification_task_history"
-               "task_history"
+               "permission_status" "filter_status" "read_logs" "read_task_logs" "notification_channels"
+               "notification_task_history" "task_history"
                "alerts_and_subscriptions" "user_status" "sign_in_status" "settings" "read_resource" "search"
                "search_docs" "read_doc" "load_skill"}
              (set (keys (profiles/get-tools-for-profile :doctor #{})))))))
@@ -135,7 +135,7 @@
 (def ^:private doctor-skill-ids
   #{"troubleshoot-db-connection" "troubleshoot-sync-scan" "troubleshoot-email" "troubleshoot-slack"
     "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-slow-dashboards"
-    "troubleshoot-filters"})
+    "troubleshoot-filters" "troubleshoot-cant-see-data"})
 
 (deftest doctor-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
@@ -151,7 +151,7 @@
       (is (not-any? (set (map keyword doctor-skill-ids))
                     (map :id (skills/skills-for-profile {:name :internal}
                                                         ["database_status" "filter_status" "notification_channels"
-                                                         "notification_task_history"])))))))
+                                                         "notification_task_history" "permission_status"])))))))
 
 (deftest ^:parallel doctor-skill-docs-pages-test
   (testing "each docs page that a doctor skill lists is a page of the docs, and each `#anchor` is a section of it"
@@ -213,6 +213,14 @@
                   "scheduled scans and re-scans of the table or the database skip it"
                   "A discard also deletes the custom display values of the column"]]
       (is (str/includes? (:body (skills/get-skill :troubleshoot-filters)) line) line))))
+
+(deftest doctor-cant-see-data-safety-lines-test
+  (testing "the lines of the skill that keep the doctor from a wrong cause, and from asking for what its tool reads"
+    (doseq [line ["has no Metabase user, so groups, permissions and row and column security don't apply"
+                  "call `permission_status` for them"
+                  "The person needs access to the collection of each one underneath"
+                  "a question based on one can be refused too, but not always"]]
+      (is (str/includes? (:body (skills/get-skill :troubleshoot-cant-see-data)) line) line))))
 
 (deftest doctor-profile-needs-a-superuser-test
   (mt/with-premium-features #{:metabot-doctor}
