@@ -25,22 +25,3 @@
   [[call-with-display-context]]."
   [& body]
   `(call-with-display-context (fn [] ~@body)))
-
-(defenterprise canonical-schema+name
-  "Given an isolation-side
-  `to-spec` (`{:schema :name}` for the workspace destination), return a
-  `{:schema :name}` map for the canonical table if a `TableRemapping` row
-  records that pair as the workspace destination of a canonical table; return
-  nil otherwise.
-
-  Use at write-side `:model/Table` lookups where the transform pipeline has
-  already mutated `:target.schema` to the workspace output schema, but the
-  app-db Table row lives at the canonical schema. OSS fallback is nil so
-  callers fall through to the unchanged identity.
-
-  Both input and output have the `{:schema :name}` shape of a `:model/Table` row.
-  The schema is `nil` for a table without one, since a Table-row predicate on
-  `:schema \"\"` will not match a row stored as `:schema nil`."
-  metabase-enterprise.workspaces.table-remapping
-  [_db-id _to-spec]
-  nil)

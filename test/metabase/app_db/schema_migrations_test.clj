@@ -6747,3 +6747,71 @@
             (liquibase/with-liquibase [liquibase conn]
               (rollback/rollback-to-deployment! conn liquibase boundary)))
           (is (= [made-id] (t2/select-pks-vec :workspace))))))))
+
+(deftest worktree-view-copies-test
+  (impl/test-migrations ["n4xq7d" "h8qf6x"] [migrate!]
+    (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Copies DB"
+                                                                :engine     "h2"
+                                                                :created_at [:now]
+                                                                :updated_at [:now]
+                                                                :details    "{}"})
+          table!   (fn [schema table-name]
+                     (t2/insert-returning-pk! :metabase_table {:active     true
+                                                               :db_id      db-id
+                                                               :schema     schema
+                                                               :name       table-name
+                                                               :created_at [:now]
+                                                               :updated_at [:now]}))
+          field!   (fn [table-id base-type]
+                     (t2/insert-returning-pk! :metabase_field {:table_id      table-id
+                                                               :name          "total"
+                                                               :display_name  "Total"
+                                                               :active        true
+                                                               :base_type     base-type
+                                                               :database_type "X"
+                                                               :created_at    [:now]
+                                                               :updated_at    [:now]}))
+          target   (table! "public" "orders")
+          copy     (table! "mb__isolation_x" "public__orders")
+          total    (field! target "type/Integer")
+          _        (field! copy "type/Float")
+          worktree (t2/insert-returning-pk! :remote_sync_worktree {:branch "copies-branch"})
+          row      {:database_id     db-id
+                    :worktree_id     worktree
+                    :from_schema     "public"
+                    :from_table_name "orders"
+                    :to_schema       "mb__isolation_x"
+                    :to_table_name   "public__orders"
+                    :created_at      [:now]}
+          id       (t2/insert-returning-pk! :table_remapping row)
+          shown    #(t2/select-one-fn :base_type :v_worktree_field :id total :worktree_id worktree)
+          boundary (with-open [conn (.getConnection (mdb/data-source))]
+                     (liquibase/with-liquibase [liquibase conn]
+                       (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+      (migrate!)
+      (testing "a stored remapping is not linked, so the worktree reads the table as stored"
+        (is (= {:from_table_id nil :to_table_id nil}
+               (t2/select-one [:table_remapping :from_table_id :to_table_id] :id id)))
+        (is (= "type/Integer" (shown))))
+      (t2/update! :table_remapping :id id {:from_table_id target :to_table_id copy})
+      (testing "linked, the worktree reads the column of the copy, and the default worktree the stored one"
+        (is (= "type/Float" (shown)))
+        (is (= "type/Integer" (t2/select-one-fn :base_type :v_worktree_field :id total :worktree_id 1))))
+      (testing "a Table has one copy in a worktree, and a copy stands in for one Table"
+        (let [other (assoc row :from_table_name "other" :to_table_name "public__other")]
+          (is (thrown? Exception (t2/insert! :table_remapping (assoc other :from_table_id target))))
+          (is (thrown? Exception (t2/insert! :table_remapping (assoc other :to_table_id copy))))))
+      (testing "deleting the Table of the copy unlinks the remapping"
+        (mdb/with-warehouse-tables
+          (t2/delete! :metabase_field :table_id copy)
+          (t2/delete! :metabase_table :id copy))
+        (is (= {:from_table_id target :to_table_id nil}
+               (t2/select-one [:table_remapping :from_table_id :to_table_id] :id id)))
+        (is (= "type/Integer" (shown))))
+      (testing "rolling back keeps the remapping and restores the views"
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (is (not (contains? (t2/select-one :table_remapping :id id) :from_table_id)))
+        (is (not (contains? (t2/select-one :v_worktree_field :id total :worktree_id worktree) :source_field_id)))
+        (is (= "type/Integer" (shown)))))))

@@ -1,0 +1,108 @@
+## A row of table_remapping names a table and the copy of it that a transform run in a worktree wrote. The row is linked
+## when from_table_id and to_table_id hold the metabase_table rows of both. In the worktree of a linked row,
+## v_worktree_table and v_worktree_field show the copy under the ids of the table: a Field of the table reads the
+## database state of the Field of the copy with the same name, and is inactive when the copy has none.
+
+databaseChangeLog:
+  - changeSet:
+      id: n4xq7d
+      author: nvoxland
+      comment: Add the Table id of the table that a copy stands in for to table_remapping
+      changes:
+        - addColumn:
+            tableName: table_remapping
+            columns:
+              - column:
+                  name: from_table_id
+                  type: int
+                  remarks: The metabase_table row of the table that the copy stands in for
+
+  - changeSet:
+      id: t9bk2v
+      author: nvoxland
+      comment: Add the Table id of the copy to table_remapping
+      changes:
+        - addColumn:
+            tableName: table_remapping
+            columns:
+              - column:
+                  name: to_table_id
+                  type: int
+                  remarks: The metabase_table row of the copy, null until the copy is described
+
+  ## Each unique key comes before the foreign key on its first column, so that MySQL makes no index of its own for it.
+  - changeSet:
+      id: c6wz8f
+      author: nvoxland
+      comment: A Table has one copy in a worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: table_remapping
+            columnNames: from_table_id, worktree_id
+            constraintName: uq_table_remapping_from_table_id
+
+  - changeSet:
+      id: y3mp5j
+      author: nvoxland
+      comment: A Table is the copy of one other in a worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: table_remapping
+            columnNames: to_table_id, worktree_id
+            constraintName: uq_table_remapping_to_table_id
+
+  - changeSet:
+      id: e7rh4s
+      author: nvoxland
+      comment: Clear from_table_id when the Table is deleted
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: table_remapping
+            baseColumnNames: from_table_id
+            referencedTableName: metabase_table
+            referencedColumnNames: id
+            constraintName: fk_table_remapping_from_table_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: w2dn9g
+      author: nvoxland
+      comment: Clear to_table_id when the Table of the copy is deleted
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: table_remapping
+            baseColumnNames: to_table_id
+            referencedTableName: metabase_table
+            referencedColumnNames: id
+            constraintName: fk_table_remapping_to_table_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: z5vt3k
+      author: nvoxland
+      comment: Show the copy of a linked table_remapping in v_worktree_table
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/v4/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+        - sqlFile:
+            path: ../worktree_views/table/v3/worktree_table.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: h8qf6x
+      author: nvoxland
+      comment: Show the Fields of the copy of a linked table_remapping in v_worktree_field
+      changes:
+        - sqlFile:
+            path: ../worktree_views/field/v5/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+        - sqlFile:
+            path: ../worktree_views/field/v4/worktree_field.sql
+            relativeToChangelogFile: true

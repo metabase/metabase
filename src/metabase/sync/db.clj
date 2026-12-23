@@ -352,6 +352,11 @@
   [field-ids :- [:sequential {:min 1} ::lib.schema.id/field]]
   (app-db/select-batched #(t2/select :model/Field :id [:in %]) field-ids))
 
+(mu/defn top-level-fields
+  "The top-level Fields of the Table with `table-id`, active or not, without the defective duplicates."
+  [table-id :- ::lib.schema.id/table]
+  (t2/select :model/Field :table_id table-id :parent_id nil :is_defective_duplicate false))
+
 (mu/defn top-level-field-ids-by-name
   "The IDs of the top-level Fields of the Table with `table-id` named one of `field-names`."
   [table-id    :- ::lib.schema.id/table

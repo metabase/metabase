@@ -25,11 +25,10 @@
    `\"\"` keeps the `(database_id, schema, table_name, worktree_id)` unique constraints
    enforceable. The QP rewriter filters `\"\"` out before handing keys to SQLGlot."
   (:require
-   [clojure.set :as set]
    [clojure.string :as str]
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
-   [metabase-enterprise.workspaces.models.table-remapping]
+   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
@@ -332,21 +331,6 @@
   [database-id]
   (ws.remapping/remappings-for-db database-id))
 
-(defenterprise canonical-schema+name
-  "Enterprise impl: invert an active workspace remapping. Given a workspace-side
-   `to-spec` (`{:schema :name}`), return a `{:schema :name}` map for the
-   canonical table if a TableRemapping row records that pair as the destination
-   of a canonical table; nil otherwise. Mirror of `remap-table`
-   for write-side paths that already have the rewritten target on hand and need
-   the canonical slot before touching `:model/Table` rows.
-
-   The schema is nil for a table without one, so the empty-string sentinel never
-   leaks above this boundary."
-  :feature :none
-  [db-id to-spec]
-  (some-> (get (set/map-invert (all-mappings-for-db db-id)) (consumer-shape->spec to-spec))
-          spec->consumer-shape))
-
 (defenterprise call-with-display-context
   "Enterprise impl: bind `ws.remapping/*skip-remapping?*` true around `thunk` so Phase 1
    (metadata override) and Phase 2 (SQLGlot rewrite) both short-circuit. For display
@@ -469,6 +453,12 @@
   (let [{:keys [from-spec to-spec]} (transform-target-specs db-id target)]
     (add-mapping! db-id from-spec to-spec)
     (spec->consumer-shape to-spec)))
+
+(defn link-transform-target-mapping!
+  "Link the remapping of the transform `target` on `db-id` to `copy`, both `{:schema :name}`, to the Tables with
+  `table-id` and `copy-id`. Returns whether `target` is remapped to `copy`."
+  [db-id target copy table-id copy-id]
+  (table-remapping/link-table-remapping! db-id (consumer-shape->spec target) (consumer-shape->spec copy) table-id copy-id))
 
 (defn remove-transform-target-mapping!
   "Delete the remapping of the transform `target` on `db-id`. Returns the number of rows removed (0 or 1)."

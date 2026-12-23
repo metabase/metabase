@@ -44,7 +44,6 @@
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouses.schema :as warehouses.schema]
-   [metabase.workspaces.table-remapping :as ws.table-remapping]
    [toucan2.core :as t2])
   (:import
    (clojure.lang Keyword)
@@ -329,7 +328,7 @@
   [transform-id changes]
   (record-run-changes-of! :model/Transform transform-id changes))
 
-(declare deactivate-table!)
+(declare deactivate-table! sync-target!)
 
 (defrecord ^:private RealTable [database-id target]
   transforms-base.output/TransformOutput
@@ -339,6 +338,8 @@
     nil)
   (written! [_output]
     nil)
+  (sync! [_output]
+    (sync-target! target (driver.u/lib-database database-id)))
   (dropped! [_output]
     (log/info "Deactivating target" (pr-str target))
     (deactivate-table! (driver.u/lib-database database-id) target)))
@@ -663,21 +664,6 @@
       (throw (ex-info (i18n/tru "This worktree has no workspace for the database that the transform writes to, so the transform cannot write there.")
                       {:status-code 400, :database-id db-id})))))
 
-(defn- canonicalize-target
-  "If `target` is workspace-rewritten (i.e. its `(schema, name)` matches the
-   to-side of an active TableRemapping for `db-id`), return `target` with
-   `:schema` and `:name` swapped back to canonical. Else return `target`
-   unchanged. The transform pipeline mutates `:target.schema` to the workspace
-   output schema in `metabase.transforms.execute/resolve-target` so writes
-   land in isolation; `:model/Table` rows must stay at the canonical schema,
-   so we invert here.
-
-   `canonical-schema+name` returns a `{:schema :name}` map in `:model/Table` row
-   vocabulary (a nil schema for a table without one) — directly usable as a
-   Table-row predicate without further translation."
-  [db-id target]
-  (merge target (ws.table-remapping/canonical-schema+name db-id (select-keys target [:schema :name]))))
-
 (mu/defn- sync-table!
   ([database :- ::lib.schema.metadata/database
     target   :- ::transforms-base.schema/synced-target]
@@ -685,21 +671,20 @@
   ([database          :- ::lib.schema.metadata/database
     target            :- ::transforms-base.schema/synced-target
     {:keys [create?]} :- [:maybe [:map {:closed true} [:create? {:optional true} :boolean]]]]
-   (let [target (canonicalize-target (:id database) target)]
-     (when-let [table (or (target-table (:id database) target)
-                          (when create?
-                            (sync/create-table! database (select-keys target [:schema :name :data_source :data_authority :is_writable]))))]
-       ;; If the table has nil schema, check if the physical table actually lives under
-       ;; the driver's default schema. If so, fix the Table record before syncing.
-       (let [table (if (nil? (:schema table))
-                     (if-let [actual-schema (resolve-nil-schema (:engine database) database table)]
-                       (do (table/update-tables! [{:id (:id table) :schema actual-schema}])
-                           (-> (transforms-base.db/table (:id table))
-                               (t2/hydrate :db)))
-                       table)
-                     table)]
-         (sync/sync-table! table)
-         table)))))
+   (when-let [table (or (target-table (:id database) target)
+                        (when create?
+                          (sync/create-table! database (select-keys target [:schema :name :data_source :data_authority :is_writable]))))]
+     ;; If the table has nil schema, check if the physical table actually lives under
+     ;; the driver's default schema. If so, fix the Table record before syncing.
+     (let [table (if (nil? (:schema table))
+                   (if-let [actual-schema (resolve-nil-schema (:engine database) database table)]
+                     (do (table/update-tables! [{:id (:id table) :schema actual-schema}])
+                         (-> (transforms-base.db/table (:id table))
+                             (t2/hydrate :db)))
+                     table)
+                   table)]
+       (sync/sync-table! table)
+       table))))
 
 (mu/defn activate-table-and-mark-computed!
   "Activate table for `target` in `database` in the app db."
@@ -904,21 +889,11 @@
             (apply-index-outcomes!
              (reconcile/classify-index-outcomes managed (reconcile/warehouse-key-set warehouse-indexes)))))))))
 
-(defn- canonical-sync-target
-  "The target that [[complete-execution!]] syncs: the one that `transform` names, whatever table its run wrote. The remap
-   row maps a written copy back to the canonical table in `:model/Table` row vocabulary. When the row is gone, the
-   target is used as it is, and the written copy is never synced."
-  [db-id {:keys [target] :as transform}]
-  (let [canonical  (:target (run-output transform))
-        row-target (canonicalize-target db-id target)]
-    (cond-> canonical
-      (not= row-target target) (merge (select-keys row-target [:schema :name])))))
-
 (mu/defn complete-execution! :- :nil
   "Post-processing steps after a transform has been executed successfully.
 
    Performs:
-   - Sync target table to AppDB
+   - Sync target table to AppDB, or the workspace copy that the run wrote in its place
    - Set `target_table_id` on the transform
    - Publish Metabase events (unless `:publish-events?` is false)
 
@@ -933,9 +908,7 @@
          :or   {publish-events? true}} opts
         db-id (transforms-base.i/target-db-id transform)
         database (driver.u/lib-database db-id)
-        ;; Sync the canonical target the run recorded at its start, not the workspace copy mapped back through the
-        ;; remap row: a schema change may have deleted that row since the run recorded it.
-        table (sync-target! (canonical-sync-target db-id transform) database)]
+        table (transforms-base.output/sync! (run-output transform))]
     ;; Sync target table and set target_table_id on transform
     (when table
       (update-transform! (:id transform) {:target_table_id (:id table)}))

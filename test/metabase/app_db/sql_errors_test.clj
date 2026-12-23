@@ -71,3 +71,22 @@
       (SQLException. "syntax" "42000")
       (SQLException. "no state")
       (ex-info "plain" {}))))
+
+(deftest ^:parallel call-retrying-duplicate-keys-test
+  (let [duplicate (fn [] (SQLException. "duplicate" "23505"))
+        calls     (atom 0)]
+    (testing "a thunk that does not fail is called once"
+      (is (= :ok (sql-errors/call-retrying-duplicate-keys #(do (swap! calls inc) :ok))))
+      (is (= 1 @calls)))
+    (testing "a duplicate key error is retried, and the second value is returned"
+      (reset! calls 0)
+      (is (= :second (sql-errors/call-retrying-duplicate-keys
+                      #(if (= 1 (swap! calls inc)) (throw (duplicate)) :second)))))
+    (testing "a duplicate key error that does not stop is thrown on the third call"
+      (reset! calls 0)
+      (is (thrown? SQLException (sql-errors/call-retrying-duplicate-keys #(do (swap! calls inc) (throw (duplicate))))))
+      (is (= 3 @calls)))
+    (testing "another error is thrown at once"
+      (reset! calls 0)
+      (is (thrown? RuntimeException (sql-errors/call-retrying-duplicate-keys #(do (swap! calls inc) (throw (RuntimeException. "x"))))))
+      (is (= 1 @calls)))))

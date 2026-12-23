@@ -128,8 +128,8 @@
 
 (def ^:private view-lookup-columns
   "The columns a view has beyond those of its table and `worktree_id`: the indexed columns from which it computes a
-  column, for lookups by that column through their indexes."
-  {:v_worktree_field #{"field_fk_target_field_id" "settings_fk_target_field_id"}})
+  column, for lookups by that column through their indexes, and the id of the Field whose database state it shows."
+  {:v_worktree_field #{"field_fk_target_field_id" "settings_fk_target_field_id" "source_field_id"}})
 
 (deftest worktree-views-have-table-columns-test
   (doseq [[table view] @#'mdb.worktree/view-substitutions]

@@ -3450,8 +3450,7 @@
            transforms.indexes
            util
            warehouses
-           warehouses.schema
-           workspaces}}
+           warehouses.schema}}
 
   transforms.feature-gating
   {:team "Gadget"
@@ -5294,6 +5293,7 @@
            sample-data
            settings
            sql-tools
+           sync
            transforms
            transforms.base
            util

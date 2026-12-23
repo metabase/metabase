@@ -14,6 +14,7 @@
    [metabase.sync.sync :as sync.sync]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.fields :as sync-metadata.fields]
+   [metabase.sync.sync-metadata.fields.sync-instances :as sync-metadata.fields.sync-instances]
    [metabase.sync.sync-metadata.tables :as sync-metadata.tables]
    [metabase.sync.task.sync-database :as task.sync-database]
    [metabase.util.malli :as mu]
@@ -126,6 +127,21 @@
    table    :- ::sync.schema/table-metadata]
   (mdb/with-warehouse-tables
     (sync-metadata.tables/create-table! database table)))
+
+(mu/defn ensure-table! :- ::warehouse-schema.schema/table
+  "The Table row of `table` in `database`, active or not, inserted inactive from `table` when there is none."
+  [database :- ::lib.schema.metadata/database
+   table    :- ::sync.schema/table-metadata]
+  (mdb/with-warehouse-tables
+    (sync-metadata.tables/ensure-table! database table)))
+
+(mu/defn ensure-fields-of-copy! :- :boolean
+  "Insert into `table` an inactive Field for each active top-level Field of `copy`, a Table that stands in for it, whose
+  name no top-level Field of `table` has. Returns whether `copy` has any active Field."
+  [table :- ::warehouse-schema.schema/table
+   copy  :- ::warehouse-schema.schema/table]
+  (mdb/with-warehouse-tables
+    (sync-metadata.fields.sync-instances/ensure-fields-of-copy! table copy)))
 
 (mu/defn schedule-database-sync!
   "Request a sync and analysis of the Database with `database-id`."

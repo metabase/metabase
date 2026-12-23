@@ -5,6 +5,7 @@
    [clojure.set :as set]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -174,6 +175,17 @@
   [database :- ::lib.schema.metadata/database
    table    :- ::sync.schema/table-metadata]
   (insert-table! database table {:sample? (sync.db/database-sample? (:id database))}))
+
+(mu/defn ensure-table! :- ::warehouse-schema.schema/table
+  "The Table row of `table` in `database`, active or not, inserted from `table` when there is none. An inserted row is
+  inactive, so that no one lists it until a sync finds the table."
+  [database                                  :- ::lib.schema.metadata/database
+   {:keys [schema], table-name :name :as table} :- ::sync.schema/table-metadata]
+  (sql-errors/call-retrying-duplicate-keys
+   #(or (sync.db/table-by-schema-and-name (:id database) schema table-name)
+        (first (table/create-tables! [(assoc (new-table-row database table {:sample? false})
+                                             :active              false
+                                             :initial_sync_status "complete")])))))
 
 (mu/defn- reactivation-changes :- :map
   "The changes that mark `existing`, an inactive Table instance we already hold, active again and refresh its

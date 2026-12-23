@@ -407,7 +407,25 @@
       :from_table_name (:table from-spec)}
      (fn [existing]
        (when (not= to-columns (select-keys existing (keys to-columns)))
-         to-columns)))))
+         ;; the Table that it was linked to describes the copy at the earlier place
+         (assoc to-columns :to_table_id nil))))))
+
+(mu/defn link-table-remapping! :- :int
+  "Set the Table ids of the TableRemapping of the Database with `database-id` from `from-spec` to `to-spec`, returning
+  the number of rows found: 0 when there is no such remapping, or it points elsewhere."
+  [database-id   :- ::lib.schema.id/database
+   from-spec     :- ::table-spec
+   to-spec       :- ::table-spec
+   from-table-id :- ::lib.schema.id/table
+   to-table-id   :- ::lib.schema.id/table]
+  (t2/update! :model/TableRemapping
+              :database_id     database-id
+              :from_schema     (:schema from-spec)
+              :from_table_name (:table from-spec)
+              :to_schema       (:schema to-spec)
+              :to_table_name   (:table to-spec)
+              {:from_table_id from-table-id
+               :to_table_id   to-table-id}))
 
 (mu/defn delete-table-remapping!
   "Delete the TableRemapping of the Database with `database-id` whose source is `from-spec`. Returns the number of
