@@ -129,19 +129,24 @@
       (log/warnf "Couldn't open the clone in %s: %s" dir (ex-message e))
       nil)))
 
+(def ^:private open-lock
+  "Held while a clone is opened or made, so that no thread opens, deletes or makes a clone that another is making."
+  (Object.))
+
 (defn- open
   "The repository of the remote of `settings`, cloned into a directory of its own, cloned again when that directory
-  isn't a clone with an `origin` remote."
+  isn't a clone with an `origin` remote. Waits while another thread opens or makes a clone."
   ^Git [settings]
   (let [url (:git-sync-url settings)
         dir (io/file (System/getProperty "java.io.tmpdir") "metabase-git-2"
                      (codecs/bytes->hex (buddy-hash/sha1 (str url ":" (:git-sync-token settings)))))]
-    (or (when (.exists dir)
-          (or (open-clone dir)
-              (do (log/warn "Cloning the repository again, since its clone is damaged" {:url url})
-                  (run! io/delete-file (reverse (file-seq dir)))
-                  nil)))
-        (clone! dir settings))))
+    (locking open-lock
+      (or (when (.exists dir)
+            (or (open-clone dir)
+                (do (log/warn "Cloning the repository again, since its clone is damaged" {:url url})
+                    (run! io/delete-file (reverse (file-seq dir)))
+                    nil)))
+          (clone! dir settings)))))
 
 (defn- object-id
   "The id of the commit `version`, or nil when the repository lacks it."
