@@ -14,6 +14,7 @@
    [humane-are.core :as humane-are]
    [mb.hawk.core :as hawk]
    [mb.hawk.hooks]
+   [mb.hawk.partition :as hawk.partition]
    [metabase.analytics.core :as analytics.core]
    [metabase.config.core :as config]
    [metabase.core.bootstrap]
@@ -157,13 +158,29 @@
         (comp (map str/trim) (remove str/blank?))
         (str/split-lines (slurp file))))
 
+(defrecord ^:private Mysql8AppDbShard [shard partition])
+
+(defmethod hawk/find-tests Mysql8AppDbShard
+  [{:keys [shard partition]} options]
+  (let [moved-ns 'metabase.app-db.custom-migrations-test
+        migration-tag :mb/app-db-migrations-test
+        ;; Partition the original selection before adding anything, so no other shard's boundaries move.
+        tests (hawk.partition/partition-tests (hawk/find-tests "test" options) partition)]
+    (case shard
+      :migrations (remove #(= (str moved-ns) (namespace (symbol %))) tests)
+      :regular    (concat tests
+                          (hawk/find-tests moved-ns (-> options
+                                                        (update :only-tags (fnil conj []) migration-tag)
+                                                        (update :exclude-tags #(remove #{migration-tag} %))))))))
+
 (defn parse-options
   "Merge `options` into the defaults and expand the Metabase-only options.
 
   The `:module` or `:modules` option selects the test directories of those modules.
   The `:skip-tests-file` option names a file of `ns/var` names, one per line, which hawk ignores."
   [options]
-  (let [base (merge (default-options) options)]
+  (let [{:keys [mysql8-app-db-shard]} options
+        base (merge (default-options) options)]
     (cond-> base
       (or (:modules options) (:module options))
       (-> (assoc :only (let [modules (cond-> #{}
@@ -175,7 +192,11 @@
       ;; CI resumes a run that stopped before the end this way, without repeating the tests that already passed.
       (:skip-tests-file options)
       (-> (update-in [:ignored :vars] (fnil into #{}) (read-skipped-tests (:skip-tests-file options)))
-          (dissoc :skip-tests-file)))))
+          (dissoc :skip-tests-file))
+
+      (and mysql8-app-db-shard (= "test" (:only options)) (not (or (:module options) (:modules options))))
+      (-> (assoc :only (->Mysql8AppDbShard mysql8-app-db-shard (select-keys options [:partition/total :partition/index])))
+          (dissoc :partition/total :partition/index)))))
 
 (comment
   (parse-options {:modules '[sql-parsing]})
