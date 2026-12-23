@@ -125,10 +125,13 @@
   {:order-by [[:id :asc]]})
 
 (mu/defn synced-table-user-settings-clause :- [:fn vector?]
-  "The clause over the TableUserSettings table aliased `alias` selecting the tables remote sync syncs."
+  "The clause over the TableUserSettings table aliased `alias` selecting the tables remote sync syncs, which leaves out
+  the Tables of workspace isolation schemas through the read of the Table table that the app DB sandbox filters."
   [alias :- :keyword
    opts  :- ::remote-sync.schema/synced-filter-opts]
-  (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts))
+  [:and
+   (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)
+   [:in (u/qualified-key alias :table_id) ^:allow-subquery {:select [:id] :from [(t2/table-name :model/Table)]}]])
 
 (mu/defn synced-field-clause :- [:fn vector?]
   "The clause over the table aliased `alias`, with a `field_id` column, selecting the rows of synced tables' fields."

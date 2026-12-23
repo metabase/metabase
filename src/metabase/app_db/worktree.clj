@@ -18,10 +18,18 @@
   1)
 
 (mr/def ::scope
-  "The remote sync worktrees a thread works in: one worktree, the default one or another, or every worktree."
+  "Which app DB rows a thread works with:
+
+  - `:worktree`, those of one remote sync worktree, the default one or another;
+  - `:all`, those of every worktree;
+  - `:warehouse`, those of the default worktree and the Tables and Fields of workspace isolation schemas, which the
+    other scopes above leave out: what sync works with;
+  - `:unfiltered`, every row, for the setup of the app DB."
   [:multi {:dispatch :type}
-   [:worktree [:map {:closed true} [:type [:= :worktree]] [:worktree-id pos-int?]]]
-   [:all      [:map {:closed true} [:type [:= :all]]]]])
+   [:worktree   [:map {:closed true} [:type [:= :worktree]] [:worktree-id pos-int?]]]
+   [:all        [:map {:closed true} [:type [:= :all]]]]
+   [:warehouse  [:map {:closed true} [:type [:= :warehouse]]]]
+   [:unfiltered [:map {:closed true} [:type [:= :unfiltered]]]]])
 
 (def default-worktree-scope
   "The [[::scope]] of the default worktree."
@@ -29,7 +37,7 @@
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *scope*
-  "The remote sync worktrees this thread works in, a [[::scope]]."
+  "The app DB rows this thread works with, a [[::scope]]."
   default-worktree-scope)
 
 (defn worktree-scope
@@ -40,7 +48,10 @@
 (defn worktree-id
   "The id of the worktree this thread works in, or nil when it works in every worktree."
   []
-  (:worktree-id *scope*))
+  (case (:type *scope*)
+    :worktree          (:worktree-id *scope*)
+    :warehouse         default-worktree-id
+    (:all :unfiltered) nil))
 
 (defn non-default-worktree?
   "Whether this thread works in one worktree other than the default one."
@@ -57,6 +68,10 @@
 (def all-worktrees-scope
   "The [[::scope]] of every worktree at once."
   {:type :all})
+
+(def unfiltered-scope
+  "The [[::scope]] of every app DB row."
+  {:type :unfiltered})
 
 (mu/defn do-with-worktree-scope
   "Calls `thunk` in `scope`, a [[::scope]]."
@@ -80,6 +95,12 @@
   "Runs `body` in every remote sync worktree at once."
   [& body]
   `(do-with-worktree-scope all-worktrees-scope (^:once fn* [] ~@body)))
+
+(defmacro with-warehouse-tables
+  "Runs `body` in the default remote sync worktree, reading and writing the Tables of workspace isolation schemas and
+  their Fields too, which every other scope leaves out: for sync, and for the delete of a Database."
+  [& body]
+  `(do-with-worktree-scope {:type :warehouse} (^:once fn* [] ~@body)))
 
 (def ^:private worktree-tables
   "The tables of the models with `:hook/worktree-id`, nil until [[init-worktree-tables!]] has loaded every model."
@@ -106,25 +127,40 @@
    worktree-id :- pos-int?]
   (into {} (map (fn [table] [table [{:column :worktree_id :value worktree-id}]])) tables))
 
-(mu/defn- main-options :- ::funnysql.schema/sandbox.options
-  "The options that keep a query to the rows of the default worktree, which reads the stored Table and Field rows."
-  []
-  {:row-filters (row-filters (vec @worktree-tables) default-worktree-id)})
+;; WARNING: Do NOT change this prefix. It is baked into existing workspace schemas in production databases.
+;; Changing it would require extreme care for backwards compatibility. To match against it outside this module, use
+;; `workspace-isolated-schema?` or `workspace-isolated-schema-clause` of `metabase.driver.util`.
+(def isolated-schema-prefix
+  "The prefix of the names of the schemas and users that workspaces have in a warehouse."
+  "mb__isolation_")
 
-(mu/defn- worktree-options :- ::funnysql.schema/sandbox.options
-  "The options that keep a query to the rows of the worktree with `worktree-id`, reading Tables and Fields through the
-  views that overlay them with its user settings."
-  [worktree-id :- pos-int?]
-  {:table-substitutions view-substitutions
-   :row-filters         (row-filters (into (vec @worktree-tables) (vals view-substitutions)) worktree-id)})
+(def ^:private isolated-schema-filters
+  "The row filters that leave out the Tables of workspace isolation schemas, and the Fields of those Tables. A worktree
+  other than the default one reads views in place of the two tables, and the sandbox looks filters up by the name that
+  is read, so each view has an entry too."
+  {:metabase_table   [{:column :schema :not-prefix isolated-schema-prefix}]
+   :v_worktree_table [{:column :schema :not-prefix isolated-schema-prefix}]
+   :metabase_field   [{:column :table_id :references :metabase_table}]
+   :v_worktree_field [{:column :table_id :references :metabase_table}]})
+
+(mu/defn- scope-options :- ::funnysql.schema/sandbox.options
+  "The options that keep a query to the rows of [[*scope*]]. A worktree other than the default one reads Tables and
+  Fields through the views that overlay them with its user settings; every other scope reads the stored rows."
+  []
+  (let [worktree-id   (worktree-id)
+        substitutions (when (non-default-worktree?) view-substitutions)
+        tables        (into (vec @worktree-tables) (vals substitutions))]
+    (cond-> {:row-filters (cond->> (if worktree-id (row-filters tables worktree-id) {})
+                            (not= :warehouse (:type *scope*)) (merge-with into isolated-schema-filters))}
+      substitutions (assoc :table-substitutions substitutions))))
 
 (mu/defn sandbox-worktree-query :- ::funnysql.schema/query
-  "`query` kept to the rows of the worktree this thread works in, or as it is across every worktree, which outside
-  production still goes through the sandbox with no options so every query keeps to its restrictions."
+  "`query` kept to the app DB rows this thread works with, a [[::scope]].
+
+  Two kinds of query need no filter: one before the worktree tables are known, and an unfiltered one. A production
+  build runs them unchanged. A development or test build passes them through the sandbox with no options, so that they
+  keep to its restrictions."
   [query :- ::funnysql.schema/query]
-  (let [worktree-id (when @worktree-tables (worktree-id))]
-    (cond
-      (nil? worktree-id)                  (if config/is-prod? query (funnysql/sandbox-query (mdb.connection/db-type) query {}))
-      (= default-worktree-id worktree-id) (funnysql/sandbox-query (mdb.connection/db-type) query (main-options))
-      :else                               (funnysql/sandbox-query (mdb.connection/db-type) query
-                                                                  (worktree-options worktree-id)))))
+  (if (and @worktree-tables (not= :unfiltered (:type *scope*)))
+    (funnysql/sandbox-query (mdb.connection/db-type) query (scope-options))
+    (if config/is-prod? query (funnysql/sandbox-query (mdb.connection/db-type) query {}))))

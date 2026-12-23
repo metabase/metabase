@@ -52,9 +52,10 @@
                                       {:select [[:dimension.human_readable_field_id :id]
                                                 [(mapping-type-name->code "fk->field") :mapping_type]]
                                        :from   [[(t2/table-name :model/Dimension) :dimension]]
-                                       :where  [:and
-                                                [:= :dimension.field_id field-id]
-                                                [:not= :dimension.human_readable_field_id nil]]
+                                       ;; the join leaves out a Field that the app DB sandbox hides
+                                       :join   [[(t2/table-name :model/Field) :dest]
+                                                [:= :dest.id :dimension.human_readable_field_id]]
+                                       :where  [:= :dimension.field_id field-id]
                                        :limit  1})]
                                     (when allow-implicit-uuid-remapping?
                                       [;; Implicit FK Field -> PK Field -> [Name] Field remapping

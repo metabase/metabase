@@ -6,6 +6,7 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.simple :as simple]
    [clojurewerkz.quartzite.triggers :as triggers]
+   [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.analyze :as analyze]
    [metabase.sync.sync-metadata :as sync-metadata]
@@ -18,10 +19,11 @@
 (set! *warn-on-reflection* true)
 
 (defn- sync-database!
-  "Sync and analyze the Database with `database-id`."
+  "Sync and analyze the Database with `database-id`, reading and writing the Tables of workspace isolation schemas too."
   [database-id]
-  (sync-metadata/sync-db-metadata-explicit! database-id)
-  (analyze/analyze-db-explicit! database-id))
+  (mdb/with-warehouse-tables
+    (sync-metadata/sync-db-metadata-explicit! database-id)
+    (analyze/analyze-db-explicit! database-id)))
 
 (task/defjob SyncDatabase
   "Sync and analyze one Database under the timeout of quick tasks, and throw what the sync throws so that Quartz records

@@ -67,8 +67,10 @@
   default-worktree-id
   default-worktree-scope
   do-with-worktree-scope
+  isolated-schema-prefix
   with-all-worktrees-scope
   with-default-worktree-scope
+  with-warehouse-tables
   with-worktree-scope
   worktree-id
   non-default-worktree?

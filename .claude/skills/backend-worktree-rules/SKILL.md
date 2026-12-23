@@ -61,11 +61,12 @@ writes its value.
 
 ## Scope and sandbox
 
-`metabase.app-db.worktree/*scope*` is the worktree a thread works in: the default one by default, another one, or every
-worktree at once. Bind it with `mdb/with-worktree-scope` and a worktree id, `mdb/with-default-worktree-scope` or
+`metabase.app-db.worktree/*scope*` says which rows a thread works with: those of one worktree, the default one by
+default, those of every worktree at once, or, for sync, those of the default worktree and the Tables of workspace
+schemas. Bind it with `mdb/with-worktree-scope` and a worktree id, `mdb/with-default-worktree-scope` or
 `mdb/with-all-worktrees-scope`; requests bind it from `remote_sync_worktree_user` or the `X-Metabase-Worktree-Id`
-header, and every worktree while no worktree but the default one exists. Setup, migrations and the app DB copy run in
-every worktree.
+header, and every worktree while no worktree but the default one exists. The app DB copy runs in every worktree, and
+setup and migrations run with no filter.
 
 Every Quartz job (`task/defjob`) names its `:worktree-scope`: `:main` runs it in the default worktree, the main app,
 and `:each` runs it once in each worktree, the default one first, for a sweep of rows every worktree keeps for itself
@@ -75,7 +76,9 @@ refused there, or ignored, as model persistence is.
 
 Every Honey SQL query a model compiles goes through `sandbox-worktree-query` (`metabase.app-db.query`), which never
 queries: it gives `funnysql/sandbox-query` a `worktree_id` row filter for each hooked table, plus, in a worktree other
-than the default one, `v_worktree_table`/`v_worktree_field` in place of `metabase_table`/`metabase_field`. The sandbox
+than the default one, `v_worktree_table`/`v_worktree_field` in place of `metabase_table`/`metabase_field`. It also
+leaves out the Tables of workspace schemas (`mb__isolation_*`) and their Fields. Code that must see them, such as sync
+or the delete of a Database, runs in `mdb/with-warehouse-tables`, which every entry point of sync binds. The sandbox
 filters reads (FROM, joins, subqueries, CTEs, unions), UPDATE and DELETE, and MERGE ON/KEY, and writes the value into
 inserted rows. It throws for `[:param ...]` values, a CTE named like a filtered table, an INSERT without a column list
 or selecting `*`, and an upsert with RETURNING. The hooked-table list is built once by `init-worktree-tables!` in

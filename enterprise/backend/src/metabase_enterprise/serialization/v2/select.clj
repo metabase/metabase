@@ -87,9 +87,12 @@
    [:or [:= :type nil] [:not= :type "trash"]]])
 
 (defn- of-fields-of-tables
-  "The clause matching rows of the Fields of the Tables with `table-ids`."
+  "The clause matching rows of the Fields of the Tables with `table-ids`, or of every Field when it is nil. It reads the
+  Field table, which the app DB sandbox filters, so it leaves out the Fields of workspace isolation schemas."
   [table-ids]
-  [:in :field_id ^:allow-subquery {:select [:id] :from [(t2/table-name :model/Field)] :where (in-ids :table_id table-ids)}])
+  [:in :field_id (vary-meta (cond-> {:select [:id] :from [(t2/table-name :model/Field)]}
+                              table-ids (assoc :where (in-ids :table_id table-ids)))
+                            assoc :allow-subquery true)])
 
 (defmethod where :model/Table [_ {:keys [collection-set table-ids]}]
   (cond
@@ -105,7 +108,10 @@
   (when table-ids (in-ids :table_id table-ids)))
 
 (defmethod where :model/TableUserSettings [_ {:keys [table-ids]}]
-  (when table-ids (in-ids :table_id table-ids)))
+  ;; The read of the Table table leaves out the Tables of workspace isolation schemas, which the app DB sandbox hides.
+  [:in :table_id (vary-meta (cond-> {:select [:id] :from [(t2/table-name :model/Table)]}
+                              table-ids (assoc :where (in-ids :id table-ids)))
+                            assoc :allow-subquery true)])
 
 (defmethod where :model/Segment [_ {:keys [table-ids]}]
   (when table-ids (in-ids :table_id table-ids)))
@@ -114,15 +120,15 @@
   (when table-ids (in-ids :table_id table-ids)))
 
 (defmethod where :model/FieldUserSettings [_ {:keys [table-ids]}]
-  (when table-ids (of-fields-of-tables table-ids)))
+  (of-fields-of-tables table-ids))
 
 (defmethod where :model/Dimension [_ {:keys [table-ids]}]
-  (when table-ids (of-fields-of-tables table-ids)))
+  (of-fields-of-tables table-ids))
 
 (defmethod where :model/FieldValues [_ _opts]
   ;; Advanced FieldValues cache the values one context sees (a sandbox, impersonation, a linked filter), keyed by a
   ;; hash that means nothing on another instance.
-  [:= :type "full"])
+  [:and [:= :type "full"] (of-fields-of-tables nil)])
 
 (defn- archived-column?
   "Whether the rows of `model` export an `archived` column."

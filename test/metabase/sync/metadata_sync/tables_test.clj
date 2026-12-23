@@ -65,23 +65,25 @@
         (is (mr/validate ::tables/table doc))))))
 
 (deftest rows-that-are-left-out-test
-  (mt/with-temp [:model/Database {db-id :id}    {}
-                 :model/Table    {live :id}     {:db_id db-id :schema "public" :name "live"}
-                 :model/Table    {inactive :id} {:db_id db-id :schema "public" :name "gone" :active false}
-                 :model/Table    {scratch :id}  {:db_id db-id :schema "mb__isolation_abc" :name "public__live"}
-                 :model/Field    _              {:table_id live :name "kept" :base_type :type/Text}
-                 :model/Field    _              {:table_id live :name "dropped" :base_type :type/Text :active false}
-                 :model/Field    _              {:table_id live :name "old" :base_type :type/Text
-                                                 :visibility_type :retired}
-                 :model/Field    _              {:table_id inactive :name "still_active" :base_type :type/Text}
-                 :model/Field    _              {:table_id scratch :name "kept" :base_type :type/Text}]
-    (let [entries-by-key (entries db-id)]
-      (testing "an inactive table is left out, also when its fields are active"
-        (is (not (contains? entries-by-key ["public" "gone"]))))
-      (testing "a table in a workspace scratch schema is left out"
-        (is (= #{["public" "live"]} (set (keys entries-by-key)))))
-      (testing "inactive and retired fields are left out"
-        (is (= [["kept"]] (mapv :path (:fields (get entries-by-key ["public" "live"])))))))))
+  ;; sees the Tables of workspace schemas, as sync does, so that it checks the selection's own skip of those schemas
+  (mdb/with-warehouse-tables
+    (mt/with-temp [:model/Database {db-id :id}    {}
+                   :model/Table    {live :id}     {:db_id db-id :schema "public" :name "live"}
+                   :model/Table    {inactive :id} {:db_id db-id :schema "public" :name "gone" :active false}
+                   :model/Table    {scratch :id}  {:db_id db-id :schema "mb__isolation_abc" :name "public__live"}
+                   :model/Field    _              {:table_id live :name "kept" :base_type :type/Text}
+                   :model/Field    _              {:table_id live :name "dropped" :base_type :type/Text :active false}
+                   :model/Field    _              {:table_id live :name "old" :base_type :type/Text
+                                                   :visibility_type :retired}
+                   :model/Field    _              {:table_id inactive :name "still_active" :base_type :type/Text}
+                   :model/Field    _              {:table_id scratch :name "kept" :base_type :type/Text}]
+      (let [entries-by-key (entries db-id)]
+        (testing "an inactive table is left out, also when its fields are active"
+          (is (not (contains? entries-by-key ["public" "gone"]))))
+        (testing "a table in a workspace scratch schema is left out"
+          (is (= #{["public" "live"]} (set (keys entries-by-key)))))
+        (testing "inactive and retired fields are left out"
+          (is (= [["kept"]] (mapv :path (:fields (get entries-by-key ["public" "live"]))))))))))
 
 (deftest nested-fields-test
   (mt/with-temp [:model/Database {db-id :id}    {}

@@ -85,6 +85,30 @@
         (finally
           (run! shutdown! [source target]))))))
 
+(deftest copy-isolated-schema-tables-test
+  (testing "copy! copies the Tables of workspace isolation schemas and their Fields, which the app DB sandbox hides"
+    (let [source (h2-data-source)
+          target (h2-data-source)
+          insert! (fn [table row]
+                    (jdbc/execute! {:datasource source}
+                                   (sql/format {:insert-into table :values [row]} {:quoted false})))
+          names   (fn [ds table]
+                    (set (map :name (jdbc/query {:datasource ds}
+                                                (sql/format {:select [:name] :from [table]} {:quoted false})))))]
+      (try
+        (mdb.setup/setup-db! :h2 source {:manage-encryption-state? false})
+        (insert! (t2/table-name :model/Database) {:id 1 :name "warehouse" :engine "h2" :details "{}"
+                                                  :created_at [:now] :updated_at [:now]})
+        (insert! (t2/table-name :model/Table) {:id 1 :db_id 1 :schema "mb__isolation_x" :name "public__orders"
+                                               :active true :created_at [:now] :updated_at [:now]})
+        (insert! (t2/table-name :model/Field) {:id 1 :table_id 1 :name "id" :base_type "type/Integer"
+                                               :database_type "INTEGER" :created_at [:now] :updated_at [:now]})
+        (copy/copy! :h2 source :h2 target)
+        (is (= #{"public__orders"} (names target (t2/table-name :model/Table))))
+        (is (= #{"id"} (names target (t2/table-name :model/Field))))
+        (finally
+          (run! shutdown! [source target]))))))
+
 (deftest copy-login-history-with-orphaned-session-id-test
   (testing "copying a login history row whose session was deleted mid-dump clears the dangling session_id (UXW-5258)"
     (let [source (h2-data-source)

@@ -1,0 +1,66 @@
+## The Tables of workspace isolation schemas (`mb__isolation_*`), and their Fields, are read only by sync. The app DB
+## sandbox leaves them out of every other query, but it does not reach the usage analytics views, so v_tables and
+## v_fields leave them out themselves.
+
+databaseChangeLog:
+  - changeSet:
+      id: xbaodg
+      author: nvoxland
+      comment: Usage analytics; leave the Tables of workspace isolation schemas out of v_tables
+      changes:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/tables/v5/postgres-tables.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/tables/v5/mysql-tables.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/tables/v5/h2-tables.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/tables/v4/postgres-tables.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/tables/v4/mysql-tables.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/tables/v4/h2-tables.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: kq4tmz
+      author: nvoxland
+      comment: Usage analytics; leave the Fields of the Tables of workspace isolation schemas out of v_fields
+      changes:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/fields/v4/postgres-fields.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/fields/v4/mysql-fields.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/fields/v4/h2-fields.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/fields/v3/postgres-fields.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/fields/v3/mysql-fields.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/fields/v3/h2-fields.sql
+            relativeToChangelogFile: true

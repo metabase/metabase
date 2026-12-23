@@ -159,7 +159,8 @@
   "Strip nonpublic columns from a `dimension` and from its hydrated human-readable Field."
   [dimension]
   (some-> dimension
-          (update :human_readable_field #(select-keys % param-field-columns))
+          ;; nil when the app DB sandbox hides the human-readable Field
+          (u/update-some :human_readable_field #(select-keys % param-field-columns))
           ;; these aren't exactly secret but you the frontend doesn't need them either so while we're at it let's go
           ;; ahead and strip them out
           (dissoc :created_at :updated_at)))

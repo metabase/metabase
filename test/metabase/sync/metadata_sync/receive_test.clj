@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [clojure.walk :as walk]
+   [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.search.core :as search]
    [metabase.sync.db :as sync.db]
@@ -399,10 +400,12 @@
        (seed! sender-name receiver-id)
        (is (false? (t2/select-one-fn :active :model/Table :db_id receiver-id :name "mine"))))
      (testing "a Table that no sender sends is not in the blocks, and stays"
-       (add-tables! receiver-id [["mb__isolation_abc_1" "public__orders" ["id"]]])
-       (is (= {:batches [] :more false}
-              (select-keys (sender-answer! sender-name (receive/request! receiver-id)) [:batches :more])))
-       (is (true? (t2/select-one-fn :active :model/Table :db_id receiver-id :name "public__orders")))))))
+       ;; sees the Tables of workspace schemas, as sync does, so that it checks the request's own skip of them
+       (mdb/with-warehouse-tables
+         (add-tables! receiver-id [["mb__isolation_abc_1" "public__orders" ["id"]]])
+         (is (= {:batches [] :more false}
+                (select-keys (sender-answer! sender-name (receive/request! receiver-id)) [:batches :more])))
+         (is (true? (t2/select-one-fn :active :model/Table :db_id receiver-id :name "public__orders"))))))))
 
 (deftest links-and-stats-the-sender-does-not-have-are-cleared-test
   (do-with-sender-and-receiver!

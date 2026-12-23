@@ -658,7 +658,8 @@
      (if sync?
        (if (mdb/non-default-worktree?)
          (bulk-ingest! updates)
-         ;; As the worker does, a write made in every worktree at once updates the default worktree's indexes.
+         ;; As the worker does, a write made in every worktree at once, or by sync, updates the default
+         ;; worktree's indexes.
          (mdb/with-default-worktree-scope
            (bulk-ingest! updates)))
        (let [tag (worktree-tagger)]

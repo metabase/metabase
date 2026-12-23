@@ -328,7 +328,8 @@
 
 (mu/defn- do-sync-operation*
   "Shared core of [[do-sync-operation]] and [[do-explicit-sync-operation]]. Runs the sync work `f`
-  wrapped in the surrounding machinery (task-history, events, logging, duplicate-op prevention).
+  wrapped in the surrounding machinery (task-history, events, logging, duplicate-op prevention), reading and writing
+  the Tables of workspace isolation schemas too.
   Performs no eligibility gating itself — the public wrappers decide whether to call it."
   [operation :- :keyword                ; something like `:sync-metadata` or `:refingerprint`
    database  :- ::lib.schema.metadata/database
@@ -353,7 +354,8 @@
                             (sync-in-context database
                                              (partial do-with-error-handling (format "Error in sync step %s" message) f))))))
                 result (try
-                         (database-routing/with-anonymous-router-access (sync-fn))
+                         (database-routing/with-anonymous-router-access
+                           (sync-fn))
                          (catch Throwable e
                            (log-escaped-error message e)
                            (when (#{:sync :sync-metadata} operation)

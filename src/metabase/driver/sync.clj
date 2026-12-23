@@ -76,12 +76,13 @@
   `exclusion-patterns` (either provided explicitly or taken from the driver's connection properties). Patterns are
   comma-separated, and can contain wildcard characters (`*`).
 
-  The schemas that workspaces write to (`mb__isolation_*`) are never included."
+  The schemas that workspaces write to (`mb__isolation_*`) are always included, whatever the patterns say. Sync keeps
+  rows for their tables, and the app DB hides those rows from every other reader."
   {:added "0.42.0"}
   ([database schema-name]
    (let [[inclusion-patterns exclusion-patterns] (db-details->schema-filter-patterns database)]
      (include-schema? inclusion-patterns exclusion-patterns schema-name)))
   ([inclusion-patterns exclusion-patterns schema-name]
-   (and (not (driver.u/workspace-isolated-schema? schema-name))
-        (let [filter-fn (schema-patterns->filter-fn inclusion-patterns exclusion-patterns)]
-          (filter-fn schema-name)))))
+   (let [filter-fn (schema-patterns->filter-fn inclusion-patterns exclusion-patterns)]
+     (or (driver.u/workspace-isolated-schema? schema-name)
+         (filter-fn schema-name)))))
