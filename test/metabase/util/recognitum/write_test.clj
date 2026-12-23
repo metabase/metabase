@@ -57,6 +57,11 @@
            (thrown-data #(u.rec/with-proven-write [::note-model] Note [(sealed Note)]
                            (u.rec/with-proven-write [::note-model] Note [{::id 1}]
                              :ran))))))
+  (testing "no values prove no write: the body runs with the models closed"
+    (doseq [values [[] nil]]
+      (is (= [false false]
+             (u.rec/with-proven-write [::note-model ::other-model] Note values
+               (mapv u.rec/open? [::note-model ::other-model]))))))
   (testing "an opening opens its models for its body only"
     (is (= [true true]
            (u.rec/with-unproven-write [::other-model] "a test of the opening"
@@ -64,14 +69,38 @@
                (mapv u.rec/open? [::note-model ::other-model])))))
     (is (= [false false] (mapv u.rec/open? [::note-model ::other-model])))))
 
+(deftest with-proven-models-closed-test
+  (testing "the models that a with-proven-write opened are closed in the body, and open again after it"
+    (is (= [false true]
+           (u.rec/with-proven-write [::note-model] Note [(sealed Note)]
+             [(u.rec/with-proven-models-closed (u.rec/open? ::note-model))
+              (u.rec/open? ::note-model)]))))
+  (testing "a named exception stays open"
+    (is (= [true false]
+           (u.rec/with-unproven-write [::other-model] "a test of the closing"
+             (u.rec/with-proven-write [::note-model] Note [(sealed Note)]
+               (u.rec/with-proven-models-closed
+                 (mapv u.rec/open? [::other-model ::note-model]))))))))
+
 (deftest check-instance!-test
   (testing "control: a value of the class is returned"
     (let [note (sealed Note)]
       (is (identical? note (u.rec/check-instance! Note note)))))
   (testing "a sealed value of another type, a draft, a plain map and nil are refused with a 500"
     (doseq [x [(sealed Memo) (assoc (rec/draft Note) ::id 1) {::id 1} nil]]
-      (is (= {:status-code 500 :type (.getName Note)}
-             (thrown-data #(u.rec/check-instance! Note x)))))))
+      (is (= {:status-code 500 :types [(.getName Note)]}
+             (thrown-data #(u.rec/check-instance! Note x))))))
+  (testing "a value whose type was defined again since is no longer sealed, and is refused with a 500"
+    (let [define (fn [check]
+                   (binding [*ns* (the-ns 'metabase.util.recognitum.write-test)]
+                     (eval `(rec/defproven ~'Redefined [~'id] rec/checks (~'id [] (~check ~'id))))
+                     (eval 'Redefined)))
+          before ^Class (define 'pos-int?)
+          value  (rec/seal (assoc (rec/draft before) ::id 1))]
+      (is (identical? value (u.rec/check-instance! before value)))
+      (define 'int?)
+      (is (= {:status-code 500 :types [(.getName before)]}
+             (thrown-data #(u.rec/check-instance! before value)))))))
 
 ;;; ---------------------------------------------- The guard ----------------------------------------------
 

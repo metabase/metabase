@@ -37,19 +37,6 @@
     (throw (ex-info "with-unproven-write takes its reason as a literal string" {:reason reason})))
   `(do-with-unproven-write ~models (fn [] ~@body)))
 
-(defn check-instance!
-  "`x` when it is an instance of `cls`; otherwise throws a 500."
-  [^Class cls x]
-  (if (instance? cls x)
-    x
-    (throw (ex-info (format "Expected a %s, not %s" (.getName cls)
-                            (cond
-                              (rec/draft? x) "a draft: seal it with rec/seal"
-                              (nil? x)       "nil"
-                              :else          (str "a " (.getName (class x)))))
-                    {:status-code 500
-                     :type        (.getName cls)}))))
-
 (defn- check-proof!
   "Throws a 500 unless every one of `values` is a sealed value of one of the classes `types`."
   [types values]
@@ -65,19 +52,38 @@
                         {:status-code 500
                          :types       type-names}))))))
 
+(defn check-instance!
+  "`x` when it is a sealed value of the recognitum type whose class is `cls`; otherwise throws a 500."
+  [cls x]
+  (check-proof! #{cls} [x])
+  x)
+
 (defn do-with-proven-write
   "Call `thunk` as [[with-proven-write]] runs its body."
   [models type values thunk]
   ;; a named exception that covers every model of the write answers for it, as it does to the guard
   (when-not (every? *open-models* models)
     (check-proof! (if (set? type) type #{type}) values))
-  (binding [*open-models* (merge (zipmap models (repeat false)) *open-models*)]
+  (binding [*open-models* (merge (when (seq values) (zipmap models (repeat false))) *open-models*)]
     (thunk)))
 
 (defmacro with-proven-write
   "Run `body`, the body of a function that inserts into or updates the proven `models`, with those models open.
   `values` are the arguments that prove the write: throws a 500, before `body` runs, unless each is a sealed value of
-  `type`, the class of a recognitum type or a set of such classes. Inside a [[with-unproven-write]] that names every
-  one of `models`, `values` are not checked."
+  `type`, the class of a recognitum type or a set of such classes. No `values` prove no write, so `body` then runs
+  with `models` closed. Inside a [[with-unproven-write]] that names every one of `models`, `values` are not checked."
   [models type values & body]
   `(do-with-proven-write ~models ~type ~values (fn [] ~@body)))
+
+(defn do-with-proven-models-closed
+  "Call `thunk` as [[with-proven-models-closed]] runs its body."
+  [thunk]
+  (binding [*open-models* (into {} (filter val) *open-models*)]
+    (thunk)))
+
+(defmacro with-proven-models-closed
+  "Run `body` with the models closed that a running [[with-proven-write]] opened: for code that a write function calls
+  and that its sealed value does not prove, such as the subscribers of its events. The models that a
+  [[with-unproven-write]] opened stay open."
+  [& body]
+  `(do-with-proven-models-closed (fn [] ~@body)))

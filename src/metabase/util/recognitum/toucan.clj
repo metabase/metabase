@@ -1,7 +1,16 @@
 (ns metabase.util.recognitum.toucan
   "The guard of proven models: an insert or update of a model that [[proven-model!]] made a proven model fails unless
-  the thread opened the model, through [[u.rec/with-proven-write]] or [[u.rec/with-unproven-write]]. It runs before
-  Toucan builds the statement, whatever spelling named the model, and runs no statement. A delete is not guarded."
+  the thread opened the model, through [[u.rec/with-proven-write]] or [[u.rec/with-unproven-write]]. It runs no
+  statement of its own.
+
+  The guard is against mistakes, and Toucan calls it when it builds the statement of a write that names the model. So
+  it does not see:
+  - a delete;
+  - a write that names the table, or raw SQL;
+  - an update that matches no row or changes no column, which builds no statement.
+  The `before-update` hooks of a refused update have already run. An open model takes any row: the guard does not
+  compare the row with the sealed value. Code that the write function starts on another thread with `future` or
+  `bound-fn` finds the models open, also after the write function returns."
   (:require
    [metabase.util.recognitum :as u.rec]
    [methodical.core :as methodical]
