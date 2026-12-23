@@ -1,11 +1,14 @@
 (ns metabase.session.challenge-test
   "Tests for the MFA login token (JWT sign/verify, and the proof that it was verified)."
   (:require
+   [buddy.sign.jwt :as jwt]
    [clojure.test :refer :all]
    [metabase.session.challenge :as session.challenge]
    [metabase.session.db :as session.db]
+   [metabase.session.settings :as session.settings]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures])
+   [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u])
   (:import
    (clojure.lang ExceptionInfo)))
 
@@ -31,6 +34,23 @@
         (is (expired? #(session.challenge/verify-token bad "mfa-challenge")))))
     (testing "a token for one purpose is a 401 for the other"
       (is (expired? #(session.challenge/verify-token jwt "mfa-enrollment"))))))
+
+(deftest token-without-a-usable-jti-is-refused-test
+  (let [user-id (mt/user->id :rasta)
+        sign    (fn [jti]
+                  (jwt/sign {:user-id  user-id
+                             :provider "password"
+                             :purpose  "mfa-challenge"
+                             :jti      jti
+                             :exp      (+ (u/now-epoch-seconds) 60)}
+                            (session.settings/mfa-challenge-signing-key)
+                            {:alg :hs256}))]
+    (testing "a signed token with a string jti verifies"
+      (is (=? {::session.challenge/jti "some-jti"}
+              (session.challenge/verify-token (sign "some-jti") "mfa-challenge"))))
+    (doseq [jti [nil 42]]
+      (testing (str "a signed token with the jti " (pr-str jti) " is a 401")
+        (is (expired? #(session.challenge/verify-token (sign jti) "mfa-challenge")))))))
 
 (deftest inactive-user-test
   (mt/with-temp [:model/User {user-id :id} {:is_active false}]
