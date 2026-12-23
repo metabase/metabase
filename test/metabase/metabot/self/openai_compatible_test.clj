@@ -245,6 +245,8 @@
                          "@anthropic-prod/claude-opus-4-1"                   32000
                          "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1" 32000
                          "anthropic/claude-3-5-sonnet-20241022"              nil
+                         "claude-sonnet-3.5"                                 nil
+                         "claude-gateway-1/gpt-oss-120b"                     nil
                          "org/Qwen3-14B-Claude-Opus-5.5-Distill"             nil
                          "gpt-oss-120b"                                      nil}]
       (testing model

@@ -359,21 +359,8 @@
               ;; reported first. So when only this one is refused, the server objects to forcing the call.
               (if (and allow-unforced? (contains? #{400 404 422} (:status (ex-data e))))
                 ::rejected
-                (throw e)))))
-        ;; LiteLLM with `drop_params` on changes `required` to `auto`, so the model answers this prompt with text.
-        ;; Ollama ignores `tool_choice` too, but has a provider of its own that can force a call.
-        ignored? (and allow-unforced?
-                      (= "stop" finish_reason)
-                      (empty? (:tool_calls message))
-                      (not= "fp_ollama" system_fingerprint))]
+                (throw e)))))]
     (cond
-      ;; Some models that reject a forced call also reject a tool result that comes back without their reasoning, and
-      ;; would fail every chat after its first tool call. DeepSeek's thinking mode does:
-      ;; https://api-docs.deepseek.com/guides/thinking_mode
-      (or (= ::rejected choice) ignored?)
-      (do (probe-chat! server req model "auto" tool-result-messages)
-          false)
-
       (seq (:tool_calls message))
       true
 
@@ -381,6 +368,17 @@
       (throw (preflight-ex
               (tru "{0} reached the {1} token connection-test ceiling without producing a forced tool call. Metabot needs structured output support for conversation titles and SQL generation."
                    (str model) (str adapter/probe-max-tokens))))
+
+      ;; LiteLLM with `drop_params` on changes `required` to `auto`, so the model answers this prompt with text.
+      ;; Ollama ignores `tool_choice` too, but has a provider of its own that can force a call.
+      ;;
+      ;; Some models that reject a forced call also reject a tool result that comes back without their reasoning, and
+      ;; would fail every chat after its first tool call. DeepSeek's thinking mode does:
+      ;; https://api-docs.deepseek.com/guides/thinking_mode
+      (or (= ::rejected choice)
+          (and allow-unforced? (not= "fp_ollama" system_fingerprint)))
+      (do (probe-chat! server req model "auto" tool-result-messages)
+          false)
 
       :else
       (throw (preflight-ex ((:forced-call-ignored copy)))))))

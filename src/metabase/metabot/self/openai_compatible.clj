@@ -35,9 +35,10 @@
 
   Anthropic's API requires one, and some gateways, such as Portkey, pass the request on without adding it."
   [model]
-  ;; Claude 3 and older put the version first, as in `claude-3-5-sonnet`, and some reject a cap this high.
-  (when (re-find #"^claude-[a-z]+-\d" (without-gateway-prefix model))
-    core/chat-max-output-tokens))
+  (let [[_family major] (claude/claude-model-version (without-gateway-prefix model))]
+    ;; some models before Claude 4 reject a cap this high
+    (when (and major (>= major 4))
+      core/chat-max-output-tokens)))
 
 (def ^:private server
   (vllm/server

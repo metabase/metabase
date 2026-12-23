@@ -451,7 +451,7 @@
   [model :- [:maybe :string]]
   (get-in supported-models [(supported-model-id model) :context-window]))
 
-(defn- claude-model-version
+(defn claude-model-version
   "`[family major minor]` for a Claude opus/sonnet/haiku/fable/mythos model id, or nil.
   The minor version is one or two digits, so a date suffix doesn't read as one: `claude-opus-5-20261005` is 5.0."
   [model]
