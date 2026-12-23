@@ -332,7 +332,10 @@ const config = {
         },
       },
     },
-    minimizer: [new rspack.SwcJsMinimizerRspackPlugin()],
+    minimizer: [
+      new rspack.SwcJsMinimizerRspackPlugin(),
+      new rspack.LightningCssMinimizerRspackPlugin(),
+    ],
   },
 
   plugins: [

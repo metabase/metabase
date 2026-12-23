@@ -8,8 +8,18 @@ import fontSubsetLoader from "./font-subset-loader";
 
 jest.mock("../fonts", () => {
   const fonts = jest.requireActual<typeof fontUtils>("../fonts");
-  return { ...fonts, subsetFace: jest.fn(fonts.subsetFace) };
+  return {
+    ...fonts,
+    generateFontChunk: jest.fn(
+      async (...args: Parameters<typeof fonts.generateFontChunk>) => {
+        await bothReadSource.promise;
+        return fonts.generateFontChunk(...args);
+      },
+    ),
+  };
 });
+
+const bothReadSource = Promise.withResolvers<void>();
 
 it("subsets each chunk once for concurrent callers of the same destination", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "font-subsets-"));
@@ -22,22 +32,22 @@ it("subsets each chunk once for concurrent callers of the same destination", asy
     source,
   );
 
-  const bothReadSource = Promise.withResolvers<void>();
-  const subset = jest
-    .mocked(fontUtils.subsetFace)
-    .mockImplementation(async (font: Buffer) => {
-      await bothReadSource.promise;
-      return font;
-    });
+  const subset = jest.mocked(fontUtils.generateFontChunk);
   let sourceReads = 0;
   const load = async () => {
     const dependencies = new Set<string>();
     const contexts = new Set<string>();
     const css = await new Promise<string>((resolve, reject) => {
       fontSubsetLoader.call({
-        async: () => (error: Error | null, result: string) =>
-          error ? reject(error) : resolve(result),
+        async: () => (error, result) => {
+          if (error || result === undefined) {
+            reject(error ?? new Error("Font loader returned no CSS"));
+          } else {
+            resolve(result);
+          }
+        },
         getOptions: () => ({ fontsDir, outputDir }),
+        emitFile: () => undefined,
         addDependency: (file: string) => {
           dependencies.add(file);
           // Each caller registers the face for metadata and again for subsetting.

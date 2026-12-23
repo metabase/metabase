@@ -220,12 +220,16 @@ const config = {
         ],
       },
 
-      {
-        test: /\.js$/,
-        exclude: /node_modules/,
-        enforce: "pre",
-        use: ["source-map-loader"],
-      },
+      ...(IS_DEV_MODE
+        ? [
+            {
+              test: /\.js$/,
+              exclude: /node_modules/,
+              enforce: "pre",
+              use: ["source-map-loader"],
+            },
+          ]
+        : []),
 
       {
         test: /\.svg/,

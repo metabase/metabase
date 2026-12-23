@@ -4,6 +4,29 @@ import os from "os";
 import path from "path";
 
 it.each([
+  ["production", "false"],
+  ["development", "true"],
+])(
+  "only loads SDK JavaScript source maps in development (%s)",
+  (mode, expected) => {
+    const hasSourceMapLoader = execFileSync(
+      process.execPath,
+      [
+        "-e",
+        `const { module: { rules } } = require('./rspack.embedding-sdk-bundle.config');
+       process.stdout.write(String(rules.some(rule => rule.use?.includes('source-map-loader'))));`,
+      ],
+      {
+        cwd: path.resolve(__dirname, "../../../.."),
+        env: { ...process.env, WEBPACK_BUNDLE: mode, COMPRESSION: "false" },
+        encoding: "utf8",
+      },
+    );
+    expect(hasSourceMapLoader).toBe(expected);
+  },
+);
+
+it.each([
   ["main", "production"],
   ["embedding-sdk-bundle", "development"],
 ])(

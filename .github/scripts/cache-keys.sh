@@ -14,7 +14,7 @@
 #
 #   .github/scripts/cache-keys.sh
 #   .github/scripts/cache-keys.sh m2-key
-#   .github/scripts/cache-keys.sh font-subsets  # Generated output; only used by the EE uberjar
+#   .github/scripts/cache-keys.sh font-subsets  # Generated output shared by OSS and EE uberjars
 #
 # Hashes are computed here rather than with GitHub's hashFiles() so they can be checked locally with the
 # same inputs, and so an empty match can fail loudly - a hashFiles() call that matches nothing silently

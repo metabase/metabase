@@ -4,7 +4,23 @@ const path = require("path");
 const { IS_DEV_MODE } = require("../constants");
 
 const PLUGIN_NAME = "copy-js-from-tmp-directory-plugin";
+/** @type {WeakMap<import('@rspack/core').Compiler, string>} */
+const copiedOutputPaths = new WeakMap();
 
+/**
+ * @param {import("@rspack/core").Compiler} compiler
+ * @param {string} filename
+ */
+module.exports.emittedAssetPath = (compiler, filename) =>
+  path.resolve(
+    copiedOutputPaths.get(compiler) ?? compiler.outputPath,
+    filename,
+  );
+
+/**
+ * @param {{tmpPath: string, outputPath: string, cleanupInDevMode: boolean}} options
+ * @returns {import('@rspack/core').RspackPluginInstance}
+ */
 module.exports.CopyJsFromTmpDirectoryPlugin = ({
   tmpPath,
   outputPath,
@@ -12,6 +28,7 @@ module.exports.CopyJsFromTmpDirectoryPlugin = ({
 }) => ({
   name: PLUGIN_NAME,
   apply(compiler) {
+    copiedOutputPaths.set(compiler, outputPath);
     compiler.hooks.afterEmit.tapPromise(PLUGIN_NAME, async () => {
       const fileNames = await readdir(tmpPath);
 
