@@ -382,7 +382,9 @@
   (testing "POST /api/metric/dataset with a relative date filter that starts from an offset"
     (mt/with-temp [:model/Card metric {:name          "Checkin Metric"
                                        :type          :metric
-                                       :dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}]
+                                       :dataset_query (let [mp (mt/metadata-provider)]
+                                                        (-> (lib/query mp (lib.metadata/table mp (mt/id :checkins)))
+                                                            (lib/aggregate (lib/count))))}]
       (let [hydrated (hydrate-metric (:id metric))
             date-dim (find-dimension-by-name hydrated "DATE")
             days-ago (t/time-between (t/local-date 2014 7 1) (t/local-date) :days)
@@ -405,14 +407,15 @@
   (testing "POST /api/metric/dataset with a relative date filter that includes the current day"
     (let [today    (t/local-date)
           days-ago #(str (t/minus today (t/days %)) "T00:00:00Z")]
-      (mt/dataset (mt/dataset-definition (mt/random-name)
-                                         [["visits"
-                                           [{:field-name "day", :base-type :type/Date}]
-                                           (for [n (range -1 5)]
-                                             [(t/minus today (t/days n))])]])
+      (mt/with-temp-test-data [["visits"
+                                [{:field-name "day", :base-type :type/Date}]
+                                (for [n (range -1 5)]
+                                  [(t/minus today (t/days n))])]]
         (mt/with-temp [:model/Card metric {:name          "Visit Metric"
                                            :type          :metric
-                                           :dataset_query (mt/mbql-query visits {:aggregation [[:count]]})}]
+                                           :dataset_query (let [mp (mt/metadata-provider)]
+                                                            (-> (lib/query mp (lib.metadata/table mp (mt/id :visits)))
+                                                                (lib/aggregate (lib/count))))}]
           (let [day-dim (find-dimension-by-name (hydrate-metric (:id metric)) "DAY")
                 rows    (fn [options]
                           (result-rows
@@ -427,7 +430,10 @@
             (is (= [[(days-ago 3) 1] [(days-ago 2) 1] [(days-ago 1) 1]]
                    (rows {})))
             (is (= [[(days-ago 3) 1] [(days-ago 2) 1] [(days-ago 1) 1] [(days-ago 0) 1]]
-                   (rows {:include-current true})))))))))
+                   (rows {:include-current true})))
+            (testing "is ignored when the filter also has an offset"
+              (is (= [[(days-ago 4) 1] [(days-ago 3) 1] [(days-ago 2) 1]]
+                     (rows {:include-current true :offset-value -1 :offset-unit :day}))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                        Category 5: Compound Filters                                             |
