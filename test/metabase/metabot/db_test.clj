@@ -139,33 +139,31 @@
 
 (deftest visible-columns-by-table-test
   (testing "returns the active, non-sensitive, non-retired columns of each table, in field position order"
-    ;; Reached through `requiring-resolve`, so this namespace also compiles where the function does not exist.
-    (let [columns-by-table (requiring-resolve 'metabase.metabot.db/visible-columns-by-table)
-          table-ids        [(mt/id :orders) (mt/id :venues) (mt/id :people)]
-          expected         (fn [table-id]
-                             (mapv #(select-keys % [:id :name])
-                                   (t2/select [:model/Field :id :name :position]
-                                              :table_id table-id
-                                              :active true
-                                              :visibility_type [:not-in [:sensitive :retired]]
-                                              {:order-by [[:position :asc] [:id :asc]]})))]
-      (is (some? columns-by-table) "the function exists")
-      (when columns-by-table
-        (mt/with-temp-vals-in-db :model/Field (mt/id :orders :tax) {:visibility_type :sensitive}
-          (mt/with-temp-vals-in-db :model/Field (mt/id :venues :price) {:visibility_type :retired}
-            (mt/with-temp-vals-in-db :model/Field (mt/id :people :city) {:active false}
-              (let [single (columns-by-table table-ids)]
-                (testing "the fixture hides one column of each table"
-                  (is (= #{"TAX" "PRICE" "CITY"}
-                         (into #{}
-                               (comp (mapcat #(t2/select-fn-vec :name :model/Field :table_id %))
-                                     (remove (set (map :name (mapcat single table-ids)))))
-                               table-ids))))
-                (doseq [table-id table-ids]
-                  (is (= (expected table-id) (mapv #(select-keys % [:id :name]) (get single table-id)))))
-                (testing "a missing table has no entry"
-                  (is (not (contains? (columns-by-table [Integer/MAX_VALUE]) Integer/MAX_VALUE))))
-                (testing "in partitions of 2 tables, the result is the same"
-                  (is (= single (mt/with-partition-size 2 (columns-by-table table-ids))))
-                  (is (< (t2/with-call-count [calls] (columns-by-table table-ids) (calls))
-                         (t2/with-call-count [calls] (mt/with-partition-size 2 (columns-by-table table-ids)) (calls)))))))))))))
+    (let [table-ids [(mt/id :orders) (mt/id :venues) (mt/id :people)]
+          expected  (fn [table-id]
+                      (mapv #(select-keys % [:id :name])
+                            (t2/select [:model/Field :id :name :position]
+                                       :table_id table-id
+                                       :active true
+                                       :visibility_type [:not-in [:sensitive :retired]]
+                                       {:order-by [[:position :asc] [:id :asc]]})))]
+      (mt/with-temp-vals-in-db :model/Field (mt/id :orders :tax) {:visibility_type :sensitive}
+        (mt/with-temp-vals-in-db :model/Field (mt/id :venues :price) {:visibility_type :retired}
+          (mt/with-temp-vals-in-db :model/Field (mt/id :people :city) {:active false}
+            (let [single (metabot.db/visible-columns-by-table table-ids)]
+              (testing "the fixture hides one column of each table"
+                (is (= #{"TAX" "PRICE" "CITY"}
+                       (into #{}
+                             (comp (mapcat #(t2/select-fn-vec :name :model/Field :table_id %))
+                                   (remove (set (map :name (mapcat single table-ids)))))
+                             table-ids))))
+              (doseq [table-id table-ids]
+                (is (= (expected table-id) (mapv #(select-keys % [:id :name]) (get single table-id)))))
+              (testing "a missing table has no entry"
+                (is (not (contains? (metabot.db/visible-columns-by-table [Integer/MAX_VALUE]) Integer/MAX_VALUE))))
+              (testing "in partitions of 2 tables, the result is the same"
+                (is (= single (mt/with-partition-size 2 (metabot.db/visible-columns-by-table table-ids))))
+                (is (< (t2/with-call-count [calls] (metabot.db/visible-columns-by-table table-ids) (calls))
+                       (t2/with-call-count [calls]
+                         (mt/with-partition-size 2 (metabot.db/visible-columns-by-table table-ids))
+                         (calls))))))))))))

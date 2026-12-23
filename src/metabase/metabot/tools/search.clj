@@ -278,11 +278,13 @@
         (pos? more) (assoc :column_names_more more)))))
 
 (defn- enrich-with-metric-columns
-  "Attach the names of the columns of its base table to each metric result with a `:base_table_id`, as
-  [[enrich-with-metric-sources]] sets it only for a table the user may query. The columns follow the rules of the
-  base-table dimensions of `metabase://metric/{id}/dimensions`: the table needs unrestricted view-data access, and a
-  sandbox limits them to its fields. A metric on a card source has no `:base_table_id`, so it gets no columns."
+  "Attach the names of the columns of its base table to each metric result with a `:base_table_id`. As for the
+  base-table dimensions of `metabase://metric/{id}/dimensions`, the table needs unrestricted view-data access, and a
+  sandbox limits the columns to its fields. A metric whose source is a single-stage card has no `:base_table_id`, so
+  it gets no columns. A multi-stage metric that starts from a card gets the columns of the table that the card, or the
+  cards it is built on, reads from, and none when they end in a native query."
   [results]
+  ;; [[enrich-with-metric-sources]] sets `:base_table_id` only for a table the user may query.
   (let [table-ids  (into #{} (keep #(when (= "metric" (:type %)) (:base_table_id %))) results)
         visible    (when (seq table-ids) (metabot.perms/data-accessible-table-ids table-ids))
         sandboxed  (when (seq visible) (metabot.perms/sandbox-restricted-fields visible))
@@ -1185,8 +1187,8 @@
 (def document-search-tool
   "The `search` tool of the document profile. It finds metrics and models in the Metabot's collection, or
   in the whole instance when the Metabot has no collection. It leaves out native models with no stored result
-  metadata, because their columns are unknown. A metric hit lists the columns of its base table, so that the model can
-  tell metrics on similar tables apart."
+  metadata, because their columns are unknown. A metric hit lists the columns of its base table when the user may
+  query that table, so that the model can tell metrics on similar tables apart."
   (->SearchTool
    (str "Find the metrics and models to chart, by topic. Results are ranked by relevance. Read the columns of a hit "
         "with `read_resource` on its `uri`, then chart it.")

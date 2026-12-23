@@ -16,6 +16,7 @@
    [metabase.measures.models.measure :as measure]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.config :as metabot.config]
+   [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools :as metabot.tools]
@@ -2583,19 +2584,19 @@
         (mt/with-temp [:model/Collection {c-id :id :as c} {:name "Quokka scope"}
                        :model/Card {metric-id :id} (orders-revenue-metric "Quokka revenue" c-id)]
           (perms/grant-collection-read-permissions! (perms-group/all-users) c)
-          (doseq [[label user grant! columns?]
-                  [["an admin" :crowberto (constantly nil) true]
-                   ["a user with no data permissions" :rasta (constantly nil) false]
+          (doseq [[label user grant! source? columns?]
+                  [["an admin" :crowberto (constantly nil) true true]
+                   ["a user with no data permissions" :rasta (constantly nil) false false]
                    ["a user who may view but not query ORDERS" :rasta
                     #(perms/set-table-permission! (perms-group/all-users) (mt/id :orders)
                                                   :perms/view-data :unrestricted)
-                    false]
+                    false false]
                    ["a user who may query ORDERS" :rasta
                     #(do (perms/set-table-permission! (perms-group/all-users) (mt/id :orders)
                                                       :perms/view-data :unrestricted)
                          (perms/set-table-permission! (perms-group/all-users) (mt/id :orders)
                                                       :perms/create-queries :query-builder))
-                    true]]]
+                    true true]]]
             (testing label
               (mt/with-no-data-perms-for-all-users!
                 (grant!)
@@ -2604,23 +2605,69 @@
                                                                              {:collection_id c-id}))
                                             metric-id)]
                     (is (some? block) "the metric is still a hit")
+                    (is (= source? (str/includes? (str block) "base_table_fully_qualified_name=\"PUBLIC.ORDERS\"")))
                     (is (= columns? (str/includes? (str block) (orders-columns-line))))
                     (when-not columns?
                       (is (not (str/includes? (str block) "Columns:"))))))))))))))
 
-(deftest metric-column-fields-cap-test
+(deftest document-search-metric-columns-view-data-test
+  (testing "a metric hit lists no columns for a table without unrestricted view-data"
+    (search.tu/with-legacy-search
+      (mt/with-temp [:model/Collection {c-id :id :as c} {:name "Quokka scope"}
+                     :model/Card {metric-id :id} (orders-revenue-metric "Quokka revenue" c-id)]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) c)
+        (let [block (fn [user]
+                      (mt/with-test-user user
+                        (str (metric-block (:output (invoke-document-search {:keyword_queries ["quokka"]}
+                                                                            {:collection_id c-id}))
+                                           metric-id))))]
+          (testing "an admin sees the columns"
+            (is (str/includes? (block :crowberto) (str "\n" (orders-columns-line) "\n"))))
+          ;; A Table is queryable only with unrestricted view-data on it (`query-permissions` `queryable-table-ids`),
+          ;; so stub the check that the search calls to reach the case where the two differ.
+          (let [asked (atom [])]
+            (mt/with-dynamic-fn-redefs [metabot.perms/data-accessible-table-ids (fn [table-ids]
+                                                                                  (swap! asked conj (set table-ids))
+                                                                                  #{})]
+              (let [rasta-block (block :rasta)]
+                (testing "a user who may query ORDERS still sees it as the source"
+                  (is (str/includes? rasta-block "base_table_fully_qualified_name=\"PUBLIC.ORDERS\"")))
+                (testing "without unrestricted view-data on ORDERS, the user sees no columns"
+                  (is (some #{#{(mt/id :orders)}} @asked))
+                  (is (not (str/includes? rasta-block "Columns:"))))))))))))
+
+(deftest document-search-metric-columns-sandbox-test
+  (testing "a column sandbox limits the columns of a metric hit to its fields"
+    (search.tu/with-legacy-search
+      (mt/with-temp [:model/Collection {c-id :id :as c} {:name "Quokka scope"}
+                     :model/Card {metric-id :id} (orders-revenue-metric "Quokka revenue" c-id)]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) c)
+        (let [orders-id (mt/id :orders)
+              allowed   #{(mt/id :orders :id) (mt/id :orders :subtotal) (mt/id :orders :total)}
+              asked     (atom [])]
+          ;; The OSS `sandbox-restricted-fields` returns nil, and this OSS namespace cannot make EE sandboxes. Stub
+          ;; the lookup that the search calls instead.
+          (mt/with-dynamic-fn-redefs [metabot.perms/sandbox-restricted-fields (fn [table-ids]
+                                                                                (swap! asked conj (set table-ids))
+                                                                                {orders-id allowed})]
+            (mt/with-test-user :rasta
+              (let [block (str (metric-block (:output (invoke-document-search {:keyword_queries ["quokka"]}
+                                                                              {:collection_id c-id}))
+                                             metric-id))]
+                (is (some #{#{orders-id}} @asked) "the search asks for the sandbox of ORDERS")
+                (is (str/includes? block "\nColumns: ID, SUBTOTAL, TOTAL\n"))
+                (is (not (str/includes? block "TAX")))))))))))
+
+(deftest ^:parallel metric-column-fields-cap-test
   (testing "a metric hit lists at most 30 column names and counts the rest"
-    ;; Reached through `requiring-resolve`, so this namespace also compiles where the function does not exist.
-    (let [column-fields (requiring-resolve 'metabase.metabot.tools.search/metric-column-fields)
+    (let [column-fields #'search/metric-column-fields
           names         #(mapv (fn [i] (str "C" i)) (range %))]
-      (is (some? column-fields) "the function exists")
-      (when column-fields
-        (is (nil? (column-fields [])))
-        (is (= {:column_names ["C0"]} (column-fields (names 1))))
-        (is (= {:column_names (names 29)} (column-fields (names 29))))
-        (is (= {:column_names (names 30)} (column-fields (names 30))))
-        (is (= {:column_names (names 30) :column_names_more 1} (column-fields (names 31))))
-        (is (= {:column_names (names 30) :column_names_more 70} (column-fields (names 100))))))))
+      (is (nil? (column-fields [])))
+      (is (= {:column_names ["C0"]} (column-fields (names 1))))
+      (is (= {:column_names (names 29)} (column-fields (names 29))))
+      (is (= {:column_names (names 30)} (column-fields (names 30))))
+      (is (= {:column_names (names 30) :column_names_more 1} (column-fields (names 31))))
+      (is (= {:column_names (names 30) :column_names_more 70} (column-fields (names 100)))))))
 
 (deftest document-search-failure-browse-step-test
   (testing "a missing index lets the document model browse the Metabot's collection"

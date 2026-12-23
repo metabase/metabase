@@ -325,10 +325,10 @@
                           " ask them to paste it again; otherwise construct it here first.")}]})
 
 (tools/defrecoverable already-read!
-  "A URI whose last two reads in this turn returned this same output."
+  "A URI whose earlier reads in this turn returned this same output."
   {:payload [:map {:closed true} [:uri :string]]}
   [{:keys [uri]}]
-  {:message  (str "You already read `" (uri-preview uri) "` twice in this turn, and its content has not changed.")
+  {:message  (str "You already read `" (uri-preview uri) "` in this turn, and its content has not changed.")
    :recovery [{:uses #{}
                :text "Use what it returned: build the chart or the answer now, or read another resource."}]})
 
