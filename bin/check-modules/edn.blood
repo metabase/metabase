@@ -46,7 +46,6 @@ priv fn is_delim(b: u8) -> bool {
         || b == ';'
         || b == '^'
         || b == '@'
-        || b == '\''
         || b == '`'
         || b == '~'
 }
@@ -284,6 +283,12 @@ priv fn EdnParser.parse_val(mut p: EdnParser) -> EdnVal fails { EdnError } {
             p.pos += 1
             let s = p.parse_regex()?
             return EdnVal.Str { val: s }
+        }
+        if next == '#' {
+            // Symbolic value ##Inf, ##-Inf, ##NaN
+            p.pos += 2
+            let tok = p.read_token()
+            return EdnVal.Sym { text: "##$tok" }
         }
         // Tagged literal #tag val -> skip tag, return val
         p.pos += 1

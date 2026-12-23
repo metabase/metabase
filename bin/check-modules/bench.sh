@@ -46,5 +46,12 @@ EOF
 if [[ "${INCLUDE_CLOJURE:-0}" == "1" ]]; then
   echo ""
   echo "Running Clojure baseline (metabase.core.modules-test + metabase.core.module-cycles-test)..."
-  (cd "$REPO_ROOT" && /usr/bin/time -l clojure -X:dev:dev/test:ee:ee-dev:drivers:drivers-dev:test:ci :only '[metabase.core.modules-test metabase.core.module-cycles-test]')
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    TIME_CMD=(/usr/bin/time -l)
+  elif [[ -x /usr/bin/time ]]; then
+    TIME_CMD=(/usr/bin/time -v)
+  else
+    TIME_CMD=(time)
+  fi
+  (cd "$REPO_ROOT" && "${TIME_CMD[@]}" clojure -X:dev:dev/test:ee:ee-dev:drivers:drivers-dev:test:ci :only '[metabase.core.modules-test metabase.core.module-cycles-test]')
 fi

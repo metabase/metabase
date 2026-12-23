@@ -135,7 +135,7 @@ priv fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.
         }
         if !quiet {
             if errs.is_empty() {
-                std.sys.Stdio.write_out("OK: ${target_files.len()} file(s) clean")?
+                std.sys.Stdio.write_out("OK: ${target_files.len()} file(s) clean (module requires only)")?
             } else {
                 std.sys.Stdio.write_out("FAILED: ${errs.len()} violation(s) in ${target_files.len()} file(s)")?
             }

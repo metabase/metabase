@@ -400,6 +400,134 @@ test "scanner handles :as-alias, #:model{...} namespaced maps, and ^:meta forms"
     assert !vec_contains(sf.model_refs.view_of(), ":model/lower")
 }
 
+test "scanner handles prime identifiers (x'), ##Inf/##NaN, trailing #_x, and :require-macros" {
+    // 1. Prime inside (comment ...) must not eat closing ')'
+    let s1 = """
+    (ns metabase.e.a)
+    (comment (let [x' 1] (inc x')))
+    (defn g [] (requiring-resolve 'metabase.secret/f) :model/Card)
+    """
+    let r1 = scan_clojure_source("prime_comment.clj", move s1)
+    assert vec_contains(r1.dynamic_requires.view_of(), "metabase.secret")
+    assert vec_contains(r1.model_refs.view_of(), ":model/Card")
+
+    // 2. Prime inside #_(...) must not eat closing ')'
+    let s2 = """
+    (ns metabase.e.a)
+    #_(inc x')
+    (defn g [] (requiring-resolve 'metabase.secret/f) :model/Card)
+    """
+    let r2 = scan_clojure_source("prime_discard.clj", move s2)
+    assert vec_contains(r2.dynamic_requires.view_of(), "metabase.secret")
+    assert vec_contains(r2.model_refs.view_of(), ":model/Card")
+
+    // 3. f' followed by unquoted symbol must NOT treat next symbol as quoted
+    let s3 = """
+    (ns metabase.e.a)
+    (defn g [f'] (requiring-resolve f' metabase.notquoted))
+    """
+    let r3 = scan_clojure_source("prime_unquoted.clj", move s3)
+    assert r3.dynamic_requires.is_empty()
+
+    // 4. ##Inf / ##NaN inside (comment ...) and code must not eat next form or ')'
+    let s4 = """
+    (ns metabase.e.a)
+    (comment (max 1 ##Inf))
+    (defn h [] (max 1 ##NaN) (requiring-resolve 'metabase.real/f) :model/Card)
+    """
+    let r4 = scan_clojure_source("inf.clj", move s4)
+    assert vec_contains(r4.dynamic_requires.view_of(), "metabase.real")
+    assert vec_contains(r4.model_refs.view_of(), ":model/Card")
+
+    // 5. Trailing #_x before closing bracket in comment, discard, and :refer
+    let s5 = """
+    (ns metabase.e.a
+      (:require [metabase.b.core :refer [a #_b]] [metabase.c.core :as c])
+      (:require-macros [metabase.zz.core]))
+    (comment (foo) #_(bar))
+    #_(foo #_bar)
+    (defn g [] (requiring-resolve 'metabase.secret/f) :model/Card)
+    """
+    let r5 = scan_clojure_source("trailing_discard.cljc", move s5)
+    assert vec_contains(r5.static_requires.view_of(), "metabase.b.core")
+    assert vec_contains(r5.static_requires.view_of(), "metabase.c.core")
+    assert vec_contains(r5.static_requires.view_of(), "metabase.zz.core")
+    assert vec_contains(r5.dynamic_requires.view_of(), "metabase.secret")
+    assert vec_contains(r5.model_refs.view_of(), ":model/Card")
+
+    // 6. 600 functions with [x'] must not leak nesting depth or drop trailing code
+    let big = std.bytes.Bytes.new()
+    big.push_str("(ns metabase.e.a)\n")
+    for i in 0..600 {
+        big.push_str("(defn f$i [x'] (inc x'))\n")
+    }
+    big.push_str("(defn g [] (requiring-resolve 'metabase.secret/f) :model/Card)\n")
+    let big_str = big.to_str()?
+    let r6 = scan_clojure_source("prime_600.clj", move big_str)
+    assert vec_contains(r6.dynamic_requires.view_of(), "metabase.secret")
+    assert vec_contains(r6.model_refs.view_of(), ":model/Card")
+}
+
+test "invalid config value types, disabled ratchets, and --files kondo suppressions" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        seed_clean_repo()?
+
+        // 1. Invalid :friends [beta] (vector instead of set) is caught
+        std.sys.write_text("/repo/.clj-kondo/config/modules/config.edn", """
+        {:metabase/modules
+         {alpha      {:team "Core"
+                      :api #{}
+                      :uses #{beta}
+                      :friends [beta]
+                      :model-imports #{:model/Beta}}
+          api-routes {:team "Core" :api #{} :uses #{enterprise/api-routes}}
+          beta       {:team "Data" :api #{metabase.beta.core} :uses #{} :model-exports #{:model/Beta}}
+          beta.rest  {:ns-prefix "metabase.beta-rest" :api #{} :uses #{beta}}
+          core       {:team "Core" :api #{} :uses #{enterprise/core}}
+          sso        {:team "Core" :api #{} :uses #{enterprise/sso}}
+          enterprise/api-routes {:api #{metabase-enterprise.api-routes.routes} :uses #{}}
+          enterprise/core       {:api #{metabase-enterprise.core.init} :uses #{}}
+          enterprise/sso        {:api #{metabase-enterprise.sso.api.routes} :uses #{}}}
+         :linters
+         {:metabase/modules
+          {:ignored-namespace-patterns #{"-test$" "^metabase(?:-enterprise)?\\.test"}}}}
+        """)?
+        let rep1 = run_all_checks("/repo")?
+        assert find_check_failures(rep1, "module-boundary-config-values-have-valid-types") == 1
+
+        // 2. {:disabled true} in ratchets.edn is accepted and disables ratchets + cycles
+        std.sys.write_text("/repo/.clj-kondo/config/modules/ratchets.edn", "{:disabled true}\n")?
+        let rep2 = run_all_checks("/repo")?
+        assert find_check_failures(rep2, "module-ratchets") == 0
+        assert find_check_failures(rep2, "module-cycles") == 0
+
+        // 3. --files honors :ignored-namespace-patterns AND inline #_{:clj-kondo/ignore [:metabase/modules]}
+        std.sys.Fs.make_dir_all("/repo/test/metabase/alpha")?
+        std.sys.write_text("/repo/test/metabase/alpha/core_test.clj", """
+        (ns metabase.alpha.core-test
+          (:require [metabase.sso.auth-wrapper]))
+        """)?
+        std.sys.write_text("/repo/src/metabase/alpha/suppressed.clj", """
+        (ns metabase.alpha.suppressed
+          (:require
+           #_{:clj-kondo/ignore [:metabase/modules]}
+           [metabase.sso.auth-wrapper]))
+        (defn probe []
+          (try
+            #_{:clj-kondo/ignore [:metabase/modules]}
+            (require 'metabase-enterprise.core.init)
+            true
+            (catch Throwable _ false)))
+        """)?
+        let lint_targets: Vec<str> = [
+            "test/metabase/alpha/core_test.clj",
+            "src/metabase/alpha/suppressed.clj",
+        ]
+        let lint_errs = lint_files("/repo", lint_targets.view_of())?
+        assert lint_errs.is_empty()
+    }
+}
+
 // =============================================================================
 // Blood native property-based fuzz tests (std.Tape with automatic shrinking!)
 // =============================================================================

@@ -10,13 +10,13 @@ Matches the rules enforced by:
 
 > **Note:** Blood is pre-alpha (`0.0.20`). This tool is intended as an optional fast local pre-checker and benchmark prototype, not a replacement for the authoritative JVM CI checks.
 
-## Checks implemented (18/18)
+## Checks implemented (19/19)
 
 1. `all-modules-have-teams` (validates `:team` inheritance against `.github/team.json`)
 2. `modules-sorted-by-name` (`enterprise/` modules last)
 3. `module-api-sorted`
 4. `module-uses-sorted` (`enterprise/` last)
-5. `modules-config-up-to-date` (static + dynamic requires, prefix lists, `#?` / `#?@` reader conditionals, `:friends`, descendant API preservation, `metabase.config` ignored dummy deps)
+5. `modules-config-up-to-date` (static + dynamic requires, `:as-alias`, prefix lists, `#?` / `#?@` reader conditionals, `:friends`, descendant API preservation, `metabase.config` ignored dummy deps)
 6. `uses-references-must-be-namable` (nested `:module-exports` visibility, implicit `.rest` and `enterprise/X` exports)
 7. `ns-prefixes` (valid `metabase.` / `metabase-enterprise.` prefix and uniqueness)
 8. `nested-modules-have-declared-parents`
@@ -28,14 +28,15 @@ Matches the rules enforced by:
 14. `model-config-not-stale` (`:model-exports` and `:model-imports` staleness, excluding `:bypass` callers)
 15. `model-exports-sorted`
 16. `model-imports-sorted`
-17. `module-cycles` (Tarjan SCC vs `.clj-kondo/config/modules/cycle-clusters.edn`: merges with shortest-path chains, unnamed clusters with degree-based anchor proposals, left anchors, undeclared anchors)
-18. `module-ratchets` (`:api-any`, `:friend-edges`, `:model-imports-bypass`, `:ns-prefixes`, `:uses-any` vs `.clj-kondo/config/modules/ratchets.edn`)
+17. `module-boundary-config-values-have-valid-types` (`:api`/`:uses`/`:friends`/model key EDN shapes)
+18. `module-cycles` (Tarjan SCC vs `.clj-kondo/config/modules/cycle-clusters.edn`: merges with shortest-path chains, unnamed clusters with degree-based anchor proposals, left anchors, undeclared anchors; skipped when `ratchets.edn` has `{:disabled true}`)
+19. `module-ratchets` (`:api-any`, `:friend-edges`, `:model-imports-bypass`, `:ns-prefixes`, `:uses-any` vs `.clj-kondo/config/modules/ratchets.edn`; supports `{:disabled true}`)
 
-Plus a `--files` mode for instant single-file / pre-commit linting against `hooks.common.modules/usage-error`.
+Plus a `--files` mode for instant single-file / pre-commit linting against `hooks.common.modules/usage-error` (honoring `:ignored-namespace-patterns` and inline `#_{:clj-kondo/ignore [:metabase/modules]}`).
 
 ## Build & Run
 
-Requires [Blood](https://github.com/anomalyco/blood) (`0.0.20+`):
+Requires [Blood](https://github.com/anomalyco/blood) (`0.0.20+`) and **Clang 16+** (Xcode Command Line Tools on macOS; Clang 16+ on Linux):
 
 ```sh
 cd bin/check-modules
@@ -52,7 +53,7 @@ blood build --release check_modules.main -o ./check_modules
 
 ## Benchmarks
 
-Measured on Apple M4 Max (16 cores, 64 GB RAM), commit `30bcd5161ff` (247 modules, 2,576 `.clj`/`.cljc` source files, 667 KB standalone release binary):
+Measured on Apple M4 Max (16 cores, 64 GB RAM), commit `30bcd5161ff` (247 modules, 2,576 `.clj`/`.cljc` source files, 667 KB standalone release binary). The closest like-for-like comparison is the warm-JVM test body (**156× faster** on macOS; ~300× on 32-thread Linux); cold CLI runs are ~930–1,000× slower due to JVM startup and Hawk test discovery.
 
 | Tool / Command | Scope | Wall-clock | vs Blood (warm) | Peak RSS |
 |---|---|---:|---:|---:|

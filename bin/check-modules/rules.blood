@@ -39,6 +39,8 @@ pub struct ModuleConfig {
     module_exports: Vec<str>,
     model_exports: ModelExportSpec,
     model_imports: ModelImportSpec,
+    // Recorded when a key has an invalid EDN value shape (e.g. `:friends [lib]` vector instead of set)
+    invalid_types: Vec<str>,
 }
 
 pub struct ModulesConfigFile {
@@ -48,10 +50,13 @@ pub struct ModulesConfigFile {
     all_modules: Map<str, ModuleConfig>,
     // Graph modules excluding `connection-pool` (matches `dev.deps-graph/kondo-config`)
     graph_modules: Map<str, ModuleConfig>,
+    // `:linters :metabase/modules :ignored-namespace-patterns` regex strings (used by `--files`)
+    ignored_ns_patterns: Vec<str>,
 }
 
 @derive(Copy)
 pub struct RatchetBudgets {
+    disabled: bool,
     api_any: u64,
     friend_edges: u64,
     model_imports_bypass: u64,
@@ -166,9 +171,34 @@ pub fn parse_modules_config(src: str) -> ModulesConfigFile fails { EdnError } {
     let ordered_names: Vec<str> = []
     let all_modules: Map<str, ModuleConfig> = Map.new()
     let graph_modules: Map<str, ModuleConfig> = Map.new()
+    let ignored_ns_patterns: Vec<str> = []
 
     let found = false
     for entry in top_entries {
+        if entry.key is EdnVal.Kw { text } && text == ":linters" {
+            if entry.val is EdnVal.Map { entries: linter_entries } {
+                for le in linter_entries {
+                    if le.key is EdnVal.Kw { text: lk } && lk == ":metabase/modules" {
+                        if le.val is EdnVal.Map { entries: m_entries } {
+                            for me in m_entries {
+                                if me.key is EdnVal.Kw { text: mk } && mk == ":ignored-namespace-patterns" {
+                                    match me.val {
+                                        EdnVal.Set { items } | EdnVal.Vec { items } => {
+                                            for it in items {
+                                                if it is EdnVal.Str { val } {
+                                                    ignored_ns_patterns.push(val.clone())
+                                                }
+                                            }
+                                        },
+                                        _ => (),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if entry.key is EdnVal.Kw { text } && text == ":metabase/modules" {
             found = true
             let EdnVal.Map { entries: mod_entries } = entry.val else {
@@ -189,6 +219,7 @@ pub fn parse_modules_config(src: str) -> ModulesConfigFile fails { EdnError } {
                 let module_exports: Vec<str> = []
                 let model_exports = ModelExportSpec.Default
                 let model_imports = ModelImportSpec.Default
+                let invalid_types: Vec<str> = []
 
                 for kv in kvs {
                     let EdnVal.Kw { text: k } = kv.key else { continue }
@@ -202,36 +233,44 @@ pub fn parse_modules_config(src: str) -> ModulesConfigFile fails { EdnError } {
                         }
                     } else if k == ":api" {
                         match kv.val {
+                            EdnVal.Nil => (),
                             EdnVal.Kw { text: kw } if kw == ":any" => { api = ApiSpec.Any },
                             EdnVal.Set { items } => { api = ApiSpec.Explicit { items: edn_items_to_strs(items.view_of()) } },
-                            _ => (),
+                            _ => invalid_types.push("Module '$mod_name' :api must be omitted, a set, or :any"),
                         }
                     } else if k == ":uses" {
                         match kv.val {
+                            EdnVal.Nil => (),
                             EdnVal.Kw { text: kw } if kw == ":any" => { uses = UsesSpec.Any },
                             EdnVal.Set { items } => { uses = UsesSpec.Explicit { items: edn_items_to_strs(items.view_of()) } },
-                            _ => (),
+                            _ => invalid_types.push("Module '$mod_name' :uses must be omitted, a set, or :any"),
                         }
                     } else if k == ":friends" {
-                        if kv.val is EdnVal.Set { items } {
-                            friends = edn_items_to_strs(items.view_of())
+                        match kv.val {
+                            EdnVal.Nil => (),
+                            EdnVal.Set { items } => { friends = edn_items_to_strs(items.view_of()) },
+                            _ => invalid_types.push("Module '$mod_name' :friends must be a set when present"),
                         }
                     } else if k == ":module-exports" {
-                        if kv.val is EdnVal.Set { items } {
-                            module_exports = edn_items_to_strs(items.view_of())
+                        match kv.val {
+                            EdnVal.Nil => (),
+                            EdnVal.Set { items } => { module_exports = edn_items_to_strs(items.view_of()) },
+                            _ => invalid_types.push("Module '$mod_name' :module-exports must be a set when present"),
                         }
                     } else if k == ":model-exports" {
                         match kv.val {
+                            EdnVal.Nil => (),
                             EdnVal.Kw { text: kw } if kw == ":any" => { model_exports = ModelExportSpec.Any },
                             EdnVal.Set { items } => { model_exports = ModelExportSpec.Explicit { items: edn_items_to_strs(items.view_of()) } },
-                            _ => (),
+                            _ => invalid_types.push("Module '$mod_name' :model-exports must be omitted, a set, or :any"),
                         }
                     } else if k == ":model-imports" {
                         match kv.val {
+                            EdnVal.Nil => (),
                             EdnVal.Kw { text: kw } if kw == ":any" => { model_imports = ModelImportSpec.Any },
                             EdnVal.Kw { text: kw } if kw == ":bypass" => { model_imports = ModelImportSpec.Bypass },
                             EdnVal.Set { items } => { model_imports = ModelImportSpec.Explicit { items: edn_items_to_strs(items.view_of()) } },
-                            _ => (),
+                            _ => invalid_types.push("Module '$mod_name' :model-imports must be omitted, a set, :any, or :bypass"),
                         }
                     }
                 }
@@ -246,6 +285,7 @@ pub fn parse_modules_config(src: str) -> ModulesConfigFile fails { EdnError } {
                     module_exports,
                     model_exports,
                     model_imports,
+                    invalid_types,
                 }
                 ordered_names.push(mod_name.clone())
                 if mod_name != "connection-pool" {
@@ -258,7 +298,7 @@ pub fn parse_modules_config(src: str) -> ModulesConfigFile fails { EdnError } {
     if !found {
         fail EdnError { msg: "config.edn missing :metabase/modules key", offset: 0 }
     }
-    ModulesConfigFile { ordered_names, all_modules, graph_modules }
+    ModulesConfigFile { ordered_names, all_modules, graph_modules, ignored_ns_patterns }
 }
 
 pub fn parse_cycle_anchors(src: str) -> Vec<AnchorEntry> fails { EdnError } {
@@ -301,6 +341,7 @@ pub fn parse_ratchets(src: str) -> RatchetBudgets fails { EdnError } {
     let EdnVal.Map { entries } = root else {
         fail EdnError { msg: "ratchets.edn must hold a map", offset: 0 }
     }
+    let disabled = false
     let api_any: u64 = 0
     let friend_edges: u64 = 0
     let model_imports_bypass: u64 = 0
@@ -308,6 +349,13 @@ pub fn parse_ratchets(src: str) -> RatchetBudgets fails { EdnError } {
     let uses_any: u64 = 0
     for e in entries {
         let EdnVal.Kw { text: k } = e.key else { continue }
+        if k == ":disabled" {
+            let EdnVal.Bool { val } = e.val else {
+                fail EdnError { msg: ":disabled in ratchets.edn must be a boolean", offset: 0 }
+            }
+            disabled = val
+            continue
+        }
         let EdnVal.Int { val } = e.val else {
             fail EdnError { msg: "ratchet budget for $k must be an integer", offset: 0 }
         }
@@ -321,7 +369,7 @@ pub fn parse_ratchets(src: str) -> RatchetBudgets fails { EdnError } {
         else if k == ":ns-prefixes" { ns_prefixes = u }
         else if k == ":uses-any" { uses_any = u }
     }
-    RatchetBudgets { api_any, friend_edges, model_imports_bypass, ns_prefixes, uses_any }
+    RatchetBudgets { disabled, api_any, friend_edges, model_imports_bypass, ns_prefixes, uses_any }
 }
 
 @derive(std.Json)
@@ -971,6 +1019,7 @@ pub fn run_all_checks(root: str) -> FullReport needs { std.sys.Fs, std.sys.Clock
                     ns_name: .None,
                     static_requires: [],
                     dynamic_requires: [],
+                    lint_ignored_requires: [],
                     model_defs: [],
                     model_refs: [],
                 }
@@ -982,6 +1031,7 @@ pub fn run_all_checks(root: str) -> FullReport needs { std.sys.Fs, std.sys.Clock
                     ns_name: .None,
                     static_requires: [],
                     dynamic_requires: [],
+                    lint_ignored_requires: [],
                     model_defs: [],
                     model_refs: [],
                 }
@@ -1541,55 +1591,75 @@ pub fn run_all_checks(root: str) -> FullReport needs { std.sys.Fs, std.sys.Clock
     }
 
     // -------------------------------------------------------------------------
-    // Check 16: module-cycles (Tarjan SCC vs cycle-clusters.edn)
+    // Check 16: module-boundary-config-values-have-valid-types
     // -------------------------------------------------------------------------
     {
-        let graph: Map<str, Vec<str>> = Map.new()
-        for m in mod_uses.keys_view() {
-            if mod_uses.get_view(m) is .Some(uset) {
-                let vec: Vec<str> = []
-                for u in uset.items_view() { vec.push(u.clone()) }
-                graph.insert(m.clone(), move vec)
+        let fails: Vec<str> = []
+        for m in cfg.graph_modules.keys_view() {
+            let .Some(mc) = cfg.graph_modules.get_view(m) else { continue }
+            for inv in mc.invalid_types.view_of() {
+                fails.push(inv.clone())
             }
         }
-        let declared_set: Set<str> = Set.new()
-        for m in cfg.graph_modules.keys_view() { declared_set.insert(m.clone()) }
-        let cyc_fails = check_module_cycles(graph, declared_set, anchors.view_of())
+        checks.push(CheckResult { name: "module-boundary-config-values-have-valid-types", failures: fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 17: module-cycles (Tarjan SCC vs cycle-clusters.edn; skipped when ratchets disabled)
+    // -------------------------------------------------------------------------
+    {
+        let cyc_fails: Vec<str> = if ratchets.disabled {
+            []
+        } else {
+            let graph: Map<str, Vec<str>> = Map.new()
+            for m in mod_uses.keys_view() {
+                if mod_uses.get_view(m) is .Some(uset) {
+                    let vec: Vec<str> = []
+                    for u in uset.items_view() { vec.push(u.clone()) }
+                    graph.insert(m.clone(), move vec)
+                }
+            }
+            let declared_set: Set<str> = Set.new()
+            for m in cfg.graph_modules.keys_view() { declared_set.insert(m.clone()) }
+            check_module_cycles(graph, declared_set, anchors.view_of())
+        }
         checks.push(CheckResult { name: "module-cycles", failures: cyc_fails })
     }
 
     // -------------------------------------------------------------------------
-    // Check 17: module-ratchets (.clj-kondo/config/modules/ratchets.edn)
+    // Check 18: module-ratchets (.clj-kondo/config/modules/ratchets.edn; skipped when disabled)
     // -------------------------------------------------------------------------
     {
         let fails: Vec<str> = []
-        let api_any: u64 = 0
-        let friend_edges: u64 = 0
-        let model_imports_bypass: u64 = 0
-        let ns_prefixes: u64 = 0
-        let uses_any: u64 = 0
-        for m in cfg.ordered_names {
-            let .Some(mc) = cfg.all_modules.get_view(m) else { continue }
-            if mc.api is ApiSpec.Any { api_any += 1 }
-            friend_edges += mc.friends.len()
-            if mc.model_imports is ModelImportSpec.Bypass { model_imports_bypass += 1 }
-            if mc.ns_prefix.is_some() { ns_prefixes += 1 }
-            if mc.uses is UsesSpec.Any { uses_any += 1 }
-        }
-        if api_any > ratchets.api_any {
-            fails.push(":api-any count ($api_any) exceeds ratchet budget (${ratchets.api_any})")
-        }
-        if friend_edges > ratchets.friend_edges {
-            fails.push(":friend-edges count ($friend_edges) exceeds ratchet budget (${ratchets.friend_edges})")
-        }
-        if model_imports_bypass > ratchets.model_imports_bypass {
-            fails.push(":model-imports-bypass count ($model_imports_bypass) exceeds ratchet budget (${ratchets.model_imports_bypass})")
-        }
-        if ns_prefixes > ratchets.ns_prefixes {
-            fails.push(":ns-prefixes count ($ns_prefixes) exceeds ratchet budget (${ratchets.ns_prefixes})")
-        }
-        if uses_any > ratchets.uses_any {
-            fails.push(":uses-any count ($uses_any) exceeds ratchet budget (${ratchets.uses_any})")
+        if !ratchets.disabled {
+            let api_any: u64 = 0
+            let friend_edges: u64 = 0
+            let model_imports_bypass: u64 = 0
+            let ns_prefixes: u64 = 0
+            let uses_any: u64 = 0
+            for m in cfg.ordered_names {
+                let .Some(mc) = cfg.all_modules.get_view(m) else { continue }
+                if mc.api is ApiSpec.Any { api_any += 1 }
+                friend_edges += mc.friends.len()
+                if mc.model_imports is ModelImportSpec.Bypass { model_imports_bypass += 1 }
+                if mc.ns_prefix.is_some() { ns_prefixes += 1 }
+                if mc.uses is UsesSpec.Any { uses_any += 1 }
+            }
+            if api_any > ratchets.api_any {
+                fails.push(":api-any count ($api_any) exceeds ratchet budget (${ratchets.api_any})")
+            }
+            if friend_edges > ratchets.friend_edges {
+                fails.push(":friend-edges count ($friend_edges) exceeds ratchet budget (${ratchets.friend_edges})")
+            }
+            if model_imports_bypass > ratchets.model_imports_bypass {
+                fails.push(":model-imports-bypass count ($model_imports_bypass) exceeds ratchet budget (${ratchets.model_imports_bypass})")
+            }
+            if ns_prefixes > ratchets.ns_prefixes {
+                fails.push(":ns-prefixes count ($ns_prefixes) exceeds ratchet budget (${ratchets.ns_prefixes})")
+            }
+            if uses_any > ratchets.uses_any {
+                fails.push(":uses-any count ($uses_any) exceeds ratchet budget (${ratchets.uses_any})")
+            }
         }
         checks.push(CheckResult { name: "module-ratchets", failures: fails })
     }
@@ -1615,6 +1685,114 @@ pub fn run_all_checks(root: str) -> FullReport needs { std.sys.Fs, std.sys.Clock
 // Fast single-file / changed-file lint mode (mirrors hooks.clojure.core.ns + require)
 // =============================================================================
 
+// Minimal regex matcher for `:ignored-namespace-patterns` in config.edn.
+// Supports `^`, `$`, `.`, `\.` (and other `\x` escapes), `[abc]` character classes,
+// `(?:...)` non-capturing groups, and `?` optional quantifier (covers all Metabase patterns).
+priv fn match_regex_here(pat: str, pi: u64, text: str, ti: u64) -> bool {
+    if pi >= pat.len() { return true }
+    let pb = pat.byte(pi)
+    if pb == '$' && pi + 1 == pat.len() {
+        return ti == text.len()
+    }
+    // Non-capturing group `(?:...)` with optional `?`
+    if pb == '(' && pi + 2 < pat.len() && pat.byte(pi + 1) == '?' && pat.byte(pi + 2) == ':' {
+        // Find matching ')'
+        let end = pi + 3
+        let depth: u64 = 1
+        while end < pat.len() && depth > 0 {
+            let c = pat.byte(end)
+            if c == '\\' && end + 1 < pat.len() {
+                end += 2
+                continue
+            }
+            if c == '(' { depth += 1 }
+            else if c == ')' { depth -= 1 }
+            if depth > 0 { end += 1 }
+        }
+        if end < pat.len() {
+            let group_body = pat[(pi + 3)..end].clone()
+            let after = end + 1
+            let optional = after < pat.len() && pat.byte(after) == '?'
+            let next_pi = if optional { after + 1 } else { after }
+            // Try matching group_body (literal/simple) at ti
+            if ti + group_body.len() <= text.len() && text[ti..(ti + group_body.len())] == group_body {
+                if match_regex_here(pat, next_pi, text, ti + group_body.len()) {
+                    return true
+                }
+            }
+            if optional {
+                return match_regex_here(pat, next_pi, text, ti)
+            }
+            return false
+        }
+    }
+    // Character class `[...]`
+    if pb == '[' {
+        let close = pi + 1
+        while close < pat.len() && pat.byte(close) != ']' {
+            if pat.byte(close) == '\\' && close + 1 < pat.len() { close += 2 }
+            else { close += 1 }
+        }
+        if close < pat.len() {
+            let after = close + 1
+            let optional = after < pat.len() && pat.byte(after) == '?'
+            let next_pi = if optional { after + 1 } else { after }
+            if ti < text.len() {
+                let tb = text.byte(ti)
+                let matched_cls = for k in (pi + 1)..close {
+                    if pat.byte(k) == tb { break true }
+                } else { false }
+                if matched_cls && match_regex_here(pat, next_pi, text, ti + 1) {
+                    return true
+                }
+            }
+            if optional {
+                return match_regex_here(pat, next_pi, text, ti)
+            }
+            return false
+        }
+    }
+    // Escaped char `\x` or literal / `.`
+    let is_esc = pb == '\\' && pi + 1 < pat.len()
+    let lit = if is_esc { pat.byte(pi + 1) } else { pb }
+    let atom_end = if is_esc { pi + 2 } else { pi + 1 }
+    let optional = atom_end < pat.len() && pat.byte(atom_end) == '?'
+    let next_pi = if optional { atom_end + 1 } else { atom_end }
+    if ti < text.len() {
+        let tb = text.byte(ti)
+        let ok = if !is_esc && lit == '.' { true } else { tb == lit }
+        if ok && match_regex_here(pat, next_pi, text, ti + 1) {
+            return true
+        }
+    }
+    if optional {
+        return match_regex_here(pat, next_pi, text, ti)
+    }
+    false
+}
+
+pub fn regex_find(pat: str, text: str) -> bool {
+    if pat.is_empty() { return true }
+    if pat.byte(0) == '^' {
+        return match_regex_here(pat, 1, text, 0)
+    }
+    for i in 0..=text.len() {
+        if match_regex_here(pat, 0, text, i) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn is_ignored_namespace(patterns: [str], ns_symb: str) -> bool {
+    for pat in patterns {
+        if regex_find(pat, ns_symb) {
+            return true
+        }
+    }
+    false
+}
+
 pub fn lint_files(root: str, files: [str]) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, EdnError } {
     let config_src = std.sys.Fs.read_text("$root/.clj-kondo/config/modules/config.edn")?
     let cfg = parse_modules_config(config_src)?
@@ -1626,16 +1804,23 @@ pub fn lint_files(root: str, files: [str]) -> Vec<str> needs { std.sys.Fs } fail
         let text = std.sys.Fs.read_text(full)?
         let sf = scan_clojure_source(path.clone(), move text)
         let .Some(ns_name) = sf.ns_name else { continue }
+        if is_ignored_namespace(cfg.ignored_ns_patterns.view_of(), ns_name) {
+            continue
+        }
         let .Some(cur_mod) = resolve_module(p2m, ns_name) else { continue }
+        let ignored_set: Set<str> = Set.new()
+        for ig in sf.lint_ignored_requires {
+            ignored_set.insert(ig.clone())
+        }
         let seen: Set<str> = Set.new()
         for r in sf.static_requires {
-            if !seen.insert(r.clone()) { continue }
+            if ignored_set.contains(r) || !seen.insert(r.clone()) { continue }
             if usage_error(cfg.all_modules, p2m, cur_mod, r) is .Some(msg) {
                 errs.push("$path ($ns_name): $msg")
             }
         }
         for r in sf.dynamic_requires {
-            if !seen.insert(r.clone()) { continue }
+            if ignored_set.contains(r) || !seen.insert(r.clone()) { continue }
             if usage_error(cfg.all_modules, p2m, cur_mod, r) is .Some(msg) {
                 errs.push("$path ($ns_name): $msg")
             }
@@ -1708,6 +1893,7 @@ pub fn dump_repo_json(root: str) -> str needs { std.sys.Fs, std.tasks.Tasks } fa
                     ns_name: .None,
                     static_requires: [],
                     dynamic_requires: [],
+                    lint_ignored_requires: [],
                     model_defs: [],
                     model_refs: [],
                 }
@@ -1788,6 +1974,7 @@ pub fn scan_files_json(files: [str]) -> str needs { std.sys.Fs, std.tasks.Tasks 
                     ns_name: .None,
                     static_requires: [],
                     dynamic_requires: [],
+                    lint_ignored_requires: [],
                     model_defs: [],
                     model_refs: [],
                 }
