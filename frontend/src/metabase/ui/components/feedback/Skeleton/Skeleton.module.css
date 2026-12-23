@@ -27,3 +27,10 @@
     transform: translateX(100%);
   }
 }
+
+/* Without the sweep, the highlight would sit still in the middle of the bone */
+@media (prefers-reduced-motion: reduce) {
+  .Skeleton::before {
+    display: none;
+  }
+}

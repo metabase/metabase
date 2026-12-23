@@ -13,7 +13,6 @@ import {
   isPasswordResetRequired,
   sessionApi,
 } from "metabase/api/session";
-import { forgetSkeletonMemory } from "metabase/common/components/Skeletons/utils";
 import { getUser, refetchCurrentUser } from "metabase/current-user";
 import { openNavbar } from "metabase/redux/app";
 import { createAsyncThunk } from "metabase/redux/utils";
@@ -23,6 +22,7 @@ import * as Urls from "metabase/urls";
 import { isSmallScreen, reload } from "metabase/utils/dom";
 import { isResourceNotFoundError } from "metabase/utils/errors";
 import { loadLocalization } from "metabase/utils/localization";
+import { forgetSkeletonMemory } from "metabase/utils/skeleton-memory";
 import type { LoginData } from "metabase-types/api";
 
 export const REFRESH_LOCALE = "metabase/user/REFRESH_LOCALE";

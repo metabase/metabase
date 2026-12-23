@@ -2,12 +2,14 @@ import * as Yup from "yup";
 
 import { renderHookWithProviders } from "__support__/ui";
 import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
+import {
+  type SkeletonMemoryStore,
+  writeSkeletonMemory,
+} from "metabase/utils/skeleton-memory";
 import type { User } from "metabase-types/api";
 import { createMockUser } from "metabase-types/api/mocks";
 
 import { useSkeletonMemory } from "./hooks";
-import type { SkeletonMemoryStore } from "./types";
-import { writeSkeletonMemory } from "./utils";
 
 const layoutSchema = Yup.object({ rows: Yup.number().required() });
 
