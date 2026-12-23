@@ -11,15 +11,16 @@
   [field {:keys [field_id field_display_name default_filter] :as required-filter} segment segment-ref]
   (str/join " " (cond-> []
                   field
-                  (conj "Queries on this table must have a filter. It can be on any column.")
+                  (conj "Queries on this table must have a filter in the first stage. It can be on any column.")
 
                   required-filter
                   (conj (format "The preferred column is \"%s\" (id %d)." field_display_name field_id))
 
                   default_filter
-                  (conj (format (str "Its default filter is \"%s\". The query-building tools add it only when a new "
-                                     "query has no filter or segment, and the query of a saved question must contain "
-                                     "a filter.")
+                  (conj (format (str "New queries on this table start with the default filter \"%s\": add it, and "
+                                     "leave it out only when the user asks for other rows. The query-building tools "
+                                     "add it only when the first stage has no filter or segment, and the query of a "
+                                     "saved question must contain a filter.")
                                 default_filter))
 
                   (and field (not default_filter))

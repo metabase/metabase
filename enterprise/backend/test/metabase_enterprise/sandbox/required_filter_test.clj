@@ -110,7 +110,13 @@
                               :when query]
                           (map first (:filters (first (:stages query)))))]
             (is (some #{["segment"]} filters))
-            (is (every? #(some #{"segment"} %) filters))))))))
+            (is (every? #(some #{"segment"} %) filters))))
+        (testing "gets the 400 for an x-ray of a question on orders with no filter, which gets no default segment"
+          (mt/with-temp [:model/Card {card-id :id} {:dataset_query (lib/aggregate (orders-without-created-at)
+                                                                                  (lib/count))}]
+            (is (= masked-message
+                   (mt/user-http-request :rasta :get 400
+                                         (format "automagic-dashboards/question/%d" card-id))))))))))
 
 (deftest ^:synchronized query-metadata-statement-count-does-not-grow-with-sandboxed-rules-test
   (testing "the query metadata's app DB statement count does not depend on how many sandboxed Tables have a rule"

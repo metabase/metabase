@@ -326,6 +326,37 @@
               (is (= "Queries on Orders need a filter."
                      (mt/user-http-request :crowberto :get 400 (str "automagic-dashboards/" path)))))))))))
 
+(deftest required-filter-default-unfiltered-query-xray-test
+  (testing "an x-ray of a query with no filter"
+    (with-rollback-only-transaction
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                      (lib/aggregate (lib/count))
+                      (lib/breakout (lib.metadata/field mp (mt/id :orders :quantity))))]
+        (mt/with-temp [:model/Card    {card-id :id} {:dataset_query query}
+                       :model/Segment {segment-id :id}
+                       {:definition (segment-definition (mt/id :orders) (mt/id :orders :quantity) 4)}]
+          (doseq [[description path] [["a question"      (str "question/" card-id)]
+                                      ["an ad-hoc query" (str "adhoc/" (magic.util/encode-base64-json query))]]]
+            (testing description
+              (set-orders-rule! {:required_filter_field_id nil
+                                 :required_filter_default  nil
+                                 :default_segment_id       nil})
+              (let [filters-with-no-rule (xray-filters path)]
+                (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
+                                   :required_filter_default  required-filter-default
+                                   :default_segment_id       segment-id})
+                (let [card-filters (orders-card-filters
+                                    (mt/user-http-request :crowberto :get 200 (str "automagic-dashboards/" path)))
+                      {defaulted true, own false} (group-by (comp boolean seq created-at-filters) card-filters)]
+                  (testing "every card with no filter of its own gets the default filter and no segment"
+                    (is (pos-int? (get filters-with-no-rule nil)))
+                    (is (= (get filters-with-no-rule nil) (count defaulted)))
+                    (doseq [filters defaulted]
+                      (is (=? [(default-created-at-filter)] filters))))
+                  (testing "a card with a filter of its own gets nothing"
+                    (is (= (dissoc filters-with-no-rule nil) (filter-frequencies own)))))))))))))
+
 (deftest segment-xray-test
   (mt/with-temp [:model/Segment {segment-id :id} {:definition (segment-definition (mt/id :venues) (mt/id :venues :price) 10)}]
     (testing "GET /api/automagic-dashboards/segment/:id"

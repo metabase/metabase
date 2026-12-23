@@ -1276,9 +1276,7 @@
   "Adds the default of the starting Table's required filter to `query`, unless the current user's column sandbox
   hides the required field, which the filter would show to them."
   [query]
-  (if (some-> (lib/required-filter-violation query) :field perms/sandbox-keeps-field? not)
-    query
-    (:query (lib/apply-required-filter-default query))))
+  (:query (lib/apply-required-filter-default query perms/sandbox-keeps-field?)))
 
 (defn- execute-representations-query*
   "Execute a notebook query in the canonical portable MBQL 5 representations format.

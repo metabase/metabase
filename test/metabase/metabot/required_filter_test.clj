@@ -168,7 +168,14 @@
                       output)))
        (testing "construct_notebook_query takes that id, and adds no default filter beside the segment"
          (is (=? [[:segment {} segment-id]]
-                 (lib/filters (:query (construct! (orders-query ["segment" {} entity-id])))))))))))
+                 (lib/filters (:query (construct! (orders-query ["segment" {} entity-id])))))))
+       (testing "a query with the default filter and the segment, as the note asks for, keeps one of each and runs"
+         (let [query (:query (construct! (orders-query ["time-interval" {} ["field" {} (orders-ref "CREATED_AT")]
+                                                        (:value past-30-days) (:unit past-30-days)]
+                                                       ["segment" {} entity-id])))]
+           (is (=? (conj (default-filters) [:segment {} segment-id])
+                   (lib/filters query)))
+           (is (ran? (run-query! query)))))))))
 
 ;;; ---------------------------------------------------- MCP tools -----------------------------------------------------
 
@@ -251,13 +258,15 @@
    past-30-days
    (fn [segment-id]
      (testing "get_fields shows the rule"
-       (is (=? {:note            #(str/starts-with? % (str "Queries on this table must have a filter. It can be on "
-                                                           "any column. The preferred column is \"Created At\" (id "
-                                                           (mt/id :orders :created_at) "). Its default filter is "
-                                                           "\"Created At is in the previous 30 days\". The "
-                                                           "query-building tools add it only when a new query has no "
-                                                           "filter or segment, and the query of a saved question "
-                                                           "must contain a filter."))
+       (is (=? {:note            #(str/starts-with? % (str "Queries on this table must have a filter in the first "
+                                                           "stage. It can be on any column. The preferred column is "
+                                                           "\"Created At\" (id " (mt/id :orders :created_at) "). New "
+                                                           "queries on this table start with the default filter "
+                                                           "\"Created At is in the previous 30 days\": add it, and "
+                                                           "leave it out only when the user asks for other rows. The "
+                                                           "query-building tools add it only when the first stage "
+                                                           "has no filter or segment, and the query of a saved "
+                                                           "question must contain a filter."))
                 :required_filter {:field_id       (mt/id :orders :created_at)
                                   :field_name     "CREATED_AT"
                                   :default_filter "Created At is in the previous 30 days"}
