@@ -324,6 +324,14 @@
                :text (str "Charts and queries are per-conversation. If the user mentioned this one,"
                           " ask them to paste it again; otherwise construct it here first.")}]})
 
+(tools/defrecoverable already-read!
+  "A URI whose last two reads in this turn returned this same output."
+  {:payload [:map {:closed true} [:uri :string]]}
+  [{:keys [uri]}]
+  {:message  (str "You already read `" (uri-preview uri) "` twice in this turn, and its content has not changed.")
+   :recovery [{:uses #{}
+               :text "Use what it returned: build the chart or the answer now, or read another resource."}]})
+
 ;;; ------------------------------------------ Pagination ----------------------------------------------------------
 
 (defn- page-info
@@ -1477,6 +1485,23 @@
        "ready-to-fetch `next-page-uri` — request that rather than building a `page=N` query param\n"
        "by hand. The response also includes `page` (current, 1-indexed) and `pages` (total)."))
 
+(def ^:private max-identical-reads
+  "How many reads of one URI in a row may return the same output in one turn."
+  2)
+
+(defn- count-identical-read!
+  "Record in `memory-atom` that `uri` returned `output`. Return how many reads of `uri` in a row, this
+  one included, returned it."
+  [memory-atom uri output]
+  ;; The turn's memory is reset at the start of each turn, so the count is per turn. Keep a hash, not
+  ;; the output: outputs can be large.
+  (let [output-hash (hash output)]
+    (-> (swap! memory-atom update-in [::reads uri]
+               (fn [{previous-hash :hash n :count}]
+                 {:hash  output-hash
+                  :count (if (= previous-hash output-hash) (inc n) 1)}))
+        (get-in [::reads uri :count]))))
+
 (defrecord ReadResourceTool []
   tools/Tool
   (declaration [_]
@@ -1485,13 +1510,20 @@
      :scope       scope/agent-resource-read
      :args        [:map {:closed true} [:uri uri-arg]]})
 
-  (handle [_ {:keys [uri]} _ctx]
+  (handle [_ {:keys [uri]} {:keys [memory-atom]}]
     (let [structured (:structured-output (dispatch uri))]
       (when-not structured
         ;; Table, card, metric, measure and segment helpers return failures as text.
         (recoverable.common/not-found! (uri-entity (:segments (parse-uri uri)))))
-      {:output            (format-content structured)
-       :structured-output structured}))
+      (let [output (format-content structured)]
+        ;; Models can read one URI again and again in a turn until they run out of steps. A URI whose
+        ;; content changed, for example a document after a save, is never refused. Without memory
+        ;; (no conversation), nothing is counted.
+        (when (and memory-atom
+                   (< max-identical-reads (count-identical-read! memory-atom uri output)))
+          (already-read! {:uri uri}))
+        {:output            output
+         :structured-output structured})))
 
   tools/BatchedTool
   (batched-declaration [_ declared]

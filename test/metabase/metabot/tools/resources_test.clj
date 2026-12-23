@@ -143,6 +143,93 @@
         (is (= [false true false false true] (mapv #(contains? % :error) resources)))
         (is (= 5 (count (re-seq #"<resource uri=" output))))))))
 
+(defn- turn-reader
+  "A function that reads URIs as the agent loop does during one turn: through `->entries`, with one
+  memory atom for every call. Call it again for a new turn."
+  []
+  (let [entries (binding [scope/*current-user-scope* #{"*"}]
+                  (metabot.tools/->entries [#'metabot.tools/read-resource-tool] (atom {}) nil :internal))
+        read-fn (:fn (get entries "read_resource"))]
+    (fn [& uris]
+      (read-fn {:uris (vec uris)}))))
+
+(defn- list-of-one
+  "A list result with one item named `item-name`, as `dispatch` returns it."
+  [item-name]
+  {:structured-output {:result-type :metabot-list :list-type :databases
+                       :items [{:type "database" :id 1 :name item-name :uri "metabase://database/1"}]
+                       :total 1 :page 1 :pages 1}})
+
+(defn- already-read-text
+  "The start of the error for a URI read twice with the same output."
+  [uri]
+  (str "You already read `" uri "` twice in this turn, and its content has not changed."))
+
+(deftest repeated-identical-read-is-refused-test
+  (let [uri-a      "metabase://metric/82/dimensions/437"
+        uri-b      "metabase://metric/82/dimensions"
+        dispatched (atom [])]
+    (mt/with-dynamic-fn-redefs [read-resource/dispatch (fn [uri]
+                                                         (swap! dispatched conj uri)
+                                                         (list-of-one (str "Content of " uri)))]
+      (let [read-in-turn (turn-reader)]
+        (testing "the first and second identical reads return the content"
+          (doseq [n [1 2]]
+            (let [{:keys [output error]} (read-in-turn uri-a)]
+              (testing (str "read " n)
+                (is (nil? error))
+                (is (str/includes? output (str "Content of " uri-a)))
+                (is (not (str/includes? output "twice in this turn")))))))
+        (testing "the third identical read returns the error and no content; another URI in the call still reads"
+          (reset! dispatched [])
+          (let [{:keys [output error]} (read-in-turn uri-a uri-b)]
+            (is (nil? error))
+            (is (str/includes? output (already-read-text uri-a)))
+            (is (str/includes? output "Use what it returned: build the chart or the answer now, or read another resource."))
+            (is (not (str/includes? output (str "Content of " uri-a))))
+            (is (str/includes? output (str "Content of " uri-b)))
+            (is (some #{uri-b} @dispatched))))
+        (testing "a fourth identical read, alone in its call, is a failed call with the same error"
+          (let [{:keys [output error]} (read-in-turn uri-a)]
+            (is (= :recoverable (:class error)))
+            (is (str/includes? output (already-read-text uri-a)))
+            (is (not (str/includes? output (str "Content of " uri-a)))))))
+      (testing "the same URI three times in one call: the third item is refused"
+        (let [{:keys [output]} ((turn-reader) uri-a uri-a uri-a)]
+          (is (= 2 (count (re-seq (re-pattern (str "Content of " uri-a)) output))))
+          (is (= 1 (count (re-seq #"twice in this turn" output))))))
+      (testing "a new turn reads the URI again"
+        (let [read-in-turn (turn-reader)]
+          (dotimes [_ 2] (read-in-turn uri-a))
+          (let [{:keys [output error]} ((turn-reader) uri-a)]
+            (is (nil? error))
+            (is (str/includes? output (str "Content of " uri-a)))))))))
+
+(deftest repeated-read-of-changed-content-is-never-refused-test
+  (let [uri   "metabase://document/7"
+        reads (atom 0)]
+    (mt/with-dynamic-fn-redefs [read-resource/dispatch (fn [_uri]
+                                                         (list-of-one (str "Version " (swap! reads inc))))]
+      (let [read-in-turn (turn-reader)]
+        (doseq [n (range 1 6)]
+          (testing (str "read " n)
+            (let [{:keys [output error]} (read-in-turn uri)]
+              (is (nil? error))
+              (is (str/includes? output (str "Version " n)))
+              (is (not (str/includes? output "twice in this turn"))))))))))
+
+(deftest repeated-read-without-memory-is-not-counted-test
+  (testing "a call with no memory atom (no conversation) reads every time"
+    (mt/with-dynamic-fn-redefs [read-resource/dispatch (fn [_uri] (list-of-one "Same"))]
+      (dotimes [n 4]
+        (let [{:keys [output error]} (runtime/invoke (tools/entries [read-resource/read-resource-tool])
+                                                     {:profile-id :sql :metabot nil :user-scope api-scope/unrestricted
+                                                      :tool-names #{"read_resource"}}
+                                                     "read_resource" {:uris ["metabase://databases"]})]
+          (testing (str "read " (inc n))
+            (is (nil? error))
+            (is (str/includes? output "Same"))))))))
+
 (deftest very-long-failing-batches-test
   (doseq [n [6 30 1000 10000]]
     (testing (str n " URIs are rejected before dispatch")
