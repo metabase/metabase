@@ -1,7 +1,7 @@
 ---
 id: construct-notebook-query-core
 title: Construct notebook query — core
-description: Building or editing a notebook (MBQL) query with construct_notebook_query — load before your first query so you get the clause shape, field references, and the rules/anti-patterns right.
+description: Writing or editing the notebook (MBQL) `query` of any tool that takes one — load before your first query so you get the clause shape, field references, and the rules/anti-patterns right.
 tools: [construct_notebook_query, document_construct_model_chart]
 priority: 60
 ---
@@ -11,13 +11,14 @@ Construct a Metabase MBQL 5 query as a JSON object describing the query shape. M
 
 > Advanced topics — joins, implicit joins, multi-stage queries, `source-card`, metrics, measures/segments, expressions, and aggregation references — are in the **construct-notebook-query-advanced** skill. The full operator/function catalogs are in **construct-notebook-query-operators**. Load those skills when you need them.
 
-Return:
+`run_query`, when it is offered, takes this `query` for a question that asks for values: it returns the rows, and shows the user a chart too when you pass `chart`. `construct_notebook_query` takes it for a query whose values your answer does not state.
+
+The arguments of `construct_notebook_query`:
 - `query`: a JSON **object** (never a quoted string). The target database is inferred from the first stage's `source-table` (or `source-card`) — use the **exact** database name reported by search / `read_resource` / metadata tools.
 - `title`: required — a short, human-friendly name for the query, written like a saved-question name.
 - `description`: required — a short description of what the query returns.
 - `visualization`: optional `{"chart_type": "bar"}` (sibling of `query`, never embedded inside it).
-- `show_chart`: offered only when you can read the results with `run_query`, and then required. Pass `true` when the user asked to see the data, a list or a chart. Pass `false` only for a query that you must build here but not show the user.
-- To read a query's values, pass the same `query` to `run_query` instead of building it here, with `chart` if the user should see it too.
+- `show_chart`: offered only when you can read the results with `run_query`, and then required. Pass `false` only for a query that you must build here but not show the user.
 
 > The Slackbot variant of this tool has a different contract: `reasoning` is **required**, `title` is optional and there's no `description`; it uses `display` (a Slack-specific visualization-type enum) instead of `visualization`. See the Slackbot system prompt for its exact argument set.
 
