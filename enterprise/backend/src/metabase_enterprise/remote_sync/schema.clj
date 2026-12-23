@@ -9,6 +9,7 @@
    [metabase.dashboards.schema :as dashboards.schema]
    [metabase.data-apps.schema :as data-apps.schema]
    [metabase.documents.schema :as documents.schema]
+   [metabase.driver.util :as driver.u]
    [metabase.glossary.schema :as glossary.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.measures.schema :as measures.schema]
@@ -228,6 +229,25 @@
    [:last_name   [:maybe :string]]
    [:common_name [:maybe :string]]])
 
+(mr/def ::isolation-schema
+  "The name of an isolation schema: the prefix that makes sync ignore it, another underscore, and letters, digits and
+  underscores, which need no escaping in SQL. At most 63 characters, the limit of Postgres, the lowest of the warehouses
+  that have schemas."
+  [:and
+   [:string {:max 63}]
+   [:re (re-pattern (str "\\A" driver.u/workspace-isolated-prefix "\\w+\\z"))]])
+
+(mr/def ::create-worktree-request
+  "What creating a worktree takes: `isolation_schema` is required with `use_isolation_schema`."
+  [:and
+   [:map {:closed true}
+    [:branch               ms/NonBlankString]
+    [:use_isolation_schema {:default false} :boolean]
+    [:isolation_schema     {:optional true} [:maybe ::isolation-schema]]]
+   [:fn {:error/message "isolation_schema is required with use_isolation_schema"}
+    (fn [{:keys [use_isolation_schema isolation_schema]}]
+      (or (not use_isolation_schema) (some? isolation_schema)))]])
+
 (mr/def ::worktree
   "A worktree, a checkout of a remote sync branch whose content lives in the same tables as the main app, with the user
   who created it and the users working in it when hydrated."
@@ -240,5 +260,7 @@
 (mr/def ::worktree.update
   "The columns of a worktree a create or update sets."
   [:map {:closed true}
-   [:branch     {:optional true} ms/NonBlankString]
-   [:creator_id {:optional true} [:maybe ms/PositiveInt]]])
+   [:branch               {:optional true} ms/NonBlankString]
+   [:use_isolation_schema {:optional true} :boolean]
+   [:isolation_schema     {:optional true} [:maybe ::isolation-schema]]
+   [:creator_id           {:optional true} [:maybe ms/PositiveInt]]])

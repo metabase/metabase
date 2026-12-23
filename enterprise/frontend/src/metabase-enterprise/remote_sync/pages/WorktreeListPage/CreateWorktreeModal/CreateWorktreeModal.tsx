@@ -1,5 +1,5 @@
-import { useField } from "formik";
-import { useMemo, useState } from "react";
+import { useField, useFormikContext } from "formik";
+import { useId, useMemo, useState } from "react";
 import { jt, t } from "ttag";
 import _ from "underscore";
 import * as Yup from "yup";
@@ -8,6 +8,7 @@ import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/Loadin
 import { getIsReadWrite } from "metabase/common/remote-sync/selectors";
 import {
   Form,
+  FormCheckbox,
   FormErrorMessage,
   FormProvider,
   FormSelect,
@@ -17,14 +18,17 @@ import { useSelector } from "metabase/redux";
 import {
   Box,
   Button,
+  Code,
   FocusTrap,
   Group,
+  Input,
   Modal,
   SelectItem,
   Stack,
   Text,
 } from "metabase/ui";
 import * as Errors from "metabase/utils/errors";
+import { uuid } from "metabase/utils/uuid";
 import {
   useCreateBranchMutation,
   useCreateWorktreeMutation,
@@ -32,9 +36,27 @@ import {
 } from "metabase-enterprise/api";
 import type { RemoteSyncWorktree } from "metabase-types/api";
 
+const SCHEMA_PREFIX = "mb__isolation__";
+const SCHEMA_MAX_LENGTH = 63 - SCHEMA_PREFIX.length;
+
 const getValidationSchema = () =>
   Yup.object({
     branch: Yup.string().required(Errors.required),
+    use_isolation_schema: Yup.boolean().required(),
+    isolation_schema: Yup.string()
+      .default("")
+      .when("use_isolation_schema", {
+        is: true,
+        then: (schema) =>
+          schema
+            .required(Errors.required)
+            .max(SCHEMA_MAX_LENGTH, Errors.maxLength)
+            .matches(/^\w+$/, {
+              message: () =>
+                t`must contain only letters, numbers and underscores`,
+              excludeEmptyString: true,
+            }),
+      }),
   });
 
 type CreateWorktreeValues = Yup.InferType<
@@ -43,7 +65,11 @@ type CreateWorktreeValues = Yup.InferType<
 
 const DROPDOWN_WIDTH = 314;
 
-const INITIAL_VALUES: CreateWorktreeValues = { branch: "" };
+const getInitialValues = (): CreateWorktreeValues => ({
+  branch: "",
+  use_isolation_schema: false,
+  isolation_schema: uuid().replaceAll("-", ""),
+});
 
 type CreateWorktreeModalProps = {
   opened: boolean;
@@ -102,24 +128,34 @@ function CreateWorktreeForm({
   const [createBranch] = useCreateBranchMutation();
   const [createWorktree] = useCreateWorktreeMutation();
   const validationSchema = useMemo(getValidationSchema, []);
+  const [initialValues] = useState(getInitialValues);
 
-  const handleSubmit = async ({ branch }: CreateWorktreeValues) => {
+  const handleSubmit = async (values: CreateWorktreeValues) => {
+    const { branch, use_isolation_schema, isolation_schema } = values;
     if (!branches.includes(branch)) {
       await createBranch({ name: branch }).unwrap();
     }
-    const worktree = await createWorktree({ branch }).unwrap();
+    const worktree = await createWorktree({
+      branch,
+      use_isolation_schema,
+      isolation_schema: use_isolation_schema
+        ? `${SCHEMA_PREFIX}${isolation_schema}`
+        : null,
+    }).unwrap();
     onCreate(worktree);
   };
 
   return (
     <FormProvider
-      initialValues={INITIAL_VALUES}
+      initialValues={initialValues}
       validationSchema={validationSchema}
       onSubmit={handleSubmit}
     >
       <Form>
         <Stack gap="lg">
           <BranchSelect branches={branches} />
+          <UseIsolationSchemaCheckbox />
+          <IsolationSchemaInput />
           <Group>
             <Box flex={1}>
               <FormErrorMessage />
@@ -176,6 +212,52 @@ function BranchSelect({ branches }: BranchSelectProps) {
         </Text>
       )}
     </Stack>
+  );
+}
+
+function UseIsolationSchemaCheckbox() {
+  return (
+    <FormCheckbox
+      name="use_isolation_schema"
+      label={t`Allow transform runs`}
+      description={t`Transforms write to a separate schema instead of your production tables. Queries in this worktree read from it automatically.`}
+    />
+  );
+}
+
+function IsolationSchemaInput() {
+  const id = useId();
+  const { values } = useFormikContext<CreateWorktreeValues>();
+  const [field, { error, touched }] = useField<string>("isolation_schema");
+  const visibleError = touched ? error : undefined;
+
+  if (!values.use_isolation_schema) {
+    return null;
+  }
+
+  return (
+    <Input.Wrapper
+      id={id}
+      label={t`Schema`}
+      description={t`The same schema name is used in every database where transforms run. If a database doesn’t have it, it’s created on the first run.`}
+      error={visibleError}
+      errorProps={{ role: "alert" }}
+    >
+      <Group align="flex-end" gap="sm" wrap="nowrap">
+        <Code
+          display="flex"
+          h="2rem"
+          px="sm"
+          ff="inherit"
+          fz="md"
+          lh="1rem"
+          style={{ alignItems: "center" }}
+        >
+          {SCHEMA_PREFIX}
+        </Code>
+        <Input {...field} id={id} error={visibleError != null} flex={1} />
+      </Group>
+    </Input.Wrapper>
   );
 }
 

@@ -399,7 +399,7 @@
        (seed! sender-name receiver-id)
        (is (false? (t2/select-one-fn :active :model/Table :db_id receiver-id :name "mine"))))
      (testing "a Table that no sender sends is not in the blocks, and stays"
-       (add-tables! receiver-id [["mb__isolation_abc_1" "public__orders" ["id"]]])
+       (add-tables! receiver-id [["mb__isolation__abc_1" "public__orders" ["id"]]])
        (is (= {:batches [] :more false}
               (select-keys (sender-answer! sender-name (receive/request! receiver-id)) [:batches :more])))
        (is (true? (t2/select-one-fn :active :model/Table :db_id receiver-id :name "public__orders")))))))

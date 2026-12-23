@@ -913,6 +913,26 @@
                        (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))
                      (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))))))))))
 
+(deftest create-worktree-isolation-schema-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+        (let [create! (fn [status params]
+                        (mt/user-http-request :crowberto :post status "ee/remote-sync/worktree"
+                                              (merge {:branch "main"} params)))]
+          (testing "worktree gets the schema of the request"
+            (is (=? {:use_isolation_schema true, :isolation_schema "mb__isolation__ci"}
+                    (create! 200 {:use_isolation_schema true, :isolation_schema "mb__isolation__ci"}))))
+          (testing "schema with the prefix is required with the flag"
+            (doseq [schema [nil "" "public" "mb__isolation_ci" "mb__isolation__" "mb__isolation__a b" "mb__isolation__a\"b" "mb__isolation__a\n"
+                            (str "mb__isolation__" (apply str (repeat 50 "a")))]]
+              (testing (pr-str schema)
+                (create! 400 {:use_isolation_schema true, :isolation_schema schema}))))
+          (testing "worktree has no schema without the flag"
+            (is (=? {:use_isolation_schema false, :isolation_schema nil} (create! 200 {})))
+            (is (=? {:use_isolation_schema false, :isolation_schema nil}
+                    (create! 200 {:isolation_schema "mb__isolation__ci"})))))))))
+
 (deftest checkout-worktree-test
   (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
     (testing "checkout makes user work in worktree"

@@ -76,7 +76,7 @@
   `exclusion-patterns` (either provided explicitly or taken from the driver's connection properties). Patterns are
   comma-separated, and can contain wildcard characters (`*`).
 
-  Schemas that Metabase makes for its own copies of tables (`mb__isolation_*`) are always excluded."
+  Schemas that Metabase makes for its own copies of tables (`mb__isolation__*`) are always excluded."
   {:added "0.42.0"}
   ([database schema-name]
    (let [[inclusion-patterns exclusion-patterns] (db-details->schema-filter-patterns database)]
