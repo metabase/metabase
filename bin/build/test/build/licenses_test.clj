@@ -1,5 +1,6 @@
 (ns build.licenses-test
   (:require
+   [build :as build]
    [build.licenses :as lic]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -8,6 +9,7 @@
    [clojure.tools.build.api :as b]
    [metabuild-common.core :as u])
   (:import
+   (clojure.lang ExceptionInfo)
    (java.io File StringWriter)
    (java.nio.file Files FileSystems LinkOption Path Paths)
    (java.nio.file.attribute FileAttribute)))
@@ -215,6 +217,18 @@
                (lic/process* {:libs libs, :backfill {"a" {"b" "text"}}}))))
       (finally
         (.delete root)))))
+
+(deftest list-without-license-test
+  (let [errors (atom [])]
+    ;; the command calls `shutdown-agents` just before `System/exit`, so throwing there keeps this JVM alive
+    (with-redefs-fn {#'lic/license-from-backfill (constantly nil)
+                     #'u/error                   (fn [& args] (swap! errors conj (apply format args)))
+                     #'u/announce                (constantly nil)
+                     #'shutdown-agents           (fn [] (throw (ex-info "stopped before exit" {})))}
+      #(is (thrown-with-msg? ExceptionInfo #"stopped before exit"
+                             (build/list-without-license {}))))
+    (testing "a dependency that has no license of its own is reported when the backfill has none either"
+      (is (some #(str/includes? % "net.redhogs.cronparser/cron-parser-core") @errors)))))
 
 (comment
   (run-tests))

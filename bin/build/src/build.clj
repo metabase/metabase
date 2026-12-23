@@ -218,14 +218,12 @@
 
     clojure -X:build:build/list-without-license"
   [_options]
-  (let [[classpath]               (u/sh {:dir    u/project-root-directory
-                                         :quiet? true}
-                                        "clojure" "-A:ee" "-Spath")
-        classpath-entries         (license/dependency-entries classpath)
+  (let [basis                     (b/create-basis {:project (u/filename u/project-root-directory "deps.edn")
+                                                   :aliases [:ee]})
         {:keys [without-license]} (license/process*
-                                   {:classpath-entries classpath-entries
-                                    :backfill          (edn/read-string
-                                                        (slurp (io/resource "overrides.edn")))})]
+                                   {:libs     (license/dependency-entries basis)
+                                    :backfill (edn/read-string
+                                               (slurp (io/resource "overrides.edn")))})]
     (if (seq without-license)
       (run! (comp (partial u/error "Missing License: %s") first)
             without-license)
