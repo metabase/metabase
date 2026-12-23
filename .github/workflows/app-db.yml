@@ -45,17 +45,37 @@ jobs:
     name: Determine app DB versions
     outputs:
       mariadb: ${{ steps.versions.outputs.mariadb }}
-      mysql: ${{ steps.versions.outputs.mysql }}
+      mysql-matrix: ${{ steps.versions.outputs.mysql-matrix }}
       postgres: ${{ steps.versions.outputs.postgres }}
       shards: ${{ steps.versions.outputs.shards }}
       mariadb-extra: ${{ steps.versions.outputs.mariadb-extra }}
     steps:
+      # On force-run (master pushes and ci:run-all PRs), test.gate.yml marks every filter matched.
+      # Check whether app_db_snapshot files actually changed so snapshot drift replay (2x full changelog across
+      # 6 engines) runs only when migrations or snapshot tooling changed. H2 still checks drift on every run.
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        if: ${{ needs.gate.outputs.force-run == 'true' }}
+        with:
+          sparse-checkout: .github/file-paths.yaml
+          sparse-checkout-cone-mode: false
+
+      - name: Check whether snapshot inputs changed
+        id: snapshot-changes
+        if: ${{ needs.gate.outputs.force-run == 'true' }}
+        continue-on-error: true
+        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
+        with:
+          token: ${{ github.token }}
+          filters: .github/file-paths.yaml
+
       - name: Select versions and shards to test
         id: versions
         uses: actions/github-script@v9
         env:
           RUN_ALL: ${{ needs.gate.outputs.force-run }}
           MATCHED_FILTERS: ${{ needs.gate.outputs.matched }}
+          SNAPSHOT_DIFF_OUTCOME: ${{ steps.snapshot-changes.outcome }}
+          SNAPSHOT_DIFF_CHANGED: ${{ steps.snapshot-changes.outputs.app_db_snapshot }}
         with:
           script: | # js
             const matchedFilters = JSON.parse(process.env.MATCHED_FILTERS || '[]');
@@ -63,7 +83,11 @@ jobs:
             const runAll = process.env.RUN_ALL === 'true' || matchedFilters.includes('backend_deps');
             // The app DB snapshot drift comparison replays the whole changelog twice, so the migrations shard turns
             // it on only when something that decides the migrated DB changed (see metabase.app-db.snapshot-test).
-            const snapshotDrift = matchedFilters.includes('app_db_snapshot');
+            // On force-run, rely on the dedicated diff check above (falling back to true if that check errored).
+            const snapshotDrift = process.env.RUN_ALL === 'true'
+              ? (process.env.SNAPSHOT_DIFF_OUTCOME !== 'success' || process.env.SNAPSHOT_DIFF_CHANGED === 'true')
+              : matchedFilters.includes('app_db_snapshot');
+            core.info(`snapshotDrift: ${snapshotDrift}`);
 
             const versions = {
               mariadb: [
@@ -88,7 +112,8 @@ jobs:
                   image: 'mysql:8.4',
                   'junit-name': 'be-tests-mysql-8-ee',
                   env: { 'enable-ssl-tests': 'false', 'enable-aws-iam-tests': 'false' },
-                  latest: false
+                  latest: false,
+                  migrationShards: 3,
                 },
                 {
                   name: 'MySQL 9',
@@ -96,7 +121,8 @@ jobs:
                   'junit-name': 'be-tests-mysql-9-ee',
                   env: { 'enable-ssl-tests': 'true', 'enable-aws-iam-tests': 'true' },
                   // treating 9.0 as latest until we introduce mysql 26+ support
-                  latest: true
+                  latest: true,
+                  migrationShards: 2,
                 },
               ],
               postgres: [
@@ -117,46 +143,72 @@ jobs:
               ],
             };
 
-
+            const selectedByDb = {};
             for (const [db, dbVersions] of Object.entries(versions)) {
               const selected = runAll ? dbVersions : dbVersions.filter((version) => version.latest);
+              selectedByDb[db] = selected;
               core.info(`${db}: ${selected.map((version) => version.name).join(', ')}`);
-              core.setOutput(db, JSON.stringify(selected));
+              if (db !== 'mysql') {
+                core.setOutput(db, JSON.stringify(selected));
+              }
             }
 
             const commonExcludes = ":mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test";
 
-            const shards = [
-              {
-                name: 'Enterprise Tests',
-                'build-static-viz': false,
-                'test-args': `:only '"enterprise/backend/test"' :exclude-tags '[${commonExcludes}]'`,
-              },
-              {
-                name: 'EE App DB Tests (Part 1)', // migrations shard
-                'build-static-viz': true,
-                'snapshot-drift': snapshotDrift ? 'true' : 'false',
-                'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
-              },
-            ];
-            // Everything else in `test`, in parts of equal test count: Part 2, Part 3 and Part 4. With two parts,
-            // each ran about 10,400 tests and the slowest took the whole 40 minutes of its job.
-            const partitions = 3;
-            for (let index = 0; index < partitions; index++) {
-              shards.push({
+            // Enterprise tests are >93% single-threaded; striding namespaces across 2 shards keeps :once fixtures
+            // whole while splitting every heavy module evenly across runners.
+            const enterpriseShards = [0, 1].map((index) => ({
+              name: `Enterprise Tests (Part ${index + 1})`,
+              'build-static-viz': false,
+              'test-args': `:only '"enterprise/backend/test"' :partition/strategy :strided-ns :partition/total 2 :partition/index ${index} :exclude-tags '[${commonExcludes}]'`,
+            }));
+
+            // Non-migration tests in `test` balanced by profiled namespace duration across 4 shards (Parts 2..5).
+            const appDbPartitions = 4;
+            const appDbShards = [];
+            for (let index = 0; index < appDbPartitions; index++) {
+              appDbShards.push({
                 name: `EE App DB Tests (Part ${index + 2})`,
                 'build-static-viz': true,
-                'test-args': `:only '"test"' :partition/total ${partitions} :partition/index ${index} :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
+                'test-args': `:only '"test"' :partition/strategy :weighted-ns :partition/total ${appDbPartitions} :partition/index ${index} :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
               });
             }
+
+            // MariaDB & Postgres keep 1 migration shard (already ~18-22m without static-viz wait).
+            const singleMigrationShard = {
+              name: 'EE App DB Tests (Part 1)',
+              'build-static-viz': false,
+              'snapshot-drift': snapshotDrift ? 'true' : 'false',
+              'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
+            };
+            const shards = [...enterpriseShards, singleMigrationShard, ...appDbShards];
             core.setOutput('shards', JSON.stringify(shards));
+
+            // MySQL migrations are much slower than Postgres/MariaDB; stride by test var so heavy namespaces like
+            // schema-migrations-test split evenly across shards (3 for MySQL 8, 2 for MySQL 9).
+            const letters = ['a', 'b', 'c', 'd'];
+            const mysqlMatrix = [];
+            for (const version of selectedByDb.mysql) {
+              const migCount = version.migrationShards || 1;
+              const migShards = Array.from({ length: migCount }, (_, index) => ({
+                name: migCount > 1 ? `EE App DB Tests (Part 1${letters[index]})` : 'EE App DB Tests (Part 1)',
+                'build-static-viz': false,
+                'snapshot-drift': snapshotDrift ? 'true' : 'false',
+                'test-args': migCount > 1
+                  ? `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :partition/strategy :strided-vars :partition/total ${migCount} :partition/index ${index} :exclude-tags '[${commonExcludes}]'`
+                  : `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
+              }));
+              for (const job of [...enterpriseShards, ...migShards, ...appDbShards]) {
+                mysqlMatrix.push({ version, job });
+              }
+            }
+            core.setOutput('mysql-matrix', JSON.stringify(mysqlMatrix));
 
             // MariaDB 10.6 is the only server that loads the mariadb_legacy_timestamp snapshot, so a PR that runs the
             // drift comparison also runs the migrations shard there.
-            const migrationsShard = shards.find((shard) => shard['snapshot-drift'] !== undefined);
             const legacyTimestampServer = versions.mariadb.find((version) => version.name === 'MariaDB 10.6');
             const mariadbExtra = snapshotDrift && !runAll
-              ? [{ version: legacyTimestampServer, job: migrationsShard }]
+              ? [{ version: legacyTimestampServer, job: singleMigrationShard }]
               : [];
             core.info(`mariadb extra: ${mariadbExtra.map(({ version, job }) => `${version.name} ${job.name}`).join(', ')}`);
             core.setOutput('mariadb-extra', JSON.stringify(mariadbExtra));
@@ -228,24 +280,12 @@ jobs:
   be-tests-mysql:
     needs: [app-db-matrix, runners]
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-mysql'] }}
-    timeout-minutes: 60
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(needs.app-db-matrix.outputs.mysql) }}
-        job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
+        include: ${{ fromJSON(needs.app-db-matrix.outputs.mysql-matrix) }}
 
-    services:
-      mysql:
-        image: ${{ matrix.version.image }}
-        # disposable CI database: a RAM-backed datadir makes the ~90k fsyncs of a full
-        # migration chain free (measured: setup-db! 59s -> 16s)
-        options: --tmpfs /var/lib/mysql:rw
-        ports:
-          - "3306:3306"
-        env:
-          MYSQL_ALLOW_EMPTY_PASSWORD: true
-          MYSQL_DATABASE: mb_test
     env:
       CI: 'true'
       # true only in the migrations shard, and only when an app_db_snapshot path changed
@@ -283,7 +323,64 @@ jobs:
     # for historic reasons (I don't want to mess around with required jobs) the job name should be something like
     # "be-tests-mariadb-10-6-ee (0)"
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
-    steps: *app-db-test-steps
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      # Step-started MySQL lets us pass non-durable CI server flags (tmpfs, no binlog/doublewrite/perf-schema)
+      # that GitHub Actions `services:` cannot pass after the image name.
+      - name: Start ${{ matrix.version.name }}
+        env:
+          MYSQL_IMAGE: ${{ matrix.version.image }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            docker rm -f mysql-ci >/dev/null 2>&1 || true
+            if docker run -d --name mysql-ci \
+              --network=host \
+              --tmpfs /var/lib/mysql:rw \
+              -e MYSQL_ALLOW_EMPTY_PASSWORD=true \
+              -e MYSQL_DATABASE=mb_test \
+              "$MYSQL_IMAGE" \
+              --skip-log-bin \
+              --innodb-doublewrite=0 \
+              --innodb-flush-log-at-trx-commit=0 \
+              --sync-binlog=0 \
+              --performance-schema=OFF \
+              --innodb-stats-persistent=OFF \
+              --innodb-adaptive-hash-index=OFF \
+              --innodb-change-buffering=none \
+              --innodb-buffer-pool-size=512M \
+              --max-connections=500 \
+              --skip-name-resolve \
+              --loose-mysqlx=0; then
+              break
+            fi
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "::warning::MySQL container start attempt $attempt failed, retrying in 10s..."
+            sleep 10
+          done
+          for _ in $(seq 1 60); do
+            if docker exec mysql-ci mysql -h 127.0.0.1 -u root -e "USE mb_test; SELECT 1;" >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs --tail 80 mysql-ci || true
+          exit 1
+      - name: Test ${{ matrix.version.name }}
+        id: test-driver
+        uses: ./.github/actions/test-driver
+        with:
+          build-static-viz: ${{ matrix.job.build-static-viz }}
+          junit-name: ${{ matrix.version.junit-name }}
+          artifact-suffix: ${{ matrix.job.name }}
+          test-args: ${{ matrix.job.test-args }}
+      - name: Stop ${{ matrix.version.name }}
+        if: always()
+        run: |
+          if [ "${{ job.status }}" = "failure" ]; then
+            docker logs --tail 50 mysql-ci || true
+          fi
+          docker rm -f mysql-ci || true
 
   be-tests-postgres:
     needs: [app-db-matrix, runners]

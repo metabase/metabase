@@ -31,19 +31,22 @@ jobs:
       map: ${{ inputs.runner-map }}
 
   sdk-component-tests:
-    name: "SDK component tests (React ${{ matrix.react-version }})"
+    name: "SDK component tests (React ${{ matrix.react-version }} ${{ matrix.shard }}/2)"
     needs: runners
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests'] }}
     timeout-minutes: 45
     strategy:
       matrix:
         react-version: [19]
+        shard: [1, 2]
       fail-fast: false
     env:
       CI_CONDUCTOR_TEST_SUITE: embedding-sdk-component-react-${{ matrix.react-version }}
       # Base name of this leg's granular-rerun artifact. Each matrix leg needs its own, or a
       # leg would restore the other leg's failed set. `-attempt-N` is appended below.
-      RERUN_ARTIFACT_BASE: failed-specs-embedding-sdk-component-react-${{ matrix.react-version }}
+      RERUN_ARTIFACT_BASE: failed-specs-embedding-sdk-component-react-${{ matrix.react-version }}-shard-${{ matrix.shard }}
+      SHARD_INDEX: ${{ matrix.shard }}
+      SHARD_TOTAL: 2
       # Sensitive env vars (tokens, secrets) starting with `CYPRESS_` are accessed via async `cy.env()`
       # Example: `cy.env(["FOO"]).then(({ FOO }) => ...)`
       # For non-sensitive config, use `Cypress.expose()` in cypress config instead (synchronous)
@@ -69,14 +72,6 @@ jobs:
           mysql: false
           mongo: false
 
-      - name: Retrieve uberjar artifact for ee
-        uses: ./.github/actions/fetch-artifact
-        with:
-          commit: ${{ github.event.pull_request.head.sha || github.sha }}
-          edition: ee
-          extract-path: "target/uberjar"
-          output-name: "metabase.jar"
-
       - name: Retrieve Embedding SDK dist artifact
         uses: actions/download-artifact@v8
         with:
@@ -91,6 +86,16 @@ jobs:
       - name: Prepare Cypress environment
         id: cypress-prep
         uses: ./.github/actions/prepare-cypress
+
+      # Overlap all container/toolchain/Cypress setup above with uberjar.yml, then wait for commit N's JAR.
+      - name: Retrieve uberjar artifact for ee
+        uses: ./.github/actions/fetch-artifact
+        with:
+          commit: ${{ github.event.pull_request.head.sha || github.sha }}
+          edition: ee
+          extract-path: "target/uberjar"
+          output-name: "metabase.jar"
+          wait-seconds: "600"
 
       - name: Resolve previous attempt
         if: ${{ github.run_attempt != '1' }}
@@ -157,11 +162,13 @@ jobs:
           # record video for re-runs of previously failed specs
           CYPRESS_VIDEO: ${{ env.specs && 'true' || 'false' }}
         run: |
-          SPEC_ARGS=()
-          if [ -n "$SPECS" ]; then
-            SPEC_ARGS=(--spec "$SPECS")
+          if [ -z "$SPECS" ]; then
+            SPECS=$(find e2e/test-component/scenarios -name '*.cy.spec.tsx' | LC_ALL=C sort \
+              | awk -v idx="$((SHARD_INDEX - 1))" -v tot="$SHARD_TOTAL" '(NR - 1) % tot == idx' \
+              | paste -sd, -)
+            echo "Shard ${SHARD_INDEX}/${SHARD_TOTAL} running $(echo "$SPECS" | tr ',' '\n' | wc -l) component specs"
           fi
-          node e2e/runner/run_cypress_ci.js component "${SPEC_ARGS[@]}"
+          node e2e/runner/run_cypress_ci.js component --spec "$SPECS"
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true
 
@@ -192,7 +199,7 @@ jobs:
         uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.run-tests.outcome == 'failure' }}
         with:
-          name: cypress-recording-embedding-sdk-react-${{ matrix.react-version }}-attempt-${{ github.run_attempt }}
+          name: cypress-recording-embedding-sdk-react-${{ matrix.react-version }}-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: |
             ./cypress
             ./logs/test.log
@@ -247,16 +254,22 @@ jobs:
   # Embedding SDK Bundle (Metabase JAR) from the previous commit (N-1).
   # N - 1 is a target of a pull request, or a literal previous commit when this job is run on push in a branch.
   sdk-component-tests-backward-compatibility:
-    name: "SDK component tests (Backward compatibility)"
+    name: "SDK component tests (Backward compatibility ${{ matrix.shard }}/2)"
     needs: [decide-target-ref, runners]
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests-backward-compatibility'] }}
     timeout-minutes: 45
+    strategy:
+      matrix:
+        shard: [1, 2]
+      fail-fast: false
     env:
       MB_RUN_MODE: "e2e"
       MB_WAREHOUSE_ALLOWED_NETWORKS: "allow-all"
       METASTORE_DEV_SERVER_URL: ${{ secrets.METASTORE_DEV_SERVER_URL }}
       CI_CONDUCTOR_TEST_SUITE: embedding-sdk-component-backward-compatibility
-      RERUN_ARTIFACT_BASE: failed-specs-embedding-sdk-component-backward-compatibility
+      RERUN_ARTIFACT_BASE: failed-specs-embedding-sdk-component-backward-compatibility-shard-${{ matrix.shard }}
+      SHARD_INDEX: ${{ matrix.shard }}
+      SHARD_TOTAL: 2
       # Sensitive env vars (tokens, secrets) starting with `CYPRESS_` are accessed via async `cy.env()`
       # Example: `cy.env(["FOO"]).then(({ FOO }) => ...)`
       # For non-sensitive config, use `Cypress.expose()` in cypress config instead (synchronous)
@@ -288,9 +301,6 @@ jobs:
       - name: Get the actual commit SHA from the checked out branch
         id: get-commit-sha
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
 
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
@@ -378,13 +388,15 @@ jobs:
           # record video for re-runs of previously failed specs
           CYPRESS_VIDEO: ${{ env.specs && 'true' || 'false' }}
         run: |
-          SPEC_ARGS=()
-          if [ -n "$SPECS" ]; then
-            SPEC_ARGS=(--spec "$SPECS")
+          if [ -z "$SPECS" ]; then
+            SPECS=$(find e2e/test-component/scenarios -name '*.cy.spec.tsx' | LC_ALL=C sort \
+              | awk -v idx="$((SHARD_INDEX - 1))" -v tot="$SHARD_TOTAL" '(NR - 1) % tot == idx' \
+              | paste -sd, -)
+            echo "Shard ${SHARD_INDEX}/${SHARD_TOTAL} running $(echo "$SPECS" | tr ',' '\n' | wc -l) component specs"
           fi
           node e2e/runner/run_cypress_ci.js component \
             --expose grepTags="-@skip-backward-compatibility" \
-            "${SPEC_ARGS[@]}"
+            --spec "$SPECS"
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true
 
@@ -415,7 +427,7 @@ jobs:
         uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.run-tests.outcome == 'failure' }}
         with:
-          name: cypress-recording-embedding-sdk-cross-version-attempt-${{ github.run_attempt }}
+          name: cypress-recording-embedding-sdk-cross-version-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: |
             ./cypress
             ./logs/test.log

@@ -1,16 +1,83 @@
 name: Download static-viz bundle
 description: >-
   Put the static-viz bundle built by .github/workflows/static-viz.yml into the workspace: the bundle in
-  resources/frontend_client/app/dist and the generated .github/static-viz-sources.yaml. The calling job
-  must (transitively) `needs` that workflow, in the same run.
+  resources/frontend_client/app/dist and the generated .github/static-viz-sources.yaml. When the calling
+  workflow runs alongside static-viz.yml instead of waiting in `needs`, this action waits for the artifact
+  to finish uploading before downloading it.
 inputs:
   edition:
     required: true
     description: Edition to download (ee or oss).
+  wait-seconds:
+    required: false
+    default: "480"
+    description: Maximum seconds to wait for the static-viz artifact to be uploaded in this workflow run.
 
 runs:
   using: composite
   steps:
+    - name: Wait for static-viz bundle (${{ inputs.edition }})
+      uses: actions/github-script@v9
+      env:
+        ARTIFACT_NAME: static-viz-${{ inputs.edition }}
+        EDITION: ${{ inputs.edition }}
+        MAX_WAIT_SECONDS: ${{ inputs.wait-seconds }}
+      with:
+        script: | # js
+          const name = process.env.ARTIFACT_NAME;
+          const edition = process.env.EDITION;
+          const deadline = Date.now() + Number(process.env.MAX_WAIT_SECONDS) * 1000;
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const attempt = Number(process.env.GITHUB_RUN_ATTEMPT || '1');
+          let polls = 0;
+
+          while (true) {
+            try {
+              const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: context.runId,
+                name,
+                per_page: 1,
+              });
+              if (data.artifacts.some((a) => !a.expired)) {
+                core.info(`Artifact ${name} is ready.`);
+                return;
+              }
+            } catch (err) {
+              core.warning(`Artifact lookup failed: ${err.message}`);
+            }
+
+            if (attempt === 1 && polls > 0 && polls % 3 === 0) {
+              try {
+                const jobs = await github.paginate(
+                  github.rest.actions.listJobsForWorkflowRunAttempt,
+                  {
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    run_id: context.runId,
+                    attempt_number: 1,
+                    per_page: 100,
+                  },
+                );
+                const buildJob = jobs.find((j) => j.name.includes(`Build static viz (${edition})`));
+                if (buildJob && buildJob.status === 'completed' && buildJob.conclusion !== 'success') {
+                  core.setFailed(`Static viz build (${edition}) finished with conclusion=${buildJob.conclusion}`);
+                  return;
+                }
+              } catch (err) {
+                core.info(`Static viz status probe skipped: ${err.message}`);
+              }
+            }
+
+            if (Date.now() >= deadline) {
+              core.setFailed(`Timed out waiting ${process.env.MAX_WAIT_SECONDS}s for artifact ${name}`);
+              return;
+            }
+            polls++;
+            await sleep(5000);
+          }
+
     - name: Download static-viz bundle (${{ inputs.edition }})
       uses: actions/download-artifact@v8
       with:

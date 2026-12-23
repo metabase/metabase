@@ -24,6 +24,10 @@ inputs:
     description: Default is true. Set to false to only look the artifact up and report `fetch-hit`.
     required: false
     default: "true"
+  wait-seconds:
+    description: Optional maximum seconds to poll for the artifact when the caller overlaps setup with uberjar.yml.
+    required: false
+    default: "0"
 
 outputs:
   fetch-hit:
@@ -42,19 +46,58 @@ runs:
 
           const isRelease = "${{ inputs.release }}" === "true";
           const shouldDownload = "${{ inputs.download }}" !== "false";
+          const waitSeconds = Number("${{ inputs.wait-seconds }}") || 0;
+          const edition = "${{ inputs.edition }}";
           const prefix = isRelease ? "metabase-release" : "metabase";
-          const artifactName = `${prefix}-${{ inputs.edition }}-${{ inputs.commit }}-uberjar`;
+          const artifactName = `${prefix}-${edition}-${{ inputs.commit }}-uberjar`;
           console.log(`Looking for artifact: ${artifactName}`);
 
-          const artifacts = await github.rest.actions.listArtifactsForRepo({
-            owner: context.repo.owner,
-            repo: context.repo.repo,
-            name: artifactName,
-            per_page: 1,
-          });
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const deadline = shouldDownload && waitSeconds > 0 ? Date.now() + waitSeconds * 1000 : 0;
+          const attempt = Number(process.env.GITHUB_RUN_ATTEMPT || '1');
+          let artifact;
+          let artifact_id;
+          let polls = 0;
 
-          const artifact = artifacts.data?.artifacts?.[0];
-          const artifact_id = artifact && !artifact.expired ? artifact.id : undefined;
+          while (true) {
+            const artifacts = await github.rest.actions.listArtifactsForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: artifactName,
+              per_page: 1,
+            });
+            artifact = artifacts.data?.artifacts?.[0];
+            artifact_id = artifact && !artifact.expired ? artifact.id : undefined;
+
+            if (artifact_id || !deadline || Date.now() >= deadline) {
+              break;
+            }
+
+            if (attempt === 1 && polls > 0 && polls % 3 === 0) {
+              try {
+                const jobs = await github.paginate(
+                  github.rest.actions.listJobsForWorkflowRunAttempt,
+                  {
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    run_id: context.runId,
+                    attempt_number: 1,
+                    per_page: 100,
+                  },
+                );
+                const buildJob = jobs.find((j) => j.name.includes(`uberjar / build (${edition})`));
+                if (buildJob && buildJob.status === 'completed' && buildJob.conclusion !== 'success') {
+                  core.setFailed(`Uberjar build (${edition}) finished with conclusion=${buildJob.conclusion}`);
+                  return;
+                }
+              } catch (err) {
+                console.log(`Uberjar status probe skipped: ${err.message}`);
+              }
+            }
+
+            polls++;
+            await sleep(10000);
+          }
 
           core.setOutput('fetch-hit', artifact_id ? 'true' : 'false');
 
