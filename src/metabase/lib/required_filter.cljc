@@ -15,6 +15,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.literal :as lib.schema.literal]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.lib.temporal-bucket :as lib.temporal-bucket]
    [metabase.lib.util :as lib.util]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
@@ -197,19 +198,25 @@
   "The MBQL 5 filter clause for `default` on `field`, or nil when `default` does not fit `field`."
   [field   :- ::lib.schema.metadata/column
    default :- [:maybe :map]]
-  (when (valid-required-filter-default-for-type? (or (:effective-type field) (:base-type field)) default)
-    (let [{:keys [operator args options]} default]
-      (case operator
-        "time-interval"
-        (let [[value unit] args]
-          (lib.fe-util/relative-date-filter-clause field value (keyword unit) nil nil options))
+  (let [effective-type (or (:effective-type field) (:base-type field))]
+    (when (valid-required-filter-default-for-type? effective-type default)
+      (let [{:keys [operator args options]} default]
+        (case operator
+          "time-interval"
+          (let [[value unit] args]
+            (lib.fe-util/relative-date-filter-clause field value (keyword unit) nil nil options))
 
-        "relative-time-interval"
-        (let [[value unit offset-value offset-unit] args]
-          (lib.fe-util/relative-date-filter-clause
-           field value (keyword unit) offset-value (keyword offset-unit) {}))
+          "relative-time-interval"
+          (let [[value unit offset-value offset-unit] args]
+            (lib.fe-util/relative-date-filter-clause
+             field value (keyword unit) offset-value (keyword offset-unit) {}))
 
-        (lib.fe-util/expression-clause-with-in (keyword operator) (into [field] args) (or options {}))))))
+          (let [with-time? (and (isa? effective-type :type/DateTime)
+                                (seq args)
+                                (perf/some #(mr/validate ::lib.schema.literal/string.datetime %) args))
+                target     (cond-> field
+                             with-time? (lib.temporal-bucket/with-temporal-bucket :minute))]
+            (lib.fe-util/expression-clause-with-in (keyword operator) (into [target] args) (or options {}))))))))
 
 (mr/def ::rule
   "The parts of a Table's rule that are in effect: the required field, the filter of its default value, and the default

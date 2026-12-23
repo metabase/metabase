@@ -347,7 +347,20 @@
              ["legacy relative-date shape" :type/DateTime {:type "relative-date" :value -30 :unit "day"}]]]
       (testing (str "rejects " desc)
         (is (false? (lib/valid-required-filter-default-for-type? effective-type default)))
-        (is (nil? (lib/required-filter-default-clause (field-for effective-type) default)))))))
+        (is (nil? (lib/required-filter-default-clause (field-for effective-type) default)))))
+    (testing "datetime defaults with time literals bucket the field by :minute, while date-only literals do not"
+      (let [datetime-col    (field-for :type/DateTime)
+            with-time       (lib/required-filter-default-clause
+                             datetime-col {:type "filter" :operator ">" :args ["2026-12-21T10:30:00"]})
+            between-time    (lib/required-filter-default-clause
+                             datetime-col {:type "filter" :operator "between" :args ["2026-12-21T10:30:00" "2026-12-22T12:00:00"]})
+            date-only       (lib/required-filter-default-clause
+                             datetime-col {:type "filter" :operator "=" :args ["2026-12-21"]})]
+        (is (=? [:> {} [:field {:temporal-unit :minute} 42] "2026-12-21T10:30:00"]
+                with-time))
+        (is (=? [:between {} [:field {:temporal-unit :minute} 42] "2026-12-21T10:30:00" "2026-12-22T12:00:00"]
+                between-time))
+        (is (nil? (:temporal-unit (second (nth date-only 2)))))))))
 
 (deftest ^:parallel apply-new-query-defaults-satisfies-the-rule-test
   (let [mp (provider)]
