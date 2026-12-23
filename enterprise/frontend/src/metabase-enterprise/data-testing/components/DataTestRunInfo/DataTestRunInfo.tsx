@@ -12,7 +12,10 @@ import {
 } from "../../utils";
 
 type DataTestRunInfoProps = {
-  run: DataTestRunWithUser;
+  run: Pick<
+    DataTestRunWithUser,
+    "start_time" | "end_time" | "status" | "initiated_by_user"
+  >;
 };
 
 export function DataTestRunInfo({ run }: DataTestRunInfoProps) {
