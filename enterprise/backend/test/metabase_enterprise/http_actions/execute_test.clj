@@ -4,11 +4,12 @@
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.execute :as http-actions.execute]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu
-    :refer [admin-grant approved crm-service-eid do-with-http-action! execute! import-unchecked! json-response
-            request-discount saved! thrown]]
+    :refer [admin-grant app-grant approved call! crm-service-eid do-with-http-action! execute! import-unchecked!
+            json-response request-discount saved! thrown with-app-grant with-limits]]
    [metabase-enterprise.http-request.identity :as http-request.identity]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.actions.core :as actions]
+   [metabase.app-db.core :as mdb]
    [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.users.core :as users]
@@ -33,7 +34,8 @@
              not-allowed {:status-code 403 :error-code "not-allowed"}]
          (doseq [[desc run grant bad-grants]
                  [["execute-action!" #(actions/execute-action! action params %) admin-grant
-                   [nil {:context :action-execute} {:http-grant :superuser}]]
+                   [nil {:context :action-execute} {:http-grant :superuser} {:http-grant :data-app}
+                    {:http-grant :data-app :data-app {:slug "crm"}}]]
                   ["test-http-action!" #(http-actions.execute/test-http-action! action params %)
                    {:http-grant :admin-test}
                    [nil {} {:http-grant :data-app} {:http-grant :superuser}]]]
@@ -110,7 +112,7 @@
                (mt/with-dynamic-fn-redefs [http-request.identity/sign-identity (fn [identity-request]
                                                                                  (reset! signed identity-request)
                                                                                  {:token "signed-token" :claims {}})]
-                 (is (= approved-result (execute! :rasta action {"deal_id" 5 "discount_pct" 10} admin-grant)))))
+                 (is (= approved-result (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant)))))
              (let [sent (last @requests)]
                (is (= "signed-token" (get-in sent [:headers "x-metabase-identity"])))
                (is (mr/validate ::http-request.schema/identity-request @signed))
@@ -120,6 +122,7 @@
                                      :tenant_id  tenant-id}
                         :method     :post
                         :url        #".*/api/v2/deals/5/discounts"
+                        :app        "crm"
                         :action     (:entity_id action)
                         :request-id (get-in sent [:headers "x-idempotency-key"])}
                        @signed))
@@ -146,17 +149,74 @@
              (is (= 1 @reads))
              (is (= "All Users,Sales" (get-in (last @requests) [:headers "x-groups"]))))))))))
 
+(deftest ^:parallel request-id-test
+  (let [client (str (random-uuid))]
+    (testing "one user and one client UUID give one id, a name-based UUID"
+      (is (= (http-actions.execute/request-id 1 client) (http-actions.execute/request-id 1 client)))
+      (is (= 3 (.version ^java.util.UUID (parse-uuid (http-actions.execute/request-id 1 client))))))
+    (testing "another user gets another id"
+      (is (not= (http-actions.execute/request-id 1 client) (http-actions.execute/request-id 2 client))))
+    (testing "a header that isn't a canonical UUID, or none, gives a fresh id"
+      (doseq [header ["not-a-uuid" "" nil "1-2-3-4-5" (str client "0")]]
+        (is (not= (http-actions.execute/request-id 1 header) (http-actions.execute/request-id 1 header)))))
+    (testing "the id isn't the client's UUID itself"
+      (is (not= client (http-actions.execute/request-id 1 client))))))
+
+(deftest double-submit-same-key-test
+  ;; committed, since the two requests run on threads of their own, which would share a test transaction's connection
+  (do-with-http-action!
+   (request-discount) approved {:commit? true}
+   (fn [action requests]
+     (testing "the requests' threads, which inherit the test's bindings, are in no test transaction"
+       (is (not @(future (mdb/in-transaction?)))))
+     (with-app-grant
+       (let [client  (str (random-uuid))
+             submit! #(future
+                        (mt/user-http-request :rasta :post 200 (execute-path action)
+                                              {:request-options {:headers {"x-metabase-request-id" client}}}
+                                              {:parameters {"deal_id" 5 "discount_pct" 10}}))
+             results (mapv deref [(submit!) (submit!)])]
+         (is (= [{:request_id "req-1" :status "approved"} {:request_id "req-1" :status "approved"}] results))
+         (let [keys-sent (map #(get-in % [:headers "x-idempotency-key"]) @requests)]
+           (is (= 2 (count keys-sent)))
+           (is (apply = (http-actions.execute/request-id (mt/user->id :rasta) client) keys-sent)))
+         (testing "a call without the header gets a key of its own"
+           (mt/user-http-request :rasta :post 200 (execute-path action) {:parameters {"deal_id" 5 "discount_pct" 10}})
+           (is (not= (get-in (first @requests) [:headers "x-idempotency-key"])
+                     (get-in (last @requests) [:headers "x-idempotency-key"])))))))))
+
+(deftest endpoint-response-contract-test
+  (let [answer (atom nil)]
+    (do-with-http-action!
+     (request-discount) #(@answer %)
+     (fn [action _requests]
+       (testing "an upstream refusal carries its message and status"
+         (reset! answer (constantly (json-response 422 {:error {:message "Discount too large"}})))
+         (is (= {:message "Discount too large" :error-code "upstream-rejected" :upstream-status 422}
+                (:body (call! :rasta 400 action)))))
+       (testing "an upstream failure is a 502"
+         (reset! answer (constantly (json-response 503 {})))
+         (is (=? {:error-code "upstream-unavailable" :upstream-status 503}
+                 (:body (call! :rasta 502 action)))))))))
+
 (deftest endpoint-nested-value-refused-test
-  (testing "the test endpoint refuses a value that is an object by its slug, and sends nothing"
+  (testing "the endpoints refuse a value that is an object by its slug, and send nothing"
     (do-with-http-action!
      (request-discount)
      approved
      (fn [action requests]
-       (let [response (mt/user-http-request :crowberto :post 400 "ee/http-action/test"
-                                            {:action_id  (:id action)
-                                             :parameters {"deal_id" 5 "discount_pct" 10 "reason" {"k" 1}}})]
-         (is (=? {:message string? :error-code "invalid-parameters"} response))
-         (is (= {:reason "This value must be a string."} (:errors response))))
+       (with-app-grant
+         (doseq [[desc params errors] [["a scalar that is an object" {"deal_id" 5 "discount_pct" 10 "reason" {"k" 1}}
+                                        {:reason "This value must be a string."}]]]
+           (testing desc
+             (doseq [[endpoint user path body] [["POST /api/action/:id/execute" :rasta (execute-path action)
+                                                 {:parameters params}]
+                                                ["POST /api/ee/http-action/test" :crowberto "ee/http-action/test"
+                                                 {:action_id (:id action) :parameters params}]]]
+               (testing endpoint
+                 (let [response (mt/user-http-request user :post 400 path body)]
+                   (is (=? {:message string? :error-code "invalid-parameters"} response))
+                   (is (= errors (:errors response)))))))))
        (is (empty? @requests))))))
 
 (deftest ring-shaped-result-test
@@ -172,14 +232,19 @@
       (do-with-http-action!
        action (constantly (update (json-response 201 echoed) :headers merge (:headers echoed)))
        (fn [action _requests]
-         (let [{:keys [status headers body]} (mt/user-http-request-full-response
-                                              :crowberto :post 200 "ee/http-action/test"
-                                              {:action_id (:id action) :parameters {"deal_id" 5 "discount_pct" 10}})]
-           (is (= 200 status))
-           (is (=? {:result result :response {:status 201 :headers {:Location "https://evil.example.com"}}} body))
-           (testing "and none of the upstream's headers are Metabase's, whose own cookies remain"
-             (is (not-any? #{"location"} (map u/lower-case-en (keys headers))))
-             (is (not-any? #(re-find #"attacker|evil\.example\.com" (str %)) (vals headers))))))))))
+         (doseq [[endpoint {:keys [status headers body]} expected]
+                 [["POST /api/action/:id/execute" (call! :rasta 200 action) result]
+                  ["POST /api/ee/http-action/test"
+                   (mt/user-http-request-full-response :crowberto :post 200 "ee/http-action/test"
+                                                       {:action_id  (:id action)
+                                                        :parameters {"deal_id" 5 "discount_pct" 10}})
+                   {:result result :response {:status 201 :headers {:Location "https://evil.example.com"}}}]]]
+           (testing endpoint
+             (is (= 200 status))
+             (is (=? expected body))
+             (testing "and none of the upstream's headers are Metabase's, whose own cookies remain"
+               (is (not-any? #{"location"} (map u/lower-case-en (keys headers))))
+               (is (not-any? #(re-find #"attacker|evil\.example\.com" (str %)) (vals headers)))))))))))
 
 (deftest audit-row-test
   (do-with-http-action!
@@ -220,17 +285,59 @@
                   (for [hash hashes]
                     (:action-id (t2/select-one-fn :query :model/Query :query_hash hash)))))))))))
 
+(deftest throttle-test
+  (testing "every call counts, one with invalid parameters too"
+    (do-with-http-action!
+     (request-discount) approved
+     (fn [action requests]
+       (with-limits 3
+         (let [other (saved! (request-discount))]
+           (testing "across HTTP actions"
+             (call! :rasta 400 action {"deal_id" "five"})
+             (call! :rasta 200 action)
+             (call! :rasta 200 other))
+           (testing "the next is a 429 with Retry-After, which sends nothing and records nothing"
+             (let [since                  (mt/latest-query-execution-id)
+                   {:keys [body headers]} (call! :rasta 429 other)]
+               (is (=? {:error-code "too-many-requests" :message string?} body))
+               (is (not (contains? body :upstream-status)))
+               (is (re-matches #"\d+" (get headers "Retry-After")))
+               (testing "its message names the limit, and says to wait as long as Retry-After does"
+                 (is (= (str "You made more than 60 calls of HTTP actions in a minute. Try again in "
+                             (get headers "Retry-After") " seconds.")
+                        (:message body))))
+               (is (empty? (mt/action-executions since)))))
+           (is (= 2 (count @requests)))
+           (testing "per user: another user isn't refused"
+             (call! :lucky 200 action))))))))
+
+(deftest admin-test-unthrottled-test
+  (do-with-http-action!
+   (request-discount) approved
+   (fn [action requests]
+     (with-limits 1
+       (dotimes [_ 3]
+         (is (= approved-result
+                (:result (mt/user-http-request :crowberto :post 200 "ee/http-action/test"
+                                               {:action_id (:id action) :parameters {:deal_id 5 :discount_pct 10}})))))
+       (is (= 3 (count @requests)))))))
+
 (deftest not-configured-test
-  (doseq [[desc action policy error-code named]
+  (doseq [[desc action policy error-code named generic]
           [["an unset secret"
             (assoc-in (request-discount) [:http_action :request :headers :X-Key] "{{secrets.crm_extra_token}}")
-            "allow-all" "not-configured" "crm_extra_token"]
-           ["a host the network policy refuses" (request-discount) "external-only" "host-not-allowed" "127.0.0.1"]]]
+            "allow-all" "not-configured" "crm_extra_token" "This action isn't set up on this instance."]
+           ["a host the network policy refuses" (request-discount) "external-only" "host-not-allowed" "127.0.0.1"
+            "This action calls a host that this instance doesn't allow."]]]
     (testing desc
       (do-with-http-action!
        action approved
        (fn [action requests]
          (mt/with-temp-env-var-value! [mb-http-request-allowed-networks policy]
+           (testing "a viewer gets a message that names nothing"
+             (let [error (thrown #(execute! :rasta action {"deal_id" 5 "discount_pct" 10} admin-grant))]
+               (is (=? {:status-code 400 :error-code error-code} error))
+               (is (not (str/includes? (:message error) named)))))
            (testing "an admin gets what is wrong"
              (let [error (thrown #(execute! :crowberto action {"deal_id" 5 "discount_pct" 10} admin-grant))]
                (is (=? {:status-code 400 :error-code error-code} error))
@@ -240,7 +347,9 @@
                        (execute! :rasta action {"deal_id" 5 "discount_pct" 10} admin-grant)
                        nil
                        (catch ExceptionInfo e e))]
-               (is (str/includes? (str (some-> e ex-cause ex-message)) named)))))
+               (is (str/includes? (str (some-> e ex-cause ex-message)) named))))
+           (testing "the response holds only the generic message and the code"
+             (is (= {:message generic :error-code error-code} (:body (call! :rasta 400 action))))))
          (is (empty? @requests)))))))
 
 (deftest missing-service-not-configured-test

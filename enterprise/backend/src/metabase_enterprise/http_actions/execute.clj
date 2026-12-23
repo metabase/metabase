@@ -13,24 +13,40 @@
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.users.core :as users]
    [metabase.util :as u]
-   [metabase.util.i18n :refer [tru]]
+   [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.workspaces.core :as workspaces])
   (:import
-   (clojure.lang ExceptionInfo)))
+   (clojure.lang ExceptionInfo)
+   (java.nio.charset StandardCharsets)
+   (java.util UUID)))
 
 (set! *warn-on-reflection* true)
+
+(defn request-id
+  "The `{{request.id}}` of a call by the user with `user-id`: a name-based UUID of `<user-id>:<client UUID>`, the client
+  UUID being `client-request-id`, the `X-Metabase-Request-Id` header, when that is a canonical 8-4-4-4-12 UUID, and a
+  fresh one otherwise.
+  One logical submission, retried, keeps its id, and no two users share one."
+  [user-id client-request-id]
+  (let [client (or (when (u/uuid-string? client-request-id) (parse-uuid client-request-id))
+                   (random-uuid))]
+    (str (UUID/nameUUIDFromBytes (.getBytes (str user-id ":" client) StandardCharsets/UTF_8)))))
 
 (defn- not-allowed []
   (http-request/error 403 "not-allowed" (tru "This action can''t be run here.")))
 
 (defn- check-grant
-  "Throws a 403 `not-allowed` unless there is a current user and `opts` hold the grant `:admin-test`, which only the
-  endpoint that checks it sets."
-  [{:keys [http-grant]}]
+  "Throws a 403 `not-allowed` unless there is a current user and `opts` hold a grant: `:data-app` with a saved app, or
+  `:admin-test`, which only the endpoint that checks it sets."
+  [{:keys [http-grant data-app]}]
   ;; never `api/*is-superuser?*`: the public endpoints run as an admin
-  (when-not (and api/*current-user-id* (= :admin-test http-grant))
+  (when-not (and api/*current-user-id*
+                 (case http-grant
+                   :data-app   (some? (:id data-app))
+                   :admin-test true
+                   false))
     (throw (not-allowed))))
 
 (defn- current-user
@@ -53,20 +69,29 @@
         prepared (http-request/prepare request ctx (merge identity-claims {:secrets secrets :user user :trace trace}))]
     {:result (http-request/call! prepared response {:trace trace})}))
 
+(def ^:private viewer-messages
+  "What a user who isn't an admin reads in place of the message of an error with each code, which names what is set up
+  on the instance."
+  {"not-configured"   (deferred-tru "This action isn''t set up on this instance.")
+   "host-not-allowed" (deferred-tru "This action calls a host that this instance doesn''t allow.")})
+
 (defn- client-error
-  "`e`, an error with an `:error-code`, as the execute endpoints answer it."
+  "`e`, an error with an `:error-code`, as the execute endpoints answer it, with the message of [[viewer-messages]] for
+  a user who isn't an admin."
   [^ExceptionInfo e]
-  (let [data    (ex-data e)
-        message (ex-message e)]
+  (let [{:keys [error-code] :as data} (ex-data e)
+        message (if-let [generic (and (not api/*is-superuser?*) (viewer-messages error-code))]
+                  (str generic)
+                  (ex-message e))]
     ;; `e` is the cause for the server log; the API error handling sends no cause of a non-500 error
     (ex-info message
-             (-> (select-keys data [:status-code :error-code :errors])
-                 (assoc :message message))
+             (-> (select-keys data [:status-code :error-code :upstream-status :errors])
+                 (assoc :message message :response/keys #{:upstream-status}))
              e)))
 
 (defn- execute-traced!
   "[[execute!]], recording in `trace`, a volatile or nil, what [[call!]] records."
-  [action request-parameters opts trace]
+  [action request-parameters {:keys [http-grant data-app client-request-id] :as opts} trace]
   (check-grant opts)
   (try
     (let [{:keys [definition variable-defaults]}      (resolve/resolve-action action)
@@ -74,7 +99,7 @@
           values     (parameter/request-values parameters request-parameters (http-request/path-parameter-names request))
           names      (http-request/template-names request)
           user       (current-user (or (contains? (:user names) "groups") (:sign_identity request)))
-          id         (str (random-uuid))
+          id         (request-id (:id user) (when (= :data-app http-grant) client-request-id))
           secrets    (http-request/secret-values service (:secrets names))
           supplied   (select-keys values (keys request-parameters))
           called     (actions/with-audited-execution
@@ -95,10 +120,11 @@
                                                                    (http-request/variable-values service (:variables names)))
                                                  :secrets   (update-vals secrets :value)
                                                  :request   {"id" id}
+                                                 :app       {"slug" (:slug data-app) "entity_id" (:entity_id data-app)}
                                                  :action    {"entity_id" (:entity_id action)}}
                                :secrets         secrets
                                :user            user
-                               :identity-claims {:action (:entity_id action) :request-id id}
+                               :identity-claims {:app (:slug data-app) :action (:entity_id action) :request-id id}
                                :trace           trace}))]
       (:result called))
     (catch ExceptionInfo e
@@ -107,9 +133,9 @@
 (defenterprise execute!
   "Run the HTTP `action` with `request-parameters` under the `:http-grant` in `opts` that its endpoint checked, and
   return the `result` fields its response declares. Each call past its parameters records one audit row. Throws a 403
-  `not-allowed`, a 400 `invalid-parameters`, `not-configured` or `host-not-allowed`, a 400
+  `not-allowed`, a 400 `invalid-parameters`, `not-configured` or `host-not-allowed` (generic for a non-admin), a 400
   `upstream-rejected`, a 502 `upstream-unavailable`, `upstream-invalid-response` or `upstream-response-too-large`, or a
-  504 `upstream-timeout`, with `:errors` where they apply."
+  504 `upstream-timeout`, with `:upstream-status` or `:errors` where they apply."
   :feature :data-apps
   [action request-parameters opts]
   (execute-traced! action request-parameters opts nil))

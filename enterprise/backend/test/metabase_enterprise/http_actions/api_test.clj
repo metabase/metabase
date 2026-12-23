@@ -207,6 +207,12 @@
      (http-actions.tu/request-discount) http-actions.tu/approved
      (fn [action _requests]
        (snowplow-test/with-fake-snowplow-collector
+         (testing "from a data app"
+           (http-actions.tu/call! :rasta 200 action)
+           (let [[data :as events] (action-events!)]
+             (is (= [{"event" "action_executed" "source" "data_app" "type" "http_action" "action_id" (:id action)}]
+                    events))
+             (is (nil? (snowplow-test/schema-violation :snowplow/action data)))))
          (testing "from the test of a saved action, and of a draft, which has no id"
            (test-run :crowberto 200 {:action_id (:id action) :parameters params})
            (test-run :crowberto 200 {:action (draft) :parameters params})
