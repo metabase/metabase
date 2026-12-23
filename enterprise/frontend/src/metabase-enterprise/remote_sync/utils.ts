@@ -20,7 +20,7 @@ type RemoteSyncItemCollection = Pick<
 >;
 
 export type RemoteSyncItemTable = Pick<Table, "id" | "name" | "display_name"> &
-  Partial<Pick<Table, "collection">>;
+  Partial<Pick<Table, "collection" | "schema">>;
 
 export type RemoteSyncItemSection = {
   key: string;

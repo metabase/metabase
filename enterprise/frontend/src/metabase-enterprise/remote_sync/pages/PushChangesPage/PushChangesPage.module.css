@@ -1,0 +1,58 @@
+.review {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border-block: 1px solid var(--mb-color-border-neutral);
+}
+
+.treePane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 22rem;
+  min-width: 16rem;
+  max-width: 50%;
+  min-height: 0;
+  border-right: 1px solid var(--mb-color-border-neutral);
+
+  /* :active keeps the color while the pointer is ahead of the border during a drag */
+  &:has(> .resizeHandle:hover),
+  &:has(> .resizeHandle:active) {
+    border-right-color: var(--mb-color-border-strong);
+  }
+}
+
+.resizeHandle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -0.375rem;
+  width: 0.625rem;
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* A drag can go anywhere on the page, so nothing on it can be selected until the drag ends */
+body:has(.resizeHandle:active) * {
+  user-select: none;
+}
+
+.treeScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.detailsPane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.footer {
+  flex-shrink: 0;
+  max-height: 50%;
+  overflow-y: auto;
+}

@@ -82,6 +82,7 @@ const PATHS_WITHOUT_NAVBAR = [
   /^\/auth/,
   /^\/data-studio/,
   /^\/monitor/,
+  new RegExp(`^${Urls.pushChanges()}`),
   new RegExp(`^${EMBEDDING_HUB_PATH_PREFIX}`),
   // Data apps run full-page with their own custom chrome (a hover-down panel),
   // so neither the left navbar nor the top app bar should be shown.

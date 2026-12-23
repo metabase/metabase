@@ -26,6 +26,7 @@ type PluginRemoteSync = {
   SettingsModal: ComponentType<RemoteSyncSettingsModalProps>;
   SetupMenuItem: ComponentType<RemoteSyncSetupMenuItemProps>;
   WorktreesNavItem: ComponentType<RemoteSyncWorktreesNavItemProps>;
+  getRoutes: () => ReactNode;
   getDataStudioRoutes: () => ReactNode;
   AppBarControls: ComponentType;
 };
@@ -37,6 +38,7 @@ const getDefaultPluginRemoteSync = (): PluginRemoteSync => ({
   SettingsModal: PluginPlaceholder,
   SetupMenuItem: PluginPlaceholder,
   WorktreesNavItem: PluginPlaceholder,
+  getRoutes: () => null,
   getDataStudioRoutes: () => null,
   AppBarControls: PluginPlaceholder,
 });

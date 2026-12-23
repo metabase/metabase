@@ -31,9 +31,16 @@ type SyncTaskModalProps = {
   title: string;
   taskId: RemoteSyncTaskId;
   onClose: () => void;
+  /** Called instead of `onClose` when the task succeeds. */
+  onSuccess?: () => void;
 };
 
-export function SyncTaskModal({ title, taskId, onClose }: SyncTaskModalProps) {
+export function SyncTaskModal({
+  title,
+  taskId,
+  onClose,
+  onSuccess = onClose,
+}: SyncTaskModalProps) {
   return (
     <Modal
       opened
@@ -44,7 +51,11 @@ export function SyncTaskModal({ title, taskId, onClose }: SyncTaskModalProps) {
       onClose={onClose}
     >
       <FocusTrap.InitialFocus />
-      <SyncTaskModalBody taskId={taskId} onClose={onClose} />
+      <SyncTaskModalBody
+        taskId={taskId}
+        onClose={onClose}
+        onSuccess={onSuccess}
+      />
     </Modal>
   );
 }
@@ -52,10 +63,15 @@ export function SyncTaskModal({ title, taskId, onClose }: SyncTaskModalProps) {
 type SyncTaskModalBodyProps = {
   taskId: RemoteSyncTaskId;
   onClose: () => void;
+  onSuccess: () => void;
 };
 
-function SyncTaskModalBody({ taskId, onClose }: SyncTaskModalBodyProps) {
-  const { task, isLoading, error } = useSyncTask(taskId, onClose);
+function SyncTaskModalBody({
+  taskId,
+  onClose,
+  onSuccess,
+}: SyncTaskModalBodyProps) {
+  const { task, isLoading, error } = useSyncTask(taskId, onSuccess);
 
   if (isLoading || error != null) {
     return <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />;

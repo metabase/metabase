@@ -37,6 +37,7 @@ import { CollectionPermissionsModal } from "metabase/permissions";
 import {
   PLUGIN_COLLECTION_CLEANUP,
   PLUGIN_DATA_APPS,
+  PLUGIN_REMOTE_SYNC,
   PLUGIN_TABLE_EDITING,
   PLUGIN_TENANTS,
 } from "metabase/plugins";
@@ -290,6 +291,8 @@ export const getRoutes = (store: AppStore): RouteObject[] => [
               ...(PLUGIN_DATA_APPS.isEnabled
                 ? toRouteObjects(PLUGIN_DATA_APPS.getRoutes(IsAdmin))
                 : []),
+
+              ...toRouteObjects(PLUGIN_REMOTE_SYNC.getRoutes()),
 
               // The global all hands routes, things in here are for all the folks
               { path: "/", lazy: landingPage },

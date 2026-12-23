@@ -7,7 +7,7 @@ import { SettingsNavItem } from "./components/SettingsNavItem";
 import { SettingsPage } from "./components/SettingsPage";
 import { SetupMenuItem } from "./components/SetupMenuItem";
 import { WorktreesNavItem } from "./components/WorktreesNavItem";
-import { getDataStudioRoutes } from "./routes";
+import { getDataStudioRoutes, getRoutes } from "./routes";
 
 export function initializePlugin() {
   if (hasPremiumFeature("remote_sync")) {
@@ -17,6 +17,7 @@ export function initializePlugin() {
     PLUGIN_REMOTE_SYNC.SettingsModal = SettingsModal;
     PLUGIN_REMOTE_SYNC.SetupMenuItem = SetupMenuItem;
     PLUGIN_REMOTE_SYNC.WorktreesNavItem = WorktreesNavItem;
+    PLUGIN_REMOTE_SYNC.getRoutes = getRoutes;
     PLUGIN_REMOTE_SYNC.getDataStudioRoutes = getDataStudioRoutes;
     PLUGIN_REMOTE_SYNC.AppBarControls = AppBarControls;
   }

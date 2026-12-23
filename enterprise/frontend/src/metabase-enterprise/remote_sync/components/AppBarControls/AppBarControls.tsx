@@ -9,6 +9,8 @@ import {
   getIsSyncUiVisible,
 } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
+import { useNavigate } from "metabase/router";
+import * as Urls from "metabase/urls";
 import {
   useImportChangesMutation,
   useLazyGetRemoteSyncIsDirtyQuery,
@@ -18,14 +20,10 @@ import { trackPullChanges } from "../../analytics";
 import { SyncTaskModal } from "../SyncTaskModal";
 
 import { PullModal } from "./PullModal";
-import { PushModal } from "./PushModal";
 import { SyncMenu } from "./SyncMenu";
 import type { SyncTask } from "./types";
 
-type ControlsModal =
-  | { type: "push" }
-  | { type: "pull" }
-  | { type: "task"; task: SyncTask };
+type ControlsModal = { type: "pull" } | { type: "task"; task: SyncTask };
 
 export function AppBarControls() {
   const isVisible = useSelector(getIsSyncUiVisible);
@@ -44,6 +42,7 @@ type ControlsProps = {
 
 function Controls({ branch }: ControlsProps) {
   const canPush = useSelector(getCanPush);
+  const navigate = useNavigate();
   const [modal, setModal] = useState<ControlsModal | null>(null);
   const [checkIsDirty] = useLazyGetRemoteSyncIsDirtyQuery();
   const [importChanges, { isLoading: isPulling }] = useImportChangesMutation();
@@ -98,12 +97,7 @@ function Controls({ branch }: ControlsProps) {
         branch={branch}
         canPush={canPush}
         onPull={handlePull}
-        onPush={() => setModal({ type: "push" })}
-      />
-      <PushModal
-        opened={modal?.type === "push"}
-        onTaskStarted={handleTaskStarted}
-        onClose={handleClose}
+        onPush={() => navigate(Urls.pushChanges())}
       />
       <PullModal
         opened={modal?.type === "pull"}

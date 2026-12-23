@@ -51,7 +51,7 @@ function PushMenuItem({ onClick }: SyncMenuItemProps) {
       disabled={isFetching || !data?.is_dirty}
       onClick={onClick}
     >
-      {t`Push changes`}
+      {t`Review and push changes`}
     </Menu.Item>
   );
 }
