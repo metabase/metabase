@@ -136,6 +136,37 @@
           (deliver release-check true)
           (deref first-check 5000 ::timed-out))))))
 
+(deftest ^:synchronized queued-forced-checks-share-a-fresh-marker-read-test
+  (mt/discard-setting-changes [test-setting-1]
+    (setting-test/test-setting-1! "this instance")
+    (mdb/with-application-db (assoc (mdb/app-db) :id (- (inc (rand-int Integer/MAX_VALUE))))
+      (setting.cache/restore-cache!)
+      (with-open [conn (open-another-instance-connection)]
+        (write-as-another-instance! conn {"test-setting-1" "another instance"} "2000-01-01 00:00:00"))
+      (let [^ReentrantLock restore-lock (:restore-lock (setting.cache/current-state))
+            marker-reads  (atom 0)
+            setting-value (mt/original-fn #'settings.db/setting-value)]
+        (mt/with-dynamic-fn-redefs [settings.db/setting-value (fn [k]
+                                                                (when (= k setting.cache/settings-last-updated-key)
+                                                                  (swap! marker-reads inc))
+                                                                (setting-value k))]
+          (with-redefs [setting.cache/force-restore-lock-timeout-ms 10000]
+            (.lock restore-lock)
+            (let [checks (try
+                           (let [checks (vec (repeatedly 2 #(future (setting.cache/force-restore-cache!))))]
+                             (is (true? (u/poll {:thunk       #(= 2 (.getQueueLength restore-lock))
+                                                 :done?       true?
+                                                 :timeout-ms  5000
+                                                 :interval-ms 5}))
+                                 "both callers are waiting before either check starts")
+                             checks)
+                           (finally
+                             (.unlock restore-lock)))]
+              (is (= {:reloaded 1, :unchanged 1}
+                     (frequencies (map #(deref % 5000 ::timed-out) checks))))
+              (is (= 1 @marker-reads) "the queued callers share one DB marker read")
+              (is (= "another instance" (setting-test/test-setting-1))))))))))
+
 (deftest ordinary-read-does-not-wait-for-a-restore-test
   (mt/discard-setting-changes [test-setting-1]
     (setting-test/test-setting-1! "cached")

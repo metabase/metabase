@@ -1704,7 +1704,7 @@
 
 ;;; ------------------------------------- Reading another instance's changes ----------------------------------------
 
-(deftest provider-requests-fail-when-settings-cannot-be-checked-test
+(deftest ^:synchronized provider-requests-fail-when-settings-cannot-be-checked-test
   (mt/with-temporary-setting-values [llm-providers [(connection "busy-anthropic" "anthropic" {:api-key "sk-ant-old"})
                                                     (connection "metabase" "metabase")]]
     (mt/with-temporary-raw-setting-values [llm-metabot-provider "metabase/anthropic/claude-sonnet-4-6"
@@ -1723,16 +1723,17 @@
                                     llm.api.provider/cancel-managed-ai-subscription! (fn [] (swap! calls conj :cancel))]
           (.lock restore-lock)
           (try
-            (let [requests (future
-                             (mt/user-http-request :crowberto :get 503 "llm/providers")
-                             (mt/user-http-request :crowberto :get 503 "llm/models")
-                             (mt/user-http-request :crowberto :post 503 "llm/providers"
-                                                   {:type "openai" :config {:api-key "sk-new"}})
-                             (mt/user-http-request :crowberto :put 503 "llm/providers/busy-anthropic"
-                                                   {:config {:api-key "sk-ant-new"}})
-                             (mt/user-http-request :crowberto :delete 503 "llm/providers/metabase")
-                             :done)]
-              (is (= :done (deref requests 20000 ::timed-out))))
+            (with-redefs [setting.cache/force-restore-lock-timeout-ms 25]
+              (let [requests (future
+                               (mt/user-http-request :crowberto :get 503 "llm/providers")
+                               (mt/user-http-request :crowberto :get 503 "llm/models")
+                               (mt/user-http-request :crowberto :post 503 "llm/providers"
+                                                     {:type "openai" :config {:api-key "sk-new"}})
+                               (mt/user-http-request :crowberto :put 503 "llm/providers/busy-anthropic"
+                                                     {:config {:api-key "sk-ant-new"}})
+                               (mt/user-http-request :crowberto :delete 503 "llm/providers/metabase")
+                               :done)]
+                (is (= :done (deref requests 20000 ::timed-out)))))
             (finally
               (.unlock restore-lock))))
         (is (empty? @calls) "no credential checks, model listings, or subscription cancellations")

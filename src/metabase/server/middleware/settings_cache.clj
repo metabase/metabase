@@ -22,26 +22,18 @@
       (setting/force-restore-cache!))))
 
 (defn- maybe-set-settings-last-updated-cookie
-  [cookie-checked? unchecked-marker response]
+  [cookie-checked? response]
   (if (or cookie-checked?
           (-> response :mb/cookies :cookie/settings-cache-timestamp))
-    (let [marker (do
-                   ;; A setting written in a transaction leaves a check due after the commit.
-                   (when-not cookie-checked?
-                     (setting/restore-cache-if-needed!))
-                   (setting/cached-marker))]
-      (cond
-        ;; When a check was skipped, do not send the same unverified marker back after a write.
-        (and marker (not= marker unchecked-marker))
-        (response/set-cookie (update response :mb/cookies dissoc :cookie/settings-cache-timestamp)
-                             settings-last-updated-cookie-name
-                             marker
-                             cookie-options)
-
-        (and cookie-checked? (nil? marker))
+    ;; A transactional write can commit a new marker without updating the cached one.
+    (if-let [marker (setting/stored-marker)]
+      (response/set-cookie (update response :mb/cookies dissoc :cookie/settings-cache-timestamp)
+                           settings-last-updated-cookie-name
+                           marker
+                           cookie-options)
+      (if cookie-checked?
         (response/set-cookie response settings-last-updated-cookie-name "" (assoc cookie-options :max-age 0))
-
-        :else response))
+        response))
     response))
 
 (defn wrap-settings-cache-check
@@ -51,9 +43,8 @@
   ;; The cookie carries the marker of a setting change from the instance that made it to the instance that serves the
   ;; user's next request, so that instance sees the change without waiting for the periodic check.
   (fn [request respond raise]
-    (let [check-result     (check-settings-cache-if-cookie-differs! request)
-          cookie-checked?  (contains? #{:unchanged :reloaded} check-result)
-          unchecked-marker (when (= :not-checked check-result) (setting/cached-marker))]
+    (let [check-result    (check-settings-cache-if-cookie-differs! request)
+          cookie-checked? (contains? #{:unchanged :reloaded} check-result)]
       (handler request
-               (comp respond #(maybe-set-settings-last-updated-cookie cookie-checked? unchecked-marker %))
+               (comp respond #(maybe-set-settings-last-updated-cookie cookie-checked? %))
                raise))))
