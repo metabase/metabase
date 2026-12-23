@@ -150,6 +150,15 @@
   [fields-by-table]
   fields-by-table)
 
+(defn remove-sandboxed-fields
+  "Those of `fields`, Fields of any Tables, that the sandboxes of the current user show, in their order."
+  [fields]
+  (let [visible-ids (into #{}
+                          (comp (mapcat val) (map :id))
+                          (batch-filter-sandboxed-fields
+                           (update-vals (group-by :table_id fields) (partial mapv #(select-keys % [:id :name])))))]
+    (filterv (comp visible-ids :id) fields)))
+
 (defenterprise current-user-can-manage-schema-metadata?
   "Returns a boolean whether the current user has permission to edit table metadata for any tables in the schema.
   On OSS, this is only available to admins."
