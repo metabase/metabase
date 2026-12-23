@@ -57,3 +57,28 @@ export function joinTables(baseTable: string, joinTable: string) {
   selectFromPopover(XV_DATABASE_NAME);
   selectFromPopover(joinTable);
 }
+
+type FilterBarFilter = Parameters<typeof H.addFilterBarFilter>[0];
+
+/**
+ * Adds a filter in the filter step of the notebook. Versions with the filter bar get `filterBarFilter`; older
+ * versions open the filter picker, and `addFilterPickerFilter` adds the same filter in it.
+ */
+export function addNotebookFilter({
+  filterBarFilter,
+  addFilterPickerFilter,
+}: {
+  filterBarFilter: FilterBarFilter;
+  addFilterPickerFilter: () => void;
+}) {
+  H.getNotebookStep("filter").then(($step) => {
+    const $filterBar = $step.find("[data-testid=notebook-filter-bar]");
+    if ($filterBar.length > 0) {
+      cy.wrap($filterBar).find(".ProseMirror").focus();
+      H.addFilterBarFilter(filterBarFilter);
+    } else {
+      cy.wrap($step).findByText("Add filters to narrow your answer").click();
+      addFilterPickerFilter();
+    }
+  });
+}

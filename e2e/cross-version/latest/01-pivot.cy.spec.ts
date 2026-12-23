@@ -19,14 +19,20 @@ describe("Cross-version questions - pivot", () => {
     cy.log(
       "-- Add filter: Narrow down the states that start with K (only two) --",
     );
-    H.getNotebookStep("filter")
-      .findByText("Add filters to narrow your answer")
-      .click();
-    X.selectFromPopover("State");
-    cy.findByLabelText("Filter operator").click();
-    X.selectFromPopover("Starts with");
-    cy.findByLabelText("Filter value").type("K").blur();
-    cy.button("Add filter").click();
+    X.addNotebookFilter({
+      filterBarFilter: {
+        column: "State",
+        operator: "starts with",
+        values: ["K"],
+      },
+      addFilterPickerFilter: () => {
+        X.selectFromPopover("State");
+        cy.findByLabelText("Filter operator").click();
+        X.selectFromPopover("Starts with");
+        cy.findByLabelText("Filter value").type("K").blur();
+        cy.button("Add filter").click();
+      },
+    });
 
     cy.log("-- Add aggregation --");
     H.addSummaryField({ metric: "Count of rows" });
