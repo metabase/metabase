@@ -337,6 +337,8 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
     : null;
   const isFrameShown = frameKey != null && shownFrameKey === frameKey;
   const isLoading = !refusal && !isEnded && !isFrameShown;
+  // Kept open in state, so the panel comes back when the preview starts again
+  const isExplainShown = isExplainOpen && !isEnded;
 
   return (
     <>
@@ -357,7 +359,8 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
                 getLinkText(ALL_COLLECTIONS_ITEM),
               )
             }
-            isExplainOpen={isExplainOpen}
+            isExplainOpen={isExplainShown}
+            isExplainDisabled={isEnded}
             onToggleExplain={() => setIsExplainOpen((isOpen) => !isOpen)}
           />
         )}
@@ -401,7 +404,7 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
           )}
         </Box>
       </Flex>
-      {!refusal && isExplainOpen && (
+      {!refusal && isExplainShown && (
         <ExplainAccess
           // Another person or group starts the panel over: no open reason, every fold closed
           key={`${targetKind}:${targetId}`}

@@ -23,6 +23,7 @@ interface PreviewToolbarProps {
   onOpen: (item: string, linkText: string) => void;
   onGoHome: () => void;
   isExplainOpen: boolean;
+  isExplainDisabled: boolean;
   onToggleExplain: () => void;
 }
 
@@ -34,6 +35,7 @@ export function PreviewToolbar({
   onOpen,
   onGoHome,
   isExplainOpen,
+  isExplainDisabled,
   onToggleExplain,
 }: PreviewToolbarProps) {
   // Dark mode keeps the bright yellow, where the warning surface would be a dark mustard
@@ -94,6 +96,7 @@ export function PreviewToolbar({
           className={isExplainOpen ? undefined : S.toolbarButton}
           variant={isExplainOpen ? "filled" : "default"}
           aria-pressed={isExplainOpen}
+          disabled={isExplainDisabled}
           onClick={onToggleExplain}
         >{t`Explain access`}</Button>
       </Flex>

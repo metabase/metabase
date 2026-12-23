@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import {
   setupCardEndpoints,
+  setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
   setupGroupTableAccessPoliciesEndpoint,
   setupGroupsEndpoint,
@@ -37,6 +38,7 @@ import type {
 } from "metabase-types/api";
 import {
   createMockCard,
+  createMockCollection,
   createMockDatabase,
   createMockGroup,
   createMockTenant,
@@ -815,6 +817,45 @@ describe("PreviewAccessPage", () => {
       expect(screen.getByRole("button", { name: "Preview again" })).toHaveStyle(
         { marginTop: "var(--mantine-spacing-lg)" },
       );
+    });
+
+    it("hides Explain access and disables its button until the preview starts again", async () => {
+      jest.useFakeTimers({ advanceTimers: true });
+      setupCollectionByIdEndpoint({
+        collections: [createMockCollection({ id: 5 })],
+      });
+      setupPermissionDebugEndpoints({ "collection/read": createAnswer() });
+      setup({ initialRoute: `${PAGE_PATH}?group=4&item=collection/5` });
+      await getFrame("Sales");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Explain access" }),
+      );
+      expect(
+        await screen.findByRole("heading", { name: "Explain access" }),
+      ).toBeInTheDocument();
+
+      act(() => {
+        jest.advanceTimersByTime(TEN_MINUTES_MS);
+      });
+
+      const previewAgain = await screen.findByRole("button", {
+        name: "Preview again",
+      });
+      expect(
+        screen.queryByRole("heading", { name: "Explain access" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Explain access" }),
+      ).toBeDisabled();
+
+      await userEvent.click(previewAgain);
+
+      expect(
+        await screen.findByRole("heading", { name: "Explain access" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Explain access" }),
+      ).toBeEnabled();
     });
 
     it("removes the frame, and previews the same person at the same question again", async () => {
