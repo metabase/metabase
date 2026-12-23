@@ -229,7 +229,7 @@ nav: false
 - The same endpoints report an archive in which two or more files hold the same entity. Before, they used one of the
   files and ignored the others. Lint returns `status` `failed` with a `duplicate-entity` error for each of the files,
   `/normalize` returns `422 Unprocessable Entity`, and an import fails. An import with `continue_on_error` logs a
-  warning and loads none of the files.
+  warning, loads none of those files, and loads the rest of the archive.
 
 ## Metabase 0.66.4
 

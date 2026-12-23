@@ -718,8 +718,8 @@
 
 (mu/defn run-adhoc-test! :- ::data-testing.schema/run-result
   "Run a test with `definition` against `subject`, a `subject-type`, as [[run-test!]] runs a saved test, and return
-  each expectation's result. Records nothing and sends no event. `privilege-verdicts` caches each Database's
-  table-privilege verdict: pass one atom to all the runs of a batch, so that each Database's privileges are read once.
+  each expectation's result. Records nothing and sends no event. `privilege-verdicts` is an atom in which the runs of
+  action tests keep each Database's table-privilege verdict. A test of another type does not read it.
 
   Throws as [[run-test!]] does."
   [subject-type       :- ::data-testing.subject/subject-type
