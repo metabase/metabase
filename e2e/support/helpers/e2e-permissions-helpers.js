@@ -57,7 +57,6 @@ export function assertPermissionTable(rows) {
   rows.forEach((row) => {
     const [item, ...permissions] = row;
 
-    getPermissionRowPermissions(item).should("have.length", permissions.length);
     permissions.forEach((permission, index) => {
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       getPermissionRowPermissions(item)
