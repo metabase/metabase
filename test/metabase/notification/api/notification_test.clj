@@ -24,7 +24,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec]
+   [recognitum.core :as rek]
    [toucan2.core :as t2])
   (:import
    (metabase.notification.write CreatorChanges)))
@@ -114,12 +114,12 @@
               draft  (api.notification/create-draft body actor)
               create (u.rec/seal! draft notification.write/messages)]
           (testing "a draft of a write, or a sealed value of another write type, is refused with a 500"
-            (is (= [500 "Expected a sealed metabase.notification.write.NotificationWrite, not a draft: seal it with rec/seal"]
+            (is (= [500 "Expected a sealed metabase.notification.write.NotificationWrite, not a draft: seal it with rek/seal"]
                    (refusal #(api.notification/create-notification! draft))
                    (refusal #(api.notification/send-unsaved-notification! draft))))
             (is (= [500 "Expected a sealed metabase.notification.write.NotificationWrite, not a metabase.notification.write.CreatorChanges"]
                    (refusal #(api.notification/create-notification!
-                              (rec/seal (assoc (rec/draft CreatorChanges) ::notification.write/changes []))))))
+                              (rek/seal (assoc (rek/draft CreatorChanges) ::notification.write/changes []))))))
             (is (not (t2/exists? :model/NotificationCard :card_id card-id))))
           (testing "a write of a new notification is refused as an update"
             (is (= [500 "Expected a write of an existing notification, not of a new one"]

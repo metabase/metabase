@@ -11,7 +11,7 @@
    [metabase.query-permissions.core :as query-perms]
    [metabase.test :as mt]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec]
+   [recognitum.core :as rek]
    [toucan2.core :as t2]))
 
 (defn- insert-database-with-tables!
@@ -156,7 +156,7 @@
                                                              :recipients [{:id (mt/user->id :rasta)}]}]
                                             :creator_id    (mt/user->id :rasta)}
                                            (pulse.api/create-draft (models.notification/current-viewer))
-                                           (rec/check ::pulse.write/cards-readable)
+                                           (rek/check ::pulse.write/cards-readable)
                                            true?)))]
             (is (true? (cards-readable? (map attached full-cards))))
             (is (false? (cards-readable? (map attached (conj (vec full-cards) none-card)))))

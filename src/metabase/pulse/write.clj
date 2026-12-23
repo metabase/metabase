@@ -18,7 +18,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.malli :as mrec]
-   [recognitum.core :as rec]
+   [recognitum.core :as rek]
    [toucan2.core :as t2])
   (:import
    (metabase.pulse.stored StoredPulse)))
@@ -113,15 +113,15 @@
 
 ;;; ------------------------------------------ Checks of what a send reads ------------------------------------------
 
-(rec/defchecks subscription-content
+(rek/defchecks subscription-content
   "Checks of the cards, attachments and parameters that a subscription adds, and of the addresses given for users."
   [actor claimed-emails added-cards added-parameters dashboard-id]
-  rec/checks
+  rek/checks
   ^::u.rec/not-found
   (cards-on-file []
                  "each card the write adds exists"
                  (let [ids   (vec (distinct (map :id added-cards)))
-                       cards (rec/fetch-each pulse.db/cards-by-id ids)]
+                       cards (rek/fetch-each pulse.db/cards-by-id ids)]
                    (every? #(some? (get cards %)) ids)))
 
   ^::u.rec/permission
@@ -129,14 +129,14 @@
                         "each address the request gives for a user is that user's address"
                         (let [ids (vec (keys claimed-emails))]
                           (or (empty? ids)
-                              (let [emails (rec/fetch-each pulse.db/user-emails-by-id ids)]
+                              (let [emails (rek/fetch-each pulse.db/user-emails-by-id ids)]
                                 (u.rec/every-or-failing :mismatched #(= (get claimed-emails %) #{(get emails %)}) ids)))))
 
   ^::u.rec/permission
   (cards-readable [cards-on-file]
                   "the actor can read each card the write adds, and the attachments it asks for"
                   (let [added    (vec added-cards)
-                        cards    (rec/fetch-each pulse.db/cards-by-id (vec (distinct (map :id added))))
+                        cards    (rek/fetch-each pulse.db/cards-by-id (vec (distinct (map :id added))))
                         readable (into #{} (map :id) (mi/readable (vals cards)))]
                     (u.rec/every-or-failing :unreadable
                                             #(and (contains? readable (:id %))
@@ -153,13 +153,13 @@
     (let [added (vec (sort added-parameters))]
       (or (empty? added)
           (nil? dashboard-id)
-          (let [known (into #{} (map (comp str :id)) (:parameters (rec/fetch pulse.db/dashboard-rows-by-id dashboard-id)))]
+          (let [known (into #{} (map (comp str :id)) (:parameters (rek/fetch pulse.db/dashboard-rows-by-id dashboard-id)))]
             (or (every? known added)
                 {:unknown (vec (remove known added)) :known (vec (sort known))}))))))
 
 ;;; ------------------------------------------- Subscription write -------------------------------------------
 
-(rec/defproven SubscriptionWrite [actor stored existing claimed-emails]
+(rek/defproven SubscriptionWrite [actor stored existing claimed-emails]
   delivery/acting
   (actor [] actor)
 
@@ -178,7 +178,7 @@
   (added-parameters [] (delivery/added parameter-ids (stored/stored->map stored) existing))
   (dashboard-id [] (:dashboard_id (stored/stored->map stored)))
 
-  rec/checks
+  rek/checks
   (actor [] (and (map? actor) (pos-int? (:id actor))))
   (stored [] (instance? StoredPulse stored))
   (existing [] (or (nil? existing) (map? existing)))
@@ -200,13 +200,13 @@
   (dashboard-on-file []
                      "a new subscription's dashboard exists"
                      (let [id (new-dashboard-id stored existing)]
-                       (or (nil? id) (some? (rec/fetch pulse.db/dashboard-rows-by-id id)))))
+                       (or (nil? id) (some? (rek/fetch pulse.db/dashboard-rows-by-id id)))))
 
   ^::u.rec/permission
   (dashboard-readable [dashboard-on-file]
                       "the actor can read a new subscription's dashboard"
                       (let [id (new-dashboard-id stored existing)]
-                        (or (nil? id) (may-read-dashboard? (rec/fetch pulse.db/dashboard-rows-by-id id)))))
+                        (or (nil? id) (may-read-dashboard? (rek/fetch pulse.db/dashboard-rows-by-id id)))))
 
   ^::u.rec/permission
   (collection-writable [dashboard-on-file]
@@ -225,7 +225,7 @@
         (nil? id)                   true
         (some? collection_position) {:collection_position collection_position}
         (nil? collection_id)        true
-        :else                       (let [dashboard-collection-id (:collection_id (rec/fetch pulse.db/dashboard-rows-by-id id))]
+        :else                       (let [dashboard-collection-id (:collection_id (rek/fetch pulse.db/dashboard-rows-by-id id))]
                                       (or (= collection_id dashboard-collection-id)
                                           {:collection-id collection_id :dashboard-collection-id dashboard-collection-id})))))
 
@@ -282,7 +282,7 @@
   `request-channels` are the channels the request gives, whose addresses for users are checked against the users' own.
   The stored subscription in the draft is sealed: throws an HTTP error when it fails a check."
   [actor pulse existing request-channels]
-  (assoc (rec/draft SubscriptionWrite)
+  (assoc (rek/draft SubscriptionWrite)
          ::actor          actor
          ::stored         (u.rec/seal! (stored/stored-pulse-draft pulse) messages)
          ::existing       existing
@@ -325,7 +325,7 @@
 
 ;;; ------------------------------------------------ Test send ------------------------------------------------
 
-(rec/defproven TestSend [actor pulse]
+(rek/defproven TestSend [actor pulse]
   delivery/acting
   (actor [] actor)
 
@@ -344,7 +344,7 @@
   (added-parameters [] (set (parameter-ids pulse)))
   (dashboard-id [] (:dashboard_id pulse))
 
-  rec/checks
+  rek/checks
   (actor [] (and (map? actor) (pos-int? (:id actor))))
   (pulse [] (map? pulse))
 
@@ -363,13 +363,13 @@
   (dashboard-readable [may-subscribe]
                       "the actor can read the dashboard that `:dashboard_id` names; an id that names none fails alike"
                       (let [id (:dashboard_id pulse)]
-                        (or (nil? id) (may-read-dashboard? (rec/fetch pulse.db/dashboard-rows-by-id id))))))
+                        (or (nil? id) (may-read-dashboard? (rek/fetch pulse.db/dashboard-rows-by-id id))))))
 
 (defn test-draft
   "A draft of `actor`'s [[TestSend]] of `pulse`, a subscription in the API's shape. Cards without an id (placeholder
   and iframe cards) have no card to check."
   [actor pulse]
-  (assoc (rec/draft TestSend)
+  (assoc (rek/draft TestSend)
          ::actor actor
          ::pulse pulse))
 
@@ -380,11 +380,11 @@
 
 ;;; ------------------------------------------ Change of an address list ------------------------------------------
 
-(rec/defproven ChannelEmailChange [channel-id before after]
+(rek/defproven ChannelEmailChange [channel-id before after]
   delivery/emails
   (added-emails [] (vec (sort (delivery/added identity after before))))
 
-  rec/checks
+  rek/checks
   (channel-id [] (pos-int? channel-id))
   (before [] (every? string? before))
   (after [] (every? string? after)))
@@ -393,7 +393,7 @@
   "The sealed [[ChannelEmailChange]] of the channel `channel-id` from the addresses `before` to `after`. Throws an
   HTTP error when a check fails."
   [channel-id before after]
-  (u.rec/seal! (assoc (rec/draft ChannelEmailChange)
+  (u.rec/seal! (assoc (rek/draft ChannelEmailChange)
                       ::channel-id channel-id
                       ::before     (vec before)
                       ::after      (vec after))
@@ -415,5 +415,5 @@
   `:collection_position` and nothing else, written with the event options `opts`. Throws when an update holds another
   column."
   [updates opts]
-  (u.rec/seal! (assoc (rec/draft PulseStatusChanges) ::updates (vec updates) ::opts opts)
+  (u.rec/seal! (assoc (rek/draft PulseStatusChanges) ::updates (vec updates) ::opts opts)
                (u.rec/shape-messages [PulseStatusChanges])))

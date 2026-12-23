@@ -2,7 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.util.recognitum.malli :as urec.malli]
-   [recognitum.core :as rec]))
+   [recognitum.core :as rek]))
 
 (def ^:private body-runs (atom 0))
 
@@ -13,7 +13,7 @@
                            take :- :int
                            ^:optional getaway :- :string
                            note]
-  rec/checks
+  rek/checks
   (take [] "the take is not negative" (swap! body-runs inc) (<= 0 take))
   (note [] (string? note))
   (take-over-name [] (< (count name) take))
@@ -30,7 +30,7 @@
 
 (deftest schema-field-test
   (testing "control: entries that fit every schema and check make a value"
-    (is (rec/sealed? (map->Job {::name "Ocean" ::take 20 ::note "n"}))))
+    (is (rek/sealed? (map->Job {::name "Ocean" ::take 20 ::note "n"}))))
   (testing "a field's schema is its shape check; the failure data is the humanized explanation"
     (is (= {:data ["should be at least 1 character"]}
            (select-keys (get (failure {::name "" ::take 20 ::note "n"}) ::name) [:data])))))
@@ -54,7 +54,7 @@
 
 (deftest optional-field-test
   (testing "an absent optional field passes its schema"
-    (is (rec/sealed? (map->Job {::name "Ocean" ::take 20 ::note "n"}))))
+    (is (rek/sealed? (map->Job {::name "Ocean" ::take 20 ::note "n"}))))
   (testing "a present optional field must fit its schema"
     (is (contains? (failure {::name "Ocean" ::take 20 ::note "n" ::getaway 7}) ::getaway))))
 
@@ -65,7 +65,7 @@
       (is (not (contains? failed ::take-over-name))))))
 
 (deftest protocols-test
-  (testing "protocols after the checks work as in rec/defproven"
+  (testing "protocols after the checks work as in rek/defproven"
     (is (= "Ocean: 20" (describe (map->Job {::name "Ocean" ::take 20 ::note "n"}))))))
 
 (deftest refusals-test

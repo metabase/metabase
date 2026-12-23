@@ -4,25 +4,25 @@
    [malli.core :as mc]
    [metabase.util.malli.registry :as mr]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec]))
+   [recognitum.core :as rek]))
 
-(rec/defproven Row [id ^:optional label]
-  rec/checks
+(rek/defproven Row [id ^:optional label]
+  rek/checks
   (shape [] "the row has a positive id and a string label"
-    (or (and (pos-int? id) (or (not (rec/extant? label)) (string? label))) {:id id}))
+    (or (and (pos-int? id) (or (not (rek/extant? label)) (string? label))) {:id id}))
   ^::u.rec/permission
   (allowed [] "the id is allowed" (not= 13 id))
   ^::u.rec/not-found
   (on-file [] "the id is on file" (not= 404 id)))
 
-(rec/defproven Other [id]
-  rec/checks
+(rek/defproven Other [id]
+  rek/checks
   (id [] (pos-int? id)))
 
 (def ^:private runs (atom 0))
 
-(rec/defproven Counted [id]
-  rec/checks
+(rek/defproven Counted [id]
+  rek/checks
   (counted [] (swap! runs inc) (if (= 7 id) (throw (ex-info "a bug in the check" {:id id})) (pos-int? id))))
 
 (defn- thrown-data
@@ -35,72 +35,72 @@
 
 (deftest seal!-status-code-test
   (testing "control: a value that passes every check seals"
-    (is (rec/sealed? (u.rec/seal! (assoc (rec/draft Row) ::id 1) {}))))
+    (is (rek/sealed? (u.rec/seal! (assoc (rek/draft Row) ::id 1) {}))))
   (testing "a shape failure is a 400 named by the check's doc"
     (is (= {:status-code 400
             :failures    #{::shape}
             :message     "the row has a positive id and a string label"}
-           (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id -1) {})))))
+           (thrown-data #(u.rec/seal! (assoc (rek/draft Row) ::id -1) {})))))
   (testing "a failed check carrying the permission concern is a 403 with the standard message"
     (is (= {:status-code 403
             :failures    #{::allowed}
             :message     "You don't have permissions to do that."}
-           (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 13) {})))))
+           (thrown-data #(u.rec/seal! (assoc (rek/draft Row) ::id 13) {})))))
   (testing "a failed check carrying the not-found concern is a 404 with the standard message"
     (is (= {:status-code 404
             :failures    #{::on-file}
             :message     "Not found."}
-           (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 404) {})))))
+           (thrown-data #(u.rec/seal! (assoc (rek/draft Row) ::id 404) {})))))
   (testing "a message for the check wins over the standard message"
-    (is (= "not 13" (:message (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 13) {::allowed (fn [_] "not 13")})))))))
+    (is (= "not 13" (:message (thrown-data #(u.rec/seal! (assoc (rek/draft Row) ::id 13) {::allowed (fn [_] "not 13")})))))))
 
 (deftest failures-test
   (testing "the ex-data maps each failed check to its failure data"
     (is (= {::shape {:id -1}}
-           (try (u.rec/seal! (assoc (rec/draft Row) ::id -1) {})
+           (try (u.rec/seal! (assoc (rek/draft Row) ::id -1) {})
                 (catch clojure.lang.ExceptionInfo e (:failures (ex-data e))))))))
 
 (deftest seal!-message-test
   (testing "a message fn for the failed check is called with the check's failure data"
     (is (= "bad: {:id -1}"
-           (:message (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id -1)
+           (:message (thrown-data #(u.rec/seal! (assoc (rek/draft Row) ::id -1)
                                                 {::shape (fn [data] (str "bad: " data))}))))))
   (testing "an exception other than a check failure passes through"
     (is (= :recognitum/undeclared-keys
-           (:error (thrown-data #(u.rec/seal! (assoc (rec/draft Row) ::id 1 ::nope 2) {})))))
+           (:error (thrown-data #(u.rec/seal! (assoc (rek/draft Row) ::id 1 ::nope 2) {})))))
     (testing "a check that throws"
       (is (= {:id 7 :failures #{} :message "a bug in the check"}
-             (thrown-data #(u.rec/seal! (assoc (rec/draft Counted) ::id 7) {}))
-             (thrown-data #(u.rec/seal-all! [(assoc (rec/draft Counted) ::id 1) (assoc (rec/draft Counted) ::id 7)] {})))))))
+             (thrown-data #(u.rec/seal! (assoc (rek/draft Counted) ::id 7) {}))
+             (thrown-data #(u.rec/seal-all! [(assoc (rek/draft Counted) ::id 1) (assoc (rek/draft Counted) ::id 7)] {})))))))
 
 (deftest seal-runs-each-check-once-test
   (testing "the seal after the check runs no check again"
     (reset! runs 0)
-    (is (rec/sealed? (u.rec/seal! (assoc (rec/draft Counted) ::id 1) {})))
+    (is (rek/sealed? (u.rec/seal! (assoc (rek/draft Counted) ::id 1) {})))
     (is (= 1 @runs)))
   (testing "nor after the check of several drafts"
     (reset! runs 0)
-    (is (every? rec/sealed? (u.rec/seal-all! [(assoc (rec/draft Counted) ::id 1) (assoc (rec/draft Counted) ::id 2)] {})))
+    (is (every? rek/sealed? (u.rec/seal-all! [(assoc (rek/draft Counted) ::id 1) (assoc (rek/draft Counted) ::id 2)] {})))
     (is (= 2 @runs))))
 
 (deftest seal-all!-test
   (testing "control: every draft seals"
-    (is (every? rec/sealed? (u.rec/seal-all! [(assoc (rec/draft Row) ::id 1) (assoc (rec/draft Other) ::id 2)] {}))))
+    (is (every? rek/sealed? (u.rec/seal-all! [(assoc (rek/draft Row) ::id 1) (assoc (rek/draft Other) ::id 2)] {}))))
   (testing "the error is the first failed draft's, in order"
     (is (= {:status-code 403 :failures #{::allowed} :message "You don't have permissions to do that."}
-           (thrown-data #(u.rec/seal-all! [(assoc (rec/draft Row) ::id 1)
-                                           (assoc (rec/draft Row) ::id 13)
-                                           (assoc (rec/draft Row) ::id -5)]
+           (thrown-data #(u.rec/seal-all! [(assoc (rek/draft Row) ::id 1)
+                                           (assoc (rek/draft Row) ::id 13)
+                                           (assoc (rek/draft Row) ::id -5)]
                                           {}))))))
 
-(rec/defproven Labeled [id label]
-  rec/checks
+(rek/defproven Labeled [id label]
+  rek/checks
   (id [] (pos-int? id)))
 
 (deftest missing-required-field-test
   (testing "a draft that lacks a required field that no check reads is a bug in the code that made it, not a 400"
-    (doseq [thunk [#(u.rec/seal! (assoc (rec/draft Labeled) ::id 1) {})
-                   #(u.rec/seal-all! [(assoc (rec/draft Labeled) ::id 1 ::label "a") (assoc (rec/draft Labeled) ::id 1)] {})]]
+    (doseq [thunk [#(u.rec/seal! (assoc (rek/draft Labeled) ::id 1) {})
+                   #(u.rec/seal-all! [(assoc (rek/draft Labeled) ::id 1 ::label "a") (assoc (rek/draft Labeled) ::id 1)] {})]]
       (let [data (thrown-data thunk)]
         (is (= [:recognitum/check-failed #{::label}] ((juxt :error :missing) data)))
         (is (nil? (:status-code data)))))))

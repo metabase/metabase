@@ -4,19 +4,19 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.toucan :as u.rec.toucan]
-   [recognitum.core :as rec]
+   [recognitum.core :as rek]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db))
 
-(rec/defproven Note [id]
-  rec/checks
+(rek/defproven Note [id]
+  rek/checks
   (id [] (pos-int? id)))
 
-(rec/defproven Memo [id]
-  rec/checks
+(rek/defproven Memo [id]
+  rek/checks
   (id [] (pos-int? id)))
 
 (defn- thrown-data
@@ -27,7 +27,7 @@
 
 (defn- sealed
   [type]
-  (rec/seal (assoc (rec/draft type) ::id 1)))
+  (rek/seal (assoc (rek/draft type) ::id 1)))
 
 (deftest with-proven-write-test
   (testing "control: with sealed values of the type, the body runs with the models open"
@@ -37,7 +37,7 @@
   (testing "a set of types takes a value of any of them"
     (is (= :ran (u.rec/with-proven-write [::note-model] #{Note Memo} [(sealed Note) (sealed Memo)] :ran))))
   (testing "a draft, a plain map, nil and a sealed value of another type are each refused with a 500 before the body runs"
-    (doseq [x [(assoc (rec/draft Note) ::id 1) {::id 1} nil (sealed Memo)]]
+    (doseq [x [(assoc (rek/draft Note) ::id 1) {::id 1} nil (sealed Memo)]]
       (let [ran? (atom false)]
         (is (= {:status-code 500 :types [(.getName Note)]}
                (thrown-data #(u.rec/with-proven-write [::note-model] Note [(sealed Note) x]
@@ -45,7 +45,7 @@
         (is (false? @ran?)))))
   (testing "inside a named exception of every model, the values are not checked"
     (is (= :ran (u.rec/with-unproven-write [::note-model ::other-model] "a test of the waiver"
-                  (u.rec/with-proven-write [::note-model ::other-model] Note [(assoc (rec/draft Note) ::id 1)]
+                  (u.rec/with-proven-write [::note-model ::other-model] Note [(assoc (rek/draft Note) ::id 1)]
                     :ran)))))
   (testing "a named exception of only some of the models waives nothing"
     (is (= {:status-code 500 :types [(.getName Note)]}
@@ -87,16 +87,16 @@
     (let [note (sealed Note)]
       (is (identical? note (u.rec/check-instance! Note note)))))
   (testing "a sealed value of another type, a draft, a plain map and nil are refused with a 500"
-    (doseq [x [(sealed Memo) (assoc (rec/draft Note) ::id 1) {::id 1} nil]]
+    (doseq [x [(sealed Memo) (assoc (rek/draft Note) ::id 1) {::id 1} nil]]
       (is (= {:status-code 500 :types [(.getName Note)]}
              (thrown-data #(u.rec/check-instance! Note x))))))
   (testing "a value whose type was defined again since is no longer sealed, and is refused with a 500"
     (let [define (fn [check]
                    (binding [*ns* (the-ns 'metabase.util.recognitum.write-test)]
-                     (eval `(rec/defproven ~'Redefined [~'id] rec/checks (~'id [] (~check ~'id))))
+                     (eval `(rek/defproven ~'Redefined [~'id] rek/checks (~'id [] (~check ~'id))))
                      (eval 'Redefined)))
           before ^Class (define 'pos-int?)
-          value  (rec/seal (assoc (rec/draft before) ::id 1))]
+          value  (rek/seal (assoc (rek/draft before) ::id 1))]
       (is (identical? value (u.rec/check-instance! before value)))
       (define 'int?)
       (is (= {:status-code 500 :types [(.getName before)]}
@@ -104,12 +104,12 @@
 
 ;;; ---------------------------------------------- The guard ----------------------------------------------
 
-(rec/defproven GroupRow [name]
-  rec/checks
+(rek/defproven GroupRow [name]
+  rek/checks
   (name [] (string? name)))
 
-(rec/defproven OtherGroupRow [name]
-  rec/checks
+(rek/defproven OtherGroupRow [name]
+  rek/checks
   (name [] (string? name)))
 
 ;; two models of the permissions group table: one proven, as a model file makes its model, and one not
@@ -131,7 +131,7 @@
 
 (defn- group-row
   [type group-name]
-  (rec/seal (assoc (rec/draft type) ::name group-name)))
+  (rek/seal (assoc (rek/draft type) ::name group-name)))
 
 (deftest guard-test
   (t2/with-transaction [_conn nil {:rollback-only true}]
@@ -164,7 +164,7 @@
     (testing "an opening that names the model lets the write through, and lets the write function take a draft"
       (u.rec/with-unproven-write [::guarded] "a test of the guard"
         (t2/update! ::guarded {:name "recognitum guard 1"} {:name "recognitum guard 6"})
-        (insert-group! (assoc (rec/draft GroupRow) ::name "recognitum guard 7")))
+        (insert-group! (assoc (rek/draft GroupRow) ::name "recognitum guard 7")))
       (is (= #{"recognitum guard 6" "recognitum guard 7"}
              (t2/select-fn-set :name ::guarded :name [:like "recognitum guard %"]))))
     (testing "a delete is not guarded"

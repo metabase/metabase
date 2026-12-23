@@ -475,7 +475,7 @@
             (testing type-name
               (is (= [500 (str "Expected a sealed " type-name ", not a clojure.lang.PersistentArrayMap")]
                      (own-refusal #(function {}))))
-              (is (= [500 (str "Expected a sealed " type-name ", not a draft: seal it with rec/seal")]
+              (is (= [500 (str "Expected a sealed " type-name ", not a draft: seal it with rek/seal")]
                      (own-refusal #(function create-draft))))
               (is (= [500 (str "Expected a sealed " type-name ", not a " (.getName (class other)))]
                      (own-refusal #(function other))))))

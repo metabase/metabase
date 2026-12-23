@@ -18,7 +18,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.malli :as mu]
-   [recognitum.core :as rec]
+   [recognitum.core :as rek]
    [toucan2.core :as t2])
   (:import
    (metabase.notification.write CreatorChanges)))
@@ -107,7 +107,7 @@
               (testing type-names
                 (is (= [500 (str "Expected a sealed " type-names ", not a clojure.lang.PersistentArrayMap")]
                        (own-refusal #(function {}))))
-                (is (= [500 (str "Expected a sealed " type-names ", not a draft: seal it with rec/seal")]
+                (is (= [500 (str "Expected a sealed " type-names ", not a draft: seal it with rek/seal")]
                        (own-refusal #(function create-draft))))
                 (is (= [500 (str "Expected a sealed " type-names ", not a " (.getName (class other)))]
                        (own-refusal #(function other))))))
@@ -142,11 +142,11 @@
                                                                                       (mt/user->id :rasta))))]
       (testing "a plain map among the creator changes fails the batch's check"
         (is (thrown-with-msg? Exception #"failed 1 check"
-                              (rec/seal (assoc (rec/draft CreatorChanges) ::notification.write/changes [(into {} change)]))))
+                              (rek/seal (assoc (rek/draft CreatorChanges) ::notification.write/changes [(into {} change)]))))
         (is (= (mt/user->id :crowberto) (t2/select-one-fn :creator_id :model/Notification :id noti-id))))
       (testing "control: the creator of a creator change is written"
         (models.notification/update-notifications!
-         (rec/seal (assoc (rec/draft CreatorChanges) ::notification.write/changes [change])))
+         (rek/seal (assoc (rek/draft CreatorChanges) ::notification.write/changes [change])))
         (is (= (mt/user->id :rasta) (t2/select-one-fn :creator_id :model/Notification :id noti-id)))))))
 
 (deftest notification-type-test
@@ -519,7 +519,7 @@
 (deftest ^:parallel not-null-columns-refuse-nil-test
   (testing "a column the app DB declares NOT NULL refuses nil in a stored notification"
     (let [passes? (fn [notification]
-                    (true? (rec/check (notification.stored/stored-notification-draft notification) rec/every)))
+                    (true? (rek/check (notification.stored/stored-notification-draft notification) rek/every)))
           card    {:payload_type :notification/card :creator_id 1}]
       (testing "control: an active notification, an active handler, and card settings with an id"
         (is (passes? {:payload_type :notification/system-event :active true}))

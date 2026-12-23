@@ -10,7 +10,7 @@
    [metabase.test :as mt]
    [metabase.util.malli :as mu]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec])
+   [recognitum.core :as rek])
   (:import
    (metabase.pulse.write SubscriptionWrite)))
 
@@ -163,7 +163,7 @@
   hydrated existing subscription (nil on create). The checks of the stored subscription run, and throw when one
   fails; the draft has no actor, so it does not seal, and a write function takes it only inside [[without-proof]]."
   [pulse existing]
-  (assoc (rec/draft SubscriptionWrite)
+  (assoc (rek/draft SubscriptionWrite)
          ::pulse.write/stored   (u.rec/seal! (stored/stored-pulse-draft (update pulse :cards #(mapv models.pulse/card->ref %)))
                                              stored/messages)
          ::pulse.write/existing existing))

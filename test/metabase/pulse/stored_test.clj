@@ -3,10 +3,10 @@
    [clojure.test :refer :all]
    [metabase.pulse.stored :as stored]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec]))
+   [recognitum.core :as rek]))
 
 (defn- passes? [draft]
-  (true? (rec/check draft rec/every)))
+  (true? (rek/check draft rek/every)))
 
 (deftest ^:parallel not-null-columns-refuse-nil-test
   (testing "a column the app DB declares NOT NULL refuses nil"

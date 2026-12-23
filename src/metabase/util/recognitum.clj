@@ -6,7 +6,7 @@
    [clojure.string :as str]
    [malli.core :as mc]
    [metabase.util.i18n :refer [tru]]
-   [recognitum.core :as rec]))
+   [recognitum.core :as rek]))
 
 (set! *warn-on-reflection* true)
 
@@ -44,12 +44,12 @@
   "Throws a 500 unless every one of `values` is a sealed value of one of the classes `types`."
   [types values]
   (doseq [value values]
-    (when-not (and (rec/sealed? value) (some #(instance? % value) types))
+    (when-not (and (rek/sealed? value) (some #(instance? % value) types))
       (let [type-names (vec (sort (map #(.getName ^Class %) types)))]
         (throw (ex-info (format "Expected a sealed %s, not %s"
                                 (str/join " or " type-names)
                                 (cond
-                                  (rec/draft? value) "a draft: seal it with rec/seal"
+                                  (rek/draft? value) "a draft: seal it with rek/seal"
                                   (nil? value)       "nil"
                                   :else              (str "a " (.getName (class value)))))
                         {:status-code 500
@@ -91,10 +91,10 @@
   [& body]
   `(do-with-proven-models-closed (fn [] ~@body)))
 
-(rec/defconcern permission
+(rek/defconcern permission
   "Checks of the actor's rights. A failure is a 403.")
 
-(rec/defconcern not-found
+(rek/defconcern not-found
   "Checks that a referenced row exists. A failure is a 404.")
 
 ;;; ------------------------------------------- HTTP errors -------------------------------------------
@@ -109,7 +109,7 @@
   [x report]
   (let [failed (failed-check-ids report)]
     (or (some (fn [[concern status-code]]
-                (let [checks (rec/checks-of concern x)]
+                (let [checks (rek/checks-of concern x)]
                   (when (some checks failed) [status-code checks])))
               [[::permission 403] [::not-found 404]])
         [400 (constantly true)])))
@@ -132,7 +132,7 @@
         ids))
 
 (defn report->ex-info
-  "An `ex-info` with `:status-code` for `report`, the failure report [[rec/check]] gives for `x`, a draft, a value or
+  "An `ex-info` with `:status-code` for `report`, the failure report [[rek/check]] gives for `x`, a draft, a value or
   the class of a type: 403 when a failed check carries the [[permission]] concern, else 404 when one carries
   [[not-found]], else 400. `messages` maps a check id to a fn of that check's failure data returning its translated
   message; without one, a 403 or 404 has Metabase's standard message, and a 400 is named by the failed check's doc.
@@ -154,10 +154,10 @@
   "The sealed value of `draft`, else throws `(->error report)` for its failure report when a check fails. A draft that
   only lacks a required field throws recognitum's own error."
   [draft ->error]
-  (let [report (rec/check draft rec/every)]
+  (let [report (rek/check draft rek/every)]
     (if (seq (:failed report))
       (throw (->error report))
-      (rec/seal draft))))
+      (rek/seal draft))))
 
 (defn seal!
   "The sealed value of `draft`, or throws the HTTP error of [[report->ex-info]] when a check fails."
@@ -168,10 +168,10 @@
   "The sealed values of `drafts`, checked in one pass so that drafts that read one source share its calls, or throws
   the HTTP error of [[report->ex-info]] for the first draft, in order, that fails a check."
   [drafts messages]
-  (let [reports (rec/check-all drafts rec/every)]
+  (let [reports (rek/check-all drafts rek/every)]
     (if-let [[draft report] (first (filter (comp seq :failed second) (map vector drafts reports)))]
       (throw (report->ex-info draft report messages))
-      (mapv rec/seal drafts))))
+      (mapv rek/seal drafts))))
 
 ;;; ---------------------------------------------- Checks ----------------------------------------------
 
@@ -212,7 +212,7 @@
   [types]
   (into {}
         (for [type  types
-              check (rec/checks-of rec/shape type)]
+              check (rek/checks-of rek/shape type)]
           [check (fn [data] (tru "Invalid {0}: {1}" (name check) (explanation-text data)))])))
 
 ;;; -------------------------------------------- Stored rows --------------------------------------------

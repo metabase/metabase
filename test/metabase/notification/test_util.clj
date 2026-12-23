@@ -28,7 +28,7 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec]
+   [recognitum.core :as rek]
    [toucan2.core :as t2])
   (:import
    (metabase.notification.write NotificationWrite)))
@@ -175,7 +175,7 @@
   when one fails; the draft has no actor, so it does not seal, and a write function takes it only inside
   [[without-proof]]."
   [notification existing]
-  (assoc (rec/draft NotificationWrite)
+  (assoc (rek/draft NotificationWrite)
          ::notification.write/stored   (notification.stored/seal-stored-notification notification)
          ::notification.write/existing existing))
 

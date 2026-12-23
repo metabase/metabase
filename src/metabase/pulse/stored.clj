@@ -14,7 +14,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.malli :as mrec]
-   [recognitum.core :as rec]))
+   [recognitum.core :as rek]))
 
 (set! *warn-on-reflection* true)
 
@@ -61,7 +61,7 @@
   (= (owns-recipients? (:channel_type channel)) (contains? channel :recipients)))
 
 (mrec/defproven StoredPulse [pulse :- ::StoredPulse]
-  rec/checks
+  rek/checks
   (name-not-blank []
     "the name is not blank"
     (not (str/blank? (:name pulse))))
@@ -126,7 +126,7 @@
   "A draft of a [[StoredPulse]] from `pulse`, a subscription in the API's shape: its columns, `:cards` (each a card
   reference with the card's `:id`), and `:channels` (see [[stored-channel]])."
   [{:keys [cards channels] :as pulse}]
-  (assoc (rec/draft StoredPulse)
+  (assoc (rek/draft StoredPulse)
          ::pulse
          ;; a subscription with no filters stores `[]`
          (assoc (stored-row :pulse (cond-> pulse
@@ -142,13 +142,13 @@
   "A draft of the [[DashboardSync]] of `changes`, a map from the id of a dashboard to the `{:name .. :collection_id ..}`
   its subscriptions take."
   [changes]
-  (assoc (rec/draft DashboardSync) ::changes changes))
+  (assoc (rek/draft DashboardSync) ::changes changes))
 
 (defn synced-cards-draft
   "A draft of the [[SyncedCards]] that add `cards` to their subscriptions: each the card `card_id` on the dashboard
   card `dashboard_card_id`, at `position` in the subscription `pulse_id`."
   [cards]
-  (assoc (rec/draft SyncedCards)
+  (assoc (rek/draft SyncedCards)
          ::cards (mapv #(select-keys % [:pulse_id :card_id :dashboard_card_id :position]) cards)))
 
 ;;; ----------------------------------------------- Stored to map -----------------------------------------------

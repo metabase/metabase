@@ -15,7 +15,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.malli :as mrec]
-   [recognitum.core :as rec]
+   [recognitum.core :as rek]
    [toucan2.core :as t2])
   (:import
    (metabase.notification.stored StoredNotification)))
@@ -104,10 +104,10 @@
 
 ;;; ---------------------------------------------- Creator change ----------------------------------------------
 
-(rec/defchecks creator-change
+(rek/defchecks creator-change
   "Checks of a change of a notification's creator to `creator`, which is nil when the creator stays."
   [actor creator card-id card]
-  rec/checks
+  rek/checks
   ^::u.rec/permission
   (creator-change-allowed []
                           "only an admin changes a notification's creator"
@@ -116,14 +116,14 @@
   (creator-active [creator-change-allowed]
     "the new creator is an active user"
     (or (nil? creator)
-        (true? (:is_active (rec/fetch notification.db/users-by-id creator)))))
+        (true? (:is_active (rek/fetch notification.db/users-by-id creator)))))
 
   (creator-can-read-card [creator-active]
     "the new creator can read the alert's card"
     (or (nil? creator)
         (nil? card-id)
-        (true? (:is_superuser (rec/fetch notification.db/users-by-id creator)))
-        (true? (rec/fetch card-readers [creator card-id card])))))
+        (true? (:is_superuser (rek/fetch notification.db/users-by-id creator)))
+        (true? (rek/fetch card-readers [creator card-id card])))))
 
 (mrec/defproven CreatorChange [actor id :- ms/PositiveInt creator_id :- ms/PositiveInt card_id card]
   delivery/acting
@@ -139,15 +139,15 @@
   "A draft of `actor`'s change of the creator of `notification`, a card notification hydrated with its payload, to
   `creator-id`."
   [actor notification creator-id]
-  (assoc (rec/draft CreatorChange)
+  (assoc (rek/draft CreatorChange)
          ::actor      actor
          ::id         (:id notification)
          ::creator_id creator-id
          ::card_id    (some-> notification :payload :card_id)
          ::card       (some-> notification :payload :card)))
 
-(rec/defproven CreatorChanges [changes]
-  rec/checks
+(rek/defproven CreatorChanges [changes]
+  rek/checks
   (changes [] (every? #(instance? CreatorChange %) changes)))
 
 ;;; ---------------------------------------------- Notification write ----------------------------------------------
@@ -183,7 +183,7 @@
     (when (and existing creator (not= creator (:creator_id existing)))
       creator)))
 
-(rec/defproven NotificationWrite [actor stored existing]
+(rek/defproven NotificationWrite [actor stored existing]
   delivery/acting
   (actor [] actor)
 
@@ -204,7 +204,7 @@
   u.cron/schedule
   (crons [] (vec (delivery/added cron-schedules (stored/stored-notification->map stored) existing)))
 
-  rec/checks
+  rek/checks
   (actor [] (and (map? actor) (pos-int? (:id actor))))
   (stored [] (instance? StoredNotification stored))
   (existing [] (or (nil? existing) (map? existing)))
@@ -214,13 +214,13 @@
                 "the alert's card exists"
                 (let [id (card-id (stored/stored-notification->map stored))]
                   (or (nil? id)
-                      (some? (rec/fetch notification.db/cards-by-id id)))))
+                      (some? (rek/fetch notification.db/cards-by-id id)))))
 
   ^::u.rec/permission
   (may-write [card-on-file]
              "the actor may create or edit this notification"
              (let [new       (stored/stored-notification->map stored)
-                   cards     (rec/fetch-each notification.db/cards-by-id (vec (distinct (keep card-id [new existing]))))
+                   cards     (rek/fetch-each notification.db/cards-by-id (vec (distinct (keep card-id [new existing]))))
                    readable? (fn [n] (payload-readable? n (get cards (card-id n))))]
                (or (true? (:is_superuser actor))
                    (if existing
@@ -269,7 +269,7 @@
           old       (some-> existing :payload :send_condition keyword)]
       (or (not (#{:goal_above :goal_below} condition))
           (and (= condition old) (= (card-id new) (card-id existing)))
-          (let [card (rec/fetch notification.db/cards-by-id (card-id new))]
+          (let [card (rek/fetch notification.db/cards-by-id (card-id new))]
             (if-let [problem (goal-line-problem card)]
               {:problem problem :card-id (:id card) :display (:display card)}
               true))))))
@@ -300,7 +300,7 @@
   [[creator-change-draft]] makes each. The changes are checked together; throws the HTTP error of the first, in order,
   that fails a check."
   [actor notifications creator-id]
-  (u.rec/seal! (assoc (rec/draft CreatorChanges)
+  (u.rec/seal! (assoc (rek/draft CreatorChanges)
                       ::changes (u.rec/seal-all! (mapv #(creator-change-draft actor % creator-id) notifications) messages))
                messages))
 
@@ -309,7 +309,7 @@
   existing notification (nil on create). The stored notification in the draft is sealed: throws an HTTP error when it
   fails a check."
   [actor notification existing]
-  (assoc (rec/draft NotificationWrite)
+  (assoc (rek/draft NotificationWrite)
          ::actor        actor
          ::stored       (u.rec/seal! (stored/stored-notification-draft notification existing) messages)
          ::existing     existing))
@@ -361,12 +361,12 @@
   "The sealed [[RecipientRestore]] of the raw email address `email` as a recipient of the NotificationHandler with
   `handler-id`, which a person who unsubscribed by email adds back. Throws an HTTP error when a check fails."
   [email handler-id]
-  (u.rec/seal! (assoc (rec/draft RecipientRestore) ::email email ::handler-id handler-id) messages))
+  (u.rec/seal! (assoc (rek/draft RecipientRestore) ::email email ::handler-id handler-id) messages))
 
 ;;; ---------------------------------------------- System notification ----------------------------------------------
 
-(rec/defproven SystemNotification [stored]
-  rec/checks
+(rek/defproven SystemNotification [stored]
+  rek/checks
   (stored [] (instance? StoredNotification stored))
 
   (system-event [stored]
@@ -386,7 +386,7 @@
   "The sealed [[SystemNotification]] of `notification`, a notification map in the API's shape that Metabase defines
   and seeds. Throws an HTTP error when a check fails."
   [notification]
-  (u.rec/seal! (assoc (rec/draft SystemNotification) ::stored (stored/seal-stored-notification notification))
+  (u.rec/seal! (assoc (rek/draft SystemNotification) ::stored (stored/seal-stored-notification notification))
                messages))
 
 ;;; ---------------------------------------------- Status changes ----------------------------------------------
@@ -399,5 +399,5 @@
   "The sealed [[NotificationStatusChanges]] of `updates`, each the `:id` of a Notification with its new `:active` and
   nothing else. Throws when an update holds another column."
   [updates]
-  (u.rec/seal! (assoc (rec/draft NotificationStatusChanges) ::updates (vec updates))
+  (u.rec/seal! (assoc (rek/draft NotificationStatusChanges) ::updates (vec updates))
                (u.rec/shape-messages [NotificationStatusChanges])))

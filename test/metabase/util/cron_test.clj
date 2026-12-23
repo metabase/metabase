@@ -5,7 +5,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.util.cron :as u.cron]
-   [recognitum.core :as rec]))
+   [recognitum.core :as rek]))
 
 (deftest ^:parallel schedule-map->cron-string-test
   (testing "basic schedule"
@@ -134,13 +134,13 @@
           :schedule_type   "weekly"}
          (u.cron/cron-string->schedule-map "0 0 16 ? * 3 *"))))
 
-(rec/defproven Scheduled [crons]
+(rek/defproven Scheduled [crons]
   u.cron/schedule
   (crons [] crons))
 
 (defn- failed-checks
   [& crons]
-  (let [result (rec/check (assoc (rec/draft Scheduled) ::crons (vec crons)) rec/every)]
+  (let [result (rek/check (assoc (rek/draft Scheduled) ::crons (vec crons)) rek/every)]
     (if (true? result) #{} (set (keys (:failed result))))))
 
 (deftest schedule-checks-test

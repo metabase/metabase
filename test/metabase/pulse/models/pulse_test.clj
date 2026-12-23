@@ -26,7 +26,7 @@
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec]
+   [recognitum.core :as rek]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -597,7 +597,7 @@
                      :recipients [{:id api/*current-user-id*}]}]
        :creator_id api/*current-user-id*}
       (pulse.api/create-draft (models.notification/current-viewer))
-      (rec/check ::pulse.write/cards-readable)
+      (rek/check ::pulse.write/cards-readable)
       true?))
 
 (deftest read-cards-and-attachments-test

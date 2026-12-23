@@ -14,24 +14,24 @@
    [metabase.notification.delivery :as delivery]
    [metabase.notification.write :as notification.write]
    [methodical.core :as methodical]
-   [recognitum.core :as rec]
+   [recognitum.core :as rek]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
-(rec/defproven RecipientView [viewer destinations]
+(rek/defproven RecipientView [viewer destinations]
   delivery/delivery
   (actor [] viewer)
   (destinations [] destinations)
   ;; on a read, every stored user recipient is judged as one the viewer adds
   (existing-destinations [] nil)
-  rec/checks
+  rek/checks
   (viewer [] (and (map? viewer) (pos-int? (:id viewer))))
   (destinations [] (sequential? destinations)))
 
 (defn- view-draft
   [viewer destinations]
-  (assoc (rec/draft RecipientView)
+  (assoc (rek/draft RecipientView)
          ::viewer       viewer
          ::destinations (vec destinations)))
 
@@ -58,7 +58,7 @@
   in one run of the checks. Throws when the check cannot decide."
   [viewer destination-lists]
   (map report-hidden-user-ids
-       (rec/check-all (mapv #(view-draft viewer %) destination-lists) delivery/recipients-visible)))
+       (rek/check-all (mapv #(view-draft viewer %) destination-lists) delivery/recipients-visible)))
 
 (defn- shown-recipient
   "`recipient` as a plain map, as `viewer` sees it: a group recipient without its members unless `viewer` is a

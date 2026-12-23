@@ -20,7 +20,7 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec]
+   [recognitum.core :as rek]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -64,10 +64,10 @@
     (catch clojure.lang.ExceptionInfo e
       {:message (ex-message e)})))
 
-(rec/defchecks acting
+(rek/defchecks acting
   "Checks of who acts: the write is judged for the user of the request."
   [actor]
-  rec/checks
+  rek/checks
   ^::u.rec/permission
   (actor-is-current-user []
                          "the actor is the current user, whom the checks that read the request's user judge"
@@ -102,10 +102,10 @@
                 (map #(select-keys % [:id :channel_type])))
           destinations)))
 
-(rec/defchecks delivery
+(rek/defchecks delivery
   "Checks of the destinations of an alert or a subscription, and of their recipients, against the existing ones."
   [actor destinations existing-destinations]
-  rec/checks
+  rek/checks
   ^::u.rec/permission
   (channels-writable []
                      "the actor may write channels, when the write names a channel that the existing value does not"
@@ -115,13 +115,13 @@
   (channels-on-file [channels-writable]
                     "each channel a destination names by id exists"
                     (let [ids      (vec (remove map? (keep :channel-ref destinations)))
-                          channels (rec/fetch-each notification.db/channel-types ids)]
+                          channels (rek/fetch-each notification.db/channel-types ids)]
                       (every? #(some? (get channels %)) ids)))
 
   (channel-matches-channel-type [channels-on-file]
     "each destination that names a channel names one of the destination's channel type"
     (let [named (filter :channel-id destinations)
-          types (rec/fetch-each notification.db/channel-types (vec (distinct (map :channel-id named))))]
+          types (rek/fetch-each notification.db/channel-types (vec (distinct (map :channel-id named))))]
       ;; a channel that does not exist is the foreign key's to refuse
       (every? #(let [found (get types (:channel-id %))]
                  (or (nil? found) (= (name found) (name (:channel_type %)))))
@@ -133,7 +133,7 @@
                  (or (empty? (added-slack destinations existing-destinations))
                      (true? (:is_superuser actor))
                      (and (not @(:sandboxed-or-impersonated actor))
-                          (nil? (:tenant_id (rec/fetch notification.db/users-by-id (:id actor)))))))
+                          (nil? (:tenant_id (rek/fetch notification.db/users-by-id (:id actor)))))))
 
   ^::u.rec/permission
   (recipients-visible []
@@ -142,7 +142,7 @@
                         ;; an admin sees every user, and every user sees itself
                         (or (true? (:is_superuser actor))
                             (empty? others)
-                            (let [users     (rec/fetch-each notification.db/users-by-id (conj others (:id actor)))
+                            (let [users     (rek/fetch-each notification.db/users-by-id (conj others (:id actor)))
                                   actor-row (get users (:id actor))]
                               (u.rec/every-or-failing :hidden
                                                       ;; a user id with no user is judged like a user the actor may not
@@ -154,7 +154,7 @@
   (recipients-active [recipients-visible]
     "each user the write adds as a recipient is an active user"
     (let [added (vec (added-users destinations existing-destinations))
-          users (rec/fetch-each notification.db/users-by-id added)]
+          users (rek/fetch-each notification.db/users-by-id added)]
       (u.rec/every-or-failing :inactive #(true? (:is_active (get users %))) added)))
 
   (destinations-have-recipients []
@@ -167,10 +167,10 @@
     (or (empty? (added-slack destinations existing-destinations))
         (boolean (channel.settings/slack-configured?)))))
 
-(rec/defchecks emails
+(rek/defchecks emails
   "Checks of the raw email addresses that a write adds."
   [added-emails]
-  rec/checks
+  rek/checks
   (emails-are-addresses []
     "each raw email address the write adds is an email address"
     (u.rec/every-or-failing :not-addresses u/email? added-emails))

@@ -9,7 +9,7 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec])
+   [recognitum.core :as rek])
   (:import
    (java.util Date)
    (org.quartz CronExpression)))
@@ -26,10 +26,10 @@
   ;; every other field has a granularity of a minute or coarser, so one second of the minute bounds the rate
   (boolean (re-matches #"[0-5]?\d" (first (str/split (str/trim cron) #"\s+")))))
 
-(rec/defchecks schedule
+(rek/defchecks schedule
   "Checks of cron schedules: each is valid, fires, and fires at most once a minute."
   [crons]
-  rec/checks
+  rek/checks
   (cron-parses []
     "each schedule is a valid Quartz cron string"
     (u.rec/every-or-failing :crons #(and (string? %) (CronExpression/isValidExpression %)) crons))
@@ -55,11 +55,11 @@
     (and (= 7 (count fields))
          (not= "*" (peek fields)))))
 
-(rec/defproven CronSchedule [cron year-allowed?]
+(rek/defproven CronSchedule [cron year-allowed?]
   schedule
   (crons [] [cron])
 
-  rec/checks
+  rek/checks
   (cron [] (string? cron))
   (year-allowed? [] (boolean? year-allowed?))
 
@@ -78,7 +78,7 @@
   ([cron]
    (check-schedule cron {}))
   ([cron {:keys [year-allowed?] :or {year-allowed? true}}]
-   (u.rec/seal! (assoc (rec/draft CronSchedule) ::cron cron ::year-allowed? year-allowed?)
+   (u.rec/seal! (assoc (rek/draft CronSchedule) ::cron cron ::year-allowed? year-allowed?)
                 cron-schedule-messages)))
 
 (mr/def ::CronScheduleString

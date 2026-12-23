@@ -11,7 +11,7 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.malli :as mrec]
-   [recognitum.core :as rec]))
+   [recognitum.core :as rek]))
 
 (set! *warn-on-reflection* true)
 
@@ -57,7 +57,7 @@
     (when-not (true? result) result)))
 
 (mrec/defproven StoredNotification [notification :- ::StoredNotification]
-  rec/checks
+  rek/checks
   (payload-type-columns []
     "the notification's columns fit its payload type"
     (mrec/schema-check notification.schema/notification-by-payload-type notification))
@@ -78,7 +78,7 @@
   (template-matches-channel-type []
     "each handler's template, stored or inline, is for the handler's channel type"
     (let [handlers  (:handlers notification)
-          templates (rec/fetch-each notification.db/channel-templates-by-id (vec (distinct (keep :template_id handlers))))]
+          templates (rek/fetch-each notification.db/channel-templates-by-id (vec (distinct (keep :template_id handlers))))]
       (u.rec/every-or-failing :handlers
                               (fn [{:keys [channel_type template template_id]}]
                                 (and (or (nil? template) (= channel_type (keyword (:channel_type template))))
@@ -117,7 +117,7 @@
    (stored-notification-draft notification nil))
   ([{:keys [payload subscriptions handlers] :as notification} existing]
    (let [template-ids (into {} (comp (filter :template) (map (juxt :id :template_id))) (:handlers existing))]
-     (assoc (rec/draft StoredNotification)
+     (assoc (rek/draft StoredNotification)
             ::notification
             (cond-> (assoc (stored-row :notification notification)
                            :subscriptions (mapv #(stored-row :subscription %) subscriptions)
