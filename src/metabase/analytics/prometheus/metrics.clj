@@ -114,7 +114,7 @@
                       :labels [:driver :healthy :reason :connection-type]})
    (prometheus/counter :metabase-query-processor/query
                        {:description "Did a query run by a specific driver succeed or fail"
-                        :labels [:driver :status]})
+                        :labels [:driver :status :is-stats]})
    (prometheus/counter :metabase-query-processor/cache-lookups
                        {:description "Results-cache lookups of cacheable queries, by outcome (fresh, stale, miss, ignored, canceled)."
                         :labels [:outcome]})

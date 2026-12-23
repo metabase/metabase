@@ -36,6 +36,27 @@
   []
   (canceled?* *canceled-chan*))
 
+(defn filter-stats-query?
+  "Whether `query` loads the stats of a filter value picker, see `POST /api/dataset/stats`."
+  [query]
+  (= (-> query :info :context) :filter-stats))
+
+(defn count-success-rff
+  "Wrap `rff` to count one successful query in the `:metabase-query-processor/query` metric when the reduction completes.
+  [[metabase.query-processor/process-query]] already does this. Code that calls [[*reduce*]] outside of it must wrap its
+  `rff` to be counted."
+  [rff is-stats?]
+  (fn [metadata]
+    (let [rf (rff metadata)]
+      (fn
+        ([] (rf))
+        ([acc]
+         (analytics/inc! :metabase-query-processor/query {:driver   driver/*driver*
+                                                          :status   "success"
+                                                          :is-stats is-stats?})
+         (rf acc))
+        ([acc row] (rf acc row))))))
+
 (defn do-with-own-canceled-chan
   "Call `thunk` so that the query it runs cannot close a cancellation channel another query still needs.
 
@@ -123,8 +144,6 @@
                                                        (fn wrapper
                                                          ([] (rf))
                                                          ([acc]
-                                                          (analytics/inc! :metabase-query-processor/query
-                                                                          {:driver driver/*driver* :status "success"})
                                                           (some-> *canceled-chan* a/close!)
                                                           (rf acc))
                                                          ([acc row]

@@ -509,6 +509,22 @@
                  :error       nil}
                 (query-execution query :filter-stats)))))))
 
+(deftest stats-query-prometheus-test
+  (testing "POST /api/dataset/stats is counted apart from the other queries"
+    (mt/with-prometheus-system! [_ system]
+      (let [query       (count-by-price-query)
+            bad-query   (dissoc (lib/native-query (mt/metadata-provider) "bad query") :lib/metadata)
+            query-count (fn [status is-stats]
+                          (mt/metric-value system :metabase-query-processor/query
+                                           {:driver :h2 :status status :is-stats is-stats}))]
+        (mt/user-http-request :crowberto :post 202 "dataset" query)
+        (mt/user-http-request :crowberto :post 202 "dataset/stats" query)
+        (mt/user-http-request :crowberto :post 202 "dataset/stats" query)
+        (mt/user-http-request :crowberto :post 400 "dataset/stats" bad-query)
+        (is (= 1.0 (query-count "success" false)))
+        (is (= 2.0 (query-count "success" true)))
+        (is (= 1.0 (query-count "failure" true)))))))
+
 (deftest stats-query-permissions-test
   (doseq [route ["dataset" "dataset/stats"]]
     (testing (str "POST /api/" route " checks the data permissions")
