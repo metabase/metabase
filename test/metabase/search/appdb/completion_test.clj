@@ -1,12 +1,11 @@
-(ns metabase.search.core-metrics-test
+(ns metabase.search.appdb.completion-test
+  "Tests of the recorded completion time of the active app-db search index."
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
-   [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.search.appdb.core :as appdb]
    [metabase.search.appdb.index :as search.index]
-   [metabase.search.appdb.metrics :as search.metrics]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.spec :as search.spec]
@@ -33,64 +32,6 @@
                                                     :status     :active
                                                     :version    (:version coordinate)}]
          (f rebuild))))))
-
-(defn- coordinate->labels [{:keys [lang-code version]}]
-  {:engine "appdb", :locale lang-code, :version version})
-
-(defn- do-with-samples!
-  "Call `thunk` with the appdb engine active and the gauges kept in the atom `samples`, by metric and labels."
-  [samples thunk]
-  (mt/with-dynamic-fn-redefs [analytics/clear! (fn [metric] (swap! samples dissoc metric))
-                              analytics/set-gauge! (fn [metric labels value]
-                                                     (swap! samples assoc-in [metric labels] value))
-                              search.engine/active-engines (constantly [:search.engine/appdb])]
-    (thunk)))
-
-(deftest completion-is-shared-and-survives-collector-restart-test
-  (with-completion-index
-    (fn [{:keys [coordinate] :as rebuild}]
-      (is (nil? (search.db/active-index-completion coordinate)))
-      (is (true? (search.index/complete-rebuild! rebuild)))
-      (let [completed (search.db/active-index-completion coordinate)
-            labels    (coordinate->labels coordinate)
-            samples   (atom {})]
-        (is (some? completed))
-        (dotimes [_ 2]
-          (do-with-samples! samples #'search.metrics/collect-freshness!)
-          (is (= {:metabase-search/last-successful-reindex-timestamp-seconds
-                  {labels (/ (.toEpochMilli ^java.time.Instant completed) 1000.0)}
-                  :metabase-search/appdb-freshness-lookup-success
-                  {labels 1}}
-                 @samples)
-              "collection never invents a newer success"))))))
-
-(deftest unknown-completion-clears-old-labels-test
-  (with-completion-index
-    (fn [{:keys [coordinate]}]
-      (let [labels  (coordinate->labels coordinate)
-            samples (atom {:metabase-search/last-successful-reindex-timestamp-seconds
-                           {{:engine "appdb", :locale "fr", :version "previous"} 123}
-                           :metabase-search/appdb-freshness-lookup-success
-                           {{:engine "appdb", :locale "fr", :version "previous"} 1}})]
-        (do-with-samples! samples #'search.metrics/collect-freshness!)
-        (is (= {:metabase-search/appdb-freshness-lookup-success {labels 1}} @samples))))))
-
-(deftest inactive-engine-clears-registered-gauges-test
-  (with-completion-index
-    (fn [rebuild]
-      (search.index/complete-rebuild! rebuild)
-      (let [labels  (coordinate->labels (:coordinate rebuild))
-            engines (atom [:search.engine/appdb])
-            metrics [:metabase-search/last-successful-reindex-timestamp-seconds
-                     :metabase-search/appdb-freshness-lookup-success]]
-        (mt/with-prometheus-system! [_ system]
-          (mt/with-dynamic-fn-redefs [search.engine/active-engines (fn [] @engines)]
-            (let [values (fn []
-                           (#'search.metrics/collect-freshness!)
-                           (map #(mt/metric-value system % labels) metrics))]
-              (is (every? pos? (values)))
-              (reset! engines [:search.engine/semantic])
-              (is (not-any? pos? (values)) "an inactive engine leaves no samples"))))))))
 
 (defn- do-with-mysql-time-zone
   "Call `thunk` with the session time zone of `conn` set to `time-zone` on MySQL and MariaDB."
@@ -168,24 +109,3 @@
               (is (= 2 @attempts))))))
       (finally
         (t2/query {:drop-table [table]})))))
-
-(deftest completion-read-failure-removes-stale-metric-test
-  (with-completion-index
-    (fn [{:keys [coordinate]}]
-      (let [labels  (coordinate->labels coordinate)
-            samples (atom {:metabase-search/last-successful-reindex-timestamp-seconds {labels 123}
-                           :metabase-search/appdb-freshness-lookup-success {labels 1}})]
-        (mt/with-dynamic-fn-redefs [search.db/active-index-completion (fn [_]
-                                                                        (throw (ex-info "database unavailable" {})))]
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"database unavailable"
-                                (do-with-samples! samples #'search.metrics/collect-freshness!)))
-          (is (= {:metabase-search/appdb-freshness-lookup-success {labels 0}} @samples)))))))
-
-(deftest engine-resolution-failure-removes-stale-metric-test
-  (let [labels  {:engine "appdb", :locale "en", :version "old"}
-        samples (atom {:metabase-search/last-successful-reindex-timestamp-seconds {labels 123}
-                       :metabase-search/appdb-freshness-lookup-success {labels 1}})]
-    (mt/with-dynamic-fn-redefs [analytics/clear! (fn [metric] (swap! samples dissoc metric))
-                                search.engine/active-engines (fn [] (throw (ex-info "settings unavailable" {})))]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"settings unavailable" (#'search.metrics/collect-freshness!)))
-      (is (= {} @samples)))))
