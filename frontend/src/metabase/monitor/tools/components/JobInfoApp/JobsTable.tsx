@@ -2,6 +2,7 @@ import type { Row } from "@tanstack/react-table";
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
 import { useNavigate } from "metabase/router";
@@ -10,7 +11,6 @@ import {
   LoadingOverlay,
   TreeTable,
   type TreeTableColumnDef,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -51,21 +51,21 @@ export const JobsTable = ({ isFetching, isLoading, jobs }: JobsTableProps) => {
 
   return (
     <MonitorTableCard aria-busy={isFetching} data-testid="jobs-table">
-      {isLoading ? (
-        <TreeTableSkeleton columnWidths={COLUMN_WIDTHS} />
-      ) : (
-        <>
-          <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
-          <TreeTable
-            instance={treeTableInstance}
-            hierarchical={false}
-            ariaLabel={t`Jobs`}
-            emptyState={<MonitorEmptyState label={t`No results`} />}
-            getRowProps={() => ({ "data-testid": "job" })}
-            onRowClick={handleRowActivate}
-          />
-        </>
-      )}
+      <TreeTableSkeletonSwap
+        loading={isLoading}
+        rowCount={treeTableInstance.rows.length}
+        columnWidths={COLUMN_WIDTHS}
+      >
+        <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
+        <TreeTable
+          instance={treeTableInstance}
+          hierarchical={false}
+          ariaLabel={t`Jobs`}
+          emptyState={<MonitorEmptyState label={t`No results`} />}
+          getRowProps={() => ({ "data-testid": "job" })}
+          onRowClick={handleRowActivate}
+        />
+      </TreeTableSkeletonSwap>
     </MonitorTableCard>
   );
 };

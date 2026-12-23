@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from "react";
 import { t } from "ttag";
 
-import { TreeTableSkeleton } from "metabase/ui";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 
 import { useSelection } from "../../contexts/SelectionContext";
 import { TablePickerTreeTable } from "../TablePickerTreeTable";
@@ -187,25 +187,26 @@ export function Tree({
     setSelectedSchemas,
   ]);
 
-  if (isLoading) {
-    return (
-      <TreeTableSkeleton showCheckboxes columnWidths={[0.5, 0.15, 0.1, 0.1]} />
-    );
-  }
-
-  if (tree.children.length === 0) {
-    return <EmptyState title={t`No data to show`} />;
-  }
-
   return (
-    <TablePickerTreeTable
-      tree={tree}
-      path={path}
-      isExpanded={isExpanded}
-      isLibraryEnabled={isLibraryEnabled}
-      onToggle={toggle}
-      onChange={onChange}
-      reload={reload}
-    />
+    <TreeTableSkeletonSwap
+      loading={isLoading}
+      rowCount={tree.children.length}
+      showCheckboxes
+      columnWidths={[0.5, 0.15, 0.1, 0.1]}
+    >
+      {tree.children.length === 0 ? (
+        <EmptyState title={t`No data to show`} />
+      ) : (
+        <TablePickerTreeTable
+          tree={tree}
+          path={path}
+          isExpanded={isExpanded}
+          isLibraryEnabled={isLibraryEnabled}
+          onToggle={toggle}
+          onChange={onChange}
+          reload={reload}
+        />
+      )}
+    </TreeTableSkeletonSwap>
   );
 }

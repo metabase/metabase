@@ -11,6 +11,7 @@ import {
   DATABASE_TABLES_QUERY,
   DataPermissionsHelp,
   getDiff,
+  getHasLoadedGroupDataPermissions,
   getIsDataPermissionsDirty,
   loadDataPermissionsForGroup,
   restoreLoadedPermissions,
@@ -18,9 +19,9 @@ import {
 } from "metabase/permissions";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Outlet, useParams } from "metabase/router";
-import { Center, Loader } from "metabase/ui";
 import type { GroupInfo } from "metabase-types/api";
 
+import { DataPermissionsPageSkeleton } from "../../components/DataPermissionsPageSkeleton";
 import { PermissionsPageLayout } from "../../components/PermissionsPageLayout/PermissionsPageLayout";
 
 const EMPTY_GROUP_LIST: GroupInfo[] = [];
@@ -39,11 +40,13 @@ export function DataPermissionsPage() {
   const resetPermissions = () => dispatch(restoreLoadedPermissions());
   const savePermissions = () => dispatch(saveDataPermissions());
 
+  const allUsers = groups.find(isDefaultGroup);
+  const admins = groups.find(isAdminGroup);
+
   const { loading: isLoadingAllUsers } = useAsync(async () => {
     if (isLoadingGroups) {
       return;
     }
-    const allUsers = groups.find(isDefaultGroup);
     await dispatch(loadDataPermissionsForGroup(allUsers?.id));
   }, [isLoadingGroups]);
 
@@ -51,7 +54,6 @@ export function DataPermissionsPage() {
     if (isLoadingGroups) {
       return;
     }
-    const admins = groups.find(isAdminGroup);
     await dispatch(loadDataPermissionsForGroup(admins?.id));
   }, [isLoadingGroups]);
 
@@ -61,11 +63,19 @@ export function DataPermissionsPage() {
       : skipToken,
   );
 
+  // The page refetches these on every visit, but has what it needs to show
+  // once they've loaded the first time
+  const hasLoadedPermissions = useSelector(
+    (state) =>
+      getHasLoadedGroupDataPermissions(state, allUsers?.id) &&
+      getHasLoadedGroupDataPermissions(state, admins?.id),
+  );
+  const isLoadingPermissions =
+    (isLoadingAllUsers || isLoadingAdminstrators) && !hasLoadedPermissions;
   const isLoading =
     isLoadingDatabases ||
     isLoadingGroups ||
-    isLoadingAllUsers ||
-    isLoadingAdminstrators ||
+    isLoadingPermissions ||
     isLoadingTables;
 
   return (
@@ -78,13 +88,7 @@ export function DataPermissionsPage() {
       helpContent={<DataPermissionsHelp />}
       canShowSplitPermsModal={!isLoading}
     >
-      {isLoading ? (
-        <Center h="100%" w="100%">
-          <Loader size="lg" />
-        </Center>
-      ) : (
-        <Outlet />
-      )}
+      {isLoading ? <DataPermissionsPageSkeleton /> : <Outlet />}
     </PermissionsPageLayout>
   );
 }

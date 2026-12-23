@@ -3,6 +3,10 @@ import { t } from "ttag";
 
 import { useListDatabasesQuery } from "metabase/api";
 import { QuestionPickerModal } from "metabase/common/components/Pickers";
+import {
+  ListSkeleton,
+  LoadingSkeleton,
+} from "metabase/common/components/Skeletons";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
 import { useHasTokenFeature } from "metabase/common/hooks";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
@@ -13,7 +17,7 @@ import {
   canCreateTransforms,
   getShouldShowPythonTransformsUpsell,
 } from "metabase/transforms/selectors";
-import { Box, Button, Center, Icon, Loader, Menu, Tooltip } from "metabase/ui";
+import { Box, Button, Icon, Menu, Skeleton, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 import { trackTransformCreate } from "../../../analytics";
@@ -87,9 +91,10 @@ export const CreateTransformMenu = () => {
         </Menu.Target>
         <Menu.Dropdown>
           {isLoading ? (
-            <Center>
-              <Loader size="sm" />
-            </Center>
+            <LoadingSkeleton w={220} p="sm" gap="lg">
+              <Skeleton h={10} w="60%" radius="xs" />
+              <ListSkeleton rows={3} />
+            </LoadingSkeleton>
           ) : (
             <>
               <Menu.Label>{t`Create your transform with…`}</Menu.Label>

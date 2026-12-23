@@ -694,10 +694,11 @@ describe("CommentsSidesheet", () => {
     it("renders a placeholder when there are no comments", async () => {
       setup({ childTargetId: "all" });
 
+      // The heading shows while the comments load, so wait for the list
+      expect(await screen.findByText("No comments")).toBeInTheDocument();
       expect(
-        await screen.findByRole("heading", { name: "All comments" }),
+        screen.getByRole("heading", { name: "All comments" }),
       ).toBeInTheDocument();
-      expect(screen.getByText("No comments")).toBeInTheDocument();
     });
 
     it("renders a placeholder when all comments are resolved", async () => {

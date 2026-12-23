@@ -4,6 +4,7 @@ import { t } from "ttag";
 import { DateTime } from "metabase/common/components/DateTime";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PaginationControls } from "metabase/common/components/PaginationControls";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useScrollToTop, useSortingStateChange } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -16,7 +17,6 @@ import {
   Stack,
   TreeTable,
   type TreeTableColumnDef,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
@@ -319,10 +319,12 @@ function ApiKeyUsageEventsTableInner({
           <Flex mih="60vh" align="center" justify="center">
             <LoadingAndErrorWrapper loading={false} error={error} />
           </Flex>
-        ) : !data ? (
-          <TreeTableSkeleton columnWidths={skeletonColumnWidths} />
         ) : (
-          <>
+          <TreeTableSkeletonSwap
+            loading={!data}
+            rowCount={treeTableInstance.rows.length}
+            columnWidths={skeletonColumnWidths}
+          >
             <LoadingOverlay
               visible={isFetching}
               data-testid="loading-overlay"
@@ -335,7 +337,7 @@ function ApiKeyUsageEventsTableInner({
               emptyState={<MonitorEmptyState label={t`No calls found`} />}
               getRowProps={() => ({ "data-testid": "api-key-usage-event" })}
             />
-          </>
+          </TreeTableSkeletonSwap>
         )}
       </MonitorTableCard>
 

@@ -8,7 +8,13 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderRoutes, screen, waitFor, within } from "__support__/ui";
+import {
+  renderRoutes,
+  screen,
+  waitFor,
+  waitForLoaderToBeRemoved,
+  within,
+} from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import type { RouteObject } from "metabase/router";
 import { createMockSegment, createMockUser } from "metabase-types/api/mocks";
@@ -124,10 +130,11 @@ describe("reference segment pages", () => {
     }
     await userEvent.click(within(ordersItem).getByText(ORDERS_SEGMENT.name));
 
-    expect(await screen.findByText("Description")).toBeInTheDocument();
     expect(
       await screen.findByText(ORDERS_SEGMENT.description),
     ).toBeInTheDocument();
+    expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+    expect(screen.getByText("Description")).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "See this segment" }),
     ).toBeInTheDocument();
@@ -151,10 +158,9 @@ describe("reference segment pages", () => {
       initialRoute: `/reference/segments/${ORDERS_SEGMENT.id}/fields/${ORDERS.TAX}`,
     });
 
-    expect(
-      await screen.findByText("Actual name in database"),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText("TAX")).not.toHaveLength(0);
+    expect(await screen.findAllByText("TAX")).not.toHaveLength(0);
+    await waitForLoaderToBeRemoved();
+    expect(screen.getByText("Actual name in database")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /Edit/ }));
 
