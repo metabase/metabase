@@ -413,8 +413,14 @@
               (.setQueryTimeout statement previous)))))
 
       (u.connection/server-rejects-query-timeout? conn)
-      (binding [t2.jdbc.options/*options* (assoc t2.jdbc.options/*options* :timeout nil)]
-        (mdb.db/do-with-mysql-session-timeouts conn timeout #(next-method rf conn query-type model compiled-query)))
+      (let [options t2.jdbc.options/*options*
+            ;; The reducing function can run queries on other connections, which need the timeout themselves.
+            rf      (fn
+                      ([] (rf))
+                      ([acc] (binding [t2.jdbc.options/*options* options] (rf acc)))
+                      ([acc row] (binding [t2.jdbc.options/*options* options] (rf acc row))))]
+        (binding [t2.jdbc.options/*options* (assoc options :timeout nil)]
+          (mdb.db/do-with-mysql-session-timeouts conn timeout #(next-method rf conn query-type model compiled-query))))
 
       :else
       (next-method rf conn query-type model compiled-query))))

@@ -3,6 +3,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.db :as mdb.db]
    [metabase.test :as mt]
    [metabase.util.connection :as u.connection]
    [toucan2.core :as t2]
@@ -48,3 +49,16 @@
                        (binding [jdbc.options/*options* {:timeout 1}]
                          (t2/query conn {:select [:missing_timeout_test_column]}))))
           (is (= before (session-timeouts))))))))
+
+(deftest native-query-timeout-reaches-the-reducing-function-test
+  (testing "a query run while reducing another one keeps the timeout, on servers that reject the JDBC one"
+    ;; H2 takes a branch of its own before this one.
+    (when-not (= :h2 (mdb/db-type))
+      (mt/with-dynamic-fn-redefs [u.connection/server-rejects-query-timeout? (constantly true)
+                                  mdb.db/do-with-mysql-session-timeouts      (fn [_conn _seconds thunk] (thunk))]
+        (binding [jdbc.options/*options* {:timeout 7}]
+          (is (= [7]
+                 (transduce (map (fn [_row] (:timeout jdbc.options/*options*)))
+                            conj
+                            []
+                            (t2/reducible-query {:select [[[:inline 1] :one]]})))))))))

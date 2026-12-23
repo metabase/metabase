@@ -2,6 +2,7 @@
   "Cooperative deadlines for synchronous search rebuilds. No worker is detached or forcibly terminated."
   (:require
    [metabase.analytics-interface.core :as analytics]
+   [metabase.app-db.core :as mdb]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
    [metabase.search.settings :as search.settings]
@@ -38,19 +39,30 @@
   (.shutdownNow executor))
 
 (defn- report! [{:keys [identity run-id]} event]
-  (log/errorf "Search rebuild %s: %s (%s). If it remains stuck, restart this process and verify scheduling resumes."
-              run-id (name event) identity)
+  (log/errorf "Search rebuild %s: %s (%s). %s"
+              run-id (name event) identity
+              (case event
+                :timeout      (str "It reached its time limit. If rebuilds need longer on this instance, raise"
+                                   " MB_SEARCH_REINDEX_TIMEOUT_MINUTES.")
+                :worker-stuck "It has not stopped. If it remains stuck, restart this process."))
   (try
     (analytics/inc! :metabase-search/reindex-lease-events {:engine (:engine identity), :event event})
     (catch Exception e
       (log/warnf "Failed to publish search deadline event: %s" (ex-message e)))))
+
+(defn- interrupt-worker?
+  "Whether to interrupt a worker at its deadline.
+  Interrupting a thread that is reading an embedded H2 database can close the file for every connection."
+  []
+  (not= :h2 (mdb/db-type)))
 
 (defn- expire! [{:keys [state worker] :as context}]
   (when (locking state
           (when (= :running (:status @state))
             (swap! state assoc :status :timed-out)
             ;; Finishing takes this same lock, so the timer cannot interrupt a reused scheduler thread.
-            (.interrupt ^Thread worker)
+            (when (interrupt-worker?)
+              (.interrupt ^Thread worker))
             true))
     (report! context :timeout)))
 
