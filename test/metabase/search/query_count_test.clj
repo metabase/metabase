@@ -214,3 +214,24 @@
         (when (search.engine/supported-engine? :search.engine/appdb)
           (testing "appdb"
             (check-engine! models)))))))
+
+(defn- fewest-queries
+  "The rows and the fewest app-DB queries of two searches as rasta for `query` among the `model` results."
+  [model query]
+  (let [runs (repeatedly 2 #(search-count model query false))]
+    {:rows (:rows (first runs)), :queries (apply min (map :queries runs))}))
+
+(deftest search-query-count-does-not-grow-past-a-permission-batch-test
+  (testing "A search with more matches than a permission batch of 500 rows runs no more queries than a small one"
+    (mt/with-model-cleanup [:model/Table]
+      (let [[small-q large-q] (repeatedly 2 mt/random-name)
+            make!             (search-row-factories "table")]
+        (make! nil (map #(str small-q " " %) (range batch-size)) {})
+        (make! nil (map #(str large-q " " %) (range 520)) {})
+        ;; the first search of each kind loads caches that the measured ones reuse
+        (search-count "table" large-q false)
+        (search-count "table" small-q false)
+        (let [small (fewest-queries "table" small-q)
+              large (fewest-queries "table" large-q)]
+          (is (= [batch-size 100] [(:rows small) (:rows large)]))
+          (is (= (:queries small) (:queries large))))))))
