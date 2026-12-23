@@ -107,11 +107,10 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.log("Add filter to a question");
       H.openNotebook();
       H.filter({ mode: "notebook" });
-      H.popover().findByText("Total").click();
-      H.selectFilterOperator("Greater than");
-      H.popover().within(() => {
-        cy.findByPlaceholderText("Enter a number").type("100");
-        cy.button("Add filter").click();
+      H.addFilterBarFilter({
+        column: "Total",
+        operator: "greater than",
+        values: ["100"],
       });
 
       H.visualize();
@@ -472,8 +471,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
         cy.wait("@dataset").then((xhr) => {
           expect(checkNotNull(xhr.response).body.error).not.to.exist;
         });
-        // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-        cy.findByText("Product → Category is Doohickey");
+        H.filterPill("Product → Category is Doohickey").should("be.visible");
         // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
         cy.findByText("97.44"); // Subtotal for order #10
         H.assertQueryBuilderRowCount(2); // test that user is sandboxed - normal users has over 2000 rows
@@ -557,8 +555,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
 
       cy.wait("@dataset");
       cy.log("Reported failing on v1.36.4");
-      // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-      cy.findByText("Products → Category is Doohickey");
+      H.filterPill("Products → Category is Doohickey").should("be.visible");
       // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
       cy.findByText("97.44"); // Subtotal for order #10
       H.assertQueryBuilderRowCount(2); // test that user is sandboxed - normal users has over 2000 rows

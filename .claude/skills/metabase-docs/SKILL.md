@@ -70,7 +70,7 @@ State only the facts the issue asks for, and the facts readers need to do what i
 
 - **Callouts**: Plain blockquotes, with no labels like "Note:" or "WARNING:" and no emoji. For a risk of losing data or getting locked out, open the blockquote with a bold sentence stating the risk.
 - **Paid features**: `{% include plans-blockquote.html feature="Official collections" %}` at the top of the smallest section that covers the feature, or under the H1 for the whole page. The include is in the docs site repo, and names the Pro and Enterprise plans. In a list or table, write "(Pro and Enterprise plans)" instead.
-- **Add-ons**: A plain blockquote instead of the include, like `> Transform inspector requires the [Advanced transforms add-on](./addons.md).` The add-ons are in `docs/data-modeling/transforms/addons.md`, `docs/cloud/` (storage and Google Sheets), and `docs/ai/overview.md` (AI service).
+- **Add-ons**: A plain blockquote instead of the include, like `> Transform inspector requires the [Advanced transforms add-on](./addons.md).` The add-ons are in `docs/data-modeling/transforms/addons.md`, `docs/cloud/` (storage and Google Sheets), and `docs/ai/start.md` (AI service).
 - **Deprecated features**: A blockquote under the heading: what's deprecated, since which version, and what to use instead.
 - **Double braces**: Wrap any `{{ }}` that readers need to see in `{% raw %}` and `{% endraw %}`, or Liquid drops the variable from the page. In a code fence, put the tags on their own lines inside the fence.
 - **Code fences**: A lowercase language tag on each one: `sh` for shell, and `text` for output, logs, and custom expressions.

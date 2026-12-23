@@ -35,11 +35,16 @@
           (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "feature"}]
             (mdb/with-worktree-scope worktree-id
               (is (false? (remote-sync/current-worktree-read-only?))))))))
-    (testing "read-only instance works in no worktree, whatever its synced branch"
+    (testing "read-only instance works in worktrees, which it keeps read-only"
       (remote-sync.tu/with-remote-sync [url :read-only]
-        (doseq [branch-read-only? [false true]]
-          (mt/with-temporary-setting-values [git-sync-branch-read-only branch-read-only?]
-            (is (false? (remote-sync/worktrees-enabled?)))))))
+        (is (true? (remote-sync/worktrees-enabled?)))
+        (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "feature"}]
+          (mdb/with-worktree-scope worktree-id
+            (is (true? (remote-sync/current-worktree-read-only?)))))))
+    (testing "instance syncing with folder works in no worktree"
+      (remote-sync.tu/with-remote-sync [url :read-only]
+        (mt/with-temp-env-var-value! [mb-git-sync-mode "folder"]
+          (is (false? (remote-sync/worktrees-enabled?))))))
     (testing "type other than read-write from environment variable reads as read-only"
       (remote-sync.tu/with-remote-sync [url :read-write]
         (mt/with-temp-env-var-value! [mb-git-sync-type "production"]

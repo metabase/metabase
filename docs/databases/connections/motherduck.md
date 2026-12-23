@@ -136,13 +136,13 @@ Metabase supports query-based and Python [transforms](../../data-modeling/transf
 
 {% include plans-blockquote.html feature="Database routing" %}
 
-Metabase supports [database routing](../../permissions/database-routing.md) on MotherDuck, so a question can run against a different database with the same schema, depending on who's viewing it.
+Metabase supports [database routing](../database-routing.md) on MotherDuck, so a question can run against a different database with the same schema, depending on who's viewing it.
 
 ## Features MotherDuck doesn't support
 
 Metabase doesn't support these features on MotherDuck:
 
-- [Data actions](../../data-modeling/data-actions.md) and [editable tables](../../data-modeling/editable-tables.md)
+- [Data actions](../../data-modeling/data-actions.md) and [editable tables](../editable-tables.md)
 - [Model persistence](../../data-modeling/models/model-persistence.md)
 - [Connection impersonation](../../permissions/impersonation.md)
 

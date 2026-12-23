@@ -2705,6 +2705,7 @@
            lib.schema
            models
            parameters
+           premium-features
            queries
            query-permissions
            revisions.schema
@@ -2771,6 +2772,7 @@
            metabase.search.index-health
            metabase.search.ingestion
            metabase.search.init
+           metabase.search.lease
            metabase.search.scoring
            metabase.search.spec
            metabase.search.task.search-index}
@@ -4395,6 +4397,7 @@
            transforms.base
            transforms.schema
            util
+           warehouses.schema
            enterprise/serialization
            enterprise/workspaces}
    :model-exports #{:model/ActionTest
@@ -4713,6 +4716,7 @@
            util.config
            warehouses
            warehouses.schema
+           enterprise/permissions.debug
            enterprise/workspaces}}
 
   enterprise/mfa
@@ -4774,8 +4778,9 @@
   enterprise/permissions.debug
   {:team "Security"
    :ns-prefix "metabase-enterprise.permission-debug"
-   :api #{metabase-enterprise.permission-debug.api}
+   :api #{metabase-enterprise.permission-debug.api metabase-enterprise.permission-debug.core}
    :uses #{api
+           api-keys
            app-db
            audit-app
            collections
@@ -4783,6 +4788,7 @@
            lib.schema
            models
            permissions
+           query-permissions
            query-processor
            request
            session
@@ -4796,10 +4802,10 @@
                     :model/Dashboard
                     :model/DashboardCard
                     :model/DashboardCardSeries
+                    :model/DataPermissions
                     :model/Database
                     :model/DatabaseRouter
                     :model/Field
-                    :model/Permissions
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
                     :model/Sandbox

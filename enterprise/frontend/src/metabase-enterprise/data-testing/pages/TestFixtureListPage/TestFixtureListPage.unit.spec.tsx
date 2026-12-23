@@ -98,7 +98,9 @@ describe("TestFixtureListPage", () => {
     await userEvent.click(await screen.findByText("One person"));
 
     expect(await screen.findByText("Fixture page")).toBeInTheDocument();
-    expect(router?.location.pathname).toBe(Urls.dataStudioTestFixture(2));
+    expect(router?.location.pathname).toBe(
+      Urls.dataStudioTestFixture({ id: 2, name: "One person" }),
+    );
   });
 
   it("says how to create a fixture when there are none", async () => {

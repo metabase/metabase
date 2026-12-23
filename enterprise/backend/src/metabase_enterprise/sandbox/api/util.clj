@@ -59,6 +59,18 @@
           (enforced-sandboxes sandboxes user-group-ids group-id->sandboxes group-id->impersonations))
         []))))
 
+(defenterprise enforced-sandboxes-for-groups
+  "Enterprise version. Those of `sandboxes`, Sandboxes of the groups with `group-ids`, each with the `:db_id` of its
+  Table, that are enforced for a user in exactly those groups, by the rule of [[enforced-sandboxes-for-user]]."
+  :feature :none
+  [sandboxes group-ids]
+  (when (seq sandboxes)
+    (let [sandboxes (map #(assoc % :table {:db_id (:db_id %)}) sandboxes)]
+      (set (enforced-sandboxes sandboxes
+                               (set group-ids)
+                               (group-by :group_id sandboxes)
+                               (group-by :group_id (sandbox.db/impersonations-for-groups (set group-ids))))))))
+
 (defn enforced-sandboxes-for-tables
   "Given collection of table-ids, return the sandboxes that should be enforced for the current user on any of the tables. A
   sandbox is not enforced if the user is in a different permissions group that grants full access to the table."

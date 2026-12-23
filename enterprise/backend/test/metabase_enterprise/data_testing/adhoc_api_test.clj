@@ -370,13 +370,13 @@
                            (str (post-archive :crowberto 422 (with-transform {"z_fails.yaml" content}))))))))))))
 
 (deftest adhoc-run-duplicate-entity-id-test
-  (testing "two test files with one entity id are a 422 that names both, so neither is left out of the results"
+  (testing "two test files with one entity id are a 422 that names the entity and a file, so none is left out"
     (mt/test-driver :postgres
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (testing "control: with its own entity id, the failing copy makes the run fail"
           (is (=? {:status "failed"}
                   (post-archive :crowberto 200 (with-transform {"z_copy.yaml" (failing-test)})))))
-        (is (re-find #"a_good.yaml, .*z_copy.yaml"
+        (is (re-find #"More than one file holds TransformTest \"adhocTestPasses000001\": .*a_good\.yaml"
                      (str (post-archive :crowberto 422
                                         (with-transform {"z_copy.yaml" (assoc (failing-test)
                                                                               :entity_id "adhocTestPasses000001")})))))))))

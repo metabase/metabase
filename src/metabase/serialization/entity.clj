@@ -219,7 +219,8 @@
 
 (defn entity-ref
   "The ref of `entity`, an entity of `model`, by the `:entity-ref` of the spec of `model`, by default the exported value
-  of its one identity column, or the vector of the values of several, with keywords as their names."
+  of its one identity column, or the vector of the values of several, with keywords as their names. Only an entity id is
+  trimmed: names that differ by surrounding whitespace are names of different rows."
   [model entity]
   (serialization.spec/entity-ref
    model entity
@@ -228,8 +229,8 @@
            values     (for [k (serialization.spec/identity-columns model)]
                         (let [v (get entity (get-in transforms [k :as] k))]
                           (cond-> v
-                            (string? v)  str/trim
-                            (keyword? v) u/qualified-name)))]
+                            (and (= :entity_id k) (string? v)) str/trim
+                            (keyword? v)                       u/qualified-name)))]
        (if (next values) (vec values) (first values))))))
 
 (defn row-keys

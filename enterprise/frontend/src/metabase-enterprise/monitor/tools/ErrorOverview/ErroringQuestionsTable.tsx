@@ -43,7 +43,10 @@ const COLUMN_WIDTHS = [
 ];
 
 const renderRowLink: RenderRowLink<ErroringCard> = (row, props) => (
-  <Link to={Urls.card({ id: row.original.id })} {...props} />
+  <Link
+    to={Urls.card({ id: row.original.id, name: row.original.card_name })}
+    {...props}
+  />
 );
 
 type ErroringQuestionsTableProps = {
@@ -82,7 +85,9 @@ export const ErroringQuestionsTable = ({
 
   const handleRowActivate = useCallback(
     (row: Row<ErroringCard>) => {
-      navigate(Urls.card({ id: row.original.id }));
+      navigate(
+        Urls.card({ id: row.original.id, name: row.original.card_name }),
+      );
     },
     [navigate],
   );

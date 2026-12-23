@@ -1,6 +1,11 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock, { type CallLog } from "fetch-mock";
 
+import {
+  focusBar,
+  pickColumnAndOperator,
+  typeText,
+} from "__support__/filter-bar";
 import { setupLastDownloadFormatEndpoints } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
@@ -282,22 +287,10 @@ describe("QueryBuilder > visualizing a notebook query", () => {
     await userEvent.click(
       within(summarizeStep).getByRole("button", { name: "Filter" }),
     );
-    const popover = await screen.findByTestId("clause-popover");
-    await userEvent.click(await within(popover).findByText("Count"));
-    expect(
-      await within(popover).findByRole("button", { name: "Back" }),
-    ).toHaveTextContent(/^Count$/);
-    await userEvent.click(within(popover).getByLabelText("Filter operator"));
-    await userEvent.click(
-      await screen.findByRole("menuitem", { name: "Greater than" }),
-    );
-    await userEvent.type(
-      within(popover).getByPlaceholderText("Enter a number"),
-      "0",
-    );
-    await userEvent.click(
-      within(popover).getByRole("button", { name: "Add filter" }),
-    );
+    await focusBar();
+    await pickColumnAndOperator("Count", "greater than");
+    await typeText("0");
+    await userEvent.keyboard("{Enter}");
     await visualize();
     expect(isCountGreaterThanZero(getLastSubmittedQuery())).toBe(true);
     // A bar chart renders first; its rows are checked in the results table
@@ -305,10 +298,10 @@ describe("QueryBuilder > visualizing a notebook query", () => {
     await showResultsTable();
 
     expect(
-      await within(await screen.findByTestId("qb-filters-panel")).findByText(
-        "Count is greater than 0",
+      await within(await screen.findByTestId("qb-filters-panel")).findByTestId(
+        "filter-pill",
       ),
-    ).toBeVisible();
+    ).toHaveTextContent(/^Count>0$/);
     await waitFor(() =>
       expect(getRowValues().map(([source]) => source)).toEqual([
         "Affiliate",

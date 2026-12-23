@@ -254,11 +254,9 @@ describe("issue 58556, issue 66277", () => {
       .eq(0)
       .click();
 
-    H.queryBuilderFiltersPanel()
-      .findByText(
-        /Created At is .* \d{1,2}:\d{2} (AM|PM) – \d{1,2}:\d{2} (AM|PM)/,
-      )
-      .should("be.visible");
+    H.filterPill(
+      /^Created At between .* \d{1,2}:\d{2} (AM|PM) - .* \d{1,2}:\d{2} (AM|PM)$/,
+    ).should("be.visible");
 
     cy.go("back");
 
@@ -543,10 +541,7 @@ describe("issue 16334", () => {
     cy.wait("@dataset");
 
     // Make sure filter is set
-    cy.findByTestId("qb-filters-panel").should(
-      "contain.text",
-      "Rating is equal to 5",
-    );
+    H.filterPill("Rating = 5").should("be.visible");
 
     // Make sure it's connected to the original question
     cy.findByTestId("app-bar").should("contain.text", "Started from 16334");
@@ -841,22 +836,24 @@ describe("issue 17879", () => {
     {
       sourceDateUnit: "month",
       targetName: RAW_TARGET_NAME,
-      expectedFilterText: "Created At is Apr 1–30, 2025",
+      expectedFilterText: "Created At between April 1, 2025 - April 30, 2025",
     },
     {
       sourceDateUnit: "week",
       targetName: RAW_TARGET_NAME,
-      expectedFilterText: "Created At is Apr 27 – May 3, 2025",
+      expectedFilterText: "Created At between April 27, 2025 - May 3, 2025",
     },
     {
       sourceDateUnit: "year",
       targetName: RAW_TARGET_NAME,
-      expectedFilterText: "Created At is Jan 1 – Dec 31, 2025",
+      expectedFilterText:
+        "Created At between January 1, 2025 - December 31, 2025",
     },
     {
       sourceDateUnit: "year",
       targetName: MONTH_TARGET_NAME,
-      expectedFilterText: "Created At is Jan 1 – Dec 31, 2025",
+      expectedFilterText:
+        "Created At between January 1, 2025 - December 31, 2025",
     },
   ] as const;
 
@@ -936,10 +933,10 @@ describe("issue 17879", () => {
         });
 
       cy.url().should("include", "/question");
-      cy.findByTestId("qb-filters-panel").should(
-        "have.text",
-        expectedFilterText,
-      );
+      H.filterPill(expectedFilterText).should("be.visible");
+      H.queryBuilderFiltersPanel()
+        .findAllByTestId("filter-pill")
+        .should("have.length", 1);
     });
   });
 });
@@ -1167,8 +1164,7 @@ describe("issue 15993", () => {
 
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.contains("117.03").should("not.exist"); // Total for the order in which quantity wasn't 0
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Quantity is equal to 0");
+    H.filterPill("Quantity = 0").should("be.visible");
 
     // The legacy click behavior shape doesn't match `VisualizationSettings`
     const getVisualizationSettings = (targetId: CardId) => ({
