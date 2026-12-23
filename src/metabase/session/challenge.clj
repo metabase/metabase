@@ -3,8 +3,8 @@
 
   A token is NOT a session: nothing is written to the session table and no cookie is set
   until the second factor passes. The token is a 5-minute HS256 JWT carrying the user, the
-  first-factor provider (so session auth-tracking records it correctly), and a `jti` that is
-  consumed on successful verification so one token cannot mint two sessions."
+  first-factor provider (so session auth-tracking records it correctly), and a `jti`, which a
+  successful login verification records as used in the user's current enrollment."
   (:require
    [buddy.sign.jwt :as jwt]
    [metabase.session.db :as session.db]
@@ -19,12 +19,11 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private challenge-ttl-seconds
-  "How long a challenge or enrollment token stays valid. (Consumed `jti`s are retained longer — see
-  `enrollment/consume-jti`'s conservative 2-hour window.)"
+  "How long a challenge or enrollment token stays valid."
   (* 5 60))
 
 (defn- create-token
-  "Helper for creating signed, single-use JWTs with different `purpose` and TTLs."
+  "Helper for creating signed JWTs with different `purpose` and TTLs."
   [user-id provider purpose ttl-seconds]
   (jwt/sign {:user-id  user-id
              :provider (name provider)
@@ -49,7 +48,8 @@
   (create-token user-id provider "mfa-enrollment" challenge-ttl-seconds))
 
 (defn- unsign
-  "The claims that this instance signed as `jwt`, or nil if it is invalid, expired or tampered with."
+  "The claims that this instance signed as `jwt`, or nil if it is invalid, expired or tampered with, or if the
+  signing key cannot be read."
   [jwt]
   (try
     (jwt/unsign jwt (session.settings/mfa-challenge-signing-key) {:alg :hs256})
@@ -57,22 +57,21 @@
       (log/debug e "Invalid MFA token")
       nil)))
 
-;; NOTE: `purpose` is a critical check! If a `mfa-challenge` token were accepted by the enrollment API, an attacker with
-;; the password but not the MFA could bypass an existing MFA by using the challenge token to enroll their own
-;; authenticator instead.
+;; `signed` compares `purpose` so that a challenge token, which proves only the password, is never accepted for
+;; enrollment. The enrollment functions also refuse a user whose second factor is already confirmed.
 (rek/defproven LoginToken [jwt purpose user-id provider jti]
   rek/checks
   (signed [] "this instance signed these claims, for this purpose, and they have not expired"
     (= {:purpose purpose, :user-id user-id, :provider provider, :jti jti}
        (dissoc (unsign jwt) :exp)))
-  (jti [] "the token can be consumed" (string? jti))
+  (jti [] "the token has an id that can be recorded as used" (string? jti))
   (active [signed] "the account is active"
     (true? (:is_active (session.db/user-login-status user-id)))))
 
 (defn verify-token
-  "The [[LoginToken]] signed as `jwt` for `purpose`, \"mfa-challenge\" or \"mfa-enrollment\". Throws the same 401 whichever
-  check fails. Does NOT consume the `jti`: that happens only on successful second-factor verification, so a user can
-  retry codes on the same token."
+  "Verifies `jwt` for `purpose`, \"mfa-challenge\" or \"mfa-enrollment\", and returns its claims as a [[LoginToken]].
+  Throws the same 401 whichever check fails. Never records the `jti` as used, so the client can send the same `jwt`
+  again after a wrong code."
   [jwt purpose]
   (let [{:keys [user-id provider jti]} (unsign jwt)]
     (try
@@ -88,5 +87,5 @@
   acts on a token."
   [token purpose]
   (when-not (and (instance? LoginToken token) (rek/sealed? token) (= purpose (::purpose token)))
-    (throw (ex-info "Expected a verified MFA login token" {:purpose purpose})))
+    (throw (ex-info (format "Expected a verified MFA login token for the purpose \"%s\"" purpose) {:purpose purpose})))
   token)
