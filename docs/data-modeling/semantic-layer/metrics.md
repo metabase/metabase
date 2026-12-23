@@ -194,6 +194,57 @@ You can cache results of a metric to improve performance:
 
 See [Query caching](../../configuring-metabase/caching.md).
 
+## Metric representation
+
+{% include plans-blockquote.html feature="Serialization" %}
+
+When you export a metric with [serialization](../../installation-and-operation/serialization.md) or [Git integration](./git-integration.md), Metabase writes the metric as a YAML file. You can review changes to the file in a pull request, or have an [AI agent](../../ai/agent-driven-development.md) edit it.
+
+This metric adds up the **Total** column in the Sample Database's **Orders** table. The example leaves out optional keys that are empty:
+
+```yaml
+name: Revenue
+description: Sum of order totals.
+entity_id: Bz4rY7pGc2JhUo9sDf1Ei
+creator_id: person@example.com
+display: scalar
+type: metric
+dataset_query:
+  lib/type: mbql/query
+  database: Sample Database
+  stages:
+    - lib/type: mbql.stage/mbql
+      source-table:
+        - Sample Database
+        - null
+        - ORDERS
+      aggregation:
+        - - sum
+          - {}
+          - - field
+            - {}
+            - - Sample Database
+              - null
+              - ORDERS
+              - TOTAL
+visualization_settings: {}
+serdes/meta:
+  - model: Card
+```
+
+A metric's file looks like a [question's file](../../questions/introduction.md#question-representation), except that its `type` is `metric`. The metric's [formula](#metric-formula) is under `aggregation`.
+
+Questions refer to the metric by its `entity_id`. For example, here's the `aggregation` in a question that uses the metric:
+
+```yaml
+aggregation:
+  - - metric
+    - {}
+    - Bz4rY7pGc2JhUo9sDf1Ei
+```
+
+For every key you can use, see the [Metabase Representation Format](https://github.com/metabase/representations).
+
 ## Limitations
 
 - For now, metrics are associated with a specific data source, and can't be used on any other data source, including on data sources derived from metric's original data source.

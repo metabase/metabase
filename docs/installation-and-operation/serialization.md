@@ -173,7 +173,7 @@ See [Export options](#export-options) for the full list.
 
 ### Example of a serialized question
 
-Questions are stored as YAML files inside their parent collection folder. For examples and a complete spec, see the [Metabase Representation Format](https://github.com/metabase/representations).
+Questions are stored as YAML files inside their parent collection folder. See example files for a [question](../questions/introduction.md#question-representation), [dashboard](../dashboards/introduction.md#dashboard-representation), [metric](../data-modeling/semantic-layer/metrics.md#metric-representation), and [document](../documents/introduction.md#document-representation). For more examples and a complete spec, see the [Metabase Representation Format](https://github.com/metabase/representations).
 
 Some things to keep in mind when reading or editing exported YAML:
 
