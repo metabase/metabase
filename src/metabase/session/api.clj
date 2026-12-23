@@ -637,14 +637,18 @@
 ;; enrollment, which sends a seq of 10 `:recovery_codes` for display to the user.
 (api.macros/defendpoint :post "/mfa/enroll" :- [:map {:closed true}
                                                 [:status [:= 200]]
+                                                [:headers {:optional true} [:map-of :string :string]]
                                                 [:cookies
                                                  [:map-of
-                                                  [:enum "metabase.SESSION" "metabase.TIMEOUT"]
+                                                  [:enum
+                                                   "metabase.SESSION" "metabase.EMBEDDED_SESSION" "metabase.TIMEOUT"]
                                                   [:map {:closed true}
                                                    [:value                      ms/NonBlankString]
                                                    [:path                       ms/NonBlankString]
-                                                   [:max-age                    :int]
+                                                   [:max-age   {:optional true} :int]
+                                                   [:expires   {:optional true} ms/NonBlankString]
                                                    [:same-site {:optional true} [:enum :strict :lax :none]]
+                                                   [:secure    {:optional true} :boolean]
                                                    [:http-only {:optional true} :boolean]]]]
                                                 [:body
                                                  [:map {:closed true}

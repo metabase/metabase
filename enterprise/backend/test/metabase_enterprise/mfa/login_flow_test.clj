@@ -52,6 +52,17 @@
            (finally
              (t2/delete! :model/AuthIdentity :user_id (mt/user->id :rasta) :provider "totp")))))))
 
+(defmacro ^:private with-mfa-enforcement! [enforcement & body]
+  `(mt/with-premium-features #{:multi-factor-auth}
+     (mt/with-temporary-setting-values [~'mfa-enforcement ~enforcement]
+       ~@body)))
+
+(defn- password-login!
+  "Gives `user` the password `password` and logs them in with it. Returns the response of `POST /api/session`."
+  [{user-id :id, :keys [email]} password]
+  (auth-identity/set-password! user-id password)
+  (mt/client :post 200 "session" {:username email :password password}))
+
 (deftest two-step-login-test
   (with-enrolled-rasta! [secret]
     (testing "step 1: password login returns an MFA challenge, not a session"
@@ -191,6 +202,15 @@
         (finally
           (t2/update! :model/User :id (mt/user->id :rasta) {:is_active true})
           (t2/delete! :model/AuthIdentity :user_id (mt/user->id :rasta) :provider "totp"))))))
+
+(deftest enrollment-at-login-without-remember-test
+  (with-mfa-enforcement! :required
+    (mt/with-temp [:model/User user {}]
+      (let [{:keys [enrollment_token secret]} (password-login! user (str "Pw-" (random-uuid)))]
+        (testing "a right code returns the recovery codes and a session when the request has no `remember`"
+          (is (=? {:id string?, :recovery_codes #(= 10 (count (set %)))}
+                  (mt/client :post 200 "session/mfa/enroll" {:enrollment_token enrollment_token
+                                                             :code             (totp/generate-code secret)}))))))))
 
 (deftest mfa-functions-refuse-unproven-tokens-test
   (mt/with-premium-features #{:multi-factor-auth}
