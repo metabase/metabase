@@ -26,6 +26,7 @@
   (destinations [] destinations)
   ;; on a read, every stored user recipient is judged as one the viewer adds
   (existing-destinations [] nil)
+  (named-users [] nil)
   rek/checks
   (viewer [] (and (map? viewer) (pos-int? (:id viewer))))
   (destinations [] (sequential? destinations)))

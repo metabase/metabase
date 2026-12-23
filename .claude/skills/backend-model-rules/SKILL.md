@@ -1,6 +1,6 @@
 ---
 name: backend-model-rules
-description: Where a rule about a Toucan 2 model lives and how to write it. Hooks hold defaults, derived columns and what the row and its stored version answer, and never call the app DB; boundary schemas (API request, SerDes and revisions spec `:schema`) check single values; the write functions in the model file's Writes section take lists, hold everything that needs other rows, and publish the lifecycle events by hand; a parent's file is the only entry point to its children; `mi/can-*?` methods hold per-user rules; no read or write path runs a number of statements that grows with its rows, and `db.clj` functions partition the id lists they take. Use when adding or changing a model, a column, a hook, a write function, a schema, a permission check, an endpoint or tool that reads or writes a list of a model, a `db.clj` function that takes a list, a cascade, archiving, events, a per-model spec, or a test of any of these. Preloaded by every `*-backend-expert` agent.
+description: Where a rule about a Toucan 2 model lives and how to write it. Hooks hold defaults, derived columns and what the row and its stored version answer, and never call the app DB; boundary schemas (API request, SerDes and revisions spec `:schema`) check single values; the write functions in the model file's Writes section take lists and publish the lifecycle events by hand; a rule that needs other rows is a check of the model's write type, or, in a model without one, a `check-*` function that the write function calls; a parent's file is the only entry point to its children; `mi/can-*?` methods hold per-user rules, asked by the caller of a write function or by the write type's checks; no read or write path runs a number of statements that grows with its rows, and `db.clj` functions partition the id lists they take. Use when adding or changing a model, a column, a hook, a write function, a write type, a schema, a permission check, an endpoint or tool that reads or writes a list of a model, a `db.clj` function that takes a list, a cascade, archiving, events, a per-model spec, or a test of any of these. Preloaded by every `*-backend-expert` agent.
 ---
 
 # Model rules
@@ -12,22 +12,35 @@ never becomes a query per row.
 
 ## Where a rule lives
 
-Three layers, and a rule goes to the lowest one that can hold it:
+A rule goes to the first of these layers that can hold it:
 
 1. Column transforms and hooks: they hold for every writer, a plain `t2/update!` included.
 2. `<module>/db.clj`: the statements, where per-row and per-app-DB work goes.
-3. Write functions: orchestration, checks that need other rows, external calls, events.
+3. The checks of a write: rules that need other rows, and rules about who acts.
+4. Write functions: orchestration, external calls, events.
 
-| The rule | Home |
-|---|---|
-| Default value, also one read from a setting (a Table's humanized `display_name`) | hook |
-| Derived column (a Segment's `table_id` from its `definition`, `updated_at`) | hook |
-| Invalid combination of columns of one row, from the row and its stored version | hook |
-| Per-row state transition that is not allowed; a frozen column (no update may change it) | hook, only where the rule already existed |
-| Whether one value is valid (valid MBQL, enum, length) | boundary schema: API request schema, SerDes spec `:schema`, revisions spec `:schema`; never a hook |
-| Needs other rows or the database (parent archived, allowed Collection, cycle, uniqueness) | a private `check-<what>` function the write function calls before the statement (see Checks) |
-| A referenced row exists, and a FOREIGN KEY or PRIMARY KEY says so | nothing: the constraint error is the outcome, and it is never caught |
-| Depends on who is acting | `mi/can-*?` (see Permissions) |
+Where the checks of a write are depends on whether the model has a write type: a recognitum type whose sealed values are
+all that the model's create and update functions take. To seal a value is to run all of its checks. A model has write
+types when its file calls `u.rec.toucan/proven-model!`. Those are the models of alerts (`:model/Notification` and its
+parts) and of dashboard subscriptions (`:model/Pulse` and its parts); a part is written by its parent's functions. Their
+types are in four namespaces:
+
+- `metabase.notification.write` and `metabase.pulse.write`: who may make a write, and what the write adds or changes.
+- `metabase.notification.stored` and `metabase.pulse.stored`: what a stored alert or subscription must be, whoever
+  writes it.
+
+Put a rule where the model keeps its rules. A new rule is no reason to give a model a write type.
+
+| The rule | Without a write type | With a write type |
+|---|---|---|
+| Default value, also one read from a setting (a Table's humanized `display_name`) | hook | hook |
+| Derived column (a Segment's `table_id` from its `definition`, `updated_at`) | hook | hook |
+| Invalid combination of columns of one row, from the row and its stored version | hook | check |
+| Per-row state transition that is not allowed; a frozen column (no update may change it) | hook, only where the rule already existed | check |
+| Whether one value is valid (valid MBQL, enum, length) | boundary schema: API request schema, SerDes spec `:schema`, revisions spec `:schema`; never a hook | boundary schema, and the schema of the type's field |
+| Needs other rows or the database (parent archived, allowed Collection, cycle, uniqueness) | a private `check-<what>` function the write function calls before the statement (see Checks) | check |
+| A referenced row exists, and a FOREIGN KEY or PRIMARY KEY says so | nothing: the constraint error is the outcome, and it is never caught | the same, unless another check reads the row: then a check, so that a missing row is a 404 |
+| Depends on who is acting | `mi/can-*?`, asked by the caller (see Permissions) | check, which asks `mi/can-*?` about a row |
 
 - A hook never calls the app DB or anything external (a warehouse, the network); a cached setting read is neither.
   It does not check single values: every write would repeat the boundary's work (query validation per Card write).
@@ -74,13 +87,15 @@ Three layers, and a rule goes to the lowest one that can hold it:
 - No `after-insert` and no `after-update` hook: Toucan reads the written rows back for a model that has one, and a
   model publishes nothing from a hook; what such a hook did belongs to the write function.
 - Converting a value (legacy query to MBQL 5, string to keyword) is the column transform's job (`t2/deftransforms`,
-  `lib-be/transform-query`), not the caller's, the hook's or the write function's.
+  `lib-be/transform-query`), not the caller's, the hook's or the write function's. The draft of a stored value holds
+  its keywords already (`u.rec/stored-row`), because the checks compare them before there is a row.
 - Uniqueness: the write function checks all rows of the call with one read to give a friendly error. Never catch a
   constraint error for it; a concurrent race throws from the database.
 
 ### Checks
 
-A check that needs another row runs in the write function, before the statement, in a private function:
+In a model without a write type, a check that needs another row runs in the write function, before the statement, in a
+private function:
 
 ```clojure
 (defn- check-dashboards
@@ -113,6 +128,26 @@ A check that needs another row runs in the write function, before the statement,
       (contains? changes :definition) (assoc :table_id (definition-table-id definition)))))
 ```
 
+In a model with a write type, a check is a clause of the type, `(name [checks it waits on] "what must hold" body)`:
+
+```clojure
+^::u.rec/permission
+(may-edit [may-subscribe]
+          "the actor may edit the existing subscription"
+          (or (nil? existing) (may-edit? existing)))
+```
+
+- It passes when the body returns exactly `true`; any other result is the failure data, which the check's entry in the
+  namespace's `messages` turns into text. It does not run when a check that it waits on fails.
+- Its metadata gives the HTTP status: `^::u.rec/permission` 403, `^::u.rec/not-found` 404, none 400. When several
+  checks fail, a 403 is answered before a 404, and a 404 before a 400.
+- It reads rows with `rek/fetch` or `rek/fetch-each` and a `db.clj` function that takes a list of ids.
+- A rule that a later event can break (Slack is connected, a recipient is active) is a check in `write`, and judges only
+  what the write adds, so that a rename never fails because of an old recipient. A check in `stored` judges the whole
+  value whenever it is written as a whole.
+- A rule that all write types of a model would repeat may be a `check-<what>` function of the model file instead, as is
+  the rule that a Collection can hold a Pulse (`check-collection`).
+
 ## Write functions
 
 The `Writes` section of the model file, directly before `Specs`, holds the only production writers of the model.
@@ -122,6 +157,9 @@ The `Writes` section of the model file, directly before `Specs`, holds the only 
   - `create-<model>s! [rows opts]` returns the created rows.
   - `update-<model>s! [updates opts]` takes rows of `:id` and the columns to change, and returns nil.
   - `delete-<model>s! [ids opts]` returns nil.
+- In a model with a write type, a create or update function takes sealed values in place of `rows` or `updates`, and
+  its body is in `u.rec/with-proven-write`, which throws a 500 for any other value, in production too. The caller builds
+  a draft and seals it with the functions of `metabase.notification.write` or `metabase.pulse.write`. A delete takes ids.
 - A caller calls the function once with everything it has, never in a loop: a loop publishes one event per row.
 - Each is one call of a helper in `metabase.app-db.core`, which opens the transaction, partitions the input and writes:
 
@@ -174,8 +212,9 @@ The `Writes` section of the model file, directly before `Specs`, holds the only 
   SerDes and remote sync batch by `app-db/update-partition-size`.
 - A caller never uses what an update or delete returns: both return nil. Return what the endpoint returned before.
 - A plain value is validated at the entry point (request schema, SerDes spec `:schema`, a file reader), never
-  silently changed: no trimming, no blank string to nil. A write function does not validate the shape of its input;
-  its `mu/defn` schemas run in dev and test only.
+  silently changed: no trimming, no blank string to nil. In production a write function does not validate the shape of
+  its input, since `mu/defn` schemas run in dev and test only. In a model without a write type, the entry point's
+  validation is the only one. In a model with one, sealing validates the shape too, in production as well.
 - Toucan calls live in `<module>/db.clj` (see `backend-module-conventions`) and in the helpers.
 - In `db.clj`, no trivial select after a write: `t2/insert-returning-instances!` when the caller needs the rows it
   inserted, `t2/insert-returning-pks!` when it needs only the ids.
@@ -300,13 +339,19 @@ The file holds, per model, only these and schemas shared between files:
 
 Each entry point decodes its input through a schema, validates it, then calls the write function: the API with the
 request schema, SerDes with the spec `:schema`, Revisions with the `revisions/spec` `:schema` (a revert decodes the
-stored snapshot through it, which is where older snapshot formats are handled). User-facing writers check permissions
-before the call; a write function never reads the current user for a decision.
+stored snapshot through it, which is where older snapshot formats are handled). For a model with a write type, the entry
+point seals the validated input, and calls the write function with the sealed value. The permissions of the user are
+checked before the call of the write function, and a write function never reads the current user for a decision.
 
 ## Permissions
 
-Write functions check no permission of the current user: every user-facing caller does, with the functions below,
-once for all rows of a bulk call.
+The permissions of a write are checked before the write function is called, once for all rows of a bulk call:
+
+- In a model without a write type, every user-facing caller checks them, with the functions below.
+- In a model with write types, sealing checks them when the type has an `actor` field (`NotificationWrite`,
+  `SubscriptionWrite`). A type without one, such as `NotificationStatusChanges`, checks no permission, so its caller does.
+
+The permissions of a read are checked with the functions below for every model.
 
 | Question | Asked with | Answered by |
 |---|---|---|
@@ -495,6 +540,9 @@ fixed enum, a page, or a list the code itself bounds needs nothing.
 
 ## Enforcement
 
+- An insert or update of a model with a write type throws a 500 outside its write functions, in production too
+  (`metabase.util.recognitum.toucan`). The guard does not see a delete, raw SQL, or a write that names the table. A test
+  that must insert a row directly names its reason in `u.rec/with-unproven-write`; `mt/with-temp` needs none.
 - In dev and test, `metabase.models.interface` wraps the hooks of every `:metabase/model`; a hook that runs a
   statement throws `The before-insert hook of :model/X ran 1 app-DB statement(s); a hook must not query the app DB.`
   It counts Toucan statements only: it cannot see a warehouse or network call, and skips the settings cache refresh.

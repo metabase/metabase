@@ -7,6 +7,7 @@
    [java-time.api :as t]
    [metabase.channel.core :as channel]
    [metabase.channel.email :as email]
+   [metabase.channel.settings :as channel.settings]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -333,7 +334,8 @@
               (scheduled-send-after-lost-access! [(email-to {:id (mt/user->id :rasta)})] revoke-access!))))))
 
 (deftest creator-cannot-read-dashboard-skip-test
-  (testing "nothing is sent and no card runs when the creator cannot read the dashboard and cannot archive the subscription by unsubscribing"
+  (testing "the subscription is not sent and no card runs when the creator cannot read the dashboard and cannot archive the
+            subscription by unsubscribing. The creator alone is emailed that the subscription is not sent."
     (let [me {:id (mt/user->id :rasta)}]
       (doseq [[description channels] {"another user is a recipient too" [(email-to me {:id (mt/user->id :lucky)})]
                                       "an address is a recipient too"   [(email-to me {:email "someone@metabase.com"})]
@@ -342,8 +344,22 @@
                                       "it has only a Slack destination" [slack-channel]}]
         (testing description
           (notification.tu/with-slack-channels ["#general"]
-            (is (= {:notices [] :sent #{} :queried [] :skipped-reason "creator-cannot-read-dashboard" :run :success :active? true :unsubscribe-archives? false}
-                   (dissoc (scheduled-send-after-lost-access! channels revoke-access!) :pulse-id)))))))))
+            (let [{:keys [notices] :as send}              (scheduled-send-after-lost-access! channels revoke-access!)
+                  [{:keys [recipient subject body]} & more] notices]
+              (is (= {:sent #{} :queried [] :skipped-reason "creator-cannot-read-dashboard" :run :success :active? true :unsubscribe-archives? false}
+                     (dissoc send :notices :pulse-id)))
+              (is (= ["rasta@metabase.com" "A dashboard subscription you created is no longer sent" nil]
+                     [recipient subject more]))
+              (is (str/includes? (str body) "Its recipients get nothing until you can read the dashboard again."))
+              (testing "and the email names neither the dashboard nor the subscription, and offers no way to unsubscribe"
+                (is (not (re-find #"(?i)quokka|unsubscribe" (str subject body))))))))))))
+
+(deftest creator-cannot-read-dashboard-skip-without-email-test
+  (testing "the run of a skipped subscription succeeds when email is not configured, as it may not be for a Slack subscription"
+    (notification.tu/with-slack-channels ["#general"]
+      (mt/with-dynamic-fn-redefs [channel.settings/email-configured? (constantly false)]
+        (is (=? {:notices [] :sent #{} :skipped-reason "creator-cannot-read-dashboard" :run :success}
+                (scheduled-send-after-lost-access! [slack-channel] revoke-access!)))))))
 
 (deftest creator-can-read-dashboard-still-sends-test
   (let [me    (email-to {:id (mt/user->id :rasta)})

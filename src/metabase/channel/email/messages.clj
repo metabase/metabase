@@ -527,16 +527,33 @@
                        :dashboardUrl             (format "%s/dashboard/%s" siteUrl dashboard-id)
                        :disable_links            disable_links})))))
 
+(defn- send-unreadable-dashboard-email!
+  "Email `email` the template `template-name`, rendered with `context`, about the subscription `pulse-id`, whose creator
+  cannot read its dashboard. Throws when the email cannot be sent."
+  [email pulse-id subject template-name context]
+  (let [result (send-email-with-logo!
+                {:subject      subject
+                 :recipients   [email]
+                 :message-type :html
+                 :message      (channel.template/render template-name (merge (common-context) {:logoHeader true} context))})]
+    (when-let [error (::email/error result)]
+      (throw (ex-info "Could not send the email about an unreadable dashboard" {:pulse-id pulse-id} error)))))
+
 (defn send-unreadable-dashboard-subscription-email!
   "Email `email`, the address of a user, that the user is subscribed to a dashboard they cannot read, with a link to
   unsubscribe from the subscription `pulse-id` unless `disable-links?`. Throws when the email cannot be sent."
   [email pulse-id disable-links?]
-  (let [context (cond-> (assoc (common-context) :logoHeader true)
-                  (not disable-links?) (assoc :unsubscribeUrl (urls/subscription-unsubscribe-url pulse-id)))
-        result  (send-email-with-logo!
-                 {:subject      (trs "You are subscribed to a dashboard you can''t read")
-                  :recipients   [email]
-                  :message-type :html
-                  :message      (channel.template/render "unreadable_dashboard_subscription" context)})]
-    (when-let [error (::email/error result)]
-      (throw (ex-info "Could not send the email about an unreadable dashboard" {:pulse-id pulse-id} error)))))
+  (send-unreadable-dashboard-email! email pulse-id
+                                    (trs "You are subscribed to a dashboard you can''t read")
+                                    "unreadable_dashboard_subscription"
+                                    (when-not disable-links?
+                                      {:unsubscribeUrl (urls/subscription-unsubscribe-url pulse-id)})))
+
+(defn send-subscription-not-sent-email!
+  "Email `email`, the address of the creator of the subscription `pulse-id`, that the subscription is not sent to its
+  recipients while the creator cannot read its dashboard. Throws when the email cannot be sent."
+  [email pulse-id]
+  (send-unreadable-dashboard-email! email pulse-id
+                                    (trs "A dashboard subscription you created is no longer sent")
+                                    "dashboard_subscription_not_sent"
+                                    nil))

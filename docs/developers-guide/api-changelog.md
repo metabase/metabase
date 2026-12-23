@@ -224,17 +224,19 @@ nav: false
 
 - Alerts and dashboard subscriptions follow stricter rules, with no deprecation period. The rules cover
   `POST /api/notification`, `PUT /api/notification/:id`, `POST /api/notification/send`, `POST /api/pulse`,
-  `PUT /api/pulse/:id`, and `POST /api/pulse/test`. An update of an alert is checked only on what it adds or changes.
+  `PUT /api/pulse/:id`, and `POST /api/pulse/test`. An update of an alert is checked only on what it adds or changes,
+  and on the users it names as recipients.
 
   These requests now return `403 Forbidden`:
-  - A person with row and column security or connection impersonation adds a user other than themselves, or another
-    person who isn't an admin adds a user of another tenant. For these people, an id that belongs to no user gets the
-    same answer. For an admin, such an id is a `400`.
+  - A person with row and column security or connection impersonation names a user other than themselves as a
+    recipient, or another person who isn't an admin names a user of another tenant. An update that names such a user is
+    refused even when the user is a recipient already; to keep the user, leave them out. For these people, an id that
+    belongs to no user gets the same answer. For an admin, such an id is a `400`.
   - A person with row and column security or connection impersonation, or a tenant user, adds a Slack destination.
-  - A person who can't manage notification channels adds a webhook, or sends an unsaved alert that names or holds an
   - A person who can't manage notification channels adds a webhook, or sends an unsaved alert that names or holds an
     email template.
   - A subscription gives a user's `id` with an email address that isn't that user's.
+  - A person who can't view a subscription's dashboard adds `parameters` to the subscription.
 
   These requests now return `400 Bad Request`:
   - An email or Slack destination has no recipient. A Slack channel counts as one.

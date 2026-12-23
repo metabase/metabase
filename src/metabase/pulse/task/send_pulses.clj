@@ -11,6 +11,7 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.channel.email.messages :as messages]
+   [metabase.channel.settings :as channel.settings]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.send :as pulse.send]
@@ -39,9 +40,10 @@
 
 (defn- send-pulse!
   "Send the pulse `pulse-id` to its channels `channel-ids`. When its creator is an active user who cannot read its
-  dashboard, nothing of the dashboard is sent: a creator who can archive the pulse by unsubscribing is emailed that they
-  cannot read it, and otherwise the send is skipped. The access of a deactivated creator is not checked, so the
-  pulse is sent."
+  dashboard, nothing of the dashboard is sent, and the creator is emailed: one who can archive the pulse by unsubscribing,
+  that they cannot read the dashboard, and any other, that the pulse is not sent. The second email is left out when
+  email is not configured, because the pulse may go to Slack alone. The access of a deactivated creator is not checked,
+  so the pulse is sent."
   [pulse-id channel-ids]
   (tracing/with-span :tasks "task.pulse.send" {:pulse/id            pulse-id
                                                :pulse/channel-count (count channel-ids)}
@@ -65,7 +67,10 @@
                                                                skip-reason (assoc :skipped-reason skip-reason))}
                 (log/debugf "Starting Pulse Execution: %d" pulse-id)
                 (cond
-                  skip-reason (log/info "Skipping" {:pulse-id pulse-id :skip-reason skip-reason})
+                  skip-reason (do
+                                (log/info "Skipping" {:pulse-id pulse-id :skip-reason skip-reason})
+                                (when (channel.settings/email-configured?)
+                                  (messages/send-subscription-not-sent-email! (get-in pulse [:creator :email]) pulse-id)))
                   notice?     (messages/send-unreadable-dashboard-subscription-email!
                                (get-in pulse [:creator :email]) pulse-id (:disable_links pulse))
                   :else       (pulse.send/send-pulse! pulse :channel-ids channel-ids :async? true))

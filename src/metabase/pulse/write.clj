@@ -10,15 +10,20 @@
   nothing else."
   (:require
    [clojure.string :as str]
+   [malli.core :as mc]
+   [malli.transform :as mtx]
+   [medley.core :as m]
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
    [metabase.notification.delivery :as delivery]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.pulse.db :as pulse.db]
+   [metabase.pulse.schema :as pulse.schema]
    [metabase.pulse.stored :as stored]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.malli :as mrec]
@@ -85,6 +90,11 @@
             (cond-> emails (and id email) (update id (fnil conj #{}) email)))
           {}
           (mapcat :recipients channels)))
+
+(defn- named-users
+  "The ids of the users that `channels`, channels in the API's shape, name as recipients."
+  [channels]
+  (into #{} (comp (mapcat :recipients) (keep :id)) channels))
 
 (defn- undownloadable
   "The set of those of `card-keys` that ask for an attachment whose results the user `user-id` may not download. `cards`
@@ -160,7 +170,7 @@
 
 ;;; ------------------------------------------- Subscription write -------------------------------------------
 
-(rek/defproven SubscriptionWrite [actor stored existing claimed-emails]
+(rek/defproven SubscriptionWrite [actor stored existing request-channels]
   delivery/acting
   (actor [] actor)
 
@@ -168,13 +178,14 @@
   (actor [] actor)
   (destinations [] (destinations (stored/stored->map stored)))
   (existing-destinations [] (some-> existing destinations))
+  (named-users [] (named-users request-channels))
 
   delivery/emails
   (added-emails [] (delivery/added-emails (destinations (stored/stored->map stored)) (some-> existing destinations)))
 
   subscription-content
   (actor [] actor)
-  (claimed-emails [] claimed-emails)
+  (claimed-emails [] (claimed-emails request-channels))
   (added-cards [] (delivery/added card-keys (stored/stored->map stored) existing))
   (added-parameters [] (delivery/added parameter-ids (stored/stored->map stored) existing))
   (dashboard-id [] (:dashboard_id (stored/stored->map stored)))
@@ -183,7 +194,7 @@
   (actor [] (and (map? actor) (pos-int? (:id actor))))
   (stored [] (instance? StoredPulse stored))
   (existing [] (or (nil? existing) (map? existing)))
-  (claimed-emails [] (map? claimed-emails))
+  (request-channels [] (every? map? request-channels))
 
   ^::u.rec/permission
   (may-subscribe []
@@ -205,8 +216,10 @@
 
   ^::u.rec/permission
   (dashboard-readable [dashboard-on-file]
-                      "the actor can read a new subscription's dashboard"
-                      (let [id (new-dashboard-id stored existing)]
+                      "the actor can read the dashboard of a new subscription, or of one to which the write adds parameters"
+                      (let [pulse (stored/stored->map stored)
+                            id    (when (or (nil? existing) (seq (delivery/added parameter-ids pulse existing)))
+                                    (:dashboard_id pulse))]
                         (or (nil? id) (may-read-dashboard? (rek/fetch pulse.db/dashboard-rows-by-id id)))))
 
   ^::u.rec/permission
@@ -277,17 +290,35 @@
                                                     dashboard-collection-id
                                                     collection-id)))}))
 
+(defn- without-undeclared
+  "`value` without the keys that the closed maps of `schema` do not declare."
+  [schema value]
+  (let [decode (mr/cached ::without-undeclared schema
+                          #(mc/decoder schema (mtx/strip-extra-keys-transformer {:accept (comp true? :closed mc/properties)})))]
+    (decode value)))
+
+(defn without-undeclared-keys
+  "`existing`, a stored subscription as [[metabase.pulse.models.pulse/retrieve-pulse]] gives it, without the keys of its
+  `:parameters` and of the `:details` of its channels that the API no longer accepts. An update must take the parts that
+  it keeps from this value, because a sealed subscription refuses such a key."
+  [existing]
+  (-> existing
+      (m/update-existing :parameters (partial without-undeclared [:maybe [:sequential ::pulse.schema/pulse.parameter]]))
+      (m/update-existing :channels
+                         (partial mapv #(m/update-existing % :details (partial without-undeclared [:maybe ::pulse.schema/pulse-channel.details]))))))
+
 (defn write-draft
   "A draft of `actor`'s write of `pulse`, a subscription in the API's shape (see
   [[metabase.pulse.stored/stored-pulse-draft]]), over `existing`, the hydrated existing subscription (nil on create).
-  `request-channels` are the channels the request gives, whose addresses for users are checked against the users' own.
-  The stored subscription in the draft is sealed: throws an HTTP error when it fails a check."
+  `request-channels` are the channels the request gives: the users they name must be users that `actor` may see, and the
+  addresses they give for users are checked against the users' own. The stored subscription in the draft is sealed:
+  throws an HTTP error when it fails a check."
   [actor pulse existing request-channels]
   (assoc (rek/draft SubscriptionWrite)
-         ::actor          actor
-         ::stored         (u.rec/seal! (stored/stored-pulse-draft pulse) messages)
-         ::existing       existing
-         ::claimed-emails (claimed-emails request-channels)))
+         ::actor            actor
+         ::stored           (u.rec/seal! (stored/stored-pulse-draft pulse) messages)
+         ::existing         existing
+         ::request-channels request-channels))
 
 (defn seal!
   "The sealed value of `draft`, a draft of [[SubscriptionWrite]]. When a check fails, throws `(->error report)` for the
@@ -332,6 +363,7 @@
   (actor [] actor)
   (destinations [] (destinations pulse))
   (existing-destinations [] nil)
+  (named-users [] (named-users (:channels pulse)))
 
   delivery/emails
   (added-emails [] (delivery/added-emails (destinations pulse) nil))

@@ -85,10 +85,10 @@
                             :handlers      [{:channel_type :channel/email
                                              :recipients   [{:type    :notification-recipient/user
                                                              :user_id (mt/user->id :crowberto)}]}]}
-              create-draft (notification.write/write-draft actor body nil)
+              create-draft (notification.write/write-draft actor body nil (:handlers body))
               create       (notification.write/seal! create-draft)
               existing     (models.notification/hydrate-notification (first (notification.tu/create-notifications! [body])))
-              update       (notification.write/seal! (notification.write/write-draft actor (assoc existing :active false) existing))
+              update       (notification.write/seal! (notification.write/write-draft actor (assoc existing :active false) existing nil))
               status       (notification.write/status-changes [{:id (:id existing) :active true}])
               creator      (notification.write/creator-changes actor [existing] (mt/user->id :rasta))
               handler-id   (:id (first (:handlers existing)))

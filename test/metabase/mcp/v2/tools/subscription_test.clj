@@ -859,6 +859,22 @@
                                 (str pulse-id) "<id>"))))
           (is (false? (t2/select-one-fn :archived :model/Pulse :id pulse-id))))))))
 
+(deftest update-of-a-channel-stored-with-an-undeclared-key-test
+  (testing "the channel of a subscription can be edited when its stored details hold a key that the API no longer accepts"
+    (mt/with-temp [:model/Card {card-id :id} {}
+                   :model/Dashboard {dash-id :id} {}
+                   :model/Pulse {pulse-id :id} {:dashboard_id dash-id :creator_id (mt/user->id :crowberto)}
+                   :model/PulseCard _ {:pulse_id pulse-id :card_id card-id}
+                   :model/PulseChannel {pc-id :id} {:pulse_id pulse-id :channel_type :email
+                                                    :schedule_type :daily :schedule_hour 15}
+                   :model/PulseChannelRecipient _ {:pulse_channel_id pc-id :user_id (mt/user->id :crowberto)}]
+      (t2/update! :pulse_channel :id pc-id {:details (json/encode {:emails [] :include_pdf true :note "x"})})
+      (tool-result (call-tool! :crowberto v2.tu/all-scopes
+                               (wire {:method "update" :id pulse-id
+                                      :schedule {:schedule_type "daily" :schedule_hour 11}})))
+      (is (= {:schedule_hour 11 :details {:emails nil :include_pdf true}}
+             (mt/derecordize (t2/select-one [:model/PulseChannel :schedule_hour :details] :id pc-id)))))))
+
 (deftest a-schedule-field-the-type-ignores-is-a-teaching-error-test
   (testing "the pulse channel writer nils out a schedule field the type doesn't read, so
             {hourly, schedule_hour 9} would deliver 24 times a day while the call reports success.

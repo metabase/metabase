@@ -148,7 +148,8 @@
   "The one handler an alert delivers through. `existing` is the alert's stored handler (nil at
    create). When the channel type is unchanged the new handler is built *onto* the stored row, so
    editing recipients patches that handler rather than deleting and recreating it; switching
-   channels drops the old row instead."
+   channels drops the old row instead. An email handler that keeps its stored recipients comes
+   without `:recipients`, which an update reads as no change to them."
   [{:keys [channel slack_channel recipients]} existing]
   (let [existing-type (some-> (:channel_type existing) u/qualified-name)
         channel-type  (or channel
@@ -190,13 +191,12 @@
           (common/throw-teaching-error
            (message/msg [(str "\"slack_channel\" only applies to a Slack alert — pass channel \"slack\" "
                               "to post there, or drop slack_channel to keep delivering by email.")])))
-        (assoc base
-               :channel_type :channel/email
-               :recipients   (cond
-                               (seq recipients)         (mapv email-recipient recipients)
-                               (seq (:recipients base)) (:recipients base)
-                               :else [{:type    :notification-recipient/user
-                                       :user_id api/*current-user-id*}]))))))
+        (let [handler (assoc base :channel_type :channel/email)]
+          (cond
+            (seq recipients)         (assoc handler :recipients (mapv email-recipient recipients))
+            (seq (:recipients base)) (dissoc handler :recipients)
+            :else                    (assoc handler :recipients [{:type    :notification-recipient/user
+                                                                  :user_id api/*current-user-id*}])))))))
 
 ;;; ---------------------------------------------------- create ----------------------------------------------------
 
@@ -305,11 +305,12 @@
     ;; `existing` and `payload` are hydrated for reads (ids, timestamps, the nested Card and User) —
     ;; the update schema is closed over a narrower write shape, so only that shape is sent back.
     ;; `:subscriptions`/`:handlers` still carry their full existing rows when untouched, since the
-    ;; update spec deletes whatever a body omits.
+    ;; update spec deletes whatever a body omits. The handlers come without their recipients, which the
+    ;; update then keeps: it refuses a body that names a recipient the actor may not see.
     (let [updated (-> (cond-> {:payload_type  :notification/card
                                :payload       (select-keys payload [:card_id :send_condition :send_once])
                                :subscriptions (:subscriptions existing)
-                               :handlers      (:handlers existing)}
+                               :handlers      (mapv #(dissoc % :recipients) (:handlers existing))}
                         (some? active) (assoc :active (boolean active))
                         schedule       (assoc :subscriptions (cron-subscription schedule))
                         delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))]))

@@ -234,10 +234,11 @@
 
 (defn- updated-pulse
   "`existing` with `updates` applied: the columns and `:cards` and `:channels` that `updates` holds. A nil `:name`,
-  `:skip_if_empty`, `:archived`, `:parameters`, `:cards` or `:channels` leaves the existing value. The recipients
-  `viewer` may not see stay."
+  `:skip_if_empty`, `:archived`, `:parameters`, `:cards` or `:channels` leaves the existing value, without the stored
+  keys that the API no longer accepts. The recipients `viewer` may not see stay."
   [existing updates viewer]
-  (let [updates (maybe-add-recipients updates existing viewer)]
+  (let [updates  (maybe-add-recipients updates existing viewer)
+        existing (pulse.write/without-undeclared-keys existing)]
     (-> (merge existing
                (select-keys updates [:collection_id :collection_position])
                (into {} (filter (comp some? val)) (select-keys updates [:name :skip_if_empty :archived :parameters])))
@@ -247,7 +248,8 @@
 (defn update-draft
   "A draft of `actor`'s update of `existing`, a subscription as [[models.pulse/retrieve-pulse]] gives it, with
   `updates`, a map of the columns to change and the new `:cards` and `:channels`, which replace the existing ones but
-  keep the recipients `actor` may not see. A dashboard subscription stays in the collection of its dashboard, and it
+  keep the recipients `actor` may not see. `updates` that name a user whom `actor` may not see fail the draft's checks,
+  also when that user is a recipient already. A dashboard subscription stays in the collection of its dashboard, and it
   has no pin position: an update with another `:collection_id` or `:collection_position` fails the draft's checks.
   Values equal to the stored ones are accepted. Throws an HTTP error when a check of the stored subscription fails."
   [existing updates actor]

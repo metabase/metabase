@@ -184,13 +184,18 @@
 
 (defn- mcp-error
   "The exception for `report`, the failure report of a subscription write, by priority: on update of subscription `id`
-  (nil on create), a failed `may-edit` is not found; then a check with a teaching message; then the write's HTTP error."
+  (nil on create), a failed `may-edit` is not found; then a failed `dashboard-readable` is the write's HTTP error; then
+  a check with a teaching message; then the write's HTTP error."
   [report id]
   (let [failed (:failed report)
         data   #(get-in failed [% :data])]
     (cond
       (and id (contains? failed ::pulse.write/may-edit))
       (common/not-found-error :model/Pulse id)
+
+      ;; comes before `parameters-known`, whose message lists the dashboard's parameter ids
+      (contains? failed ::pulse.write/dashboard-readable)
+      (pulse.write/report->ex-info report)
 
       (contains? failed ::pulse.write/parameters-need-feature)
       (common/teaching-error
@@ -320,8 +325,12 @@
                        (assoc :parameters (subscription-parameters parameters))
 
                        (channel-affecting? args)
-                       (assoc :channels (patched-channels (:channels subscription) channel
-                                                          (not archived?) args)))]
+                       ;; the update puts back the recipients that `actor` may not see, and refuses a call that
+                       ;; names one, so the channels sent back must not hold them
+                       (assoc :channels (patched-channels (->> (pulse.write/without-undeclared-keys subscription)
+                                                               (pulse/maybe-filter-pulse-recipients actor)
+                                                               :channels)
+                                                          channel (not archived?) args)))]
     (when (empty? updates)
       (common/throw-teaching-error
        (message/msg [(str "Nothing to update — pass at least one of schedule, channel, "

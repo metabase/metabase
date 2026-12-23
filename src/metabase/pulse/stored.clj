@@ -2,7 +2,8 @@
   "The sealed values of a dashboard subscription as it is stored. [[StoredPulse]] holds a whole subscription as nested
   maps in the shape of its tables: the Pulse columns, `:cards` (card rows), and `:channels` (channel rows, each with
   `:recipients`, recipient rows, when its type owns them). Its checks read only the subscription and reference data.
-  An update runs them on the whole subscription, so stored rows in a shape that they refuse fail every update.
+  An update runs them on the whole subscription, so stored rows in a shape that they refuse fail every update. The keys
+  that a schema no longer declares are the exception: [[metabase.pulse.write/without-undeclared-keys]] drops them first.
   [[DashboardSync]] and [[SyncedCards]] are what the dashboard-update event writes."
   (:require
    [clojure.string :as str]

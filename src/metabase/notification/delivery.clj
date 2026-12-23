@@ -12,7 +12,10 @@
   - `:users`, `:emails`: its user ids and raw email addresses
   - `:slack`: its Slack targets, each the id of a Slack channel, or its name when it has no id
   - `:targets`: the set of all its recipients
-  A destination is changed when no existing destination has both its id and its `:targets`."
+  A destination is changed when no existing destination has both its id and its `:targets`.
+
+  [[delivery]] also reads the ids of the users that the request itself names: an update puts back the recipients that its
+  author may not see, so the new value can hold users that the request does not name."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
@@ -122,7 +125,7 @@
 
 (rek/defchecks delivery
   "Checks of the destinations of an alert or a subscription, and of their recipients, against the existing ones."
-  [actor destinations existing-destinations]
+  [actor destinations existing-destinations named-users]
   rek/checks
   ^::u.rec/permission
   (channels-writable []
@@ -157,8 +160,11 @@
 
   ^::u.rec/permission
   (recipients-visible []
-                      "each user the write adds as a recipient is one the actor may see"
-                      (let [others (vec (disj (added-users destinations existing-destinations) (:id actor)))]
+                      "each user the write adds as a recipient, or the request names as one, is one the actor may see"
+                      ;; a user whom the request names is judged even when the existing value holds that user, so the
+                      ;; answer does not tell the actor who the hidden recipients are
+                      (let [others (vec (disj (into (added-users destinations existing-destinations) named-users)
+                                              (:id actor)))]
                         ;; an admin sees every user, and every user sees itself
                         (or (true? (:is_superuser actor))
                             (empty? others)

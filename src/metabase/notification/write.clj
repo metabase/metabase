@@ -190,7 +190,7 @@
     (when (and existing creator (not= creator (:creator_id existing)))
       creator)))
 
-(rek/defproven NotificationWrite [actor stored existing]
+(rek/defproven NotificationWrite [actor stored existing named-users]
   delivery/acting
   (actor [] actor)
 
@@ -204,6 +204,7 @@
   (actor [] actor)
   (destinations [] (destinations (stored/stored-notification->map stored)))
   (existing-destinations [] (some-> existing destinations))
+  (named-users [] named-users)
 
   delivery/emails
   (added-emails [] (delivery/added-emails (destinations (stored/stored-notification->map stored)) (some-> existing destinations)))
@@ -215,6 +216,7 @@
   (actor [] (and (map? actor) (pos-int? (:id actor))))
   (stored [] (instance? StoredNotification stored))
   (existing [] (or (nil? existing) (map? existing)))
+  (named-users [] (every? pos-int? named-users))
 
   ^::u.rec/not-found
   (card-on-file []
@@ -338,13 +340,15 @@
 
 (defn write-draft
   "A draft of `actor`'s write of `notification`, a notification map in the API's shape, over `existing`, the hydrated
-  existing notification (nil on create). The stored notification in the draft is sealed: throws an HTTP error when it
-  fails a check."
-  [actor notification existing]
+  existing notification (nil on create). `request-handlers` are the handlers the request gives, whose user recipients
+  must be users that `actor` may see. The stored notification in the draft is sealed: throws an HTTP error when it fails
+  a check."
+  [actor notification existing request-handlers]
   (assoc (rek/draft NotificationWrite)
          ::actor        actor
          ::stored       (u.rec/seal! (stored/stored-notification-draft notification existing) messages)
-         ::existing     existing))
+         ::existing     existing
+         ::named-users  (into #{} (comp (mapcat :recipients) (keep :user_id)) request-handlers)))
 
 (defn send-draft
   "A draft of `actor`'s write of the new notification `notification`, as [[write-draft]] makes it, for a send that
@@ -361,7 +365,8 @@
                                          (-> handler
                                              (assoc :template (or template (get templates template_id)))
                                              (update :recipients (partial remove (comp inactive :user_id)))))))
-                 nil)))
+                 nil
+                 (:handlers notification))))
 
 (defn report->ex-info
   "The HTTP error for `report`, the failure report of a [[NotificationWrite]] draft."

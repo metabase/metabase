@@ -980,3 +980,29 @@
               (testing (pr-str changes)
                 (is (= [400 "A dashboard subscription can't change its dashboard, its collection, or its collection position."]
                        (refusal changes)))))))))))
+
+(deftest subscription-stored-with-an-undeclared-key-stays-editable-test
+  (testing "A subscription whose stored row holds a key that the API no longer accepts can be renamed, archived, and
+            restored"
+    (doseq [[stored-value store!]
+            {"control: only accepted keys"
+             (constantly nil)
+
+             "a filter with another key"
+             (fn [pulse-id]
+               (t2/update! :pulse :id pulse-id
+                           {:parameters (json/encode [{:id "p1" :name "P" :slug "p" :type "category" :note "x"}])}))
+
+             "channel details with another key"
+             (fn [pulse-id]
+               (t2/update! :pulse_channel {:pulse_id pulse-id} {:details (json/encode {:emails [] :note "x"})}))}]
+      (testing stored-value
+        (with-dashboard [_dash-id _card-id pulse-id]
+          (store! pulse-id)
+          (let [put (fn [body column]
+                      [(:status (request :rasta :put (str "pulse/" pulse-id) body))
+                       (t2/select-one-fn column :pulse :id pulse-id)])]
+            (is (= [200 "New name"] (put {:name "New name"} :name)))
+            (is (= [200 true] (put {:archived true} :archived)))
+            (t2/update! :pulse :id pulse-id {:archived true})
+            (is (= [200 false] (put {:archived false} :archived)))))))))

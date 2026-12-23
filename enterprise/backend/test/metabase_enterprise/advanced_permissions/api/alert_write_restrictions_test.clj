@@ -611,6 +611,41 @@
          (is (= (put-recipient! :rasta bob-id)
                 (put-recipient! :rasta carol-id))))))))
 
+(deftest update-that-names-a-hidden-user-gets-one-answer-test
+  (testing "PUT /api/notification/:id by the creator that names a user the creator may not see gets the same answer
+            whether that user is a recipient or not"
+    (do-with-hidden-recipient-alert!
+     (fn [{:keys [id alice-id bob-id carol-id]}]
+       (let [put-recipients! (fn [& user-ids]
+                               (put-answer alice-id id
+                                           (put-body alice-id id
+                                                     (partial mapv #(assoc % :recipients (mapv user-recipient user-ids))))))]
+         (testing "control: an update that names only the creator succeeds, and keeps the hidden recipient"
+           (is (= {:status 200} (put-recipients! alice-id)))
+           (is (= #{alice-id bob-id} (stored-recipient-user-ids id))))
+         (is (= (put-recipients! alice-id carol-id)
+                (put-recipients! alice-id bob-id))))))))
+
+(deftest mcp-update-that-names-a-hidden-user-gets-one-answer-test
+  (testing "MCP alert_write by the creator"
+    (do-with-hidden-recipient-alert!
+     (fn [{:keys [id alice-id bob-id carol-id]}]
+       (with-no-delivery [_sends]
+         (let [update! #(mcp-alert-write! alice-id (merge {:method "update" :id id} %))]
+           (testing "an update that names no hidden user succeeds, and keeps the hidden recipient"
+             (doseq [args [{:schedule {:schedule_type "daily" :schedule_hour 11}}
+                           {:channel "email"}
+                           {:recipients [alice-id]}]]
+               (testing (pr-str args)
+                 (is (=? {:error? false} (update! args)))
+                 (is (= #{alice-id bob-id} (stored-recipient-user-ids id))))))
+           (testing "a user the creator may not see gets the same answer whether that user is a recipient or not"
+             (let [recipient (update! {:recipients [bob-id]})
+                   other     (update! {:recipients [carol-id]})]
+               (is (:error? recipient))
+               (is (= (str/replace (:text recipient) (str bob-id) "<id>")
+                      (str/replace (:text other) (str carol-id) "<id>")))))))))))
+
 (deftest alert-update-without-handler-id-keeps-hidden-recipients-test
   (testing "An update that sends the email destination back without its id keeps the recipients the writer may not see"
     (do-with-hidden-recipient-alert!

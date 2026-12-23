@@ -205,7 +205,7 @@
   notification fails."
   [notification :- ::CreateNotificationParams
    actor        :- ::models.notification/Viewer]
-  (notification.write/write-draft actor notification nil))
+  (notification.write/write-draft actor notification nil (:handlers notification)))
 
 (defn- check-write!
   "Throws a 500 unless `write` is a sealed [[NotificationWrite]] that has an existing notification iff `existing?`."
@@ -324,7 +324,8 @@
   "A draft of `actor`'s update of `existing-notification`, as [[get-notification]] gives it, to `body`. `body` is a
   whole notification, not a patch: the update deletes the subscription and handler rows it doesn't find there, but
   keeps the recipients of a handler that has no `:recipients` there, and the user recipients `actor` may not see.
-  Throws an HTTP error when a check of the stored notification fails."
+  A `body` that names a user whom `actor` may not see fails the draft's checks, also when that user is a recipient
+  already. Throws an HTTP error when a check of the stored notification fails."
   [body                  :- ::NotificationApiUpdateInput
    existing-notification :- ::models.notification/FullyHydratedNotification
    actor                 :- ::models.notification/Viewer]
@@ -333,7 +334,8 @@
                                       (with-omitted-recipients existing-notification)
                                       (with-hidden-recipients actor existing-notification)
                                       (body-with-authoritative-ids existing-notification))
-                                  existing-notification))
+                                  existing-notification
+                                  (:handlers body)))
 
 (mu/defn update-notification! :- ::models.notification/FullyHydratedNotification
   "Write `write`, a sealed [[NotificationWrite]] of an existing notification, with post-update side effects, and

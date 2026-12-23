@@ -11,6 +11,7 @@
    [metabase-enterprise.impersonation.util-test :as impersonation.util-test]
    [metabase-enterprise.test :as met]
    [metabase.api-scope.core :as api-scope]
+   [metabase.audit-app.core :as audit]
    [metabase.channel.email.messages :as messages]
    [metabase.channel.settings :as channel.settings]
    [metabase.lib.core :as lib]
@@ -22,6 +23,8 @@
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.subscriptions :as agent-subscriptions]
    [metabase.notification.test-util :as notification.tu]
+   [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.send :as pulse.send]
    [metabase.pulse.test-util :as pulse.test-util]
@@ -137,6 +140,11 @@
                      :model/Tenant {tenant-b :id}                             {:name "Tenant B" :slug "tenant-b"}
                      :model/User   {alice :id}                                {:tenant_id tenant-a}
                      :model/User   {bob :id}                                  {:tenant_id tenant-b}]
+        ;; `with-temp` puts a User in no group; without All tenant users, Alice may use no MCP tool
+        (perms/allow-changing-all-external-users-group-members
+         (perms-group-membership/add-users-to-groups!
+          [{:user alice :group (:id (perms/all-external-users-group))}
+           {:user bob :group (:id (perms/all-external-users-group))}]))
         (f alice coll-a bob)))))
 
 ;;; ------------------------------------------------ Slack destinations --------------------------------------------
@@ -379,6 +387,69 @@
            (is (= (put-recipient! :rasta {:id bob :email (user-email bob)})
                   (put-recipient! :rasta {:id bob :email "another@example.com"})))))))))
 
+(deftest update-that-names-a-hidden-user-gets-one-answer-test
+  (testing "PUT /api/pulse/:id by the creator that names a user the creator may not see gets the same answer whether
+            that user is a recipient or not"
+    (do-with-hidden-recipient-subscription!
+     (fn [{:keys [pulse-id channel-id alice bob carol]}]
+       (let [put-recipients! (fn [& ids]
+                               (put-answer alice pulse-id
+                                           {:channels [(assoc (email-channel (mapv #(hash-map :id %) ids)) :id channel-id)]}))]
+         (testing "control: an update that names only the creator succeeds, and keeps the hidden recipient"
+           (is (= {:status 200} (put-recipients! alice)))
+           (is (= #{alice bob} (recipient-user-ids pulse-id))))
+         (is (= (put-recipients! alice carol)
+                (put-recipients! alice bob))))))))
+
+(deftest update-with-the-address-of-a-hidden-recipient-gets-one-answer-test
+  (testing "PUT /api/pulse/:id by the creator gets the same answer whether the address it gives for a recipient the
+            creator may not see is that recipient's or not"
+    (do-with-hidden-recipient-subscription!
+     (fn [{:keys [pulse-id channel-id alice bob]}]
+       (let [put-recipient! (fn [recipient]
+                              (put-answer alice pulse-id
+                                          {:channels [(assoc (email-channel [recipient]) :id channel-id)]}))]
+         (testing "control: the address of a recipient the creator may see is checked"
+           (is (= {:status 200} (put-recipient! {:id alice :email (user-email alice)})))
+           (is (= {:status 403 :body (format "Wrong email address for User %d." alice)}
+                  (put-recipient! {:id alice :email "another@example.com"}))))
+         (is (= (put-recipient! {:id bob :email (user-email bob)})
+                (put-recipient! {:id bob :email "another@example.com"}))))))))
+
+(deftest slack-channel-that-names-a-hidden-user-gets-one-answer-test
+  (testing "PUT /api/pulse/:id by the creator that names, on a stored Slack channel, a user the creator may not see gets the
+            same answer whether the address it gives is that user's or not"
+    (do-with-hidden-recipient-subscription!
+     (fn [{:keys [pulse-id channel-id alice bob]}]
+       (with-slack
+         (let [email (assoc (email-channel [{:id alice}]) :id channel-id)
+               _     (mt/user-http-request :crowberto :put 200 (str "pulse/" pulse-id) {:channels [email slack-channel]})
+               slack (assoc slack-channel :id (t2/select-one-pk :model/PulseChannel :pulse_id pulse-id :channel_type :slack))
+               put!  (fn [recipients]
+                       (put-answer alice pulse-id {:channels [email (assoc slack :recipients recipients)]}))]
+           (testing "control: the stored Slack channel, sent back without recipients"
+             (is (= {:status 200} (put! []))))
+           (is (= (put! [{:id bob :email (user-email bob)}])
+                  (put! [{:id bob :email "another@example.com"}])))))))))
+
+(deftest mcp-update-that-names-a-hidden-user-gets-one-answer-test
+  (testing "MCP subscription_write by the creator"
+    (do-with-hidden-recipient-subscription!
+     (fn [{:keys [pulse-id alice bob carol]}]
+       (let [update! #(mcp-write! alice (merge {:method "update" :id pulse-id} %))]
+         (testing "an update that names no hidden user succeeds, and keeps the hidden recipient"
+           (doseq [args [{:schedule {:schedule_type "daily" :schedule_hour 11}}
+                         {:recipients [alice]}]]
+             (testing (pr-str args)
+               (is (=? {:error? false} (update! args)))
+               (is (= #{alice bob} (recipient-user-ids pulse-id))))))
+         (testing "a user the creator may not see gets the same answer whether that user is a recipient or not"
+           (let [recipient (update! {:recipients [bob]})
+                 other     (update! {:recipients [carol]})]
+             (is (:error? recipient))
+             (is (= (str/replace (:text recipient) (str bob) "<id>")
+                    (str/replace (:text other) (str carol) "<id>"))))))))))
+
 (defn- recipient-ids-by-channel
   "A map of the id of each channel of subscription `pulse-id` to the set of its recipients' user ids."
   [pulse-id]
@@ -447,6 +518,40 @@
                (is (= 400 (:status (request :rasta :post "pulse/test"
                                             (assoc (subscription-body dash-id card-id [email])
                                                    :parameters params)))))))))))))
+
+(deftest added-filter-needs-read-access-to-the-dashboard-test
+  (testing "A creator who may edit a subscription and not read its dashboard, as for a usage-analytics dashboard while the
+            plan has no usage analytics, adds no filter value and learns no filter id. Other edits work."
+    (mt/with-premium-features #{:dashboard-subscription-filters}
+      (mt/with-temp [:model/Collection {coll-id :id :as coll} {}]
+        (perms/grant-collection-read-permissions! (perms/all-users-group) coll)
+        (do-with-dashboard!
+         :rasta coll-id
+         (fn [{:keys [dash-id pulse-id]}]
+           (let [filter-value #(hash-map :id % :name "P" :slug "p" :type "category" :value ["a"])
+                 put          #(request :rasta :put (str "pulse/" pulse-id) %)
+                 mcp-update   #(mcp-write! :rasta (merge {:method "update" :id pulse-id} %))
+                 forbidden    {:status 403 :body "You don't have permissions to do that."}
+                 hidden       {:audit-collection-id coll-id :custom-reports-collection-id nil}]
+             (testing "control: a creator who can read the dashboard is told which filter is unknown"
+               (is (= {:status 400 :body "The dashboard has no parameter guess."} (put {:parameters [(filter-value "guess")]})))
+               (is (re-find #"p1" (:text (mcp-update {:parameters [{:id "guess" :value ["a"]}]})))))
+             (mt/with-dynamic-fn-redefs [audit/audit-collection-ids (constantly hidden)]
+               (testing "premise: the dashboard is hidden from its reader"
+                 (mt/user-http-request :rasta :get 403 (str "dashboard/" dash-id)))
+               (testing "PUT /api/pulse/:id"
+                 (is (= forbidden (put {:parameters [(filter-value "p1")]})))
+                 (is (= forbidden (put {:parameters [(filter-value "guess")]}))))
+               (testing "MCP subscription_write"
+                 (let [known   (mcp-update {:parameters [{:id "p1" :value ["a"]}]})
+                       unknown (mcp-update {:parameters [{:id "guess" :value ["a"]}]})]
+                   (is (:error? known))
+                   (is (= known unknown))
+                   (is (not (re-find #"p1" (:text unknown))))))
+               (testing "other edits"
+                 (is (= 200 (:status (put {:name "New name"}))))
+                 (is (= 200 (:status (put {:channels [(assoc (email-channel [{:id (mt/user->id :rasta)}]) :schedule_hour 11)]}))))
+                 (is (=? {:error? false} (mcp-update {:archived true}))))))))))))
 
 ;;; ------------------------------------------------- added values -------------------------------------------------
 
