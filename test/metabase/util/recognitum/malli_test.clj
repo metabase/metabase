@@ -68,6 +68,17 @@
   (testing "protocols after the checks work as in rek/defproven"
     (is (= "Ocean: 20" (describe (map->Job {::name "Ocean" ::take 20 ::note "n"}))))))
 
+(rek/defconcern ^:private legal
+  "Checks of the law.")
+
+(urec.malli/defproven Heist [take :- :int]
+  rek/checks
+  ^::legal (take [] (<= take 100)))
+
+(deftest clause-metadata-test
+  (testing "the shape check of a field with a schema keeps the concern that its clause carries"
+    (is (= #{::take} (set (rek/checks-of ::legal Heist))))))
+
 (deftest refusals-test
   (testing "`:-` with no schema after it is refused when the definition expands"
     (let [e (is (thrown? Exception (macroexpand '(metabase.util.recognitum.malli/defproven Bad [a :-]))))]

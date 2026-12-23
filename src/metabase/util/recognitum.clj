@@ -22,7 +22,7 @@
   [model]
   (contains? *open-models* model))
 
-(defn do-with-unproven-write
+(defn- do-with-unproven-write
   "Call `thunk` with the proven `models` open to inserts and updates. Use [[with-unproven-write]]."
   [models thunk]
   (binding [*open-models* (into *open-models* (map (fn [model] [model true])) models)]
@@ -35,7 +35,8 @@
   [models reason & body]
   (when-not (string? reason)
     (throw (ex-info "with-unproven-write takes its reason as a literal string" {:reason reason})))
-  `(do-with-unproven-write ~models (fn [] ~@body)))
+  ;; private, so that no caller opens a model without a reason
+  `(#'do-with-unproven-write ~models (fn [] ~@body)))
 
 (defn- check-proof!
   "Throws a 500 unless every one of `values` is a sealed value of one of the classes `types`."
@@ -64,14 +65,19 @@
   ;; a named exception that covers every model of the write answers for it, as it does to the guard
   (when-not (every? *open-models* models)
     (check-proof! (if (set? type) type #{type}) values))
-  (binding [*open-models* (merge (when (seq values) (zipmap models (repeat false))) *open-models*)]
+  (binding [*open-models* (if (seq values)
+                            (merge (zipmap models (repeat false)) *open-models*)
+                            ;; those that a named exception opened stay open
+                            (into {} (remove (fn [[model unproven?]] (and (not unproven?) (some #{model} models))))
+                                  *open-models*))]
     (thunk)))
 
 (defmacro with-proven-write
   "Run `body`, the body of a function that inserts into or updates the proven `models`, with those models open.
   `values` are the arguments that prove the write: throws a 500, before `body` runs, unless each is a sealed value of
   `type`, the class of a recognitum type or a set of such classes. No `values` prove no write, so `body` then runs
-  with `models` closed. Inside a [[with-unproven-write]] that names every one of `models`, `values` are not checked."
+  with `models` closed, except those that a [[with-unproven-write]] opened. Inside a [[with-unproven-write]] that names
+  every one of `models`, `values` are not checked."
   [models type values & body]
   `(do-with-proven-write ~models ~type ~values (fn [] ~@body)))
 
