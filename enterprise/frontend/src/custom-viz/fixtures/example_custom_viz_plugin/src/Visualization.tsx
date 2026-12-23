@@ -84,6 +84,13 @@ export const Visualization = (
       <div data-testid="demo-viz-color-scheme">
         Color scheme: {renderingContext.colorScheme}
       </div>
+      <div data-testid="demo-viz-provider-props-store">
+        Provider props store:{" "}
+        {
+          typeof (window as unknown as Record<string, unknown>)
+            .METABASE_PROVIDER_PROPS_STORE
+        }
+      </div>
       <button
         type="button"
         data-testid="demo-viz-click-target"
