@@ -1374,11 +1374,16 @@
                               (u/prog1 (apply original args)
                                 (swap! steps conj step)))))]
               (mt/with-dynamic-fn-redefs [;; Only what follows the population matters here.
-                                          search.ingestion/searchable-documents (fn [& _] (reset! steps []) [])
-                                          search.index/activate-table!          (spy #'search.index/activate-table! :activated)
-                                          search.index/complete-rebuild!        (spy #'search.index/complete-rebuild! :completed)
-                                          search.index/delete-obsolete-tables!  (spy #'search.index/delete-obsolete-tables! :cleaned)
-                                          search.deadline/committed!            (spy #'search.deadline/committed! :committed)]
+                                          search.ingestion/searchable-documents
+                                          (fn [& _] (reset! steps []) [])
+                                          search.index/activate-table!
+                                          (spy #'search.index/activate-table! :activated)
+                                          search.index/complete-rebuild!
+                                          (spy #'search.index/complete-rebuild! :completed)
+                                          search.index/delete-obsolete-tables!
+                                          (spy #'search.index/delete-obsolete-tables! :cleaned)
+                                          search.deadline/committed!
+                                          (spy #'search.deadline/committed! :committed)]
                 (search.lease/do-with-lease (search.lease/coordinates :search.engine/appdb)
                                             #(search.engine/reindex! :search.engine/appdb {:in-place? in-place?}))
                 (is (= expected @steps))))))))))
