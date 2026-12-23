@@ -447,7 +447,7 @@ describe("getFilterPreview", () => {
     }
   });
 
-  it("should keep each join with only the joined column that its filter reads, and number filters with the same name", () => {
+  it("should keep each join with only the joined column that its filter reads, and name each outcome with its join", () => {
     const joinProducts = (alias: string) => ({
       source: { type: "table" as const, id: PRODUCTS_ID },
       strategy: "left-join" as const,
@@ -493,9 +493,44 @@ describe("getFilterPreview", () => {
       ]);
     }
     expect(getOutcomeTitles(preview)).toEqual([
-      "Category is Widget",
-      "Category is Widget (2)",
+      "First → Category is Widget",
+      "Second → Category is Widget",
     ]);
+  });
+
+  it("should name the outcome of a joined ID filter with its join, apart from the ID of the stage", () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          joins: [
+            {
+              source: { type: "table", id: PRODUCTS_ID },
+              strategy: "left-join",
+              alias: "Products",
+            },
+          ],
+          filters: [
+            {
+              type: "operator",
+              operator: "=",
+              args: [
+                { type: "column", name: "ID", joinAlias: "Products" },
+                { type: "literal", value: 1 },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const preview = getPreview(query);
+
+    expect(getNames(preview.query, 0, preview.inputColumns)).toEqual([
+      "ID",
+      "Products → ID",
+    ]);
+    expect(getOutcomeTitles(preview)).toEqual(["Products → ID is 1"]);
   });
 });
 

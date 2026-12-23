@@ -175,7 +175,7 @@ function getOutcomeTitles(
 ) {
   const titles = getUniqueTitles(
     filters.map(
-      (filter) => Lib.displayInfo(query, stageIndex, filter).displayName,
+      (filter) => Lib.displayInfo(query, stageIndex, filter).longDisplayName,
     ),
   );
   return new Map(
