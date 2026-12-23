@@ -134,7 +134,6 @@ See [Caching question policies](../../configuring-metabase/caching.md#question-c
 
 - [SQL parameters](./sql-parameters.md)
 - [Snippets](./snippets.md)
-- [Referencing models and saved questions](./referencing-saved-questions-in-queries.md)
 - [Best practices for writing SQL queries](https://www.metabase.com/learn/sql/working-with-sql/sql-best-practices)
 - [SQL troubleshooting guide][troubleshooting-sql].
 

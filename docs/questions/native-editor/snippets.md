@@ -199,7 +199,6 @@ Snippets are good for:
 ## Further reading
 
 - [SQL parameters](./sql-parameters.md)
-- [Referencing models and saved questions](./referencing-saved-questions-in-queries.md)
 - [Snippet folder permissions](../../permissions/snippets.md)
 - [Snippets vs Saved Questions vs Views](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/sql-in-metabase/organizing-sql).
 - If you're having trouble with your SQL query, go to the [SQL troubleshooting guide](../../troubleshooting-guide/sql.md).
