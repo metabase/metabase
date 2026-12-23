@@ -70,10 +70,13 @@
   isolated-schema-prefix
   with-all-worktrees-scope
   with-default-worktree-scope
+  with-stored-tables
   with-warehouse-tables
   with-worktree-scope
   worktree-id
   non-default-worktree?
+  transforms-require-workspace?
+  workspace-worktree?
   worktree-scope]
  [mdb.jdbc-protocols
   clob->str]

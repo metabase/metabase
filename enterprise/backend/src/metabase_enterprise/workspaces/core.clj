@@ -95,9 +95,10 @@
 
 (mu/defn current-workspace :- [:maybe [:map-of ::lib.schema.id/database ::database-workspace]]
   "The workspace of the worktree this thread works in, as a [[::database-workspace]] for each of its Databases by id,
-  empty when the worktree has no workspace. Nil in the default worktree, whose transforms write their own targets."
+  empty when the worktree has no workspace. Nil outside a [[app-db/workspace-worktree?]], where transforms write their
+  own targets."
   []
-  (when (app-db/non-default-worktree?)
+  (when (app-db/workspace-worktree?)
     (into {}
           (map (fn [{:keys [database_id output_namespace database_details]}]
                  [database_id {:schema output_namespace, :login database_details}]))

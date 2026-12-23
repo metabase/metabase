@@ -27,14 +27,16 @@
    [:input_schemas    [:sequential ms/NonBlankString]]
    [:details          ::warehouses.schema/database.connection-details]])
 
-(defn- check-side-worktree
-  "Throw a 404 when there is no worktree with `worktree-id`, and a 400 when it is the default one, whose transforms
-  write their own targets."
+(defn- check-worktree-takes-workspace
+  "Throw a 404 when there is no worktree with `worktree-id`, and a 400 when it is the default one of an instance where
+  its transforms write their own targets, so that it would not use a workspace."
   [worktree-id]
   (when-not (ws.db/worktree-exists? worktree-id)
     (throw (ex-info (tru "Not found.") {:status-code 404})))
-  (when (= app-db/default-worktree-id worktree-id)
-    (throw (ex-info (tru "The default worktree cannot have a workspace.") {:status-code 400}))))
+  (when (and (= app-db/default-worktree-id worktree-id)
+             (not (app-db/transforms-require-workspace?)))
+    (throw (ex-info (tru "The default worktree of this instance cannot have a workspace, since its transforms write to the databases themselves.")
+                    {:status-code 400}))))
 
 (defn- resolve-databases
   "`databases` as WorkspaceDatabase rows of the Databases of this instance with the same name and engine. Throws a 400
@@ -78,11 +80,12 @@
 (mu/defn set-worktree-workspace!
   "Make `databases` the workspace of the worktree with `worktree-id`, in place of the one it has, and return it. The
   worktree keeps its table remappings into each schema that stays its output namespace. Throws a 404 for no such
-  worktree, and a 400 for the default one and for a Database that this instance does not have."
+  worktree, and a 400 for a Database that this instance does not have, and for the default worktree of an instance
+  whose transforms do not require a workspace."
   [worktree-id :- ms/PositiveInt
    creator-id  :- [:maybe ::lib.schema.id/user]
    databases   :- [:sequential ::given-database]]
-  (check-side-worktree worktree-id)
+  (check-worktree-takes-workspace worktree-id)
   (let [rows (resolve-databases databases)]
     (t2/with-transaction [_conn]
       ;; one change of a worktree's workspace at a time: two would each delete the workspace they saw, and both insert

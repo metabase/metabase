@@ -81,7 +81,7 @@
                  :model/RemoteSyncWorktree {worktree :id} {:branch "thread"}]
     (let [body (given db-name "mb__isolation_a")]
       (testing "the default worktree has no workspace"
-        (is (= "The default worktree cannot have a workspace."
+        (is (= "The default worktree of this instance cannot have a workspace, since its transforms write to the databases themselves."
                (mt/user-http-request :crowberto :put 400 (url mdb/default-worktree-id) body))))
       (testing "no such worktree"
         (mt/user-http-request :crowberto :put 404 (url Integer/MAX_VALUE) body))

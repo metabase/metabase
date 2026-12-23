@@ -413,23 +413,27 @@
                      (catch Throwable _ nil))))))))))
 
 (defn- do-with-worktree-workspace!
-  "Make a workspace of the Database with `database-id` that reads `schema`, give it to a new remote sync worktree, and
-  call `f` with the `:worktree-id`, the `:schema` that the worktree writes to and the `:login` it uses."
-  [database-id schema f]
-  (let [{ws-id :id} (ws/create-workspace! {:name       (str "ws-" (random-suffix))
-                                           :creator_id (mt/user->id :crowberto)})]
-    (try
-      (add-database! ws-id database-id [schema])
-      (let [databases (databases-to-give ws-id)
-            given     (first databases)]
-        (do-with-worktree-of-workspace!
-         databases
-         (fn [worktree-id]
+  "Make a workspace of the Database with `database-id` that reads `schema`, give it to the remote sync worktree with
+  `worktree-id`, by default a new one, and call `f` in it with the `:worktree-id`, the `:schema` that the worktree
+  writes to and the `:login` it uses."
+  ([database-id schema f]
+   (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch (mt/random-name)}]
+     (do-with-worktree-workspace! database-id schema worktree-id f)))
+  ([database-id schema worktree-id f]
+   (let [{ws-id :id} (ws/create-workspace! {:name       (str "ws-" (random-suffix))
+                                            :creator_id (mt/user->id :crowberto)})]
+     (try
+       (add-database! ws-id database-id [schema])
+       (let [databases (databases-to-give ws-id)
+             given     (first databases)]
+         (worktree-workspace/set-worktree-workspace! worktree-id nil databases)
+         (mdb/with-worktree-scope worktree-id
            (f {:worktree-id worktree-id
                :schema      (:output_namespace given)
-               :login       (get-in given [:details :user])}))))
-      (finally
-        (ws/delete-workspace! ws-id)))))
+               :login       (get-in given [:details :user])})))
+       (finally
+         (worktree-workspace/delete-worktree-workspace! worktree-id)
+         (ws/delete-workspace! ws-id))))))
 
 (deftest ^:synchronized each-worktree-runs-through-its-own-workspace-test
   (mt/test-driver :postgres
@@ -520,6 +524,65 @@
                           (is (= before (written)))))))))))
             (finally
               (drop-canonical-schema! :postgres spec details home))))))))
+
+(deftest ^:synchronized default-worktree-runs-through-its-workspace-test
+  (mt/test-driver :postgres
+    (with-committed-app-db-rows
+      (mt/with-premium-features #{:workspaces :transforms-basic :hosting}
+        (mt/with-temp-env-var-value! [mb-transforms-require-workspace "true"]
+          (let [details (:details (mt/db))
+                spec    (admin-warehouse :postgres details)
+                run-id  (random-suffix)
+                home    (canonical-schema-name run-id)
+                source  (str "x_" run-id)
+                target  (str "t_" run-id)]
+            (try
+              (create-canonical-schema! :postgres spec details home)
+              (create-source-table! :postgres spec details home source)
+              (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :details details :name (str "main-run-" run-id)}]
+                (sync/sync-database! db-id {:scan :schema})
+                (do-with-worktree-workspace!
+                 db-id home mdb/default-worktree-id
+                 (fn [{:keys [login schema]}]
+                   (let [mp      (mt/with-db (t2/select-one :model/Database :id db-id) (mt/metadata-provider))
+                         listed  (fn []
+                                   (into #{}
+                                         (comp (filter (comp #{home schema} :schema))
+                                               (map (juxt :schema :name)))
+                                         (mt/user-http-request :crowberto :get 200 "table" :db-id db-id)))
+                         written (fn []
+                                   (jdbc/query spec ["SELECT schemaname, tableowner FROM pg_tables WHERE tablename LIKE ?"
+                                                     (str "%" target)]))]
+                     (mt/with-temp [:model/Transform {transform-id :id}
+                                    {:source {:type  :query
+                                              :query (lib/native-query mp (format "SELECT count(*) AS n FROM %s"
+                                                                                  (qualified-table-sql :postgres details home source)))}
+                                     :target {:type :table :schema home :name target}}]
+                       (is (= #{[home source]} (listed)) "premise")
+                       (transforms.execute/execute! (t2/select-one :model/Transform :id transform-id) {:run-method :manual})
+                       (testing "the run wrote only the schema of the workspace, with its login"
+                         (is (not= login (:user details)) "premise")
+                         (is (= [{:schemaname schema :tableowner login}] (written))))
+                       (testing "the main app lists the target, with the column of the copy, before and after a sync"
+                         (let [table-id (t2/select-one-fn :target_table_id :model/Transform :id transform-id)
+                               columns  #(map (juxt :name :base_type)
+                                              (:fields (mt/user-http-request :crowberto :get 200
+                                                                             (format "table/%d/query_metadata" table-id))))
+                               rows     #(mt/rows (mt/user-http-request
+                                                   :crowberto :post 202 "dataset"
+                                                   (let [mp (mt/with-db (t2/select-one :model/Database :id db-id)
+                                                              (mt/metadata-provider))]
+                                                     (lib/query mp (lib.metadata/table mp table-id)))))]
+                           (dotimes [_ 2]
+                             (is (= #{[home source] [home target]} (listed)))
+                             (is (= [["n" "type/BigInteger"]] (columns)))
+                             (is (= (map (comp vector :n)
+                                         (jdbc/query spec [(format "SELECT count(*) AS n FROM %s"
+                                                                   (qualified-table-sql :postgres details home source))]))
+                                    (rows)))
+                             (sync/sync-database! db-id)))))))))
+              (finally
+                (drop-canonical-schema! :postgres spec details home)))))))))
 
 (deftest ^:synchronized a-worktree-shows-the-columns-of-its-run-test
   (mt/test-driver :postgres

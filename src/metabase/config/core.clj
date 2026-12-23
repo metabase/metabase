@@ -65,6 +65,7 @@
    :mb-emoji-in-logs                (str (not is-windows?)) ; disable them by default when running on Windows. Otherwise they're enabled
    :mb-log-team-attribution         "false"
    :mb-qp-cache-backend             "db"
+   :mb-transforms-require-workspace "false"
    :mb-jetty-async-response-timeout (str (* 10 60 1000)) ; 10m
    :mb-jetty-stop-timeout           (str (* 5 1000))     ; 5s
    :mb-monitor-performance           ""

@@ -61,10 +61,10 @@
    {:schema (:to_schema row)   :table (:to_table_name row)}])
 
 (defn- worktree-has-remappings?
-  "Whether the worktree this thread works in can have TableRemappings. The default one never has any. Every QP run asks,
-  so there the answer must cost no app DB statement."
+  "Whether the worktree this thread works in can have TableRemappings. Every QP run of every instance asks, so the
+  answer costs no app DB statement."
   []
-  (boolean (app-db/non-default-worktree?)))
+  (app-db/workspace-worktree?))
 
 (defrecord AppDBRemappingStore []
   ;; writes keep to the worktree of the thread: the app DB sandbox puts its id into each row

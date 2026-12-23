@@ -11,6 +11,16 @@
 
 (set! *warn-on-reflection* true)
 
+(defn write-main-rows!
+  "Calls `thunk`, which writes what a user set onto the main app's Tables or Fields, outside a remote sync worktree
+  other than the default one, which leaves those rows as they are. `thunk` compares with the rows as stored, also where
+  the default worktree shows its workspace's copies in their place."
+  [thunk]
+  (cond
+    (app-db/non-default-worktree?) nil
+    (app-db/workspace-worktree?)   (app-db/with-stored-tables (thunk))
+    :else                          (thunk)))
+
 (defn- updated-settings
   "The settings `previous`, an instance of `model`, as an update of `changes` leaves them, with the flags their
   before-update sets and the `:updated_at` they had."

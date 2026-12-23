@@ -89,12 +89,13 @@
   :default)
 
 (defn- check-write-scope
-  "Throws a 400 for a new write connection scope in a remote sync worktree other than the default one. Only
+  "Throws a 400 for a new write connection scope in a [[mdb/workspace-worktree?]]. Only
   [[with-transform-run-connection]] opens a write scope there, and scopes within it are allowed."
   []
-  (when-not (#{:write-data :transform} *connection-type*)
-    (mdb/check-default-worktree
-     (tru "In a worktree other than the default one, only transform runs can write to a database."))))
+  (when (and (mdb/workspace-worktree?)
+             (not (#{:write-data :transform} *connection-type*)))
+    (throw (ex-info (tru "In this worktree, only transform runs can write to a database.")
+                    {:status-code 400}))))
 
 (defn do-with-write-connection
   "Functional core of [[with-write-connection]]. Public so the macro can delegate here instead of
@@ -165,7 +166,7 @@
 (defn do-with-transform-source-connection
   "Functional core of [[with-transform-source-connection]]."
   [thunk]
-  (if (mdb/non-default-worktree?)
+  (if (mdb/workspace-worktree?)
     (binding [*connection-type* :default]
       (thunk))
     (thunk)))
@@ -205,7 +206,7 @@
 
 (defenterprise worktree-workspace-details
   "The connection details of the workspace login that the remote sync worktree this thread works in has for `database`,
-   or nil when it has no workspace for it, as the default worktree never has. The OSS implementation returns nil."
+   or nil when it has no workspace for it. The OSS implementation returns nil."
   metabase-enterprise.workspaces.core
   [_database]
   nil)
@@ -234,9 +235,9 @@
 (defn- current-worktree-details
   "The [[worktree-workspace-details]] of `database`, which replace the Database's own details for every connection type
    but `:admin`: what makes and removes workspaces needs the Database's own login. Throws a 400 for a write or
-   transform connection in a remote sync worktree other than the default one that has no workspace for `database`."
+   transform connection in a [[mdb/workspace-worktree?]] that has no workspace for `database`."
   [database]
-  (when (and (mdb/non-default-worktree?)
+  (when (and (mdb/workspace-worktree?)
              (not= :admin *connection-type*))
     (or (worktree-workspace-details database)
         (when (#{:write-data :transform} *connection-type*)

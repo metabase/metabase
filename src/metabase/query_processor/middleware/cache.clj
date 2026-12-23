@@ -362,11 +362,11 @@
             (save-results-xform start-time-ns metadata query-hash cache-strategy (rff metadata)))))))
 
 (defn- cache-key
-  "The key of the cached results of `query`: its hash, which in a remote sync worktree other than the default one also
-  takes in the worktree, since one query can read other tables in each."
+  "The key of the cached results of `query`: its hash, which in a [[mdb/workspace-worktree?]] also takes in the
+  worktree, since one query can read other tables in each."
   ^bytes [query]
   (let [query-hash (qp.util/query-hash query)]
-    (if (mdb/non-default-worktree?)
+    (if (mdb/workspace-worktree?)
       (buddy-hash/sha3-256 (byte-array (concat query-hash (.getBytes (str "worktree:" (mdb/worktree-id)) "UTF-8"))))
       query-hash)))
 

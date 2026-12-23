@@ -257,14 +257,14 @@
   lookup by FK target that also filters on the Field's `fk_target_field_id`: `field_fk_target_field_id` of the view in
   a worktree other than the default one, and `fk_target_field_id` otherwise."
   [table-alias :- :keyword]
-  (u/qualified-key table-alias (if (app-db/non-default-worktree?) :field_fk_target_field_id :fk_target_field_id)))
+  (u/qualified-key table-alias (if (app-db/workspace-worktree?) :field_fk_target_field_id :fk_target_field_id)))
 
 (mu/defn settings-fk-target-column :- :keyword
   "The indexed column of the Field table aliased `table-alias` holding the FK target a user set for a Field, for a
   lookup by FK target that also filters on the Field's `fk_target_field_id`: `settings_fk_target_field_id` of the view
   in a worktree other than the default one, and `fk_target_field_id` otherwise."
   [table-alias :- :keyword]
-  (u/qualified-key table-alias (if (app-db/non-default-worktree?) :settings_fk_target_field_id :fk_target_field_id)))
+  (u/qualified-key table-alias (if (app-db/workspace-worktree?) :settings_fk_target_field_id :fk_target_field_id)))
 
 (mu/defn targeting-field-ids-query :- [:fn map?]
   "The query of the ids of the Fields whose FK target is one of `field-ids`, as one SELECT. An id can appear once for
@@ -773,7 +773,7 @@
   worktree that reads a copy of the Field's table, the Field of the copy, and else the Field itself."
   [field-ids :- [:sequential ::lib.schema.id/field]]
   (merge (zipmap field-ids field-ids)
-         (when (app-db/non-default-worktree?)
+         (when (app-db/workspace-worktree?)
            ;; the table, since the model leaves out the column
            (app-db/select-batched-map #(t2/select-fn->fn :id :source_field_id (t2/table-name :model/Field) :id [:in %])
                                       field-ids))))

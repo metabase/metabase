@@ -417,11 +417,11 @@
 (defn call-with-tables-of-stored-values
   "Call `thunk`, which reads values of the Field with `field-id` from the warehouse to store them, in the worktree whose
   tables have those values. A worktree has values of its own only for a Field of a copy that it shows. The values of any
-  other Field are those of the main app, and `thunk` then runs in the default worktree."
+  other Field are those of the real table, and `thunk` then runs on the tables as stored."
   [field-id thunk]
-  (if (and (mdb/non-default-worktree?)
+  (if (and (mdb/workspace-worktree?)
            (= field-id (get (warehouse-schema.db/field-values-field-ids [field-id]) field-id)))
-    (mdb/with-default-worktree-scope (thunk))
+    (mdb/with-stored-tables (thunk))
     (thunk)))
 
 ;;; TODO -- move into [[metabase.warehouse-schema.metadata-from-qp]] ??
