@@ -4286,50 +4286,53 @@
                                                 :status_changed_at [:now]}))
 
 (deftest ^:parallel drop-empty-library-dashboards-test
-  (testing "pj1awi through pj1awj: empty Dashboards section is dropped with its permissions"
-    (doseq [[label remote-sync-type status expected] [["read-write instance marks pushed row deleted" "read-write" "synced" "delete"]
-                                                      ["read-write instance drops never-pushed row" "read-write" "create" nil]
-                                                      ["read-only instance drops row" "read-only" "synced" nil]
-                                                      ["instance without remote-sync type drops row" nil "synced" nil]]]
-      (testing label
+  (impl/with-reusable-migration-start! "pj1awi"
+    (testing "pj1awi through pj1awj: empty Dashboards section is dropped with its permissions"
+      (doseq [[label remote-sync-type status expected]
+              [["read-write instance marks pushed row deleted" "read-write" "synced" "delete"]
+               ["read-write instance drops never-pushed row" "read-write" "create" nil]
+               ["read-only instance drops row" "read-only" "synced" nil]
+               ["instance without remote-sync type drops row" nil "synced" nil]]]
+        (testing label
+          (impl/test-migrations ["pj1awi" "pj1awj"] [migrate!]
+            (when remote-sync-type
+              (t2/insert! :setting {:key "remote-sync-type" :value remote-sync-type}))
+            (let [id        (insert-legacy-library-dashboards! {:is_remote_synced true})
+                  library   (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
+                  group-id  (t2/insert-returning-pk! :permissions_group {:name      (mt/random-name)
+                                                                         :entity_id (u/generate-nano-id)})
+                  own-rso   (insert-legacy-collection-rso! id status)
+                  other-rso (insert-legacy-collection-rso! library "synced")]
+              (t2/insert! :permissions {:group_id      group-id
+                                        :object        (format "/collection/%d/" id)
+                                        :perm_type     "perms/collection-access"
+                                        :perm_value    "read-and-write"
+                                        :collection_id id})
+              (migrate!)
+              (is (not (t2/exists? :collection :id id)))
+              (is (not (t2/exists? :permissions :collection_id id)))
+              (is (= expected (t2/select-one-fn :status :remote_sync_object :id own-rso)))
+              (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id other-rso))))))))
+    (doseq [label ["dashboard" "sub-collection"]]
+      (testing (str "pj1awi through pj1awj: Dashboards section holding " label " is kept with its remote-sync row")
         (impl/test-migrations ["pj1awi" "pj1awj"] [migrate!]
-          (when remote-sync-type
-            (t2/insert! :setting {:key "remote-sync-type" :value remote-sync-type}))
-          (let [id        (insert-legacy-library-dashboards! {:is_remote_synced true})
-                library   (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
-                group-id  (t2/insert-returning-pk! :permissions_group {:name (mt/random-name) :entity_id (u/generate-nano-id)})
-                own-rso   (insert-legacy-collection-rso! id status)
-                other-rso (insert-legacy-collection-rso! library "synced")]
-            (t2/insert! :permissions {:group_id      group-id
-                                      :object        (format "/collection/%d/" id)
-                                      :perm_type     "perms/collection-access"
-                                      :perm_value    "read-and-write"
-                                      :collection_id id})
+          (t2/insert! :setting {:key "remote-sync-type" :value "read-write"})
+          (let [id  (insert-legacy-library-dashboards! {})
+                rso (insert-legacy-collection-rso! id "synced")]
+            (case label
+              "dashboard"      (t2/insert! :report_dashboard {:name          (mt/random-name)
+                                                              :entity_id     (u/generate-nano-id)
+                                                              :collection_id id
+                                                              :creator_id    (mt/user->id :rasta)
+                                                              :parameters    "[]"
+                                                              :created_at    [:now]
+                                                              :updated_at    [:now]})
+              "sub-collection" (insert-legacy-library-collection!
+                                {:location (str (t2/select-one-fn :location :collection :id id) id "/")
+                                 :archived true}))
             (migrate!)
-            (is (not (t2/exists? :collection :id id)))
-            (is (not (t2/exists? :permissions :collection_id id)))
-            (is (= expected (t2/select-one-fn :status :remote_sync_object :id own-rso)))
-            (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id other-rso))))))))
-  (doseq [label ["dashboard" "sub-collection"]]
-    (testing (str "pj1awi through pj1awj: Dashboards section holding " label " is kept with its remote-sync row")
-      (impl/test-migrations ["pj1awi" "pj1awj"] [migrate!]
-        (t2/insert! :setting {:key "remote-sync-type" :value "read-write"})
-        (let [id  (insert-legacy-library-dashboards! {})
-              rso (insert-legacy-collection-rso! id "synced")]
-          (case label
-            "dashboard"      (t2/insert! :report_dashboard {:name          (mt/random-name)
-                                                            :entity_id     (u/generate-nano-id)
-                                                            :collection_id id
-                                                            :creator_id    (mt/user->id :rasta)
-                                                            :parameters    "[]"
-                                                            :created_at    [:now]
-                                                            :updated_at    [:now]})
-            "sub-collection" (insert-legacy-library-collection!
-                              {:location (str (t2/select-one-fn :location :collection :id id) id "/")
-                               :archived true}))
-          (migrate!)
-          (is (t2/exists? :collection :id id))
-          (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id rso))))))))
+            (is (t2/exists? :collection :id id))
+            (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id rso)))))))))
 
 (deftest ^:parallel metabot-message-finish-reason-column-test
   (testing "v65.2026-10-08T00:00:00: metabot_message gains a nullable finish_reason, and finished is left alone"
