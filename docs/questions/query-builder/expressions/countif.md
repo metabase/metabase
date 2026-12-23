@@ -1,6 +1,7 @@
 ---
 title: CountIf
 summary: Count only the rows that meet a condition you define.
+nav: false
 ---
 
 # CountIf

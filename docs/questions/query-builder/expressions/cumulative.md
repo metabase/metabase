@@ -4,6 +4,7 @@ summary: Show running totals and cumulative counts across a breakout, like reven
 redirect_from:
   - /docs/latest/questions/expressions/cumulativesum
   - /docs/latest/questions/expressions/cumulativecount
+nav: false
 ---
 
 # Cumulative count and sum

@@ -86,7 +86,7 @@ export const FilterPicker = ({
       onClose={onClose}
       onBack={onBack}
       query={query}
-      stageIndex={LAST_STAGE_INDEX}
+      stageIndex={filterItem?.stageIndex ?? LAST_STAGE_INDEX}
       onQueryChange={onQueryChange}
     />
   );

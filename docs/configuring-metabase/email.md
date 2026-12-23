@@ -213,4 +213,4 @@ Check if [email quotas](https://docs.aws.amazon.com/ses/latest/dg/quotas.html) a
 - [Dashboard subscriptions](../dashboards/subscriptions.md)
 - [Notification permissions](../permissions/notifications.md)
 - [Setting up Slack](./slack.md)
-- [Usage Analytics](../usage-and-performance-tools/usage-analytics.md)
+- [Usage Analytics](../monitor/usage-analytics.md)
