@@ -49,6 +49,7 @@
    [metabase.sync.sync-metadata.fields.sync-instances :as sync-instances]
    [metabase.sync.sync-metadata.fields.sync-metadata :as sync-metadata]
    [metabase.sync.util :as sync-util]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -287,7 +288,8 @@
           (sync! (fetch-metadata/fields-metadata database)))))))
 
 (mu/defn sync-fields-for-table!
-  "Sync the Fields of `table` into the application database."
+  "Sync the Fields of `table` into the application database. A Table that the warehouse has no columns of, but a remote
+  sync worktree has a copy of, keeps the Fields it has."
   ([table :- ::warehouse-schema.schema/table]
    (sync-fields-for-table! (driver.u/lib-database (:db_id table)) table))
 
@@ -300,4 +302,7 @@
            ;; Also this should be a driver method, not a sql-jdbc.sync method
            db-metadata (fetch-metadata/include-nested-fields-for-table db-metadata database table)]
        {:total-fields   (count db-metadata)
-        :updated-fields (sync-and-update! database table db-metadata)}))))
+        :updated-fields (if (and (empty? db-metadata)
+                                 (contains? (table-remapping/remapped-table-ids (u/the-id database)) (u/the-id table)))
+                          0
+                          (sync-and-update! database table db-metadata))}))))

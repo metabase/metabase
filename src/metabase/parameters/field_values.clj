@@ -2,6 +2,7 @@
   "Code related to fetching FieldValues for Fields to populate parameter widgets. Always used by the field
   values (`GET /api/field/:id/values`) endpoint; used by the chain filter endpoints under certain circumstances."
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.classloader.core :as classloader]
    [metabase.parameters.db :as parameters.db]
    [metabase.util :as u]
@@ -203,8 +204,10 @@
                (field-values/detached-fetch!
                 [:advanced (:id field) hash-key]
                 (fn []
-                  (field-values/create-advanced-field-values!
-                   (prepare-advanced-field-values field hash-key constraints extra)))))]
+                  ;; every remote sync worktree shares the values, so they are never those of a copy of the Table
+                  (mdb/with-default-worktree-scope
+                    (field-values/create-advanced-field-values!
+                     (prepare-advanced-field-values field hash-key constraints extra))))))]
     ;; If it's expired, delete then try to re-create it
     (if (some-> fv field-values/advanced-field-values-expired?)
       (do

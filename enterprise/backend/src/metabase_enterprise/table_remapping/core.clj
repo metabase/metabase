@@ -52,6 +52,13 @@
   (and (app-db/non-default-worktree?)
        (boolean (seq (table-remapping.db/copies database-id)))))
 
+(defenterprise remapped-table-ids
+  "The ids of the Tables of the Database with `database-id` that have a copy in any worktree."
+  :feature :none
+  [database-id]
+  (app-db/with-all-worktrees-scope
+    (into #{} (map :table_id) (table-remapping.db/copies database-id))))
+
 (defenterprise cache-key
   "The current worktree and the copies it has in the Database with `database-id`, or nil in the main app."
   :feature :none
