@@ -394,7 +394,7 @@ describe("DuplicatedContentPage", () => {
     const sidebar = await screen.findByTestId("content-diagnostics-sidebar");
     expect(within(sidebar).getByRole("link", { name })).toHaveAttribute(
       "href",
-      "/data-studio/transforms/11",
+      "/data-studio/transforms/11-nightly-transform",
     );
     const duplicates = within(sidebar).getByRole("region", {
       name: "Duplicates",
@@ -403,7 +403,10 @@ describe("DuplicatedContentPage", () => {
     const peerLink = within(duplicates).getByRole("link", {
       name: `${name}, Transform`,
     });
-    expect(peerLink).toHaveAttribute("href", "/data-studio/transforms/10");
+    expect(peerLink).toHaveAttribute(
+      "href",
+      "/data-studio/transforms/10-nightly-transform",
+    );
     expect(peerLink).toHaveTextContent(name);
   });
 

@@ -78,7 +78,7 @@ function setup({
   runError,
   currentUser = createMockUser(),
   systemTimezone = "UTC",
-  initialRoute = Urls.dataTestRun(Urls.transformTest(1, 2), run.id),
+  initialRoute = Urls.dataTestRun(Urls.transformTest({ id: 1 }, 2), run.id),
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([
@@ -182,7 +182,7 @@ describe("TransformTestRunPage", () => {
       within(equals).getByRole("link", { name: "revenue per customer" }),
     ).toHaveAttribute(
       "href",
-      `${Urls.transformTest(1, 2)}#expectation-revenue%20per%20customer`,
+      `${Urls.transformTest({ id: 1 }, 2)}#expectation-revenue%20per%20customer`,
     );
     expect(
       within(equals).getByText("Returned 1 row, expected 2"),
@@ -237,10 +237,16 @@ describe("TransformTestRunPage", () => {
     const breadcrumbs = within(header).getByTestId("data-studio-breadcrumbs");
     expect(
       await within(breadcrumbs).findByRole("link", { name: "Refunds" }),
-    ).toHaveAttribute("href", Urls.transformTest(1, 2));
+    ).toHaveAttribute(
+      "href",
+      Urls.transformTest({ id: 1, name: "Transform" }, 2),
+    );
     expect(
       within(breadcrumbs).getByRole("link", { name: "Runs" }),
-    ).toHaveAttribute("href", Urls.transformTestRuns(1, 2));
+    ).toHaveAttribute(
+      "href",
+      Urls.transformTestRuns({ id: 1, name: "Transform" }, 2),
+    );
     expect(within(breadcrumbs).getByText(/Run from/)).toBeInTheDocument();
     expect(within(header).getAllByText(/Run from/)).toHaveLength(2);
   });
@@ -481,7 +487,7 @@ describe("TransformTestRunPage", () => {
   );
 
   it("says that the run is not found when its id in the URL is not a number", async () => {
-    setup({ initialRoute: `${Urls.transformTest(1, 2)}/runs/abc` });
+    setup({ initialRoute: `${Urls.transformTest({ id: 1 }, 2)}/runs/abc` });
 
     expect(await screen.findByText("Not found.")).toBeInTheDocument();
   });
@@ -664,7 +670,7 @@ describe("TransformTestRunPage", () => {
       within(expectation).getByRole("link", { name: "broken \uD800 name" }),
     ).toHaveAttribute(
       "href",
-      `${Urls.transformTest(1, 2)}#expectation-broken%20%EF%BF%BD%20name`,
+      `${Urls.transformTest({ id: 1 }, 2)}#expectation-broken%20%EF%BF%BD%20name`,
     );
   });
 
@@ -822,7 +828,9 @@ describe("TransformTestRunPage", () => {
       await screen.findByText("This run has no stored result."),
     ).toBeInTheDocument();
 
-    act(() => router?.navigate(Urls.dataTestRun(Urls.transformTest(1, 2), 8)));
+    act(() =>
+      router?.navigate(Urls.dataTestRun(Urls.transformTest({ id: 1 }, 2), 8)),
+    );
     expect(
       await screen.findByText(
         "You don't have permission to see the result of this run.",
@@ -830,7 +838,9 @@ describe("TransformTestRunPage", () => {
     ).toBeInTheDocument();
     expect(getRunRequests()).toHaveLength(1);
 
-    act(() => router?.navigate(Urls.dataTestRun(Urls.transformTest(1, 2), 7)));
+    act(() =>
+      router?.navigate(Urls.dataTestRun(Urls.transformTest({ id: 1 }, 2), 7)),
+    );
     expect(
       await screen.findByText("This run has no stored result."),
     ).toBeInTheDocument();
@@ -996,7 +1006,7 @@ describe("TransformTestRunPage", () => {
     );
     setup({
       run: createMockDataTestRunDetail({ id: 7, test_id: 2 }),
-      initialRoute: Urls.dataTestRun(Urls.transformTest(5, 2), 7),
+      initialRoute: Urls.dataTestRun(Urls.transformTest({ id: 5 }, 2), 7),
     });
 
     expect(await screen.findByText("Not found.")).toBeInTheDocument();
@@ -1104,7 +1114,7 @@ describe("TransformTestRunPage", () => {
     const page = await screen.findByTestId("data-test-run");
     expect(
       await within(page).findByRole("link", { name: "Transform" }),
-    ).toHaveAttribute("href", Urls.transform(1));
+    ).toHaveAttribute("href", Urls.transform({ id: 1, name: "Transform" }));
   });
 });
 

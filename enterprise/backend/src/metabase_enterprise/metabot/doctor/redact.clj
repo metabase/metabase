@@ -38,6 +38,9 @@
   - A part of a secret other than its start before a `...`, for example the token in the path of a webhook URL.
   - A secret that Metabase no longer stores, for example the password of a deleted database or a password that an admin
     changed. An older task history row or log line can still quote it, and it can still be valid in the other system.
+  - The value of a login attribute that an error quotes, for example the slug of a destination database that does not
+    exist, or a role that the database refuses. Metabase translates its own errors and a database writes its own, so a
+    rule would find only some of them. The prompt tells the model not to repeat such a value.
 
   A tool does not quote the free-text arguments of its call, as a `[redacted]` there would tell that the argument
   matches a secret. The same guess is still possible with a text that a person first puts in the instance, for example

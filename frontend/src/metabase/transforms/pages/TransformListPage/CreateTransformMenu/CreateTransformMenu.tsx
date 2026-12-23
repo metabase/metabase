@@ -164,7 +164,9 @@ export const CreateTransformMenu = () => {
           models={["card", "dataset"]}
           isDisabledItem={(item) => shouldDisableItem(item, databases?.data)}
           onChange={(item) => {
-            navigate(Urls.newTransformFromCard(item.id));
+            navigate(
+              Urls.newTransformFromCard({ id: item.id, name: item.name }),
+            );
             closePicker();
           }}
           onClose={closePicker}

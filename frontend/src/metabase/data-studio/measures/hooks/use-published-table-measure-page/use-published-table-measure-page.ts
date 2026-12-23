@@ -68,21 +68,19 @@ export function usePublishedTableMeasurePage(
     if (tableId == null || measureId == null) {
       return null;
     }
+    const opts = { id: measureId, name: measure?.name };
     return {
-      definition: Urls.dataStudioPublishedTableMeasure(tableId, measureId),
-      revisions: Urls.dataStudioPublishedTableMeasureRevisions(
-        tableId,
-        measureId,
-      ),
+      definition: Urls.dataStudioPublishedTableMeasure(tableId, opts),
+      revisions: Urls.dataStudioPublishedTableMeasureRevisions(tableId, opts),
       dependencies: Urls.dataStudioPublishedTableMeasureDependencies(
         tableId,
-        measureId,
+        opts,
       ),
       tests: Urls.dataTestList(
-        Urls.dataStudioPublishedTableMeasure(tableId, measureId),
+        Urls.dataStudioPublishedTableMeasure(tableId, opts),
       ),
     };
-  }, [tableId, measureId]);
+  }, [tableId, measureId, measure?.name]);
 
   return {
     isLoading,

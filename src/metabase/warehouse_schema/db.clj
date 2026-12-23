@@ -339,6 +339,32 @@
   [table-ids :- [:set ::lib.schema.id/table]]
   (app-db/select-batched-map #(t2/select-pk->fn :db_id :model/Table :id [:in %]) table-ids))
 
+(mu/defn- table-location-query :- [:map {:closed true}
+                                   [:select [:sequential :keyword]]
+                                   [:from   [:sequential [:tuple :keyword :keyword]]]]
+  "The query of the location of every Table, over the alias `:t`."
+  []
+  {:select [:t.id :t.db_id :t.schema]
+   :from   [[(t2/table-name :model/Table) :t]]})
+
+(mu/defn table-locations-by-row-id :- [:map-of ms/PositiveInt [:map {:closed true}
+                                                               [:id     ::lib.schema.id/table]
+                                                               [:db_id  ::lib.schema.id/database]
+                                                               [:schema [:maybe :string]]]]
+  "A map from the id of each row of `model` with an id in `ids` to the `:id`, `:db_id` and `:schema` of the Table that
+  the row's `table_id` names. A row with no such Table has no entry. `model` is any model with a `table_id` column."
+  [model :- :keyword
+   ids   :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched-map
+   (fn [batch]
+     (into {}
+           (map (juxt :row_id #(dissoc % :row_id)))
+           (t2/query (-> (table-location-query)
+                         (update :select conj [:r.id :row_id])
+                         (assoc :join  [[(t2/table-name model) :r] [:= :r.table_id :t.id]]
+                                :where [:in :r.id batch])))))
+   ids))
+
 (defn- update-by-cases!
   "Set `column` of the rows of `model` whose `key-column` is a key of `key->value` to its value there, one statement
   per partition, returning the number updated."

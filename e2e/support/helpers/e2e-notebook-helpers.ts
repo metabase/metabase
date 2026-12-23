@@ -6,6 +6,8 @@ import {
 } from "e2e/support/helpers/e2e-ui-elements-helpers";
 import type { NotebookStepType } from "metabase/querying/notebook/types";
 import type { IconName } from "metabase-types/api";
+
+import { getFilterPillText } from "./e2e-filter-bar-helpers";
 export function notebookButton() {
   return cy
     .findByTestId("qb-header-action-panel")
@@ -318,29 +320,35 @@ function verifyNotebookExpressions(
   }
 }
 
+const getFilterTexts = ($step: JQuery<HTMLElement>) => {
+  const $filterBar = $step.find("[data-testid=notebook-filter-bar]");
+  if ($filterBar.length > 0) {
+    return $filterBar
+      .find("[data-testid=filter-pill]")
+      .toArray()
+      .map(getFilterPillText);
+  }
+  return $step
+    .find("[data-testid=notebook-cell-item]")
+    .toArray()
+    .slice(0, -1) // the last one is the add button
+    .map((item) => item.textContent ?? "");
+};
+
 function verifyNotebookFilters(
   stageIndex: number,
   filters: string[] | undefined,
   inAnyOrder = false,
 ) {
-  if (Array.isArray(filters) && inAnyOrder) {
-    getFilterItems(stageIndex).should(($items) => {
-      const filterTexts = $items
-        .toArray()
-        .slice(0, -1)
-        .map((item) => item.textContent ?? "");
-      expect(filterTexts.sort()).to.deep.equal([...filters].sort());
+  if (Array.isArray(filters)) {
+    getNotebookStep("filter", { stage: stageIndex }).should(($step) => {
+      const filterTexts = getFilterTexts($step);
+      if (inAnyOrder) {
+        expect(filterTexts.sort()).to.deep.equal([...filters].sort());
+      } else {
+        expect(filterTexts).to.deep.equal(filters);
+      }
     });
-  } else if (Array.isArray(filters)) {
-    getFilterItems(stageIndex).should(
-      "have.length",
-      filters.length + 1, // +1 because of add button
-    );
-
-    for (let index = 0; index < filters.length; ++index) {
-      // eslint-disable-next-line metabase/no-unsafe-element-filtering
-      getFilterItems(stageIndex).eq(index).should("have.text", filters[index]);
-    }
   } else {
     getNotebookStep("filter", { stage: stageIndex }).should("not.exist");
   }
@@ -453,12 +461,6 @@ function getJoinItems(stageIndex: number, index: number) {
 
 function getExpressionItems(stageIndex: number) {
   return getNotebookStep("expression", { stage: stageIndex }).findAllByTestId(
-    "notebook-cell-item",
-  );
-}
-
-function getFilterItems(stageIndex: number) {
-  return getNotebookStep("filter", { stage: stageIndex }).findAllByTestId(
     "notebook-cell-item",
   );
 }

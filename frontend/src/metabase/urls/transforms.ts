@@ -20,6 +20,7 @@ import type {
 } from "metabase-types/api";
 
 import { type DataTestRunListParams, dataTestRuns } from "./data-testing";
+import { appendNameSlug } from "./utils";
 
 const TRANSFORMS_ROOT_URL = `/data-studio/transforms`;
 const JOBS_ROOT_URL = `${TRANSFORMS_ROOT_URL}/jobs`;
@@ -59,55 +60,116 @@ export function newPythonTransform() {
   return `${TRANSFORMS_ROOT_URL}/new/python`;
 }
 
-export function newTransformFromCard(cardId: CardId) {
-  return `${TRANSFORMS_ROOT_URL}/new/card/${cardId}`;
+export type NewTransformFromCardUrlOpts = {
+  id: CardId;
+  name?: string;
+};
+
+export function newTransformFromCard({
+  id,
+  name,
+}: NewTransformFromCardUrlOpts) {
+  return `${TRANSFORMS_ROOT_URL}/new/card/${appendNameSlug(id, name)}`;
 }
 
-export function transform(transformId: TransformId) {
-  return `${TRANSFORMS_ROOT_URL}/${transformId}`;
+export type TransformUrlOpts = {
+  id: TransformId;
+  name?: string;
+};
+
+export function transform({ id, name }: TransformUrlOpts) {
+  return `${TRANSFORMS_ROOT_URL}/${appendNameSlug(id, name)}`;
 }
 
-export function transformEdit(transformId: TransformId) {
-  return `${TRANSFORMS_ROOT_URL}/${transformId}/edit`;
+export type TransformEditUrlOpts = {
+  id: TransformId;
+  name?: string;
+};
+
+export function transformEdit({ id, name }: TransformEditUrlOpts) {
+  return `${TRANSFORMS_ROOT_URL}/${appendNameSlug(id, name)}/edit`;
 }
 
-export function transformRun(transformId: TransformId) {
-  return `${TRANSFORMS_ROOT_URL}/${transformId}/run`;
+export type TransformRunUrlOpts = {
+  id: TransformId;
+  name?: string;
+};
+
+export function transformRun({ id, name }: TransformRunUrlOpts) {
+  return `${TRANSFORMS_ROOT_URL}/${appendNameSlug(id, name)}/run`;
 }
 
-export function transformSettings(transformId: TransformId) {
-  return `${TRANSFORMS_ROOT_URL}/${transformId}/settings`;
+export type TransformSettingsUrlOpts = {
+  id: TransformId;
+  name?: string;
+};
+
+export function transformSettings({ id, name }: TransformSettingsUrlOpts) {
+  return `${TRANSFORMS_ROOT_URL}/${appendNameSlug(id, name)}/settings`;
 }
 
-export function transformIndexes(transformId: TransformId) {
-  return `${TRANSFORMS_ROOT_URL}/${transformId}/indexes`;
+export type TransformIndexesUrlOpts = {
+  id: TransformId;
+  name?: string;
+};
+
+export function transformIndexes({ id, name }: TransformIndexesUrlOpts) {
+  return `${TRANSFORMS_ROOT_URL}/${appendNameSlug(id, name)}/indexes`;
 }
 
-export function transformTestList(transformId: TransformId) {
-  return `${TRANSFORMS_ROOT_URL}/${transformId}/tests`;
+export type TransformTestListUrlOpts = {
+  id: TransformId;
+  name?: string;
+};
+
+export function transformTestList({ id, name }: TransformTestListUrlOpts) {
+  return `${TRANSFORMS_ROOT_URL}/${appendNameSlug(id, name)}/tests`;
 }
+
+export type TransformTestUrlOpts = {
+  id: TransformId;
+  name?: string;
+};
 
 export function transformTest(
-  transformId: TransformId,
+  { id, name }: TransformTestUrlOpts,
   testId: TransformTestId,
 ) {
-  return `${TRANSFORMS_ROOT_URL}/${transformId}/tests/${testId}`;
+  return `${TRANSFORMS_ROOT_URL}/${appendNameSlug(id, name)}/tests/${testId}`;
 }
 
+export type TransformTestRunsUrlOpts = {
+  id: TransformId;
+  name?: string;
+};
+
 export function transformTestRuns(
-  transformId: TransformId,
+  { id, name }: TransformTestRunsUrlOpts,
   testId: TransformTestId,
   params?: DataTestRunListParams,
 ) {
-  return dataTestRuns(transformTest(transformId, testId), params);
+  return dataTestRuns(transformTest({ id, name }, testId), params);
 }
 
-export function transformDependencies(transformId: TransformId) {
-  return `${TRANSFORMS_ROOT_URL}/${transformId}/dependencies`;
+export type TransformDependenciesUrlOpts = {
+  id: TransformId;
+  name?: string;
+};
+
+export function transformDependencies({
+  id,
+  name,
+}: TransformDependenciesUrlOpts) {
+  return `${TRANSFORMS_ROOT_URL}/${appendNameSlug(id, name)}/dependencies`;
 }
 
-export function transformInspect(transformId: TransformId) {
-  return `${TRANSFORMS_ROOT_URL}/${transformId}/inspect`;
+export type TransformInspectUrlOpts = {
+  id: TransformId;
+  name?: string;
+};
+
+export function transformInspect({ id, name }: TransformInspectUrlOpts) {
+  return `${TRANSFORMS_ROOT_URL}/${appendNameSlug(id, name)}/inspect`;
 }
 
 export function transformMigrateModels() {

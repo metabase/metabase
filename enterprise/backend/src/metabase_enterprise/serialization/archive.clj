@@ -66,9 +66,12 @@
     path))
 
 (defn client-error
-  "`e` as a 422 when it is the read error or the schema error of an archive entity, else `e`."
+  "`e` as a 422 when it is the read error, the duplicate entity error or the schema error of an archive entity, else
+  `e`."
   [e]
-  (if (or (serialization/read-error? e) (serialization/schema-error? e))
+  (if (or (serialization/read-error? e)
+          (serialization/duplicate-entity-error? e)
+          (serialization/schema-error? e))
     (ex-info (ex-message e) {:status-code 422} e)
     e))
 

@@ -48,6 +48,14 @@
   [scope :- ::api-keys.schema/scope]
   (vec (t2/select-pks-vec :model/ApiKey :scope scope)))
 
+(mu/defn scopes-of-api-key-users :- [:map-of ::lib.schema.id/user ::api-keys.schema/scope]
+  "The scope of the ApiKey of each of the Users with `user-ids` whose ApiKey has one, as `{user-id scope}`."
+  [user-ids :- [:sequential ::lib.schema.id/user]]
+  (into {}
+        (map (juxt :user_id :scope))
+        (mdb/select-batched #(t2/select [:model/ApiKey :user_id :scope] :user_id [:in %] :scope [:not= nil])
+                            user-ids)))
+
 (mu/defn api-key-groups
   "The group name, group id, and api key id of the PermissionsGroups of the ApiKeys with `api-key-ids`."
   [api-key-ids :- [:sequential ms/PositiveInt]]

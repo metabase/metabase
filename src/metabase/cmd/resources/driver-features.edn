@@ -147,7 +147,7 @@
                :doc     "../data-modeling/models/actions/introduction.md"}
               {:feature :actions/data-editing
                :label   "Editable tables"
-               :doc     "../data-modeling/editable-tables.md"}]}
+               :doc     "./editable-tables.md"}]}
 
   {:title    "Permissions"
    :features [{:feature :saved-question-sandboxing
@@ -158,7 +158,7 @@
                :doc     "../permissions/impersonation.md"}
               {:feature :database-routing
                :label   "Database routing"
-               :doc     "../permissions/database-routing.md"}]}
+               :doc     "./database-routing.md"}]}
 
   {:title    "Database settings"
    :features [{:feature :set-timezone

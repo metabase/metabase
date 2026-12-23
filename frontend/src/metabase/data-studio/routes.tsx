@@ -131,6 +131,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
             </Route>
           )}
           {getDataStudioSettingsRoutes()}
+          {PLUGIN_DATA_TESTING.getTestSuiteRoutes()}
           {PLUGIN_LIBRARY.isEnabled ? (
             PLUGIN_LIBRARY.getDataStudioLibraryRoutes()
           ) : (
