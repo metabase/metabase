@@ -1,9 +1,7 @@
 import { useCallback } from "react";
 
-import {
-  type SkeletonMemoryStore,
-  useSkeletonMemory,
-} from "metabase/common/components/Skeletons";
+import { useSkeletonMemory } from "metabase/common/components/Skeletons";
+import type { SkeletonMemoryStore } from "metabase/utils/skeleton-memory";
 import type {
   Collection,
   CollectionId,

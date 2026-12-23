@@ -4,6 +4,7 @@ import { useSkeletonMemory } from "metabase/common/components/Skeletons";
 import {
   DASHBOARD_SKETCH_MEMORY,
   type DashboardSketch,
+  toRememberedDashboardSketch,
 } from "metabase/dashboard/dashboard-sketch";
 import { getLastSeenDashboardSketch } from "metabase/dashboard/selectors";
 import { useSelector } from "metabase/redux";
@@ -34,7 +35,7 @@ export function useDashboardSketch(
 
   const rememberSketch = useCallback(() => {
     if (lastSeenSketch) {
-      remember(lastSeenSketch);
+      remember(toRememberedDashboardSketch(lastSeenSketch));
     }
   }, [lastSeenSketch, remember]);
 

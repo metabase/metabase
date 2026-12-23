@@ -4,10 +4,16 @@ import {
 } from "__support__/state";
 import { renderHookWithProviders } from "__support__/ui";
 import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
-import type { DashboardCard, DashboardId, User } from "metabase-types/api";
+import type {
+  DashboardCard,
+  DashboardId,
+  Parameter,
+  User,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockDashboardCard,
+  createMockParameter,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -20,6 +26,7 @@ type SessionDashboard = {
   id?: DashboardId;
   name: string;
   dashcards: DashboardCard[];
+  parameters?: Parameter[];
 };
 
 interface SetupOpts {
@@ -40,6 +47,7 @@ const setup = ({
           id: sessionDashboard.id ?? DASHBOARD_ID,
           name: sessionDashboard.name,
           dashcards: sessionDashboard.dashcards.map(({ id }) => id),
+          parameters: sessionDashboard.parameters,
         }),
       ]
     : [];
@@ -151,6 +159,21 @@ describe("useDashboardSketch", () => {
 
     expect(result.current.sketch).toMatchObject(SALES_SKETCH);
     expect(result.current.sketch).toEqual(rememberedSketch);
+  });
+
+  it("doesn't remember filter slugs, which are made from the filters' names", () => {
+    const parameter = createMockParameter({
+      id: "state-filter",
+      slug: "customer_state",
+      name: "Customer State",
+    });
+    visit({ sessionDashboard: { ...SALES, parameters: [parameter] } });
+
+    const { result } = setup();
+
+    expect(result.current.sketch?.parameters).toEqual([
+      { id: "state-filter", name: "Xxxxxxxx Xxxxx" },
+    ]);
   });
 
   it("remembers nothing until asked to", () => {
