@@ -124,7 +124,7 @@ jobs:
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
         with:
-          node-version: "${{ needs.setup.outputs.node_version || '22' }}"
+          node-version: "${{ needs.setup.outputs.node_version }}"
       - name: Font subset cache spec
         id: font-subsets-spec
         if: inputs.commit == '' && !contains(github.ref, 'release-x')
@@ -140,9 +140,31 @@ jobs:
         uses: ./.github/actions/prepare-backend
         with:
           java-version: "${{ needs.setup.outputs.java_version || 25 }}"
+      - name: CLJS release cache spec
+        id: cljs-release-spec
+        if: inputs.commit == '' && !contains(github.ref, 'release-x')
+        run: .github/scripts/cache-keys.sh cljs-release >> "$GITHUB_OUTPUT"
+      - name: Restore compiled CLJS release
+        id: cljs-release
+        if: steps.cljs-release-spec.outputs.cljs-release-key != ''
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cljs-release-spec.outputs.cljs-release-path }}
+          key: ${{ steps.cljs-release-spec.outputs.cljs-release-key }}
       - name: Build
         run: ./bin/build.sh
-      # Only the EE trunk build saves the shared cache to avoid duplicate uploads.
+        env:
+          REUSE_CLJS_RELEASE: ${{ steps.cljs-release.outputs.cache-hit == 'true' && 'true' || 'false' }}
+      # Only the EE trunk build saves the shared caches to avoid duplicate uploads.
+      - name: Save compiled CLJS release
+        if: >-
+          matrix.edition == 'ee' && github.repository == 'metabase/metabase' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/master' && steps.cljs-release-spec.outputs.cljs-release-key != '' &&
+          steps.cljs-release.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.cljs-release-spec.outputs.cljs-release-path }}
+          key: ${{ steps.cljs-release-spec.outputs.cljs-release-key }}
       - name: Save generated font subsets
         if: >-
           matrix.edition == 'ee' && github.repository == 'metabase/metabase' && github.event_name == 'push' &&

@@ -1,5 +1,7 @@
 import { execFileSync } from "child_process";
-import { join } from "path";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { delimiter, join } from "path";
 
 const SCRIPT = join(__dirname, "cache-keys.sh");
 
@@ -38,6 +40,49 @@ describe("cache-keys.sh", () => {
     );
     expect(run(["font-subsets"], { RUNNER_ARCH: "X64" })).toBe(spec);
     expect(run(["font-subsets"], { RUNNER_ARCH: "ARM64" })).not.toBe(spec);
+  });
+
+  it("emits a deterministic, exact CLJS cache scoped to the runner and toolchain", () => {
+    const bin = mkdtempSync(join(tmpdir(), "cljs-tools-test-"));
+    const writeTool = (tool: string, script: string) => {
+      writeFileSync(join(bin, tool), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    };
+    try {
+      writeTool(
+        "java",
+        'echo "java 25 ${JAVA_TOOL_OPTIONS-} ${_JAVA_OPTIONS-}" >&2',
+      );
+      writeTool("clojure", "echo 'clojure 1'");
+      const env = {
+        PATH: `${bin}${delimiter}${process.env.PATH}`,
+        RUNNER_ARCH: "X64",
+        JAVA_TOOL_OPTIONS: "",
+        _JAVA_OPTIONS: "",
+      };
+      const spec = run(["cljs-release"], env);
+      expect(spec).toMatch(
+        /^cljs-release-path<<CACHE_KEYS_EOF\ntarget\/cljs_release\ntarget\/cljs_release\.manifest\.json\nCACHE_KEYS_EOF\ncljs-release-key=cljs-release-Linux-X64-[a-f0-9]{64}\n$/,
+      );
+      expect(
+        run(["cljs-release"], {
+          ...env,
+          JAVA_TOOL_OPTIONS: "ignored",
+          _JAVA_OPTIONS: "ignored",
+        }),
+      ).toBe(spec);
+      expect(run(["cljs-release"], { ...env, RUNNER_ARCH: "ARM64" })).toBe(
+        spec.replace("Linux-X64-", "Linux-ARM64-"),
+      );
+      writeTool("java", 'echo "java 26" >&2');
+      const javaChanged = run(["cljs-release"], env);
+      expect(javaChanged).not.toBe(spec);
+      writeTool("clojure", "echo 'clojure 2'");
+      expect(run(["cljs-release"], env)).not.toBe(javaChanged);
+      writeTool("clojure", "exit 1");
+      expect(() => run(["cljs-release"], env, true)).toThrow();
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
   });
 
   // Silently returning "" for a name that does not exist is how a caller ends up building a key with a

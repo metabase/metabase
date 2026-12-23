@@ -15,6 +15,7 @@
 #   .github/scripts/cache-keys.sh
 #   .github/scripts/cache-keys.sh m2-key
 #   .github/scripts/cache-keys.sh font-subsets  # Generated output shared by OSS and EE uberjars
+#   .github/scripts/cache-keys.sh cljs-release  # Exact compiled CLJS output; requires both toolchains
 #
 # Hashes are computed here rather than with GitHub's hashFiles() so they can be checked locally with the
 # same inputs, and so an empty match can fail loudly - a hashFiles() call that matches nothing silently
@@ -66,10 +67,28 @@ font_subsets_spec() {
   echo "font-subsets-key=font-subsets-$OS-${RUNNER_ARCH:-$(uname -m)}-$key_hash"
 }
 
-if [ "${1:-}" = "font-subsets" ]; then
-  font_subsets_spec
-  exit
-fi
+emit_multiline() {
+  local name="$1"; shift
+  printf '%s<<CACHE_KEYS_EOF\n' "$name"
+  printf '%s\n' "$@"
+  printf 'CACHE_KEYS_EOF\n'
+}
+
+cljs_release_spec() {
+  local inputs_hash
+  if ! inputs_hash="$(node frontend/build/build-cljs-release.js --print-input-hash)" ||
+     ! [[ "$inputs_hash" =~ ^[a-f0-9]{64}$ ]]; then
+    echo "::error::cache-keys.sh: failed to obtain a valid CLJS release input hash" >&2
+    return 1
+  fi
+  emit_multiline cljs-release-path 'target/cljs_release' 'target/cljs_release.manifest.json'
+  echo "cljs-release-key=cljs-release-$OS-${RUNNER_ARCH:-$(uname -m)}-$inputs_hash"
+}
+
+case "${1:-}" in
+  font-subsets) font_subsets_spec; exit ;;
+  cljs-release) cljs_release_spec; exit ;;
+esac
 
 shopt -s nullglob
 DEPS_FILES=(deps.edn
@@ -100,13 +119,6 @@ CYPRESS_VERSION="$CYPRESS_VERSIONS"
 # The Clojure CLI version CI installs. It lives here rather than in prepare-backend so that the version
 # and the key that identifies its cache entry cannot drift apart.
 CLOJURE_VERSION="1.12.0.1488"
-
-emit_multiline() {
-  local name="$1"; shift
-  printf '%s<<CACHE_KEYS_EOF\n' "$name"
-  printf '%s\n' "$@"
-  printf 'CACHE_KEYS_EOF\n'
-}
 
 # Paths under the home directory are emitted absolute rather than as `~/...`. actions/cache would expand
 # a tilde, but a shell assigning one of these to a variable would not, and would go on to create a

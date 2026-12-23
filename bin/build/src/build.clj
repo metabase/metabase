@@ -30,14 +30,17 @@
         (u/step "Run 'bun install' to download JavaScript dependencies"
           (u/sh {:dir u/project-root-directory} "bun" "install")))
       (u/step "Build frontend"
-        (u/sh {:dir u/project-root-directory
-               :env {"PATH"       (env/env :path)
-                     "HOME"       (env/env :user-home)
-                     "WEBPACK_BUNDLE"   "production"
-                     "MB_EDITION" mb-edition
-                     "EMIT_BUNDLE_STATS" (or (env/env :emit-bundle-stats) "false")
-                     "INSTRUMENT_COVERAGE" (or (env/env :instrument-coverage) "false")}}
-              "bun" "run" "build-release"))
+        (let [java-home (env/env :java-home)]
+          (u/sh {:dir u/project-root-directory
+                 :env (cond-> {"PATH"                (env/env :path)
+                               "HOME"                (env/env :user-home)
+                               "WEBPACK_BUNDLE"      "production"
+                               "MB_EDITION"          mb-edition
+                               "EMIT_BUNDLE_STATS"   (or (env/env :emit-bundle-stats) "false")
+                               "INSTRUMENT_COVERAGE" (or (env/env :instrument-coverage) "false")
+                               "REUSE_CLJS_RELEASE"  (or (env/env :reuse-cljs-release) "false")}
+                        java-home (assoc "JAVA_HOME" java-home))}
+                "bun" "run" "build-release")))
       (u/step "Build static viz"
         (u/sh {:dir u/project-root-directory
                :env {"PATH"       (env/env :path)

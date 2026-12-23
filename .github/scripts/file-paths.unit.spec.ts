@@ -155,6 +155,7 @@ describe("file-paths.yaml", () => {
     "jest.esm-packages.js",
     ".storybook/story-files.cjs",
     ".github/workflows/loki.yml",
+    "frontend/build/build-cljs-release.js",
   ])("runs CI script tests when %s changes", (path) => {
     expect(matches("ci_scripts", path)).toBe(true);
   });

@@ -1,7 +1,7 @@
 name: Static viz
 
-# Build static-viz bundle once (for OSS and EE) and upload it as a run artifact, so the backend test jobs download it
-# instead of each building it individually. The artifacts can be obtained with ./.github/actions/download-static-viz.
+# Build each requested static-viz bundle from one CLJS release and upload it as a run artifact so backend tests
+# can download it instead of rebuilding it. See ./.github/actions/download-static-viz.
 #
 # The artifact holds resources/frontend_client/app/dist and the .github/static-viz-sources.yaml the
 # build generates, at their workspace paths.
@@ -22,12 +22,9 @@ on:
 
 jobs:
   build:
-    name: Build static viz (${{ matrix.edition }})
+    name: Build static viz
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 15
-    strategy:
-      matrix:
-        edition: ${{ fromJSON(inputs.editions) }}
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare front-end environment
@@ -35,20 +32,53 @@ jobs:
       # Needed for shadow-cljs.
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
-      - name: Build static-viz frontend
-        run: bun run build-static-viz
+      - name: CLJS release cache spec
+        id: cljs-release-spec
+        if: ${{ !contains(github.ref, 'release-x') }}
+        run: .github/scripts/cache-keys.sh cljs-release >> "$GITHUB_OUTPUT"
+      - name: Restore compiled CLJS release
+        id: cljs-release
+        if: steps.cljs-release-spec.outputs.cljs-release-key != ''
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cljs-release-spec.outputs.cljs-release-path }}
+          key: ${{ steps.cljs-release-spec.outputs.cljs-release-key }}
+      - name: Build CLJS release
+        run: bun run build-release:cljs
         env:
-          MB_EDITION: ${{ matrix.edition }}
-      - name: Upload static-viz bundle
+          REUSE_CLJS_RELEASE: ${{ steps.cljs-release.outputs.cache-hit == 'true' && 'true' || 'false' }}
+      - name: Build EE static-viz frontend
+        if: contains(fromJSON(inputs.editions), 'ee')
+        run: |
+          rm -rf resources/frontend_client/app/dist .github/static-viz-sources.yaml
+          MB_EDITION=ee bun run build-release:static-viz
+      - name: Upload EE static-viz bundle
+        if: contains(fromJSON(inputs.editions), 'ee')
         uses: actions/upload-artifact@v7
         with:
-          name: static-viz-${{ matrix.edition }}
+          name: static-viz-ee
           # Two paths, so the artifact is rooted at their common ancestor - the workspace - and downloading
           # it to `.` puts both back where the build left them.
           path: |
             resources/frontend_client/app/dist
             .github/static-viz-sources.yaml
           # Force `.github` to be included
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+      - name: Build OSS static-viz frontend
+        if: contains(fromJSON(inputs.editions), 'oss')
+        run: |
+          rm -rf resources/frontend_client/app/dist .github/static-viz-sources.yaml
+          MB_EDITION=oss bun run build-release:static-viz
+      - name: Upload OSS static-viz bundle
+        if: contains(fromJSON(inputs.editions), 'oss')
+        uses: actions/upload-artifact@v7
+        with:
+          name: static-viz-oss
+          path: |
+            resources/frontend_client/app/dist
+            .github/static-viz-sources.yaml
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
