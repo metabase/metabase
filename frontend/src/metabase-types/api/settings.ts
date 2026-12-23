@@ -804,6 +804,7 @@ export interface EnterpriseSettings extends Settings {
   "git-sync-branch-read-only"?: boolean | null;
   "git-sync-mark-official"?: boolean | null;
   "git-sync-transforms"?: boolean | null;
+  "git-sync-custom-viz"?: boolean | null;
   "git-sync-auto-import-rate"?: number | null;
   "login-page-illustration"?: IllustrationSettingValue;
   "login-page-illustration-custom"?: string;

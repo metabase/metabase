@@ -13,7 +13,8 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
-   [metabase.util.i18n :refer [tru]]
+   [metabase.util :as u]
+   [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
@@ -21,7 +22,7 @@
 (mu/defn has-synced-content? :- :boolean
   "Whether the app DB holds any content in the scope of a Git sync pull."
   []
-  (let [opts (deps.remote-sync-object/synced-filter-opts)]
+  (let [opts (remote-sync/synced-filter-opts)]
     (boolean (some #(remote-sync.db/synced-rows-exist? % opts) (remote-sync/synced-models)))))
 
 (defn- fetch-tip!
@@ -174,17 +175,64 @@
   (retry-when-changed #(push-once! repo branch base-version options)))
 
 (defn- after-pull-opts
-  "The synced filter options `opts` as a pull that loads the documents with the keys `loaded` leaves them: the Library
-  and transforms start to sync when the pull brings them, transforms unless an environment variable sets
-  `git-sync-transforms`."
+  "The synced filter options `opts` as a pull that loads the documents with the keys `loaded` leaves them: the Library,
+  transforms and custom visualizations start to sync when the pull brings them, transforms unless an environment
+  variable sets [[metabase-enterprise.remote-sync.settings/git-sync-transforms]], and custom visualizations unless
+  one sets [[metabase-enterprise.remote-sync.settings/git-sync-custom-viz]]."
   [opts loaded]
-  (let [{:keys [library-synced? transforms-synced?]} (remote-sync/after-pull-synced-opts loaded)]
+  (let [{:keys [library-synced? transforms-synced? custom-viz-synced?]} (remote-sync/after-pull-synced-opts loaded)]
     (cond-> opts
       library-synced?
       (assoc :library-synced? true)
 
       (and transforms-synced? (not= :env (setting/get-raw-value-source :git-sync-transforms)))
-      (assoc :transforms-synced? true))))
+      (assoc :transforms-synced? true)
+
+      (and custom-viz-synced? (not= :env (setting/get-raw-value-source :git-sync-custom-viz)))
+      (assoc :custom-viz-synced? true))))
+
+(defn- unpushed-only-here?
+  "Whether `ours`, the app DB documents, hold a row of a model whose spec has `:refuse-forced-delete-of-unpushed?`
+  that neither `base`, the tree they last synced with, nor `theirs` holds: a row that was never pushed, such as a
+  plugin uploaded before plugins started syncing."
+  [base ours theirs]
+  (some (fn [[model :as k]]
+          (and (:refuse-forced-delete-of-unpushed? (remote-sync/spec model))
+               (not (contains? base k))
+               (not (contains? theirs k))))
+        (keys ours)))
+
+(def ^:private synced-opt->switch
+  "The label of the switch in the Git integration settings that turns on each synced filter option."
+  {:library-synced?    (deferred-tru "Sync the Library")
+   :transforms-synced? (deferred-tru "Sync transforms")
+   :custom-viz-synced? (deferred-tru "Sync custom visualizations")})
+
+(defn- switches-to-turn-on
+  "The quoted labels of the switches that turn on the synced filter options that `new-opts` turns on and `opts` doesn't."
+  [opts new-opts]
+  (let [turned-on (filter #(and (new-opts %) (not (opts %))) (keys synced-opt->switch))
+        labels    (map #(str "\"" (synced-opt->switch %) "\"") turned-on)]
+    (u/build-sentence labels :stop? false)))
+
+(defn- deletes-unsynced-message
+  "Why a forced pull stops when it would turn on the synced filter options that `new-opts` has and `opts` lacks, and
+  how to keep the content that the pull would delete."
+  [opts new-opts]
+  (let [switches (switches-to-turn-on opts new-opts)]
+    (if (= :read-only (remote-sync.settings/git-sync-type))
+      (tru "Pulling would delete content that is only on this instance and doesn''t sync yet. To keep it, open the Git integration settings, switch to read-write, turn on {0}, and push before you pull."
+           switches)
+      (tru "Pulling would delete content that is only on this instance and doesn''t sync yet. To keep it, open the Git integration settings, unprotect the main branch if needed, turn on {0}, and push before you pull."
+           switches))))
+
+(defn- deletes-unpushed-message
+  "Why a forced pull stops when it would delete content that [[unpushed-only-here?]] finds, and how to keep that
+  content."
+  []
+  (if (= :read-only (remote-sync.settings/git-sync-type))
+    (tru "Pulling would delete content that is only on this instance. Switch to read-write and push it first.")
+    (tru "Pulling would delete content that is only on this instance. Unprotect the main branch in the Git integration settings and push it first.")))
 
 (defn- pull-tip!
   "Pulls the content of `tip`, the fetched version at the tip of the branch, into the app DB with the options of
@@ -201,7 +249,7 @@
                                       changed?
                                       #(and (or (contains? ours %) (contains? base %))
                                             (not (contains? merged %)))))
-        opts                       (deps.remote-sync-object/synced-filter-opts)
+        opts                       (remote-sync/synced-filter-opts)
         new-opts                   (after-pull-opts opts (filter #(contains? merged %) (changed-keys ours merged)))]
     (cond
       (seq conflicts)
@@ -211,7 +259,13 @@
            (not= opts new-opts)
            (some #(not (or (contains? ours %) (contains? theirs %))) (content/synced-keys new-opts)))
       {:status  :error
-       :message (tru "The repository has a Library or transforms that don''t sync here yet, and pulling them would delete Library content or transforms that are only on this instance. Switch to read-write, sync the Library and transforms, and push them first.")}
+       :message (deletes-unsynced-message opts new-opts)}
+
+      (and force?
+           (remote-sync.settings/current-worktree-read-only?)
+           (unpushed-only-here? base ours theirs))
+      {:status  :error
+       :message (deletes-unpushed-message)}
 
       (seq missing)
       {:status  :error
@@ -222,6 +276,8 @@
           (let [changed (apply! repo ours merged)]
             (when (and (:transforms-synced? new-opts) (not (:transforms-synced? opts)))
               (remote-sync.settings/git-sync-transforms! true))
+            (when (and (:custom-viz-synced? new-opts) (not (:custom-viz-synced? opts)))
+              (remote-sync.settings/git-sync-custom-viz! true))
             {:status  :success
              :version tip
              :outcome (if (pos? changed) {:kind "pulled" :count changed} {:kind "pull-skipped"})})))))

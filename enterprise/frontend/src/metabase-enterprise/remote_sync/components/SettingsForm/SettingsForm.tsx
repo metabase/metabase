@@ -6,7 +6,7 @@ import { t } from "ttag";
 
 import { skipToken, useListCollectionItemsQuery } from "metabase/api";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
-import { useToast } from "metabase/common/hooks";
+import { useHasTokenFeature, useToast } from "metabase/common/hooks";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import {
   Form,
@@ -29,6 +29,7 @@ import {
 import { Button, Divider, Group, Stack, Text } from "metabase/ui";
 import {
   useGetRemoteSyncHasSyncedContentQuery,
+  useListAllCustomVizPluginsQuery,
   useListWorktreesQuery,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
@@ -49,6 +50,7 @@ import { SyncTaskModal } from "../SyncTaskModal";
 
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
+import { CustomVizSwitch } from "./CustomVizSwitch";
 import { LibrarySwitch } from "./LibrarySwitch";
 import { MainCollectionList } from "./MainCollectionList";
 import { MarkOfficialSwitch } from "./MarkOfficialSwitch";
@@ -91,6 +93,7 @@ export function SettingsForm(props: SettingsFormProps) {
   const isTenantsEnabled = useSetting("use-tenants");
   const isEnabled = useSetting("git-sync-enabled");
   const mode = useSetting("git-sync-mode") ?? "git";
+  const hasCustomViz = useHasTokenFeature("custom-viz-available");
   const {
     data: settingsDetails,
     error: settingsDetailsError,
@@ -118,18 +121,27 @@ export function SettingsForm(props: SettingsFormProps) {
     error: syncedContentError,
     isLoading: isLoadingSyncedContent,
   } = useGetRemoteSyncHasSyncedContentQuery();
+  const {
+    data: customVizPlugins,
+    error: customVizPluginsError,
+    isLoading: isLoadingCustomVizPlugins,
+  } = useListAllCustomVizPluginsQuery(
+    hasCustomViz && !isEnabled ? undefined : skipToken,
+  );
   const isLoading =
     isLoadingSettingsDetails ||
     isLoadingRootItems ||
     isLoadingTenantItems ||
     isLoadingWorktrees ||
-    isLoadingSyncedContent;
+    isLoadingSyncedContent ||
+    isLoadingCustomVizPlugins;
   const error =
     (settingsDetails === undefined ? settingsDetailsError : undefined) ??
     (rootItems === undefined ? rootItemsError : undefined) ??
     (tenantItems === undefined ? tenantItemsError : undefined) ??
     (worktrees === undefined ? worktreesError : undefined) ??
-    (syncedContent === undefined ? syncedContentError : undefined);
+    (syncedContent === undefined ? syncedContentError : undefined) ??
+    (customVizPlugins === undefined ? customVizPluginsError : undefined);
 
   if (isLoading || error !== undefined) {
     return <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />;
@@ -142,6 +154,9 @@ export function SettingsForm(props: SettingsFormProps) {
       rootCollections={rootItems?.data ?? []}
       tenantCollections={tenantItems?.data ?? []}
       hasSyncedContent={syncedContent?.has_synced_content ?? false}
+      hasBundledCustomViz={(customVizPlugins ?? []).some(
+        (plugin) => plugin.bundle_hash != null,
+      )}
       hasNonDefaultWorktrees={
         isEnabled === true &&
         (worktrees ?? []).some((worktree) => !worktree.is_default)
@@ -156,6 +171,7 @@ type LoadedSettingsFormProps = {
   rootCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasSyncedContent: boolean;
+  hasBundledCustomViz: boolean;
   hasNonDefaultWorktrees: boolean;
   onSaved?: () => void;
   onCancel?: () => void;
@@ -167,6 +183,7 @@ function LoadedSettingsForm({
   rootCollections,
   tenantCollections,
   hasSyncedContent,
+  hasBundledCustomViz,
   hasNonDefaultWorktrees,
   onSaved,
   onCancel,
@@ -181,8 +198,8 @@ function LoadedSettingsForm({
     [regularCollections, tenantCollections],
   );
   const initialValues = useMemo(
-    () => getInitialValues(settings, collections),
-    [settings, collections],
+    () => getInitialValues(settings, collections, { hasBundledCustomViz }),
+    [settings, collections, hasBundledCustomViz],
   );
   const [updateSettings, { error: updateError, reset: resetUpdate }] =
     useUpdateRemoteSyncSettingsMutation();
@@ -430,6 +447,7 @@ function CollectionsSection({
   tenantCollections,
 }: CollectionsSectionProps) {
   const isTenantsEnabled = useSetting("use-tenants");
+  const hasCustomViz = useHasTokenFeature("custom-viz-available");
   const library = regularCollections.find(({ type }) => type === "library");
   const mainCollections = regularCollections.filter(
     ({ type }) => type !== "library",
@@ -439,6 +457,7 @@ function CollectionsSection({
     <>
       {library && <LibrarySwitch library={library} />}
       <TransformsSwitch />
+      {hasCustomViz && <CustomVizSwitch />}
       <MainCollectionList collections={mainCollections} />
       {isTenantsEnabled && (
         <TenantCollectionList collections={tenantCollections} />

@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionItemsEndpoint,
+  setupListAllCustomVizPluginsEndpoint,
   setupPropertiesEndpoints,
   setupRemoteSyncCurrentTaskEndpoint,
   setupRemoteSyncHasSyncedContentEndpoint,
@@ -23,6 +24,7 @@ import { reinitialize } from "metabase/plugins";
 import { useGetSettingsQuery } from "metabase/settings";
 import type {
   CollectionItem,
+  CustomVizPlugin,
   GitSyncMode,
   RemoteSyncTaskId,
   RemoteSyncType,
@@ -31,6 +33,7 @@ import type {
 import {
   createMockCollection,
   createMockCollectionItem,
+  createMockCustomVizPlugin,
   createMockRemoteSyncCardData,
   createMockRemoteSyncDashboardData,
   createMockRemoteSyncItem,
@@ -123,6 +126,9 @@ type SetupOpts = {
   worktrees?: RemoteSyncWorktree[];
   branchReadOnly?: boolean;
   markOfficial?: boolean;
+  hasCustomViz?: boolean;
+  syncCustomViz?: boolean;
+  customVizPlugins?: CustomVizPlugin[];
 };
 
 // The app subscribes to the session properties at its root, so they refetch
@@ -152,11 +158,15 @@ function setup({
   worktrees = [],
   branchReadOnly = false,
   markOfficial = true,
+  hasCustomViz = false,
+  syncCustomViz = false,
+  customVizPlugins = [],
 }: SetupOpts = {}) {
   const settings = createMockSettings({
     "show-metabase-links": showMetabaseLinks,
     "token-features": createMockTokenFeatures({
       whitelabel: !showMetabaseLinks,
+      "custom-viz-available": hasCustomViz,
     }),
     "use-tenants": tenantCollections != null,
     "git-sync-enabled": isEnabled,
@@ -167,6 +177,7 @@ function setup({
     "git-sync-auto-import-rate": autoImportRate,
     "git-sync-branch-read-only": branchReadOnly,
     "git-sync-mark-official": markOfficial,
+    "git-sync-custom-viz": syncCustomViz,
   });
   const onSaved = jest.fn<void, []>();
   let serverSettings = settings;
@@ -197,6 +208,7 @@ function setup({
     });
   }
   setupRemoteSyncCurrentTaskEndpoint();
+  setupListAllCustomVizPluginsEndpoint(customVizPlugins);
   if (hasSyncedContentError) {
     setupRemoteSyncHasSyncedContentEndpointError();
   } else {
@@ -817,6 +829,72 @@ describe("SettingsForm", () => {
       "git-sync-transforms": true,
       collections: { [LIBRARY.id]: true },
     });
+  });
+
+  it.each([
+    {
+      plugins: "only dev-only plugins",
+      customVizPlugins: [
+        createMockCustomVizPlugin({ bundle_hash: null, dev_only: true }),
+      ],
+      isSynced: true,
+    },
+    {
+      plugins: "a plugin with an uploaded bundle",
+      customVizPlugins: [
+        createMockCustomVizPlugin({ bundle_hash: null, dev_only: true }),
+        createMockCustomVizPlugin({ id: 2, identifier: "uploaded" }),
+      ],
+      isSynced: false,
+    },
+  ])(
+    "sets custom visualization sync of a new setup with $plugins to $isSynced",
+    async ({ customVizPlugins, isSynced }) => {
+      setup({ hasCustomViz: true, customVizPlugins });
+
+      await userEvent.type(
+        await screen.findByLabelText("Repository URL"),
+        REPOSITORY_URL,
+      );
+      await userEvent.click(screen.getByRole("radio", { name: /Read-write/ }));
+      await screen.findByLabelText("Sync custom visualizations");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Set up git integration" }),
+      );
+
+      expect(await getSettingsRequestBody()).toMatchObject({
+        "git-sync-custom-viz": isSynced,
+      });
+    },
+  );
+
+  it("turns on custom visualization sync for an existing setup when the switch is turned on", async () => {
+    setup({ isEnabled: true, hasCustomViz: true, syncCustomViz: false });
+
+    const customVizSwitch = await screen.findByLabelText(
+      "Sync custom visualizations",
+    );
+    expect(customVizSwitch).not.toBeChecked();
+    await userEvent.click(customVizSwitch);
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "git-sync-custom-viz": true,
+    });
+  });
+
+  it("leaves custom visualization sync alone without the custom-viz token feature", async () => {
+    setup({ isEnabled: true, hasCustomViz: false });
+
+    await userEvent.click(await screen.findByLabelText("Sync transforms"));
+    expect(
+      screen.queryByLabelText("Sync custom visualizations"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await getSettingsRequestBody()).not.toHaveProperty(
+      "git-sync-custom-viz",
+    );
   });
 
   it("tests repository connection", async () => {

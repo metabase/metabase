@@ -9,6 +9,7 @@
    [metabase-enterprise.custom-viz-plugin.test-util :as cv.tu]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.serialization.core :as serialization]
+   [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
@@ -87,15 +88,16 @@
                           {:identifier identifier :dev_bundle_url "http://localhost:5173"})))
 
 (defn- do-with-plugin-sync!
-  "Calls `f` with the `file://` URL of a new repository, with custom visualizations on and remote sync syncing with
-  its `main` in `sync-type` mode."
+  "Calls `f` with the `file://` URL of a new repository, with custom visualizations on and remote sync syncing them
+  with its `main` in `sync-type` mode."
   [sync-type f]
   (mt/with-premium-features #{:custom-viz}
     (mt/with-temporary-setting-values [csp-img-enabled true custom-viz-enabled true]
       (mt/with-model-cleanup [:model/CustomVizPlugin]
         (remote-sync.tu/with-repository [url]
           (remote-sync.tu/with-remote-sync [url sync-type]
-            (f url)))))))
+            (mt/with-temporary-setting-values [git-sync-custom-viz true]
+              (f url))))))))
 
 (defmacro ^:private with-plugin-sync
   "Runs `body` with `url` bound to the repository remote sync syncs with (see [[do-with-plugin-sync!]])."
@@ -149,6 +151,105 @@
         (remote-sync.tu/pull! url nil {:force? true})
         (is (= id (plugin-id "thumbs")))
         (is (= "v1();" (stored-js "thumbs")))))))
+
+(deftest forced-pull-keeps-plugins-uploaded-before-they-synced-test
+  (testing "an instance upgraded to a release that can sync plugins keeps those it has when a forced pull brings none"
+    (doseq [sync-type [:read-write :read-only]]
+      (testing sync-type
+        (with-plugin-sync [url sync-type]
+          (mt/with-temporary-setting-values [git-sync-custom-viz false]
+            (upload! 200 (plugin-files "thumbs" "v1();"))
+            (remote-sync.tu/commit! url "main" {"README.md" "# Unrelated change\n"})
+            ;; "Pull changes now" in the admin settings and auto-import on a read-only instance always force
+            (is (=? {:status :success} (remote-sync.tu/pull! url nil {:force? true})))
+            (is (true? (t2/exists? :model/CustomVizPlugin :identifier "thumbs")))))))))
+
+(deftest pull-starts-syncing-custom-viz-test
+  (with-plugin-sync [url :read-write]
+    (upload! 200 (plugin-files "thumbs" "v1();"))
+    (let [v1 (push-ok! url nil)]
+      (testing "a pull doesn't start syncing plugins when it brings none that changed"
+        (setting/set! :git-sync-custom-viz false)
+        (pull-ok! url v1)
+        (is (false? (setting/get :git-sync-custom-viz))))
+      (testing "a forced pull that would delete plugins which didn't sync stops, and they stay unsynced"
+        (let [{local-id :id} (upload! 200 (plugin-files "ops" "ops();"))]
+          (is (=? {:status :error :message #"Pulling would delete content that is only on this instance and doesn't sync yet\..*turn on \"Sync custom visualizations\".*"}
+                  (remote-sync.tu/pull! url v1 {:force? true})))
+          (is (false? (setting/get :git-sync-custom-viz)))
+          (is (true? (t2/exists? :model/CustomVizPlugin :id local-id)))
+          (delete-plugin! 204 local-id)))
+      (testing "a pull doesn't change plugin sync that an environment variable sets"
+        (mt/with-temp-env-var-value! [mb-git-sync-custom-viz false]
+          (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true}))))
+        (is (false? (setting/get :git-sync-custom-viz))))
+      (testing "a forced pull that deletes no plugin only here starts syncing plugins"
+        (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true})))
+        (is (true? (setting/get :git-sync-custom-viz)))
+        (is (true? (t2/exists? :model/CustomVizPlugin :identifier "thumbs")))))))
+
+(deftest forced-pull-refusal-says-how-to-keep-plugins-test
+  (doseq [[sync-type protected? remedy] [[:read-only  false #"switch to read-write, turn on \"Sync custom visualizations\""]
+                                         [:read-write true  #"unprotect the main branch if needed, turn on \"Sync custom visualizations\""]]]
+    (testing (str sync-type (when protected? ", main branch protected"))
+      (with-plugin-sync [url sync-type]
+        (mt/with-temporary-setting-values [git-sync-custom-viz       false
+                                           git-sync-branch-read-only protected?]
+          (upload! 200 (plugin-files "ops" "ops();"))
+          (remote-sync.tu/commit! url "main" (plugin-tree "thumbs" "v1();"))
+          (let [{:keys [status message]} (remote-sync.tu/pull! url nil {:force? true})]
+            (is (= :error status))
+            (is (re-find remedy (str message)))))))))
+
+(deftest forced-pull-keeps-plugins-only-here-when-env-syncs-them-test
+  (testing "with MB_GIT_SYNC_CUSTOM_VIZ=true, a forced pull into a read-only worktree refuses to delete plugins only on this instance"
+    (doseq [[sync-type protected? remedy] [[:read-only  false #"Switch to read-write and push it first"]
+                                           [:read-write true  #"Unprotect the main branch"]]]
+      (testing (str sync-type (when protected? ", main branch protected"))
+        (with-plugin-sync [url sync-type]
+          (mt/with-temporary-setting-values [git-sync-custom-viz       false
+                                             git-sync-branch-read-only protected?]
+            (upload! 200 (plugin-files "ops" "ops();"))
+            (remote-sync.tu/commit! url "main" {"README.md" "# Content without plugins\n"})
+            (mt/with-temp-env-var-value! [mb-git-sync-custom-viz true]
+              (let [{:keys [status message]} (remote-sync.tu/pull! url nil {:force? true})]
+                (is (= :error status))
+                (is (re-find remedy (str message))))
+              (is (true? (t2/exists? :model/CustomVizPlugin :identifier "ops"))))))))))
+
+(deftest pushing-plugins-only-here-lets-a-forced-pull-keep-them-test
+  (testing "unprotecting main, pushing and protecting it again is how a refused forced pull goes through"
+    (with-plugin-sync [url :read-write]
+      (upload! 200 (plugin-files "ops" "ops();"))
+      (mt/with-temporary-setting-values [git-sync-branch-read-only true]
+        (is (=? {:status :error} (remote-sync.tu/pull! url nil {:force? true})))
+        (setting/set! :git-sync-branch-read-only false)
+        (let [version (push-ok! url nil)]
+          (setting/set! :git-sync-branch-read-only true)
+          (is (=? {:status :success} (remote-sync.tu/pull! url version {:force? true})))
+          (is (true? (t2/exists? :model/CustomVizPlugin :identifier "ops"))))))))
+
+(deftest read-only-instance-refuses-a-bundle-for-a-dev-only-plugin-test
+  (testing "once plugins sync, a read-only instance refuses a bundle for any plugin, dev-only ones included"
+    (with-plugin-sync [url :read-only]
+      (remote-sync.tu/commit! url "main" (plugin-tree "thumbs" "v1();"))
+      (pull-ok! url nil)
+      (let [dev-id (t2/insert-returning-pk! :model/CustomVizPlugin {:identifier     "dev-only"
+                                                                    :display_name   "dev-only"
+                                                                    :status         :active
+                                                                    :dev_bundle_url "http://localhost:5173"})]
+        (testing "control: a pulled plugin"
+          (replace-bundle! 403 (plugin-id "thumbs") (plugin-files "thumbs" "v2();")))
+        (replace-bundle! 403 dev-id (plugin-files "dev-only" "local();"))
+        (is (nil? (t2/select-one-fn :bundle_hash :model/CustomVizPlugin :id dev-id)))))))
+
+(deftest read-only-instance-without-plugin-sync-accepts-plugin-changes-test
+  (testing "plugins that don't sync are this instance's, so a read-only instance uploads, replaces and deletes them"
+    (with-plugin-sync [_url :read-only]
+      (mt/with-temporary-setting-values [git-sync-custom-viz false]
+        (let [{id :id} (upload! 200 (plugin-files "ops" "ops();"))]
+          (replace-bundle! 200 id (plugin-files "ops" "v2();"))
+          (delete-plugin! 204 id))))))
 
 (deftest push-writes-and-removes-only-plugin-files-test
   (with-plugin-sync [url :read-write]

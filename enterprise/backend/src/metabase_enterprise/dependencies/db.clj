@@ -781,8 +781,7 @@
    table-alias :- :keyword]
   (let [model (dependencies/entity-model entity-type)]
     (if (some #{model} (remote-sync/synced-models))
-      (remote-sync/synced-filter-clause model table-alias {:library-synced?    (remote-sync/library-synced?)
-                                                           :transforms-synced? (remote-sync/transforms-synced?)})
+      (remote-sync/synced-filter-clause model table-alias (remote-sync/synced-filter-opts))
       [:= 1 0])))
 
 (mr/def ::pending-statuses-opts

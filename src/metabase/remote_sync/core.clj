@@ -18,10 +18,12 @@
  [remote-sync.synced
   after-pull-synced-opts
   current-worktree-read-only?
+  custom-viz-synced?
   exported-models
   library-synced?
   synced-changes?
   synced-content-official?
+  synced-filter-opts
   synced-models
   synced-name
   transforms-synced?]

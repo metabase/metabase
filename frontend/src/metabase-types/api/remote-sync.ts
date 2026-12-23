@@ -286,6 +286,7 @@ export type UpdateRemoteSyncSettingsRequest = {
   "git-sync-branch-read-only"?: boolean | null;
   "git-sync-mark-official"?: boolean | null;
   "git-sync-transforms"?: boolean | null;
+  "git-sync-custom-viz"?: boolean | null;
   collections?: Record<RegularCollectionId, boolean> | null;
 };
 

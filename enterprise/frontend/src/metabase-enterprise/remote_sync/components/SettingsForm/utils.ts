@@ -29,6 +29,7 @@ export function isSyncableRootCollection(collection: CollectionItem): boolean {
 export function getInitialValues(
   settings: EnterpriseSettings,
   collections: CollectionItem[],
+  { hasBundledCustomViz }: { hasBundledCustomViz: boolean },
 ): SettingsFormValues {
   return {
     url: settings["git-sync-url"] ?? "",
@@ -45,6 +46,7 @@ export function getInitialValues(
     syncTransforms: settings["git-sync-enabled"]
       ? Boolean(settings["git-sync-transforms"])
       : true,
+    syncCustomViz: getInitialSyncCustomViz(settings, hasBundledCustomViz),
     collectionIds: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
@@ -60,6 +62,21 @@ function getInitialType(settings: EnterpriseSettings): RemoteSyncType {
     .returnType<RemoteSyncType>()
     .with("folder", () => "read-only")
     .otherwise(() => settings["git-sync-type"] ?? "read-only");
+}
+
+function getInitialSyncCustomViz(
+  settings: EnterpriseSettings,
+  hasBundledCustomViz: boolean,
+): boolean | undefined {
+  if (!settings["token-features"]["custom-viz-available"]) {
+    return undefined;
+  }
+  if (settings["git-sync-enabled"]) {
+    return Boolean(settings["git-sync-custom-viz"]);
+  }
+  // A new setup starts it off when plugins with a stored bundle exist: syncing
+  // them before they're pushed would let a forced pull delete them.
+  return !hasBundledCustomViz;
 }
 
 export function canChangeSyncedCollections(
@@ -103,6 +120,7 @@ function getSyncedContentRequest(
 
   return {
     "git-sync-transforms": values.syncTransforms,
+    "git-sync-custom-viz": values.syncCustomViz,
     collections: getCollectionChanges(values, collections),
   };
 }
