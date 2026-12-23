@@ -572,3 +572,152 @@
                  (memory/add-step [{:type :text :text " "}
                                    {:type :tool-input :id "c1" :function "search" :arguments {}}])
                  (memory/add-step [{:type :text :text "Done"}])))))))
+
+;;; ──────────────────────────────────────────────────────────────────
+;;; Sections that the history already describes
+;;; ──────────────────────────────────────────────────────────────────
+
+(defn- orders-section
+  "The `<table>` section of ORDERS, as the viewing context renders it for the current user."
+  []
+  (re-find #"(?s)(?m)^<table id=.*?\n</table>$"
+           (user-context/format-viewing-context {:user_is_viewing [{:type "table" :id (mt/id :orders)}]})))
+
+(defn- later-turn-memory
+  "Memory of a later turn: the replayed `history` texts as user messages with answers, then this turn's message."
+  [history]
+  (memory/initialize (conj (into [] (mapcat (fn [text] [{:role :user :content text}
+                                                        {:role :assistant :content "An answer."}]))
+                                 history)
+                           {:role :user :content "And now?"})
+                     {}))
+
+(defn- orders-item
+  "An ad-hoc item `id` that views `query-body` (legacy MBQL) on ORDERS, with ORDERS in `:used_tables` in the shape that
+  the endpoint adds. The endpoint takes no `table` item."
+  [id query-body]
+  {:type        "adhoc"
+   :id          id
+   :query       {:database (mt/id) :type "query" :query (assoc query-body :source-table (mt/id :orders))}
+   :used_tables [{:id (mt/id :orders) :type :table :name "ORDERS" :database_schema "PUBLIC" :description nil}]})
+
+(defn- orders-block
+  "The `<context>` block of a turn that views ORDERS, after `history`."
+  [history full?]
+  (:block (messages/render-context-block {:current_user_time "2026-10-20T10:05:00Z"
+                                          :user_is_viewing   [(orders-item "query-1" {})]}
+                                         (later-turn-memory history)
+                                         full?)))
+
+(defn- same-orders-line
+  "The line that replaces the ORDERS section when the latest earlier description is the same."
+  []
+  (format "Table \"ORDERS\" (ID %d): the same description as the latest one earlier in this conversation."
+          (mt/id :orders)))
+
+(deftest full-block-ignores-the-history-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (testing "a full block describes ORDERS in full, also when the history holds the same description"
+      (let [block (orders-block [(str "<context>\n" (orders-section) "\n</context>\nHi")] true)]
+        (is (str/includes? block (orders-section)))
+        (is (not (str/includes? block (same-orders-line))))))))
+
+(deftest later-turn-block-shortens-a-described-table-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (testing "a later turn's block points to the description of ORDERS that the history holds"
+      (let [block (orders-block [(str "<context>\n" (orders-section) "\n</context>\nHi")] false)]
+        (is (str/includes? block (same-orders-line)))
+        (is (not (str/includes? block "<table id=")))))))
+
+(def ^:private section-like-sql
+  "SQL with lines that look like a table description."
+  (str/join "\n" ["SELECT '" "<table id=\"1\", name=\"T\">" "x" "</table>" "' AS html FROM ORDERS"]))
+
+(defn- escaped
+  "`sql` as `metabase.metabot.tmpl/code` writes it: with `&`, `<` and `>` escaped."
+  [sql]
+  (-> sql (str/replace "&" "&amp;") (str/replace "<" "&lt;") (str/replace ">" "&gt;")))
+
+(defn- later-block-of
+  "The `<context>` block of a later turn that views `item`, after a turn whose full block viewed the same `item`."
+  [item]
+  (let [viewing {:current_user_time "2026-10-20T10:05:00Z" :user_is_viewing [item]}
+        earlier (str "<context>\n" (user-context/format-viewing-context viewing) "\n</context>\nHi")]
+    (:block (messages/render-context-block viewing (later-turn-memory [earlier]) false))))
+
+(deftest later-turn-block-keeps-sql-that-looks-like-a-section-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (testing "the SQL of the SQL editor stays as written, and the table it uses is still shortened"
+      (let [block (later-block-of {:type        "adhoc"
+                                   :id          "query-1"
+                                   :query       (lib/native-query (mt/metadata-provider) section-like-sql)
+                                   :sql_engine  "h2"
+                                   :used_tables [{:id (mt/id :orders) :type :table :name "ORDERS"
+                                                  :database_schema "PUBLIC" :description nil}]})]
+        (is (str/includes? block (escaped section-like-sql)))
+        (is (str/includes? block (same-orders-line)))))
+    (testing "SQL with a line of backticks stays as written, and the table it uses is still shortened"
+      (let [sql   (str/replace-first section-like-sql "SELECT '\n" "SELECT '\n```\n")
+            block (later-block-of {:type        "adhoc"
+                                   :id          "query-1"
+                                   :query       (lib/native-query (mt/metadata-provider) sql)
+                                   :sql_engine  "h2"
+                                   :used_tables [{:id (mt/id :orders) :type :table :name "ORDERS"
+                                                  :database_schema "PUBLIC" :description nil}]})]
+        (is (str/includes? block (escaped sql)))
+        (is (str/includes? block (same-orders-line)))))
+    (testing "the selected text of the code editor stays as written"
+      (let [block (later-block-of {:type    "code_editor"
+                                   :buffers [{:id        "buffer-1"
+                                              :source    {:language "sql" :database_id (mt/id)}
+                                              :selection {:start {:line 1 :column 0}
+                                                          :end   {:line 5 :column 21}
+                                                          :text  section-like-sql}}]})]
+        (is (str/includes? block (escaped section-like-sql)))
+        (is (not (str/includes? block "earlier in this conversation")))))))
+
+(deftest later-turn-block-keeps-a-table-whose-latest-description-differs-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (testing "the history holds the description of ORDERS, then a changed one: this turn describes ORDERS in full"
+      (let [v1    (orders-section)
+            v2    (str/replace v1 "### Description" "### Description\nA changed description.")
+            block (orders-block [v1 v2] false)]
+        (is (not= v1 v2))
+        (is (str/includes? block v1))
+        (is (not (str/includes? block "earlier in this conversation")))))))
+
+(deftest later-turn-block-keeps-a-table-described-again-after-sql-with-backticks-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (testing "turn 2 shows SQL with a line of backticks, then a changed ORDERS: turn 3 describes ORDERS in full"
+      (let [v1     (orders-section)
+            v2     (str/replace v1 "### Description" "### Description\nA changed description.")
+            turn-2 (user-context/format-viewing-context
+                    {:user_is_viewing [{:type        "adhoc"
+                                        :id          "query-2"
+                                        :query       (lib/native-query (mt/metadata-provider)
+                                                                       "SELECT TOTAL, '\n```\n' AS NOTE\nFROM ORDERS")
+                                        :sql_engine  "h2"
+                                        :used_tables [{:id (mt/id :orders) :type :table :name "ORDERS"
+                                                       :database_schema "PUBLIC" :description nil}]}]})
+            block  (orders-block [(str "<context>\n" v1 "\n</context>\nHi")
+                                  (str "<context>\n" (str/replace turn-2 v1 v2) "\n</context>\nAnd this?")]
+                                 false)]
+        (is (not= v1 v2))
+        (is (str/includes? turn-2 v1))
+        (is (str/includes? block v1))
+        (is (not (str/includes? block "earlier in this conversation")))))))
+
+(deftest later-turn-block-points-to-an-earlier-item-of-the-same-block-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (testing "two queries on ORDERS: the second item points to the first one's description of ORDERS"
+      (let [total [:field (mt/id :orders :total) nil]
+            block (:block (messages/render-context-block
+                           {:current_user_time "2026-10-20T10:05:00Z"
+                            :user_is_viewing   [(orders-item "query-1" {:aggregation [["count"]]})
+                                                (orders-item "query-2" {:aggregation [["sum" total]]})]}
+                           (later-turn-memory [])
+                           false))]
+        (is (= 1 (count (re-seq #"(?m)^<table id=" block))))
+        (is (str/includes? block (orders-section)))
+        (is (str/includes? block (format "Table \"ORDERS\" (ID %d): described above in this message."
+                                         (mt/id :orders))))))))
