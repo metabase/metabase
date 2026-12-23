@@ -1,0 +1,367 @@
+namespace check_modules
+
+// =============================================================================
+// EDN parser tests
+// =============================================================================
+
+test "edn parses map, sets, comments, discards and preserves order" {
+    let src = """
+    ;; header comment
+    {:metabase/modules
+     {alpha {:team "Core"
+             #_ignored-key #_ignored-val
+             :api #{metabase.alpha.a metabase.alpha.b}
+             :uses #{beta enterprise/gamma}}
+      beta  {:team "Core"}}}
+    """
+    let cfg = parse_modules_config(src)?
+    assert cfg.ordered_names.len() == 2
+    assert cfg.ordered_names[0] == "alpha"
+    assert cfg.ordered_names[1] == "beta"
+    let alpha = cfg.all_modules.get("alpha")?
+    assert alpha.team == .Some("Core")
+    if alpha.api is ApiSpec.Explicit { items } {
+        assert items.len() == 2
+        assert items[0] == "metabase.alpha.a"
+        assert items[1] == "metabase.alpha.b"
+    } else {
+        assert false
+    }
+    if alpha.uses is UsesSpec.Explicit { items } {
+        assert items.len() == 2
+        assert items[0] == "beta"
+        assert items[1] == "enterprise/gamma"
+    } else {
+        assert false
+    }
+}
+
+test "edn rejects empty, non-map, and multi-form cycle-clusters files" {
+    let empty = try parse_cycle_anchors(";; nothing\n")
+    assert empty.is_err()
+    let multi = try parse_cycle_anchors("{a app-db}\n{b qp}\n")
+    assert multi.is_err()
+    let dup = try parse_cycle_anchors("{foundation app-db, other app-db}")
+    assert dup.is_err()
+    let kw_key = try parse_cycle_anchors("{:foundation app-db}")
+    assert kw_key.is_err()
+}
+
+// =============================================================================
+// Clojure scanner tests
+// =============================================================================
+
+test "scanner extracts ns, static requires, prefix lists, reader conditionals, dynamic requires, models" {
+    let src = """
+    ;; leading comment with (require 'metabase.fake.comment) and :model/Commented
+    (ns ^:deprecated metabase.alpha.core
+      "docstring with :model/InString and (require 'metabase.fake.str)"
+      (:refer-clojure :exclude [for #?(:clj get)])
+      (:require
+       [metabase.beta.core :as beta]
+       [metabase.util [a :as ua] [b :as ub]]
+       #?(:clj  [metabase.gamma.core :as gamma]
+          :cljs [metabase.cljs-only.core :as co])
+       #?@(:clj
+           ([metabase.delta.core :as delta]
+            [metabase.epsilon.core :as eps]))))
+
+    (methodical/defmethod t2/table-name :model/Alpha [_] :alpha)
+
+    (defn load-it []
+      (let [_ \\"
+            _ \\(
+            _ \\;]
+        (classloader/require 'metabase.dyn.one)
+        (-> 'metabase.dyn.two/some-fn requiring-resolve)
+        (t2/select :model/Beta)
+        #_(require 'metabase.discarded.ns)
+        #_:model/Discarded
+        :model/lowercase-not-a-model))
+
+    (comment
+      (require 'metabase.in-comment.ns)
+      (t2/select :model/InComment))
+    """
+    let sf = scan_clojure_source("src/metabase/alpha/core.cljc", move src)
+    assert sf.ns_name == .Some("metabase.alpha.core")
+
+    // Static requires: beta, util.a, util.b, gamma, delta, eps (NOT cljs-only!)
+    assert vec_contains(sf.static_requires.view_of(), "metabase.beta.core")
+    assert vec_contains(sf.static_requires.view_of(), "metabase.util.a")
+    assert vec_contains(sf.static_requires.view_of(), "metabase.util.b")
+    assert vec_contains(sf.static_requires.view_of(), "metabase.gamma.core")
+    assert vec_contains(sf.static_requires.view_of(), "metabase.delta.core")
+    assert vec_contains(sf.static_requires.view_of(), "metabase.epsilon.core")
+    assert !vec_contains(sf.static_requires.view_of(), "metabase.cljs-only.core")
+
+    // Dynamic requires: dyn.one and dyn.two (NOT comment/discard/string)
+    assert sf.dynamic_requires.len() == 2
+    assert vec_contains(sf.dynamic_requires.view_of(), "metabase.dyn.one")
+    assert vec_contains(sf.dynamic_requires.view_of(), "metabase.dyn.two")
+
+    // Model defs & refs
+    assert sf.model_defs.len() == 1
+    assert sf.model_defs[0] == ":model/Alpha"
+    assert vec_contains(sf.model_refs.view_of(), ":model/Alpha")
+    assert vec_contains(sf.model_refs.view_of(), ":model/Beta")
+    assert !vec_contains(sf.model_refs.view_of(), ":model/Commented")
+    assert !vec_contains(sf.model_refs.view_of(), ":model/InString")
+    assert !vec_contains(sf.model_refs.view_of(), ":model/Discarded")
+    assert !vec_contains(sf.model_refs.view_of(), ":model/InComment")
+    assert !vec_contains(sf.model_refs.view_of(), ":model/lowercase-not-a-model")
+}
+
+// =============================================================================
+// Module tree & hooks.common.modules rule tests
+// =============================================================================
+
+test "module resolution, lineage, team inheritance, namability, and usage_error" {
+    let cfg = parse_modules_config("""
+    {:metabase/modules
+     {alpha       {:team "Core"
+                   :api #{metabase.alpha.core}
+                   :uses #{beta}
+                   :friends #{friend-mod}}
+      alpha.child {:uses #{alpha}}
+      alpha.pub   {:uses #{}}
+      beta        {:team "Data"
+                   :ns-prefix "metabase.custom-beta"
+                   :api #{metabase.custom-beta.core}}
+      beta.rest   {:uses #{beta}}
+      friend-mod  {:team "Core"
+                   :uses #{alpha}}
+      wild        {:team "Core"
+                   :uses :any}
+      enterprise/alpha {:uses #{alpha}}}}
+    """)?
+    let p2m = build_prefix_to_module(cfg.graph_modules)
+
+    // Longest-prefix resolution & -test suffix stripping
+    assert resolve_module(p2m, "metabase.alpha.child.impl") == .Some("alpha.child")
+    assert resolve_module(p2m, "metabase.alpha.child-test") == .Some("alpha.child")
+    assert resolve_module(p2m, "metabase.custom-beta.foo") == .Some("beta")
+    assert resolve_module(p2m, "metabase-enterprise.alpha.x") == .Some("enterprise/alpha")
+    assert resolve_module(p2m, "clojure.string") == .None
+
+    // Team inheritance (child & EE companion inherit from parent)
+    assert module_team(cfg.graph_modules, "alpha.child") == .Some("Core")
+    assert module_team(cfg.graph_modules, "enterprise/alpha") == .Some("Core")
+    assert module_team(cfg.graph_modules, "beta.rest") == .Some("Data")
+
+    // Namability: alpha.child is private to alpha; beta.rest is implicitly exported
+    assert namability_error(cfg.graph_modules, "beta", "alpha.child").is_some()
+    assert namability_error(cfg.graph_modules, "alpha", "alpha.child").is_none()
+    assert namability_error(cfg.graph_modules, "alpha", "beta.rest").is_none()
+    assert namability_error(cfg.graph_modules, "beta", "enterprise/alpha").is_none()
+
+    // usage_error: allowed API passes, internal namespace fails, friend & descendant bypass API
+    assert usage_error(cfg.graph_modules, p2m, "alpha", "metabase.custom-beta.core").is_none()
+    assert usage_error(cfg.graph_modules, p2m, "alpha", "metabase.custom-beta.internal").is_some()
+    assert usage_error(cfg.graph_modules, p2m, "friend-mod", "metabase.alpha.internal").is_none()
+    assert usage_error(cfg.graph_modules, p2m, "alpha.child", "metabase.alpha.internal").is_none()
+    assert usage_error(cfg.graph_modules, p2m, "beta", "metabase.alpha.core").is_some()
+    // :uses :any enforces namability
+    assert usage_error(cfg.graph_modules, p2m, "wild", "metabase.alpha.child.core").is_some()
+}
+
+// =============================================================================
+// Tarjan SCC & module-cycles tests (ported from module_cycles_test.clj)
+// =============================================================================
+
+priv fn mk_cycle_graph() -> Map<str, Vec<str>> {
+    let g: Map<str, Vec<str>> = Map.new()
+    g.insert("app-db", ["settings"])
+    g.insert("qp", ["sync"])
+    g.insert("settings", ["app-db"])
+    g.insert("sync", ["qp", "settings"])
+    g
+}
+
+test "module cycles: passing, merge chains, unnamed proposal, anchor-left, undeclared-anchor" {
+    let g = mk_cycle_graph()
+    let mods: Set<str> = Set.new()
+    mods.insert("app-db")
+    mods.insert("qp")
+    mods.insert("settings")
+    mods.insert("sync")
+    let anchors: Vec<AnchorEntry> = [
+        AnchorEntry { cluster_name: "foundation", anchor: "app-db" },
+        AnchorEntry { cluster_name: "galactic-center", anchor: "qp" },
+    ]
+
+    // 1. Passing
+    assert check_module_cycles(g, mods, anchors.view_of()).is_empty()
+
+    // 2. Merge: settings -> qp joins the two clusters
+    let g_merge = mk_cycle_graph()
+    g_merge.insert("settings", ["app-db", "qp"])
+    let merge_probs = check_module_cycles(g_merge, mods, anchors.view_of())
+    assert merge_probs.len() == 1
+    assert merge_probs[0].contains("foundation and galactic-center merged into one cycle of 4 modules.")
+    assert merge_probs[0].contains("app-db -> settings -> qp")
+    assert merge_probs[0].contains("qp -> sync -> settings -> app-db")
+
+    // 3. Unnamed cluster proposes qp-knot anchored on qp
+    let one_anchor: Vec<AnchorEntry> = [
+        AnchorEntry { cluster_name: "foundation", anchor: "app-db" },
+    ]
+    let unnamed_probs = check_module_cycles(g, mods, one_anchor.view_of())
+    assert unnamed_probs.len() == 1
+    assert unnamed_probs[0].contains("A cluster without a name: 2 modules, qp, sync.")
+    assert unnamed_probs[0].contains("`qp-knot qp`")
+
+    // 4. Anchor left cycle
+    let g_broken = mk_cycle_graph()
+    g_broken.insert("sync", ["settings"])
+    let left_probs = check_module_cycles(g_broken, mods, anchors.view_of())
+    assert left_probs.len() == 1
+    assert left_probs[0].contains("galactic-center is anchored on qp, which is no longer in any cycle.")
+
+    // 5. Undeclared anchor inside cycle suppresses unnamed problem for that cycle
+    let mods_no_qp: Set<str> = Set.new()
+    mods_no_qp.insert("app-db")
+    mods_no_qp.insert("settings")
+    mods_no_qp.insert("sync")
+    let undec_probs = check_module_cycles(g, mods_no_qp, anchors.view_of())
+    assert undec_probs.len() == 1
+    assert undec_probs[0].contains("galactic-center is anchored on qp, which is not a declared module.")
+}
+
+// =============================================================================
+// End-to-end MemFs tests (zero disk I/O via Blood typed effects!)
+// =============================================================================
+
+priv fn seed_clean_repo() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/repo/.clj-kondo/config/modules")?
+    std.sys.Fs.make_dir_all("/repo/.github")?
+    std.sys.Fs.make_dir_all("/repo/src/metabase/alpha")?
+    std.sys.Fs.make_dir_all("/repo/src/metabase/api_routes")?
+    std.sys.Fs.make_dir_all("/repo/src/metabase/beta")?
+    std.sys.Fs.make_dir_all("/repo/src/metabase/beta_rest")?
+    std.sys.Fs.make_dir_all("/repo/src/metabase/core")?
+    std.sys.Fs.make_dir_all("/repo/src/metabase/sso")?
+    std.sys.Fs.make_dir_all("/repo/enterprise/backend/src/metabase_enterprise/api_routes")?
+    std.sys.Fs.make_dir_all("/repo/enterprise/backend/src/metabase_enterprise/core")?
+    std.sys.Fs.make_dir_all("/repo/enterprise/backend/src/metabase_enterprise/sso/api")?
+
+    std.sys.write_text("/repo/.github/team.json", """
+    {"teams": [{"name": "Core"}, {"name": "Data"}]}
+    """)?
+
+    std.sys.write_text("/repo/.clj-kondo/config/modules/config.edn", """
+    {:metabase/modules
+     {alpha      {:team "Core"
+                  :api #{}
+                  :uses #{beta}
+                  :model-imports #{:model/Beta}}
+      api-routes {:team "Core"
+                  :api #{}
+                  :uses #{enterprise/api-routes}}
+      beta       {:team "Data"
+                  :api #{metabase.beta.core}
+                  :uses #{}
+                  :model-exports #{:model/Beta}}
+      beta.rest  {:ns-prefix "metabase.beta-rest"
+                  :api #{}
+                  :uses #{beta}}
+      core       {:team "Core"
+                  :api #{}
+                  :uses #{enterprise/core}}
+      sso        {:team "Core"
+                  :api #{}
+                  :uses #{enterprise/sso}}
+      enterprise/api-routes {:api #{metabase-enterprise.api-routes.routes}
+                             :uses #{}}
+      enterprise/core       {:api #{metabase-enterprise.core.init}
+                             :uses #{}}
+      enterprise/sso        {:api #{metabase-enterprise.sso.api.routes}
+                             :uses #{}}}}
+    """)?
+
+    std.sys.write_text("/repo/.clj-kondo/config/modules/cycle-clusters.edn", "{}")?
+    std.sys.write_text("/repo/.clj-kondo/config/modules/ratchets.edn", """
+    {:api-any 0 :friend-edges 0 :model-imports-bypass 0 :ns-prefixes 1 :uses-any 0}
+    """)?
+
+    std.sys.write_text("/repo/src/metabase/alpha/core.clj", """
+    (ns metabase.alpha.core
+      (:require [metabase.beta.core :as beta]))
+    (defn go [] (t2/select :model/Beta))
+    """)?
+    std.sys.write_text("/repo/src/metabase/beta/core.clj", """
+    (ns metabase.beta.core)
+    (methodical/defmethod t2/table-name :model/Beta [_] :beta)
+    """)?
+    std.sys.write_text("/repo/src/metabase/beta_rest/api.clj", """
+    (ns metabase.beta-rest.api (:require [metabase.beta.core :as beta]))
+    """)?
+    std.sys.write_text("/repo/src/metabase/api_routes/routes.clj", """
+    (ns metabase.api-routes.routes (:require [metabase-enterprise.api-routes.routes]))
+    """)?
+    std.sys.write_text("/repo/src/metabase/core/init.clj", """
+    (ns metabase.core.init (:require [metabase-enterprise.core.init]))
+    """)?
+    std.sys.write_text("/repo/src/metabase/sso/auth_wrapper.clj", """
+    (ns metabase.sso.auth-wrapper (:require [metabase-enterprise.sso.api.routes]))
+    """)?
+    std.sys.write_text("/repo/enterprise/backend/src/metabase_enterprise/api_routes/routes.clj", """
+    (ns metabase-enterprise.api-routes.routes)
+    """)?
+    std.sys.write_text("/repo/enterprise/backend/src/metabase_enterprise/core/init.clj", """
+    (ns metabase-enterprise.core.init)
+    """)?
+    std.sys.write_text("/repo/enterprise/backend/src/metabase_enterprise/sso/api/routes.clj", """
+    (ns metabase-enterprise.sso.api.routes)
+    """)?
+}
+
+priv fn find_check_failures(report: FullReport, name: str) -> u64 {
+    for c in report.checks {
+        if c.name == name {
+            return c.failures.len()
+        }
+    }
+    999
+}
+
+test "clean synthetic repo passes all 18 checks in MemFs" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        seed_clean_repo()?
+        let rep = run_all_checks("/repo")?
+        assert rep.files_scanned == 9
+        assert rep.total_failures == 0
+    }
+}
+
+test "planted violations are caught across module, model, cycle, ratchet, and lint checks" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        seed_clean_repo()?
+
+        // 1. Plant unauthorized require + unexported/unimported model + unauthorized OSS->EE require + cycle!
+        std.sys.write_text("/repo/src/metabase/beta/core.clj", """
+        (ns metabase.beta.core
+          (:require [metabase.alpha.core :as alpha]
+                    [metabase-enterprise.core.init :as ee]))
+        (methodical/defmethod t2/table-name :model/Beta [_] :beta)
+        (defn bad [] (t2/select :model/UnknownThing))
+        """)?
+
+        // 2. Plant ratchet overflow (:ns-prefixes budget = 0 while beta.rest has 1)
+        std.sys.write_text("/repo/.clj-kondo/config/modules/ratchets.edn", """
+        {:api-any 0 :friend-edges 0 :model-imports-bypass 0 :ns-prefixes 0 :uses-any 0}
+        """)?
+
+        let rep = run_all_checks("/repo")?
+        assert find_check_failures(rep, "modules-config-up-to-date") > 0
+        assert find_check_failures(rep, "oss-namespaces-reach-enterprise-through-defenterprise") > 0
+        assert find_check_failures(rep, "model-boundaries") > 0
+        assert find_check_failures(rep, "module-cycles") > 0
+        assert find_check_failures(rep, "module-ratchets") > 0
+
+        // 3. Fast single-file lint mode also catches the violation immediately
+        let files: Vec<str> = ["src/metabase/beta/core.clj"]
+        let lint_errs = lint_files("/repo", files.view_of())?
+        assert lint_errs.len() == 2
+    }
+}

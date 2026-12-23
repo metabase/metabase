@@ -1,0 +1,1645 @@
+namespace check_modules
+
+// =============================================================================
+// Config types (mirrors .clj-kondo/config/modules/config.edn)
+// =============================================================================
+
+pub enum ApiSpec {
+    Default,
+    Any,
+    Explicit { items: Vec<str> },
+}
+
+pub enum UsesSpec {
+    Default,
+    Any,
+    Explicit { items: Vec<str> },
+}
+
+pub enum ModelExportSpec {
+    Default,
+    Any,
+    Explicit { items: Vec<str> },
+}
+
+pub enum ModelImportSpec {
+    Default,
+    Any,
+    Bypass,
+    Explicit { items: Vec<str> },
+}
+
+pub struct ModuleConfig {
+    name: str,
+    team: Option<str>,
+    ns_prefix: Option<str>,
+    api: ApiSpec,
+    uses: UsesSpec,
+    friends: Vec<str>,
+    module_exports: Vec<str>,
+    model_exports: ModelExportSpec,
+    model_imports: ModelImportSpec,
+}
+
+pub struct ModulesConfigFile {
+    // All modules in exact file order (includes `connection-pool` if present)
+    ordered_names: Vec<str>,
+    // All modules by name (matches `modules-config` in modules_test.clj)
+    all_modules: Map<str, ModuleConfig>,
+    // Graph modules excluding `connection-pool` (matches `dev.deps-graph/kondo-config`)
+    graph_modules: Map<str, ModuleConfig>,
+}
+
+@derive(Copy)
+pub struct RatchetBudgets {
+    api_any: u64,
+    friend_edges: u64,
+    model_imports_bypass: u64,
+    ns_prefixes: u64,
+    uses_any: u64,
+}
+
+pub struct AnchorEntry {
+    cluster_name: str,
+    anchor: str,
+}
+
+pub struct CheckResult {
+    name: str,
+    failures: Vec<str>,
+}
+
+pub struct FullReport {
+    files_scanned: u64,
+    modules_checked: u64,
+    checks: Vec<CheckResult>,
+    total_failures: u64,
+    read_ms: u64,
+    check_ms: u64,
+}
+
+// =============================================================================
+// String & module ordering helpers
+// =============================================================================
+
+pub fn is_enterprise_module(m: str) -> bool {
+    m.starts_with("enterprise/")
+}
+
+pub fn cmp_str(a: str, b: str) -> Ordering {
+    let min_len = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..min_len {
+        let ba = a.byte(i)
+        let bb = b.byte(i)
+        if ba < bb { return Ordering.Less }
+        if ba > bb { return Ordering.Greater }
+    }
+    if a.len() < b.len() {
+        Ordering.Less
+    } else if a.len() > b.len() {
+        Ordering.Greater
+    } else {
+        Ordering.Equal
+    }
+}
+
+// Sort module names with `enterprise/` modules last (matches metabase.core.modules-test)
+pub fn cmp_module_name(a: str, b: str) -> Ordering {
+    let ea = is_enterprise_module(a)
+    let eb = is_enterprise_module(b)
+    if !ea && eb { return Ordering.Less }
+    if ea && !eb { return Ordering.Greater }
+    cmp_str(a, b)
+}
+
+pub fn sort_strs(move xs: Vec<str>) -> Vec<str> {
+    xs.sort_by { (a: str, b: str) -> Ordering => cmp_str(a, b) }
+    xs
+}
+
+pub fn sort_modules(move xs: Vec<str>) -> Vec<str> {
+    xs.sort_by { (a: str, b: str) -> Ordering => cmp_module_name(a, b) }
+    xs
+}
+
+priv fn vec_contains(xs: [str], needle: str) -> bool {
+    for x in xs {
+        if x == needle { return true }
+    }
+    false
+}
+
+priv fn rfind_byte(s: str, target: u8) -> Option<u64> {
+    let i = s.len()
+    while i > 0 {
+        i -= 1
+        if s.byte(i) == target {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+// =============================================================================
+// EDN -> Config parsers
+// =============================================================================
+
+priv fn edn_items_to_strs(items: [EdnVal]) -> Vec<str> {
+    let out: Vec<str> = []
+    for it in items {
+        match it {
+            EdnVal.Sym { text } => out.push(text.clone()),
+            EdnVal.Kw { text } => out.push(text.clone()),
+            EdnVal.Str { val } => out.push(val.clone()),
+            _ => (),
+        }
+    }
+    out
+}
+
+pub fn parse_modules_config(src: str) -> ModulesConfigFile fails { EdnError } {
+    let root = parse_edn_one(src)?
+    let EdnVal.Map { entries: top_entries } = root else {
+        fail EdnError { msg: "config.edn root must be a map", offset: 0 }
+    }
+
+    let ordered_names: Vec<str> = []
+    let all_modules: Map<str, ModuleConfig> = Map.new()
+    let graph_modules: Map<str, ModuleConfig> = Map.new()
+
+    let found = false
+    for entry in top_entries {
+        if entry.key is EdnVal.Kw { text } && text == ":metabase/modules" {
+            found = true
+            let EdnVal.Map { entries: mod_entries } = entry.val else {
+                fail EdnError { msg: ":metabase/modules must be a map", offset: 0 }
+            }
+            for me in mod_entries {
+                let EdnVal.Sym { text: mod_name } = me.key else {
+                    continue
+                }
+                let EdnVal.Map { entries: kvs } = me.val else {
+                    continue
+                }
+                let team: Option<str> = .None
+                let ns_prefix: Option<str> = .None
+                let api = ApiSpec.Default
+                let uses = UsesSpec.Default
+                let friends: Vec<str> = []
+                let module_exports: Vec<str> = []
+                let model_exports = ModelExportSpec.Default
+                let model_imports = ModelImportSpec.Default
+
+                for kv in kvs {
+                    let EdnVal.Kw { text: k } = kv.key else { continue }
+                    if k == ":team" {
+                        if kv.val is EdnVal.Str { val } {
+                            team = .Some(val.clone())
+                        }
+                    } else if k == ":ns-prefix" {
+                        if kv.val is EdnVal.Str { val } {
+                            ns_prefix = .Some(val.clone())
+                        }
+                    } else if k == ":api" {
+                        match kv.val {
+                            EdnVal.Kw { text: kw } if kw == ":any" => { api = ApiSpec.Any },
+                            EdnVal.Set { items } => { api = ApiSpec.Explicit { items: edn_items_to_strs(items.view_of()) } },
+                            _ => (),
+                        }
+                    } else if k == ":uses" {
+                        match kv.val {
+                            EdnVal.Kw { text: kw } if kw == ":any" => { uses = UsesSpec.Any },
+                            EdnVal.Set { items } => { uses = UsesSpec.Explicit { items: edn_items_to_strs(items.view_of()) } },
+                            _ => (),
+                        }
+                    } else if k == ":friends" {
+                        if kv.val is EdnVal.Set { items } {
+                            friends = edn_items_to_strs(items.view_of())
+                        }
+                    } else if k == ":module-exports" {
+                        if kv.val is EdnVal.Set { items } {
+                            module_exports = edn_items_to_strs(items.view_of())
+                        }
+                    } else if k == ":model-exports" {
+                        match kv.val {
+                            EdnVal.Kw { text: kw } if kw == ":any" => { model_exports = ModelExportSpec.Any },
+                            EdnVal.Set { items } => { model_exports = ModelExportSpec.Explicit { items: edn_items_to_strs(items.view_of()) } },
+                            _ => (),
+                        }
+                    } else if k == ":model-imports" {
+                        match kv.val {
+                            EdnVal.Kw { text: kw } if kw == ":any" => { model_imports = ModelImportSpec.Any },
+                            EdnVal.Kw { text: kw } if kw == ":bypass" => { model_imports = ModelImportSpec.Bypass },
+                            EdnVal.Set { items } => { model_imports = ModelImportSpec.Explicit { items: edn_items_to_strs(items.view_of()) } },
+                            _ => (),
+                        }
+                    }
+                }
+
+                let mc = ModuleConfig {
+                    name: mod_name.clone(),
+                    team,
+                    ns_prefix,
+                    api,
+                    uses,
+                    friends,
+                    module_exports,
+                    model_exports,
+                    model_imports,
+                }
+                ordered_names.push(mod_name.clone())
+                if mod_name != "connection-pool" {
+                    graph_modules.insert(mod_name.clone(), mc.clone())
+                }
+                all_modules.insert(mod_name.clone(), move mc)
+            }
+        }
+    }
+    if !found {
+        fail EdnError { msg: "config.edn missing :metabase/modules key", offset: 0 }
+    }
+    ModulesConfigFile { ordered_names, all_modules, graph_modules }
+}
+
+pub fn parse_cycle_anchors(src: str) -> Vec<AnchorEntry> fails { EdnError } {
+    let root = parse_edn_one(src)?
+    let EdnVal.Map { entries } = root else {
+        fail EdnError { msg: "cycle-clusters.edn must hold a map", offset: 0 }
+    }
+    let out: Vec<AnchorEntry> = []
+    let seen_anchors: Map<str, Vec<str>> = Map.new()
+    for e in entries {
+        let EdnVal.Sym { text: cname } = e.key else {
+            fail EdnError { msg: "cycle-clusters.edn key is not a cluster name symbol", offset: 0 }
+        }
+        let EdnVal.Sym { text: anchor } = e.val else {
+            fail EdnError { msg: "cycle-clusters.edn value must be anchored by a module symbol", offset: 0 }
+        }
+        if seen_anchors.lookup(anchor) is .Some(prev) {
+            let names = prev.clone()
+            names.push(cname.clone())
+            seen_anchors.insert(anchor.clone(), move names)
+        } else {
+            let names: Vec<str> = []
+            names.push(cname.clone())
+            seen_anchors.insert(anchor.clone(), move names)
+        }
+        out.push(AnchorEntry { cluster_name: cname.clone(), anchor: anchor.clone() })
+    }
+    for k in seen_anchors.keys_view() {
+        if seen_anchors.get_view(k) is .Some(names) && names.len() > 1 {
+            let sorted = sort_strs(names.to_owned())
+            let joined = std.text.join(sorted, ", ")
+            fail EdnError { msg: "$k anchors more than one cluster: $joined", offset: 0 }
+        }
+    }
+    out
+}
+
+pub fn parse_ratchets(src: str) -> RatchetBudgets fails { EdnError } {
+    let root = parse_edn_one(src)?
+    let EdnVal.Map { entries } = root else {
+        fail EdnError { msg: "ratchets.edn must hold a map", offset: 0 }
+    }
+    let api_any: u64 = 0
+    let friend_edges: u64 = 0
+    let model_imports_bypass: u64 = 0
+    let ns_prefixes: u64 = 0
+    let uses_any: u64 = 0
+    for e in entries {
+        let EdnVal.Kw { text: k } = e.key else { continue }
+        let EdnVal.Int { val } = e.val else {
+            fail EdnError { msg: "ratchet budget for $k must be an integer", offset: 0 }
+        }
+        if val < 0 {
+            fail EdnError { msg: "ratchet budget for $k must be non-negative", offset: 0 }
+        }
+        let u = val.to_u64()
+        if k == ":api-any" { api_any = u }
+        else if k == ":friend-edges" { friend_edges = u }
+        else if k == ":model-imports-bypass" { model_imports_bypass = u }
+        else if k == ":ns-prefixes" { ns_prefixes = u }
+        else if k == ":uses-any" { uses_any = u }
+    }
+    RatchetBudgets { api_any, friend_edges, model_imports_bypass, ns_prefixes, uses_any }
+}
+
+@derive(std.Json)
+priv struct TeamObj {
+    name: str,
+}
+
+@derive(std.Json)
+priv struct TeamFile {
+    teams: Vec<TeamObj>,
+}
+
+pub fn load_valid_teams(src: str) -> Set<str> fails { std.json.Bad } {
+    let tf = std.json.decode<TeamFile>(src)?
+    let valid: Set<str> = Set.new()
+    valid.insert("Admin Webapp")
+    valid.insert("DashViz")
+    for t in tf.teams {
+        valid.insert(t.name.clone())
+    }
+    valid
+}
+
+// =============================================================================
+// Module tree logic (exact port of .clj-kondo/src/hooks/common/modules.clj)
+// =============================================================================
+
+pub fn default_ns_prefix(module: str) -> str {
+    if module.starts_with("enterprise/") {
+        let rest = module[11..module.len()].clone()
+        "metabase-enterprise.$rest"
+    } else {
+        "metabase.$module"
+    }
+}
+
+pub fn module_ns_prefix(modules: Map<str, ModuleConfig>, module: str) -> str {
+    if modules.get_view(module) is .Some(mc) {
+        if mc.ns_prefix is .Some(p) {
+            return p.clone()
+        }
+    }
+    default_ns_prefix(module)
+}
+
+pub fn build_prefix_to_module(modules: Map<str, ModuleConfig>) -> Map<str, str> {
+    let p2m: Map<str, str> = Map.new()
+    for m in modules.keys_view() {
+        let p = module_ns_prefix(modules, m)
+        p2m.insert(move p, m.clone())
+    }
+    p2m
+}
+
+pub fn strip_test_suffix(ns_symb: str) -> str {
+    if ns_symb.ends_with("-test") {
+        ns_symb[0..(ns_symb.len() - 5)].clone()
+    } else {
+        ns_symb.clone()
+    }
+}
+
+pub fn declared_module(prefix_to_module: Map<str, str>, ns_symb: str) -> Option<str> {
+    let cand = strip_test_suffix(ns_symb)
+    loop () {
+        if prefix_to_module.lookup(cand) is .Some(m) {
+            return .Some(m)
+        }
+        let .Some(dot) = rfind_byte(cand, '.') else {
+            return .None
+        }
+        cand = cand[0..dot].clone()
+    }
+}
+
+pub fn resolve_module(prefix_to_module: Map<str, str>, ns_symb: str) -> Option<str> {
+    let stripped = strip_test_suffix(ns_symb)
+    if declared_module(prefix_to_module, stripped) is .Some(m) {
+        return .Some(m)
+    }
+    if stripped.starts_with("metabase-enterprise.") {
+        let rest = stripped[20..stripped.len()].clone()
+        let end = rest.find(".") catch { NotFound { .. } => rest.len() }
+        if end > 0 {
+            let seg = rest[0..end].clone()
+            return .Some("enterprise/$seg")
+        }
+        return .None
+    }
+    if stripped.starts_with("metabase.") {
+        let rest = stripped[9..stripped.len()].clone()
+        let end = rest.find(".") catch { NotFound { .. } => rest.len() }
+        if end > 0 {
+            return .Some(rest[0..end].clone())
+        }
+        return .None
+    }
+    .None
+}
+
+pub fn parent_module(modules: Map<str, ModuleConfig>, module: str) -> Option<str> {
+    let is_ee = module.starts_with("enterprise/")
+    let name_part = if is_ee { module[11..module.len()].clone() } else { module.clone() }
+    if rfind_byte(name_part, '.') is .Some(dot) {
+        let p = name_part[0..dot].clone()
+        if is_ee {
+            return .Some("enterprise/$p")
+        }
+        return .Some(move p)
+    }
+    if is_ee {
+        if modules.contains(name_part) {
+            return .Some(move name_part)
+        }
+    }
+    .None
+}
+
+pub fn lineage(modules: Map<str, ModuleConfig>, module: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur: Option<str> = .Some(module.clone())
+    while cur is .Some(m) {
+        out.push(m.clone())
+        cur = parent_module(modules, m)
+    }
+    out
+}
+
+pub fn descendant_of(modules: Map<str, ModuleConfig>, module: str, ancestor: str) -> bool {
+    let lin = lineage(modules, module)
+    vec_contains(lin.view_of(), ancestor)
+}
+
+pub fn module_team(modules: Map<str, ModuleConfig>, module: str) -> Option<str> {
+    let lin = lineage(modules, module)
+    for m in lin {
+        if modules.get_view(m) is .Some(mc) {
+            if mc.team is .Some(t) {
+                return .Some(t.clone())
+            }
+        }
+    }
+    .None
+}
+
+pub fn is_rest_module(module: str) -> bool {
+    module.ends_with(".rest") || module.ends_with("-rest")
+}
+
+priv fn is_routes_module(module: str) -> bool {
+    module.ends_with("-routes")
+}
+
+priv fn is_core_module(module: str) -> bool {
+    module.ends_with("core")
+}
+
+priv fn exports_child(modules: Map<str, ModuleConfig>, parent: str, child: str) -> bool {
+    if modules.get_view(parent) is .Some(mc) {
+        if vec_contains(mc.module_exports.view_of(), child) {
+            return true
+        }
+    }
+    if is_rest_module(child) {
+        return true
+    }
+    // OSS module `X` implicitly exports its `enterprise/X` companion.
+    if is_enterprise_module(parent) != is_enterprise_module(child) && modules.contains(child) {
+        return true
+    }
+    false
+}
+
+pub fn namability_error(modules: Map<str, ModuleConfig>, caller: str, target: str) -> Option<str> {
+    let child = target.clone()
+    loop () {
+        let .Some(ancestor) = parent_module(modules, child) else {
+            return .None
+        }
+        if !exports_child(modules, ancestor, child) {
+            if !descendant_of(modules, caller, ancestor) {
+                return .Some(
+                    "Module $target is nested and not exported by its ancestors; $caller may not use it. Add $child to $ancestor's :module-exports, or move the caller into the $ancestor subtree. [:metabase/modules $ancestor :module-exports]"
+                )
+            }
+            return .None
+        }
+        child = ancestor
+    }
+}
+
+priv fn allowed_module(modules: Map<str, ModuleConfig>, current_module: str, required_module: str) -> bool {
+    let .Some(mc) = modules.get_view(current_module) else {
+        return false
+    }
+    match mc.uses {
+        UsesSpec.Any => true,
+        UsesSpec.Default => false,
+        UsesSpec.Explicit { items } => vec_contains(items.view_of(), required_module),
+    }
+}
+
+priv fn allowed_module_namespace(modules: Map<str, ModuleConfig>, current_module: str, required_module: str, ns_symb: str) -> bool {
+    if descendant_of(modules, current_module, required_module) {
+        return true
+    }
+    let .Some(mc) = modules.get_view(required_module) else {
+        let p = default_ns_prefix(required_module)
+        return ns_symb == "$p.api" || ns_symb == "$p.core" || ns_symb == "$p.init"
+    }
+    if vec_contains(mc.friends.view_of(), current_module) {
+        return true
+    }
+    match mc.api {
+        ApiSpec.Any => true,
+        ApiSpec.Explicit { items } => vec_contains(items.view_of(), ns_symb),
+        ApiSpec.Default => {
+            let p = module_ns_prefix(modules, required_module)
+            ns_symb == "$p.api" || ns_symb == "$p.core" || ns_symb == "$p.init"
+        },
+    }
+}
+
+pub fn usage_error(modules: Map<str, ModuleConfig>, prefix_to_module: Map<str, str>, current_module: str, required_ns: str) -> Option<str> {
+    let .Some(required_module) = resolve_module(prefix_to_module, required_ns) else {
+        return .None
+    }
+    if current_module == required_module {
+        return .None
+    }
+    if !allowed_module(modules, current_module, required_module) {
+        return .Some("Module $required_module should not be used in the $current_module module. [:metabase/modules $current_module :uses]")
+    }
+    if !allowed_module_namespace(modules, current_module, required_module, required_ns) {
+        return .Some("Namespace $required_ns is not an allowed external API namespace for the $required_module module. [:metabase/modules $required_module :api]")
+    }
+    if !is_rest_module(current_module) && !is_routes_module(current_module) && !is_core_module(current_module) && is_rest_module(required_module) {
+        let base = required_module[0..(required_module.len() - 5)].clone()
+        return .Some("Do not use -rest modules ($required_module) in non-rest modules ($current_module) -- move things from $required_module to $base if needed")
+    }
+    if modules.get_view(current_module) is .Some(mc) {
+        if mc.uses is UsesSpec.Any {
+            return namability_error(modules, current_module, required_module)
+        }
+    }
+    .None
+}
+
+// =============================================================================
+// Tarjan SCC + Cycle-cluster verification (exact port of module_graph + module_cycles)
+// =============================================================================
+
+priv struct TarjanState {
+    next_index: u64,
+    index: Map<str, u64>,
+    lowlink: Map<str, u64>,
+    on_stack: Set<str>,
+    stack: Vec<str>,
+    components: Vec<Vec<str>>,
+}
+
+priv fn tarjan_visit(mut st: TarjanState, graph: Map<str, Vec<str>>, node: str) {
+    let idx = st.next_index
+    st.next_index += 1
+    st.index.insert(node.clone(), idx)
+    st.lowlink.insert(node.clone(), idx)
+    st.stack.push(node.clone())
+    st.on_stack.insert(node.clone())
+
+    if graph.get_view(node) is .Some(succs) {
+        for succ in succs.view_of() {
+            match st.index.lookup(succ) {
+                .None => {
+                    tarjan_visit(mut st, graph, succ)
+                    let cur_low = st.lowlink.lookup(node) ?? idx
+                    let succ_low = st.lowlink.lookup(succ) ?? idx
+                    if succ_low < cur_low {
+                        st.lowlink.insert(node.clone(), succ_low)
+                    }
+                },
+                .Some(succ_idx) => {
+                    if st.on_stack.contains(succ) {
+                        let cur_low = st.lowlink.lookup(node) ?? idx
+                        if succ_idx < cur_low {
+                            st.lowlink.insert(node.clone(), succ_idx)
+                        }
+                    }
+                },
+            }
+        }
+    }
+
+    let final_low = st.lowlink.lookup(node) ?? 0
+    let final_idx = st.index.lookup(node) ?? 0
+    if final_low == final_idx {
+        let comp: Vec<str> = []
+        loop () {
+            let w = st.stack.pop() catch { NotFound { .. } => break }
+            st.on_stack.remove(w)
+            let done = w == node
+            comp.push(move w)
+            if done { break }
+        }
+        st.components.push(sort_strs(move comp))
+    }
+}
+
+pub fn cyclic_components(graph: Map<str, Vec<str>>) -> Vec<Vec<str>> {
+    // Collect all unique nodes (keys + targets), sorted
+    let node_set: Set<str> = Set.new()
+    for k in graph.keys_view() {
+        node_set.insert(k.clone())
+        if graph.get_view(k) is .Some(succs) {
+            for s in succs.view_of() {
+                node_set.insert(s.clone())
+            }
+        }
+    }
+    let nodes: Vec<str> = []
+    for n in node_set.items_view() {
+        nodes.push(n.clone())
+    }
+    let sorted_nodes = sort_strs(move nodes)
+
+    let st = TarjanState {
+        next_index: 0,
+        index: Map.new(),
+        lowlink: Map.new(),
+        on_stack: Set.new(),
+        stack: [],
+        components: [],
+    }
+    for n in sorted_nodes {
+        if !st.index.contains(n) {
+            tarjan_visit(mut st, graph, n)
+        }
+    }
+
+    let cyclic: Vec<Vec<str>> = []
+    for c in move st.components {
+        if c.len() > 1 {
+            cyclic.push(move c)
+        }
+    }
+    cyclic.sort_by { (a: Vec<str>, b: Vec<str>) -> Ordering =>
+        if a.len() > b.len() {
+            Ordering.Less
+        } else if a.len() < b.len() {
+            Ordering.Greater
+        } else {
+            cmp_str(a[0], b[0])
+        }
+    }
+    cyclic
+}
+
+priv fn shortest_path_in_cluster(graph: Map<str, Vec<str>>, cluster: Set<str>, from: str, to: str) -> Vec<str> {
+    let queue: Vec<Vec<str>> = []
+    let start_path: Vec<str> = []
+    start_path.push(from.clone())
+    queue.push(move start_path)
+    let seen: Set<str> = Set.new()
+    seen.insert(from.clone())
+    let head: u64 = 0
+
+    while head < queue.len() {
+        let path = queue[head].clone()
+        head += 1
+        let last = path[path.len() - 1].clone()
+        if last == to {
+            return path
+        }
+        if graph.get_view(last) is .Some(succs) {
+            let sorted_succs = sort_strs(succs.to_owned())
+            for nxt in sorted_succs {
+                if cluster.contains(nxt) && !seen.contains(nxt) {
+                    seen.insert(nxt.clone())
+                    let next_path = path.clone()
+                    next_path.push(nxt.clone())
+                    queue.push(move next_path)
+                }
+            }
+        }
+    }
+    []
+}
+
+priv fn cluster_degree(graph: Map<str, Vec<str>>, cluster: Set<str>, m: str) -> u64 {
+    let deg: u64 = 0
+    if graph.get_view(m) is .Some(succs) {
+        for s in succs.view_of() {
+            if cluster.contains(s) {
+                deg += 1
+            }
+        }
+    }
+    for other in cluster.items_view() {
+        if graph.get_view(other) is .Some(succs) {
+            if vec_contains(succs.view_of(), m) {
+                deg += 1
+            }
+        }
+    }
+    deg
+}
+
+pub fn check_module_cycles(graph: Map<str, Vec<str>>, declared_modules: Set<str>, anchors: [AnchorEntry]) -> Vec<str> {
+    let comps = cyclic_components(graph)
+    let anchor_to_name: Map<str, str> = Map.new()
+    let undeclared_anchors: Set<str> = Set.new()
+    let taken_names: Set<str> = Set.new()
+
+    for a in anchors {
+        taken_names.insert(a.cluster_name.clone())
+        if declared_modules.contains(a.anchor) {
+            anchor_to_name.insert(a.anchor.clone(), a.cluster_name.clone())
+        } else {
+            undeclared_anchors.insert(a.anchor.clone())
+        }
+    }
+
+    let in_any_cycle: Set<str> = Set.new()
+    for c in comps {
+        for m in c {
+            in_any_cycle.insert(m.clone())
+        }
+    }
+
+    let problems: Vec<str> = []
+
+    // 1. Merges (>1 declared anchor in one cluster)
+    for c in comps {
+        let named: Vec<AnchorEntry> = []
+        for m in c {
+            if anchor_to_name.lookup(m) is .Some(cname) {
+                named.push(AnchorEntry { cluster_name: cname, anchor: m.clone() })
+            }
+        }
+        if named.len() > 1 {
+            named.sort_by { (a: AnchorEntry, b: AnchorEntry) -> Ordering => cmp_str(a.cluster_name, b.cluster_name) }
+            let name_strs: Vec<str> = []
+            for n in named { name_strs.push(n.cluster_name.clone()) }
+            let joined = std.text.join(name_strs, " and ")
+            let cset: Set<str> = Set.new()
+            for m in c { cset.insert(m.clone()) }
+            let msg = "$joined merged into one cycle of ${c.len()} modules."
+            let first_name = named[0].cluster_name.clone()
+            let first_anchor = named[0].anchor.clone()
+            for i in 1..named.len() {
+                let oname = named[i].cluster_name.clone()
+                let oanchor = named[i].anchor.clone()
+                let sp1 = shortest_path_in_cluster(graph, cset, first_anchor, oanchor)
+                let sp2 = shortest_path_in_cluster(graph, cset, oanchor, first_anchor)
+                let p1 = std.text.join(sp1, " -> ")
+                let p2 = std.text.join(sp2, " -> ")
+                msg.push("\n  $first_name reaches $oname through $p1")
+                msg.push("\n  $oname reaches $first_name through $p2")
+            }
+            problems.push(move msg)
+        }
+    }
+
+    // 2. Unnamed clusters (0 declared anchors and no undeclared anchor inside)
+    for c in comps {
+        let has_named = false
+        let has_undeclared = false
+        for m in c {
+            if anchor_to_name.contains(m) { has_named = true }
+            if undeclared_anchors.contains(m) { has_undeclared = true }
+        }
+        if !has_named && !has_undeclared {
+            let shown: Vec<str> = []
+            let limit = if c.len() < 8 { c.len() } else { 8 }
+            for i in 0..limit { shown.push(c[i].clone()) }
+            let list_str = std.text.join(shown, ", ")
+            if c.len() > 8 {
+                list_str.push(" (and ${c.len() - 8} more)")
+            }
+            let cset: Set<str> = Set.new()
+            for m in c { cset.insert(m.clone()) }
+            let msg = "A cluster without a name: ${c.len()} modules, $list_str."
+            if c.len() <= 10 {
+                msg.push("\n  It is a cycle through these requires:")
+                for m in c {
+                    if graph.get_view(m) is .Some(succs) {
+                        for s in sort_strs(succs.to_owned()) {
+                            if cset.contains(s) {
+                                msg.push("\n    $m -> $s")
+                            }
+                        }
+                    }
+                }
+            }
+            // Propose placeholder anchor (highest degree inside cluster among declared modules)
+            let best_anchor: Option<str> = .None
+            let best_deg: u64 = 0
+            for m in c {
+                if declared_modules.contains(m) {
+                    let d = cluster_degree(graph, cset, m)
+                    if best_anchor.is_none() || d > best_deg {
+                        best_anchor = .Some(m.clone())
+                        best_deg = d
+                    }
+                }
+            }
+            if best_anchor is .Some(anc) {
+                let stem = anc.replace("/", "-").replace(".", "-")
+                stem.push("-knot")
+                let cand = stem.clone()
+                let suffix: u64 = 2
+                while taken_names.contains(cand) {
+                    cand = "$stem-$suffix"
+                    suffix += 1
+                }
+                taken_names.insert(cand.clone())
+                msg.push("\n  Suggested anchor line: `$cand $anc`")
+            }
+            problems.push(move msg)
+        }
+    }
+
+    // 3. Undeclared anchors & anchors that left every cycle (sorted by cluster name)
+    let sorted_anchors: Vec<AnchorEntry> = []
+    for a in anchors { sorted_anchors.push(a.clone()) }
+    sorted_anchors.sort_by { (a: AnchorEntry, b: AnchorEntry) -> Ordering => cmp_str(a.cluster_name, b.cluster_name) }
+    for a in sorted_anchors {
+        if !declared_modules.contains(a.anchor) {
+            problems.push("${a.cluster_name} is anchored on ${a.anchor}, which is not a declared module.")
+        } else if !in_any_cycle.contains(a.anchor) {
+            problems.push("${a.cluster_name} is anchored on ${a.anchor}, which is no longer in any cycle.")
+        }
+    }
+
+    problems
+}
+
+// =============================================================================
+// Ignored dependencies & OSS->EE allowlist (exact match to deps_graph + modules_test)
+// =============================================================================
+
+priv fn is_ignored_dep(ns_symb: str, req_ns: str) -> bool {
+    if ns_symb == "metabase.config" || ns_symb == "metabase.config.core" {
+        return req_ns == "metabase-enterprise.core.dummy-namespace" || req_ns == "metabase.test.dummy-namespace"
+    }
+    false
+}
+
+priv fn is_allowed_oss_to_ee(oss_ns: str, ee_ns: str) -> bool {
+    (oss_ns == "metabase.api-routes.routes" && ee_ns == "metabase-enterprise.api-routes.routes")
+        || (oss_ns == "metabase.core.init" && ee_ns == "metabase-enterprise.core.init")
+        || (oss_ns == "metabase.sso.auth-wrapper" && ee_ns == "metabase-enterprise.sso.api.routes")
+}
+
+// =============================================================================
+// Full check runner (exact parity with metabase.core.modules-test + cycles + ratchets)
+// =============================================================================
+
+priv fn collect_clj_files_rec(dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { .. } => return
+    }
+    for e in entries {
+        let full = "$dir/${e.name}"
+        if e.kind == std.sys.FileKind.Dir {
+            collect_clj_files_rec(full, mut out)
+        } else if e.kind == std.sys.FileKind.File {
+            if e.name.ends_with(".clj") || e.name.ends_with(".cljc") {
+                out.push(move full)
+            }
+        }
+    }
+}
+
+pub fn discover_source_files(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    collect_clj_files_rec("$root/src", mut files)
+    collect_clj_files_rec("$root/enterprise/backend/src", mut files)
+    // Plugin drivers: modules/drivers/*/src
+    let drivers_dir = "$root/modules/drivers"
+    let drivers = std.sys.Fs.list(drivers_dir) catch {
+        std.sys.IoError { .. } => []
+    }
+    for d in drivers {
+        if d.kind == std.sys.FileKind.Dir {
+            collect_clj_files_rec("$drivers_dir/${d.name}/src", mut files)
+        }
+    }
+    collect_clj_files_rec("$root/modules/embedder/src", mut files)
+    files
+}
+
+priv fn strip_root_prefix(root: str, path: str) -> str {
+    let prefix = "$root/"
+    if path.starts_with(prefix) {
+        path[prefix.len()..path.len()].clone()
+    } else {
+        path.clone()
+    }
+}
+
+priv fn is_sorted_by(xs: [str], cmp: (str, str) -> Ordering) -> bool {
+    if xs.len() <= 1 {
+        return true
+    }
+    for i in 1..xs.len() {
+        if cmp(xs[i - 1], xs[i]) == Ordering.Greater {
+            return false
+        }
+    }
+    true
+}
+
+priv fn format_set_sample(xs: [str]) -> str {
+    let copy: Vec<str> = []
+    for x in xs { copy.push(x.clone()) }
+    let sorted = sort_strs(move copy)
+    let joined = std.text.join(sorted, " ")
+    "#{$joined}"
+}
+
+pub fn run_all_checks(root: str) -> FullReport needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, EdnError, std.json.Bad } {
+    let t0 = std.sys.Clock.now()
+
+    let config_src = std.sys.Fs.read_text("$root/.clj-kondo/config/modules/config.edn")?
+    let cfg = parse_modules_config(config_src)?
+
+    let anchors_src = std.sys.Fs.read_text("$root/.clj-kondo/config/modules/cycle-clusters.edn")?
+    let anchors = parse_cycle_anchors(anchors_src)?
+
+    let ratchets_src = std.sys.Fs.read_text("$root/.clj-kondo/config/modules/ratchets.edn")?
+    let ratchets = parse_ratchets(ratchets_src)?
+
+    let teams_src = std.sys.Fs.read_text("$root/.github/team.json")?
+    let valid_teams = load_valid_teams(teams_src)?
+
+    let abs_files = discover_source_files(root)
+    let files_count = abs_files.len()
+
+    // Parallel read + Clojure scan across all cores!
+    let scanned: Vec<ScannedFile> = std.tasks.par_map(abs_files.view_of()) { path =>
+        let rel = strip_root_prefix(root, path)
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { .. } => {
+                return ScannedFile {
+                    filename: rel,
+                    read_error: .Some("I/O error reading file"),
+                    ns_name: .None,
+                    static_requires: [],
+                    dynamic_requires: [],
+                    model_defs: [],
+                    model_refs: [],
+                }
+            },
+            std.Malformed { .. } => {
+                return ScannedFile {
+                    filename: rel,
+                    read_error: .Some("invalid UTF-8 in file"),
+                    ns_name: .None,
+                    static_requires: [],
+                    dynamic_requires: [],
+                    model_defs: [],
+                    model_refs: [],
+                }
+            },
+        }
+        scan_clojure_source(move rel, move text)
+    }
+
+    let t1 = std.sys.Clock.now()
+
+    let p2m = build_prefix_to_module(cfg.graph_modules)
+
+    // Precompute module dependency graph, external API usages, OSS->EE edges, model ownership & refs
+    let mod_uses: Map<str, Set<str>> = Map.new()
+    // target_module -> Set<dep_ns> (external non-friend, non-descendant-unless-in-api usages)
+    let mod_api_used: Map<str, Set<str>> = Map.new()
+    // Ensure every module that has at least one source file appears in mod_uses
+    let observed_modules: Set<str> = Set.new()
+    let oss_to_ee_edges: Set<str> = Set.new()
+
+    // Model ownership & refs
+    let model_owner: Map<str, str> = Map.new()
+    let mod_model_refs: Map<str, Set<str>> = Map.new()
+    let read_fails: Vec<str> = []
+
+    for sf in scanned {
+        if sf.read_error is .Some(err) {
+            read_fails.push("${sf.filename}: $err")
+            continue
+        }
+        let .Some(ns_name) = sf.ns_name else { continue }
+        let .Some(cur_mod) = resolve_module(p2m, ns_name) else { continue }
+        observed_modules.insert(cur_mod.clone())
+        if !mod_uses.contains(cur_mod) {
+            mod_uses.insert(cur_mod.clone(), Set.new())
+        }
+
+        // Deduplicate static + dynamic requires for this file
+        let file_reqs: Set<str> = Set.new()
+        for r in sf.static_requires { file_reqs.insert(r.clone()) }
+        for r in sf.dynamic_requires { file_reqs.insert(r.clone()) }
+
+        let cur_is_ee = ns_name.starts_with("metabase-enterprise.")
+
+        for req_ns in file_reqs.items_view() {
+            if is_ignored_dep(ns_name, req_ns) {
+                continue
+            }
+            let .Some(dep_mod) = resolve_module(p2m, req_ns) else { continue }
+
+            // Track OSS -> EE edges
+            if !cur_is_ee && req_ns.starts_with("metabase-enterprise.") {
+                oss_to_ee_edges.insert("$ns_name -> $req_ns")
+            }
+
+            if dep_mod != cur_mod {
+                // Record cur_mod -> dep_mod
+                let s = mod_uses.lookup(cur_mod) ?? Set.new()
+                s.insert(dep_mod.clone())
+                mod_uses.insert(cur_mod.clone(), move s)
+
+                // Check if this external usage drives dep_mod's :api
+                let ignored_for_api = false
+                if cfg.graph_modules.get_view(dep_mod) is .Some(dmc) {
+                    if vec_contains(dmc.friends.view_of(), cur_mod) {
+                        ignored_for_api = true
+                    } else if descendant_of(cfg.graph_modules, cur_mod, dep_mod) {
+                        // Descendant use does not create API, but preserves existing entries.
+                        let in_existing_api = false
+                        if dmc.api is ApiSpec.Explicit { items } {
+                            in_existing_api = vec_contains(items.view_of(), req_ns)
+                        }
+                        if !in_existing_api {
+                            ignored_for_api = true
+                        }
+                    }
+                }
+                if !ignored_for_api {
+                    let aset = mod_api_used.lookup(dep_mod) ?? Set.new()
+                    aset.insert(req_ns.clone())
+                    mod_api_used.insert(dep_mod.clone(), move aset)
+                }
+            }
+        }
+
+        // Model definitions
+        for md in sf.model_defs {
+            model_owner.insert(md.clone(), cur_mod.clone())
+        }
+
+        // Model references (exempt metabase.models.resolution)
+        if ns_name != "metabase.models.resolution" && !sf.model_refs.is_empty() {
+            let rset = mod_model_refs.lookup(cur_mod) ?? Set.new()
+            for mr in sf.model_refs {
+                rset.insert(mr.clone())
+            }
+            mod_model_refs.insert(cur_mod.clone(), move rset)
+        }
+    }
+
+    let checks: Vec<CheckResult> = []
+    if !read_fails.is_empty() {
+        checks.push(CheckResult { name: "source-files-readable", failures: read_fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 1: all-modules-have-teams
+    // -------------------------------------------------------------------------
+    {
+        let fails: Vec<str> = []
+        for m in cfg.ordered_names {
+            let t = module_team(cfg.all_modules, m)
+            match t {
+                .Some(team_name) => {
+                    if !valid_teams.contains(team_name) {
+                        fails.push("Module '$m' has invalid :team \"$team_name\"")
+                    }
+                },
+                .None => {
+                    fails.push("Module '$m' is missing a valid :team owner")
+                },
+            }
+        }
+        checks.push(CheckResult { name: "all-modules-have-teams", failures: fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 2: modules-sorted-by-name
+    // -------------------------------------------------------------------------
+    {
+        let fails: Vec<str> = []
+        if !is_sorted_by(cfg.ordered_names.view_of(), cmp_module_name) {
+            for i in 1..cfg.ordered_names.len() {
+                if cmp_module_name(cfg.ordered_names[i - 1], cfg.ordered_names[i]) == Ordering.Greater {
+                    fails.push("Modules out of order in config.edn: ${cfg.ordered_names[i - 1]} before ${cfg.ordered_names[i]}")
+                }
+            }
+        }
+        checks.push(CheckResult { name: "modules-sorted-by-name", failures: fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 3 & 4: module-api-sorted & module-uses-sorted
+    // -------------------------------------------------------------------------
+    {
+        let api_fails: Vec<str> = []
+        let uses_fails: Vec<str> = []
+        for m in cfg.ordered_names {
+            let .Some(mc) = cfg.all_modules.get_view(m) else { continue }
+            if mc.api is ApiSpec.Explicit { items } {
+                if !is_sorted_by(items.view_of(), cmp_str) {
+                    api_fails.push("Module '$m' :api namespaces are not sorted")
+                }
+            }
+            if mc.uses is UsesSpec.Explicit { items } {
+                if !is_sorted_by(items.view_of(), cmp_module_name) {
+                    uses_fails.push("Module '$m' :uses entries are not sorted (enterprise/ last)")
+                }
+            }
+        }
+        checks.push(CheckResult { name: "module-api-sorted", failures: api_fails })
+        checks.push(CheckResult { name: "module-uses-sorted", failures: uses_fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 5: modules-config-up-to-date
+    // -------------------------------------------------------------------------
+    {
+        let fails: Vec<str> = []
+        let union_mods: Set<str> = Set.new()
+        for m in cfg.graph_modules.keys_view() { union_mods.insert(m.clone()) }
+        for m in observed_modules.items_view() { union_mods.insert(m.clone()) }
+        let sorted_union: Vec<str> = []
+        for m in union_mods.items_view() { sorted_union.push(m.clone()) }
+        let all_m = sort_modules(move sorted_union)
+
+        for m in all_m {
+            if !observed_modules.contains(m) {
+                fails.push("Remove stale module $m (no source files found)")
+                continue
+            }
+            let expected_api = mod_api_used.lookup(m) ?? Set.new()
+            let expected_uses = mod_uses.lookup(m) ?? Set.new()
+
+            let actual_opt = cfg.graph_modules.get_view(m)
+            // Check :api
+            let api_is_any = false
+            let actual_api: Set<str> = Set.new()
+            if actual_opt is .Some(mc) {
+                match mc.api {
+                    ApiSpec.Any => { api_is_any = true },
+                    ApiSpec.Explicit { items } => {
+                        for it in items { actual_api.insert(it.clone()) }
+                    },
+                    ApiSpec.Default => (),
+                }
+            }
+            if !api_is_any {
+                let missing: Vec<str> = []
+                for x in expected_api.items_view() {
+                    if !actual_api.contains(x) { missing.push(x.clone()) }
+                }
+                let extra: Vec<str> = []
+                for x in actual_api.items_view() {
+                    if !expected_api.contains(x) { extra.push(x.clone()) }
+                }
+                if !missing.is_empty() {
+                    fails.push("Add ${format_set_sample(missing.view_of())} to [$m :api]")
+                }
+                if !extra.is_empty() {
+                    fails.push("Remove ${format_set_sample(extra.view_of())} from [$m :api]")
+                }
+            }
+
+            // Check :uses
+            let uses_is_any = false
+            let actual_uses: Set<str> = Set.new()
+            if actual_opt is .Some(mc) {
+                match mc.uses {
+                    UsesSpec.Any => { uses_is_any = true },
+                    UsesSpec.Explicit { items } => {
+                        for it in items { actual_uses.insert(it.clone()) }
+                    },
+                    UsesSpec.Default => (),
+                }
+            }
+            if !uses_is_any {
+                let missing: Vec<str> = []
+                for x in expected_uses.items_view() {
+                    if !actual_uses.contains(x) { missing.push(x.clone()) }
+                }
+                let extra: Vec<str> = []
+                for x in actual_uses.items_view() {
+                    if !expected_uses.contains(x) { extra.push(x.clone()) }
+                }
+                if !missing.is_empty() {
+                    fails.push("Add ${format_set_sample(missing.view_of())} to [$m :uses]")
+                }
+                if !extra.is_empty() {
+                    fails.push("Remove ${format_set_sample(extra.view_of())} from [$m :uses]")
+                }
+            }
+        }
+        checks.push(CheckResult { name: "modules-config-up-to-date", failures: fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 6: uses-references-must-be-namable
+    // -------------------------------------------------------------------------
+    {
+        let fails: Vec<str> = []
+        for caller in cfg.graph_modules.keys_view() {
+            let .Some(mc) = cfg.graph_modules.get_view(caller) else { continue }
+            if mc.uses is UsesSpec.Explicit { items } {
+                for target in items {
+                    if cfg.graph_modules.contains(target) {
+                        if namability_error(cfg.graph_modules, caller, target) is .Some(err) {
+                            fails.push(move err)
+                        }
+                    }
+                }
+            }
+        }
+        checks.push(CheckResult { name: "uses-references-must-be-namable", failures: fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 7: ns-prefixes
+    // -------------------------------------------------------------------------
+    {
+        let fails: Vec<str> = []
+        let claimants: Map<str, Vec<str>> = Map.new()
+        for m in cfg.graph_modules.keys_view() {
+            let .Some(mc) = cfg.graph_modules.get_view(m) else { continue }
+            if mc.ns_prefix is .Some(p) {
+                if !p.starts_with("metabase.") && !p.starts_with("metabase-enterprise.") {
+                    fails.push("Module $m has invalid :ns-prefix \"$p\"")
+                }
+            }
+            let eff = module_ns_prefix(cfg.graph_modules, m)
+            let list = claimants.lookup(eff) ?? []
+            list.push(m.clone())
+            claimants.insert(move eff, move list)
+        }
+        for eff in claimants.keys_view() {
+            if claimants.get_view(eff) is .Some(list) && list.len() > 1 {
+                let sorted = sort_strs(list.to_owned())
+                let joined = std.text.join(sorted, ", ")
+                fails.push("Modules [$joined] share :ns-prefix \"$eff\"")
+            }
+        }
+        checks.push(CheckResult { name: "ns-prefixes", failures: fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 8: nested-modules-have-declared-parents
+    // -------------------------------------------------------------------------
+    {
+        let fails: Vec<str> = []
+        for m in cfg.graph_modules.keys_view() {
+            if parent_module(cfg.graph_modules, m) is .Some(p) {
+                if !cfg.graph_modules.contains(p) {
+                    fails.push("Declare parent module $p before declaring nested module $m")
+                }
+            }
+        }
+        checks.push(CheckResult { name: "nested-modules-have-declared-parents", failures: fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 9: module-exports-are-declared-direct-children
+    // -------------------------------------------------------------------------
+    {
+        let fails: Vec<str> = []
+        for parent in cfg.graph_modules.keys_view() {
+            let .Some(mc) = cfg.graph_modules.get_view(parent) else { continue }
+            for child in mc.module_exports.view_of() {
+                let c = child.clone()
+                if !cfg.graph_modules.contains(c) {
+                    fails.push("Exported child $c in [$parent :module-exports] is not a declared module")
+                } else {
+                    let actual_p = parent_module(cfg.graph_modules, c)
+                    match actual_p {
+                        .Some(ap) if ap == parent => (),
+                        .Some(ap) => fails.push("$parent may only export direct children; $c has parent $ap"),
+                        .None => fails.push("$parent may only export direct children; $c has no parent"),
+                    }
+                }
+            }
+        }
+        checks.push(CheckResult { name: "module-exports-are-declared-direct-children", failures: fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 10 & 11: rest-modules-are-nested & do-not-use-rest-modules-in-other-modules
+    // -------------------------------------------------------------------------
+    {
+        let nested_fails: Vec<str> = []
+        let use_fails: Vec<str> = []
+        let rest_count: u64 = 0
+        for m in cfg.graph_modules.keys_view() {
+            if is_rest_module(m) {
+                rest_count += 1
+                if !m.ends_with(".rest") {
+                    nested_fails.push("Rename REST module $m as a `.rest` child of the module it serves")
+                }
+            } else {
+                let .Some(mc) = cfg.graph_modules.get_view(m) else { continue }
+                if mc.uses is UsesSpec.Explicit { items } {
+                    for u in items {
+                        if is_rest_module(u) {
+                            let base = u[0..(u.len() - 5)].clone()
+                            use_fails.push("Do not use -rest modules ($u) in non-rest modules ($m) -- move things from $u to $base if needed")
+                        }
+                    }
+                }
+            }
+        }
+        if rest_count == 0 {
+            nested_fails.push("No REST modules found")
+        }
+        checks.push(CheckResult { name: "rest-modules-are-nested", failures: nested_fails })
+        checks.push(CheckResult { name: "do-not-use-rest-modules-in-other-modules", failures: use_fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 12: oss-namespaces-reach-enterprise-through-defenterprise
+    // -------------------------------------------------------------------------
+    {
+        let fails: Vec<str> = []
+        let expected_edges: Vec<str> = [
+            "metabase.api-routes.routes -> metabase-enterprise.api-routes.routes",
+            "metabase.core.init -> metabase-enterprise.core.init",
+            "metabase.sso.auth-wrapper -> metabase-enterprise.sso.api.routes",
+        ]
+        for edge in oss_to_ee_edges.items_view() {
+            if !vec_contains(expected_edges.view_of(), edge) {
+                fails.push("Unexpected OSS -> EE require: $edge (use defenterprise instead)")
+            }
+        }
+        for exp in expected_edges {
+            if !oss_to_ee_edges.contains(exp) {
+                fails.push("Allowlisted OSS -> EE require no longer present: $exp")
+            }
+        }
+        checks.push(CheckResult { name: "oss-namespaces-reach-enterprise-through-defenterprise", failures: fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 13: model-boundaries
+    // -------------------------------------------------------------------------
+    {
+        let fails: Vec<str> = []
+        // 13a. Violations across all scanned files
+        for sf in scanned {
+            let .Some(ns_name) = sf.ns_name else { continue }
+            if ns_name == "metabase.models.resolution" || sf.model_refs.is_empty() {
+                continue
+            }
+            let .Some(cur_mod) = resolve_module(p2m, ns_name) else { continue }
+            let .Some(cur_mc) = cfg.graph_modules.get_view(cur_mod) else { continue }
+            if cur_mc.model_imports is ModelImportSpec.Bypass {
+                continue
+            }
+            // Deduplicate model refs per file
+            let seen_refs: Set<str> = Set.new()
+            for mr in sf.model_refs {
+                if !seen_refs.insert(mr.clone()) { continue }
+                let def_opt = model_owner.lookup(mr)
+                match def_opt {
+                    .None => {
+                        fails.push("${sf.filename} (module $cur_mod) references $mr (defined in unknown) -- unknown-model violation")
+                    },
+                    .Some(def_mod) => {
+                        if def_mod == cur_mod { continue }
+                        let exported = false
+                        if cfg.graph_modules.get_view(def_mod) is .Some(dmc) {
+                            match dmc.model_exports {
+                                ModelExportSpec.Any => { exported = true },
+                                ModelExportSpec.Explicit { items } => { exported = vec_contains(items.view_of(), mr) },
+                                ModelExportSpec.Default => (),
+                            }
+                        }
+                        if !exported {
+                            fails.push("${sf.filename} (module $cur_mod) references $mr (defined in $def_mod) -- not-exported violation")
+                        }
+                        let imported = false
+                        match cur_mc.model_imports {
+                            ModelImportSpec.Any | ModelImportSpec.Bypass => { imported = true },
+                            ModelImportSpec.Explicit { items } => { imported = vec_contains(items.view_of(), mr) },
+                            ModelImportSpec.Default => (),
+                        }
+                        if !imported {
+                            fails.push("${sf.filename} (module $cur_mod) references $mr (defined in $def_mod) -- not-imported violation")
+                        }
+                    },
+                }
+            }
+        }
+        // 13b. :model-exports and :model-imports reference valid models; :model-exports only owned models
+        for m in cfg.ordered_names {
+            let .Some(mc) = cfg.all_modules.get_view(m) else { continue }
+            if mc.model_exports is ModelExportSpec.Explicit { items } {
+                for md in items {
+                    match model_owner.lookup(md) {
+                        .None => fails.push("'$m' :model-exports $md is not a known model"),
+                        .Some(owner) => {
+                            if owner != m {
+                                fails.push("'$m' exports $md (owned by $owner)")
+                            }
+                        },
+                    }
+                }
+            }
+            if mc.model_imports is ModelImportSpec.Explicit { items } {
+                for md in items {
+                    if !model_owner.contains(md) {
+                        fails.push("'$m' :model-imports $md is not a known model")
+                    }
+                }
+            }
+        }
+        checks.push(CheckResult { name: "model-boundaries", failures: fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 14: model-config-not-stale
+    // -------------------------------------------------------------------------
+    {
+        let fails: Vec<str> = []
+        let bypass_mods: Set<str> = Set.new()
+        for m in cfg.graph_modules.keys_view() {
+            if cfg.graph_modules.get_view(m) is .Some(mc) {
+                if mc.model_imports is ModelImportSpec.Bypass {
+                    bypass_mods.insert(m.clone())
+                }
+            }
+        }
+        // model -> Set<non-bypass referencing modules>
+        let model_referers: Map<str, Set<str>> = Map.new()
+        for m in mod_model_refs.keys_view() {
+            if bypass_mods.contains(m) { continue }
+            if mod_model_refs.get_view(m) is .Some(rset) {
+                for md in rset.items_view() {
+                    let s = model_referers.lookup(md) ?? Set.new()
+                    s.insert(m.clone())
+                    model_referers.insert(md.clone(), move s)
+                }
+            }
+        }
+
+        for m in cfg.ordered_names {
+            let .Some(mc) = cfg.all_modules.get_view(m) else { continue }
+            // Check stale :model-exports
+            if mc.model_exports is ModelExportSpec.Explicit { items } {
+                let stale: Vec<str> = []
+                for md in items {
+                    let needed = false
+                    if model_owner.lookup(md) is .Some(owner) && owner == m {
+                        if model_referers.get_view(md) is .Some(refs) {
+                            for rm in refs.items_view() {
+                                if rm != m {
+                                    needed = true
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    if !needed { stale.push(md.clone()) }
+                }
+                if !stale.is_empty() {
+                    fails.push("'$m' exports unused models: ${format_set_sample(stale.view_of())}")
+                }
+            }
+            // Check stale :model-imports
+            if mc.model_imports is ModelImportSpec.Explicit { items } {
+                let stale: Vec<str> = []
+                let my_refs = mod_model_refs.get_view(m)
+                for md in items {
+                    let needed = false
+                    if my_refs is .Some(rset) && rset.contains(md) {
+                        if model_owner.lookup(md) is .Some(owner) && owner != m {
+                            needed = true
+                        }
+                    }
+                    if !needed { stale.push(md.clone()) }
+                }
+                if !stale.is_empty() {
+                    fails.push("'$m' imports unused models: ${format_set_sample(stale.view_of())}")
+                }
+            }
+        }
+        checks.push(CheckResult { name: "model-config-not-stale", failures: fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 15: model-exports-sorted & model-imports-sorted
+    // -------------------------------------------------------------------------
+    {
+        let exp_fails: Vec<str> = []
+        let imp_fails: Vec<str> = []
+        for m in cfg.ordered_names {
+            let .Some(mc) = cfg.all_modules.get_view(m) else { continue }
+            if mc.model_exports is ModelExportSpec.Explicit { items } {
+                if !is_sorted_by(items.view_of(), cmp_str) {
+                    exp_fails.push("Module '$m' :model-exports is not sorted")
+                }
+            }
+            if mc.model_imports is ModelImportSpec.Explicit { items } {
+                if !is_sorted_by(items.view_of(), cmp_str) {
+                    imp_fails.push("Module '$m' :model-imports is not sorted")
+                }
+            }
+        }
+        checks.push(CheckResult { name: "model-exports-sorted", failures: exp_fails })
+        checks.push(CheckResult { name: "model-imports-sorted", failures: imp_fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 16: module-cycles (Tarjan SCC vs cycle-clusters.edn)
+    // -------------------------------------------------------------------------
+    {
+        let graph: Map<str, Vec<str>> = Map.new()
+        for m in mod_uses.keys_view() {
+            if mod_uses.get_view(m) is .Some(uset) {
+                let vec: Vec<str> = []
+                for u in uset.items_view() { vec.push(u.clone()) }
+                graph.insert(m.clone(), move vec)
+            }
+        }
+        let declared_set: Set<str> = Set.new()
+        for m in cfg.graph_modules.keys_view() { declared_set.insert(m.clone()) }
+        let cyc_fails = check_module_cycles(graph, declared_set, anchors.view_of())
+        checks.push(CheckResult { name: "module-cycles", failures: cyc_fails })
+    }
+
+    // -------------------------------------------------------------------------
+    // Check 17: module-ratchets (.clj-kondo/config/modules/ratchets.edn)
+    // -------------------------------------------------------------------------
+    {
+        let fails: Vec<str> = []
+        let api_any: u64 = 0
+        let friend_edges: u64 = 0
+        let model_imports_bypass: u64 = 0
+        let ns_prefixes: u64 = 0
+        let uses_any: u64 = 0
+        for m in cfg.ordered_names {
+            let .Some(mc) = cfg.all_modules.get_view(m) else { continue }
+            if mc.api is ApiSpec.Any { api_any += 1 }
+            friend_edges += mc.friends.len()
+            if mc.model_imports is ModelImportSpec.Bypass { model_imports_bypass += 1 }
+            if mc.ns_prefix.is_some() { ns_prefixes += 1 }
+            if mc.uses is UsesSpec.Any { uses_any += 1 }
+        }
+        if api_any > ratchets.api_any {
+            fails.push(":api-any count ($api_any) exceeds ratchet budget (${ratchets.api_any})")
+        }
+        if friend_edges > ratchets.friend_edges {
+            fails.push(":friend-edges count ($friend_edges) exceeds ratchet budget (${ratchets.friend_edges})")
+        }
+        if model_imports_bypass > ratchets.model_imports_bypass {
+            fails.push(":model-imports-bypass count ($model_imports_bypass) exceeds ratchet budget (${ratchets.model_imports_bypass})")
+        }
+        if ns_prefixes > ratchets.ns_prefixes {
+            fails.push(":ns-prefixes count ($ns_prefixes) exceeds ratchet budget (${ratchets.ns_prefixes})")
+        }
+        if uses_any > ratchets.uses_any {
+            fails.push(":uses-any count ($uses_any) exceeds ratchet budget (${ratchets.uses_any})")
+        }
+        checks.push(CheckResult { name: "module-ratchets", failures: fails })
+    }
+
+    let t2 = std.sys.Clock.now()
+
+    let total_failures: u64 = 0
+    for c in checks {
+        total_failures += c.failures.len()
+    }
+
+    FullReport {
+        files_scanned: files_count,
+        modules_checked: cfg.ordered_names.len(),
+        checks,
+        total_failures,
+        read_ms: (t1 - t0) / 1_000_000,
+        check_ms: (t2 - t1) / 1_000_000,
+    }
+}
+
+// =============================================================================
+// Fast single-file / changed-file lint mode (mirrors hooks.clojure.core.ns + require)
+// =============================================================================
+
+pub fn lint_files(root: str, files: [str]) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, EdnError } {
+    let config_src = std.sys.Fs.read_text("$root/.clj-kondo/config/modules/config.edn")?
+    let cfg = parse_modules_config(config_src)?
+    let p2m = build_prefix_to_module(cfg.all_modules)
+
+    let errs: Vec<str> = []
+    for path in files {
+        let full = if path.starts_with("/") { path.clone() } else { "$root/$path" }
+        let text = std.sys.Fs.read_text(full)?
+        let sf = scan_clojure_source(path.clone(), move text)
+        let .Some(ns_name) = sf.ns_name else { continue }
+        let .Some(cur_mod) = resolve_module(p2m, ns_name) else { continue }
+        let seen: Set<str> = Set.new()
+        for r in sf.static_requires {
+            if !seen.insert(r.clone()) { continue }
+            if usage_error(cfg.all_modules, p2m, cur_mod, r) is .Some(msg) {
+                errs.push("$path ($ns_name): $msg")
+            }
+        }
+        for r in sf.dynamic_requires {
+            if !seen.insert(r.clone()) { continue }
+            if usage_error(cfg.all_modules, p2m, cur_mod, r) is .Some(msg) {
+                errs.push("$path ($ns_name): $msg")
+            }
+        }
+    }
+    errs
+}

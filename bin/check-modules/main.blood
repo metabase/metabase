@@ -1,0 +1,169 @@
+namespace check_modules
+
+priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(
+        "Usage: check_modules [OPTIONS] [--files FILE...]\n\n"
+    )?
+    std.sys.Stdio.write_out(
+        "Fast Metabase module-boundary checker written in Blood.\n"
+    )?
+    std.sys.Stdio.write_out(
+        "Parity with metabase.core.modules-test, metabase.core.module-cycles-test,\n"
+    )?
+    std.sys.Stdio.write_out(
+        "hooks.common.modules, and .clj-kondo/config/modules/ratchets.edn.\n\n"
+    )?
+    std.sys.Stdio.write_out(
+        "Options:\n"
+    )?
+    std.sys.Stdio.write_out(
+        "  --root PATH     Repository root (default: .)\n"
+    )?
+    std.sys.Stdio.write_out(
+        "  --files F...    Lint only the given .clj/.cljc files against hooks.common.modules\n"
+    )?
+    std.sys.Stdio.write_out(
+        "  --timing        Print phase timing breakdown\n"
+    )?
+    std.sys.Stdio.write_out(
+        "  --quiet         Only print failures\n"
+    )?
+    std.sys.Stdio.write_out(
+        "  -h, --help      Show this help\n"
+    )?
+}
+
+priv fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let root = "."
+    let timing = false
+    let quiet = false
+    let files_mode = false
+    let target_files: Vec<str> = []
+
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        if files_mode {
+            target_files.push(move a)
+            i += 1
+            continue
+        }
+        if a == "-h" || a == "--help" {
+            print_usage()?
+            return 0
+        } else if a == "--root" {
+            if i + 1 >= args.len() {
+                std.sys.Stdio.eprintln("error: --root requires a path")
+                return 2
+            }
+            root = args[i + 1].clone()
+            i += 2
+        } else if a == "--timing" {
+            timing = true
+            i += 1
+        } else if a == "--quiet" {
+            quiet = true
+            i += 1
+        } else if a == "--files" {
+            files_mode = true
+            i += 1
+        } else {
+            std.sys.Stdio.eprintln("error: unknown argument: $a")
+            return 2
+        }
+    }
+
+    if files_mode {
+        let t0 = std.sys.Clock.now()
+        let errs = lint_files(root, target_files.view_of()) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: failed reading file")
+                return 2
+            },
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("error: malformed UTF-8")
+                return 2
+            },
+            EdnError { msg, offset } => {
+                std.sys.Stdio.eprintln("error: EDN parse failed at $offset: $msg")
+                return 2
+            },
+        }
+        let elapsed_ms = (std.sys.Clock.now() - t0) / 1_000_000
+        for e in errs {
+            std.sys.Stdio.write_out("FAIL: $e\n")?
+        }
+        if !quiet {
+            if errs.is_empty() {
+                std.sys.Stdio.write_out("OK: ${target_files.len()} file(s) clean")?
+            } else {
+                std.sys.Stdio.write_out("FAILED: ${errs.len()} violation(s) in ${target_files.len()} file(s)")?
+            }
+            if timing {
+                std.sys.Stdio.write_out(" (${elapsed_ms}ms)")?
+            }
+            std.sys.Stdio.write_out("\n")?
+        }
+        return if errs.is_empty() { 0 } else { 1 }
+    }
+
+    let report = run_all_checks(root) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: I/O error reading repository files under $root")
+            return 2
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("error: malformed UTF-8 in config file")
+            return 2
+        },
+        EdnError { msg, offset } => {
+            std.sys.Stdio.eprintln("error: EDN parse failed at $offset: $msg")
+            return 2
+        },
+        std.json.Bad { .. } => {
+            std.sys.Stdio.eprintln("error: failed to parse .github/team.json")
+            return 2
+        },
+    }
+
+    for c in report.checks {
+        if c.failures.is_empty() {
+            if !quiet {
+                std.sys.Stdio.write_out("  PASS  ${c.name}\n")?
+            }
+        } else {
+            std.sys.Stdio.write_out("  FAIL  ${c.name} (${c.failures.len()})\n")?
+            for f in c.failures {
+                std.sys.Stdio.write_out("        $f\n")?
+            }
+        }
+    }
+
+    let total_ms = report.read_ms + report.check_ms
+    if !quiet || report.total_failures > 0 {
+        if report.total_failures == 0 {
+            std.sys.Stdio.write_out(
+                "\nOK: ${report.checks.len()} checks passed across ${report.modules_checked} modules and ${report.files_scanned} source files"
+            )?
+        } else {
+            std.sys.Stdio.write_out(
+                "\nFAILED: ${report.total_failures} failure(s) across ${report.checks.len()} checks"
+            )?
+        }
+        if timing {
+            std.sys.Stdio.write_out(" (scan: ${report.read_ms}ms, check: ${report.check_ms}ms, total: ${total_ms}ms)")?
+        }
+        std.sys.Stdio.write_out("\n")?
+    }
+
+    if report.total_failures == 0 { 0 } else { 1 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        run_cli() catch {
+            std.sys.IoError { .. } => 2
+        }
+    }
+}

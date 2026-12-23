@@ -1,0 +1,333 @@
+namespace check_modules
+
+pub struct EdnError {
+    msg: str,
+    offset: u64,
+}
+
+pub struct EdnEntry {
+    key: EdnVal,
+    val: EdnVal,
+}
+
+pub enum EdnVal {
+    Nil,
+    Bool { val: bool },
+    Int { val: i64 },
+    Str { val: str },
+    Sym { text: str },
+    Kw { text: str },
+    Vec { items: Vec<EdnVal> },
+    List { items: Vec<EdnVal> },
+    Set { items: Vec<EdnVal> },
+    Map { entries: Vec<EdnEntry> },
+}
+
+priv struct EdnParser {
+    src: str,
+    pos: u64,
+    len: u64,
+}
+
+priv fn is_ws(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == ','
+}
+
+priv fn is_delim(b: u8) -> bool {
+    is_ws(b)
+        || b == '('
+        || b == ')'
+        || b == '['
+        || b == ']'
+        || b == '{'
+        || b == '}'
+        || b == '"'
+        || b == ';'
+        || b == '^'
+        || b == '@'
+        || b == '\''
+        || b == '`'
+        || b == '~'
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn EdnParser.skip_ws_and_comments(mut p: EdnParser) fails { EdnError } {
+    loop () {
+        while p.pos < p.len && is_ws(p.src.byte(p.pos)) {
+            p.pos += 1
+        }
+        if p.pos >= p.len {
+            break
+        }
+        let b = p.src.byte(p.pos)
+        if b == ';' {
+            while p.pos < p.len && p.src.byte(p.pos) != '\n' {
+                p.pos += 1
+            }
+            continue
+        }
+        if b == '#' && p.pos + 1 < p.len && p.src.byte(p.pos + 1) == '_' {
+            p.pos += 2
+            let _ = p.parse_val()?
+            continue
+        }
+        break
+    }
+}
+
+priv fn EdnParser.parse_string(mut p: EdnParser) -> str fails { EdnError } {
+    // caller positioned on opening '"'
+    p.pos += 1
+    let buf = std.bytes.Bytes.new()
+    while p.pos < p.len {
+        let b = p.src.byte(p.pos)
+        if b == '"' {
+            p.pos += 1
+            let s = buf.to_str() catch {
+                std.Malformed { .. } => fail EdnError { msg: "invalid UTF-8 in string", offset: p.pos }
+            }
+            return s
+        }
+        if b == '\\' {
+            p.pos += 1
+            if p.pos >= p.len {
+                fail EdnError { msg: "unterminated escape in string", offset: p.pos }
+            }
+            let esc = p.src.byte(p.pos)
+            p.pos += 1
+            if esc == 'n' {
+                buf.push_byte('\n')
+            } else if esc == 'r' {
+                buf.push_byte('\r')
+            } else if esc == 't' {
+                buf.push_byte('\t')
+            } else if esc == '"' {
+                buf.push_byte('"')
+            } else if esc == '\\' {
+                buf.push_byte('\\')
+            } else {
+                buf.push_byte('\\')
+                buf.push_byte(esc)
+            }
+        } else {
+            buf.push_byte(b)
+            p.pos += 1
+        }
+    }
+    fail EdnError { msg: "unterminated string", offset: p.pos }
+}
+
+priv fn EdnParser.parse_regex(mut p: EdnParser) -> str fails { EdnError } {
+    // caller positioned on opening '"' of #"..."
+    p.pos += 1
+    let start = p.pos
+    while p.pos < p.len {
+        let b = p.src.byte(p.pos)
+        if b == '"' {
+            let s = p.src[start..p.pos].clone()
+            p.pos += 1
+            return s
+        }
+        if b == '\\' {
+            p.pos += 2
+        } else {
+            p.pos += 1
+        }
+    }
+    fail EdnError { msg: "unterminated regex", offset: p.pos }
+}
+
+priv fn EdnParser.read_token(mut p: EdnParser) -> str {
+    let start = p.pos
+    while p.pos < p.len && !is_delim(p.src.byte(p.pos)) {
+        p.pos += 1
+    }
+    p.src[start..p.pos].clone()
+}
+
+priv fn try_parse_int(tok: str) -> Option<i64> {
+    if tok.is_empty() {
+        return .None
+    }
+    let idx: u64 = 0
+    if tok.byte(0) == '-' || tok.byte(0) == '+' {
+        if tok.len() == 1 {
+            return .None
+        }
+        idx = 1
+    }
+    let i = idx
+    while i < tok.len() {
+        if !is_digit(tok.byte(i)) {
+            return .None
+        }
+        i += 1
+    }
+    let res = std.num.parse_i64(tok) catch {
+        std.Malformed { .. } | std.Overflow { .. } => return .None
+    }
+    .Some(res)
+}
+
+priv fn EdnParser.parse_val(mut p: EdnParser) -> EdnVal fails { EdnError } {
+    p.skip_ws_and_comments()?
+    if p.pos >= p.len {
+        fail EdnError { msg: "unexpected EOF", offset: p.pos }
+    }
+    let b = p.src.byte(p.pos)
+
+    // Metadata ^meta val -> skip meta and parse val
+    if b == '^' {
+        p.pos += 1
+        let _ = p.parse_val()?
+        return p.parse_val()?
+    }
+
+    // Quote / deref wrappers if encountered
+    if b == '\'' || b == '@' || b == '`' || b == '~' {
+        p.pos += 1
+        if b == '~' && p.pos < p.len && p.src.byte(p.pos) == '@' {
+            p.pos += 1
+        }
+        return p.parse_val()?
+    }
+
+    if b == '"' {
+        let s = p.parse_string()?
+        return EdnVal.Str { val: s }
+    }
+
+    if b == '{' {
+        p.pos += 1
+        let entries: Vec<EdnEntry> = []
+        loop () {
+            p.skip_ws_and_comments()?
+            if p.pos >= p.len {
+                fail EdnError { msg: "unterminated map", offset: p.pos }
+            }
+            if p.src.byte(p.pos) == '}' {
+                p.pos += 1
+                break
+            }
+            let k = p.parse_val()?
+            let v = p.parse_val()?
+            entries.push(EdnEntry { key: k, val: v })
+        }
+        return EdnVal.Map { entries }
+    }
+
+    if b == '[' {
+        p.pos += 1
+        let items: Vec<EdnVal> = []
+        loop () {
+            p.skip_ws_and_comments()?
+            if p.pos >= p.len {
+                fail EdnError { msg: "unterminated vector", offset: p.pos }
+            }
+            if p.src.byte(p.pos) == ']' {
+                p.pos += 1
+                break
+            }
+            items.push(p.parse_val()?)
+        }
+        return EdnVal.Vec { items }
+    }
+
+    if b == '(' {
+        p.pos += 1
+        let items: Vec<EdnVal> = []
+        loop () {
+            p.skip_ws_and_comments()?
+            if p.pos >= p.len {
+                fail EdnError { msg: "unterminated list", offset: p.pos }
+            }
+            if p.src.byte(p.pos) == ')' {
+                p.pos += 1
+                break
+            }
+            items.push(p.parse_val()?)
+        }
+        return EdnVal.List { items }
+    }
+
+    if b == '#' {
+        if p.pos + 1 >= p.len {
+            fail EdnError { msg: "unexpected # at EOF", offset: p.pos }
+        }
+        let next = p.src.byte(p.pos + 1)
+        if next == '{' {
+            p.pos += 2
+            let items: Vec<EdnVal> = []
+            loop () {
+                p.skip_ws_and_comments()?
+                if p.pos >= p.len {
+                    fail EdnError { msg: "unterminated set", offset: p.pos }
+                }
+                if p.src.byte(p.pos) == '}' {
+                    p.pos += 1
+                    break
+                }
+                items.push(p.parse_val()?)
+            }
+            return EdnVal.Set { items }
+        }
+        if next == '"' {
+            p.pos += 1
+            let s = p.parse_regex()?
+            return EdnVal.Str { val: s }
+        }
+        // Tagged literal #tag val -> skip tag, return val
+        p.pos += 1
+        let _ = p.read_token()
+        return p.parse_val()?
+    }
+
+    if b == '\\' {
+        p.pos += 1
+        if p.pos < p.len {
+            p.pos += 1
+            while p.pos < p.len && !is_delim(p.src.byte(p.pos)) {
+                p.pos += 1
+            }
+        }
+        return EdnVal.Sym { text: "\\char" }
+    }
+
+    let tok = p.read_token()
+    if tok.is_empty() {
+        fail EdnError { msg: "unexpected character", offset: p.pos }
+    }
+    if tok == "nil" {
+        return EdnVal.Nil
+    }
+    if tok == "true" {
+        return EdnVal.Bool { val: true }
+    }
+    if tok == "false" {
+        return EdnVal.Bool { val: false }
+    }
+    if tok.byte(0) == ':' {
+        return EdnVal.Kw { text: tok }
+    }
+    if try_parse_int(tok) is .Some(n) {
+        return EdnVal.Int { val: n }
+    }
+    EdnVal.Sym { text: tok }
+}
+
+pub fn parse_edn_one(src: str) -> EdnVal fails { EdnError } {
+    let p = EdnParser { src: src.clone(), pos: 0, len: src.len() }
+    p.skip_ws_and_comments()?
+    if p.pos >= p.len {
+        fail EdnError { msg: "file is empty; expected one EDN form", offset: p.pos }
+    }
+    let val = p.parse_val()?
+    p.skip_ws_and_comments()?
+    if p.pos < p.len {
+        fail EdnError { msg: "file holds more than one EDN form", offset: p.pos }
+    }
+    val
+}
