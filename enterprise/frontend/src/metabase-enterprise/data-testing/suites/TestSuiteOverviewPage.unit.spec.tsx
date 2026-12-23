@@ -208,7 +208,7 @@ describe("TestSuiteOverviewPage", () => {
         "href",
         Urls.dataTestRun(
           Urls.transformTest(
-            PAID_ORDERS_TRANSFORM_ID,
+            { id: PAID_ORDERS_TRANSFORM_ID },
             PAID_ORDERS_TEST.test_id,
           ),
           70,
@@ -246,7 +246,7 @@ describe("TestSuiteOverviewPage", () => {
 
     expect(
       await screen.findByRole("link", { name: /Counts active customers/ }),
-    ).toHaveAttribute("href", Urls.dataStudioMetricTest(20, 3));
+    ).toHaveAttribute("href", Urls.dataStudioMetricTest({ id: 20 }, 3));
     expect(await screen.findByText("Active customers")).toBeInTheDocument();
   });
 
@@ -387,7 +387,10 @@ describe("TestSuiteOverviewPage", () => {
       ).toHaveAttribute(
         "href",
         Urls.dataTestRun(
-          Urls.transformTest(PAID_ORDERS_TRANSFORM_ID, REFUNDS_TEST.test_id),
+          Urls.transformTest(
+            { id: PAID_ORDERS_TRANSFORM_ID },
+            REFUNDS_TEST.test_id,
+          ),
           71,
         ),
       ),
@@ -430,7 +433,9 @@ describe("TestSuiteOverviewPage", () => {
       ).toHaveAttribute(
         "href",
         Urls.dataTest(
-          Urls.dataStudioPublishedTableMeasure(MEASURE.table_id, MEASURE.id),
+          Urls.dataStudioPublishedTableMeasure(MEASURE.table_id, {
+            id: MEASURE.id,
+          }),
           MEASURE_TEST.test_id,
         ),
       );

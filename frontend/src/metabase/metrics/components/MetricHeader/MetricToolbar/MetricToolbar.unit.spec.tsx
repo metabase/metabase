@@ -11,6 +11,7 @@ import { setupPerformanceEndpoints } from "__support__/server-mocks/performance"
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, within } from "__support__/ui";
+import type { MetricUrlOpts } from "metabase/common/metrics/types";
 import { Route } from "metabase/router";
 import type { CollectionType } from "metabase-types/api";
 import {
@@ -34,12 +35,12 @@ jest.mock("metabase/metrics/utils/validation", () => ({
 }));
 
 const mockUrls = {
-  about: (id: number) => `/metric/${id}`,
-  overview: (id: number) => `/metric/${id}/overview`,
-  query: (id: number) => `/metric/${id}/query`,
-  dimensions: (id: number) => `/metric/${id}/dimensions`,
-  dependencies: (id: number) => `/metric/${id}/dependencies`,
-  history: (id: number) => `/metric/${id}/history`,
+  about: ({ id }: MetricUrlOpts) => `/metric/${id}`,
+  overview: ({ id }: MetricUrlOpts) => `/metric/${id}/overview`,
+  query: ({ id }: MetricUrlOpts) => `/metric/${id}/query`,
+  dimensions: ({ id }: MetricUrlOpts) => `/metric/${id}/dimensions`,
+  dependencies: ({ id }: MetricUrlOpts) => `/metric/${id}/dependencies`,
+  history: ({ id }: MetricUrlOpts) => `/metric/${id}/history`,
 };
 
 interface SetupOpts {

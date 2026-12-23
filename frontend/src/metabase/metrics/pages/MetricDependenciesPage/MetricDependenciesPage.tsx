@@ -32,7 +32,7 @@ export function MetricDependenciesPage({
           />
           <PLUGIN_DEPENDENCIES.DependencyGraphPageContext.Provider
             value={{
-              baseUrl: urls.dependencies(card.id),
+              baseUrl: urls.dependencies(card),
               defaultEntry: { id: card.id, type: "card" },
             }}
           >

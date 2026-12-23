@@ -35,7 +35,7 @@ export function SnippetDependenciesPage() {
       <SnippetHeader snippet={snippet} />
       <PLUGIN_DEPENDENCIES.DependencyGraphPageContext.Provider
         value={{
-          baseUrl: Urls.dataStudioSnippetDependencies(snippet.id),
+          baseUrl: Urls.dataStudioSnippetDependencies(snippet),
           defaultEntry: { id: snippet.id, type: "snippet" },
         }}
       >

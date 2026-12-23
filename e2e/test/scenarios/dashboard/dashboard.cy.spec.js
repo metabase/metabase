@@ -1135,8 +1135,10 @@ describe("scenarios > dashboard > entity id support", () => {
       );
 
       cy.url().should(
-        "contain",
-        `/dashboard/${dashboard.id}?tab=${dashboard.tabs[1].id}`,
+        "match",
+        new RegExp(
+          `/dashboard/${dashboard.id}(-[^/?]+)?\\?tab=${dashboard.tabs[1].id}`,
+        ),
       );
 
       H.main()
