@@ -28,6 +28,7 @@
 
 (defn- reset-throttlers []
   (doseq [throttler (concat (vals @#'api.session/verify-throttlers)
+                            (vals @#'api.session/email-otp-send-throttlers)
                             (vals @#'mfa.management/throttlers)
                             (vals @#'api.session/login-throttlers)
                             [@#'api.session/reset-password-throttler])]
@@ -62,6 +63,19 @@
   [{user-id :id, :keys [email]} password]
   (auth-identity/set-password! user-id password)
   (mt/client :post 200 "session" {:username email :password password}))
+
+(defn- enroll!
+  "Completes the enrollment that `login`, the response of a [[password-login!]], started."
+  [expected-status {:keys [enrollment_token secret] :as _login}]
+  (mt/client :post expected-status "session/mfa/enroll" {:enrollment_token enrollment_token
+                                                         :code             (totp/generate-code secret)
+                                                         :remember         true}))
+
+(defn- totp-row [user-id]
+  (t2/select-one [:model/AuthIdentity :confirmed_at :credentials] :user_id user-id :provider "totp"))
+
+(defn- set-active! [user-id active?]
+  (t2/update! :model/User :id user-id {:is_active active?}))
 
 (deftest two-step-login-test
   (with-enrolled-rasta! [secret]
@@ -202,6 +216,51 @@
         (finally
           (t2/update! :model/User :id (mt/user->id :rasta) {:is_active true})
           (t2/delete! :model/AuthIdentity :user_id (mt/user->id :rasta) :provider "totp"))))))
+
+(deftest user-deactivated-after-token-check-is-not-emailed-a-code-test
+  (with-mfa-enforcement! :optional
+    (mt/with-temp [:model/User {user-id :id, :as user} {}
+                   :model/AuthIdentity _ {:user_id      user-id
+                                          :provider     "totp"
+                                          :confirmed_at (t/instant)
+                                          :credentials  {:secret (totp/generate-secret)}}]
+      (let [sent  (atom [])
+            send! (fn [expected-status challenge-token]
+                    (mt/client :post expected-status "session/mfa/send-email-otp" {:challenge_token challenge-token}))]
+        (mt/with-dynamic-fn-redefs [channel.settings/email-configured?   (constantly true)
+                                    channel.email/send-message-or-throw! (fn [msg] (swap! sent conj msg))]
+          (let [{:keys [challenge_token]} (password-login! user (str "Pw-" (random-uuid)))]
+            (testing "a user deactivated between the token check and the send is not emailed a code"
+              ;; the endpoint asks this after it has verified the token
+              (mt/with-dynamic-fn-redefs [channel.settings/email-configured? (fn [] (set-active! user-id false) true)]
+                (send! 401 challenge_token))
+              (is (false? (t2/select-one-fn :is_active :model/User :id user-id)))
+              (is (nil? (get-in (totp-row user-id) [:credentials :email_otp])))
+              (is (= 0 (count @sent))))
+            (testing "the same token sends a code while the user is active"
+              (set-active! user-id true)
+              (reset! sent [])
+              (send! 200 challenge_token)
+              (is (= 1 (count @sent))))))))))
+
+(deftest user-deactivated-after-token-check-is-not-enrolled-test
+  (with-mfa-enforcement! :required
+    (mt/with-temp [:model/User {user-id :id, :as user} {}
+                   :model/User {active-user-id :id, :as active-user} {}]
+      (let [original     (mt/original-fn #'auth-identity/provider-string->keyword)
+            login        (password-login! user (str "Pw-" (random-uuid)))
+            active-login (password-login! active-user (str "Pw-" (random-uuid)))]
+        (testing "an active user is enrolled"
+          (enroll! 200 active-login)
+          (is (some? (:confirmed_at (totp-row active-user-id)))))
+        (testing "a user deactivated between the token check and the save is left with an unconfirmed enrollment"
+          ;; the endpoint calls this after it has verified the token
+          (mt/with-dynamic-fn-redefs [auth-identity/provider-string->keyword (fn [provider]
+                                                                               (set-active! user-id false)
+                                                                               (original provider))]
+            (enroll! 401 login))
+          (is (false? (t2/select-one-fn :is_active :model/User :id user-id)))
+          (is (= {:confirmed_at nil} (select-keys (totp-row user-id) [:confirmed_at]))))))))
 
 (deftest enrollment-at-login-without-remember-test
   (with-mfa-enforcement! :required
