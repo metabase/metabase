@@ -305,7 +305,7 @@ describe.each(TABLE_ITEM_FIXTURES)("$kind test overview page", (fixture) => {
     expect(await screen.findByText(/Last run failed/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "See all runs" })).toHaveAttribute(
       "href",
-      runsUrl,
+      Urls.stripSlugs(runsUrl),
     );
     expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",

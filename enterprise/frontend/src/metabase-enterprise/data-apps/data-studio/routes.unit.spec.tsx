@@ -151,7 +151,7 @@ describe("data app routes in Data Studio", () => {
 
     await waitFor(() =>
       expect(router?.location.pathname).toBe(
-        "/data-studio/apps/teams/questions/12",
+        "/data-studio/apps/teams/questions/12-teamlist",
       ),
     );
     expect(
@@ -192,7 +192,7 @@ describe("data app routes in Data Studio", () => {
     await userEvent.click(screen.getByText("addTeam"));
 
     expect(router?.location.pathname).toBe(
-      "/data-studio/apps/teams/actions/22",
+      "/data-studio/apps/teams/actions/22-addteam",
     );
     const definition = await screen.findByTestId("data-app-action-definition");
     expect(

@@ -27,9 +27,7 @@ export function DataAppQuestionsPage() {
         app={app}
         model="card"
         emptyMessage={t`No questions yet`}
-        getItemUrl={(cardId) =>
-          Urls.dataStudioDataAppQuestion(app.slug, cardId)
-        }
+        getItemUrl={(card) => Urls.dataStudioDataAppQuestion(app.slug, card)}
       />
     </PageContainer>
   );

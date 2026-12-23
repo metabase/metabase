@@ -32,7 +32,7 @@ export function PublishedTableNewMeasurePage() {
       table={table}
       breadcrumbs={<PublishedTableMeasureBreadcrumbs table={table} />}
       getSuccessUrl={(measure) =>
-        Urls.dataStudioPublishedTableMeasure(tableId, measure.id)
+        Urls.dataStudioPublishedTableMeasure(tableId, measure)
       }
     />
   );

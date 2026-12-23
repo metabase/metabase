@@ -5,6 +5,21 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
+(mr/def ::index-coordinate
+  [:map {:closed true}
+   [:engine :keyword]
+   [:lang-code :string]
+   [:version :string]])
+
+(mr/def ::rebuild-context
+  [:map {:closed true}
+   [:coordinate ::index-coordinate]
+   [:table :keyword]])
+
+(mr/def ::document-source
+  [:maybe [:or (ms/InstanceOfClass clojure.lang.IReduceInit)
+           (ms/InstanceOfClass clojure.lang.Seqable)]])
+
 (def ^:private properties
   "The schema of each property of a SearchIndexMetadata."
   {:id         ms/PositiveInt
