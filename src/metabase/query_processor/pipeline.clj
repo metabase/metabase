@@ -36,6 +36,11 @@
   []
   (canceled?* *canceled-chan*))
 
+(defn filter-stats-query?
+  "Whether `query` loads the stats of a filter value picker, see `POST /api/dataset/stats`."
+  [query]
+  (= (-> query :info :context) :filter-stats))
+
 (defn do-with-own-canceled-chan
   "Call `thunk` so that the query it runs cannot close a cancellation channel another query still needs.
 
@@ -124,7 +129,9 @@
                                                          ([] (rf))
                                                          ([acc]
                                                           (analytics/inc! :metabase-query-processor/query
-                                                                          {:driver driver/*driver* :status "success"})
+                                                                          {:driver   driver/*driver*
+                                                                           :status   "success"
+                                                                           :is-stats (boolean (::filter-stats? (meta metadata)))})
                                                           (some-> *canceled-chan* a/close!)
                                                           (rf acc))
                                                          ([acc row]
@@ -158,7 +165,9 @@
       nil)
     ;; Normal execution path
     (letfn [(respond [metadata reducible-rows]
-              (*reduce* rff metadata reducible-rows))]
+              (*reduce* rff
+                        (vary-meta metadata assoc ::filter-stats? (filter-stats-query? query))
+                        reducible-rows))]
       (try
         (*execute* driver/*driver* query respond)
         (catch Throwable e
