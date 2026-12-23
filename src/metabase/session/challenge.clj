@@ -78,9 +78,10 @@
     (try
       (->LoginToken jwt purpose user-id provider jti)
       (catch ExceptionInfo e
-        (if (= :recognitum/check-failed (:error (ex-data e)))
-          (throw (ex-info (tru "Authentication session expired. Please log in again.") {:status-code 401}))
-          (throw e))))))
+        (when-not (= :recognitum/check-failed (:error (ex-data e)))
+          (throw e))
+        (log/debugf "Refused MFA token: %s" (ex-message e))
+        (throw (ex-info (tru "Authentication session expired. Please log in again.") {:status-code 401}))))))
 
 (defn check-token
   "Returns `token` if it is a proven [[LoginToken]] for `purpose`, otherwise throws. Call it first in any function that

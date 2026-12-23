@@ -4,6 +4,7 @@
    [buddy.sign.jwt :as jwt]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.mfa.core :as mfa.core]
    [metabase-enterprise.mfa.enrollment :as enrollment]
    [metabase-enterprise.mfa.management :as mfa.management]
    [metabase-enterprise.mfa.totp :as totp]
@@ -13,6 +14,7 @@
    [metabase.channel.settings :as channel.settings]
    [metabase.request.core :as request]
    [metabase.session.api :as api.session]
+   [metabase.session.challenge :as session.challenge]
    [metabase.session.settings :as session.settings]
    [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
@@ -189,6 +191,22 @@
         (finally
           (t2/update! :model/User :id (mt/user->id :rasta) {:is_active true})
           (t2/delete! :model/AuthIdentity :user_id (mt/user->id :rasta) :provider "totp"))))))
+
+(deftest mfa-functions-refuse-unproven-tokens-test
+  (mt/with-premium-features #{:multi-factor-auth}
+    (let [user-id    (mt/user->id :rasta)
+          challenge  (session.challenge/verify-token (session.challenge/issue-challenge-token user-id :provider/password)
+                                                     "mfa-challenge")
+          enrollment (session.challenge/verify-token (session.challenge/issue-enrollment-token user-id :provider/password)
+                                                     "mfa-enrollment")]
+      (doseq [[label f wrong-purpose right-purpose] [["verify" #(mfa.core/verify-second-factor! % "000000") enrollment challenge]
+                                                     ["enroll" #(mfa.core/confirm-enrollment! % "000000") challenge enrollment]
+                                                     ["send"   mfa.core/send-mfa-email-otp! enrollment challenge]]]
+        (testing (str label " refuses a token for the other purpose")
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Expected a verified MFA login token" (f wrong-purpose))))
+        (testing (str label " refuses a plain map of the right claims")
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Expected a verified MFA login token"
+                                (f (into {} right-purpose)))))))))
 
 (deftest deactivated-user-cannot-verify-test
   (with-enrolled-rasta! [secret]
