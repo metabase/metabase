@@ -128,11 +128,11 @@
   "[[shared/show-chart-arg]] with the builder's own description: a value read goes to run_query as a new `query`, so
    a hidden build is only for a query that must be built here."
   (let [[k props schema] shared/show-chart-arg]
-    [k (assoc props :description (str "Pass true for a query the user should see: they asked to see the data, a list"
-                                      " or a chart. To read a query's values, pass it to `run_query` as `query`"
-                                      " instead of building it here, with `chart` if the user should see it too."
-                                      " Pass false only for a query that you must build"
-                                      " here but not show the user, for example a chart to put on a dashboard."))
+    [k (assoc props :description (str "Call this tool only for a query whose values your answer does not state, such as"
+                                      " a chart that the user asked you to plot. For a question that asks how many,"
+                                      " how much or which, pass it to `run_query` as `query` instead, with `chart` if"
+                                      " the user should see it too. Pass false to hide a query that you must build"
+                                      " here, for example a chart to put on a dashboard."))
      schema]))
 
 (def ^:private construct-notebook-query-args-schema
@@ -1553,7 +1553,7 @@
   "What the model is told `construct_notebook_query` is."
   (str
    "Construct and visualize a notebook query from a metric, model, or table. "
-   "Prefer it whenever a notebook query can answer the question; it takes an MBQL 5 query as a JSON object.\n"
+   "Prefer a notebook query to SQL whenever it can answer the question. Takes an MBQL 5 query as a JSON object.\n"
    "\n"
    "`title` is shown above the chart. `description` says in one or two sentences what the chart shows "
    "(metric, grouping, notable filter); if the chart is saved, the saved question keeps it."))

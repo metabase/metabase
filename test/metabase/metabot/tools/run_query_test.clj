@@ -1274,6 +1274,7 @@
     (testing "construct_notebook_query sends a value read to run_query, not to a hidden build"
       (let [description (declared #'tools/construct-notebook-query-tool)]
         (is (str/includes? description "pass it to `run_query` as `query`"))
+        (is (str/includes? description "Call this tool only for a query whose values your answer does not state"))
         (is (not (str/includes? description "read its values with run_query")))))
     (testing "the SQL tools keep a hidden build that run_query then reads by its ID"
       (is (str/includes? (declared #'tools/create-sql-query-tool) "read its values with run_query")))))
