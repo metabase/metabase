@@ -15,6 +15,7 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
+import { createSummarizedOrdersQuery } from "../../../Notebook/tests/orders-fixtures";
 import { PREVIEW_ROWS_LIMIT } from "../constants";
 
 import { getColumnPreviewData } from "./column-preview-data";
@@ -99,51 +100,7 @@ describe("getCustomColumnPreview", () => {
   });
 
   it("should keep the earlier stages with their filters, and have no primary key after a summary", () => {
-    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
-      stages: [
-        {
-          source: { type: "table", id: ORDERS_ID },
-          filters: [
-            {
-              type: "operator",
-              operator: ">",
-              args: [
-                { type: "column", name: "TOTAL" },
-                { type: "literal", value: 100 },
-              ],
-            },
-          ],
-          aggregations: [{ type: "operator", operator: "count", args: [] }],
-          breakouts: [{ type: "column", name: "CREATED_AT", unit: "month" }],
-        },
-        {
-          expressions: [
-            {
-              name: "Double count",
-              value: {
-                type: "operator",
-                operator: "*",
-                args: [
-                  { type: "column", name: "count" },
-                  { type: "literal", value: 2 },
-                ],
-              },
-            },
-            {
-              name: "Double count plus one",
-              value: {
-                type: "operator",
-                operator: "+",
-                args: [
-                  { type: "column", name: "Double count" },
-                  { type: "literal", value: 1 },
-                ],
-              },
-            },
-          ],
-        },
-      ],
-    });
+    const query = createSummarizedOrdersQuery();
 
     const preview = getPreview(query, 1);
 

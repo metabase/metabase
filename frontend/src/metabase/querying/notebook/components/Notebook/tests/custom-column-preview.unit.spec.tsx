@@ -43,7 +43,6 @@ import {
 } from "metabase-types/api/mocks";
 import {
   ORDERS,
-  ORDERS_ID,
   SAMPLE_DB_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
@@ -52,89 +51,12 @@ import { isObject } from "metabase-types/guards";
 import * as columnPreviewDataModule from "../../NotebookStep/NotebookStepPreview/CustomColumnPreview/column-preview-data";
 import { Notebook } from "../Notebook";
 
+import {
+  createOrdersQueryWithExpressions,
+  createSummarizedOrdersQuery,
+} from "./orders-fixtures";
+
 registerVisualizations();
-
-function createOrdersQuery() {
-  return Lib.createTestQuery(SAMPLE_PROVIDER, {
-    stages: [
-      {
-        source: { type: "table", id: ORDERS_ID },
-        expressions: [
-          {
-            name: "Tax plus one",
-            value: {
-              type: "operator",
-              operator: "+",
-              args: [
-                { type: "column", name: "TAX" },
-                { type: "literal", value: 1 },
-              ],
-            },
-          },
-          {
-            name: "Double subtotal",
-            value: {
-              type: "operator",
-              operator: "*",
-              args: [
-                { type: "column", name: "SUBTOTAL" },
-                { type: "literal", value: 2 },
-              ],
-            },
-          },
-        ],
-      },
-    ],
-  });
-}
-
-function createSummarizedOrdersQuery() {
-  return Lib.createTestQuery(SAMPLE_PROVIDER, {
-    stages: [
-      {
-        source: { type: "table", id: ORDERS_ID },
-        filters: [
-          {
-            type: "operator",
-            operator: ">",
-            args: [
-              { type: "column", name: "TOTAL" },
-              { type: "literal", value: 100 },
-            ],
-          },
-        ],
-        aggregations: [{ type: "operator", operator: "count", args: [] }],
-        breakouts: [{ type: "column", name: "CREATED_AT", unit: "month" }],
-      },
-      {
-        expressions: [
-          {
-            name: "Double count",
-            value: {
-              type: "operator",
-              operator: "*",
-              args: [
-                { type: "column", name: "count" },
-                { type: "literal", value: 2 },
-              ],
-            },
-          },
-          {
-            name: "Double count plus one",
-            value: {
-              type: "operator",
-              operator: "+",
-              args: [
-                { type: "column", name: "Double count" },
-                { type: "literal", value: 1 },
-              ],
-            },
-          },
-        ],
-      },
-    ],
-  });
-}
 
 const ORDER_LINES_ID = 100;
 const ORDER_LINES = { ORDER_ID: 1001, LINE: 1002, PRICE: 1003 };
@@ -310,7 +232,7 @@ describe("Notebook > custom column preview", () => {
       (index + 1) * 2,
     ]);
     const { updateQuestion } = setup({
-      query: createOrdersQuery(),
+      query: createOrdersQueryWithExpressions(),
       getDataset: () =>
         createDataset(
           [
@@ -481,7 +403,7 @@ describe("Notebook > custom column preview", () => {
 
   it("should show the error of a preview query that the user can't run", async () => {
     setup({
-      query: createOrdersQuery(),
+      query: createOrdersQueryWithExpressions(),
       getDataset: () =>
         createMockDataset({
           error: "You do not have permissions to run this query.",
@@ -503,7 +425,7 @@ describe("Notebook > custom column preview", () => {
 
   it("should show No results when the preview query returns no rows", async () => {
     setup({
-      query: createOrdersQuery(),
+      query: createOrdersQueryWithExpressions(),
       getDataset: () =>
         createDataset(
           [
@@ -530,7 +452,7 @@ describe("Notebook > custom column preview", () => {
 
   it("should show an error and keep the editor usable when the result has no column for a custom column", async () => {
     setup({
-      query: createOrdersQuery(),
+      query: createOrdersQueryWithExpressions(),
       getDataset: () =>
         createDataset(
           [
@@ -658,7 +580,7 @@ function getRefreshButton() {
 describe("Notebook > custom column preview > sample", () => {
   it("should show the same rows in the same order when the same result loads again", async () => {
     setup({
-      query: createOrdersQuery(),
+      query: createOrdersQueryWithExpressions(),
       getDataset: () =>
         createDataset(
           ORDERS_PREVIEW_COLUMNS,
@@ -693,7 +615,7 @@ describe("Notebook > custom column preview > refresh", () => {
   it("should dim the rows when the draft changes, and run the draft on Refresh", async () => {
     const responses = createPreviewResponses();
     const { updateQuestion } = setup({
-      query: createOrdersQuery(),
+      query: createOrdersQueryWithExpressions(),
       getDataset: responses.getDataset,
     });
 
@@ -753,7 +675,7 @@ describe("Notebook > custom column preview > refresh", () => {
   it("should keep the last rows dimmed while a run loads, and ignore its response after the draft changes", async () => {
     const responses = createPreviewResponses();
     const { waitForSettledRequests } = setup({
-      query: createOrdersQuery(),
+      query: createOrdersQueryWithExpressions(),
       getDataset: responses.getDataset,
     });
 
@@ -780,7 +702,7 @@ describe("Notebook > custom column preview > refresh", () => {
   it("should keep the preview stale after the formula is deleted, and ignore a pending response", async () => {
     const responses = createPreviewResponses();
     const { waitForSettledRequests } = setup({
-      query: createOrdersQuery(),
+      query: createOrdersQueryWithExpressions(),
       getDataset: responses.getDataset,
     });
 
@@ -800,7 +722,7 @@ describe("Notebook > custom column preview > refresh", () => {
   it("should show the newest run when an older response arrives last", async () => {
     const responses = createPreviewResponses();
     const { waitForSettledRequests } = setup({
-      query: createOrdersQuery(),
+      query: createOrdersQueryWithExpressions(),
       getDataset: responses.getDataset,
     });
 
@@ -817,7 +739,10 @@ describe("Notebook > custom column preview > refresh", () => {
 
   it("should show the last Run again when the preview opens after it was hidden", async () => {
     const responses = createPreviewResponses();
-    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+    setup({
+      query: createOrdersQueryWithExpressions(),
+      getDataset: responses.getDataset,
+    });
 
     await userEvent.click(screen.getByText("Double subtotal"));
     await runFormula("[Tax plus one] * 3");
@@ -845,7 +770,10 @@ describe("Notebook > custom column preview > refresh", () => {
 
   it("should keep a hidden preview hidden when the draft is discarded", async () => {
     const responses = createPreviewResponses();
-    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+    setup({
+      query: createOrdersQueryWithExpressions(),
+      getDataset: responses.getDataset,
+    });
 
     await userEvent.click(
       within(screen.getByTestId("step-expression-0-0")).getByTestId(
@@ -880,7 +808,10 @@ describe("Notebook > custom column preview > refresh", () => {
 
   it("should keep a preview that was opened again after a hide open when the draft is discarded", async () => {
     const responses = createPreviewResponses();
-    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+    setup({
+      query: createOrdersQueryWithExpressions(),
+      getDataset: responses.getDataset,
+    });
     const getPreviewButton = () =>
       within(screen.getByTestId("step-expression-0-0")).getByTestId(
         "step-preview-button",
@@ -918,7 +849,10 @@ describe("Notebook > custom column preview > refresh", () => {
 
   it("should reuse a pending request when the draft changes back to the same formula", async () => {
     const responses = createPreviewResponses();
-    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+    setup({
+      query: createOrdersQueryWithExpressions(),
+      getDataset: responses.getDataset,
+    });
 
     await userEvent.click(screen.getByText("Double subtotal"));
     await runFormula("[Tax plus one] * 3");
@@ -941,7 +875,7 @@ describe("Notebook > custom column preview > refresh", () => {
   it("should keep the draft after a failed run, and retry from the keyboard with the focus kept in the preview", async () => {
     const responses = createPreviewResponses();
     const { updateQuestion } = setup({
-      query: createOrdersQuery(),
+      query: createOrdersQueryWithExpressions(),
       getDataset: responses.getDataset,
     });
 
@@ -978,7 +912,10 @@ describe("Notebook > custom column preview > refresh", () => {
         ...ORDERS_PREVIEW_COLUMNS,
         createExpressionColumn(name),
       ]);
-    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+    setup({
+      query: createOrdersQueryWithExpressions(),
+      getDataset: responses.getDataset,
+    });
 
     await userEvent.click(
       screen.getByRole("button", { name: "Add a custom column" }),
@@ -1011,7 +948,10 @@ describe("Notebook > custom column preview > refresh", () => {
 
   it("should dim the rows that a Run opened when its column is renamed, and load the renamed column on Refresh", async () => {
     const responses = createPreviewResponses();
-    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+    setup({
+      query: createOrdersQueryWithExpressions(),
+      getDataset: responses.getDataset,
+    });
 
     await userEvent.click(screen.getByText("Double subtotal"));
     await userEvent.click(await getFormulaInput());
@@ -1052,7 +992,10 @@ describe("Notebook > custom column preview > refresh", () => {
 
   it("should run an edited draft when the preview button opens the preview", async () => {
     const responses = createPreviewResponses();
-    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+    setup({
+      query: createOrdersQueryWithExpressions(),
+      getDataset: responses.getDataset,
+    });
 
     await userEvent.click(screen.getByText("Double subtotal"));
     const input = await getFormulaInput();
@@ -1079,7 +1022,10 @@ describe("Notebook > custom column preview > refresh", () => {
 
   it("should dim the rows after a column is renamed, and load the renamed column on Refresh", async () => {
     const responses = createPreviewResponses();
-    setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
+    setup({
+      query: createOrdersQueryWithExpressions(),
+      getDataset: responses.getDataset,
+    });
 
     await userEvent.click(
       within(screen.getByTestId("step-expression-0-0")).getByTestId(
@@ -1127,7 +1073,7 @@ describe("Notebook > step preview > recovery", () => {
   });
 
   it("should offer Refresh on a filter preview after an earlier step changes, and load the changed query", async () => {
-    const ordersQuery = createOrdersQuery();
+    const ordersQuery = createOrdersQueryWithExpressions();
     const taxPlusOne = checkNotNull(
       Lib.filterableColumns(ordersQuery, 0).find(
         (column) =>
@@ -1190,7 +1136,7 @@ describe("Notebook > step preview > recovery", () => {
         throw new Error("Preview crash");
       });
     setup({
-      query: createOrdersQuery(),
+      query: createOrdersQueryWithExpressions(),
       getDataset: () => createOrdersPreviewDataset(1),
     });
 

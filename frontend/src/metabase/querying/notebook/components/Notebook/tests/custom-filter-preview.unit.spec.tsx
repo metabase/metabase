@@ -44,25 +44,9 @@ import { isObject } from "metabase-types/guards";
 
 import { Notebook } from "../Notebook";
 
+import { DISCOUNT_IS_POSITIVE, TOTAL_ABOVE_100 } from "./orders-fixtures";
+
 registerVisualizations();
-
-const DISCOUNT_IS_POSITIVE: TestFilterSpec = {
-  type: "operator",
-  operator: ">",
-  args: [
-    { type: "column", name: "DISCOUNT" },
-    { type: "literal", value: 0 },
-  ],
-};
-
-const TOTAL_ABOVE_100: TestFilterSpec = {
-  type: "operator",
-  operator: ">",
-  args: [
-    { type: "column", name: "TOTAL" },
-    { type: "literal", value: 100 },
-  ],
-};
 
 const SUBTOTAL_PLUS_TAX_ABOVE_100: TestFilterSpec = {
   type: "operator",

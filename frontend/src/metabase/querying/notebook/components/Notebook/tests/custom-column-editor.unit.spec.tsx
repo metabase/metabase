@@ -32,45 +32,17 @@ import {
 
 import { Notebook } from "../Notebook";
 
+import { createOrdersQueryWithExpressions } from "./orders-fixtures";
+
 registerVisualizations();
 
 const CLOSE_MODAL_TITLE = "Keep editing your custom expression?";
 const UNSAVED_CHANGES_MESSAGE =
   /The unsaved changes to the formula you're editing will be lost/;
 
-function createOrdersQuery({ withExpressions = false } = {}) {
+function createOrdersQuery() {
   return Lib.createTestQuery(SAMPLE_PROVIDER, {
-    stages: [
-      {
-        source: { type: "table", id: ORDERS_ID },
-        expressions: withExpressions
-          ? [
-              {
-                name: "Tax plus one",
-                value: {
-                  type: "operator",
-                  operator: "+",
-                  args: [
-                    { type: "column", name: "TAX" },
-                    { type: "literal", value: 1 },
-                  ],
-                },
-              },
-              {
-                name: "Double subtotal",
-                value: {
-                  type: "operator",
-                  operator: "*",
-                  args: [
-                    { type: "column", name: "SUBTOTAL" },
-                    { type: "literal", value: 2 },
-                  ],
-                },
-              },
-            ]
-          : [],
-      },
-    ],
+    stages: [{ source: { type: "table", id: ORDERS_ID } }],
   });
 }
 
@@ -302,7 +274,7 @@ describe("Notebook > custom column editor", () => {
 
   it("should close the preview of an unchanged column on Done, also one opened before the editor, and keep the preview of another step", async () => {
     const { onUpdateQuestion } = setup({
-      query: createOrdersQuery({ withExpressions: true }),
+      query: createOrdersQueryWithExpressions(),
     });
     const getDataStep = () => screen.getByTestId("step-data-0-0");
     for (const step of [getDataStep(), getExpressionStep()]) {
@@ -350,7 +322,7 @@ describe("Notebook > custom column editor", () => {
   });
 
   it("should show Done for an unchanged column and Run after an edit, and close it on Escape without asking", async () => {
-    setup({ query: createOrdersQuery({ withExpressions: true }) });
+    setup({ query: createOrdersQueryWithExpressions() });
 
     const input = await openColumn("Tax plus one");
     expect(input).toHaveValue("[Tax] + 1");
@@ -370,7 +342,7 @@ describe("Notebook > custom column editor", () => {
 
   it("should close an unchanged column on Done without running it or changing the question", async () => {
     const { onUpdateQuestion } = setup({
-      query: createOrdersQuery({ withExpressions: true }),
+      query: createOrdersQueryWithExpressions(),
     });
 
     await openColumn("Tax plus one");
@@ -383,7 +355,7 @@ describe("Notebook > custom column editor", () => {
 
   it("should ask before the open pill closes a changed column, also after Run, and close an unchanged one at once", async () => {
     const { onUpdateQuestion } = setup({
-      query: createOrdersQuery({ withExpressions: true }),
+      query: createOrdersQueryWithExpressions(),
     });
     const clickPill = () =>
       userEvent.click(within(getExpressionStep()).getByText("Tax plus one"));
@@ -417,7 +389,7 @@ describe("Notebook > custom column editor", () => {
 
   it("should close a column whose run edit was undone on Done, and drop the preview of that Run", async () => {
     const { onUpdateQuestion } = setup({
-      query: createOrdersQuery({ withExpressions: true }),
+      query: createOrdersQueryWithExpressions(),
     });
 
     const input = await openColumn("Tax plus one");
@@ -449,7 +421,7 @@ describe("Notebook > custom column editor", () => {
 
   it("should show Cancel for an emptied column, and keep its formula on Cancel", async () => {
     const { onUpdateQuestion } = setup({
-      query: createOrdersQuery({ withExpressions: true }),
+      query: createOrdersQueryWithExpressions(),
     });
 
     const input = await openColumn("Tax plus one");
@@ -504,7 +476,7 @@ describe("Notebook > custom column editor", () => {
   });
 
   it("should ask before opening another column with a changed draft, and open it after Discard", async () => {
-    setup({ query: createOrdersQuery({ withExpressions: true }) });
+    setup({ query: createOrdersQueryWithExpressions() });
 
     const input = await openColumn("Tax plus one");
     await typeFormula(input, "[Tax] + 2");
@@ -523,7 +495,7 @@ describe("Notebook > custom column editor", () => {
 
   it("should ask before removing the edited column with a changed draft", async () => {
     const { getExpressionNames } = setup({
-      query: createOrdersQuery({ withExpressions: true }),
+      query: createOrdersQueryWithExpressions(),
     });
 
     const input = await openColumn("Tax plus one");
@@ -563,7 +535,7 @@ describe("Notebook > custom column editor", () => {
   it("should ask before removing the step of a changed draft, and remove it once after Discard", async () => {
     const onVisualize = jest.fn();
     const { onUpdateQuestion, getExpressionNames } = setup({
-      query: createOrdersQuery({ withExpressions: true }),
+      query: createOrdersQueryWithExpressions(),
       onVisualize,
     });
 
@@ -599,7 +571,7 @@ describe("Notebook > custom column editor", () => {
 
   it("should remove other columns at once, and ask before removing the last column of a step with a changed draft", async () => {
     const { getExpressionNames } = setup({
-      query: createOrdersQuery({ withExpressions: true }),
+      query: createOrdersQueryWithExpressions(),
     });
 
     const input = await openNewColumnInStep();
@@ -710,7 +682,7 @@ describe("Notebook > custom column editor", () => {
   });
 
   it("should put the preview back on the saved query after Cancel", async () => {
-    setup({ query: createOrdersQuery({ withExpressions: true }) });
+    setup({ query: createOrdersQueryWithExpressions() });
 
     await userEvent.click(
       within(getExpressionStep()).getByTestId("step-preview-button"),
@@ -872,7 +844,7 @@ describe("Notebook > custom column editor > preview", () => {
     expect(screen.queryByText("First run")).not.toBeInTheDocument();
   });
   it("should show the last Run again on Mod+Enter, and run the formula again after the query changes", async () => {
-    setup({ query: createOrdersQuery({ withExpressions: true }) });
+    setup({ query: createOrdersQueryWithExpressions() });
 
     const input = await openColumn("Tax plus one");
     await typeFormula(input, "50 + 3");
