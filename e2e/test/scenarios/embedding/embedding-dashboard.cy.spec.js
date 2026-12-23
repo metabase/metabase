@@ -1488,6 +1488,12 @@ describe("scenarios > embedding > dashboard appearance", () => {
       H.modal().within(() => {
         cy.findByRole("tab", { name: "Look and Feel" }).click();
 
+        cy.log("wait for the dashboard to rewrite the hash on load");
+        // On load the dashboard rewrites the URL hash. If we click "Dark" right before that, `theme=night` gets lost
+        cy.get("iframe")
+          .its("0.contentWindow.location.hash")
+          .should("include", "bordered&titled");
+
         cy.log("wait until we are at the night theme");
         cy.findByLabelText("Dark").click({ force: true });
         H.getIframeBody()
