@@ -3,6 +3,7 @@
   saved."
   (:require
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.adhoc :as data-testing.adhoc]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
@@ -753,3 +754,411 @@
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"check-readable reached"
                                     (data-testing.runner/run-adhoc-test! :transform transform definition
                                                                          (atom {})))))))))))
+
+;;; ------------------------------- content that only the archive holds -------------------------------
+
+(defn- people-ref
+  "The portable ref of the test-data table `table-name`, the people table by default, or of its column `column`."
+  ([] (people-ref (:name (data-testing.test-util/table-ref :people))))
+  ([table-name]
+   [(:name (mt/db)) (:schema (data-testing.test-util/table-ref :people)) table-name])
+  ([table-name column]
+   ["field" {} (conj (people-ref table-name) column)]))
+
+(defn- mbql-stage
+  "An exported MBQL query of the test database with the one stage `stage`."
+  [stage]
+  {:lib/type "mbql/query" :database (:name (mt/db)) :stages [(assoc stage :lib/type "mbql.stage/mbql")]})
+
+(defn- named-people-stage
+  "The stage that reads the id and name of the people of the table `table-name` with a name."
+  [table-name]
+  {:source-table (people-ref table-name)
+   :fields       [(people-ref table-name "id") (people-ref table-name "name")]
+   :filters      [["not-null" {} (people-ref table-name "name")]]})
+
+(defn- card-entity
+  "A Card of `card-type` with the exported `query`, as an export writes it."
+  [eid card-type query]
+  {:name                   eid
+   :entity_id              eid
+   :creator_id             "someone@example.com"
+   :type                   card-type
+   :display                "table"
+   :dataset_query          query
+   :visualization_settings {}
+   :parameters             []
+   :parameter_mappings     []
+   :serdes/meta            [{:model "Card"}]})
+
+(defn- definition-entity
+  "A Measure or Segment, of `model`, with the exported `definition`, as an export writes it."
+  [model eid definition]
+  {:name eid :entity_id eid :creator_id "someone@example.com" :definition definition :serdes/meta [{:model model}]})
+
+(defn- query-transform
+  "A Transform with the exported `query`, writing the table `target-name`, as an export writes it."
+  [eid target-name query]
+  (assoc (transform-entity)
+         :name      eid
+         :entity_id eid
+         :source    {:type "query" :query query}
+         :target    {:type     "table"
+                     :database (:name (mt/db))
+                     :schema   (:schema (data-testing.test-util/table-ref :people))
+                     :name     target-name}))
+
+(defn- people-count-expectation
+  "An expectation that the output is one row, `n` in the column `column`."
+  [column n]
+  {:type    "equals"
+   :name    "count"
+   :format  "rows"
+   :columns [{:name column :cast_type (first (data-testing.test-util/cast-types))}]
+   :rows    [{column n}]})
+
+(defn- archive-content-cases
+  "Each case of content that only the archive holds, by name: the archive files of its transform and the content it
+  uses, and its test of that transform, with Ann and a person without a name as the people."
+  []
+  (let [people     (people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])
+        people-tbl (:name (data-testing.test-util/table-ref :people))
+        snippet    "has a name"]
+    {"question" {:files {"collections/c/question.yaml" (card-entity "adhocArchiveQuestion1" "question"
+                                                                    (mbql-stage (named-people-stage people-tbl)))}
+                 :query (mbql-stage {:source-card "adhocArchiveQuestion1"})
+                 :test  [[people] [(only-ann)]]}
+     "model"    {:files {"collections/c/model.yaml" (card-entity "adhocArchiveModel0001" "model"
+                                                                 (mbql-stage (named-people-stage people-tbl)))}
+                 :query (mbql-stage {:source-card "adhocArchiveModel0001"})
+                 :test  [[people] [(only-ann)]]}
+     "nested"   {:files {"collections/c/inner.yaml" (card-entity "adhocArchiveInner0001" "model"
+                                                                 (mbql-stage (named-people-stage people-tbl)))
+                         "collections/c/outer.yaml" (card-entity "adhocArchiveOuter0001" "question"
+                                                                 (mbql-stage {:source-card "adhocArchiveInner0001"}))}
+                 :query (mbql-stage {:source-card "adhocArchiveOuter0001"})
+                 :test  [[people] [(only-ann)]]}
+     "metric"   {:files {"collections/c/metric.yaml" (card-entity "adhocArchiveMetric001" "metric"
+                                                                  (mbql-stage {:source-table (people-ref)
+                                                                               :aggregation  [["count" {}]]}))}
+                 :query (mbql-stage {:source-table (people-ref) :aggregation [["metric" {} "adhocArchiveMetric001"]]})
+                 :test  [[people] [(people-count-expectation "count" 2)]]}
+     "segment"  {:files {"databases/d/segment.yaml" (definition-entity "Segment" "adhocArchiveSegment01"
+                                                      (mbql-stage {:source-table (people-ref)
+                                                                   :filters [["not-null" {} (people-ref people-tbl "name")]]}))}
+                 :query (mbql-stage {:source-table (people-ref)
+                                     :fields       [(people-ref people-tbl "id") (people-ref people-tbl "name")]
+                                     :filters      [["segment" {} "adhocArchiveSegment01"]]})
+                 :test  [[people] [(only-ann)]]}
+     "measure"  {:files {"databases/d/measure.yaml" (definition-entity "Measure" "adhocArchiveMeasure01"
+                                                      (mbql-stage {:source-table (people-ref)
+                                                                   :aggregation  [["count" {}]]}))}
+                 :query (mbql-stage {:source-table (people-ref) :aggregation [["measure" {} "adhocArchiveMeasure01"]]})
+                 :test  [[people] [(people-count-expectation "count" 2)]]}
+     "snippet"  {:files {"collections/snippets/s.yaml" {:name          snippet
+                                                        :entity_id     "adhocArchiveSnippet01"
+                                                        :creator_id    "someone@example.com"
+                                                        :content       "name IS NOT NULL"
+                                                        :template_tags {}
+                                                        :serdes/meta   [{:model "NativeQuerySnippet"}]}}
+                 :query {:lib/type "mbql/query"
+                         :database (:name (mt/db))
+                         :stages   [{:lib/type      "mbql.stage/native"
+                                     :native        (str "SELECT id, name FROM "
+                                                         (data-testing.test-util/qualified :people)
+                                                         " WHERE {{snippet: " snippet "}}")
+                                     :template-tags {(str "snippet: " snippet)
+                                                     {:type         "snippet"
+                                                      :name         (str "snippet: " snippet)
+                                                      :display-name "Snippet"
+                                                      :snippet-name snippet
+                                                      :snippet-id   "adhocArchiveSnippet01"}}}]}
+                 :test  [[people] [(only-ann)]]}
+     ;; MBQL over the table that another archive transform writes, which this instance does not have.
+     "target"   {:files {"collections/transforms/writes_named.yaml" (query-transform "adhocArchiveWriter001" "adhoc_named"
+                                                                                     (:query (:source (transform-entity))))}
+                 :query (mbql-stage (named-people-stage "adhoc_named"))
+                 :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
+                                                :name   "adhoc_named"})]
+                         [(only-ann)]]}
+     ;; Another table than the people table that this instance has: names are exact, as an import reads them.
+     "spaced-target"  (let [spaced (str people-tbl " ")]
+                        {:files {"collections/transforms/writes_spaced.yaml"
+                                 (query-transform "adhocArchiveWriter003" spaced (:query (:source (transform-entity))))}
+                         :query (mbql-stage (named-people-stage spaced))
+                         :test  [[(assoc-in people [:table :name] spaced)] [(only-ann)]]})
+     "card-on-target" {:files {"collections/transforms/writes_named.yaml"
+                               (query-transform "adhocArchiveWriter001" "adhoc_named"
+                                                (:query (:source (transform-entity))))
+                               "collections/c/on_target.yaml"
+                               (card-entity "adhocArchiveOnTarget1" "question"
+                                            (mbql-stage (named-people-stage "adhoc_named")))}
+                       :query (mbql-stage {:source-card "adhocArchiveOnTarget1"})
+                       :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
+                                                      :name   "adhoc_named"})]
+                               [(only-ann)]]}
+     ;; A snippet that reads an archive card through a card tag, whose name embeds the card's entity id.
+     "snippet-card"   (let [tag (str "#adhocSnipCard00000001-named")]
+                        {:files {"collections/c/snip_card.yaml"
+                                 (card-entity "adhocSnipCard00000001" "question"
+                                              (mbql-stage (named-people-stage people-tbl)))
+                                 "collections/snippets/named.yaml"
+                                 {:name          "named people"
+                                  :entity_id     "adhocSnippetCard00001"
+                                  :creator_id    "someone@example.com"
+                                  :content       (str "SELECT id, name FROM {{" tag "}} AS named")
+                                  :template_tags {tag {:type         "card"
+                                                       :name         tag
+                                                       :display-name "Named"
+                                                       :card-id      "adhocSnipCard00000001"}}
+                                  :serdes/meta   [{:model "NativeQuerySnippet"}]}}
+                         :query {:lib/type "mbql/query"
+                                 :database (:name (mt/db))
+                                 :stages   [{:lib/type      "mbql.stage/native"
+                                             :native        "SELECT id, name FROM ({{snippet: named people}}) AS t"
+                                             ;; As an export writes it: with the card tag of the snippet too.
+                                             :template-tags {"snippet: named people"
+                                                             {:type         "snippet"
+                                                              :name         "snippet: named people"
+                                                              :display-name "Named people"
+                                                              :snippet-name "named people"
+                                                              :snippet-id   "adhocSnippetCard00001"}
+                                                             tag
+                                                             {:type         "card"
+                                                              :name         tag
+                                                              :display-name "Named"
+                                                              :card-id      "adhocSnipCard00000001"}}}]}
+                         :test  [[people] [(only-ann)]]})
+     ;; The target of the transform that writes the table leaves out its database, as the external schema allows.
+     "target-no-db"   {:files {"collections/transforms/writes_named_2.yaml"
+                               (update (query-transform "adhocArchiveWriter002" "adhoc_named_2"
+                                                        (:query (:source (transform-entity))))
+                                       :target dissoc :database)}
+                       :query (mbql-stage (named-people-stage "adhoc_named_2"))
+                       :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
+                                                      :name   "adhoc_named_2"})]
+                               [(only-ann)]]}
+     ;; A segment whose definition is the MBQL 4 query of an older export.
+     "legacy-segment" {:files {"databases/d/legacy_segment.yaml"
+                               (definition-entity "Segment" "adhocLegacySegment001"
+                                 {:database (:name (mt/db))
+                                  :type     "query"
+                                  :query    {:source-table (people-ref)
+                                             :filter       ["not-null"
+                                                            ["field" (conj (people-ref) "name") nil]]}})}
+                       :query (mbql-stage {:source-table (people-ref)
+                                           :fields       [(people-ref people-tbl "id") (people-ref people-tbl "name")]
+                                           :filters      [["segment" {} "adhocLegacySegment001"]]})
+                       :test  [[people] [(only-ann)]]}}))
+
+(defn- archive-content-archive
+  "The archive of `cases`: each case's files, and a transform of its query with its test, both named by the case."
+  [cases]
+  (into {}
+        (mapcat (fn [[case-name {:keys [files query] [inputs expectations] :test}]]
+                  (let [eid (fn [prefix] (subs (str prefix (str/replace case-name "-" "") "000000000000000000000") 0 21))]
+                    (concat files
+                            {(str "collections/transforms/" case-name ".yaml")
+                             (query-transform (eid "adhocUses") (str "adhoc_uses_" case-name) query)
+                             (str "collections/transforms/" case-name "/test.yaml")
+                             (test-entity (eid "adhocTest") (eid "adhocUses") inputs expectations)}))))
+        cases))
+
+(deftest adhoc-run-archive-content-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+      (let [cases   (archive-content-cases)
+            broken  (mbql-stage (named-people-stage "no_such_table"))
+            archive (merge (archive-content-archive cases)
+                           ;; Two cards on a table nobody has: one a transform uses, and one nothing uses.
+                           (archive-content-archive
+                            {"broken" {:files {"collections/c/broken.yaml"
+                                               (card-entity "adhocArchiveBroken001" "question" broken)
+                                               "collections/c/unused.yaml"
+                                               (card-entity "adhocArchiveUnused001" "question" broken)}
+                                       :query (mbql-stage {:source-card "adhocArchiveBroken001"})
+                                       :test  [[(people-input [{"id" 1 "name" "Ann"}])] [(only-ann)]]}}))
+            counts  #(assoc (row-counts)
+                            :cards    (t2/count :model/Card)
+                            :segments (t2/count :model/Segment)
+                            :measures (t2/count :model/Measure)
+                            :snippets (t2/count :model/NativeQuerySnippet))
+            before  (counts)
+            meta    (metadata-rows)
+            {:keys [results]} (post-archive :crowberto 200 archive)]
+        (doseq [case-name (keys cases)]
+          (testing (str "a transform that uses a " case-name " that only the archive holds runs, and its test passes, "
+                        "though the archive holds a card that does not import and that nothing uses")
+            (is (=? {:status "passed"}
+                    (some #(when (= (str "collections/transforms/" case-name "/test.yaml") (:file %)) %) results)))))
+        (testing "a transform that uses an archive card that does not import is refused, with the import's message"
+          (is (=? {:status "refused"
+                   :error  {:message #"(?s).*No table found matching portable FK.*no_such_table.*"}}
+                  (some #(when (= "collections/transforms/broken/test.yaml" (:file %)) %) results))))
+        (testing "saves nothing, and leaves the metadata as it was"
+          (is (= before (counts)))
+          (is (= meta (metadata-rows))))))))
+
+(deftest adhoc-run-sensitive-column-without-archive-content-test
+  (testing "a transform that uses no archive content resolves on this instance alone, so it can read a sensitive column"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              archive    (archive-content-archive
+                          {"sensitive" {:files {}
+                                        :query (mbql-stage (named-people-stage people-tbl))
+                                        :test  [[(people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])]
+                                                [(only-ann)]]}})]
+          (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:visibility_type "sensitive"}
+            (is (=? {:status "passed" :results [{:status "passed"}]}
+                    (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-archive-target-on-instance-test
+  (testing (str "a table that an archive transform writes and this instance already has is the instance's, so a "
+                "transform that reads a sensitive column of it imports against this instance alone, and passes")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              archive    (archive-content-archive
+                          {"reads-people" {:files {"collections/transforms/writes_people.yaml"
+                                                   (query-transform "adhocWritesPeople0001" people-tbl
+                                                                    (:query (:source (transform-entity))))}
+                                           :query (mbql-stage (named-people-stage people-tbl))
+                                           :test  [[(people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])]
+                                                   [(only-ann)]]}})]
+          (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:visibility_type "sensitive"}
+            (is (=? {:results [{:entity_id "adhocTestreadspeople0" :status "passed"}]}
+                    (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-archive-content-first-test
+  (testing "an archive card is read before this instance's card with the same entity id"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [{:strs [question]} (archive-content-cases)
+              archive            (archive-content-archive {"question" question})]
+          (mt/with-temp [:model/Card _ {:entity_id     "adhocArchiveQuestion1"
+                                        :database_id   (mt/id)
+                                        :dataset_query (lib/query (mt/metadata-provider)
+                                                                  (lib.metadata/table (mt/metadata-provider)
+                                                                                      (mt/id :people)))}]
+            (is (=? {:status "passed" :results [{:status "passed"}]}
+                    (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-unimportable-segment-and-measure-test
+  (testing (str "archive content on a table that nobody has: a card is imported when the subject compiles, so its test "
+                "is refused; a segment's or measure's table is looked up when the transform imports, so its test is an "
+                "error, as for a transform that names a missing table")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              no-table   {:source-table (people-ref "no_such_table")}
+              people     [(people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])]
+              archive    (archive-content-archive
+                          {"card"    {:files {"collections/c/broken.yaml"
+                                              (card-entity "adhocNoTableCard00001" "question" (mbql-stage no-table))}
+                                      :query (mbql-stage {:source-card "adhocNoTableCard00001"})
+                                      :test  [people [(only-ann)]]}
+                           "segment" {:files {"databases/d/segment.yaml"
+                                              (definition-entity "Segment" "adhocNoTableSegment01"
+                                                (mbql-stage (assoc no-table :filters
+                                                                   [["not-null" {} (people-ref "no_such_table" "name")]])))}
+                                      :query (mbql-stage (assoc (named-people-stage people-tbl)
+                                                                :filters [["segment" {} "adhocNoTableSegment01"]]))
+                                      :test  [people [(only-ann)]]}
+                           "measure" {:files {"databases/d/measure.yaml"
+                                              (definition-entity "Measure" "adhocNoTableMeasure01"
+                                                (mbql-stage (assoc no-table :aggregation [["count" {}]])))}
+                                      :query (mbql-stage {:source-table (people-ref)
+                                                          :aggregation  [["measure" {} "adhocNoTableMeasure01"]]})
+                                      :test  [people [(people-count-expectation "count" 2)]]}})
+              {:keys [results]} (post-archive :crowberto 200 archive)
+              result-for #(some (fn [r] (when (= (str "collections/transforms/" % "/test.yaml") (:file r)) r)) results)]
+          (is (=? {:status "refused"
+                   :error  {:error_code "transform-test.uncompilable-subject"
+                            :message    #"(?s).*No table found matching portable FK.*no_such_table.*"}}
+                  (result-for "card")))
+          (doseq [content ["segment" "measure"]]
+            (testing content
+              (is (=? {:status "error"
+                       :error  {:message #"(?s).*No table found matching portable FK.*no_such_table.*"}}
+                      (result-for content))))))))))
+
+(deftest adhoc-run-archive-table-has-new-column-test
+  (testing (str "a table that an archive transform writes and this instance has is this instance's, with its columns: "
+                "a transform whose MBQL reads a column that only the archive's version adds is an error (a limit)")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [{:keys [schema]} (data-testing.test-util/table-ref :people)
+              archive {"collections/transforms/writer.yaml"
+                       (query-transform "adhocNewColumnWriter1" "adhoc_new_column"
+                                        {:lib/type "mbql/query"
+                                         :database (:name (mt/db))
+                                         :stages   [{:lib/type "mbql.stage/native"
+                                                     :native   (str "SELECT id, name FROM "
+                                                                    (data-testing.test-util/qualified :people))}]})
+                       "collections/transforms/reader.yaml"
+                       (query-transform "adhocNewColumnReader1" "adhoc_new_column_reader"
+                                        (mbql-stage (named-people-stage "adhoc_new_column")))
+                       "collections/transforms/reader/test.yaml"
+                       (test-entity "adhocNewColumnTest001" "adhocNewColumnReader1"
+                                    [(assoc (people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])
+                                            :table {:schema schema :name "adhoc_new_column"})]
+                                    [(only-ann)])}]
+          (testing "control: this instance does not have the table, so the archive serves it with the declared columns"
+            (is (=? {:status "passed" :results [{:entity_id "adhocNewColumnTest001" :status "passed"}]}
+                    (post-archive :crowberto 200 archive))))
+          (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :schema schema :name "adhoc_new_column" :active true}
+                         :model/Field _ {:table_id      table-id
+                                         :name          "id"
+                                         :base_type     :type/Integer
+                                         :database_type "int4"}]
+            (is (=? {:results [{:entity_id "adhocNewColumnTest001"
+                                :status    "error"
+                                :error     {:message #"Field .*adhoc_new_column.*name.* was not found"}}]}
+                    (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-binned-archive-table-column-test
+  (testing (str "a transform that bins a numeric column of a table that only the archive has is refused, as that "
+                "table has no column statistics (a limit); the same query over a synced table passes")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [{:keys [schema] people-tbl :name} (data-testing.test-util/table-ref :people)
+              columns   [(first (data-testing.test-util/id+name)) {:name "latitude" :cast_type "DOUBLE PRECISION"}]
+              rows      [{"id" 1 "latitude" 10.5} {"id" 2 "latitude" 40.25}]
+              latitude  #(people-ref % "latitude")
+              case-of   (fn [table-name out filters]
+                          {:files {}
+                           :query (mbql-stage (cond-> {:source-table (people-ref table-name)
+                                                       :aggregation  [["count" {}]]
+                                                       :breakout     [(assoc (latitude table-name)
+                                                                             1 {:binning {:strategy "num-bins"
+                                                                                          :num-bins 10}})]}
+                                                filters (assoc :filters (filters (latitude table-name)))))
+                           :test  [[{:table {:schema schema :name table-name} :format "rows" :columns columns
+                                     :rows rows}]
+                                   [{:type "empty"
+                                     :name "each person is in one bin"
+                                     :sql  (str "SELECT SUM(\"count\") FROM " (data-testing.test-util/qualified schema out)
+                                                " HAVING SUM(\"count\") <> 2")}]]})
+              archive   (merge {"collections/transforms/writer.yaml"
+                                (query-transform "adhocBinWriter0000001" "adhoc_located"
+                                                 {:lib/type "mbql/query"
+                                                  :database (:name (mt/db))
+                                                  :stages   [{:lib/type "mbql.stage/native"
+                                                              :native   (str "SELECT id, latitude FROM "
+                                                                             (data-testing.test-util/qualified :people))}]})}
+                               (archive-content-archive
+                                {"synced"   (case-of people-tbl "adhoc_uses_synced" nil)
+                                 "target"   (case-of "adhoc_located" "adhoc_uses_target" nil)
+                                 "bounded"  (case-of "adhoc_located" "adhoc_uses_bounded"
+                                                     (fn [col] [[">=" {} col 0] ["<=" {} col 90]]))}))
+              {:keys [results]} (post-archive :crowberto 200 archive)
+              result-of #(some (fn [r] (when (= (str "collections/transforms/" % "/test.yaml") (:file r)) r)) results)]
+          (testing "control: the same query over a synced table"
+            (is (=? {:status "passed"} (result-of "synced"))))
+          (is (=? {:status "refused"
+                   :error  {:error_code "transform-test.uncompilable-subject"
+                            :message    #"(?s).*Unable to bin Field without a min/max value.*"}}
+                  (result-of "target")))
+          (testing "filters that give the column a minimum and a maximum in the same stage let it bin"
+            (is (=? {:status "passed"} (result-of "bounded")))))))))
