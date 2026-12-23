@@ -85,6 +85,12 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.signInAsNormalUser();
     });
 
+    function getOrderIds({ cols, rows }: Dataset["data"]) {
+      const index = cols.findIndex((column) => column.id === ORDERS.ID);
+      expect(index).to.be.at.least(0);
+      return rows.map((row) => Number(row[index])).sort((a, b) => a - b);
+    }
+
     it("restricts matching and excluded rows in a custom filter preview to the sandbox", () => {
       cy.viewport(1280, 1100);
       H.openOrdersTable();
@@ -94,14 +100,11 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       });
       cy.get<Interception<unknown, Dataset>>("@dataset").then(
         ({ response }) => {
-          const { cols, rows } = checkNotNull(response).body.data;
-          const idColumn = cols.findIndex((column) => column.id === ORDERS.ID);
-          expect(idColumn).to.be.at.least(0);
-          const allowed = rows
-            .map((row) => Number(row[idColumn]))
-            .sort((a, b) => a - b);
+          const allowed = getOrderIds(checkNotNull(response).body.data);
           expect(allowed).to.have.length(10);
           const threshold = allowed[4];
+          const excluded = allowed.filter((id) => id <= threshold);
+          const matching = allowed.filter((id) => id > threshold);
 
           H.openNotebook();
           H.filter({ mode: "notebook" });
@@ -111,16 +114,10 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
           H.runNotebookExpression();
           cy.wait(["@preview", "@preview"]).then(
             (requests: Interception<unknown, Dataset>[]) => {
-              const ids = requests.flatMap((request) => {
-                const data = checkNotNull(request.response).body.data;
-                const index = data.cols.findIndex(
-                  (column) => column.id === ORDERS.ID,
-                );
-                expect(index).to.be.at.least(0);
-                expect(data.rows).to.have.length(5);
-                return data.rows.map((row) => row[index]);
-              });
-              expect(ids).to.have.members(allowed);
+              const batches = requests.map(({ response }) =>
+                getOrderIds(checkNotNull(response).body.data),
+              );
+              expect(batches).to.have.deep.members([matching, excluded]);
             },
           );
           cy.findByTestId("custom-column-preview-table").within(() => {
@@ -133,8 +130,12 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
             }
           });
           H.doneNotebookExpression();
-          H.visualize();
-          H.assertQueryBuilderRowCount(5);
+          H.visualize((response) => {
+            expect(getOrderIds(checkNotNull(response).body.data)).to.deep.equal(
+              matching,
+            );
+          });
+          H.assertQueryBuilderRowCount(matching.length);
           H.assertDatasetReqIsSandboxed({
             columnId: ORDERS.USER_ID,
             columnAssertion: Number(ATTRIBUTE_VALUE),

@@ -1,3 +1,5 @@
+import { queryAllByRole } from "@testing-library/dom";
+
 import { popover } from "e2e/support/helpers/e2e-ui-elements-helpers";
 
 import { codeMirrorHelpers } from "./e2e-codemirror-helpers";
@@ -11,8 +13,8 @@ export function expressionEditorTextfield() {
 }
 
 export function setFormula(formula: string) {
-  CustomExpressionEditor.selectAll();
   expressionEditorWidget().within(() => {
+    CustomExpressionEditor.selectAll();
     CustomExpressionEditor.paste(formula);
   });
 }
@@ -50,25 +52,33 @@ export function applyNotebookExpression({
   doneNotebookExpression();
 }
 
-/** One key or grouping, two inputs and the calculated result. */
+export function getExpressionPreviewRows() {
+  return cy
+    .findByTestId("custom-column-preview-table")
+    .findAllByRole("row")
+    .should("have.length.greaterThan", 1)
+    .and("be.visible")
+    .then(($rows) =>
+      $rows
+        .toArray()
+        .map((row) =>
+          queryAllByRole(row, "gridcell").map((cell) => cell.innerText.trim()),
+        )
+        .filter((cells) => cells.length > 0),
+    );
+}
+
 export function assertCalculatedPreview(
   calculate: (first: number, second: number) => number,
 ) {
-  cy.findByTestId("custom-column-preview-table")
-    .findAllByRole("row")
-    .should(($rows) => {
-      const row = $rows
-        .toArray()
-        .find((row) => row.querySelector('[role="gridcell"]'));
-      const cells = Array.from(
-        row?.querySelectorAll('[role="gridcell"]') ?? [],
-      );
-      expect(cells).to.have.length(4);
-      const [, first, second, result] = cells.map((cell) =>
-        Number(cell.textContent?.replace(/[$,]/g, "")),
-      );
-      expect(result).to.be.closeTo(calculate(first, second), 0.01);
+  getExpressionPreviewRows().then(([row]) => {
+    expect(row).to.have.length(4);
+    const [first, second, result] = row.slice(1).map((text) => {
+      expect(text).not.to.be.empty;
+      return Number(text.replace(/[$,]/g, ""));
     });
+    expect(result).to.be.closeTo(calculate(first, second), 0.01);
+  });
 }
 
 export function openExpressionList() {
@@ -165,8 +175,7 @@ export const CustomExpressionEditor = codeMirrorHelpers(
     completion(name: string) {
       return CustomExpressionEditor.completions()
         .findAllByRole("option")
-        .contains(name)
-        .first();
+        .contains(name);
     },
     readyCompletion(name: string) {
       CustomExpressionEditor.completion(name).should("be.visible");

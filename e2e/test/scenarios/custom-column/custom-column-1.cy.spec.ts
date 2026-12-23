@@ -54,9 +54,7 @@ describe("scenarios > question > custom column", () => {
       name: "If",
     });
     H.getNotebookStep("expression").button("Filter").click();
-    H.clauseStepPopover().within(() => {
-      cy.findByText("If").click();
-    });
+    H.clauseStepPopover().findByText("If").click();
     H.selectFilterOperator("Is");
     H.clauseStepPopover().within(() => {
       cy.findByPlaceholderText("Enter some text").type("Other");
@@ -101,14 +99,16 @@ describe("scenarios > question > custom column", () => {
     H.addCustomColumn();
     H.openExpressionList().within(() => {
       cy.findByText("Snippets").click();
-      cy.findByText("Multiply two columns").click();
+      cy.findByRole("button", { name: /^Multiply two columns/ }).click();
     });
     H.CustomExpressionEditor.readyCompletion("Tax").click();
     H.CustomExpressionEditor.value().should("contain", "[Tax] * [Number 2]");
     cy.realPress("Tab");
     H.CustomExpressionEditor.readyCompletion("Total").click();
     H.CustomExpressionEditor.value().should("contain", "[Tax] * [Total]");
-    H.getNotebookStep("expression").findByTestId("expression-pill").click();
+    H.getNotebookStep("expression")
+      .findByRole("group", { current: true })
+      .click();
     H.modal().button("Keep editing").click();
     H.CustomExpressionEditor.value().should("contain", "[Tax] * [Total]");
     H.renameExpressionPill("Tax product");
@@ -127,11 +127,19 @@ describe("scenarios > question > custom column", () => {
   });
 
   it("keeps references after a rename and protects a dependent draft before removal", () => {
-    H.openOrdersTable({ mode: "notebook" });
-    H.addCustomColumn();
-    H.applyNotebookExpression({ formula: "[Subtotal] * 2", name: "Doubled" });
-    H.getNotebookStep("expression").icon("add").click();
-    H.applyNotebookExpression({ formula: "[Doubled] + 1", name: "Adjusted" });
+    H.createQuestion(
+      {
+        query: {
+          "source-table": ORDERS_ID,
+          expressions: {
+            Doubled: ["*", ["field", ORDERS.SUBTOTAL, null], 2],
+            Adjusted: ["+", ["expression", "Doubled"], 1],
+          },
+        },
+      },
+      { visitQuestion: true },
+    );
+    H.openNotebook();
     H.getNotebookStep("expression").findByText("Doubled").dblclick();
     cy.findByRole("textbox", { name: "Rename Doubled" })
       .clear()
@@ -145,7 +153,7 @@ describe("scenarios > question > custom column", () => {
     H.runNotebookExpression();
     H.doneNotebookExpression();
     H.visualize();
-    H.saveQuestion("Renamed expressions");
+    H.saveSavedQuestion();
     cy.reload();
     H.openNotebook();
     H.getNotebookStep("expression").findByText("Adjusted").click();

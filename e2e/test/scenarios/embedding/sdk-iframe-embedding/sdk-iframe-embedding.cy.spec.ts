@@ -348,7 +348,7 @@ describe("scenarios > embedding > modular embedding", () => {
   });
 
   it("CSP nonces are set for custom expression styles (EMB-707)", () => {
-    const frame = H.loadSdkIframeEmbedTestPage({
+    H.loadSdkIframeEmbedTestPage({
       elements: [
         {
           component: "metabase-question",
@@ -357,21 +357,10 @@ describe("scenarios > embedding > modular embedding", () => {
           },
         },
       ],
-    });
-
-    frame.within(() => {
+    }).within(() => {
       cy.findByText("Orders").should("be.visible");
 
-      H.popover().within(() => {
-        cy.findByText("Orders").click();
-      });
-
-      cy.log("csp nonces should be set");
-      cy.get("style[nonce]")
-        .should("have.length.greaterThan", 0)
-        .first()
-        .should("have.attr", "nonce")
-        .and("have.length.greaterThan", 4);
+      H.popover().findByText("Orders").click();
 
       cy.findByRole("button", { name: "Custom column" }).click();
 
@@ -379,14 +368,15 @@ describe("scenarios > embedding > modular embedding", () => {
         .should("be.visible")
         .should(($editor) => {
           const styles = Array.from(
-            $editor[0].ownerDocument.querySelectorAll("style"),
+            $editor[0].ownerDocument.getElementsByTagName("style"),
           );
           const editorStyles = styles.filter((style) =>
             style.textContent?.includes(".cm-scroller"),
           );
           expect(editorStyles).not.to.be.empty;
           for (const style of editorStyles) {
-            expect(style.nonce).to.be.a("string").and.not.be.empty;
+            expect(style.nonce).to.have.length.greaterThan(4);
+            expect(style.sheet).not.to.equal(null);
           }
         });
 

@@ -105,8 +105,7 @@ describe("issue 28193", () => {
     // Go directly to model's query definition
     cy.visit(`/model/${ORDERS_QUESTION_ID}/query`);
 
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Custom column").click();
+    H.getNotebookStep("data").button("Custom column").click();
     H.applyNotebookExpression({
       formula: "[Tax]",
       name: ccName,

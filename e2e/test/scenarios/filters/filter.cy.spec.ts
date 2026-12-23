@@ -287,27 +287,20 @@ describe("scenarios > filters", () => {
     H.clauseStepPopover().findByText("Custom Expression").click();
     H.setFormula("[Total] < [Product → Price]");
     H.runNotebookExpression();
-    cy.findByTestId("custom-column-preview-table").within(() => {
-      cy.findByText("In result").should("be.visible");
-      cy.findAllByRole("row").should(($rows) => {
-        const outcomes = $rows
-          .toArray()
-          .slice(1)
-          .map((row) => {
-            const cells = Array.from(
-              row.querySelectorAll('[role="gridcell"]'),
-              (cell) => cell.textContent,
-            );
-            const [first, second, result] = cells.slice(-3);
-            expect(result).to.equal(
-              first === "Matches" && second === "Matches"
-                ? "Included"
-                : "Excluded",
-            );
-            return result;
-          });
-        expect(outcomes).to.include.members(["Included", "Excluded"]);
+    cy.findByTestId("custom-column-preview-table")
+      .findByText("In result")
+      .should("be.visible");
+    H.getExpressionPreviewRows().then((rows) => {
+      const outcomes = rows.map((row) => {
+        const [first, second, result] = row.slice(-3);
+        expect(first).to.be.oneOf(["Matches", "Excluded"]);
+        expect(second).to.be.oneOf(["Matches", "Excluded"]);
+        expect(result).to.equal(
+          first === "Matches" && second === "Matches" ? "Included" : "Excluded",
+        );
+        return result;
       });
+      expect(outcomes).to.include.members(["Included", "Excluded"]);
     });
     H.doneNotebookExpression();
     cy.findByTestId("preview-root").should("not.exist");
@@ -320,17 +313,17 @@ describe("scenarios > filters", () => {
     H.getNotebookStep("filter")
       .findByText("Quantity is greater than 2")
       .parent()
-      .find(".Icon-close")
+      .icon("close")
       .click();
 
     H.getNotebookStep("filter").within(() => {
-      cy.findByText("Quantity is greater than 2").should("not.exist");
       cy.findByText(/Total.*less than.*Price/i).should("be.visible");
       cy.findByText("ID is 1").should("be.visible");
+      cy.findByText("Quantity is greater than 2").should("not.exist");
     });
 
     H.visualize((response) => {
-      expect(response?.body.error).to.equal(undefined);
+      expect(checkNotNull(response).body.data.rows).to.be.empty;
     });
     H.assertQueryBuilderRowCount(0);
   });
@@ -712,11 +705,13 @@ describe("scenarios > filters", () => {
     H.visualize((response) => {
       const { cols, rows }: Dataset["data"] = checkNotNull(response).body.data;
       const index = cols.findIndex((col) => col.id === PRODUCTS.CATEGORY);
+      expect(index).to.be.at.least(0);
       expect(rows).not.to.be.empty;
       expect(rows.every((row) => row[index] === "Gizmo")).to.equal(true);
     });
-    H.tableInteractive().findAllByText("Gizmo").should("be.visible");
-    H.tableInteractive().findByText("Widget").should("not.exist");
+    H.tableInteractive()
+      .should("contain.text", "Gizmo")
+      .and("not.contain.text", "Widget");
   });
 
   describe("layout", () => {

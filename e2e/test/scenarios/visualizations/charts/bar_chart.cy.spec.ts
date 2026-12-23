@@ -144,6 +144,9 @@ describe("scenarios > visualizations > bar chart", () => {
       cy.findByRole("textbox", { name: "Rename Sum of Total" })
         .clear()
         .type("Sum{enter}");
+      H.getNotebookStep("summarize")
+        .findByRole("group", { name: "Sum" })
+        .should("be.visible");
 
       H.saveSavedQuestion();
 

@@ -502,6 +502,7 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
       .scrollIntoView()
       .click();
     H.modal().button("Remove").click();
+    H.getNotebookStep("data").button("Custom column").should("be.visible");
     H.getNotebookStep("expression").should("not.exist");
   });
 
