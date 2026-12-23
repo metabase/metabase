@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import type { JSONContent, Editor as TiptapEditor } from "@tiptap/react";
 
+import { setupUserMetabotPermissionsEndpoint } from "__support__/server-mocks";
 import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 
@@ -18,6 +19,7 @@ const CONTENT: JSONContent = {
 
 const setup = async () => {
   let editor: TiptapEditor | null = null;
+  setupUserMetabotPermissionsEndpoint();
   renderWithProviders(
     <Editor
       initialContent={CONTENT}

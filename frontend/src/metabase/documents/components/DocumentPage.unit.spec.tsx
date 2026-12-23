@@ -12,6 +12,7 @@ import {
   setupDocumentErrorEndpoint,
   setupTimelinesEndpoints,
   setupUpdateDocumentErrorEndpoint,
+  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import {
   act,
@@ -64,6 +65,7 @@ interface SetupOpts {
 }
 
 const setup = ({ canWrite = true, withCardEmbed = false }: SetupOpts = {}) => {
+  setupUserMetabotPermissionsEndpoint();
   setupBookmarksEndpoints([]);
   setupDocumentEndpoints(
     createMockDocument({
@@ -112,6 +114,7 @@ const setupDocumentError = ({ status }: { status: number }) => {
 };
 
 const setupNewDocument = () => {
+  setupUserMetabotPermissionsEndpoint();
   setupBookmarksEndpoints([]);
   setupTimelinesEndpoints([]);
 

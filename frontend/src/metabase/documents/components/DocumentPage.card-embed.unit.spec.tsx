@@ -11,6 +11,7 @@ import {
   setupCommentEndpoints,
   setupDocumentEndpoints,
   setupTimelinesEndpoints,
+  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { getTimelineCheckbox } from "__support__/timelines";
 import {
@@ -220,6 +221,7 @@ const setupDocumentPage = ({ cards }: SetupOpts) => {
     databases: [createSampleDatabase()],
   });
 
+  setupUserMetabotPermissionsEndpoint();
   setupBookmarksEndpoints([]);
   setupDocumentEndpoints(
     createMockDocument({

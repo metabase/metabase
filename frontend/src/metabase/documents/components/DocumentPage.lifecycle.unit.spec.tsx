@@ -21,6 +21,7 @@ import {
   setupRevertRevisionErrorEndpoint,
   setupRevertableRevisionsEndpoints,
   setupTimelinesEndpoints,
+  setupUserMetabotPermissionsEndpoint,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
@@ -91,6 +92,7 @@ const setup = ({
   documents = [createDocument()],
   holdUpdatesUntil,
 }: SetupOpts = {}) => {
+  setupUserMetabotPermissionsEndpoint();
   setupLibraryEndpoints();
   setupBookmarksEndpoints([]);
   setupTimelinesEndpoints([]);
@@ -277,7 +279,7 @@ describe("DocumentPage lifecycle", () => {
           getLastRequestBody(`/api/document/${DOCUMENT_ID}`, "PUT"),
         ),
       ).toContain("Changed");
-      expectNoSaveButton();
+      await waitFor(() => expectNoSaveButton());
       expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
         "Saved title - Duplicate",
       );

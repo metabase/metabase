@@ -42,6 +42,7 @@ import { Box, Center, Loader } from "metabase/ui";
 
 import { CardEmbed } from "../editor-extensions/CardEmbed/CardEmbedNode";
 
+import { DocumentBlockPresets } from "./DocumentBlockPresets";
 import { DocumentBlockShell } from "./DocumentBlockShell";
 import { DocumentCommandSuggestion } from "./DocumentCommandSuggestion";
 import {
@@ -295,6 +296,7 @@ export const Editor: React.FC<EditorProps> = React.memo(
             }}
           >
             <EditorContent data-testid="document-content" editor={editor} />
+            {editable && <DocumentBlockPresets editor={editor} />}
 
             {editable && (
               <EditorBubbleMenu
