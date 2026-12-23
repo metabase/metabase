@@ -21,6 +21,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [metabase-enterprise.workspaces.test-util :as ws.tu]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql.util :as sql.u]
@@ -118,7 +119,7 @@
    (case-matched), and seeded with the rows. Row values are interpolated raw
    into the INSERT — wrap strings in literal quotes (`\"'foo'\"`).
 
-   Runs `body-fn` with the schema name; tears everything down afterward."
+   Runs `body-fn` with the schema name, in a remote sync worktree of its own; tears everything down afterward."
   [tables body-fn]
   (let [driver         driver/*driver*
         suffix         (random-suffix)
@@ -136,7 +137,7 @@
         (doseq [row insert-rows]
           (jdbc/execute! spec [(str "INSERT INTO " (qualify driver ws-schema ws-table)
                                     " VALUES (" (str/join ", " row) ")")])))
-      (body-fn ws-schema)
+      (ws.tu/do-in-a-worktree #(body-fn ws-schema))
       (finally
         (doseq [ws-table ws-table-names
                 sql      (drop-namespace-sqls driver ws-schema ws-table)]
@@ -154,8 +155,8 @@
     body-fn))
 
 (defn- with-remapping!
-  "Insert a TableRemapping row pointing canonical -> workspace, run `body-fn`,
-   delete the row on the way out.
+  "Insert a TableRemapping row pointing canonical -> workspace into the worktree of
+   this thread, run `body-fn`, delete the row on the way out.
 
    Nil schema is normalized to the empty-string sentinel so the
    row can be persisted regardless of warehouse. The QP rewriter prunes the sentinel

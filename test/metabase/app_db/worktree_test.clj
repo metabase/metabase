@@ -68,6 +68,8 @@
     :model/NotificationHandler
     :model/NotificationRecipient
     :model/NotificationSubscription
+    ;; They send the queries of a worktree to the copies that its transform runs wrote.
+    :model/TableRemapping
     ;; They are runs and logs of each worktree.
     :model/DataTestRun
     :model/QueryExecution
@@ -146,7 +148,6 @@
     :model/SqlParsingShadowDifference
     :model/SsoRelayState
     :model/SupportAccessGrantLog
-    :model/TableRemapping
     :model/TransformJob
     :model/TransformJobRun
     :model/UserKeyValue

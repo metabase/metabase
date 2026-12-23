@@ -324,8 +324,8 @@
 (mu/defn upsert-table-remapping!
   "Make the TableRemapping from `from-spec` point at `to-spec`: insert it, or update one that points elsewhere, such as
   a row left from an earlier workspace schema. Leaves a row that already points at `to-spec` untouched. Keyed on the
-  unique constraint `(database_id, from_schema, from_table_name)`: [[app-db/update-or-insert!]] retries the lookup
-  when a concurrent insert wins the race."
+  unique constraint `(database_id, from_schema, from_table_name, worktree_id)`: [[app-db/update-or-insert!]] retries
+  the lookup when a concurrent insert wins the race."
   [database-id :- ::lib.schema.id/database
    from-spec   :- ::table-spec
    to-spec     :- ::table-spec]
@@ -368,6 +368,6 @@
   (t2/delete! :model/TableRemapping :database_id database-id :to_schema to-schema))
 
 (mu/defn delete-all-table-remappings!
-  "Delete every TableRemapping."
+  "Delete every TableRemapping that the scope of this thread reads."
   []
   (t2/delete! :model/TableRemapping))

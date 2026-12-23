@@ -6683,3 +6683,42 @@
         (migrate!)
         (is (zero? (t2/count :table_remapping)))
         (is (t2/exists? :metabase_database :id db-id))))))
+
+(deftest table-remapping-worktree-test
+  (impl/test-migrations ["r4tw9k" "b3vj7s"] [migrate!]
+    (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Remapped DB"
+                                                                :engine     "h2"
+                                                                :created_at [:now]
+                                                                :updated_at [:now]
+                                                                :details    "{}"})
+          row      {:database_id     db-id
+                    :from_schema     "public"
+                    :from_table_name "orders"
+                    :to_schema       "mb__isolation_x"
+                    :to_table_name   "public__orders"
+                    :created_at      [:now]}
+          main-id  (t2/insert-returning-pk! :table_remapping row)
+          boundary (with-open [conn (.getConnection (mdb/data-source))]
+                     (liquibase/with-liquibase [liquibase conn]
+                       (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+      (migrate!)
+      (let [worktree (t2/insert-returning-pk! :remote_sync_worktree {:branch "remapped-branch"})
+            side-id  (t2/insert-returning-pk! :table_remapping (assoc row :worktree_id worktree))]
+        (testing "a remapping belongs to the default worktree unless it names another, which may remap the same table"
+          (is (= {main-id 1, side-id worktree}
+                 (t2/select-pk->fn :worktree_id :table_remapping :database_id db-id))))
+        (testing "a table has one remapping in a worktree, and so has a copy"
+          (is (thrown? Exception (t2/insert! :table_remapping (assoc row :worktree_id worktree :to_table_name "other"))))
+          (is (thrown? Exception (t2/insert! :table_remapping (assoc row :worktree_id worktree :from_table_name "other")))))
+        (testing "deleting a worktree deletes its remappings"
+          (t2/delete! :remote_sync_worktree :id worktree)
+          (is (= [main-id] (t2/select-pks-vec :table_remapping :database_id db-id)))))
+      (let [worktree (t2/insert-returning-pk! :remote_sync_worktree {:branch "remapped-again"})]
+        (t2/insert! :table_remapping (assoc row :worktree_id worktree))
+        (testing "rolling back keeps only the rows of the default worktree"
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (is (= [main-id] (t2/select-pks-vec :table_remapping :database_id db-id)))
+          (is (not (contains? (t2/select-one :table_remapping :id main-id) :worktree_id)))
+          (is (thrown? Exception (t2/insert! :table_remapping row))))))))

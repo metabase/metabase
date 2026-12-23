@@ -87,7 +87,7 @@
   nil)
 
 (defn list-remappings
-  "Return all TableRemapping rows, ordered by id."
+  "Return the TableRemapping rows of the worktree this thread works in, ordered by id."
   []
   (ws.db/table-remappings))
 

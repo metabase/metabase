@@ -4,7 +4,7 @@
    `from_schema` / `to_schema` use `\"\"` as a storage sentinel for a table
    without a schema — Postgres/MySQL/H2 treat NULL as not-equal-to-NULL in
    unique indexes, so the constraint
-   `(database_id, from_schema, from_table_name)` needs non-null
+   `(database_id, from_schema, from_table_name, worktree_id)` needs non-null
    values. The model coerces nil (and, on writes, missing keys) to `\"\"` so
    app code can pass nil or omit the column. Reads return rows verbatim
    (`\"\"` shows up); callers wanting nil semantics translate locally.
@@ -12,11 +12,11 @@
    Inserts and deletes invalidate the QP cache for the affected database —
    Phase 2's SQL rewriter doesn't run on cache hits, so a stale canonical-
    identifier result post-remap would silently breach workspace isolation.
-   They also drop this process's [[database-ids-with-remappings]] cache."
+
+   A row belongs to a remote sync worktree, and its reads and writes keep to the worktree of the thread."
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase.app-db.copy-spec :as app-db-copy]
-   [metabase.app-db.core :as app-db]
    [metabase.cache.models.cache-config :as cache-config]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -30,7 +30,8 @@
 
 (doto :model/TableRemapping
   (derive :metabase/model)
-  (derive :hook/created-at-timestamped?))
+  (derive :hook/created-at-timestamped?)
+  (derive :hook/worktree-id))
 
 (def ^:private sentinel-columns
   "Columns that use `\"\"` as the empty-slot sentinel in storage."
@@ -55,54 +56,13 @@
 (t2/define-before-update :model/TableRemapping [row]    (coerce-sentinels true  row))
 (t2/define-before-select :model/TableRemapping [query]  (update query :kv-args #(coerce-sentinels false %)))
 
-;; `:generation` counts invalidations, so a read that raced a write never caches what it read. `:read-at` is the
-;; `System/nanoTime` of the read, so a cached value expires after [[database-ids-max-age-ns]].
-(defonce ^:private database-ids-cache (atom {:generation 0, :database-ids nil, :read-at 0}))
-
-(def ^:private database-ids-max-age-ns
-  "How long a cached value is used. Bounds how long a node misses rows that another node inserted."
-  (* 60 1000 1000 1000))
-
-(defn invalidate-database-ids!
-  "Drop this process's [[database-ids-with-remappings]] cache, so that the next call queries the app DB."
-  []
-  (swap! database-ids-cache (fn [{:keys [generation]}] {:generation (inc generation), :database-ids nil, :read-at 0})))
-
-(defn database-ids-with-remappings
-  "The set of Database ids that have a TableRemapping, as this process last read it. Queries the app DB on first use,
-  inside an app-DB transaction, at most once a minute, and after this process commits an insert or a delete. Other
-  calls cost no query.
-
-  Inside a transaction it queries and leaves the cache alone: that transaction may have written rows it later rolls
-  back, and a rollback runs no hook to drop what it cached.
-
-  A write on another node does not drop it, so it can miss that node's rows for up to a minute."
-  []
-  (let [{:keys [generation database-ids read-at]} @database-ids-cache]
-    (cond
-      (app-db/in-transaction?)
-      (ws.db/table-remapping-database-ids)
-
-      (and database-ids (< (- (System/nanoTime) (long read-at)) (long database-ids-max-age-ns)))
-      database-ids
-
-      :else
-      (let [now (System/nanoTime)
-            ids (ws.db/table-remapping-database-ids)]
-        (swap! database-ids-cache #(cond-> %
-                                     (= generation (:generation %)) (assoc :database-ids ids, :read-at now)))
-        ids))))
-
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
 (defn- invalidate!
-  "Invalidate the QP cache of the Databases with `database-ids`, once for all of them, and drop this process's
-  [[database-ids-with-remappings]] cache after the commit, since another thread that read before the commit would
-  otherwise cache the rows as they were before this write."
+  "Invalidate the QP cache of the Databases with `database-ids`, once for all of them."
   [database-ids]
   (when (seq database-ids)
-    (cache-config/invalidate! {:databases (vec database-ids)})
-    (app-db/do-after-commit invalidate-database-ids!)))
+    (cache-config/invalidate! {:databases (vec database-ids)})))
 
 (mu/defn upsert-table-remapping!
   "Make the TableRemapping of the Database with `database-id` from `from-spec` point at `to-spec`."
@@ -147,7 +107,8 @@
       (when (pos? <>) (invalidate! [database-id])))))
 
 (mu/defn delete-all-table-remappings!
-  "Delete every TableRemapping."
+  "Delete every TableRemapping of the worktree this thread works in, or of every worktree in the scope of every
+  worktree."
   []
   (t2/with-transaction [_conn]
     (let [database-ids (ws.db/table-remapping-database-ids)]

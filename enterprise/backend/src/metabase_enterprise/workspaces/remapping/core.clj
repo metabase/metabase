@@ -6,21 +6,22 @@
    [[*remapping-store*]] with a simple map-backed implementation to avoid DB access."
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
-   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]))
+   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase.app-db.core :as app-db]))
 
 (set! *warn-on-reflection* true)
 
 ;;; ------------------------------------------------- Protocol --------------------------------------------------
 
 (defprotocol RemappingStore
-  "Protocol for accessing workspace table remappings.
+  "Protocol for accessing the workspace table remappings of the worktree that the thread works in.
 
    Reads are pure functions of `db-id`. Writes take pre-normalized `::table-spec` maps
    (`{:schema, :table}`) — callers should normalize a `nil`/missing schema to the
    empty-string sentinel before invoking the store. The convenience writers in
    [[metabase-enterprise.workspaces.table-remapping]] do this normalization.
 
-   Writes are idempotent on the `(database_id, from_schema, from_table_name)`
+   Writes are idempotent on the `(database_id, from_schema, from_table_name, worktree_id)`
    unique key: duplicate inserts no-op, missing removes return 0."
   ;; reads
   (enabled-for-db?* [store db-id]
@@ -34,7 +35,7 @@
   (get-mapping* [store db-id from-spec]
     "Targeted lookup: return the to-side `::table-spec` for `from-spec`, or nil if no
      matching remap exists. AppDB impl uses an indexed select-one (matches the unique
-     constraint on `(database_id, from_schema, from_table_name)`); MapStore
+     constraint on `(database_id, from_schema, from_table_name, worktree_id)`); MapStore
      does a hash-map get.")
   ;; writes
   (insert-mapping!* [store db-id from-spec to-spec]
@@ -59,26 +60,24 @@
   [{:schema (:from_schema row) :table (:from_table_name row)}
    {:schema (:to_schema row)   :table (:to_table_name row)}])
 
-(defn- may-have-remappings?
-  "False when `db-id` has no TableRemapping as far as this process's cache of the Database ids with remappings
-  knows. Every QP run asks, so on an instance without remappings the answer must usually cost no query; see
-  [[table-remapping/database-ids-with-remappings]] for when it queries.
-
-  The cache can miss rows that another node inserted, for at most one minute after this node last filled it."
-  [db-id]
-  (contains? (table-remapping/database-ids-with-remappings) db-id))
+(defn- worktree-has-remappings?
+  "Whether the worktree this thread works in can have TableRemappings. The default one never has any. Every QP run asks,
+  so there the answer must cost no app DB statement."
+  []
+  (boolean (app-db/non-default-worktree?)))
 
 (defrecord AppDBRemappingStore []
+  ;; writes keep to the worktree of the thread: the app DB sandbox puts its id into each row
   RemappingStore
   (enabled-for-db?* [_ db-id]
-    (and (may-have-remappings? db-id)
+    (and (worktree-has-remappings?)
          (ws.db/table-remappings-exist? db-id)))
   (remappings-for-db* [_ db-id]
-    (if (may-have-remappings? db-id)
+    (if (worktree-has-remappings?)
       (into {} (map row->spec-pair) (ws.db/table-remappings-of-database db-id))
       {}))
   (get-mapping* [_ db-id from-spec]
-    (when (may-have-remappings? db-id)
+    (when (worktree-has-remappings?)
       (when-let [row (ws.db/table-remapping db-id from-spec)]
         (second (row->spec-pair row)))))
   (insert-mapping!* [_ db-id from-spec to-spec]

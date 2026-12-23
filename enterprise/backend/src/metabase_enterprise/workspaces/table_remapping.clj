@@ -22,8 +22,8 @@
 
    Empty string (`\"\"`) is the sentinel for a table without a schema. It is preferred over
    `nil` because Postgres/MySQL/H2 treat NULL as not-equal-to-NULL in unique indexes — using
-   `\"\"` keeps the `(database_id, schema, table_name)` unique constraints enforceable. The
-   QP rewriter filters `\"\"` out before handing keys to SQLGlot."
+   `\"\"` keeps the `(database_id, schema, table_name, worktree_id)` unique constraints
+   enforceable. The QP rewriter filters `\"\"` out before handing keys to SQLGlot."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
@@ -384,8 +384,8 @@
 (mu/defn add-mapping!
   "Idempotently ensure a remapping row exists, via the active store.
 
-   Idempotent on the unique key `(database_id, from_schema, from_table_name)`:
-   a duplicate is a no-op, and a row from `from-spec` that points elsewhere is updated to
+   Idempotent on the unique key `(database_id, from_schema, from_table_name, worktree_id)`, in the worktree of
+   the thread: a duplicate is a no-op, and a row from `from-spec` that points elsewhere is updated to
    `to-spec`, so a run repairs a row a schema change left behind. Concurrent-insert races
    are handled portably by [[metabase.app-db.core/update-or-insert!]]. Returns truthy when
    the remapping is in place after the call.
