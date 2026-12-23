@@ -613,7 +613,8 @@
   That time covers restore and database lock waits. MySQL and MariaDB lock waits have one-second granularity.
   Connection checkout and network limits come from the app DB configuration.
   Return `{:acquired? false}` when acquisition fails due to contention.
-  A rebuild already running in this process for the same application database and engine rejects overlap immediately.
+  A rebuild already running in this process for the same application database, engine and locale rejects overlap
+  immediately.
   Throw an exception of `:type` `:metabase.search.deadline/exceeded` when the run passes the deadline that
   [[metabase.search.settings/search-reindex-timeout-minutes]] sets, unless its result was already committed.
   Throw when attempting to acquire the database lease inside an application database transaction."
@@ -625,5 +626,6 @@
      (throw (ex-info (str "Search reindex leases cannot be acquired inside an app-db transaction."
                           " Schedule the reindex with mdb/do-after-commit, or move it outside the transaction.")
                      {:type ::ambient-transaction, :coordinate (where-coordinate coordinate)})))
-   (search.deadline/do-with-run {:app-db-id (mdb/unique-identifier), :engine (:engine coordinate)}
+   ;; Include the locale, so that a rebuild for a new site locale is not refused while the old one's is running.
+   (search.deadline/do-with-run (assoc (select-keys coordinate [:engine :lang_code]) :app-db-id (mdb/unique-identifier))
                                 #(do-with-lease-impl coordinate thunk options))))
