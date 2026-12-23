@@ -11,6 +11,10 @@ import "metabase/lib/dayjs";
 import { updateStartOfWeek } from "metabase/lib/i18n";
 import MetabaseSettings from "metabase/lib/settings";
 import { StaticVisualization } from "metabase/static-viz/components/StaticVisualization";
+import {
+  normalizeSettingsColors,
+  normalizeVisualizationColors,
+} from "metabase/static-viz/lib/colors";
 import { createStaticRenderingContext } from "metabase/static-viz/lib/rendering-context";
 import { measureTextEChartsAdapter } from "metabase/static-viz/lib/text";
 import { extractRemappings, isCartesianChart } from "metabase/visualizations";
@@ -22,6 +26,7 @@ import {
   shouldSplitVisualizerSeries,
   splitVisualizerSeries,
 } from "metabase/visualizer/utils";
+import { isObject } from "metabase-types/guards";
 
 import { LegacyStaticChart } from "./containers/LegacyStaticChart";
 
@@ -29,12 +34,56 @@ setPlatformAPI({
   measureText: measureTextEChartsAdapter,
 });
 
+function normalizeSeriesColors(rawSeries) {
+  return rawSeries.map((series) => ({
+    ...series,
+    card: {
+      ...series.card,
+      visualization_settings: normalizeVisualizationColors(
+        series.card.visualization_settings,
+      ),
+    },
+  }));
+}
+
+function normalizeLegacySettingsColors(settings) {
+  return isObject(settings) ? normalizeSettingsColors(settings) : settings;
+}
+
+function normalizeLegacyCardColors(card) {
+  return isObject(card)
+    ? {
+        ...card,
+        visualization_settings: normalizeLegacySettingsColors(
+          card.visualization_settings,
+        ),
+      }
+    : card;
+}
+
+function normalizeLegacyOptionsColors(type, options) {
+  switch (type) {
+    case "funnel":
+      return {
+        ...options,
+        settings: normalizeLegacySettingsColors(options.settings),
+      };
+    case "gauge":
+      return { ...options, card: normalizeLegacyCardColors(options.card) };
+    default:
+      return options;
+  }
+}
+
 /**
  * @deprecated use RenderChart instead
  */
 export function LegacyRenderChart(type, options) {
   return ReactDOMServer.renderToStaticMarkup(
-    <LegacyStaticChart type={type} options={options} />,
+    <LegacyStaticChart
+      type={type}
+      options={normalizeLegacyOptionsColors(type, options)}
+    />,
   );
 }
 
@@ -138,8 +187,8 @@ export function RenderChart(rawSeries, dashcardSettings, options) {
     rawSeries,
     dashcardSettings,
   );
-  const rawSeriesWithRemappings = extractRemappings(
-    rawSeriesWithDashcardSettings,
+  const rawSeriesWithRemappings = normalizeSeriesColors(
+    extractRemappings(rawSeriesWithDashcardSettings),
   );
 
   const hasDevWatermark = Boolean(options.tokenFeatures?.development_mode);
