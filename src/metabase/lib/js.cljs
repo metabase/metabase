@@ -95,6 +95,7 @@
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.lib.util :as lib.util]
    [metabase.lib.util.unique-name-generator :as lib.util.unique-name-generator]
+   [metabase.lib.walk.util :as lib.walk.util]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]
@@ -840,20 +841,6 @@
   (cond-> stage
     (= (:lib/type stage) :mbql.stage/native) (update :template-tags #(or % {}))))
 
-(defn- with-positional-cte-refs
-  "`a-query` with each `:source-cte` naming its CTE by position, not by `:lib/uuid`. That uuid is random like any other,
-  but a `:source-cte` holds it as a value, so two builds of one query would differ in it."
-  [a-query]
-  (let [positions (zipmap (->> (tree-seq coll? seq a-query)
-                               (mapcat #(when (map? %) (:ctes %)))
-                               (keep :lib/uuid))
-                          (range))]
-    (cond->> a-query
-      (seq positions) (perf/postwalk (fn [form]
-                                       (cond-> form
-                                         (and (map? form) (:source-cte form))
-                                         (update :source-cte #(get positions % %))))))))
-
 ;; TODO: Only the `:fields` of the last stage are compared without regard to order - does that really suffice?
 (defn- prep-query-for-equals [a-query field-ids]
   (when-let [normalized-query (some-> a-query normalize-to-clj)]
@@ -863,7 +850,8 @@
                         (lib.convert/without-cleaning #(lib.convert/->mbql5 normalized-query))
                         normalized-query)]
       (cond-> (-> (dissoc mbql5-query :info) ; `:info` once held a random `:card-entity-id`, and says nothing about the query.
-                  with-positional-cte-refs)
+                  ;; A `:source-cte` holds the random uuid of a CTE as a value, so two builds of one query differ in it.
+                  lib.walk.util/indexed-source-ctes)
         (seq (:stages mbql5-query))
         (update :stages (fn [stages]
                           (-> (mapv prep-stage-for-equals stages)

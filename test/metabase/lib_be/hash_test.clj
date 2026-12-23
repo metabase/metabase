@@ -409,3 +409,61 @@
         (is (= (query-hash-hex query-1)
                (query-hash-hex query-2))
             "Maps with same content but different key order should hash the same")))))
+
+(deftest ^:parallel set-operation-test
+  (let [venues     (lib/query meta/metadata-provider (meta/table-metadata :venues))
+        categories (dissoc (lib/query meta/metadata-provider (meta/table-metadata :categories))
+                           :database :lib/metadata)
+        union-all  (lib/union-all [venues venues])]
+    (doseq [[where query path] [["at the top level" union-all [:set-operation]]
+                                ["in a CTE" (lib/wrap-as-cte union-all "both") [:ctes 0 :query :set-operation]]
+                                ["in a branch" (lib/union [venues union-all])
+                                 [:set-operation :branches 1 :set-operation]]]]
+      (testing (str "a set operation " where)
+        (testing "hashes differently with another branch"
+          (is (not= (query-hash-hex query)
+                    (query-hash-hex (assoc-in query (conj path :branches 1) categories)))))
+        (testing "hashes differently with its branches in another order"
+          (let [mixed (assoc-in query (conj path :branches 1) categories)]
+            (is (not= (query-hash-hex mixed)
+                      (query-hash-hex (update-in mixed (conj path :branches) (comp vec reverse)))))))
+        (testing "hashes differently with another operator"
+          (is (not= (query-hash-hex query)
+                    (query-hash-hex (assoc-in query (conj path :op) :union)))))))
+    (testing "random ids in a branch don't change the hash"
+      (letfn [(union-of-counts []
+                (lib/union-all [(query-with-aggregation-order-by) (query-with-aggregation-order-by)]))]
+        (is (= (query-hash-hex (union-of-counts))
+               (query-hash-hex (union-of-counts))))))))
+
+(defn- venues-cte-query []
+  (lib/wrap-as-cte (lib/query meta/metadata-provider (meta/table-metadata :venues)) "venues"))
+
+(defn- query-with-cte-in-cte []
+  (lib/wrap-as-cte (venues-cte-query) "outer"))
+
+(defn- query-with-ctes-in-branches []
+  (lib/union-all [(venues-cte-query) (venues-cte-query)]))
+
+(defn- query-with-cte-in-join []
+  (lib/join (lib/query meta/metadata-provider (meta/table-metadata :venues))
+            (lib/join-clause (venues-cte-query)
+                             [(lib/= (meta/field-metadata :venues :id)
+                                     (meta/field-metadata :venues :id))])))
+
+(deftest ^:parallel cte-ids-test
+  (testing "the random id of a CTE doesn't change the hash"
+    (are [query-fn] (= (query-hash-hex (query-fn))
+                       (query-hash-hex (query-fn)))
+      venues-cte-query
+      query-with-cte-in-cte
+      query-with-ctes-in-branches
+      query-with-cte-in-join))
+  (testing "reading another CTE of the same query does"
+    (let [query        (venues-cte-query)
+          [cte]        (:ctes query)
+          other-cte    (assoc cte :lib/uuid (str (random-uuid)), :cte-name "other")
+          query        (assoc query :ctes [cte other-cte])
+          reads-other  (assoc-in query [:stages 0 :source-cte] (:lib/uuid other-cte))]
+      (is (not= (query-hash-hex query)
+                (query-hash-hex reads-other))))))
