@@ -15,7 +15,7 @@
    [metabase.search.appdb.specialization.postgres :as specialization.postgres]
    [metabase.search.config :as search.config]
    [metabase.search.db :as search.db]
-   [metabase.search.deadline :as deadline]
+   [metabase.search.deadline :as search.deadline]
    [metabase.search.engine :as search.engine]
    [metabase.search.filter :as search.filter]
    [metabase.search.hierarchy :as search.hierarchy]
@@ -301,8 +301,7 @@
             (when-not created?
               (search.index/clear-active-table! (:table rebuild)))
             (u/prog1 (populate-index! rebuild :except-writes)
-              (search.index/complete-rebuild! rebuild)
-              (deadline/committed!))))))))
+              (search.index/complete-rebuild! rebuild))))))))
 
 (defmethod search.engine/indexes-worktree? :search.engine/appdb [_]
   (search.index/tracks-a-table?))
@@ -347,13 +346,12 @@
           (search.index/clear-active-table! table))
         (u/prog1 (populate-index! rebuild true)
           (if in-place?
-            (do (search.index/complete-rebuild! rebuild)
-                (deadline/committed!))
-            (do
-              (when-not (search.index/activate-table! rebuild)
-                (throw (ex-info "Search rebuild destination could not be activated" {:rebuild rebuild})))
-              (deadline/committed!)
-              (search.index/delete-obsolete-tables!))))))
+            (search.index/complete-rebuild! rebuild)
+            (when-not (search.index/activate-table! rebuild)
+              (throw (ex-info "Search rebuild destination could not be activated" {:rebuild rebuild}))))
+          (search.deadline/committed!)
+          (when-not in-place?
+            (search.index/delete-obsolete-tables!)))))
     (catch Throwable e
       (if (search.lease/expected-abort? e)
         (log/infof "App-db reindex stopped safely: %s" (ex-message e))

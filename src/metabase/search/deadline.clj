@@ -22,7 +22,9 @@
 ;; anywhere inside the run check its deadline without the run being passed down every call path.
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *run-context*
-  "The current run's identity, monotonic deadline, worker, and terminal state; nil outside a rebuild."
+  "The current run, or nil outside a rebuild.
+  Its `:state` atom goes from `:running` to `:timed-out` or `:committed`, and to `:exited` once its worker is done.
+  Its `:deadline` is nil when rebuilds have no time limit."
   nil)
 
 (def ^:private active-runs
@@ -58,29 +60,42 @@
 
 (defn- expire! [{:keys [state worker] :as context}]
   (when (locking state
-          (when (= :running (:status @state))
-            (swap! state assoc :status :timed-out)
+          (when (compare-and-set! state :running :timed-out)
             ;; Finishing takes this same lock, so the timer cannot interrupt a reused scheduler thread.
             (when (interrupt-worker?)
               (.interrupt ^Thread worker))
             true))
     (report! context :timeout)))
 
+(defn- past-deadline? [{:keys [deadline]}]
+  ;; A nil deadline counts as passed for `u/deadline-passed?`.
+  (and (some? deadline) (u/deadline-passed? deadline)))
+
+(defn- exceeded-ex [{:keys [run-id]} cause]
+  (ex-info "Search rebuild deadline exceeded" {:run-id run-id, :type ::exceeded} cause))
+
 (defn timed-out?
   "Return whether the current rebuild has timed out, or nil outside a rebuild.
   Record expiry for a running rebuild even if its timer has yet to run."
   []
-  (when-let [{:keys [started-ns state timeout-ns] :as context} *run-context*]
-    (when (and (pos? timeout-ns) (>= (- (System/nanoTime) started-ns) timeout-ns))
+  (when-let [{:keys [state] :as context} *run-context*]
+    (when (past-deadline? context)
       (expire! context))
-    (= :timed-out (:status @state))))
+    (= :timed-out @state)))
 
 (defn check!
   "Refuse further work after the current run's deadline."
   []
   (when (timed-out?)
-    (throw (ex-info "Search rebuild deadline exceeded"
-                    {:run-id (:run-id *run-context*), :type ::exceeded}))))
+    (throw (exceeded-ex *run-context* nil))))
+
+(defn clear-timeout-interrupt!
+  "Clear the interrupt that the deadline sent to the current thread, if the current rebuild has timed out.
+  The rebuild remains timed out."
+  []
+  (when (and (= :timed-out (some-> *run-context* :state deref))
+             (interrupt-worker?))
+    (Thread/interrupted)))
 
 (defn committed!
   "Record that the current run has committed its result, so its deadline no longer applies to the cleanup after it.
@@ -88,67 +103,60 @@
   []
   (when-let [{:keys [state]} *run-context*]
     (locking state
-      (when (#{:running :timed-out} (:status @state))
-        (when (= :timed-out (:status @state))
-          (Thread/interrupted))
-        (swap! state assoc :status :committed)))))
-
-(defn clear-timeout-interrupt!
-  "Clear the current thread's interrupt flag during cleanup of a timed-out rebuild.
-  The rebuild remains timed out."
-  []
-  (when (= :timed-out (some-> *run-context* :state deref :status))
-    (Thread/interrupted)))
+      (clear-timeout-interrupt!)
+      (reset! state :committed))))
 
 (defn- schedule! [delay-ms f]
   (let [^ScheduledThreadPoolExecutor executor (system/ensure-started! scheduler start-scheduler stop-scheduler!)]
     (.schedule executor ^Runnable f (long delay-ms) TimeUnit/MILLISECONDS)))
 
+(defn- schedule-timers!
+  "Schedule the timeout of a run, and the report of a worker that is still running a while after it.
+  Returns the scheduled tasks."
+  [{:keys [state] :as context} timeout-ms]
+  [(schedule! timeout-ms (bound-fn [] (expire! context)))
+   (schedule! (+ timeout-ms observation-grace-ms)
+              (bound-fn []
+                (when (= :timed-out @state)
+                  (report! context :worker-stuck))))])
+
+(defn- limit-statement-timeout
+  "Limit the query timeout in the JDBC `options` to `timeout-ms`, keeping a shorter one."
+  [options timeout-ms]
+  (update options :timeout #(cond-> (quot timeout-ms 1000) (pos-int? %) (min %))))
+
 (defn- run-with-deadline [identity thunk]
-  (let [timeout-ms (* 60000 (long (search.settings/search-reindex-timeout-minutes)))
-        context    {:identity   identity
-                    :run-id     (str (random-uuid))
-                    :started-ns (System/nanoTime)
-                    :state      (atom {:exited? false, :status :running})
-                    :timeout-ns (* 1000000 timeout-ms)
-                    :worker     (Thread/currentThread)}
-        state      (:state context)
-        tasks      (volatile! [])]
-    (binding [*run-context* context
-              ;; The timer and guarded boundaries enforce the remaining run budget. JDBC gets a finite cap
-              ;; derived from that budget, not an unrelated one-minute limit on a healthy source scan.
-              jdbc.options/*options* (if (pos? timeout-ms)
-                                       (update jdbc.options/*options* :timeout
-                                               #(cond-> (quot timeout-ms 1000) (pos-int? %) (min %)))
-                                       jdbc.options/*options*)]
+  (let [timeout-ms (u/minutes->ms (search.settings/search-reindex-timeout-minutes))
+        limited?   (pos? timeout-ms)
+        state      (atom :running)
+        context    {:deadline (when limited? (u/deadline-in timeout-ms))
+                    :identity identity
+                    :run-id   (str (random-uuid))
+                    :state    state
+                    :worker   (Thread/currentThread)}
+        tasks      (volatile! nil)]
+    (binding [*run-context*          context
+              ;; The timer and the deadline checks enforce the time left. A statement gets the whole limit, since a
+              ;; healthy source scan can need most of it.
+              jdbc.options/*options* (cond-> jdbc.options/*options* limited? (limit-statement-timeout timeout-ms))]
       (try
-        (when (pos? timeout-ms)
-          (vswap! tasks conj (schedule! timeout-ms (bound-fn [] (expire! context))))
-          (vswap! tasks conj
-                  (schedule! (+ timeout-ms observation-grace-ms)
-                             (bound-fn []
-                               (when (and (= :timed-out (:status @state)) (not (:exited? @state)))
-                                 (report! context :worker-stuck))))))
+        (when limited?
+          (vreset! tasks (schedule-timers! context timeout-ms)))
         (let [result (thunk)]
           (locking state
             (check!)
-            (when (and (= :committed (:status @state))
-                       (pos? timeout-ms)
-                       (>= (- (System/nanoTime) (:started-ns context)) (:timeout-ns context)))
+            (when (and (= :committed @state) (past-deadline? context))
               (log/warnf "Search rebuild %s finished its cleanup after its deadline" (:run-id context)))
-            (swap! state assoc :status :finished))
+            (reset! state :exited))
           result)
         (catch Throwable e
-          (if (timed-out?)
-            (throw (ex-info "Search rebuild deadline exceeded"
-                            {:run-id (:run-id context), :type ::exceeded}
-                            e))
-            (throw e)))
+          (throw (if (and (timed-out?) (not= ::exceeded (:type (ex-data e))))
+                   (exceeded-ex context e)
+                   e)))
         (finally
           (locking state
-            (swap! state #(assoc % :exited? true :status (if (#{:running :committed} (:status %)) :finished (:status %))))
-            (when (= :timed-out (:status @state))
-              (Thread/interrupted)))
+            (clear-timeout-interrupt!)
+            (reset! state :exited))
           (doseq [^ScheduledFuture task @tasks]
             (when task (.cancel task false))))))))
 

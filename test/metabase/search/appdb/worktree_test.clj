@@ -19,7 +19,7 @@
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
-   [metabase.search.deadline :as deadline]
+   [metabase.search.deadline :as search.deadline]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
@@ -123,7 +123,7 @@
               (is (=? {:search/index-not-found? true}
                       (mc/with-bindings {@#'search.index/late-initializations {}
                                          ;; the other case's run may still be exiting
-                                         @#'deadline/active-runs #{}}
+                                         @#'search.deadline/active-runs #{}}
                         (mdb/with-all-worktrees-scope
                           (call #(try
                                    (#'search.index/index-not-found! nil nil)
