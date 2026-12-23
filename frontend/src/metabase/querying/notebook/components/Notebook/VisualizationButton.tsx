@@ -4,7 +4,7 @@ import { t } from "ttag";
 import { Button } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 
-import { useNotebookEditor } from "../NotebookEditorProvider";
+import { useRunAfterDiscard } from "../NotebookEditorProvider";
 
 import { useRunVisualization } from "./use-run-visualization";
 
@@ -35,7 +35,7 @@ export const VisualizeButton = ({
     runQuestionQuery,
     setQueryBuilderMode,
   });
-  const { runAfterDiscard } = useNotebookEditor();
+  const runAfterDiscard = useRunAfterDiscard();
 
   if (!isRunnable) {
     return null;
