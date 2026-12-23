@@ -56,6 +56,11 @@ export {
   type UseActionQueryResult,
 } from "./hooks/public/use-action-query";
 export {
+  useActionInfiniteQuery,
+  type UseActionInfiniteQueryOptions,
+  type UseActionInfiniteQueryResult,
+} from "./hooks/public/use-action-infinite-query";
+export {
   aggregations,
   breakout,
   filter,

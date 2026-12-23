@@ -29,9 +29,12 @@ import type {
   UseActionQueryResult,
 } from "./types";
 
-type ReadHookName = "useActionQuery";
+type ReadHookName = "useActionQuery" | "useActionInfiniteQuery";
 
-type ReadOptions = Pick<QueryHttpActionPagesParams, "fresh" | "refetch">;
+type ReadOptions = Pick<
+  QueryHttpActionPagesParams,
+  "direction" | "fresh" | "refetch"
+>;
 
 /**
  * A read hook's read of `target`, through the bundle's `start` and `select`:
@@ -39,10 +42,10 @@ type ReadOptions = Pick<QueryHttpActionPagesParams, "fresh" | "refetch">;
  * started again when the action or `target.parameters` change. A viewer who
  * can't run the action gets no data, error or fetching, and a read that
  * answers `no-access` makes the action not runnable for every hook. `run`
- * starts another read of the target with `options`, a refetch, which doesn't
- * subscribe.
+ * starts another read of the target with `options`, a refetch or the next
+ * page, neither of which subscribes.
  */
-function useHttpActionRead<TParams extends HttpActionReadTarget, TData>(
+export function useHttpActionRead<TParams extends HttpActionReadTarget, TData>(
   hookName: ReadHookName,
   start:
     | ((store: SdkStore) => (params: TParams) => QueryHttpActionResult)
