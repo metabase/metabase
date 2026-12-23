@@ -46,6 +46,7 @@
    [:source-card      {:optional true} [:maybe :int]]
    [:source-card-type {:optional true} [:maybe [:enum "model" "question"]]]
    [:table-id         {:optional true} pos-int?]
+   [:field-id         {:optional true} pos-int?]
    [:database-id      {:optional true} pos-int?]])
 
 (defn readable-database-id
@@ -83,7 +84,7 @@
 
   A database id is kept only when [[readable-database-id]] returns it."
   [error e]
-  (let [{:keys [entity-type entity-id source-card source-card-type] :as data} (ex-data e)
+  (let [{:keys [entity-type entity-id source-card source-card-type field-id] :as data} (ex-data e)
         {:keys [table-id database-id]} (error-ids error data)]
     (cond-> {:message (or (ex-message e) "")}
       entity-type         (assoc :entity-type entity-type)
@@ -92,6 +93,9 @@
                                  :source-card-type source-card-type)
       ;; The pipeline checks permissions on the query's tables, but finds its database by name first.
       (pos-int? table-id) (assoc :table-id table-id)
+      (and (= error :missing-required-filter)
+           (pos-int? field-id))
+      (assoc :field-id field-id)
       database-id         (assoc :database-id database-id))))
 
 ;;; ------------------------------------------- Shared recovery steps ----------------------------------------------
@@ -430,9 +434,17 @@
   "The query parsed but would not run — the editor's own run gate rejects it."
   [])
 
-(defpipeline-error missing-required-filter!
+(defrecoverable missing-required-filter!
   "The query starts from a table with a required filter and has no filter on the required column."
-  [])
+  {:payload ::payload}
+  [{:keys [message field-id]}]
+  {:message  message
+   :recovery (if field-id
+               [{:uses #{}
+                 :text "Add a filter on the required column in the first stage of the query and retry."}]
+               [{:uses #{}
+                 :text (str "The user cannot start a new query from this table because they cannot access "
+                            "the required filter column. Use saved questions or models built on this table instead.")}])})
 
 (defpipeline-error query-preprocessing-failed!
   "The query processor rejected the constructed query while preparing it to run."

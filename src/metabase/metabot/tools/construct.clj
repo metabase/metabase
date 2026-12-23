@@ -8,6 +8,7 @@
    [metabase.agent-lib.representations :as repr]
    [metabase.agent-lib.representations.repair :as repr.repair]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.api.common :as api]
    [metabase.appearance.core :as appearance]
    [metabase.lib-be.core :as lib-be]
@@ -1291,11 +1292,13 @@
 
     :let [e (lib/required-filter-violation-error violation visible?)]
     :else
-    (throw (ex-info (ex-message e)
-                    (assoc (ex-data e)
-                           :agent-error? true
-                           :error        :missing-required-filter)
-                    e))))
+    (do
+      (analytics/inc! :metabase-required-filter/rejections {:source "agent-query"})
+      (throw (ex-info (ex-message e)
+                      (assoc (ex-data e)
+                             :agent-error? true
+                             :error        :missing-required-filter)
+                      e)))))
 
 (defn- notebook-warning [repaired-query {:keys [path reason]}]
   (let [input-path (repr/original-query-path repaired-query path)]
