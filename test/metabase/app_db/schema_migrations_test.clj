@@ -6599,14 +6599,16 @@
       (when (= :mysql (mdb/db-type))
         (let [tables    ["audit_log" "query_execution" "view_log"]
               schema    (:db (t2/query-one {:select [[[:database] :db]]}))
-              ;; innodb_tables names a table <schema>/<table>, writing the hyphens of the test schema as @002d
+              ;; MySQL has innodb_tables, and MariaDB has innodb_sys_tables with the same columns
+              ids-table (if (mdb/mariadb?) :information_schema.innodb_sys_tables :information_schema.innodb_tables)
+              ;; both name a table <schema>/<table>, writing the hyphens of the test schema as @002d
               prefix    (str (str/replace schema "-" "@002d") "/")
               ;; InnoDB gives a table a new id when ALTER TABLE copies it, and keeps the id when it changes it in place
               table-ids (fn []
                           (into {}
                                 (map (juxt #(subs (:name %) (count prefix)) :table_id))
                                 (t2/query {:select [:name :table_id]
-                                           :from   [:information_schema.innodb_tables]
+                                           :from   [ids-table]
                                            :where  [:in :name (map #(str prefix %) tables)]})))
               before    (table-ids)]
           (is (= (set tables) (set (keys before))))
