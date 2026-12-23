@@ -191,6 +191,33 @@ const isByPeriod = (
   );
 };
 
+const getPeriodArgs = (
+  query: Lib.Query,
+  stageIndex: number,
+  column: Lib.ExpressionArg | Lib.ExpressionParts,
+  date: Lib.ExpressionArg | Lib.ExpressionParts,
+) =>
+  Lib.expressionParts(
+    query,
+    stageIndex,
+    Lib.expressionClause("=", [column, date]),
+  ).args;
+
+const expandPeriods = (
+  query: Lib.Query,
+  stageIndex: number,
+  filter: Lib.FilterClause,
+) => {
+  const [column, from, to] = Lib.expressionParts(
+    query,
+    stageIndex,
+    filter,
+  ).args;
+  const [, start] = getPeriodArgs(query, stageIndex, column, from);
+  const [, , end] = getPeriodArgs(query, stageIndex, column, to);
+  return Lib.expressionClause("between", [column, start, end]);
+};
+
 const readDateValue = (
   query: Lib.Query,
   stageIndex: number,
@@ -198,11 +225,11 @@ const readDateValue = (
 ) => {
   const parts = Lib.specificDateFilterParts(query, stageIndex, filter);
   const isPeriod = !!parts && isByPeriod(query, stageIndex, filter);
-  if (isPeriod && parts.operator !== "=") {
+  if (isPeriod && parts.operator !== "=" && parts.operator !== "between") {
     return undefined;
   }
   const expandedFilter = isPeriod
-    ? Lib.expressionClause(Lib.expressionParts(query, stageIndex, filter))
+    ? expandPeriods(query, stageIndex, filter)
     : filter;
   return getDatePickerValue(query, stageIndex, expandedFilter);
 };

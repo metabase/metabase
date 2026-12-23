@@ -226,6 +226,21 @@ describe("QueryFilterBar date operators", () => {
     expect(adapter.formatValues(parts)).toBe(label);
   });
 
+  it.each([
+    ["month", ["2020-04-01", "2020-06-01"], "April 1, 2020 - June 30, 2020"],
+    [
+      "year",
+      ["2020-01-01", "2020-12-31"],
+      "January 1, 2020 - December 31, 2020",
+    ],
+  ])("shows whole periods of a between filter by %s", (unit, dates, label) => {
+    const { query, filter } = createBucketedFilter("between", unit, dates);
+    const { adapter, parts } = readPill(query, filter);
+
+    expect(parts.operator).toMatchObject({ displayName: "between" });
+    expect(adapter.formatValues(parts)).toBe(label);
+  });
+
   it("shows the date of a filter by day", () => {
     const { query, filter } = createBucketedFilter("=", "day", ["2020-04-01"]);
     const { adapter, parts } = readPill(query, filter);
@@ -233,12 +248,9 @@ describe("QueryFilterBar date operators", () => {
     expect(adapter.formatValues(parts)).toBe("April 1, 2020");
   });
 
-  it.each([
-    [">", ["2020-04-01"]],
-    ["between", ["2020-04-01", "2020-06-01"]],
-  ] as const)("shows a %s filter by month as opaque", (operator, dates) => {
-    const { query, filter } = createBucketedFilter(operator, "month", [
-      ...dates,
+  it("shows a > filter by month as opaque", () => {
+    const { query, filter } = createBucketedFilter(">", "month", [
+      "2020-04-01",
     ]);
 
     expect(createQueryAdapter(query, [0]).tree(0).toPill(filter)).toMatchObject(
