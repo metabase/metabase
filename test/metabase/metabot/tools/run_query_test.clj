@@ -3,7 +3,6 @@
    [clojure.core.async :as a]
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [malli.core :as mc]
    [metabase.api-scope.core :as api-scope]
    [metabase.driver.settings :as driver.settings]
    [metabase.lib-be.core :as lib-be]
@@ -21,6 +20,7 @@
    [metabase.metabot.self.schema :as self.schema]
    [metabase.metabot.test-util :as mut]
    [metabase.metabot.tools :as tools]
+   [metabase.metabot.tools.charts.fit :as fit]
    [metabase.metabot.tools.construct :as construct]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
@@ -43,6 +43,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -1262,7 +1263,7 @@
 
 (deftest run-query-null-query-is-accepted-test
   (testing "a call that sends `query: null` with a `query_id` still passes validation"
-    (is (mc/validate (:args (tools.core/declaration run-query/run-query-tool)) {:query nil, :query_id "q1"}))))
+    (is (mr/validate (:args (tools.core/declaration run-query/run-query-tool)) {:query nil, :query_id "q1"}))))
 
 (deftest show-chart-description-test
   (let [declared (fn [tool-var]
@@ -1700,6 +1701,79 @@
       (is (not (str/includes? (:output (fresh-run! {:tool-names #{"construct_notebook_query" "run_query"}}
                                                    {:query (orders-count-query)}))
                               "create_chart"))))))
+
+(def ^:private line-chart
+  "The `chart` of a call that shows its new query."
+  {:chart_type "line", :title "Orders", :description "The number of orders."})
+
+(defn- orders-by-month-query
+  "The count of test-data ORDERS per month as a notebook query that the model writes."
+  []
+  (let [query        (orders-count-query)
+        orders-table (get-in query [:stages 0 :source-table])]
+    (assoc-in query [:stages 0 :breakout]
+              [["field" {"temporal-unit" "month"} (conj orders-table "CREATED_AT")]])))
+
+(deftest fresh-query-with-chart-test
+  (testing "with `chart`, one call returns the rows and shows the user the chart"
+    (let [{:keys [output structured-output data-parts error]}
+          (fresh-run! {:query (orders-by-month-query), :chart line-chart, :row_limit 2})
+          {:keys [query-id chart-id]} structured-output]
+      (is (nil? error))
+      (is (=? {:query-id string?, :query map?, :chart-id string?, :chart-type :line, :returned 2} structured-output))
+      (is (=? [{:data {:type        "card"
+                       :id          chart-id
+                       :title       "Orders"
+                       :description "The number of orders."
+                       :display     "line"
+                       :query       {:id query-id}}}]
+              data-parts))
+      (testing "and the model reads the rows, the chart ID, and no advice to show the query again"
+        (is (= 4 (count (data-lines output))))
+        (is (str/includes? output (str "`chart_id` `" chart-id "`")))
+        (is (not (str/includes? output "create_chart")))
+        (is (not (str/includes? output "has not been shown"))))))
+  (testing "without `chart`, or with a null one, the user is shown nothing"
+    (doseq [args [{:query (orders-count-query)} {:query (orders-count-query), :chart nil}]]
+      (let [result (fresh-run! args)]
+        (is (empty? (:data-parts result)))
+        (is (not (contains? (:structured-output result) :chart-id)))))))
+
+(deftest fresh-query-with-chart-refusals-test
+  (testing "`chart` with a `query_id` names create_chart, and runs nothing"
+    (is (=? {:error {:class :recoverable, :code ::run-query/chart-needs-new-query}}
+            (fresh-run! {:query_id "q1", :chart line-chart}))))
+  (testing "a chart type that can't show the columns is refused before the query runs"
+    (let [runs (atom 0)]
+      (mt/with-dynamic-fn-redefs [query-execution/execute-page! (fn [& _] (swap! runs inc))]
+        (let [result (fresh-run! {:query (orders-count-query), :chart (assoc line-chart :chart_type "pie")})]
+          (is (=? {:error {:class :recoverable, :code ::fit/incompatible-chart-type}} result))
+          (is (empty? (:data-parts result)))
+          (is (zero? @runs)))))))
+
+(deftest fresh-query-with-chart-failure-test
+  (testing "a query the database rejects keeps its ID, shows no chart, and says so"
+    (let [{:keys [output structured-output data-parts error]}
+          (with-run-failure! {:error :query-failed, :query-error "Column \"NOPE\" not found", :caller-facing? true}
+            #(fresh-run! {:query (orders-by-month-query), :chart line-chart}))]
+      (is (nil? error))
+      (is (empty? data-parts))
+      (is (=? {:query-id string?, :query map?} structured-output))
+      (is (not (contains? structured-output :chart-id)))
+      (is (str/ends-with? output "The user has not been shown a chart.")))))
+
+(deftest run-query-chart-declaration-test
+  (let [entry (binding [scope/*current-user-scope* api-scope/unrestricted]
+                (first (vals (tools/->entries [#'tools/run-query-tool] (atom {}) nil :internal))))]
+    (testing "`chart` is declared as an object with what create_chart asks for"
+      (is (=? {:type       "object"
+               :required   [:chart_type :title :description]
+               :properties {:chart_type {:type "string", :enum shared/chart-types}}}
+              (get-in (self.schema/tool-function entry) [:parameters :properties :chart]))))
+    (testing "without the notebook builder, run_query declares neither `query` nor `chart`"
+      (is (= #{:query_id :row_limit}
+             (set (keys (get-in (self.schema/tool-function (shared/without-new-query entry))
+                                [:parameters :properties]))))))))
 
 (deftest fresh-query-keeps-repairs-test
   (testing "a new query keeps the names of the repairs that its build made, for the agent_used_tool event"

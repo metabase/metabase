@@ -336,7 +336,7 @@
       (is (re-find #"# You can see results only by running a query" rendered))
       (is (re-find #"To read a saved question or model, run it with `run_query`" rendered))
       (is (re-find #"Every call to `construct_notebook_query` takes `show_chart`" rendered))
-      (is (re-find #"Pass `show_chart: true` when the user asked to see the data" rendered))
+      (is (re-find #"Choose the tool for a new notebook query by who needs its data" rendered))
       (is (not (re-find #"you cannot see query results" rendered)))
       (is (not (re-find #"run_dashboard_card" rendered)))))
   (testing "with run_query and the dashboard card runner, the model is told which one applies dashboard filters"
@@ -349,9 +349,9 @@
   (testing "with the notebook builder and run_query, a new query's values are read by passing it to run_query"
     (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query" "create_chart"])]
       (is (re-find #"pass it to `run_query` as `query`" rendered))
-      (is (re-find #"then call `create_chart` with its `query_id`" rendered))
-      (testing "and show_chart is for the builder, not for a read"
-        (is (re-find #"`run_query` takes no `show_chart`" rendered))
+      (testing "a query that the user sees too goes to run_query with `chart`, and one that only they see to the builder"
+        (is (re-find #"pass it to `run_query` as `query` with `chart`" rendered))
+        (is (re-find #"call `construct_notebook_query` with `show_chart: true`" rendered))
         (is (not (re-find #"When you build a query only to read its values" rendered)))
         (is (not (re-find #"after you have explored with hidden ones" rendered))))))
   (testing "without create_chart, no text tells the model to call it"

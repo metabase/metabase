@@ -130,7 +130,8 @@
   (let [[k props schema] shared/show-chart-arg]
     [k (assoc props :description (str "Pass true for a query the user should see: they asked to see the data, a list"
                                       " or a chart. To read a query's values, pass it to `run_query` as `query`"
-                                      " instead of building it here. Pass false only for a query that you must build"
+                                      " instead of building it here, with `chart` if the user should see it too."
+                                      " Pass false only for a query that you must build"
                                       " here but not show the user, for example a chart to put on a dashboard."))
      schema]))
 

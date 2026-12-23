@@ -4,11 +4,14 @@
    may have Metabot write SQL, and only when the SQL is a single read-only SELECT statement."
   (:require
    [clojure.string :as str]
+   [malli.json-schema :as mjs]
    [metabase.api.common :as api]
    [metabase.audit-app.core :as audit]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.metabot.agent.links :as links]
+   [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
@@ -16,11 +19,13 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tmpl :as te]
+   [metabase.metabot.tools.charts.create :as create-chart-tools]
    [metabase.metabot.tools.construct :as construct]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.metabot.tools.shared :as shared]
+   [metabase.metabot.tools.shared.instructions :as instructions]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.tools.sql.common :as sql.common]
    [metabase.metabot.tools.util :as tools.u]
@@ -133,6 +138,14 @@
   {:message  (str "Pass only one of `query` and `query_id`: `query` builds and runs a new notebook query, and"
                   " `query_id` runs a query that you already have.")
    :recovery []})
+
+(tools/defrecoverable chart-needs-new-query!
+  "The call asks for a chart of a query that the model already has."
+  {:payload [:map {:closed true}]}
+  [_]
+  {:message  "`chart` shows only a new `query`, not one that `query_id` names."
+   :recovery [{:uses #{"create_chart"}
+               :text "To show the user a query that you already have, call `create_chart` with its `query_id`."}]})
 
 (tools/defrecoverable new-query-not-offered!
   "The call passes a new notebook query in a turn that does not offer the notebook query builder."
@@ -845,23 +858,55 @@
       :structured-output
       (select-keys [:query-id :query :repairs])))
 
+(defn- build-chart
+  "Make the chart that the `chart` argument asks for, of the new query that [[build-query]] returned. Throws when the
+   chart type can't show the query's columns."
+  [{:keys [query-id query]} {:keys [chart_type]}]
+  (create-chart-tools/create-chart {:query-id      query-id
+                                    :chart-type    (keyword chart_type)
+                                    :queries-state {query-id query}}))
+
+(defn- with-chart
+  "Add `built-chart`, which [[build-chart]] made for the `chart` argument, to the `result` of a new query's run: the
+   user is shown it, and the agent keeps it under its ID."
+  [result {:keys [query-id query]} {:keys [title description]} {:keys [chart-id chart-type]}]
+  (-> result
+      (update :output te/lines
+              (str "The user is now viewing this query as a chart, with `chart_id` `" chart-id "`.")
+              instructions/not-saved-instruction)
+      (update :structured-output assoc :chart-id chart-id :chart-type chart-type)
+      (assoc :data-parts [(streaming/viz-part {:entity-id   chart-id
+                                               :query-id    query-id
+                                               :query       (links/->frontend-query query)
+                                               :display     chart-type
+                                               :title       title
+                                               :description description})])))
+
 (defn- run-new-query
-  "Build the notebook `query` and run it for one page of at most `row_limit` rows. Returns the tool's result, whose
-   `:structured-output` holds the new query's ID and query, so the agent keeps the query under that ID.
-   A query failure or a timeout returns its text and keeps the query too. Every refusal throws and keeps nothing."
-  [{:keys [query row_limit]} allow-non-sql? tool-names]
+  "Build the notebook `query` and run it for one page of at most `row_limit` rows. With `chart`, also show the user
+   the query as that chart. Returns the tool's result, whose `:structured-output` holds the new query's ID and query,
+   so the agent keeps the query under that ID.
+   A query failure or a timeout returns its text, keeps the query too, and shows no chart. Every refusal throws and
+   keeps nothing."
+  [{:keys [query chart row_limit]} allow-non-sql? tool-names]
   (when-not (and allow-non-sql? (shared/tool-offered? "construct_notebook_query"))
     (new-query-not-offered! {}))
   ;; Checked before the build, so a refused call builds nothing.
   (check-rows-may-reach-model!)
-  (let [{:keys [query-id] :as built} (build-query query)]
+  (let [{:keys [query-id] :as built} (build-query query)
+        ;; Made before the run, so a chart type that can't show the columns costs no query.
+        built-chart                  (when chart (build-chart built chart))]
     (try
-      (-> (run-checked! query-id (:query built) {:row-limit row_limit, :allow-non-sql? true})
-          (update :output te/lines (chart-note query-id))
-          (update :structured-output merge built))
+      (let [result (-> (run-checked! query-id (:query built) {:row-limit row_limit, :allow-non-sql? true})
+                       (update :structured-output merge built))]
+        (if built-chart
+          (with-chart result built chart built-chart)
+          (update result :output te/lines (chart-note query-id))))
       (catch clojure.lang.ExceptionInfo e
         (if-let [text (kept-failure-text e tool-names)]
-          {:output            (te/lines text (str "This query has the `query_id` `" query-id "`."))
+          {:output            (te/lines text
+                                        (str "This query has the `query_id` `" query-id "`.")
+                                        (when chart "The user has not been shown a chart."))
            :structured-output built}
           (throw e))))))
 
@@ -903,12 +948,27 @@
   ;; text.
   [:maybe {:json-schema new-query-json-schema} construct/LLMExternalQuery])
 
+(def ^:private chart-arg
+  "The `chart` of `run_query`. A null one is accepted, but the model is told of an object only, as for `query`."
+  (let [schema [:map {:closed true}
+                [:chart_type (into [:enum] shared/chart-types)]
+                [:title :string]
+                [:description :string]]]
+    [:chart {:optional true}
+     [:maybe {:json-schema (assoc (mjs/transform schema)
+                                  :additionalProperties false
+                                  :description (str "Also show the user the new `query` as this chart. Set it when they"
+                                                    " should see the data, a list or a chart, and your answer states"
+                                                    " values of it."))}
+      schema]]))
+
 (def ^:private run-query-args
   "The arguments of `run_query` for profiles with the notebook query builder: exactly one of `query` and `query_id`,
-   which [[run-query-handle]] checks."
+   and `chart` only with `query`, which [[run-query-handle]] checks."
   [:map {:closed true}
    [:query_id {:optional true} [:maybe :string]]
    [:query {:optional true} new-query-arg]
+   chart-arg
    row-limit-arg])
 
 (def ^:private run-sql-query-args
@@ -922,7 +982,7 @@
   (str "Read the first rows of a query (default 20, max 200). Pass exactly one of `query` and `query_id`.\n"
        "Use it when the answer needs actual values: a number, the top item, whether a filter matches anything.\n"
        "`query` is a new notebook query, as in `construct_notebook_query`. It is built and run in one call, and the\n"
-       "user sees no chart of it.\n"
+       "user sees it only if you pass `chart`.\n"
        "`query_id` is the ID of a query that you built or that the user is viewing.\n"
        "Use the question's or model's own ID as `query_id` for saved questions and models.\n"
        "For a saved question or model the user is viewing, its own ID runs the saved version, and its query ID\n"
@@ -946,9 +1006,10 @@
 
 (defn- run-query-handle
   "Run the query that `args` names: a new notebook `query`, or the query that `query_id` names."
-  [{:keys [query query_id] :as args} allow-non-sql? tool-names]
+  [{:keys [query query_id chart] :as args} allow-non-sql? tool-names]
   (cond
     (and (some? query) (some? query_id)) (two-query-sources! {})
+    (and (some? query_id) (some? chart)) (chart-needs-new-query! {})
     (some? query)                        (run-new-query args allow-non-sql? tool-names)
     (some? query_id)                     (run-query args allow-non-sql?)
     :else                                (query-source-missing! {})))

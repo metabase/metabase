@@ -424,7 +424,8 @@
           (testing ":internal-sql: run_query declares no `query`"
             (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) :internal-sql)]
               (is (contains? tools "run_query"))
-              (is (nil? (declared-property tools "run_query" :query)))))
+              (is (nil? (declared-property tools "run_query" :query)))
+              (is (nil? (declared-property tools "run_query" :chart)))))
           (testing "a turn without construct_notebook_query: run_query declares no `query`"
             (let [profile->tools (mt/original-fn #'profiles/profile->tools)]
               (mt/with-dynamic-fn-redefs [profiles/profile->tools (fn [& args]
@@ -432,7 +433,8 @@
                                                                             "construct_notebook_query"))]
                 (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) :internal)]
                   (is (contains? tools "run_query"))
-                  (is (nil? (declared-property tools "run_query" :query))))))))))))
+                  (is (nil? (declared-property tools "run_query" :query)))
+                  (is (nil? (declared-property tools "run_query" :chart))))))))))))
 
 (defn- orders-count-tool-query
   "The count of test-data ORDERS as a notebook query that the model writes."
