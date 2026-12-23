@@ -221,7 +221,7 @@
   (let [[classpath]               (u/sh {:dir    u/project-root-directory
                                          :quiet? true}
                                         "clojure" "-A:ee" "-Spath")
-        classpath-entries         (license/jar-entries classpath)
+        classpath-entries         (license/dependency-entries classpath)
         {:keys [without-license]} (license/process*
                                    {:classpath-entries classpath-entries
                                     :backfill          (edn/read-string

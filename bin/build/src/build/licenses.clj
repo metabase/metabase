@@ -21,9 +21,8 @@
                    \"group\" {:resource \"filename-of-license\"}}
   }
 
-  At the moment assumes a leiningen classpath which is primarily jars and your own source paths, so only detects
-  license information from jars. In the future a strategy and heuristics could be determined for when source is
-  available from local roots and git dependencies."
+  Covers Maven dependencies, whose license comes from the jar or the pom, and git dependencies, whose license comes from
+  the root of the checkout. Leaves out local roots."
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -31,7 +30,7 @@
    [clojure.tools.build.api :as b]
    [clojure.tools.deps.alpha.util.maven :as mvn])
   (:import
-   (java.io FileReader)
+   (java.io File FileReader)
    (java.nio.file Files FileSystem FileSystems FileVisitOption LinkOption OpenOption Path Paths)
    (org.apache.maven.model License)
    (org.apache.maven.model.io.xpp3 MavenXpp3Reader)))
@@ -107,6 +106,15 @@
        (filter #(Files/exists % link-options))
        first))
 
+(defn- license-from-checkout
+  "The text of the license file in `root`, the directory of a git dependency's checkout, or nil."
+  [root]
+  (some->> license-file-names
+           (map #(io/file root %))
+           (filter #(.isFile ^File %))
+           first
+           slurp))
+
 (defn license-from-backfill
   "Look in the backfill information for license information."
   [lib-name backfill]
@@ -131,17 +139,33 @@
                                (str (:mvn/version info))
                                (format "%s-%s.pom" (name lib-name) (:mvn/version info))])))
 
+(defn- git-license-and-coords [[lib-name info] backfill]
+  (let [license (or (license-from-checkout (:deps/root info))
+                    (license-from-backfill lib-name backfill))]
+    [lib-name (cond-> {:coords  {:group    (namespace lib-name)
+                                 :artifact (name lib-name)
+                                 :version  (or (:git/tag info) (:git/sha info))}
+                       :license license}
+                (not license)
+                (assoc :error "Error determining license"))]))
+
 (defn discern-license-and-coords
   "Returns a tuple of [jar-filename {:coords :license [:error]}. Error is optional. License will be a string of license
   text, coords a map with group and artifact."
-  [[lib-name info] backfill]
-  (if (= (:extension info) "pom")
+  [[lib-name info :as lib] backfill]
+  (cond
+    (:git/sha info)
+    (git-license-and-coords lib backfill)
+
     ;; GraalVM js is distributed like that now
+    (= (:extension info) "pom")
     (let [license (license-from-pom (coord->pom-path lib-name info))]
       [lib-name {:coords  {:group    (namespace lib-name)
                            :artifact (name lib-name)
                            :version  (:mvn/version info)}
                  :license (when (:name license) (str (:name license) ": " (:url license)))}])
+
+    :else
     (let [jar-filename (-> info :paths first)
           jar-path     (Paths/get ^String jar-filename path-options)
           classloader  (ClassLoader/getSystemClassLoader)]
@@ -191,17 +215,17 @@
     {:with-license    (categorized true)
      :without-license (categorized false)}))
 
-(defn jar-entries
-  "Filters the `:libs` map of a basis to just `:mvn` based (jar based) libs. Keys are symbols of the lib and the value
-  is a map of `:mvn/version` and `:paths` amont others."
+(defn dependency-entries
+  "Filters the `:libs` map of a basis to the Maven and git libs. Keys are symbols of the lib and the value is a map of
+  `:paths` and `:mvn/version` or `:git/sha`, among others."
   [basis]
-  (into {} (filter (comp #{:mvn} :deps/manifest val) (:libs basis))))
+  (into {} (filter (comp (some-fn :mvn/version :git/sha) val) (:libs basis))))
 
 (defn generate
   "Process a basis from clojure.tools.build.api/create-basis, creating a file of all license information, writing to
   `:output-filename`. Backfill is a clojure data structure or a filename of an edn file of a clojure datastructure
-  providing for backfilling license information if it is not discernable from the jar. Should be of the form (note
-  keys are strings not symbols)
+  providing for backfilling license information if it is not discernable from the dependency. Should be of the form
+  (note keys are strings not symbols)
 
   {\"group\" {\"artifact\" \"license text\"}
    \"group\" {\"artifact\" {:resource \"filename-of-license\"}}
@@ -214,6 +238,7 @@
     - check jar for license file at a few different standard paths. If present keep this text.
     - Look in pom file next to jar or in jar for license information. If found this information is used,
       it is not expanded into a full license text.
+    - for a git dependency, look for a license file in its checkout instead of the two steps above.
     - look in provided backfill information for license text or a resource containing the license text
 
   Reports if `:report?` is true (the default). Writes missing license information to *err* and summary of identified
@@ -226,7 +251,7 @@
   (let [backfill (if (string? backfill)
                    (edn/read-string (slurp (io/resource backfill)))
                    (or backfill {}))
-        entries  (jar-entries basis)
+        entries  (dependency-entries basis)
         {:keys [with-license without-license] :as license-info}
         (process* {:libs     entries
                    :backfill backfill})]
@@ -246,7 +271,7 @@
 
 (comment
   (def basis (b/create-basis {:project "path-to-metabase/deps.edn"}))
-  (def libs (process* {:libs     (jar-entries basis)
+  (def libs (process* {:libs     (dependency-entries basis)
                        :backfill (edn/read-string
                                   (slurp (io/resource "overrides.edn")))}))
   (process* {:libs (-> basis :libs (select-keys '[org.clojure/clojure
@@ -258,5 +283,5 @@
        :without-license
        (map first))
 
-  (def libs-no-overrides (process* {:libs (jar-entries basis)}))
+  (def libs-no-overrides (process* {:libs (dependency-entries basis)}))
   (->> libs-no-overrides :without-license (map first)))

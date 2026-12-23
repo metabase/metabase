@@ -8,8 +8,9 @@
    [clojure.tools.build.api :as b]
    [metabuild-common.core :as u])
   (:import
-   (java.io StringWriter)
-   (java.nio.file Files FileSystems LinkOption Path Paths)))
+   (java.io File StringWriter)
+   (java.nio.file Files FileSystems LinkOption Path Paths)
+   (java.nio.file.attribute FileAttribute)))
 
 (set! *warn-on-reflection* true)
 
@@ -164,18 +165,56 @@
 (deftest all-deps-have-licenses
   (testing "All deps on the classpath have licenses"
     (loop-until-success #(u/sh {:dir u/project-root-directory} "clojure" "-A:ee" "-P") 3 "download deps")
-    (let [jar-libs (lic/jar-entries basis)
-          results  (lic/process* {:libs     jar-libs
-                                  :backfill (edn/read-string
-                                             (slurp (io/resource "overrides.edn")))})]
+    (let [libs    (lic/dependency-entries basis)
+          results (lic/process* {:libs     libs
+                                 :backfill (edn/read-string
+                                            (slurp (io/resource "overrides.edn")))})]
       (is (nil? (:without-license results))
           (str "Deps without license information:\n"
                (str/join "\n" (map first (:without-license results)))))
-      (is (= (set (keys jar-libs))
+      (is (= (set (keys libs))
              (into #{} (->> results :with-license (map first)))))
       (is (some? (:without-license
-                  (lic/process* {:libs     jar-libs
+                  (lic/process* {:libs     libs
                                  :backfill {}})))))))
+
+(deftest git-dependency-license-test
+  (let [libs   (select-keys (:libs basis) '[org.clojure/clojure metosin/malli])
+        output (File/createTempFile "licenses" ".txt")]
+    (try
+      (let [{:keys [without-license]} (lic/generate {:basis           {:libs libs}
+                                                     :backfill        {}
+                                                     :output-filename (str output)
+                                                     :report?         false})
+            written                   (slurp output)
+            accounted-for?            (fn [lib]
+                                        (or (str/includes? written (str "this product: " lib ": "))
+                                            (contains? (into #{} (map first) without-license) lib)))]
+        (testing "the fixture has one Maven dependency and one git dependency"
+          (is (some? (get-in libs ['org.clojure/clojure :mvn/version])))
+          (is (some? (get-in libs ['metosin/malli :git/sha]))))
+        (testing "a Maven dependency is in the license file or reported as missing a license"
+          (is (accounted-for? 'org.clojure/clojure)))
+        (testing "a git dependency is in the license file or reported as missing a license"
+          (is (accounted-for? 'metosin/malli))))
+      (finally
+        (.delete output)))))
+
+(deftest git-dependency-without-a-license-file-test
+  (let [root (.toFile (Files/createTempDirectory "checkout" (into-array FileAttribute [])))
+        libs {'a/b {:git/url "https://example.com/a/b" :git/sha "abc123" :deps/root (str root)}}]
+    (try
+      (testing "a git dependency whose checkout has no license file is reported"
+        (let [{:keys [with-license without-license]} (lic/process* {:libs libs, :backfill {}})]
+          (is (empty? with-license))
+          (is (= ['a/b] (map first without-license)))))
+      (testing "the backfill can supply its license"
+        (is (= {:with-license    [['a/b {:coords  {:group "a", :artifact "b", :version "abc123"}
+                                         :license "text"}]]
+                :without-license nil}
+               (lic/process* {:libs libs, :backfill {"a" {"b" "text"}}}))))
+      (finally
+        (.delete root)))))
 
 (comment
   (run-tests))
