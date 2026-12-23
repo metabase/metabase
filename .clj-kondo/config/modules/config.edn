@@ -841,6 +841,7 @@
            metabot
            metabot.llm
            models
+           plugins
            query-processor
            search
            settings

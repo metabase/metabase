@@ -6591,8 +6591,8 @@
           (is (= (if mysql? broken expected) (flags))))))))
 
 (deftest sandbox-questions-test
-  (testing "c7qmdr..sqn2we: the Collection of sandbox questions and report_card.sandbox_id"
-    (impl/test-migrations ["c7qmdr" "sqn2we"] [migrate!]
+  (testing "from c7qmdr: the Collection of sandbox questions and report_card.sandbox_id"
+    (impl/test-migrations ["c7qmdr"] [migrate!]
       (let [user-id  (t2/insert-returning-pk! :core_user {:first_name    "Test"
                                                           :last_name     "Owner"
                                                           :email         "sandbox-questions-owner@test.com"

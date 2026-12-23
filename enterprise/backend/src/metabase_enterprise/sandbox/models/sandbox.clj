@@ -131,6 +131,21 @@
     (when-let [result-metadata (not-empty (card-id->result-metadata card-id))]
       (check-columns-match-table-cols (table-cols (table-id->database-id table-id) table-id) result-metadata))))
 
+(defn column-check-errors
+  "The exception that the check of the columns of each of the sandbox `rows` throws, by the `:id` of the row: a 400 for
+  a Card that returns columns whose types differ from those of its Table, or what kept the check from finishing. A row
+  that passes is absent."
+  [rows]
+  (let [inputs (columns-check-inputs rows)]
+    (into {}
+          (keep (fn [row]
+                  (try
+                    (check-sandbox-columns inputs row)
+                    nil
+                    (catch Exception e
+                      [(:id row) e]))))
+          rows)))
+
 (t2/define-before-update :model/Sandbox
   [sandbox]
   (let [changes (t2/changes sandbox)]
