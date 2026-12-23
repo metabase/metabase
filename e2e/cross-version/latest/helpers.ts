@@ -57,3 +57,25 @@ export function joinTables(baseTable: string, joinTable: string) {
   selectFromPopover(XV_DATABASE_NAME);
   selectFromPopover(joinTable);
 }
+
+/**
+ * Adds a filter in the notebook filter step of the version under test: with the filter bar where the step has one,
+ * and with the filter picker on older versions, which run these specs too.
+ */
+export function addNotebookFilter({
+  filterBar,
+  filterPicker,
+}: {
+  filterBar: () => void;
+  filterPicker: () => void;
+}) {
+  H.getNotebookStep("filter").then(($step) => {
+    const hasFilterBar =
+      $step.find("[data-testid=notebook-filter-bar]").length > 0;
+    if (hasFilterBar) {
+      filterBar();
+    } else {
+      filterPicker();
+    }
+  });
+}
