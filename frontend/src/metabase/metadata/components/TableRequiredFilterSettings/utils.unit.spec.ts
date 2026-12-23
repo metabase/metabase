@@ -2,7 +2,13 @@ import { createMockMetadata } from "__support__/metadata";
 import type { RelativeDatePickerValue } from "metabase/querying/common/types";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import type { Field, TableRequiredFilterDefault } from "metabase-types/api";
+import type {
+  DatabaseId,
+  Field,
+  FieldId,
+  TableId,
+  TableRequiredFilterDefault,
+} from "metabase-types/api";
 import {
   createMockDatabase,
   createMockField,
@@ -19,10 +25,10 @@ import {
 } from "./utils";
 
 function createTestQueryContext() {
-  const tableId = 1;
-  const dbId = 1;
+  const tableId: TableId = 1;
+  const dbId: DatabaseId = 1;
   const mockField = (
-    id: number,
+    id: FieldId,
     displayName: string,
     effectiveType: Field["effective_type"],
     opts?: Partial<Field>,
@@ -37,6 +43,7 @@ function createTestQueryContext() {
       ...opts,
     });
 
+  const createdAtField = mockField(10, "Created At", "type/DateTime");
   const nameField = mockField(11, "Name", "type/Text");
   const totalField = mockField(12, "Total", "type/Float");
   const activeField = mockField(13, "Active", "type/Boolean");
@@ -52,6 +59,7 @@ function createTestQueryContext() {
     id: tableId,
     db_id: dbId,
     fields: [
+      createdAtField,
       nameField,
       totalField,
       activeField,
@@ -71,6 +79,7 @@ function createTestQueryContext() {
     table,
     metadataProvider,
     fields: {
+      createdAtField,
       nameField,
       totalField,
       activeField,
@@ -98,7 +107,11 @@ describe("TableRequiredFilterSettings utils", () => {
         args: [-2, "week", -1, "year"],
       },
     ])("keeps the stored default %j through the picker", (storedDefault) => {
-      const pickerValue = getPickerValue(storedDefault);
+      const { fields, getContext } = createTestQueryContext();
+      const pickerValue = getPickerValue(
+        storedDefault,
+        getContext(fields.createdAtField),
+      );
 
       expect(pickerValue).toBeDefined();
       expect(pickerValue && getStoredDefault(pickerValue)).toEqual(
@@ -118,7 +131,10 @@ describe("TableRequiredFilterSettings utils", () => {
     ])(
       "returns undefined from getPickerValue when unit or operator is unsupported (%j)",
       (storedDefault) => {
-        expect(getPickerValue(storedDefault)).toBeUndefined();
+        const { fields, getContext } = createTestQueryContext();
+        expect(
+          getPickerValue(storedDefault, getContext(fields.createdAtField)),
+        ).toBeUndefined();
       },
     );
 
@@ -342,7 +358,7 @@ describe("TableRequiredFilterSettings utils", () => {
     it.each<[TableRequiredFilterDefault, string]>([
       [
         { type: "filter", operator: "time-interval", args: [-30, "second"] },
-        "Previous 30 seconds",
+        "Created At is in the previous 30 seconds",
       ],
       [
         {
@@ -351,7 +367,7 @@ describe("TableRequiredFilterSettings utils", () => {
           args: [-500, "millisecond"],
           options: { "include-current": true },
         },
-        "Previous 500 milliseconds or this millisecond",
+        "Created At is in the previous 500 milliseconds or this millisecond",
       ],
       [
         {
@@ -359,14 +375,20 @@ describe("TableRequiredFilterSettings utils", () => {
           operator: "relative-time-interval",
           args: [-5, "day", -10, "second"],
         },
-        "Previous 5 days, starting 10 seconds ago",
+        "Created At is in the previous 5 days, starting 10 seconds ago",
       ],
       [
         { type: "filter", operator: "time-interval", args: [0, "second"] },
-        "This second",
+        "Created At is this second",
       ],
     ])("formats relative-date default %j as %s", (storedDefault, expected) => {
-      expect(getDefaultValueDisplayName(storedDefault)).toBe(expected);
+      const { fields, getContext } = createTestQueryContext();
+      expect(
+        getDefaultValueDisplayName(
+          storedDefault,
+          getContext(fields.createdAtField),
+        ),
+      ).toBe(expected);
     });
 
     it("formats non-date filter defaults using metabase-lib displayInfo when context is provided", () => {
@@ -450,7 +472,9 @@ describe("TableRequiredFilterSettings utils", () => {
       expect(
         getDefaultValueDisplayName(legacyDefault, getContext(fields.nameField)),
       ).toBe("Unavailable default");
-      expect(getPickerValue(legacyDefault)).toBeUndefined();
+      expect(
+        getPickerValue(legacyDefault, getContext(fields.createdAtField)),
+      ).toBeUndefined();
     });
   });
 
