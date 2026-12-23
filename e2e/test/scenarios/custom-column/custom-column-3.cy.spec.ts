@@ -27,6 +27,7 @@ describe("scenarios > question > custom column > path", () => {
   }
 
   it("should allow to use a path function", () => {
+    cy.clock(Date.now(), ["Date"]);
     const CC_NAME = "URL_URL";
     const questionDetails: StructuredQuestionDetails = {
       name: "path from url",
@@ -67,22 +68,12 @@ describe("scenarios > question > custom column > path", () => {
     cy.log("add a new expression");
     H.getNotebookStep("data").button("Custom column").click();
 
-    cy.log("insert the function from the function browser");
-    H.expressionEditorWidget().button("Function browser").click();
-    H.CustomExpressionEditor.functionBrowser().within(() => {
-      cy.findByPlaceholderText("Search functions…").type("path");
-      // The highlighted example in the description also has a "path" token.
-      cy.findByRole("button", { name: /^path/ }).click();
-    });
-    H.CustomExpressionEditor.value().should("equal", "path()");
-
-    cy.log("keep typing in the editor without clicking it");
-    H.CustomExpressionEditor.type(`[${CC_NAME}]`, { focus: false });
-    H.CustomExpressionEditor.value().should("equal", `path([${CC_NAME}])`);
-    H.CustomExpressionEditor.blur();
-    H.CustomExpressionEditor.nameInput().type("extracted path");
-
-    H.popover().button("Done").click();
+    H.CustomExpressionEditor.type("path(");
+    H.CustomExpressionEditor.readyCompletion(CC_NAME).click();
+    H.CustomExpressionEditor.value().should("contain", `path([${CC_NAME}])`);
+    H.renameExpressionPill("extracted path");
+    H.runNotebookExpression();
+    H.doneNotebookExpression();
     H.visualize();
     cy.findByTestId("table-scroll-container").scrollTo("right");
 
@@ -142,8 +133,7 @@ describe(
           cy.findByLabelText("Custom column").click();
         }
 
-        H.enterCustomColumnDetails(column);
-        H.expressionEditorWidget().button("Done").click();
+        H.applyNotebookExpression(column);
       });
 
       H.visualize((response) => {
@@ -171,21 +161,15 @@ describe("scenarios > question > custom column > aggregation", () => {
     H.summarize({ mode: "notebook" });
 
     H.popover().findByText("Custom Expression").scrollIntoView().click();
-    H.CustomExpressionEditor.type("Count() + 1");
-    H.CustomExpressionEditor.nameInput().type("Count");
-    H.popover().button("Done").click();
+    H.applyNotebookExpression({ formula: "Count() + 1", name: "Count" });
 
     H.getNotebookStep("summarize").icon("add").click();
     H.popover().findByText("Custom Expression").scrollIntoView().click();
-    H.CustomExpressionEditor.type("[Count] + 1");
-    H.CustomExpressionEditor.nameInput().type("Count");
-    H.popover().button("Done").click();
+    H.applyNotebookExpression({ formula: "[Count] + 1", name: "Count" });
 
     H.getNotebookStep("summarize").icon("add").click();
     H.popover().findByText("Custom Expression").scrollIntoView().click();
-    H.CustomExpressionEditor.type("[Count] + 2");
-    H.CustomExpressionEditor.nameInput().type("Final");
-    H.popover().button("Done").click();
+    H.applyNotebookExpression({ formula: "[Count] + 2", name: "Final" });
 
     cy.log("Both the secound Count and Final should reference the first Count");
     H.visualize();

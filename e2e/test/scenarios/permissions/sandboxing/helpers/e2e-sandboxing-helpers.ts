@@ -49,12 +49,10 @@ const customColumnTypes = Object.keys(
 
 const addCustomColumnToQuestion = (customColumnType: CustomColumnType) => {
   cy.log("Add a custom column");
-  H.getNotebookStep("expression").icon("add").click();
-  H.enterCustomColumnDetails({
+  H.applyNotebookExpression({
     formula: customColumnTypeToFormula[customColumnType],
     name: `my_${customColumnType}`,
   });
-  H.popover().button("Done").click();
 };
 
 const baseQuery = {
@@ -172,7 +170,12 @@ export const adhocQuestionData = {
 function addCustomColumnsToQuestion() {
   H.openNotebook();
   H.getNotebookStep("data").button("Custom column").click();
-  customColumnTypes.forEach((type) => addCustomColumnToQuestion(type));
+  customColumnTypes.forEach((type, index) => {
+    if (index > 0) {
+      H.getNotebookStep("expression").icon("add").click();
+    }
+    addCustomColumnToQuestion(type);
+  });
   H.visualize();
 
   // for some reason we can't use the saveQuestion helper here
