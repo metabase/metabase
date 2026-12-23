@@ -2181,17 +2181,17 @@
         (with-redefs [quick-task/executor                      (delay pool)
                       sync-metadata/sync-db-metadata-explicit! (deliver-when-db sync-called? db-id)
                       analyze/analyze-db-explicit!             (constantly nil)]
-          ;; Submit a blocking task with a 1-second timeout so it gets cancelled quickly.
+          ;; Submit a blocking task with a short timeout so it gets cancelled quickly.
           ;; This simulates a stuck sync (e.g., hanging JDBC connection) that exceeds
           ;; the quick-task timeout and gets evicted.
-          (mt/with-dynamic-fn-redefs [quick-task/task-timeout-ms (constantly 1000)]
+          (mt/with-dynamic-fn-redefs [quick-task/task-timeout-ms (constantly 250)]
             (quick-task/submit-task! (fn [] (.await blocker-latch))))
           (try
             (mt/user-http-request :crowberto :post 200 (format "database/%d/sync_schema" db-id))
             ;; The sync task is queued behind the blocker. After the blocker times out
-            ;; and is cancelled, the sync task should execute.
+            ;; and is cancelled, the sync task should execute. Allow headroom for >10s CI GC pauses.
             (testing "sync executes after stuck task is evicted"
-              (is (true? (deref sync-called? 10000 :sync-never-called))))
+              (is (true? (deref sync-called? 60000 :sync-never-called))))
             (finally
               (.countDown blocker-latch)
               (.shutdownNow pool))))))))
