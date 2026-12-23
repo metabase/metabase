@@ -3,7 +3,7 @@
   into or update, and [[with-proven-write]], the first line of such a function."
   (:require
    [clojure.string :as str]
-   [recognitum.core :as rec]))
+   [recognitum.core :as rek]))
 
 (set! *warn-on-reflection* true)
 
@@ -41,12 +41,12 @@
   "Throws a 500 unless every one of `values` is a sealed value of one of the classes `types`."
   [types values]
   (doseq [value values]
-    (when-not (and (rec/sealed? value) (some #(instance? % value) types))
+    (when-not (and (rek/sealed? value) (some #(instance? % value) types))
       (let [type-names (vec (sort (map #(.getName ^Class %) types)))]
         (throw (ex-info (format "Expected a sealed %s, not %s"
                                 (str/join " or " type-names)
                                 (cond
-                                  (rec/draft? value) "a draft: seal it with rec/seal"
+                                  (rek/draft? value) "a draft: seal it with rek/seal"
                                   (nil? value)       "nil"
                                   :else              (str "a " (.getName (class value)))))
                         {:status-code 500

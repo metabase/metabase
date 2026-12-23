@@ -1,9 +1,9 @@
 (ns metabase.util.recognitum.malli
-  "Malli and recognitum together: [[defproven]] is `rec/defproven` with a Malli schema on any field."
+  "Malli and recognitum together: [[defproven]] is `rek/defproven` with a Malli schema on any field."
   (:require
    [malli.error :as me]
    [metabase.util.malli.registry :as mr]
-   [recognitum.core :as rec]))
+   [recognitum.core :as rek]))
 
 (set! *warn-on-reflection* true)
 
@@ -37,7 +37,7 @@
 
 (defn- checks-section?
   [x]
-  (and (symbol? x) (= #'rec/checks (resolve x))))
+  (and (symbol? x) (= #'rek/checks (resolve x))))
 
 (defn- merge-shape-clause
   "The shape-check clause `clause` of a field with `schema`: the schema runs first, and the clause's body runs only
@@ -55,7 +55,7 @@
 
 (defn- rewrite-clauses
   "`clauses` with the shape-check clause of each field in `field->schema` merged with its schema, and with a shape
-  check for each schema field that has none. `rec/defproven` takes one `rec/checks` section, so the added checks go
+  check for each schema field that has none. `rek/defproven` takes one `rek/checks` section, so the added checks go
   into it, or into a new one at the front."
   [clauses field->schema]
   (let [has-clause? (set (for [[section clause] (map vector (reductions (fn [s x] (if (symbol? x) x s)) nil clauses) clauses)
@@ -70,15 +70,15 @@
                         x))]
     (if-let [i (first (keep-indexed (fn [i x] (when (checks-section? x) i)) rewritten))]
       (concat (take (inc i) rewritten) added (drop (inc i) rewritten))
-      (concat (when (seq added) (cons `rec/checks added)) rewritten))))
+      (concat (when (seq added) (cons `rek/checks added)) rewritten))))
 
 (defmacro defproven
-  "`rec/defproven`, where a field may be followed by `:- schema`, a Malli schema:
+  "`rek/defproven`, where a field may be followed by `:- schema`, a Malli schema:
 
     (defproven Subscription [type          :- ::subscription-type
                              cron_schedule :- :string
                              ^:optional ui_display_type]
-      rec/checks
+      rek/checks
       ...)
 
   The schema is the field's shape check. Where the checks also give the field's shape check, the schema runs first
@@ -87,5 +87,5 @@
    :style/indent [2 nil nil [:defn]]}
   [type-name fields & clauses]
   (let [parsed (parse-fields fields)]
-    `(rec/defproven ~type-name ~(mapv first parsed)
+    `(rek/defproven ~type-name ~(mapv first parsed)
        ~@(rewrite-clauses clauses (into {} (filter second) parsed)))))
