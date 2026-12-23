@@ -2,7 +2,11 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
-import { useDataAppAction } from "embedding-sdk-package/hooks/public/use-action";
+import { REQUEST_DISCOUNT } from "embedding-sdk-bundle/test/mocks/http-action";
+import {
+  type ActionExecuteError,
+  useDataAppAction,
+} from "embedding-sdk-package/hooks/public/use-action";
 import { defineAction } from "embedding-sdk-package/hooks/public/use-action/define-action";
 import type { ActionParametersFromDefinition } from "embedding-sdk-package/hooks/public/use-action/types";
 import {
@@ -10,7 +14,11 @@ import {
   MetabaseTestProvider,
 } from "embedding-sdk-package/testing/components/MetabaseTestProvider";
 
-import { mockDataAppAction, mockDataAppActionError } from "./data-app-actions";
+import {
+  mockDataAppAction,
+  mockDataAppActionError,
+  mockDataAppActionNoAccess,
+} from "./data-app-actions";
 
 type RefundOrder = typeof REFUND_ORDER | typeof TABLE_REFUND_ORDER;
 
@@ -40,6 +48,53 @@ const REFUND_ORDER = defineAction({
     status: { jsType: "string", required: false },
   },
 });
+
+function FieldErrors({
+  errors,
+}: {
+  errors: ActionExecuteError["data"]["errors"];
+}) {
+  return (
+    <p>
+      {errors === undefined
+        ? "No field errors"
+        : `Field errors ${JSON.stringify(errors)}`}
+    </p>
+  );
+}
+
+function DiscountButton({ parameters }: { parameters: { deal_id: number } }) {
+  const { execute, result, canExecute } = useDataAppAction(REQUEST_DISCOUNT);
+
+  return (
+    <div>
+      <button
+        disabled={!canExecute}
+        onClick={() => execute(parameters).catch(() => null)}
+      >
+        Request
+      </button>
+      {result && <p>Discount {result.status}</p>}
+    </div>
+  );
+}
+
+function UncheckedDiscountButton() {
+  const { execute, error } = useDataAppAction(REQUEST_DISCOUNT);
+
+  return (
+    <div>
+      <button onClick={() => execute({ deal_id: 7 }).catch(() => null)}>
+        Request anyway
+      </button>
+      {error && (
+        <p>
+          {error.status} {error.data.errorCode}
+        </p>
+      )}
+    </div>
+  );
+}
 
 // An app built for Metabase 65 or 66 defines an action by its table, whose
 // fields are its parameters.
@@ -86,6 +141,7 @@ function RefundButton({ action, parameters }: RefundButtonProps) {
       {result && <p>Refunded {result["rows-updated"]} order</p>}
       {error && <p>{error.data.message}</p>}
       {error?.data.errors?.status && <p>{error.data.errors.status}</p>}
+      {error && <FieldErrors errors={error.data.errors} />}
       {thrownMessage && <p>{thrownMessage}</p>}
     </div>
   );
@@ -221,6 +277,58 @@ describe("mockDataAppAction", () => {
   });
 });
 
+describe("mockDataAppAction with an HTTP action", () => {
+  it("lets the viewer run the action from a button that canExecute gates", async () => {
+    const requestDiscount = mockDataAppAction(REQUEST_DISCOUNT, {
+      status: "pending",
+    });
+    render(
+      <MetabaseTestProvider dataAppActions={[requestDiscount]}>
+        <DiscountButton parameters={{ deal_id: 7 }} />
+      </MetabaseTestProvider>,
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Request" }),
+    );
+
+    expect(await screen.findByText("Discount pending")).toBeInTheDocument();
+    expect(requestDiscount.calls()).toEqual([{ parameters: { deal_id: 7 } }]);
+  });
+});
+
+describe("mockDataAppActionNoAccess", () => {
+  it("makes canExecute false, so a button it gates stays disabled", async () => {
+    const requestDiscount = mockDataAppActionNoAccess(REQUEST_DISCOUNT);
+    render(
+      <MetabaseTestProvider dataAppActions={[requestDiscount]}>
+        <DiscountButton parameters={{ deal_id: 7 }} />
+      </MetabaseTestProvider>,
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "Request" }),
+    ).toBeDisabled();
+    expect(requestDiscount.calls()).toEqual([]);
+  });
+
+  it("rejects a call with status 403 and no-access", async () => {
+    const requestDiscount = mockDataAppActionNoAccess(REQUEST_DISCOUNT);
+    render(
+      <MetabaseTestProvider dataAppActions={[requestDiscount]}>
+        <UncheckedDiscountButton />
+      </MetabaseTestProvider>,
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Request anyway" }),
+    );
+
+    expect(await screen.findByText("403 no-access")).toBeInTheDocument();
+    expect(requestDiscount.calls()).toEqual([{ parameters: { deal_id: 7 } }]);
+  });
+});
+
 describe("mockDataAppActionError", () => {
   it("rejects action with mocked error and field errors", async () => {
     const refund = mockDataAppActionError(REFUND_ORDER, {
@@ -234,5 +342,21 @@ describe("mockDataAppActionError", () => {
     expect(await screen.findByText("Refund failed")).toBeInTheDocument();
     expect(screen.getByText("Status is required")).toBeInTheDocument();
     expect(refund.lastCall()).toEqual({ parameters: { id: 1 } });
+  });
+
+  it("rejects a data action without field errors with the empty map the server sends", async () => {
+    const refund = mockDataAppActionError(REFUND_ORDER, {
+      status: 400,
+      message: "Other rows refer to this row so it cannot be deleted.",
+    });
+
+    await setup({ dataAppActions: [refund] });
+
+    expect(
+      await screen.findByText(
+        "Other rows refer to this row so it cannot be deleted.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Field errors {}")).toBeInTheDocument();
   });
 });

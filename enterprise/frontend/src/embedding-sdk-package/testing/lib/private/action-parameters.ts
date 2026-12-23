@@ -5,13 +5,38 @@ import type {
   ActionDefinition,
   ActionParameterDefinition,
   ActionParametersFromDefinition,
+  DefinedHttpAction,
+  HttpActionParameters,
+  HttpParameterType,
 } from "embedding-sdk-package/hooks/public/use-action/types";
+import type { SchemaJavaScriptType } from "embedding-sdk-shared/lib/create-metabase-query/schema";
 
 export type ActionParameters = NonNullable<ExecuteActionParams["parameters"]>;
 
+export type MockedActionDefinition = ActionDefinition | DefinedHttpAction;
+
+export type MockedActionParameters<TAction extends MockedActionDefinition> =
+  TAction extends DefinedHttpAction
+    ? HttpActionParameters<TAction>
+    : ActionParametersFromDefinition<TAction>;
+
+type ParameterRule = ActionParameterDefinition & {
+  values?: readonly string[];
+};
+
+const JS_TYPES: Record<HttpParameterType, SchemaJavaScriptType> = {
+  string: "string",
+  date: "string",
+  datetime: "string",
+  enum: "string",
+  integer: "number",
+  number: "number",
+  boolean: "boolean",
+};
+
 function isValueOfType(
   value: unknown,
-  jsType: ActionParameterDefinition["jsType"],
+  jsType: SchemaJavaScriptType | undefined,
 ): boolean {
   if (jsType === undefined || jsType === "unknown") {
     return true;
@@ -24,9 +49,27 @@ function isValueOfType(
   return typeof value === jsType;
 }
 
-function getParameterDefinitions(
-  action: ActionDefinition,
-): Record<string, ActionParameterDefinition> {
+const isHttpAction = (
+  action: MockedActionDefinition,
+): action is DefinedHttpAction =>
+  "type" in action && action.type === "http_action";
+
+function getParameterRules(
+  action: MockedActionDefinition,
+): Record<string, ParameterRule> {
+  if (isHttpAction(action)) {
+    return Object.fromEntries(
+      Object.entries(action.parameters).map(([slug, parameter]) => [
+        slug,
+        {
+          jsType: JS_TYPES[parameter.type],
+          required: parameter.required,
+          values: parameter.values,
+        },
+      ]),
+    );
+  }
+
   if ("parameters" in action) {
     return action.parameters;
   }
@@ -42,22 +85,23 @@ function getParameterDefinitions(
 }
 
 export function getActionParametersError(
-  action: ActionDefinition,
+  action: MockedActionDefinition,
   parameters: ActionParameters,
 ): string | null {
-  const definitions = getParameterDefinitions(action);
+  const rules = getParameterRules(action);
   // The server ignores a null; only the deprecated table-defined action of an
-  // app built for Metabase 65 or 66 is typed to send one.
-  const acceptsNull = !("parameters" in action);
+  // app built for Metabase 65 or 66 is typed to send one, and an HTTP action
+  // takes it as a parameter left out.
+  const acceptsNull = isHttpAction(action) || !("parameters" in action);
   const unknownName = Object.keys(parameters).find(
-    (name) => !_.has(definitions, name),
+    (name) => !_.has(rules, name),
   );
 
   if (unknownName !== undefined) {
     return `"${unknownName}" is not a parameter of the action`;
   }
 
-  for (const [name, { jsType, required }] of Object.entries(definitions)) {
+  for (const [name, { jsType, required, values }] of Object.entries(rules)) {
     const value = parameters[name];
 
     if (value === undefined || value === null) {
@@ -69,15 +113,20 @@ export function getActionParametersError(
       }
     } else if (!isValueOfType(value, jsType)) {
       return `"${name}" must be a ${jsType} value`;
+    } else if (
+      values !== undefined &&
+      !(typeof value === "string" && values.includes(value))
+    ) {
+      return `"${name}" must be one of ${values.join(", ")}`;
     }
   }
 
   return null;
 }
 
-export function isActionParameters<TAction extends ActionDefinition>(
+export function isActionParameters<TAction extends MockedActionDefinition>(
   action: TAction,
   parameters: ActionParameters,
-): parameters is ActionParametersFromDefinition<TAction> {
+): parameters is MockedActionParameters<TAction> {
   return getActionParametersError(action, parameters) === null;
 }
