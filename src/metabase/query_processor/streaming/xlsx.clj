@@ -227,7 +227,6 @@
   (case date-format
     "m/d/yyyy" "m/yyyy"
     "mm/dd/yyyy" "mm/yyyy"
-    "d/m/yyyy" "m/yyyy"
     "dd/mm/yyyy" "mm/yyyy"
     "yyyy/m/d" "yyyy/m"
     "yyyy/mm/dd" "yyyy/mm"

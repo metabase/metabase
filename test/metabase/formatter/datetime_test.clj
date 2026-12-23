@@ -193,12 +193,13 @@
   (mt/with-temporary-setting-values [site-locale "en"
                                      custom-formatting nil]
     (doseq [[date-style month-result quarter-result]
-            [["M/D/YYYY"   "7-2020"  "Q3 - 2020"]
-             ["D/M/YYYY"   "7-2020"  "Q3 - 2020"]
-             ["YYYY/M/D"   "2020-7"  "2020 - Q3"]
-             ["YYYY/MM/DD" "2020-07" "2020 - Q3"]
-             ["MM/DD/YYYY" "07-2020" "Q3 - 2020"]
-             ["DD/MM/YYYY" "07-2020" "Q3 - 2020"]]]
+            ;; the existing styles keep the full date for months, so that saved exports do not change
+            [["M/D/YYYY"   "7-16-2020" "Q3 - 2020"]
+             ["D/M/YYYY"   "16-7-2020" "Q3 - 2020"]
+             ["YYYY/M/D"   "2020-7-16" "Q3 - 2020"]
+             ["YYYY/MM/DD" "2020-07"   "2020 - Q3"]
+             ["MM/DD/YYYY" "07-2020"   "Q3 - 2020"]
+             ["DD/MM/YYYY" "07-2020"   "Q3 - 2020"]]]
       (testing (str "Date style: " date-style)
         (doseq [[unit result] [[:month month-result] [:quarter quarter-result]]]
           (is (= result

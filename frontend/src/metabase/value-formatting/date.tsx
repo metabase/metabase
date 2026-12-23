@@ -1408,7 +1408,8 @@ const EXAMPLE_DATE = dayjs("2018-01-31 17:24");
 
 /**
  * Returns one option per distinct format. When styles share a format for
- * `unit`, the option for `selectedStyle` wins, so the selected style stays valid.
+ * `unit`, a zero-padded `selectedStyle` wins, so it stays valid. Other styles
+ * keep the first option, so saved questions with them do not change.
  */
 export function getDateStyleOptionsForUnit(
   unit: DatetimeUnit | undefined,
@@ -1436,7 +1437,10 @@ export function getDateStyleOptionsForUnit(
   ];
   const optionsByFormat = options.reduce((byFormat, option) => {
     const format = getDateFormatFromStyle(option.value, unit);
-    if (!byFormat.has(format) || option.value === selectedStyle) {
+    const isSelectedZeroPaddedStyle =
+      option.value === selectedStyle &&
+      ZERO_PADDED_DATE_STYLES.has(option.value);
+    if (!byFormat.has(format) || isSelectedZeroPaddedStyle) {
       byFormat.set(format, option);
     }
     return byFormat;

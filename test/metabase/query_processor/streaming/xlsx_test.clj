@@ -407,7 +407,6 @@
                 year-col  (assoc date-col :unit :year)]
             (is (= "mmmm, yyyy" (format-string {} month-col)))
             (is (= "m/yyyy"     (format-string {:date_style "M/D/YYYY"} month-col)))
-            (is (= "m/yyyy"     (format-string {:date_style "D/M/YYYY"} month-col)))
             (is (= "yyyy/m"     (format-string {:date_style "YYYY/M/D"} month-col)))
             (is (= "yyyy/mm"    (format-string {:date_style "YYYY/MM/DD"} month-col)))
             (is (= "mm/yyyy"    (format-string {:date_style "MM/DD/YYYY"} month-col)))

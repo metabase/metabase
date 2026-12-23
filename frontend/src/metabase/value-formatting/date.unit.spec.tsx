@@ -223,6 +223,18 @@ describe("YYYY/MM/DD date style", () => {
     ).toBe(range);
   });
 
+  it("should not keep a selected existing style that shares a format", () => {
+    const monthStyles = getDateStyleOptionsForUnit(
+      "month",
+      false,
+      undefined,
+      "D/M/YYYY",
+    ).map((option) => option.value);
+
+    expect(monthStyles).toContain("M/D/YYYY");
+    expect(monthStyles).not.toContain("D/M/YYYY");
+  });
+
   it("should zero-pad days and months", () => {
     const options = { date_style: "YYYY/MM/DD", date_separator: "-" };
 
