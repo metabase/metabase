@@ -48,7 +48,7 @@ See the [Metabase CLI command reference](../cli/start.md) for every command, wit
 
 The `list` and `get` commands print text in a terminal, and JSON everywhere else, like in a script. By default, the CLI caps how much they print. To change the format or get the rest of a long list, see [Read and page through output](../cli/guides/output.md).
 
-For the commands that log in from CI, save query results to a file, run a transform and its tests, or check a branch before merging, see [Get common tasks done](../cli/guides/common-tasks.md).
+For example commands for common tasks, like logging in from CI, saving query results to a file, or checking a branch before merging, see [Get common tasks done](../cli/guides/common-tasks.md).
 
 ## Authenticate the CLI
 
