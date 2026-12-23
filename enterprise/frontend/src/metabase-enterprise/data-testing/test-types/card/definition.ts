@@ -1,6 +1,7 @@
 import { t } from "ttag";
 
-import { skipToken } from "metabase/api";
+import { skipToken, useGetCardQuery } from "metabase/api";
+import { modelIconMap } from "metabase/common/utils/icon";
 import * as Urls from "metabase/urls";
 import {
   useGetCardTestQuery,
@@ -37,6 +38,10 @@ const CARD_TEST_URLS: DataTestUrls<CardTest> = {
     ),
 };
 
+function useCardName(cardId: CardId) {
+  return useGetCardQuery({ id: cardId }).data?.name;
+}
+
 export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   useGetTestQuery: useGetCardTestQuery,
   useListTestsQuery: useListCardTestsBySubjectQuery,
@@ -44,10 +49,15 @@ export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   useReadOnly: useCanRunReadOnly,
   getSubjectId: (test) => test.card_id,
   useTestUrls: () => CARD_TEST_URLS,
+  getSuiteMemberUrl: (member) =>
+    Urls.dataStudioMetricTest({ id: member.subject_id }, member.test_id),
+  useSubjectName: useCardName,
   testType: "card",
+  icon: modelIconMap.metric,
+  getTypeLabel: () => t`Metric test`,
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
-    t`Runs the query on the test data and checks the rows it returns. The real tables aren't touched.`,
+    t`Runs the query on the test data, in place of the tables it reads, and checks the rows it returns.`,
   SubjectLink: CardLink,
   TestDefinition: CardTestDefinition,
 };

@@ -237,8 +237,9 @@ describe("TransformTestOverviewPage", () => {
         transform_id: 1,
         can_run: false,
         database_refusal: {
-          message: "Data tests on this database require a writable connection.",
-          error_code: "transform-test.shared-write-login",
+          message:
+            "Data tests are not available on databases that use database routing.",
+          error_code: "transform-test.routing-database",
           database_id: 1,
         },
       }),
@@ -248,7 +249,7 @@ describe("TransformTestOverviewPage", () => {
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
     expect(screen.getByTestId("data-test-database-refusal")).toHaveTextContent(
-      "Data tests on this database require a writable connection.",
+      "Data tests are not available on databases that use database routing.",
     );
   });
 

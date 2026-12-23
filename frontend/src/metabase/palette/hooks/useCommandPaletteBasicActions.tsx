@@ -1,4 +1,5 @@
-import { useRegisterActions } from "kbar";
+import { useDidUpdate } from "@mantine/hooks";
+import { VisualState, useKBar, useRegisterActions } from "kbar";
 import { useCallback, useMemo } from "react";
 import { useLatest } from "react-use";
 import { t } from "ttag";
@@ -91,12 +92,28 @@ export const useCommandPaletteBasicActions = ({
     isLoggedIn ? undefined : skipToken,
   );
   const databases = databasesResponse?.data ?? [];
-  const { data: searchResults } = useSearchQuery(
+  const {
+    data: searchResults,
+    isError: isModelCheckFailed,
+    refetch: refetchModelCheck,
+  } = useSearchQuery(
     isLoggedIn
       ? { models: ["dataset"], limit: 1, context: "basic-actions" }
       : skipToken,
   );
   const hasModels = (searchResults?.data?.length ?? 0) > 0;
+
+  // Search does not retry, so a failed model check, as when a worktree's search
+  // index is still being built, is retried each time the palette opens.
+  const { isPaletteVisible } = useKBar((state) => ({
+    isPaletteVisible: state.visualState !== VisualState.hidden,
+  }));
+  const isModelCheckFailedRef = useLatest(isModelCheckFailed);
+  useDidUpdate(() => {
+    if (isPaletteVisible && isModelCheckFailedRef.current) {
+      refetchModelCheck();
+    }
+  }, [isPaletteVisible]);
 
   const personalCollectionId = useSelector(getUserPersonalCollectionId);
   const isAdmin = useSelector(getUserIsAdmin);

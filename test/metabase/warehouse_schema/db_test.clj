@@ -9,6 +9,27 @@
    [metabase.warehouse-schema.db :as warehouse-schema.db]
    [toucan2.core :as t2]))
 
+(deftest table-locations-by-row-id-test
+  (let [location (fn [table-id] (into {} (t2/select-one [:model/Table :id :db_id :schema] :id table-id)))]
+    (mt/with-temp [:model/Field {field-1 :id} {:table_id (mt/id :venues)}
+                   :model/Field {field-2 :id} {:table_id (mt/id :venues)}
+                   :model/Field {field-3 :id} {:table_id (mt/id :people)}
+                   :model/Card  {no-table :id} {:table_id nil}]
+      (testing "each row has the location of its Table, also when several rows share one"
+        (is (= {field-1 (location (mt/id :venues))
+                field-2 (location (mt/id :venues))
+                field-3 (location (mt/id :people))}
+               (warehouse-schema.db/table-locations-by-row-id :model/Field [field-1 field-2 field-3]))))
+      (testing "a row with no Table, and an id with no row, have no entry"
+        (is (nil? (t2/select-one-fn :table_id :model/Card :id no-table)))
+        (is (= {} (warehouse-schema.db/table-locations-by-row-id :model/Card [no-table Integer/MAX_VALUE]))))
+      (testing "no ids"
+        (is (= {} (warehouse-schema.db/table-locations-by-row-id :model/Field []))))
+      (testing "more ids than one partition"
+        (let [read #(warehouse-schema.db/table-locations-by-row-id :model/Field [field-1 field-2 field-3])]
+          (is (= (read)
+                 (mt/with-partition-size 2 (read)))))))))
+
 (deftest ^:synchronized reads-over-partitions-test
   (let [table-ids (into #{} (take 5) (t2/select-pks-vec :model/Table :db_id (mt/id) {:order-by [[:id :asc]]}))
         field-ids (into [] (take 5) (t2/select-pks-vec :model/Field :table_id [:in table-ids] {:order-by [[:id :asc]]}))]
@@ -19,6 +40,9 @@
       (let [f #(update-vals (group-by :table_id (warehouse-schema.db/active-fields-for-tables table-ids))
                             (partial map :id))]
         (is (= (f) (mt/with-partition-size 2 (f))))))
+    (testing "rows in id order keep that order over partitions, also for ids given in another order"
+      (let [f #(map :id (warehouse-schema.db/fields-filter-settings (vec (reverse field-ids))))]
+        (is (= (sort field-ids) (f) (mt/with-partition-size 2 (f))))))
     (testing "maps and sets hold every row"
       (doseq [f [#(warehouse-schema.db/fields-by-ids field-ids)
                  #(warehouse-schema.db/pk-field-ids-by-table (vec table-ids))
@@ -93,3 +117,27 @@
             (is (= {stored [nil nil] added [nil nil]}
                    (t2/select-fn->fn :field_id (juxt :semantic_type :fk_target_field_id)
                                      :model/FieldUserSettings :field_id [:in [stored added]])))))))))
+
+(deftest flags-a-worktree-can-set-read-as-stored-or-set-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id}         {}
+                     :model/Table    {hidden :id}        {:db_id db-id :name "HIDDEN" :show_in_getting_started false}
+                     :model/Table    {shown :id}         {:db_id db-id :name "SHOWN" :show_in_getting_started true}
+                     :model/Table    {set-shown :id}     {:db_id db-id :name "SET_SHOWN" :show_in_getting_started false}
+                     :model/Table    {set-hidden :id}    {:db_id db-id :name "SET_HIDDEN" :show_in_getting_started true}
+                     :model/Field    {folded :id}        {:table_id hidden :name "FOLDED" :json_unfolding false}
+                     :model/Field    {unfolded :id}      {:table_id hidden :name "UNFOLDED" :json_unfolding true}
+                     :model/Field    {set-unfolded :id}  {:table_id hidden :name "SET_UNFOLDED" :json_unfolding false}
+                     :model/Field    {set-folded :id}    {:table_id hidden :name "SET_FOLDED" :json_unfolding true}]
+        (mdb/with-worktree-scope worktree-id
+          (t2/insert! :model/TableUserSettings [{:table_id set-shown :show_in_getting_started true}
+                                                {:table_id set-hidden :show_in_getting_started false}])
+          (t2/insert! :model/FieldUserSettings [{:field_id set-unfolded :json_unfolding true}
+                                                {:field_id set-folded :json_unfolding false}])
+          (testing "a worktree reads the flag of each Table as stored, or as the worktree set it"
+            (is (= {hidden false, shown true, set-shown true, set-hidden false}
+                   (t2/select-pk->fn :show_in_getting_started :model/Table :id [:in [hidden shown set-shown set-hidden]]))))
+          (testing "a worktree reads the flag of each Field as stored, or as the worktree set it"
+            (is (= {folded false, unfolded true, set-unfolded true, set-folded false}
+                   (t2/select-pk->fn :json_unfolding :model/Field :id [:in [folded unfolded set-unfolded set-folded]])))))))))

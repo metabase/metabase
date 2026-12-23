@@ -3241,7 +3241,7 @@ describe("scenarios > admin > transforms > reproductions", () => {
       });
 
       H.DataModel.TableSection.get()
-        .findByText("Transform does not exist anymore")
+        .findByText("Transform not available")
         .should("be.visible");
     });
   });

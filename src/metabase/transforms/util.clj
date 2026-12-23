@@ -331,6 +331,9 @@
             (transforms-base.u/save-watermark! (:id transform) source-range-params)
             (when-not full-create?
               (transforms-base.u/record-workspace-target-remapping! transform))
+            ;; Deregister before the terminal write: once the row is inactive, the next heartbeat would otherwise
+            ;; signal cancel to this finished run, and a Python run would send that cancel to its executor.
+            (canceling/chan-end-run! run-id)
             (transform-run/succeed-started-run! run-id)
             ;; Narrow try/catch so an emission throw doesn't trigger the outer catch's
             ;; fail-started-run! after succeed-started-run! has already fired.
@@ -347,6 +350,7 @@
                   (log/warnf "Failed to emit incremental-rows metric for transform %s: %s" (:id transform) (ex-message t)))))
             ret))
         (catch Throwable t
+          (canceling/chan-end-run! run-id)
           (if (:timeout (ex-data t))
             (transform-run/timeout-run! run-id {:message (ex-message-fn t)})
             (transform-run/fail-started-run! run-id {:message (ex-message-fn t)}))

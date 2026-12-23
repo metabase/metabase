@@ -105,9 +105,9 @@ The agent starts a preview of the app at a `localhost` address on your computer.
 
 In the preview, the app has a **Diagnostics** button, which shows the errors that the agent reads. The app in Metabase doesn't have this button.
 
-The preview needs an admin [API key](../people-and-groups/api-keys.md). The agent asks before it creates the key on the Metabase that you build on. Then the agent writes the key into a `.env.local` file that Git ignores, and deletes the key when it's done. If your session ends before the agent deletes the key, [delete the key](../people-and-groups/api-keys.md#deleting-api-keys) yourself. The key's name starts with `data-app`. Since the preview uses an admin key, it shows what an admin can see, not what the app's viewers can see.
+The preview needs an admin [API key](../authentication/api-keys.md). The agent asks before it creates the key on the Metabase that you build on. Then the agent writes the key into a `.env.local` file that Git ignores, and deletes the key when it's done. If your session ends before the agent deletes the key, [delete the key](../authentication/api-keys.md#deleting-api-keys) yourself. The key's name starts with `data-app`. Since the preview uses an admin key, it shows what an admin can see, not what the app's viewers can see.
 
-If your agent can't create the key, for example because its permission settings block it, [create an API key](../people-and-groups/api-keys.md#create-an-api-key) in the **Administrators** group yourself. Then put it in a `.env.local` file at the root of your clone of the repository:
+If your agent can't create the key, for example because its permission settings block it, [create an API key](../authentication/api-keys.md#create-an-api-key) in the **Administrators** group yourself. Then put it in a `.env.local` file at the root of your clone of the repository:
 
 ```text
 DATA_APP_MB_URL=<the URL of the Metabase that you build on>
@@ -125,7 +125,19 @@ Your agent writes tests for the app while it builds the app, and runs them befor
 | Unit tests       | Each component shows the right thing for the data it gets. The data is made up.                      | Nothing. Unit tests don't connect to Metabase.                      |
 | End-to-end tests | In a real browser, each page opens, shows data, and responds to filters and links. The data is real. | The [preview's](#preview-the-app-on-your-computer) URL and API key. |
 
-Tests can't tell you whether a number is right, so check the app's numbers yourself.
+**Passing tests don't mean the numbers are right.** Your agent writes both the app and its tests, so if it misunderstands what you asked for, the tests can pass anyway. Before you ship, compare the app's key numbers with a metric or question that you trust, using the same filters and date range.
+
+To check the numbers that the app reads, [test the metrics, segments, and other entities](../data-modeling/tools/tests.md) that the app depends on. To list those entities with their tests, run [`mb test coverage`](../cli/test.md#mb-test-coverage) with the app's ID, which [`mb data-app list`](../cli/data-app.md#mb-data-app-list) shows:
+
+```sh
+mb test coverage --id data-app:YOUR_APP_ID
+```
+
+To get more useful end-to-end tests, tell your agent what to check. For example:
+
+```text
+Test that when I filter the orders table by "refunded", refunded orders show up and paid orders don't.
+```
 
 If your agent built the app with a Metabase CLI earlier than 0.5.14, the app has no tests. Update the CLI, then ask your agent to add tests to the app.
 
@@ -159,7 +171,7 @@ Regenerate the schema of the orders-overview app from my Metabase, then run the 
 
 To check each change before you merge it, run the tests in your repository's CI, like GitHub Actions. Unit tests need only a [version of Node.js that data apps support](#requirements-for-data-apps). End-to-end tests also need to connect to a Metabase:
 
-1. On the Metabase that you build on, [create an API key](../people-and-groups/api-keys.md#create-an-api-key) in the **Administrators** group. Use a separate key for CI.
+1. On the Metabase that you build on, [create an API key](../authentication/api-keys.md#create-an-api-key) in the **Administrators** group. Use a separate key for CI.
 2. In the CI job, set these environment variables:
    - `DATA_APP_MB_URL`: The URL of the Metabase that you build on. The job must be able to reach this URL. A different Metabase won't work, because the tests use this Metabase's IDs for tables, fields, and metrics.
    - `DATA_APP_MB_API_KEY`: The API key. Save the key as a secret in your CI provider, and set the variable from the secret.
@@ -262,6 +274,47 @@ Allow only sites that you trust, because the app can send a site any data that t
 ### Exclude any API keys from your app
 
 Requests to external sites goes from the browser of the person who opens the app, not from Metabase. So that person's browser must be able to reach the site, and **the app has no safe place for an API key**: a key in the app's code goes into the app's bundle, and the bundle goes to your repository and to _each person who opens the app._
+
+## Let people download part of an app as a PDF
+
+Ask your agent for a button that downloads part of the app, like a report, as a PDF. For example:
+
+```text
+Add a "Download PDF" button to the orders-overview app that saves the monthly report section as monthly-report.pdf.
+```
+
+The app's sandbox blocks what PDF libraries need to create and download a file. Instead, your agent can use the `exportToPdf` function from the modular embedding SDK:
+
+```tsx
+import { exportToPdf } from "@metabase/embedding-sdk-react/data-app";
+import { useRef } from "react";
+
+export function MonthlyReport() {
+  const reportRef = useRef<HTMLDivElement>(null);
+
+  const handleDownload = async () => {
+    if (reportRef.current) {
+      await exportToPdf(reportRef.current, { fileName: "monthly-report.pdf" });
+    }
+  };
+
+  return (
+    <div>
+      <button type="button" onClick={handleDownload}>
+        Download PDF
+      </button>
+      <div ref={reportRef}>
+        <section>Revenue</section>
+        <section>Orders</section>
+      </div>
+    </div>
+  );
+}
+```
+
+The PDF is an image of the element that you pass to `exportToPdf`, so people can't select its text. Metabase splits long content into pages between the element's children, or between the rows of a Metabase table.
+
+Call `exportToPdf` from a click handler. If the person hasn't just clicked something, `exportToPdf` throws an error.
 
 ## Have fun
 

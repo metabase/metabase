@@ -1,6 +1,7 @@
 import { t } from "ttag";
 
-import { skipToken } from "metabase/api";
+import { skipToken, useGetTransformQuery } from "metabase/api";
+import { modelIconMap } from "metabase/common/utils/icon";
 import * as Urls from "metabase/urls";
 import {
   useGetTransformTestQuery,
@@ -37,6 +38,10 @@ const TRANSFORM_TEST_URLS: DataTestUrls<TransformTest> = {
     ),
 };
 
+function useTransformName(transformId: TransformId) {
+  return useGetTransformQuery(transformId).data?.name;
+}
+
 export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   useGetTestQuery: useGetTransformTestQuery,
   useListTestsQuery: useListTransformTestsBySubjectQuery,
@@ -44,10 +49,15 @@ export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   useReadOnly: useCanRunReadOnly,
   getSubjectId: (test) => test.transform_id,
   useTestUrls: () => TRANSFORM_TEST_URLS,
+  getSuiteMemberUrl: (member) =>
+    Urls.transformTest({ id: member.subject_id }, member.test_id),
+  useSubjectName: useTransformName,
   testType: "transform",
+  icon: modelIconMap.transform,
+  getTypeLabel: () => t`Transform test`,
   getListLabel: () => t`Transform tests`,
   getRunDescription: () =>
-    t`Runs the transform on the test data and checks its output. The real tables aren't touched.`,
+    t`Runs the transform on the test data, in place of the tables it reads, and checks its output.`,
   SubjectLink: TransformLink,
   TestDefinition: TransformTestDefinition,
 };

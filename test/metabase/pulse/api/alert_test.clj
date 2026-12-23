@@ -20,12 +20,6 @@
 ;;; |                                              Helper Fns & Macros                                               |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defn basic-alert []
-  {:alert_condition  "rows"
-   :alert_first_only false
-   :creator_id       (mt/user->id :rasta)
-   :name             nil})
-
 (defn- basic-alert-query []
   {:name          "Foo"
    :dataset_query {:database (mt/id)

@@ -8,6 +8,7 @@
    [metabase.collections.curation :as collections.curation]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
+   [metabase.models.interface :as mi]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.appdb.query :as appdb.query]
    [metabase.search.appdb.scoring :as search.scoring]
@@ -22,6 +23,7 @@
    [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.scoring :as scoring]
    [metabase.search.util :as search.util]
+   [metabase.search.worktree :as search.worktree]
    [metabase.settings.core :as setting]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
@@ -67,12 +69,13 @@
       (update :last_edited_at parse-datetime)))
 
 (defn- view-count-percentiles*
-  [p-value]
-  (into {} (for [{:keys [model vcp]} (search.db/view-count-percentile-rows (search.index/active-table) p-value)]
-             [model vcp])))
+  "The `p-value` percentile of the view counts of each model in the index `table`."
+  [table p-value]
+  (u/for-map [{:keys [model vcp]} (search.db/view-count-percentile-rows table p-value)]
+    [model vcp]))
 
 (def ^{:private true
-       :arglists '([p-value])}
+       :arglists '([table p-value])}
   view-count-percentiles
   (if config/is-prod?
     (memoize/ttl view-count-percentiles*
@@ -80,15 +83,86 @@
     view-count-percentiles*))
 
 (defn- query-index
-  [table {:keys [search-string] :as search-ctx}]
+  "The results of `search-ctx` from the index `table`, best first, kept to the rows `restriction` admits when given.
+  View counts score against their percentiles in the index `percentiles-table`, `table` unless given."
+  [table {:keys [search-string] :as search-ctx} & [restriction percentiles-table]]
   (let [weights     (search.config/weights search-ctx)
         percentiles (when-not (scoring/no-scoring-required? search-ctx)
-                      (view-count-percentiles search.config/view-count-scaling-percentile))
+                      (view-count-percentiles (or percentiles-table table) search.config/view-count-scaling-percentile))
         scorers     (search.scoring/scorers search-ctx percentiles)]
     (->> (search.instrumentation/with-stage search-ctx :query
            #(search.db/scored-search-rows table search-ctx search-string scorers
-                                          (collections.curation/official-signals)))
+                                          (collections.curation/official-signals) restriction))
          (map (partial rehydrate weights (keys scorers))))))
+
+(defn- shared-documents-clause
+  "A WHERE clause over the default worktree's index, read in a remote sync worktree other than the default one: its
+  documents of Databases, and of the Tables that are not the worktree's own, see [[search.db/own-table-ids]]."
+  []
+  ;; By ownership, not by the documents the worktree's index holds: a Table that the worktree's own settings hide has
+  ;; no document there, and must not show the default worktree's.
+  ;; Compared as integers, which the statement holds as literals, so no number of them exceeds the parameter limit.
+  (let [own (search.db/own-table-ids (mdb/worktree-id))]
+    [:or
+     [:= :search_index.model "database"]
+     (cond-> [:and [:= :search_index.model "table"]]
+       (seq own) (conj [:not-in (mi/->integer :search_index.model_id) (vec (sort own))]))]))
+
+(defn- result-order
+  "A key that sorts results as [[search.scoring/order-by-score]] sorts index rows: by descending score, then ascending
+  model and textual model ID."
+  [{:keys [score model id]}]
+  [(- score) model (str id)])
+
+(defn- merge-by-score
+  "The results of `xs` and `ys`, each in [[search.scoring/order-by-score]] order, merged in that order."
+  [xs ys]
+  (lazy-seq
+   (cond
+     (empty? xs) ys
+     (empty? ys) xs
+     :else       (let [[x & more-xs] xs
+                       [y & more-ys] ys]
+                   (if (neg? (compare (result-order y) (result-order x)))
+                     (cons y (merge-by-score xs more-ys))
+                     (cons x (merge-by-score more-xs ys)))))))
+
+(defn- from-main-table
+  "The result of `f` called with the default worktree's active index table, in this thread's remote sync worktree.
+  When another node has dropped the tracked table meanwhile, calls `f` again with the table that a sync finds, see
+  [[search.index/do-with-active-table]].
+  When the default worktree has no active index table, throws an ex-info with `:search/index-not-found?` in its
+  ex-data, as a search in the default worktree does, rather than leave out the documents every worktree shares.
+  In prod it then also starts a late initialization of the default worktree's index."
+  [f]
+  (let [worktree-id (mdb/worktree-id)]
+    (mdb/with-default-worktree-scope
+      ;; Reads the database without the slot lock when no table is tracked, and syncs when it finds one, so main's index
+      ;; that another node built is found at once.
+      (search.index/has-active-table?)
+      (search.index/do-with-active-table
+       (fn [main-table]
+         (mdb/with-worktree-scope worktree-id
+           ;; realized here, where a dropped table's error can be caught
+           (doall (f main-table))))))))
+
+(defn- worktree-results
+  "The results of `search-ctx` in a remote sync worktree other than the default one, from the worktree's index, which
+  holds its own documents, and from the default worktree's index, for its documents that every worktree shares."
+  [search-ctx]
+  ;; Each query would otherwise score recency against the database's time when it runs, and the two run apart, so the
+  ;; later one would score every document a little lower.
+  (let [search-ctx (assoc search-ctx :scored-at (t/offset-date-time))
+        shared     (shared-documents-clause)]
+    (search.index/do-with-active-table
+     (fn [worktree-table]
+       (from-main-table
+        (fn [main-table]
+          ;; Relevance scores do not depend on the rest of an index on Postgres, and both indexes score view counts
+          ;; against main's percentiles, whose index holds every shared document, so the two merge by score.
+          ;; On MySQL relevance depends on each index's corpus, so the merged order is approximate there.
+          (merge-by-score (query-index worktree-table search-ctx nil main-table)
+                          (query-index main-table search-ctx shared))))))))
 
 (defn- results
   [{:keys [search-string] :as search-ctx}]
@@ -96,7 +170,9 @@
     (when (setting/string->boolean (:mb-experimental-search-block-on-queue env/env))
       (when-not (search.ingestion/await-pending-updates! 2000)
         (log/warn "Returning search results before pending index updates finished.")))
-    (search.index/do-with-active-table #(query-index % search-ctx))))
+    (if (mdb/non-default-worktree?)
+      (worktree-results search-ctx)
+      (search.index/do-with-active-table #(query-index % search-ctx)))))
 
 (defmethod search.engine/results :search.engine/appdb
   [search-ctx]
@@ -109,7 +185,12 @@
         applicable-models  (search.filter/search-context->applicable-models unfiltered-context)
         search-ctx         (assoc search-ctx :models (set applicable-models))]
     (if-let [index-table (search.index/active-table)]
-      (into #{} (map :model) (search.db/distinct-model-rows index-table search-ctx))
+      (into #{}
+            (map :model)
+            (concat (search.db/distinct-model-rows index-table search-ctx nil)
+                    (when (mdb/non-default-worktree?)
+                      (let [shared (shared-documents-clause)]
+                        (from-main-table #(search.db/distinct-model-rows % search-ctx shared))))))
       #{})))
 
 (defn- row-present?
@@ -127,9 +208,19 @@
                (when-not (row-present? index-table search-ctx nil model id layer-count)
                  label)))))
 
+(defn- shared-document?
+  "Whether a search in a remote sync worktree other than the default one reads the `model` document with `id` from the
+  default worktree's index, see [[shared-documents-clause]]."
+  [model id]
+  (or (= "database" model)
+      (and (= "table" model)
+           (not (contains? (search.db/own-table-ids (mdb/worktree-id)) (parse-long (str id)))))))
+
 (defn- appdb-diagnose
   [search-ctx model id]
-  (let [active (search.index/active-table)]
+  (let [active (if (and (mdb/non-default-worktree?) (shared-document? model id))
+                 (mdb/with-default-worktree-scope (search.index/active-table))
+                 (search.index/active-table))]
     (if (nil? active)
       {:type :missing-from-index :details {:reason :no-active-index}}
       (let [index-row (search.db/index-row active model (str id))]
@@ -174,6 +265,27 @@
           (log/info "Populating index")
           (populate-index! (if created? :search/reindexing :search/updating)))))))
 
+(defmethod search.engine/indexes-worktree? :search.engine/appdb [_]
+  (search.index/tracks-a-table?))
+
+(defmethod search.engine/serves-worktree? :search.engine/appdb [_]
+  (search.index/has-active-table?))
+
+(defmethod search.engine/sync-worktree-tracking! :search.engine/appdb [_]
+  (search.index/sync-tracking-atoms!)
+  nil)
+
+(defmethod search.engine/build-worktree-index! :search.engine/appdb [_]
+  ;; A pending table that a failed build left can hold documents deleted since, which nothing would remove, as when the
+  ;; site locale changed back meanwhile. The build lock keeps other builds from using it.
+  (search.index/discard-pending!)
+  ;; The table becomes active only once it holds every document, so a search never reads a partial index.
+  (when-not (search.index/maybe-create-pending!)
+    (throw (ex-info "Could not create a pending worktree search index" {:worktree-id (mdb/worktree-id)})))
+  (u/prog1 (populate-index! :search/reindexing)
+    (when-not (search.index/activate-table!)
+      (throw (ex-info "Could not activate the worktree search index" {:worktree-id (mdb/worktree-id)})))))
+
 (defmethod search.engine/sync-from-restored-db! :search.engine/appdb [_]
   (search.index/sync-from-restored-db!))
 
@@ -197,13 +309,15 @@
 
 (methodical/defmethod events/publish-event! ::settings-changed-event
   [_topic event]
-  ;; The index metadata is keyed by locale, so MySQL needs the new locale's index too, though its words don't change.
-  (when (and (= :site-locale (-> event :details :key)) (contains? #{:mysql :postgres} (mdb/db-type)))
+  ;; Metadata is keyed by locale even on databases whose tokenization does not change with it.
+  (when (and (= :site-locale (-> event :details :key)) (supported-db? (mdb/db-type)))
     (let [reindex! (fn []
                      (log/info "Reindexing appdb index because the site locale changed.")
                      ;; the index holds the default worktree's rows, whichever worktree the admin works in
                      (mdb/with-default-worktree-scope
-                       (search.engine/reindex! :search.engine/appdb {})))]
+                       (search.engine/reindex! :search.engine/appdb {})
+                       ;; An existing index in this locale missed writes made under the previous locale.
+                       (search.worktree/request-index-builds! {:rebuild? true})))]
       (if search.ingestion/*force-sync*
         (reindex!)
         (mdb/do-after-commit #(future (reindex!)))))))

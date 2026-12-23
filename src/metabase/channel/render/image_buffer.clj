@@ -45,16 +45,20 @@
   `int[]` -- blocking until one is available -- and must be handed back with [[release]]. Larger images are freshly
   allocated and not pooled. The image is shared mutable state and must not escape the rasterization; clearing the
   used region on acquire is load-bearing (Batik composites with `SrcOver`, so stale pixels would bleed a previous
-  render through)."
+  render through). When it throws, it holds no pooled array, so there is nothing to release."
   ^BufferedImage [^long w ^long h]
   (if (> (* w h) (long array-pixels))
     (do
       (analytics/inc! :metabase-notification/image-buffer-unpooled)
       (BufferedImage. (int w) (int h) BufferedImage/TYPE_INT_ARGB))
     (let [^"[I" backing (.acquire array-pool pool-key)]
-      (analytics/inc! :metabase-notification/image-buffer-pooled)
-      (java.util.Arrays/fill backing 0 (int (* w h)) (int 0))
-      (wrap-array backing w h))))
+      (try
+        (analytics/inc! :metabase-notification/image-buffer-pooled)
+        (java.util.Arrays/fill backing 0 (int (* w h)) (int 0))
+        (wrap-array backing w h)
+        (catch Throwable e
+          (.release array-pool pool-key backing)
+          (throw e))))))
 
 (defn release
   "Return the pooled array backing `img` (an image from [[acquire]]) to the pool; unpooled oversized images are just

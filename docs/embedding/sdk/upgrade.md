@@ -17,6 +17,12 @@ Here's a basic overview of the steps you'll want to take when upgrading your SDK
 
 Check for any relevant changes, especially deprecations or breaking changes that require you to update your application's code. If there are deprecation changes, we'll have docs that'll walk you through what changes you'll need to make and why.
 
+### Upgrade to React 19.2 before you upgrade to Metabase 66
+
+Starting with Metabase 66, the SDK requires React 19.2 or later. If your app uses an earlier version, upgrade `react` and `react-dom` first.
+
+To keep using React 18, use [Metabase 64 LTS](https://www.metabase.com/version-support).
+
 ## 2. Test the upgrade
 
 ### Spin up the new version of Metabase for testing

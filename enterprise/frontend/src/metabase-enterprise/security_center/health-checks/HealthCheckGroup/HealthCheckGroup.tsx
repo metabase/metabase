@@ -26,7 +26,7 @@ export const HealthCheckGroup = ({ status, checks }: HealthCheckGroupProps) => {
         <Accordion.Control
           disabled={isEmpty}
           icon={
-            <Badge color={badgeColor} size="xs">
+            <Badge color={badgeColor} size="sm">
               {checks.length}
             </Badge>
           }

@@ -28,7 +28,7 @@ const getUserColumn = (): TreeTableColumnDef<Session> => ({
         {getSessionUserName(row.original.user)}
       </Ellipsified>
       {row.original.current && (
-        <Badge variant="light" color="brand" size="xs" flex="0 0 auto">
+        <Badge variant="light" color="brand" size="sm" flex="0 0 auto">
           {t`This session`}
         </Badge>
       )}
@@ -48,7 +48,7 @@ const getDeviceColumn = (): TreeTableColumnDef<Session> => ({
         {row.original.device_description ?? EMPTY_CELL_PLACEHOLDER}
       </Ellipsified>
       {row.original.type === "full-app-embed" && (
-        <Badge variant="light" size="xs" flex="0 0 auto">
+        <Badge variant="light" size="sm" flex="0 0 auto">
           {getSessionTypeLabel(row.original.type)}
         </Badge>
       )}

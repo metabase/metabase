@@ -316,12 +316,13 @@ describe("TestFixturePage", () => {
     });
   });
 
-  it("links back to the fixture list", async () => {
+  it("links back to the Fixtures tab of Tests", async () => {
     setup();
 
-    expect(
-      await screen.findByRole("link", { name: "Test fixtures" }),
-    ).toHaveAttribute("href", "/data-studio/test-fixtures");
+    expect(await screen.findByRole("link", { name: "Tests" })).toHaveAttribute(
+      "href",
+      "/data-studio/test-fixtures",
+    );
   });
 
   it("shows the error when the fixture cannot be loaded", async () => {

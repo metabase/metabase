@@ -17,7 +17,8 @@
 
 (doto :model/SearchIndexMetadata
   (derive :metabase/model)
-  (derive :hook/timestamped?))
+  (derive :hook/timestamped?)
+  (derive :hook/worktree-id))
 
 (t2/deftransforms :model/SearchIndexMetadata
   {:engine mi/transform-keyword

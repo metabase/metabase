@@ -333,12 +333,6 @@
   (memoize/fast-bounded (wrap-csk-conversion-fn-to-handle-nil-and-namespaced-keywords ->camelCaseEn*)
                         :bounded/threshold 10000))
 
-(def ^{:arglists '([x])} ->SCREAMING_SNAKE_CASE_EN
-  "Like [[camel-snake-kebab.core/->SCREAMING_SNAKE_CASE]], but always uses English for upper- and lower-casing, supports
-  keywords with namespaces, and returns `nil` when passed `nil` (rather than throwing an exception)."
-  (memoize/fast-bounded (wrap-csk-conversion-fn-to-handle-nil-and-namespaced-keywords ->SCREAMING_SNAKE_CASE_EN*)
-                        :bounded/threshold 10000))
-
 (defn capitalize-first-char
   "Like string/capitalize, only it ignores the rest of the string
   to retain case-sensitive capitalization, e.g., PostgreSQL."
@@ -356,11 +350,6 @@
     (keyword? x) (keyword (namespace x) (str/replace (name x) #"-" "_"))
     (string? x)  (str/replace x #"-" "_")
     :else        x))
-
-(defn snake-keys
-  "Convert the top-level keys in a map to `snake_case`."
-  [m]
-  (perf/update-keys m ->snake_case_en))
 
 (defn kebab->snake-keys
   "Convert the top-level kebab-case keys in a map to snake_case by replacing hyphens.
@@ -669,11 +658,6 @@
                (str/replace s #"\s" "")
                (re-matches #"^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$" s)))))
 
-(defn batches-of
-  "Returns coll split into seqs of up to n items"
-  [n coll]
-  (partition n n nil coll))
-
 (def ^{:arglists '([n])} safe-inc
   "Increment `n` if it is non-`nil`, otherwise return `1` (e.g. as if incrementing `0`)."
   (fnil inc 0))
@@ -722,14 +706,6 @@
   [m k f & args]
   (if (contains? m k)
     (apply update m k f args)
-    m))
-
-(defn update-in-if-exists
-  "Like `clojure.core/update-in` but does not create new keys if they do not exist. Useful when you don't want to create
-  cruft."
-  [m ks f & args]
-  (if (not= ::not-found (get-in m ks ::not-found))
-    (apply update-in m ks f args)
     m))
 
 (defn index-of
@@ -1149,18 +1125,6 @@
                  (when (odd? (count clauses))
                    (list (last clauses))))))))))
 
-(defn update-keys-vals
-  "A combination of [[update-keys]] and [[update-vals]], which simultaneously re-maps keys and values."
-  ([m f]
-   (update-keys-vals m f f))
-  ([m key-f val-f]
-   (let [ret (persistent!
-              (reduce-kv (fn [acc k v]
-                           (assoc! acc (key-f k) (val-f v)))
-                         (transient {})
-                         m))]
-     (with-meta ret (meta m)))))
-
 (def conjv
   "Like `conj` but returns a vector instead of a list"
   (fnil conj []))
@@ -1169,11 +1133,6 @@
   "Like `for` but builds a map for the result stream of pairs."
   [& args]
   `(->> (for ~@args) (into {})))
-
-(defmacro for-ordered-map
-  "Like `for-map` but builds an order-preserving map for the result stream of pairs."
-  [& args]
-  `(->> (for ~@args) (into (ordered-map))))
 
 (defn string-byte-count
   "Number of bytes in a string using UTF-8 encoding."

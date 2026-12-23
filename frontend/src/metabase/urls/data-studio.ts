@@ -12,10 +12,16 @@ import type {
   SegmentId,
   TableId,
   TestFixtureId,
+  TestSuiteId,
+  TestSuiteRunId,
   WritebackActionId,
 } from "metabase-types/api";
 
-import { type DataTestRunListParams, dataTestRuns } from "./data-testing";
+import {
+  type DataTestRunListParams,
+  dataTestRun,
+  dataTestRuns,
+} from "./data-testing";
 import { appendNameSlug } from "./utils";
 
 const ROOT_URL = "/data-studio";
@@ -662,4 +668,26 @@ export function dataStudioArchivedActions() {
 
 export function dataStudioSettings() {
   return `${dataStudio()}/settings`;
+}
+
+export function dataStudioTestSuites() {
+  return `${ROOT_URL}/test-suites`;
+}
+
+export function dataStudioTestSuite(suiteId: TestSuiteId) {
+  return `${dataStudioTestSuites()}/${suiteId}`;
+}
+
+export function dataStudioTestSuiteRuns(
+  suiteId: TestSuiteId,
+  params?: Pick<DataTestRunListParams, "page">,
+) {
+  return dataTestRuns(dataStudioTestSuite(suiteId), params);
+}
+
+export function dataStudioTestSuiteRun(
+  suiteId: TestSuiteId,
+  runId: TestSuiteRunId,
+) {
+  return dataTestRun(dataStudioTestSuite(suiteId), runId);
 }

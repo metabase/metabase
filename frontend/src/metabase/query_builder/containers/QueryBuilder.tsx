@@ -81,6 +81,7 @@ import {
   setModalSnippet,
   setNativeEditorSelectedRange,
   setNotebookNativePreviewSidebarWidth,
+  setParameterValueFromWidget,
   setParameterValueToDefault,
   setQuery,
   setQueryBuilderMode,
@@ -113,7 +114,6 @@ import {
   onOpenChartType,
   onOpenQuestionInfo,
   onOpenQuestionSettings,
-  setParameterValue,
 } from "../store/actions";
 import { getIsObjectDetail } from "../store/mode-selectors";
 import {
@@ -243,7 +243,7 @@ const mapDispatchToProps = {
   onOpenQuestionSettings,
   onOpenTimelines: openTimelinesFromChart,
   setIsNativeEditorOpen,
-  setParameterValue,
+  setParameterValue: setParameterValueFromWidget,
   setUIControls,
 
   cancelQuery,

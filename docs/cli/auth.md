@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb auth"
 summary: "Authenticate against a Metabase instance."
 ---
@@ -39,7 +40,7 @@ The text output of [`mb auth login`](#mb-auth-login) and [`mb auth status`](#mb-
 
 Log in to a Metabase instance for a profile.
 
-Interactive login offers browser OAuth (recommended; Metabase v62.3.3+) or an API key — older servers fall back to the API key prompt automatically. Browser login opens Metabase, you sign in (password or SSO) and approve, and the CLI stores a refreshing access token. For CI/non-interactive use, supply an API key via \--api-key (`--api-key -` reads it from stdin), piped stdin, or $MB_API_KEY (first non-empty wins); any of these skips the browser flow, even on a TTY. The URL comes from \--url or $MB_URL, prompted when stdin is a TTY. The remote-sync worktree from \--worktree or $MB_WORKTREE_ID is stored on the profile, and every command connecting through it works there; a login naming none stores none. A login that isn\'t on a terminal fails without an API key. Unless \--skip-verify is given, login probes the server and saves no credential if the probe fails; an existing profile records the failure as `lastFailure`.
+Interactive login offers browser OAuth (recommended; Metabase v62.3.3+) or an API key — older servers fall back to the API key prompt automatically. Browser login opens Metabase, you sign in (password or SSO) and approve, and the CLI stores a refreshing access token. For CI/non-interactive use, supply an API key via \--api-key (`--api-key -` reads it from stdin), piped stdin, or $MB_API_KEY (first non-empty wins); any of these skips the browser flow, even on a TTY. The URL comes from \--url or $MB_URL, prompted when stdin is a TTY. The remote-sync worktree from \--worktree or $MB_WORKTREE_ID is stored on the profile, and every command connecting through it works there; a login naming none stores none. A login that isn\'t on a terminal fails without an API key. Unless \--skip-verify is given, login probes the server and saves no credential if the probe fails; an existing profile records the failure as `lastFailure`. The credential goes to the OS keychain, which on Linux without a Secret Service is the kernel\'s in-memory key store, cleared by a reboot or about three days without use. Without a keychain, a login whose stdin and stdout are both a terminal asks before writing the credential in plaintext to the profiles file, and any other login fails (exit 2) unless $MB_CLI_DISABLE_KEYRING=1 allows the plaintext file. A profile already stored in the plaintext file is re-saved there without a question.
 
 Create an API key in **Admin** > **Settings** > **Authentication** > **API keys**. `--api-key -` keeps the key out of shell history.
 
@@ -47,16 +48,14 @@ Create an API key in **Admin** > **Settings** > **Authentication** > **API keys*
 mb auth login [flags]
 ```
 
-| Flag                  | Description                                                                                            |
-| --------------------- | ------------------------------------------------------------------------------------------------------ |
-| `--url <value>`       | Metabase URL, including any subpath the instance is served under (`https://example.com/metabase`).     |
-| `--api-key <value>`   | API key.                                                                                               |
-| `--worktree <value>`  | Remote-sync worktree to work in: main, or a worktree id (default: the one you checked out, else main). |
-| `--skip-preflight`    | Skip the client\'s version and license checks made before a request, and let the server answer.        |
-| `--client-id <value>` | Pre-registered OAuth client id (when dynamic registration is disabled).                                |
-| `--skip-verify`       | Save the credential without the probe that checks it.                                                  |
+| Flag                  | Description                                                                                        |
+| --------------------- | -------------------------------------------------------------------------------------------------- |
+| `--url <value>`       | Metabase URL, including any subpath the instance is served under (`https://example.com/metabase`). |
+| `--api-key <value>`   | API key.                                                                                           |
+| `--client-id <value>` | Pre-registered OAuth client id (when dynamic registration is disabled).                            |
+| `--skip-verify`       | Save the credential without the probe that checks it.                                              |
 
-Also takes the [profile](start.md#profile-flags) flags.
+Also takes the [profile](start.md#profile-flags) and [connection](start.md#connection-flags) flags.
 
 Examples:
 

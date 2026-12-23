@@ -98,7 +98,7 @@ export function FilterHeaderButton({
             data-expanded={isExpanded}
           >
             <Badge
-              size="xs"
+              size="sm"
               variant="filled"
               color="neutral"
               bg={isExpanded ? "core-filter-strong" : undefined}

@@ -36,13 +36,20 @@ export function setupSettingEndpoint<K extends EnterpriseSettingKey>({
 }
 
 export function setupUpdateSettingEndpoint(
-  { status, body }: { status?: number; body?: unknown } = { status: 204 },
+  {
+    status,
+    body,
+    responseGate,
+  }: { status?: number; body?: unknown; responseGate?: Promise<void> } = {
+    status: 204,
+  },
 ) {
   const name = "update-setting";
+  const response = body === undefined ? { status } : { status, body };
   fetchMock.removeRoute(name);
   fetchMock.put(
     new RegExp("/api/setting/"),
-    body === undefined ? { status } : { status, body },
+    responseGate ? () => responseGate.then(() => response) : response,
     { name: name },
   );
 }
