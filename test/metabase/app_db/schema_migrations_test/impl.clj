@@ -24,7 +24,6 @@
    [metabase.app-db.test-util :as mdb.test-util]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
-   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.test.data.datasets :as datasets]
    [metabase.test.data.env :as tx.env]
    [metabase.test.data.impl :as data.impl]
@@ -208,37 +207,28 @@
 
 (def ^:private ^:dynamic *reusable-migration-start* nil)
 
-(defn- mysql-fixture-supported? []
-  (when (and (contains? #{nil :mysql} driver/*driver*)
-             (contains? (tx.env/test-drivers) :mysql))
-    (let [driver (tx/the-driver-with-test-extensions :mysql)
-          spec   (sql-jdbc.conn/connection-details->spec driver (tx/dbdef->connection-details driver :server nil))]
-      (sql-jdbc.execute/do-with-connection-with-options
-       driver spec {:write? false}
-       (fn [^java.sql.Connection conn]
-         (let [metadata (.getMetaData conn)]
-           (and (= "MySQL" (.getDatabaseProductName metadata))
-                (#{8 9} (.getDatabaseMajorVersion metadata)))))))))
-
 (defn do-with-reusable-migration-start!
   "Implementation of [[with-reusable-migration-start!]]."
   [start-id thunk]
-  (if-not (mysql-fixture-supported?)
-    (thunk)
+  (if (and (contains? #{nil :mysql} driver/*driver*)
+           (contains? (tx.env/test-drivers) :mysql))
     (do
       (initialize/initialize-if-needed! :db)
       (do-with-temp-empty-app-db*
        :mysql
        (fn [^javax.sql.DataSource source]
-         (let [copy! (with-open [conn (.getConnection source)]
-                       (driver/with-driver :mysql
-                         (do-with-app-db-bindings :mysql source #(migrate-to-start! conn :mysql start-id)))
-                       (snapshot.mysql/fixture-copier conn))]
+         (if-let [copy! (with-open [conn (.getConnection source)]
+                          (when (= :mysql (snapshot/flavor conn :mysql))
+                            (driver/with-driver :mysql
+                              (do-with-app-db-bindings :mysql source #(migrate-to-start! conn :mysql start-id)))
+                            (snapshot.mysql/fixture-copier conn)))]
            (binding [*reusable-migration-start* {:start-id start-id, :copy! copy!}]
-             (thunk))))))))
+             (thunk))
+           (thunk)))))
+    (thunk)))
 
 (defmacro with-reusable-migration-start!
-  "Reuse the state before `start-id` on MySQL 8/9 for repeated [[test-migrations]] calls in `body`.
+  "Reuse the state before `start-id` on MySQL (not MariaDB) for repeated [[test-migrations]] calls in `body`.
   Every call still gets its own database."
   {:style/indent 1}
   [start-id & body]
