@@ -43,7 +43,8 @@
   "Verify a second-factor code (TOTP, recovery, or emailed one-time code) for the user of `token`, a proven
   \"mfa-challenge\" [[session.challenge/LoginToken]], atomically consuming the code plus the token's jti.
 
-  Returns the AuthIdentity of the 2nd factor method verified, else nil.
+  Returns the AuthIdentity of the 2nd factor method verified, else nil. Throws if `token` is unproven or
+  has another purpose.
 
   OSS fallback returns nil — OSS can never have issued a challenge token (the MFA gate lives in
   EE), so this is unreachable in practice."
@@ -77,11 +78,12 @@
   "Complete enrollment of a new authenticator for a currently pending enrollment. Requires the `code` and
   `token`, a proven \"mfa-enrollment\" [[session.challenge/LoginToken]].
 
-  On success, marks the enrollment as confirmed, consumes the OTP's time step (so it can't be reused), generates the
-  recovery codes, and consumes the `jti` so it can't be reused either.
+  On success, marks the enrollment as confirmed, consumes the OTP's time step (so it can't be reused), and generates
+  the recovery codes.
 
   Returns a map containing the plaintext recovery codes + the id of the AuthIdentity record which was confirmed,
-  or nil if any conditions fail. Throws a 401 if the account is no longer active.
+  or nil if any conditions fail. Throws if `token` is unproven or has another purpose, and throws
+  a 401 if the account is no longer active.
 
   Note that this actually requires the `:multi-factor-auth` feature. [[verify-second-factor!]] above will still verify
   existing OTPs after a downgrade, but we won't allow new enrollments. The OSS counterpart always returns nil."
@@ -94,8 +96,8 @@
 
 (defenterprise send-mfa-email-otp!
   "Generate + email a one-time fallback code for the confirmed enrollment of the user of `token`, a proven
-  \"mfa-challenge\" [[session.challenge/LoginToken]]; rejects a token that already minted a session, and an account that
-  is no longer active.
+  \"mfa-challenge\" [[session.challenge/LoginToken]]; rejects a token recorded as used in the user's current enrollment,
+  and an account that is no longer active. Throws if `token` is unproven or has another purpose.
 
   OSS fallback throws (unreachable, as above)."
   :feature :none

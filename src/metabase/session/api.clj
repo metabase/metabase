@@ -219,7 +219,8 @@
 
 (defenterprise send-mfa-email-otp!
   "Generate + email a one-time fallback code for the confirmed enrollment of the user of `token`, a proven
-  \"mfa-challenge\" [[session.challenge/LoginToken]]; rejects a token that already minted a session.
+  \"mfa-challenge\" [[session.challenge/LoginToken]]; rejects a token recorded as used in the user's current enrollment,
+  and an account that is no longer active.
 
   OSS fallback throws (unreachable, as above)."
   metabase-enterprise.mfa.core
@@ -248,8 +249,8 @@
       - Response contains the plaintext `secret` and an `otpauth_uri` for the QR code, just like authenticated
         enrollment in [[metabase-enterprise.mfa.management]].
   - Include an opaque JWT `enrollment_token`, which securely identifies the bearer to later requests as the user who
-    just correctly entered their password. The JWT can only be used for enrollment of a new MFA setup, and can only
-    be (successfully) used once.
+    just correctly entered their password. The JWT can only be used for enrollment of a new MFA setup, and is
+    refused while the user has a confirmed enrollment.
 
   These tokens and the current OTP should be turned in to `/api/session/mfa/enroll` to complete enrollment and log in."
   [{{user-id :id} :user
@@ -658,11 +659,11 @@
   MFA enrolled logs in for the first time after the instance starts *requiring* MFA.
 
   After confirming their email and password, the user will see an MFA enrollment screen, served by `POST /session`
-  after it accepts the password. That body includes a single-use, signed JWT similar to the one used by an MFA
+  after it accepts the password. That body includes a signed JWT similar to the one used by an MFA
   challenge (see `POST /mfa/verify` above) as well as the details needed to show the QR code for enrolling MFA.
 
-  This request must include the JWT (`enrollment_token`) and the OTP itself (`code`). If enrollment succeeds, both
-  the pending enrollment and the JWT's `jti` are consumed, preventing reuse of either.
+  This request must include the JWT (`enrollment_token`) and the OTP itself (`code`). If enrollment succeeds,
+  the pending enrollment is confirmed, and a repeat of the request is refused.
 
   A successful response **sets the session cookie, logging the user in!** Its body contains the recovery codes
   in the same form as enrollment when already authenticated."
