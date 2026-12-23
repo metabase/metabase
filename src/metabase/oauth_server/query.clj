@@ -73,3 +73,50 @@
   [:or
    (live-token-exists-expr (t2/table-name :model/OAuthAccessToken) user-id now-ms)
    (live-token-exists-expr (t2/table-name :model/OAuthRefreshToken) user-id now-ms)])
+
+(def ^:private last-approved-expr
+  ^:allow-subquery {:select [[[:max :e.created_at]]]
+                    :from   [[(t2/table-name :model/OAuthClientEvent) :e]]
+                    :where  [:and
+                             [:= :e.oauth_client_id :c.id]
+                             [:= :e.user_id :u.id]
+                             [:= :e.event_type "approved"]]})
+
+(defn- user-live-token-count-expr
+  [table now-ms]
+  ^:allow-subquery {:select [[[:count [:inline 1]]]]
+                    :from   [[table :ut]]
+                    :where  [:and
+                             [:= :ut.client_id :c.client_id]
+                             [:= :ut.user_id :u.id]
+                             [:= :ut.revoked_at nil]
+                             [:or [:= :ut.expiry nil] [:> :ut.expiry now-ms]]]})
+
+(defn- client-live-token-user-ids
+  [table client-id now-ms]
+  ^:allow-subquery {:select [:ht.user_id]
+                    :from   [[table :ht]]
+                    :where  [:and
+                             [:= :ht.client_id client-id]
+                             [:= :ht.revoked_at nil]
+                             [:or [:= :ht.expiry nil] [:> :ht.expiry now-ms]]]})
+
+(defn client-token-holders-query
+  "A query for the users who can still use `client-id` at `now-ms`, the users [[live-token-user-count-expr]] counts:
+  each with how many live access tokens and live refresh tokens of the client they hold, and their last consent. A
+  revoked client has none."
+  [client-id now-ms]
+  {:select   [[:u.id :id]
+              [:u.email :email]
+              [:u.first_name :first_name]
+              [:u.last_name :last_name]
+              [(user-live-token-count-expr (t2/table-name :model/OAuthAccessToken) now-ms) :live_access_tokens]
+              [(user-live-token-count-expr (t2/table-name :model/OAuthRefreshToken) now-ms) :live_refresh_tokens]
+              [last-approved-expr :last_approved_at]]
+   :from     [[(t2/table-name :model/User) :u]]
+   :join     [[(t2/table-name :model/OAuthClient) :c] [:and [:= :c.client_id client-id] [:= :c.revoked_at nil]]]
+   ;; the holders are found from the token tables, so that the user table is not scanned
+   :where    [:or
+              [:in :u.id (client-live-token-user-ids (t2/table-name :model/OAuthAccessToken) client-id now-ms)]
+              [:in :u.id (client-live-token-user-ids (t2/table-name :model/OAuthRefreshToken) client-id now-ms)]]
+   :order-by [[:u.email :asc]]})
