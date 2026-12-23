@@ -31,6 +31,7 @@
    [metabase.app-db.liquibase.rollback :as rollback]
    [metabase.app-db.liquibase.versions :as versions]
    [metabase.app-db.schema-migrations-test.impl :as impl]
+   [metabase.app-db.schema-worktrees-test :as schema-worktrees-test]
    [metabase.cmd.dump-to-h2 :as dump-to-h2]
    [metabase.cmd.load-from-h2 :as load-from-h2]
    [metabase.cmd.load-from-h2-test :as load-from-h2-test]
@@ -6002,6 +6003,70 @@
       (is (= #{1} (t2/select-fn-set :id :remote_sync_worktree :is_default true))))
     (testing "next worktree gets new id"
       (is (< 1 (t2/insert-returning-pk! :remote_sync_worktree {:branch "feature" :is_default false}))))))
+
+(def ^:private in-place-worktree-foreign-keys
+  "Each table whose foreign key on `worktree_id` MySQL adds in place, mapped to the changeset that adds it on MySQL and
+  the changeset that adds it on the other app DBs."
+  {"audit_log"            ["p9unhm" "ge00l6"]
+   "model_index_value"    ["9r7i15" "h9d1vc"]
+   "query_execution"      ["hyg1ru" "l3sz1n"]
+   "query_field"          ["4f50lx" "eau7ck"]
+   "query_table"          ["wjmgqm" "zpwu5b"]
+   "recent_views"         ["qtpt5h" "awturl"]
+   "revision"             ["8g1ezq" "dkeyhn"]
+   "task_history"         ["9ipvgx" "q6cezx"]
+   "task_run"             ["b3i5vy" "ilfcx0"]
+   "user_parameter_value" ["dra1a8" "jwfntp"]
+   "view_log"             ["3slmby" "ks9hno"]})
+
+(deftest worktree-foreign-keys-of-large-tables-test
+  (testing "gcc9y3..ks9hno: tables that grow with usage get their foreign key on worktree_id (#91089)"
+    ;; The range starts at the changeset before the first one of MySQL alone, which the other app DBs do not have.
+    (impl/test-migrations ["gcc9y3" "ks9hno"] [migrate!]
+      (let [mysql?       (= (mdb/db-type) :mysql)
+            tables       (keys in-place-worktree-foreign-keys)
+            foreign-keys (fn []
+                           (let [schema (schema-worktrees-test/app-db-schema)]
+                             (into {}
+                                   (for [table tables]
+                                     [table (filter #(= ["worktree_id"] (:columns %))
+                                                    (get-in schema [table :foreign-keys]))]))))
+            exectypes    (fn [ids]
+                           (mapv #(:exectype (liquibase/changelog-by-id (mdb.connection/current-application-db) %))
+                                 ids))
+            view!        (fn [worktree-id]
+                           (t2/insert-returning-pk! :view_log {:model       "card"
+                                                               :model_id    1
+                                                               :timestamp   [:now]
+                                                               :worktree_id worktree-id}))
+            kept-view    (view! 1)]
+        (is (every? empty? (vals (foreign-keys))))
+        (when mysql?
+          ;; An earlier v66 build added this key, by copying the table.
+          (t2/query (str "ALTER TABLE audit_log ADD CONSTRAINT fk_audit_log_worktree_id FOREIGN KEY (worktree_id)"
+                         " REFERENCES remote_sync_worktree (id) ON DELETE CASCADE")))
+        (migrate!)
+        (testing "each table has one foreign key on worktree_id, which deletes its rows with the worktree"
+          (is (= (zipmap tables (repeat [{:columns ["worktree_id"] :parent "remote_sync_worktree" :cascade? true}]))
+                 (foreign-keys))))
+        (testing "MySQL adds the key in its own changeset, which fails rather than copy the table"
+          (doseq [[table ids] (dissoc in-place-worktree-foreign-keys "audit_log")]
+            (testing table
+              (is (= (if mysql? ["EXECUTED" "MARK_RAN"] [nil "EXECUTED"])
+                     (exectypes ids))))))
+        (testing "a key that an earlier build added is left alone"
+          (is (= (if mysql? ["MARK_RAN" "MARK_RAN"] [nil "EXECUTED"])
+                 (exectypes (in-place-worktree-foreign-keys "audit_log")))))
+        (testing "the key holds for rows written after the migration"
+          (is (thrown? Exception (view! Integer/MAX_VALUE)))
+          (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "feature" :is_default false})
+                view        (view! worktree-id)]
+            (t2/delete! :remote_sync_worktree :id worktree-id)
+            (is (= #{kept-view}
+                   (t2/select-pks-set :view_log :id [:in [kept-view view]])))))
+        (testing "rollback drops the keys"
+          (migrate! :down 64)
+          (is (every? empty? (vals (foreign-keys)))))))))
 
 (deftest ^:parallel metabot-message-prompt-fingerprint-columns-test
   (testing "kxr5bg to q7d2fz: metabot_message gains four nullable prompt fingerprint columns"

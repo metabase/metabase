@@ -4,6 +4,11 @@
 ## keys are unique per worktree, what is in a Collection is deleted with it, and the rows and logs of a worktree are
 ## deleted with it. Each changeset runs one statement, since MySQL commits each DDL statement, so that an upgrade that
 ## stops part way resumes where it stopped.
+##
+## MySQL copies a table to add a foreign key to it while foreign_key_checks is on, which takes hours for a table of
+## millions of rows. For the tables that grow with usage, a changeset for MySQL alone adds the key with the checks off,
+## which adds it in place, and the changeset for every app DB after it skips a key that exists. The rows need no check:
+## each has the worktree_id the column defaults to, the default worktree.
 
 databaseChangeLog:
   - changeSet:
@@ -5504,9 +5509,34 @@ databaseChangeLog:
               ALTER TABLE model_index DROP FOREIGN KEY fk_model_index_worktree_id
 
   - changeSet:
+      id: 9r7i15
+      author: NevRA
+      comment: Add fk_model_index_value_worktree_id on MySQL in place, since adding it with foreign key checks on copies model_index_value. The rows need no check, as each is in the default worktree.
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: model_index_value
+              foreignKeyName: fk_model_index_value_worktree_id
+      changes:
+        - sql:
+            sql: >-
+              SET foreign_key_checks = 0;
+              ALTER TABLE model_index_value ADD CONSTRAINT fk_model_index_value_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE, ALGORITHM=INPLACE;
+              SET foreign_key_checks = 1
+      rollback:
+
+  - changeSet:
       id: h9d1vc
       author: ranquild
       comment: Delete the model_index_value rows of a worktree with it
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: model_index_value
+              foreignKeyName: fk_model_index_value_worktree_id
       changes:
         - sql:
             sql: >-
@@ -5810,9 +5840,34 @@ databaseChangeLog:
               ALTER TABLE query_action DROP FOREIGN KEY fk_query_action_worktree_id
 
   - changeSet:
+      id: 4f50lx
+      author: NevRA
+      comment: Add fk_query_field_worktree_id on MySQL in place, since adding it with foreign key checks on copies query_field. The rows need no check, as each is in the default worktree.
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: query_field
+              foreignKeyName: fk_query_field_worktree_id
+      changes:
+        - sql:
+            sql: >-
+              SET foreign_key_checks = 0;
+              ALTER TABLE query_field ADD CONSTRAINT fk_query_field_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE, ALGORITHM=INPLACE;
+              SET foreign_key_checks = 1
+      rollback:
+
+  - changeSet:
       id: eau7ck
       author: ranquild
       comment: Delete the query_field rows of a worktree with it
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: query_field
+              foreignKeyName: fk_query_field_worktree_id
       changes:
         - sql:
             sql: >-
@@ -5828,9 +5883,34 @@ databaseChangeLog:
               ALTER TABLE query_field DROP FOREIGN KEY fk_query_field_worktree_id
 
   - changeSet:
+      id: wjmgqm
+      author: NevRA
+      comment: Add fk_query_table_worktree_id on MySQL in place, since adding it with foreign key checks on copies query_table. The rows need no check, as each is in the default worktree.
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: query_table
+              foreignKeyName: fk_query_table_worktree_id
+      changes:
+        - sql:
+            sql: >-
+              SET foreign_key_checks = 0;
+              ALTER TABLE query_table ADD CONSTRAINT fk_query_table_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE, ALGORITHM=INPLACE;
+              SET foreign_key_checks = 1
+      rollback:
+
+  - changeSet:
       id: zpwu5b
       author: ranquild
       comment: Delete the query_table rows of a worktree with it
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: query_table
+              foreignKeyName: fk_query_table_worktree_id
       changes:
         - sql:
             sql: >-
@@ -5846,9 +5926,34 @@ databaseChangeLog:
               ALTER TABLE query_table DROP FOREIGN KEY fk_query_table_worktree_id
 
   - changeSet:
+      id: qtpt5h
+      author: NevRA
+      comment: Add fk_recent_views_worktree_id on MySQL in place, since adding it with foreign key checks on copies recent_views. The rows need no check, as each is in the default worktree.
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: recent_views
+              foreignKeyName: fk_recent_views_worktree_id
+      changes:
+        - sql:
+            sql: >-
+              SET foreign_key_checks = 0;
+              ALTER TABLE recent_views ADD CONSTRAINT fk_recent_views_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE, ALGORITHM=INPLACE;
+              SET foreign_key_checks = 1
+      rollback:
+
+  - changeSet:
       id: awturl
       author: ranquild
       comment: Delete the recent_views rows of a worktree with it
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: recent_views
+              foreignKeyName: fk_recent_views_worktree_id
       changes:
         - sql:
             sql: >-
@@ -5972,9 +6077,34 @@ databaseChangeLog:
               ALTER TABLE result_metadata_status DROP FOREIGN KEY fk_result_metadata_status_worktree_id
 
   - changeSet:
+      id: 8g1ezq
+      author: NevRA
+      comment: Add fk_revision_worktree_id on MySQL in place, since adding it with foreign key checks on copies revision. The rows need no check, as each is in the default worktree.
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: revision
+              foreignKeyName: fk_revision_worktree_id
+      changes:
+        - sql:
+            sql: >-
+              SET foreign_key_checks = 0;
+              ALTER TABLE revision ADD CONSTRAINT fk_revision_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE, ALGORITHM=INPLACE;
+              SET foreign_key_checks = 1
+      rollback:
+
+  - changeSet:
       id: dkeyhn
       author: ranquild
       comment: Delete the revision rows of a worktree with it
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: revision
+              foreignKeyName: fk_revision_worktree_id
       changes:
         - sql:
             sql: >-
@@ -6332,9 +6462,34 @@ databaseChangeLog:
               ALTER TABLE transform_transform_tag DROP FOREIGN KEY fk_transform_transform_tag_worktree_id
 
   - changeSet:
+      id: dra1a8
+      author: NevRA
+      comment: Add fk_user_parameter_value_worktree_id on MySQL in place, since adding it with foreign key checks on copies user_parameter_value. The rows need no check, as each is in the default worktree.
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: user_parameter_value
+              foreignKeyName: fk_user_parameter_value_worktree_id
+      changes:
+        - sql:
+            sql: >-
+              SET foreign_key_checks = 0;
+              ALTER TABLE user_parameter_value ADD CONSTRAINT fk_user_parameter_value_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE, ALGORITHM=INPLACE;
+              SET foreign_key_checks = 1
+      rollback:
+
+  - changeSet:
       id: jwfntp
       author: ranquild
       comment: Delete the user_parameter_value rows of a worktree with it
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: user_parameter_value
+              foreignKeyName: fk_user_parameter_value_worktree_id
       changes:
         - sql:
             sql: >-
@@ -12901,9 +13056,34 @@ databaseChangeLog:
                     nullable: false
 
   - changeSet:
+      id: p9unhm
+      author: NevRA
+      comment: Add fk_audit_log_worktree_id on MySQL in place, since adding it with foreign key checks on copies audit_log. The rows need no check, as each is in the default worktree.
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: audit_log
+              foreignKeyName: fk_audit_log_worktree_id
+      changes:
+        - sql:
+            sql: >-
+              SET foreign_key_checks = 0;
+              ALTER TABLE audit_log ADD CONSTRAINT fk_audit_log_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE, ALGORITHM=INPLACE;
+              SET foreign_key_checks = 1
+      rollback:
+
+  - changeSet:
       id: ge00l6
       author: ranquild
       comment: Delete the audit_log rows of a remote sync worktree with it
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: audit_log
+              foreignKeyName: fk_audit_log_worktree_id
       changes:
         - addForeignKeyConstraint:
             baseTableName: audit_log
@@ -12927,9 +13107,34 @@ databaseChangeLog:
             onDelete: CASCADE
 
   - changeSet:
+      id: hyg1ru
+      author: NevRA
+      comment: Add fk_query_execution_worktree_id on MySQL in place, since adding it with foreign key checks on copies query_execution. The rows need no check, as each is in the default worktree.
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: query_execution
+              foreignKeyName: fk_query_execution_worktree_id
+      changes:
+        - sql:
+            sql: >-
+              SET foreign_key_checks = 0;
+              ALTER TABLE query_execution ADD CONSTRAINT fk_query_execution_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE, ALGORITHM=INPLACE;
+              SET foreign_key_checks = 1
+      rollback:
+
+  - changeSet:
       id: l3sz1n
       author: ranquild
       comment: Delete the query_execution rows of a remote sync worktree with it
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: query_execution
+              foreignKeyName: fk_query_execution_worktree_id
       changes:
         - addForeignKeyConstraint:
             baseTableName: query_execution
@@ -12953,9 +13158,34 @@ databaseChangeLog:
             onDelete: CASCADE
 
   - changeSet:
+      id: 9ipvgx
+      author: NevRA
+      comment: Add fk_task_history_worktree_id on MySQL in place, since adding it with foreign key checks on copies task_history. The rows need no check, as each is in the default worktree.
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: task_history
+              foreignKeyName: fk_task_history_worktree_id
+      changes:
+        - sql:
+            sql: >-
+              SET foreign_key_checks = 0;
+              ALTER TABLE task_history ADD CONSTRAINT fk_task_history_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE, ALGORITHM=INPLACE;
+              SET foreign_key_checks = 1
+      rollback:
+
+  - changeSet:
       id: q6cezx
       author: ranquild
       comment: Delete the task_history rows of a remote sync worktree with it
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: task_history
+              foreignKeyName: fk_task_history_worktree_id
       changes:
         - addForeignKeyConstraint:
             baseTableName: task_history
@@ -12966,9 +13196,34 @@ databaseChangeLog:
             onDelete: CASCADE
 
   - changeSet:
+      id: b3i5vy
+      author: NevRA
+      comment: Add fk_task_run_worktree_id on MySQL in place, since adding it with foreign key checks on copies task_run. The rows need no check, as each is in the default worktree.
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: task_run
+              foreignKeyName: fk_task_run_worktree_id
+      changes:
+        - sql:
+            sql: >-
+              SET foreign_key_checks = 0;
+              ALTER TABLE task_run ADD CONSTRAINT fk_task_run_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE, ALGORITHM=INPLACE;
+              SET foreign_key_checks = 1
+      rollback:
+
+  - changeSet:
       id: ilfcx0
       author: ranquild
       comment: Delete the task_run rows of a remote sync worktree with it
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: task_run
+              foreignKeyName: fk_task_run_worktree_id
       changes:
         - addForeignKeyConstraint:
             baseTableName: task_run
@@ -13018,9 +13273,34 @@ databaseChangeLog:
             onDelete: CASCADE
 
   - changeSet:
+      id: 3slmby
+      author: NevRA
+      comment: Add fk_view_log_worktree_id on MySQL in place, since adding it with foreign key checks on copies view_log. The rows need no check, as each is in the default worktree.
+      dbms: mysql,mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: view_log
+              foreignKeyName: fk_view_log_worktree_id
+      changes:
+        - sql:
+            sql: >-
+              SET foreign_key_checks = 0;
+              ALTER TABLE view_log ADD CONSTRAINT fk_view_log_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE, ALGORITHM=INPLACE;
+              SET foreign_key_checks = 1
+      rollback:
+
+  - changeSet:
       id: ks9hno
       author: ranquild
       comment: Delete the view_log rows of a remote sync worktree with it
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+            foreignKeyConstraintExists:
+              foreignKeyTableName: view_log
+              foreignKeyName: fk_view_log_worktree_id
       changes:
         - addForeignKeyConstraint:
             baseTableName: view_log
