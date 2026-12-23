@@ -195,8 +195,8 @@
 (deftest write-in-with-temp-is-undone-in-the-cache-test
   (testing "a write inside `mt/with-temp`, which rolls back, is gone from the cache after the next check"
     ;; Keep the writes and the post-rollback read on one cache with its own restore lock.
-    (mdb/with-application-db (assoc (mdb/app-db) :id (- (inc (rand-int Integer/MAX_VALUE))))
-      (mt/discard-setting-changes [test-setting-1]
+    (mt/discard-setting-changes [test-setting-1]
+      (mdb/with-application-db (assoc (mdb/app-db) :id (- (inc (rand-int Integer/MAX_VALUE))))
         (setting-test/test-setting-1! "committed")
         (mt/with-temp [:model/Card _ {}]
           (setting-test/test-setting-1! "in with-temp"))
