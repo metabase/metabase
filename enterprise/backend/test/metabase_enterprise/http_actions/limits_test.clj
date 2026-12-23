@@ -2,17 +2,19 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.limits :as limits]
-   [metabase-enterprise.http-actions.test-util :refer [thrown]]
-   [metabase.global-system.mutable-component :as mc]
+   [metabase-enterprise.http-actions.test-util :refer [thrown with-limits]]
    [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
 
-(deftest calls-limit-test
-  (testing "60 calls a minute per user"
-    (mc/with-bindings {@#'limits/limits (limits/new-limits)}
-      (mt/with-test-user :rasta
-        (dotimes [_ 60]
-          (limits/check-call!))
-        (is (=? {:status-code 429 :error-code "too-many-requests" :retry-after pos-int?}
-                (thrown limits/check-call!)))))))
+(deftest tier-limits-test
+  (doseq [[tier limit check!] [[:calls 120 limits/check-call!]
+                               [:upstream 60 limits/charge-upstream!]]]
+    (testing (str tier ": " limit " a minute per user")
+      (with-limits {}
+        (mt/with-test-user :rasta
+          (dotimes [_ limit]
+            (check!))
+          (is (=? {:status-code 429 :error-code "too-many-requests" :retry-after pos-int?
+                   :metabase.actions.audit/unrecorded? true}
+                  (thrown check!))))))))
