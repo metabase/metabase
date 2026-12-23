@@ -57,6 +57,7 @@ export type CompleteParts = FilterParts & { targetTree: number };
 export type DraftParts = Pick<DraftState, "column" | "operator"> & {
   values: readonly unknown[];
   valuesPart?: ValuesPart | null;
+  inputIndex?: number;
 };
 
 export type DraftLayout = { content: JSONContent[]; caretIndex: number };

@@ -17,6 +17,7 @@ import {
   isValueNode,
 } from "../nodes/types";
 
+import { parseValues } from "./parse-values";
 import type {
   CompleteParts,
   DraftPart,
@@ -162,15 +163,9 @@ const getFieldValues = (
     .otherwise(() => []);
 };
 
-const splitList = (text: string) =>
-  text
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value !== "");
-
 const addListValues = (values: readonly unknown[], text: string) => {
   const texts = new Set(values.map(String));
-  const added = splitList(text).filter((value) => !texts.has(value));
+  const added = parseValues(text).filter((value) => !texts.has(value));
   return [...values, ...new Set(added)];
 };
 

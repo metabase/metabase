@@ -1130,6 +1130,9 @@ describe("QueryFilterBar", () => {
         ["bob@example.com"],
         ["bobby@example.com"],
       ]);
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, undefined, [
+        ["bobby@example.com"],
+      ]);
       const { onChange, getNewQuery } = await setup();
       await goToValues("email", "is");
 
@@ -1141,6 +1144,93 @@ describe("QueryFilterBar", () => {
 
       expect(onChange).toHaveBeenCalledTimes(1);
       expect(getFilterValues(getNewQuery())).toEqual([["bobby@example.com"]]);
+    });
+
+    it("lists other values after a found value is picked", async () => {
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, "bob", [
+        ["bobby@example.com"],
+      ]);
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, undefined, [
+        ["ann@example.com"],
+        ["bobby@example.com"],
+      ]);
+      const { getNewQuery } = await setup();
+      await goToValues("email", "is");
+
+      await typeText("bob");
+      await userEvent.click(await getValueOption("bobby@example.com"));
+      await userEvent.click(await getValueOption("ann@example.com"));
+      expect(await getValueOption("bobby@example.com")).toBeChecked();
+      await userEvent.keyboard("{Enter}");
+
+      expect(getFilterValues(getNewQuery())).toEqual([
+        ["bobby@example.com", "ann@example.com"],
+      ]);
+    });
+
+    it("lists loaded values right away after a found value is picked", async () => {
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, "bob", [
+        ["bob@example.com"],
+        ["bobby@example.com"],
+      ]);
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, undefined, [
+        ["ann@example.com"],
+      ]);
+      await setup();
+      await goToValues("email", "is");
+
+      await typeText("bob");
+      await userEvent.click(await getValueOption("bobby@example.com"));
+      expect(await getValueOption("ann@example.com")).toBeInTheDocument();
+
+      await typeText("bob");
+      await userEvent.click(await getValueOption("bob@example.com"));
+      expect(
+        screen.getByRole("option", { name: "ann@example.com" }),
+      ).toBeInTheDocument();
+    });
+
+    it("lists values to add when a filter with search is edited", async () => {
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, undefined, [
+        ["ann@example.com"],
+        ["bob@example.com"],
+      ]);
+      const query = createQuery();
+      const { getNewQuery } = await setup({
+        query: Lib.filter(
+          query,
+          0,
+          Lib.stringFilterClause({
+            operator: "=",
+            column: columnFinder(query, Lib.filterableColumns(query, 0))(
+              "PEOPLE",
+              "EMAIL",
+            ),
+            values: ["zed@example.com"],
+            options: {},
+          }),
+        ),
+      });
+
+      await editPill(0);
+
+      await userEvent.click(await getValueOption("ann@example.com"));
+      expect(await getValueOption("zed@example.com")).toBeChecked();
+      await userEvent.keyboard("{Enter}");
+
+      expect(getFilterValues(getNewQuery())).toEqual([
+        ["zed@example.com", "ann@example.com"],
+      ]);
+    });
+
+    it("adds a quoted value with a comma as one value", async () => {
+      const { getNewQuery } = await setup();
+      await goToValues("category", "is");
+      await getValueOption("Gadget");
+
+      await typeText('"Bob, Hope"');
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterValues(getNewQuery())).toEqual([["Bob, Hope"]]);
     });
 
     it("adds a typed value the search does not find", async () => {
@@ -1335,6 +1425,12 @@ describe("QueryFilterBar", () => {
           "rus",
           [[1, "Rustic Paper Wallet"]],
         );
+        setupFieldSearchValuesEndpoint(
+          ORDERS.PRODUCT_ID,
+          PRODUCTS.TITLE,
+          undefined,
+          [[2, "Small Marble Shoes"]],
+        );
         const { getNewQuery } = await setup(createRemappedProductId("search"));
         await goToValues("product id", "is");
 
@@ -1358,6 +1454,12 @@ describe("QueryFilterBar", () => {
           PRODUCTS.TITLE,
           "1",
           [1, "Rustic Paper Wallet"],
+        );
+        setupFieldSearchValuesEndpoint(
+          ORDERS.PRODUCT_ID,
+          PRODUCTS.TITLE,
+          undefined,
+          [[2, "Small Marble Shoes"]],
         );
         const remapped = createRemappedProductId("search");
         await setup({
@@ -1402,7 +1504,7 @@ describe("QueryFilterBar", () => {
       await setup({ query: createAutoRunQuery() });
       await goToValues("tax", "greater than");
 
-      const slider = await screen.findByRole("slider");
+      const slider = await screen.findByRole("slider", { hidden: true });
       expect(slider).toHaveAttribute("aria-valuemin", "0");
       expect(slider).toHaveAttribute("aria-valuemax", "20");
     });
@@ -1411,11 +1513,14 @@ describe("QueryFilterBar", () => {
       setupHistogram();
       await setup({ query: createAutoRunQuery() });
       await goToValues("tax", "greater than");
-      await screen.findByRole("slider");
+      await screen.findByRole("slider", { hidden: true });
 
       await typeText("15");
 
-      expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "15");
+      expect(screen.getByRole("slider", { hidden: true })).toHaveAttribute(
+        "aria-valuenow",
+        "15",
+      );
     });
 
     it("applies the filter when the slider is released and keeps it open", async () => {
@@ -1432,7 +1537,7 @@ describe("QueryFilterBar", () => {
       fireEvent.mouseDown(track, { clientX: 50, clientY: 5 });
       fireEvent.mouseMove(document, { clientX: 100, clientY: 5 });
       await waitFor(() =>
-        expect(screen.getByRole("slider")).toHaveAttribute(
+        expect(screen.getByRole("slider", { hidden: true })).toHaveAttribute(
           "aria-valuenow",
           "10",
         ),
@@ -1445,7 +1550,10 @@ describe("QueryFilterBar", () => {
       expect(getFilterNames(getNewQuery(), 0)).toEqual([
         "Tax is greater than 10",
       ]);
-      expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "10");
+      expect(screen.getByRole("slider", { hidden: true })).toHaveAttribute(
+        "aria-valuenow",
+        "10",
+      );
 
       await userEvent.keyboard("{Enter}");
 
@@ -1473,12 +1581,47 @@ describe("QueryFilterBar", () => {
       ]);
     });
 
+    it.each([
+      { thumb: "left", from: 0, to: 50, typed: "Tax is between 5.5 and 20" },
+      {
+        thumb: "right",
+        from: 200,
+        to: 150,
+        typed: "Tax is between 0 and 15.5",
+      },
+    ])(
+      "puts the caret into the value of the $thumb thumb",
+      async ({ from, to, typed }) => {
+        setupHistogram();
+        const { getNewQuery, onChange } = await setup({
+          query: createAutoRunQuery(),
+        });
+        await goToValues("tax", "between");
+        const track = await screen.findByTestId("histogram-slider");
+        jest
+          .spyOn(track, "getBoundingClientRect")
+          .mockReturnValue(new DOMRect(0, 0, 200, 10));
+
+        fireEvent.mouseDown(track, { clientX: from, clientY: 5 });
+        fireEvent.mouseMove(document, { clientX: to, clientY: 5 });
+        fireEvent.mouseUp(document);
+        await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+
+        await typeText(".5");
+        await userEvent.click(document.body);
+
+        expect(getFilterNames(getNewQuery(), 0)).toEqual([typed]);
+      },
+    );
+
     it("shows two thumbs for a range", async () => {
       setupHistogram();
       await setup({ query: createAutoRunQuery() });
       await goToValues("tax", "between");
 
-      expect(await screen.findAllByRole("slider")).toHaveLength(2);
+      expect(
+        await screen.findAllByRole("slider", { hidden: true }),
+      ).toHaveLength(2);
     });
 
     it("shows a slider for a number column with a list of values", async () => {
@@ -1486,7 +1629,9 @@ describe("QueryFilterBar", () => {
       await setup({ query: createAutoRunQuery() });
       await goToValues("quantity", "=");
 
-      expect(await screen.findByRole("slider")).toBeInTheDocument();
+      expect(
+        await screen.findByRole("slider", { hidden: true }),
+      ).toBeInTheDocument();
       expect(screen.queryByRole("option")).not.toBeInTheDocument();
     });
 
@@ -1495,7 +1640,9 @@ describe("QueryFilterBar", () => {
       await setup({ query: createAutoRunQuery() });
       await goToValues("product id", "greater than");
 
-      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("slider", { hidden: true }),
+      ).not.toBeInTheDocument();
       expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
     });
 
@@ -1506,7 +1653,9 @@ describe("QueryFilterBar", () => {
       await typeText("5");
       await userEvent.keyboard("{Enter}");
 
-      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("slider", { hidden: true }),
+      ).not.toBeInTheDocument();
       expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
       expect(getFilterNames(getNewQuery(), 0)).toEqual([
         "Tax is greater than 5",
@@ -1892,6 +2041,9 @@ describe("QueryFilterBar", () => {
               searchText,
               [[value, label]],
             );
+            setupFieldSearchValuesEndpoint(fieldId, displayFieldId, undefined, [
+              [value, label],
+            ]);
           }
           setupRemappedFieldValueEndpoint(
             fieldId,

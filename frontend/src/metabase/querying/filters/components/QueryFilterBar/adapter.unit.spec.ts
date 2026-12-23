@@ -17,7 +17,9 @@ import {
   createQueryWithNumberFilter,
   createQueryWithStringFilter,
   createSummarizedQuery,
+  findBooleanColumn,
   findNumericColumn,
+  findStringColumn,
 } from "../FilterPicker/test-utils";
 
 import { createQueryAdapter } from "./adapter";
@@ -92,6 +94,35 @@ describe("QueryFilterBar adapter", () => {
       );
     },
   );
+
+  it("shows a contains expression without options as opaque", () => {
+    const query = createQuery();
+    const filter = toFilterClause(
+      query,
+      0,
+      Lib.expressionClause("contains", [findStringColumn(query), "Gi"]),
+    );
+
+    expect(createQueryAdapter(query, [0]).tree(0).toPill(filter)).toMatchObject(
+      { type: "opaque", editor: "filter-picker" },
+    );
+  });
+
+  it("shows an expression of a boolean column alone as opaque", () => {
+    const query = createQuery();
+    const filter = toFilterClause(
+      query,
+      0,
+      Lib.expressionClause(findBooleanColumn(query)),
+    );
+
+    expect(queryToTrees(Lib.filter(query, 0, filter), [0])).toMatchObject([
+      { type: "and", children: [{ type: "leaf" }] },
+    ]);
+    expect(createQueryAdapter(query, [0]).tree(0).toPill(filter)).toMatchObject(
+      { type: "opaque", icon: "function", editor: "custom-expression" },
+    );
+  });
 
   it("keeps integers outside the JS number range next to regular ones", () => {
     const { query, filter } = createQueryWithNumberFilter();
