@@ -17,6 +17,11 @@ import type {
   DependencyGraph,
   DocumentDependencyNode,
   DocumentDependencyNodeData,
+  HttpRequestSecretDependencyNode,
+  HttpRequestValueDependencyNodeData,
+  HttpRequestVariableDependencyNode,
+  HttpServiceDependencyNode,
+  HttpServiceDependencyNodeData,
   ListBreakingGraphNodesRequest,
   ListBreakingGraphNodesResponse,
   ListUnreferencedGraphNodesRequest,
@@ -513,6 +518,17 @@ export function createMockTestFixtureDependencyNodeData(
   };
 }
 
+export function createMockHttpRequestValueDependencyNodeData(
+  opts?: Partial<HttpRequestValueDependencyNodeData>,
+): HttpRequestValueDependencyNodeData {
+  return {
+    name: "crm_api_token",
+    created_at: "2020-01-01T00:00:00Z",
+    service_id: 1,
+    ...opts,
+  };
+}
+
 export function createMockTestFixtureDependencyNode(
   opts?: Partial<TestFixtureDependencyNode>,
 ): TestFixtureDependencyNode {
@@ -520,6 +536,54 @@ export function createMockTestFixtureDependencyNode(
     id: 1,
     type: "test-fixture",
     data: createMockTestFixtureDependencyNodeData(),
+    dependents_count: {},
+    ...opts,
+  };
+}
+
+export function createMockHttpRequestSecretDependencyNode(
+  opts?: Partial<HttpRequestSecretDependencyNode>,
+): HttpRequestSecretDependencyNode {
+  return {
+    id: 1,
+    type: "http-action-secret",
+    data: createMockHttpRequestValueDependencyNodeData(),
+    dependents_count: {},
+    ...opts,
+  };
+}
+
+export function createMockHttpRequestVariableDependencyNode(
+  opts?: Partial<HttpRequestVariableDependencyNode>,
+): HttpRequestVariableDependencyNode {
+  return {
+    id: 1,
+    type: "http-action-variable",
+    data: createMockHttpRequestValueDependencyNodeData({
+      name: "crm_base_url",
+    }),
+    dependents_count: {},
+    ...opts,
+  };
+}
+
+export function createMockHttpServiceDependencyNodeData(
+  opts?: Partial<HttpServiceDependencyNodeData>,
+): HttpServiceDependencyNodeData {
+  return {
+    name: "CRM",
+    created_at: "2020-01-01T00:00:00Z",
+    ...opts,
+  };
+}
+
+export function createMockHttpServiceDependencyNode(
+  opts?: Partial<HttpServiceDependencyNode>,
+): HttpServiceDependencyNode {
+  return {
+    id: 1,
+    type: "http-action-service",
+    data: createMockHttpServiceDependencyNodeData(),
     dependents_count: {},
     ...opts,
   };

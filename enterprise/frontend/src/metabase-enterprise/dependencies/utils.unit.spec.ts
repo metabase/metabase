@@ -3,6 +3,7 @@ import { mockSettings } from "__support__/settings";
 import { reinitialize } from "metabase/plugins";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type {
+  ActionDependencyNodeData,
   AnalysisFindingError,
   AnalysisFindingErrorType,
   CardType,
@@ -31,6 +32,10 @@ import {
   createMockDatabase,
   createMockDocumentDependencyNode,
   createMockDocumentDependencyNodeData,
+  createMockHttpRequestSecretDependencyNode,
+  createMockHttpRequestValueDependencyNodeData,
+  createMockHttpRequestVariableDependencyNode,
+  createMockHttpServiceDependencyNode,
   createMockMeasureDependencyNode,
   createMockMeasureTestDependencyNode,
   createMockMeasureTestDependencyNodeData,
@@ -57,6 +62,7 @@ import type {
   DependencyError,
   DependencyGroupTypeInfo,
   DependentGroup,
+  DependentGroupType,
   NodeLink,
 } from "./types";
 import {
@@ -163,7 +169,25 @@ describe("getNodeIcon", () => {
       node: createMockDataAppDependencyNode(),
       expectedIcon: "app",
     },
+    {
+      node: createMockHttpRequestSecretDependencyNode(),
+      expectedIcon: "lock",
+    },
+    {
+      node: createMockHttpRequestVariableDependencyNode(),
+      expectedIcon: "variable",
+    },
   ])("should get the $node.type node icon", ({ node, expectedIcon }) => {
+    expect(getNodeIcon(node)).toBe(expectedIcon);
+  });
+
+  it.each<{ type: ActionDependencyNodeData["type"]; expectedIcon: IconName }>([
+    { type: "implicit", expectedIcon: "bolt" },
+    { type: "http_action", expectedIcon: "network" },
+  ])("should get the icon of a $type action", ({ type, expectedIcon }) => {
+    const node = createMockActionDependencyNode({
+      data: createMockActionDependencyNodeData({ type }),
+    });
     expect(getNodeIcon(node)).toBe(expectedIcon);
   });
 });
@@ -259,8 +283,46 @@ describe("getNodeLink", () => {
         url: "/apps/bird-sightings",
       },
     },
+    {
+      node: createMockHttpRequestSecretDependencyNode({
+        id: 2,
+        data: createMockHttpRequestValueDependencyNodeData({ service_id: 7 }),
+      }),
+      expectedLink: {
+        label: "View this secret",
+        url: "/data-studio/services/7/secrets/2",
+      },
+    },
+    {
+      node: createMockHttpRequestVariableDependencyNode({
+        id: 3,
+        data: createMockHttpRequestValueDependencyNodeData({ service_id: 7 }),
+      }),
+      expectedLink: {
+        label: "View this variable",
+        url: "/data-studio/services/7/variables/3",
+      },
+    },
+    {
+      node: createMockHttpServiceDependencyNode({ id: 7 }),
+      expectedLink: {
+        label: "View this service",
+        url: "/data-studio/services/7",
+      },
+    },
   ])("should get the $node.type node link", ({ node, expectedLink }) => {
     expect(getNodeLink(node)).toEqual(expectedLink);
+  });
+
+  it.each<DependencyNode>([
+    createMockHttpRequestSecretDependencyNode({
+      data: createMockHttpRequestValueDependencyNodeData({ service_id: null }),
+    }),
+    createMockHttpRequestVariableDependencyNode({
+      data: createMockHttpRequestValueDependencyNodeData({ service_id: null }),
+    }),
+  ])("should not link the $type node of a deleted service", (node) => {
+    expect(getNodeLink(node)).toBeNull();
   });
 
   it("should not link an action of a model", () => {
@@ -421,12 +483,34 @@ describe("getNodeTypeInfo", () => {
       node: createMockSnippetDependencyNode(),
       expectedTypeInfo: { label: "SQL snippet", color: "text-secondary" },
     },
+    {
+      node: createMockHttpRequestSecretDependencyNode(),
+      expectedTypeInfo: { label: "Secret", color: "text-secondary" },
+    },
+    {
+      node: createMockHttpRequestVariableDependencyNode(),
+      expectedTypeInfo: { label: "Variable", color: "text-secondary" },
+    },
   ])(
     "should get the $node.type node type info",
     ({ node, expectedTypeInfo }) => {
       expect(getNodeTypeInfo(node)).toEqual(expectedTypeInfo);
     },
   );
+
+  it.each<{ type: ActionDependencyNodeData["type"]; expectedLabel: string }>([
+    { type: "query", expectedLabel: "Data action" },
+    { type: "implicit", expectedLabel: "Data action" },
+    { type: "http_action", expectedLabel: "HTTP action" },
+  ])("should label a $type action", ({ type, expectedLabel }) => {
+    const node = createMockActionDependencyNode({
+      data: createMockActionDependencyNodeData({ type }),
+    });
+    expect(getNodeTypeInfo(node)).toEqual({
+      label: expectedLabel,
+      color: "text-secondary",
+    });
+  });
 });
 
 describe("isSameNode", () => {
@@ -1098,7 +1182,7 @@ describe("getDependencyGroupTitle", () => {
 });
 
 describe("getDependentGroupLabel", () => {
-  it.each<{ type: DependencyGroupType; count: number; expected: string }>([
+  it.each<{ type: DependentGroupType; count: number; expected: string }>([
     { type: "question", count: 1, expected: "1 question" },
     { type: "question", count: 5, expected: "5 questions" },
     { type: "model", count: 1, expected: "1 model" },
@@ -1108,8 +1192,22 @@ describe("getDependentGroupLabel", () => {
     { type: "data-app", count: 1, expected: "1 data app" },
     { type: "data-app", count: 2, expected: "2 data apps" },
   ])("should format $count $type", ({ type, count, expected }) => {
-    expect(getDependentGroupLabel({ type, count })).toBe(expected);
+    expect(getDependentGroupLabel({ type, count }, "table")).toBe(expected);
   });
+
+  it.each<{ nodeType: DependencyType; expected: string }>([
+    { nodeType: "table", expected: "2 data actions" },
+    { nodeType: "http-action-secret", expected: "2 HTTP actions" },
+    { nodeType: "http-action-variable", expected: "2 HTTP actions" },
+    { nodeType: "http-action-service", expected: "2 HTTP actions" },
+  ])(
+    "should count the actions that use a $nodeType node",
+    ({ nodeType, expected }) => {
+      expect(
+        getDependentGroupLabel({ type: "action", count: 2 }, nodeType),
+      ).toBe(expected);
+    },
+  );
 });
 
 describe("getErrorTypeLabel", () => {
@@ -1672,7 +1770,7 @@ describe("tests and test fixtures", () => {
     },
   );
 
-  it.each<{ type: DependencyGroupType; count: number; expected: string }>([
+  it.each<{ type: DependentGroupType; count: number; expected: string }>([
     { type: "transform-test", count: 1, expected: "1 transform test" },
     { type: "question-test", count: 1, expected: "1 question test" },
     { type: "question-test", count: 3, expected: "3 question tests" },
@@ -1684,7 +1782,7 @@ describe("tests and test fixtures", () => {
     { type: "test-fixture", count: 1, expected: "1 test fixture" },
     { type: "test-fixture", count: 3, expected: "3 test fixtures" },
   ])("counts $count of $type as $expected", ({ type, count, expected }) => {
-    expect(getDependentGroupLabel({ type, count })).toBe(expected);
+    expect(getDependentGroupLabel({ type, count }, "table")).toBe(expected);
   });
 
   it("labels the error of a test that can no longer run", () => {
