@@ -16,6 +16,7 @@
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.setup :as qp.setup]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]))
@@ -80,6 +81,12 @@
 
 (def ^:private execute* nil)
 
+(defn- remap-tables
+  "`native-only-query` with its SQL pointed at the copies of tables that the current worktree has. Every query runs
+  through here once compiled, while its `:qp/compiled`, which users see as its SQL, keeps the names it was written with."
+  [{:keys [database] :as native-only-query}]
+  (update-in native-only-query [:stages 0 :native] #(table-remapping/remap-sql database %)))
+
 (mu/defn- run [query :- ::lib.schema/query
                rff   :- ::qp.schema/rff]
   ;; a routed query runs on its destination rather than on the router, so the router's connection is not used
@@ -94,7 +101,7 @@
                               (assoc query
                                      :stages             [native-stage]
                                      :qp/original-stages (:stages query))))
-        query             (cond-> native-only-query
+        query             (cond-> (remap-tables native-only-query)
                             (not (driver.u/supports? driver/*driver*
                                                      :mbql-5-native-query-execution
                                                      (lib.metadata/database query)))

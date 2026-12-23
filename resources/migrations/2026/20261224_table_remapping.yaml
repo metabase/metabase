@@ -1,0 +1,117 @@
+## Adds table_remapping: for each remote sync worktree, the tables its transforms have written copies of to the
+## worktree's own schema. SQL that runs in the worktree reads the copies, and v_worktree_table has the tables as active
+## there, though the warehouse may have only the copy.
+
+databaseChangeLog:
+  - changeSet:
+      id: w5tn3q
+      author: ranquild
+      comment: Add table_remapping
+      changes:
+        - createTable:
+            tableName: table_remapping
+            remarks: The copy of a warehouse table that SQL run in a remote sync worktree reads instead of the table
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  remarks: Unique ID
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: worktree_id
+                  type: int
+                  remarks: The worktree of the row, the default one (1) for the main app
+                  defaultValueNumeric: 1
+                  constraints:
+                    nullable: false
+              - column:
+                  name: table_id
+                  type: int
+                  remarks: The table that queries name
+                  constraints:
+                    nullable: false
+              - column:
+                  name: to_schema
+                  type: varchar(254)
+                  remarks: The schema of the copy, the isolation schema of the worktree
+                  constraints:
+                    nullable: false
+              - column:
+                  name: to_table
+                  type: varchar(254)
+                  remarks: The name of the copy
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: When the row was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: e7yb4m
+      author: ranquild
+      comment: Make the copy of a table unique in table_remapping in each worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: table_remapping
+            columnNames: table_id, worktree_id
+            constraintName: uq_table_remapping_table_id_worktree_id
+
+  - changeSet:
+      id: k2fd9s
+      author: ranquild
+      comment: Index table_remapping.worktree_id
+      changes:
+        - createIndex:
+            tableName: table_remapping
+            indexName: idx_table_remapping_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: p8xg6v
+      author: ranquild
+      comment: Delete the table_remapping rows of a worktree with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: table_remapping
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_table_remapping_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: n4jc7r
+      author: ranquild
+      comment: Delete the table_remapping rows of a table with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: table_remapping
+            baseColumnNames: table_id
+            referencedTableName: metabase_table
+            referencedColumnNames: id
+            constraintName: fk_table_remapping_table_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: a7mw2k
+      author: ranquild
+      comment: Make a table with a copy active in v_worktree_table
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/v4/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+        - sqlFile:
+            path: ../worktree_views/table/v3/worktree_table.sql
+            relativeToChangelogFile: true

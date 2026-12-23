@@ -17,6 +17,7 @@
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.util :as qp.util]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -76,7 +77,10 @@
   (let [query  (cond-> query
                  current-user-id (assoc-in [:info :executed-by] current-user-id))
         driver (driver.u/database->driver (:database query))]
-    (driver/query-result-metadata driver query)))
+    (if (table-remapping/remapped-database? (:database query))
+      ;; only running the query points it at the copies of tables that the current worktree has
+      ((get-method driver/query-result-metadata :default) driver query)
+      (driver/query-result-metadata driver query))))
 
 (mu/defn- add-extra-column-metadata :- :map
   [col           :- [:or ::lib.schema.metadata/column :metabase.legacy-mbql.schema/legacy-column-metadata]

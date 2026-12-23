@@ -649,9 +649,8 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
     Replace schema, table, and column names in a SQL query.
 
     SECURITY NOTE: Replacement values are injected into the SQL AST without sanitization.
-    This is safe because the only caller (workspaces/execute.clj) passes system-generated
-    values: isolation schema names (mb__isolation_<slug>_<id>) and table names from
-    database metadata. User input never flows into replacement values.
+    This is safe because names that are not plain identifiers are quoted, and the caller (table_remapping/sql.clj)
+    passes generated table names and isolation schema names, which the API limits to letters, digits and underscores.
 
     Args:
         sql: SQL query string
