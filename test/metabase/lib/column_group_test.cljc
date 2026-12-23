@@ -528,3 +528,14 @@
           groups (lib/group-columns (lib/breakoutable-columns query))]
       (is (= #{"Reviews" "Product" "Rating"}
              (set (map #(:display-name (lib/display-info query %)) groups)))))))
+
+(deftest ^:parallel ctes-with-one-name-test
+  (testing "CTEs with the same name have separate groups"
+    (let [query  (reduce lib/wrap-as-cte (lib.tu/venues-query) ["a" "a"])
+          cols   (map #(lib/returned-columns query %) (lib/ctes query))
+          groups (lib/group-columns (apply concat cols))]
+      (is (not (mr/explain [:sequential ::lib.column-group/column-group] groups)))
+      (is (= ["a" "a"]
+             (map #(:display-name (lib/display-info query %)) groups)))
+      (is (= (set cols)
+             (set (map lib/columns-group-columns groups)))))))

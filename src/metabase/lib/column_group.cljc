@@ -47,6 +47,7 @@
     [:table-id      {:optional true} [:ref ::lib.schema.id/table]]
     [:card-id       {:optional true} [:ref ::lib.schema.id/card]]
     [:cte-name      {:optional true} [:ref ::lib.schema.common/non-blank-string]]
+    [:cte-uuid      {:optional true} [:ref ::lib.schema.common/uuid]]
     [:fk-field-id   {:optional true} [:ref ::lib.schema.id/field]]
     [:fk-field-name {:optional true} [:maybe :string]]
     [:fk-join-alias {:optional true} [:maybe ::lib.schema.join/alias]]]
@@ -56,8 +57,8 @@
      any?]
     [:group-type/cte
      [:fn
-      {:error/message ":group-type/cte requires :cte-name"}
-      (fn [m] (contains? m :cte-name))]]
+      {:error/message ":group-type/cte requires :cte-name and :cte-uuid"}
+      (fn [m] (and (contains? m :cte-name) (contains? m :cte-uuid)))]]
     ;; if we're in the process of BUILDING a join and using this in combination
     ;; with [[metabase.lib.join/join-condition-rhs-columns]], the alias won't be present yet, so group things by the
     ;; joinable -- either the Card we're joining, or the Table we're joining. See #32493
@@ -200,9 +201,10 @@
       {:table-id table-id}))))
 
 (defmethod column-group-info-method :source/cte
-  [{cte-name :lib/cte-name, :as _col}]
+  [{cte-name :lib/cte-name, cte-uuid :lib/cte-uuid, :as _col}]
   {::group-type :group-type/cte
-   :cte-name    cte-name})
+   :cte-name    cte-name
+   :cte-uuid    cte-uuid})
 
 (defmethod column-group-info-method :default
   [_column-metadata]

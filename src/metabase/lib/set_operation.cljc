@@ -98,21 +98,21 @@
     firsts))
 
 (defn- with-distinct-uuids
-  "`query-likes`, with fresh `:lib/uuid`s for each one that repeats a `:lib/uuid` of an earlier one or of
-  `taken-uuids`, a set."
-  [query-likes taken-uuids]
+  "`query-likes`, with fresh `:lib/uuid`s for each one that repeats a `:lib/uuid` of an earlier one."
+  [query-likes]
   (second (reduce (fn [[taken acc] query-like]
                     (let [query-like (cond-> query-like
                                        (perf/some taken (lib.schema.util/collect-uuids query-like))
                                        lib.util/fresh-uuids-preserving-aggregation-refs)]
                       [(into taken (lib.schema.util/collect-uuids query-like))
                        (conj acc query-like)]))
-                  [taken-uuids []]
+                  [#{} []]
                   query-likes)))
 
 (defn- lift-ctes
-  "Move every CTE declared in a branch of the set-operation `query`, at any depth, to `query` itself, so that branches
-  can share it. The CTEs keep their `:lib/uuid`s, by which stages refer to them."
+  "Move every CTE declared in a branch of the set-operation `query`, at any depth, to `query` itself, each once. The CTEs
+  keep their `:lib/uuid`s, by which stages refer to them. A CTE body or a branch that repeats a clause of an earlier one
+  gets fresh `:lib/uuid`s for its clauses."
   [query]
   (let [declared (volatile! [])
         query    (lib.walk/walk-query-likes query
@@ -124,8 +124,7 @@
         ;; A CTE or a branch can repeat the clauses of another one, for example of the query it was made from.
         [bodies branches] (split-at (count ctes)
                                     (with-distinct-uuids (concat (map :query ctes)
-                                                                 (-> query :set-operation :branches))
-                                      (into #{} (map :lib/uuid) ctes)))]
+                                                                 (-> query :set-operation :branches))))]
     (cond-> (assoc-in query [:set-operation :branches] (vec branches))
       (seq ctes) (assoc :ctes (perf/mapv #(assoc %1 :query %2) ctes bodies)))))
 
@@ -134,7 +133,8 @@
   same `:database`, return the same number of columns, and agree on each column's `:effective-type`.
 
   `:database` and `:lib/metadata` are stripped from each branch — the outer query owns them, like `wrap-as-cte` does
-  with CTE bodies. It also declares all the CTEs of the branches, each once."
+  with CTE bodies. It also declares all the CTEs of the branches, each once. A branch or CTE body that repeats a
+  `:lib/uuid` of an earlier one, like a query used as a branch twice, gets fresh ones."
   [op       :- [:ref :metabase.lib.schema/set-operation.op]
    branches :- [:sequential {:min 1} [:ref ::lib.schema/query]]]
   (when (perf/empty? branches)

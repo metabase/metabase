@@ -857,7 +857,8 @@
   query-map)
 
 (def ^:private query-constraints
-  "What has to be true of every query, also of one that is part of another query."
+  "What has to be true of a [[::query]] and of a [[::set-operation.branch]]. The body of a CTE is a [[::query.map]], which
+  doesn't check these."
   [[:fn
     {:error/message "A query must have exactly one of :stages or :set-operation"}
     (fn [q] (= 1 (count (filter #(contains? q %) [:stages :set-operation]))))]
@@ -874,10 +875,10 @@
      :source-table ":source-table is not allowed in the top level of a query, only in MBQL stages"
      :type         ":type is not allowed in MBQL 5, use :lib/type instead."})])
 
+;; This leaves out two checks that [[::query]] makes for the whole query: a branch can't tell which `:source-cte`s are
+;; resolvable without the CTEs of the query that holds it, and checking its `:lib/uuid`s again would be redundant.
 (mr/def ::set-operation.branch
-  "A query that is a branch of a set-operation. A branch can read the CTEs of the query that holds it, so only
-  [[::query]] can check that each `:source-cte` points at a CTE. It also checks the `:lib/uuid`s of the whole query, so
-  checking them for each branch would be redundant."
+  "A query that is a branch of a set-operation. It can read the CTEs of the query that holds it."
   (into [:and query-map] query-constraints))
 
 (mr/def ::query

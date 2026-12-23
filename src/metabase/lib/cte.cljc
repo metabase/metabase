@@ -74,7 +74,7 @@
    _stage-number :- :int
    cte          :- [:ref ::lib.schema/cte-definition]
    options      :- [:maybe ::lib.metadata.calculation/visible-columns.options]]
-  (let [cte-name (:cte-name cte)]
-    (mapv #(assoc % :lib/source :source/cte, :lib/cte-name cte-name)
+  (let [{cte-name :cte-name, cte-uuid :lib/uuid} cte]
+    (mapv #(assoc % :lib/source :source/cte, :lib/cte-name cte-name, :lib/cte-uuid cte-uuid)
           (lib.metadata.calculation/returned-columns
            (lib.cte.view/query-for-cte-body outer-query cte) -1 -1 options))))

@@ -540,7 +540,7 @@
   ([x register-fn]
    (cond
      (sequential? x)
-     ;; not `(into (empty x) ...)`, which reverses a list or a lazy seq, like the `:stages` of [[drop-later-stages]]
+     ;; not `(into (empty x) ...)`, which reverses a list or a lazy seq
      (mapv #(fresh-uuids % register-fn) x)
 
      (map? x)

@@ -115,3 +115,18 @@
                                                               (id (lib/returned-columns query cte)))]))]
       (is (= (map :name (lib/returned-columns query cte))
              (map :name (lib/returned-columns joined -1 (first (lib/joins joined)))))))))
+
+(deftest ^:parallel join-ctes-with-one-name-test
+  (testing "CTEs with the same name can be joined in one stage"
+    (let [query    (reduce lib/wrap-as-cte (lib.tu/venues-query) ["a" "a"])
+          id       (comp first lib/returned-columns)
+          join-cte (fn [q cte]
+                     (lib/join q (lib/join-clause cte [(lib/= (id query) (id query cte))])))
+          joined   (reduce join-cte (assoc (lib.tu/venues-query) :ctes (:ctes query)) (lib/ctes query))]
+      (is (mr/validate :metabase.lib.schema/query joined))
+      (is (= ["a" "a_2"] (map :alias (lib/joins joined))))
+      (testing "and each condition refers to its own join"
+        (is (= [[nil "a"] [nil "a_2"]]
+               (for [join (lib/joins joined)
+                     :let [[[_= _opts lhs rhs]] (lib/join-conditions join)]]
+                 [(lib/current-join-alias lhs) (lib/current-join-alias rhs)])))))))
