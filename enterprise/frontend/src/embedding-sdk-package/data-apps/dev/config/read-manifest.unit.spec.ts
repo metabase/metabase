@@ -76,6 +76,42 @@ describe("readManifest", () => {
     });
   });
 
+  describe("allowed_actions", () => {
+    it("reads the entity IDs of the actions the app lists", () => {
+      setup({
+        [YAML_PATH]:
+          "allowed_actions:\n- action_id: sharedAction000000001\n- action_id: sharedAction000000002\n",
+      });
+
+      expect(readManifest(APP_ROOT)?.manifest.allowed_actions).toEqual([
+        "sharedAction000000001",
+        "sharedAction000000002",
+      ]);
+    });
+
+    it("is undefined when the manifest has no allowed_actions key", () => {
+      setup({ [YAML_PATH]: "slug: my-app\n" });
+
+      expect(readManifest(APP_ROOT)?.manifest.allowed_actions).toBeUndefined();
+    });
+
+    it("throws when allowed_actions is not a list", () => {
+      setup({ [YAML_PATH]: "allowed_actions: sharedAction000000001\n" });
+
+      expect(() => readManifest(APP_ROOT)).toThrow(
+        '"allowed_actions" must be a list of {action_id} entries',
+      );
+    });
+
+    it("throws on an entry without an action_id", () => {
+      setup({ [YAML_PATH]: "allowed_actions:\n- sharedAction000000001\n" });
+
+      expect(() => readManifest(APP_ROOT)).toThrow(
+        '"allowed_actions" must be a list of {action_id} entries',
+      );
+    });
+  });
+
   describe("allowed_hosts", () => {
     it("reads allowed_hosts as a list of strings", () => {
       setup({

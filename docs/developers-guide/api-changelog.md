@@ -250,6 +250,12 @@ nav: false
     are nodes of the dependency graph: the `/api/ee/dependencies` endpoints take and return the entity types
     `http-action-service`, `http-action-secret` and `http-action-variable`, for superusers only. An HTTP action depends
     on its service only, and a service depends on each secret and variable stored under it, used or not.
+  - The new `POST /api/ee/http-action/run` runs `action`, an HTTP action as its YAML file holds it but its collection,
+    checked as `POST /api/ee/http-action/test` checks a draft, with `parameters`, and saves nothing: a data app's dev
+    preview runs the actions it lists before they are on the instance. It answers what
+    `POST /api/action/:id/execute` answers for the action once imported: the same status, body and errors. Only a dev
+    preview that a superuser's API key authenticates may call it; any other request is answered `403` with the
+    `error-code` `not-allowed`. Without the data apps feature it answers `402`.
 
 - `POST /api/action/:id/execute`, `POST /api/action/execute` and
   `POST /api/dashboard/:dashboard-id/dashcard/:dashcard-id/execute` answer a parameter value that is an object, or a

@@ -5,7 +5,11 @@ import type { SdkStore } from "embedding-sdk-bundle/store/types";
 import { DATA_APP_DEV_RESOURCE_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
 import { Api } from "metabase/api";
 
-import { fetchDevAction, fetchDevQuery } from "./fetch-dev-resource";
+import {
+  fetchDevAction,
+  fetchDevHttpAction,
+  fetchDevQuery,
+} from "./fetch-dev-resource";
 
 const ENTITY_ID = "teamListQuestion00001";
 const RESOURCE = `path:${DATA_APP_DEV_RESOURCE_PATH}/${ENTITY_ID}`;
@@ -123,5 +127,19 @@ describe("fetch-dev-resource", () => {
     await expect(fetchDevQuery(setup(), ENTITY_ID)).rejects.toThrow(
       "No YAML file has the entity_id.",
     );
+  });
+
+  it("rejects a refused file with the status and body Metabase would answer, as the API client's errors carry them", async () => {
+    const body = {
+      message: `The app neither holds nor lists ${ENTITY_ID}.`,
+      "error-code": "not-allowed",
+    };
+    fetchMock.get(RESOURCE, { status: 403, body });
+
+    await expect(fetchDevHttpAction(ENTITY_ID)).rejects.toMatchObject({
+      status: 403,
+      data: body,
+      message: body.message,
+    });
   });
 });
