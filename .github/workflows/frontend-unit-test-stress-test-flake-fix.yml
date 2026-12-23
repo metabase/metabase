@@ -21,7 +21,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/experiment/openapi-jest-sigbus-30' &&
-      inputs.burn_in == '3' &&
+      inputs.burn_in == '10' &&
       inputs.spec == 'frontend/build/openapi/contracts.unit.spec.ts'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        trial: [1, 2, 3]
+        trial: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     env:
       JEST_JUNIT_OUTPUT_DIR: ./target/junit
       JEST_JUNIT_OUTPUT_NAME: test-report-frontend-unit.xml
