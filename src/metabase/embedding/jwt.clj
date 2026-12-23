@@ -11,6 +11,10 @@
 
 (set! *warn-on-reflection* true)
 
+(def EncodedToken
+  "Malli schema for a JWT token"
+  [:string {:api/regex #"[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+=]*"}])
+
 (defn- jwt-header
   "Parse a JWT `message` and return the header portion."
   [^String message]
