@@ -52,6 +52,20 @@
       (testing (str "a signed token with the jti " (pr-str jti) " is a 401")
         (is (expired? #(session.challenge/verify-token (sign jti) "mfa-challenge")))))))
 
+(deftest token-with-an-unknown-claim-is-accepted-test
+  (testing "a node that runs an older version accepts a token to which a newer version added a claim"
+    (let [user-id (mt/user->id :rasta)
+          jwt     (jwt/sign {:user-id       user-id
+                             :provider      "password"
+                             :purpose       "mfa-challenge"
+                             :jti           "some-jti"
+                             :exp           (+ (u/now-epoch-seconds) 60)
+                             :unknown-claim 1}
+                            (session.settings/mfa-challenge-signing-key)
+                            {:alg :hs256})]
+      (is (=? {::session.challenge/user-id user-id}
+              (session.challenge/verify-token jwt "mfa-challenge"))))))
+
 (deftest inactive-user-test
   (mt/with-temp [:model/User {user-id :id} {:is_active false}]
     (is (expired? #(session.challenge/verify-token (session.challenge/issue-challenge-token user-id :provider/password)

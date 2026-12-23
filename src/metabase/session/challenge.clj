@@ -68,7 +68,8 @@
   rek/checks
   (signed [] "this instance signed these claims, for this purpose, and they have not expired"
     (= {:purpose purpose, :user-id user-id, :provider provider, :jti jti}
-       (dissoc (unsign jwt) :exp)))
+       ;; only the claims used here, so that a later version can add one while nodes of both versions run
+       (select-keys (unsign jwt) [:purpose :user-id :provider :jti])))
   (jti [] "the token has an id that can be recorded as used" (string? jti))
   (active [signed] "the account is active"
     (true? (:is_active (session.db/user-login-status user-id)))))
