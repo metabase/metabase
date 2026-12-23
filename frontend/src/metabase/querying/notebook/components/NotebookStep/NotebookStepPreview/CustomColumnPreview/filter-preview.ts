@@ -1,6 +1,7 @@
 import * as Lib from "metabase-lib";
 
 import {
+  hasSameInput,
   withInputFields,
   withPrimaryKeyColumns,
 } from "./custom-column-preview";
@@ -261,9 +262,7 @@ function getColumnsRead(
         visit(Lib.expressionParts(query, stageIndex, expression));
         columns.push(part);
       }
-    } else if (
-      Lib.findMatchingColumn(query, stageIndex, part, columns) === null
-    ) {
+    } else if (!hasSameInput(query, stageIndex, part, columns)) {
       columns.push(part);
     }
   };

@@ -132,6 +132,33 @@ function getFilterNames(query: Lib.Query, stageIndex = 0) {
   );
 }
 
+/** Filters Orders by Created At in the bucket with the short name `bucketName`. */
+function filterByCreatedAt(
+  query: Lib.Query,
+  bucketName: string,
+  operator: "=" | "!=",
+  value: string,
+) {
+  const createdAt = checkNotNull(
+    Lib.filterableColumns(query, 0).find(
+      (column) => Lib.displayInfo(query, 0, column).name === "CREATED_AT",
+    ),
+  );
+  const bucket = checkNotNull(
+    Lib.availableTemporalBuckets(query, 0, createdAt).find(
+      (bucket) => Lib.displayInfo(query, 0, bucket).shortName === bucketName,
+    ),
+  );
+  return Lib.filter(
+    query,
+    0,
+    Lib.expressionClause(operator, [
+      Lib.withTemporalBucket(createdAt, bucket),
+      value,
+    ]),
+  );
+}
+
 describe("getFilterPreview", () => {
   it("should return null for a stage without filters", () => {
     expect(getFilterPreview(createOrdersQuery([]), 0)).toBeNull();
@@ -495,6 +522,31 @@ describe("getFilterPreview", () => {
     expect(getOutcomeTitles(preview)).toEqual([
       "First → Category is Widget",
       "Second → Category is Widget",
+    ]);
+  });
+
+  it("should read a column once for each of its buckets, and a repeated bucket once", () => {
+    const query = [
+      ["year", "=", "2025-01-01"],
+      ["month", "=", "2025-05-01"],
+      ["year", "!=", "2024-01-01"],
+    ].reduce(
+      (query, [bucketName, operator, value]) =>
+        filterByCreatedAt(
+          query,
+          bucketName,
+          operator === "=" ? "=" : "!=",
+          value,
+        ),
+      createOrdersQuery([]),
+    );
+
+    const preview = getPreview(query);
+
+    expect(getNames(preview.query, 0, preview.inputColumns)).toEqual([
+      "ID",
+      "Created At: Year",
+      "Created At: Month",
     ]);
   });
 

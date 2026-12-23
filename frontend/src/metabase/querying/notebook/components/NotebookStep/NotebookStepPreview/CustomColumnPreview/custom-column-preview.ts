@@ -65,7 +65,7 @@ function getColumnsReadByExpressions(
     if (Lib.isColumnMetadata(part)) {
       const isInput =
         !Lib.displayInfo(query, stageIndex, part).isCalculated &&
-        Lib.findMatchingColumn(query, stageIndex, part, columns) === null;
+        !hasSameInput(query, stageIndex, part, columns);
       if (isInput) {
         columns.push(part);
       }
@@ -96,11 +96,41 @@ export function withPrimaryKeyColumns(
   return [
     ...primaryKeyColumns,
     ...readColumns.filter(
-      (column) =>
-        Lib.findMatchingColumn(query, stageIndex, column, primaryKeyColumns) ===
-        null,
+      (column) => !hasSameInput(query, stageIndex, column, primaryKeyColumns),
     ),
   ];
+}
+
+/**
+ * `Lib.findMatchingColumn` falls back to a column of another join or bucket when there is
+ * no exact match, so only the columns with the same join, foreign key and bucket can match.
+ * When in doubt, both columns stay inputs.
+ */
+export function hasSameInput(
+  query: Lib.Query,
+  stageIndex: number,
+  column: Lib.ColumnMetadata,
+  columns: Lib.ColumnMetadata[],
+) {
+  const identity = getInputIdentity(query, stageIndex, column);
+  const candidates = columns.filter(
+    (candidate) => getInputIdentity(query, stageIndex, candidate) === identity,
+  );
+  return Lib.findMatchingColumn(query, stageIndex, column, candidates) !== null;
+}
+
+function getInputIdentity(
+  query: Lib.Query,
+  stageIndex: number,
+  column: Lib.ColumnMetadata,
+) {
+  const options = getReferenceOptions(query, stageIndex, column);
+  const bucket = Lib.temporalBucket(column) ?? Lib.binning(column);
+  return JSON.stringify([
+    options?.["join-alias"],
+    options?.["source-field"],
+    bucket && Lib.displayInfo(query, stageIndex, bucket).displayName,
+  ]);
 }
 
 /**
@@ -155,8 +185,14 @@ function getJoinAlias(
   stageIndex: number,
   column: Lib.ColumnMetadata,
 ) {
+  return getReferenceOptions(query, stageIndex, column)?.["join-alias"];
+}
+
+function getReferenceOptions(
+  query: Lib.Query,
+  stageIndex: number,
+  column: Lib.ColumnMetadata,
+) {
   const [, , options] = Lib.legacyRef(query, stageIndex, column);
-  return isNotNull(options) && "join-alias" in options
-    ? options["join-alias"]
-    : undefined;
+  return isNotNull(options) ? options : undefined;
 }
