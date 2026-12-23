@@ -114,6 +114,8 @@ export const TAG_ISSUES = {
   type: "http_action",
   entityId: "tagIssues000000000001",
   parameters: {
+    ids: { type: "list", items: { type: "integer" }, required: true },
+    kinds: { type: "list", items: { type: "enum", values: ["bug", "task"] } },
     priority: { type: "enum", values: ["low", "high"] },
     title: { type: "string" },
   },

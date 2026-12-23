@@ -5,6 +5,7 @@
 
 import type { SdkActionId } from "embedding-sdk-bundle/types/action";
 import type {
+  HttpActionListItemType,
   HttpActionParameter,
   HttpActionResultFieldType,
 } from "metabase-types/api";
@@ -303,11 +304,17 @@ export type UseActionResult<
 // ============================================================================
 
 /**
- * The type of an HTTP action's parameter.
+ * The type of an HTTP action's parameter that isn't a `list`.
  *
  * @category useAction
  */
-export type HttpParameterType = HttpActionParameter["type"];
+export type HttpParameterType = Exclude<HttpActionParameter["type"], "list">;
+
+/** A parameter's or a list item's type, with an enum's values. */
+type HttpParameterValueType<TType extends HttpParameterType> = {
+  type: TType;
+  values?: readonly string[];
+};
 
 /**
  * The type of a field of an HTTP action's result.
@@ -319,8 +326,8 @@ export type HttpResultType = HttpActionResultFieldType;
 /**
  * An HTTP action as a data app declares it: the entity id of the saved action,
  * each parameter a caller sets, by slug, with its type, whether a call needs
- * it, and an enum's values, and each field of its result, by name, with its
- * type or an enum's values.
+ * it, an enum's values and a list's items, and each field of its result, by
+ * name, with its type or an enum's values.
  *
  * @category useAction
  */
@@ -328,7 +335,10 @@ export type HttpActionTypes = {
   entityId: string;
   parameters: Record<
     string,
-    { type: HttpParameterType; required?: boolean; values?: readonly string[] }
+    (
+      | HttpParameterValueType<HttpParameterType>
+      | { type: "list"; items: HttpParameterValueType<HttpActionListItemType> }
+    ) & { required?: boolean }
   >;
   result?: Record<
     string,
@@ -356,14 +366,19 @@ type HttpValueTypes = {
   json: unknown;
 };
 
-/** An enum's values, or the TypeScript type of a parameter's or field's type. */
+/**
+ * A list's readonly array of its items' values, an enum's values, or the
+ * TypeScript type of a parameter's or field's type.
+ */
 type HttpValue<TType> = TType extends keyof HttpValueTypes
   ? HttpValueTypes[TType]
-  : TType extends { values: readonly (infer TValue)[] }
-    ? TValue
-    : TType extends { type: infer TName extends keyof HttpValueTypes }
-      ? HttpValueTypes[TName]
-      : never;
+  : TType extends { type: "list"; items: infer TItems }
+    ? readonly HttpValue<TItems>[]
+    : TType extends { values: readonly (infer TValue)[] }
+      ? TValue
+      : TType extends { type: infer TName extends keyof HttpValueTypes }
+        ? HttpValueTypes[TName]
+        : never;
 
 type HttpParameterTypes<TDefinition extends HttpActionTypes> =
   TDefinition["parameters"];

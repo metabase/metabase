@@ -26,6 +26,7 @@ type Identity = {
 export type LoggedRequest = {
   method: string;
   path: string;
+  query: Record<string, string | string[]>;
   headers: IncomingHttpHeaders;
   /** The parsed JSON, or the text of a body that isn't JSON. */
   body: unknown;
@@ -34,10 +35,11 @@ export type LoggedRequest = {
 };
 
 type Context = Omit<LoggedRequest, "status"> & {
+  url: URL;
   params: Record<string, string>;
 };
 type Reply = { status: number; body: unknown };
-type Deal = { id: number };
+type Deal = { id: number; name: string; amount: number };
 
 let server: Server | null = null;
 let jwtSecret = new Uint8Array();
@@ -58,6 +60,15 @@ function parseBody(body: string): unknown {
   } catch {
     return body;
   }
+}
+
+function queryValues(params: URLSearchParams) {
+  return Object.fromEntries(
+    [...new Set(params.keys())].map((key) => {
+      const values = params.getAll(key);
+      return [key, values.length === 1 ? values[0] : values];
+    }),
+  );
 }
 
 async function verifyIdentity(
@@ -122,7 +133,11 @@ const crm =
         `Invalid X-Metabase-Identity: ${ctx.identity.reason}`,
       );
     }
-    return handle(ctx, { id });
+    return handle(ctx, {
+      id,
+      name: `Deal ${id}`,
+      amount: id * 1000,
+    });
   };
 
 function createDiscount({ body, identity }: Context, deal: Deal): Reply {
@@ -157,6 +172,16 @@ function createDiscount({ body, identity }: Context, deal: Deal): Reply {
   };
 }
 
+function getDeal({ url }: Context, deal: Deal): Reply {
+  const fields = url.searchParams.get("fields")?.split(",") ?? [];
+  return {
+    status: 200,
+    body: Object.fromEntries(
+      Object.entries(deal).filter(([key]) => fields.includes(key)),
+    ),
+  };
+}
+
 const ROUTES: {
   method: string;
   path: RegExp;
@@ -166,6 +191,19 @@ const ROUTES: {
     method: "POST",
     path: /^\/api\/v2\/deals\/(?<dealId>[^/]+)\/discounts$/,
     handle: crm(createDiscount),
+  },
+  {
+    method: "GET",
+    path: /^\/api\/v2\/deals\/(?<dealId>[^/]+)$/,
+    handle: crm(getDeal),
+  },
+  {
+    method: "*",
+    path: /^\/echo(\/|$)/,
+    handle: ({ url, params, ...received }) => ({
+      status: 200,
+      body: { ...received, rawQuery: url.search },
+    }),
   },
 ];
 
@@ -177,18 +215,21 @@ async function respond(req: IncomingMessage): Promise<Reply> {
   const received = {
     method: req.method ?? "",
     path: url.pathname,
+    query: queryValues(url.searchParams),
     headers: req.headers,
     body: parseBody(await text(req)),
     identity: await verifyIdentity(req, url),
   };
   const route = ROUTES.find(
-    ({ method, path }) => method === req.method && path.test(url.pathname),
+    ({ method, path }) =>
+      (method === "*" || method === req.method) && path.test(url.pathname),
   );
   const reply =
     route === undefined
       ? failure(404, `No test route for ${req.method} ${url.pathname}.`)
       : route.handle({
           ...received,
+          url,
           params: route.path.exec(url.pathname)?.groups ?? {},
         });
   requests.push({ ...received, status: reply.status });

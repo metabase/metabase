@@ -20,6 +20,7 @@ http_action:
     method: POST
     path: /api/v2/deals/{{params.deal_id}}/discounts
   response:
+    cache: false
     error_message: error.message
     result:
       approved_by: string
