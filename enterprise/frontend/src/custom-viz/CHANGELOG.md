@@ -11,8 +11,29 @@ This changelog covers the `@metabase/custom-viz` npm package — the API and CLI
 ### Features
 
 - `@metabase/custom-viz pack` no longer packs files listed under `assets` in `metabase-plugin.json`. Metabase only ever served the icon, so those files were dead weight in the archive; the icon is still packed from `dist/assets/`.
-- `FormatValueOptions` and `ColumnVisualizationSettings` include the duration options `duration_unit`, `duration_style` and `duration_precision`, used when `number_style` is `"duration"` ([#87151](https://github.com/metabase/metabase/pull/87151)).
 - New projects are scaffolded with React 19. A plugin bundles its own React, so existing plugins on React 18 keep working and don't need to upgrade.
+
+## 2.0.2
+
+### Features
+
+- `FormatValueOptions` and `ColumnVisualizationSettings` include the duration options `duration_unit`, `duration_style` and `duration_precision`, used when `number_style` is `"duration"` ([#87151](https://github.com/metabase/metabase/pull/87151)).
+- `FormatValueOptions` and `ColumnVisualizationSettings` include `currency_position`, which places the currency label `"before"` or `"after"` the amount ([#85764](https://github.com/metabase/metabase/pull/85764)).
+
+### Bug Fixes
+
+- **Security:** updated Vite in scaffolded projects from 8.1.6 to 8.1.7 to pick up the fix for [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7), a critical vulnerability that permits remote code execution through a Vite dev server exposed to the network with `--host` or `server.host`. The scaffolded `dev` script runs `vite build --watch` and doesn't start that server ([#90508](https://github.com/metabase/metabase/pull/90508)).
+- The scaffolded `icon.svg` now uses `currentColor` instead of black ([#88385](https://github.com/metabase/metabase/pull/88385)).
+
+### Update Vite in existing projects
+
+Upgrading `@metabase/custom-viz` doesn't change the Vite version in your project's `package.json`. Set `vite` to 8.1.7 there and reinstall:
+
+```
+npm install --save-dev --save-exact vite@8.1.7
+```
+
+Run `npm ls vite` to confirm the installed version, then `npm run build` to confirm the project still builds.
 
 ## 2.0.1
 
