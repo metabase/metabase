@@ -212,6 +212,15 @@ jobs:
           adapter: frontend
           test-suite: fe-tests-unit
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
+      - name: Summarize failed Jest assertions
+        if: ${{ !cancelled() && steps.fe-tests.outcome == 'failure' && hashFiles(env.UNIT_TEST_RESULTS_FILE) != '' }}
+        continue-on-error: true
+        uses: Mattbusel/throng/actions/test-summary@5fc62f88f474d9072680c1f35a4ecf9566f3611a
+        env:
+          CI_CONDUCTOR_WEBHOOK_SECRET: ""
+        with:
+          report: ${{ env.UNIT_TEST_RESULTS_FILE }}
+          token: ""
 
   fe-tests-timezones:
     needs: [gate, runners]
