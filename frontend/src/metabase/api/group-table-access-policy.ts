@@ -3,6 +3,8 @@ import type {
   CopySandboxQuestionsResponse,
   GroupTableAccessPolicy,
   GroupTableAccessPolicyWrite,
+  RereadSandboxSnapshotsRequest,
+  RereadSandboxSnapshotsResponse,
   SandboxUpgradeFailure,
   TranslateSandboxQueryRequest,
   TranslateSandboxQueryResponse,
@@ -56,6 +58,16 @@ export const groupTableAccessPolicyApi = Api.injectEndpoints({
         body,
       }),
     }),
+    rereadSandboxSnapshots: builder.mutation<
+      RereadSandboxSnapshotsResponse,
+      RereadSandboxSnapshotsRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/mt/gtap/reread",
+        body,
+      }),
+    }),
     translateSandboxQuery: builder.query<
       TranslateSandboxQueryResponse,
       TranslateSandboxQueryRequest
@@ -84,6 +96,7 @@ export const {
   useGetGroupTableAccessPolicyQuery,
   useGetSandboxUpgradeFailureQuery,
   useCopySandboxQuestionsMutation,
+  useRereadSandboxSnapshotsMutation,
   useValidateGroupTableAccessPolicyMutation,
   useTranslateSandboxQueryQuery,
   useLazyTranslateSandboxQueryQuery,
