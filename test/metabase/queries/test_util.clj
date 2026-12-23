@@ -18,6 +18,11 @@
   []
   (table-query :venues))
 
+(defn price-venues-query
+  "A query of the Venues of `price`."
+  [price]
+  (lib/filter (venues-query) (lib/= (lib.metadata/field (mt/metadata-provider) (mt/id :venues :price)) price)))
+
 (defn card-query
   "A query of the Card `card-id`."
   [card-id]
