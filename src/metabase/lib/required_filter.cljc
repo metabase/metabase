@@ -175,8 +175,9 @@
 
 (mu/defn apply-new-query-defaults :- ::defaults-result
   "Adds the default segment and the required filter with its default value to the first stage of a `query` that starts
-  from a Table. Adds no default filter when the query already has a filter on the required field, or when
-  `visible-field?` is false for the field. When the result still has a violation, returns it under `:needs-value`."
+  from a Table. Adds no default filter when no default value fits the field, when the query already has a filter on the
+  field, or when `visible-field?` is false for it. When the result still has a violation, returns it under
+  `:needs-value`."
   ([query :- ::lib.schema/query]
    (apply-new-query-defaults query (constantly true)))
   ([query          :- ::lib.schema/query

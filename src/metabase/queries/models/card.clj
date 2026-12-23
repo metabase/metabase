@@ -2505,11 +2505,11 @@
 
 (mu/defn update-cards! :- :nil
   "Apply `updates`, each the `:id` of a Card with the columns to give it, which may differ from one to the next, after
-  checking that each can go where it is put and, on a user's write, that a changed query has a filter when the Table
-  it starts from requires one unless the Card is pre-existing for that Table, in one pass that reads the Cards,
-  what their changes need to know and the rows that depend on them together and writes the Cards that get the same
-  changes with one statement, publishing the event of the writes as the last step with the `:context` of `opts`, such as
-  `{:archived-with [:model/Dashboard 1]}` for the Cards that the archive of Dashboard 1 carries."
+  checking that each can go where it is put and, on a user's write, that a changed query has a first-stage filter when
+  the Table it starts from requires one unless the Card is pre-existing for that Table, in one pass that reads the
+  Cards, what their changes need to know and the rows that depend on them together and writes the Cards that get the
+  same changes with one statement, publishing the event of the writes as the last step with the `:context` of `opts`,
+  such as `{:archived-with [:model/Dashboard 1]}` for the Cards that the archive of Dashboard 1 carries."
   ([updates :- [:sequential ::queries.schema/card.update]]
    (update-cards! updates nil))
   ([updates :- [:sequential ::queries.schema/card.update]

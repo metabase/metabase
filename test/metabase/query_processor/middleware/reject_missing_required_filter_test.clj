@@ -92,7 +92,7 @@
     (is (= 1 (count (run (orders-rule-provider) (mt/mbql-query orders {:limit 1})))))))
 
 (deftest user-without-query-permission-test
-  (testing "a user who can't build queries on orders gets the usual permission error, which does not name the field"
+  (testing "a user who can't build queries on orders gets the usual permission error, which does not name the Table"
     (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data :unrestricted, :create-queries :no}}
       (let [mp (orders-rule-provider)]
         (mt/with-current-user (mt/user->id :rasta)

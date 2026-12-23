@@ -52,7 +52,8 @@
                     (lib/with-join-alias "Orders 2")))))
 
 (defn- cases
-  "Queries on `mp`, each with whether it violates the rule on `orders`."
+  "Queries on `mp`, each with whether it violates the rule on `orders`. `:own-filter?` says whether a filter refers to
+  `created_at` of `orders` itself."
   [mp]
   (let [created-at (field mp :orders :created-at)
         quantity   (field mp :orders :quantity)]
@@ -79,7 +80,8 @@
      {:desc      "created_at only on a self-joined copy"
       :query     (lib/filter (self-join-query mp)
                              (lib/> (lib/with-join-alias created-at "Orders 2") "1900-01-01"))
-      :violates? false}
+      :violates? false
+      :own-filter? false}
      {:desc      "created_at only through an implicit join"
       :query     (lib/filter (orders-query mp)
                              [:> {:lib/uuid (str (random-uuid))}
@@ -88,7 +90,8 @@
                                        :source-field (meta/id :orders :id)}
                                (meta/id :orders :created-at)]
                               "1900-01-01"])
-      :violates? false}
+      :violates? false
+      :own-filter? false}
      {:desc      "created_at by name"
       :query     (lib/filter (orders-query mp)
                              [:> {:lib/uuid (str (random-uuid))}
@@ -96,14 +99,17 @@
                                        :base-type :type/DateTimeWithLocalTZ}
                                "CREATED_AT"]
                               "1900-01-01"])
-      :violates? false}
+      :violates? false
+      :own-filter? true}
      {:desc      "created_at inside OR"
       :query     (lib/filter (orders-query mp)
                              (lib/or (lib/> created-at "1900-01-01") (lib/= quantity 1)))
-      :violates? false}
+      :violates? false
+      :own-filter? true}
      {:desc      "created_at inside NOT"
       :query     (lib/filter (orders-query mp) (lib/not (lib/> created-at "1900-01-01")))
-      :violates? false}
+      :violates? false
+      :own-filter? true}
      {:desc      "a parameter on created_at and no filter"
       :query     (lib/with-parameters (orders-query mp)
                    [{:id     "date"
@@ -248,12 +254,16 @@
 
 (deftest ^:parallel apply-new-query-defaults-satisfies-the-rule-test
   (let [mp (provider)]
-    (doseq [{:keys [desc query]} (cases mp)
+    (doseq [{:keys [desc query own-filter?]} (cases mp)
             :when (= (meta/id :orders) (lib.util/source-table-id query))]
       (testing desc
         (let [once (lib/apply-new-query-defaults query)]
           (is (not (contains? once :needs-value)))
           (is (nil? (lib/required-filter-violation (:query once))))
+          (when (some? own-filter?)
+            (testing "the default filter is added unless a filter is on created_at of orders itself"
+              (is (= (not own-filter?)
+                     (boolean (some #(= :time-interval (first %)) (lib/filters (:query once) 0)))))))
           (testing "applying the defaults twice is the same as once"
             (is (= once (lib/apply-new-query-defaults (:query once))))))))))
 

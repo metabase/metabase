@@ -74,7 +74,7 @@
           (testing "MCP get_fields name no part of the required filter, and keep the segment"
             (is (= (rule (str "id " segment-id)) (get-fields-rule)))))
         (set-orders-rule! {:default_segment_id nil})
-        (testing "MCP get_fields tell of a required field that the sandbox hides on a Table with no default segment"
+        (testing "MCP get_fields name no part of the required filter on a Table with no default segment"
           (is (= {:note (str "Queries on this table must have a filter or segment in the first stage. A filter can be "
                              "on any column. The query-building tools add no filter, so add one yourself.")}
                  (get-fields-rule))))
