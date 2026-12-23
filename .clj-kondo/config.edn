@@ -971,12 +971,10 @@
  :config-in-call
  {;; defrecord has no docstring slot, yet kondo's CLJS pass asks for one on every record.
   cljs.core/defrecord        {:linters {:missing-docstring {:level :off}}}
-  ;; recognitum's exported hook expands `defchecks` and `defconcern` into marker defs named with underscores and
-  ;; without docstrings.
-  recognitum.core/defchecks  {:linters {:missing-docstring                  {:level :off}
-                                        :metabase/check-def-no-underscores {:level :off}}}
-  recognitum.core/defconcern {:linters {:missing-docstring                  {:level :off}
-                                        :metabase/check-def-no-underscores {:level :off}}}}
+  ;; the exported hook of recognitum 0.1.0 defines a var for each check of a `defchecks`, and for each `defconcern`,
+  ;; without its docstring
+  recognitum.core/defchecks  {:linters {:missing-docstring {:level :off}}}
+  recognitum.core/defconcern {:linters {:missing-docstring {:level :off}}}}
 
  ;;
  ;; TEST CONFIG

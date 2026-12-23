@@ -14,7 +14,9 @@
   (and (str/includes? s "_")
        ;; ignore stuff like `->snake_case` and `->SCREAMING_SNAKE_CASE`
        (not (str/includes? s "snake_case"))
-       (not (str/includes? s "SCREAMING_SNAKE_CASE"))))
+       (not (str/includes? s "SCREAMING_SNAKE_CASE"))
+       ;; the private marker vars that recognitum's exported lint hook defines
+       (not (str/includes? s "__rec_"))))
 
 (defn-  check-symbol-is-kebab-case [symbol-node]
   (let [symb (hooks/sexpr symbol-node)
