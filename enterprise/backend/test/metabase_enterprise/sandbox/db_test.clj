@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.sandbox.db :as sandbox.db]
+   [metabase.collections.core :as collections]
    [metabase.test :as mt]))
 
 (deftest partitioned-reads-test
@@ -22,3 +23,29 @@
       (is (= 3 (count (:by-id single))))
       (is (= 5 (count (:databases single))))
       (is (= single (mt/with-partition-size 2 (reads)))))))
+
+(deftest sandbox-question-reads-over-partitions-match-whole-reads-test
+  (let [collection-id (collections/sandbox-questions-collection-id)]
+    (mt/with-temp [:model/PermissionsGroup {group-1 :id}   {}
+                   :model/PermissionsGroup {group-2 :id}   {}
+                   :model/PermissionsGroup {group-3 :id}   {}
+                   :model/Sandbox          {sandbox-a :id} {:group_id group-1 :table_id (mt/id :venues)}
+                   :model/Sandbox          {sandbox-b :id} {:group_id group-2 :table_id (mt/id :venues)}
+                   :model/Sandbox          {sandbox-c :id} {:group_id group-3 :table_id (mt/id :venues)}
+                   :model/Card             _               {:collection_id collection-id :sandbox_id sandbox-a}
+                   :model/Card             _               {:collection_id collection-id :sandbox_id sandbox-a}
+                   :model/Card             _               {:collection_id collection-id :sandbox_id sandbox-a}
+                   :model/Card             _               {:collection_id collection-id :sandbox_id sandbox-b}
+                   :model/Card             _               {:collection_id collection-id :sandbox_id sandbox-c}]
+      (let [sandbox-ids [sandbox-a sandbox-b sandbox-c]
+            reads       {:sandbox-question-ids               #(set (sandbox.db/sandbox-question-ids sandbox-ids))
+                         :sandbox-ids-of-groups              #(set (sandbox.db/sandbox-ids-of-groups
+                                                                    [group-1 group-2 group-3]))
+                         :sandbox-ids-of-databases           #(set (sandbox.db/sandbox-ids-of-databases
+                                                                    [(mt/id) Integer/MAX_VALUE (dec Integer/MAX_VALUE)]))}]
+        (doseq [[read-name read-fn] reads]
+          (testing read-name
+            (let [whole (read-fn)]
+              (is (seq whole))
+              (is (= whole (mt/with-partition-size 2
+                             (read-fn)))))))))))
