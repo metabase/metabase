@@ -40,3 +40,30 @@
             (mt/user-http-request :rasta :post 400 "notification" (assoc (alert-body card-id) :internal_id internal-id))
             (testing "no row stores the internal_id"
               (is (= #{} (rows-with-internal-id internal-id))))))))))
+
+(defn- subscription-body
+  "A `POST /api/notification` body for a daily subscription to the dashboard `dash-id` by email to `user-ids`."
+  [dash-id user-ids]
+  {:payload_type  "notification/dashboard"
+   :active        true
+   :payload       {:dashboard_id dash-id :parameters [] :skip_if_empty false}
+   :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 9 * * ? *"}]
+   :handlers      [{:channel_type "channel/email"
+                    :recipients   (vec (for [id user-ids] {:type "notification-recipient/user" :user_id id}))}]})
+
+(deftest create-of-a-subscription-stores-no-internal-id-test
+  (testing "POST /api/notification with a dashboard payload refuses an internal_id and stores none, for a user who is
+            not an admin"
+    (mt/with-premium-features #{}
+      (mt/with-model-cleanup [:model/Notification]
+        (mt/with-temp [:model/Dashboard {dash-id :id} {:collection_id (t2/select-one-pk :model/Collection
+                                                                                        :personal_owner_id (mt/user->id :rasta))}]
+          (let [internal-id "system-event/not-seeded-yet"
+                body        (subscription-body dash-id [(mt/user->id :rasta)])]
+            (testing "premise: no row stores the internal_id"
+              (is (= #{} (rows-with-internal-id internal-id))))
+            (testing "control: the user may create the subscription without an internal_id"
+              (mt/user-http-request :rasta :post 200 "notification" body))
+            (mt/user-http-request :rasta :post 400 "notification" (assoc body :internal_id internal-id))
+            (testing "no row stores the internal_id"
+              (is (= #{} (rows-with-internal-id internal-id))))))))))

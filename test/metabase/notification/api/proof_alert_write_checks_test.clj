@@ -369,3 +369,67 @@
           (testing "control: an active user who can read the card is accepted"
             (put! 200 admin-id)
             (is (= admin-id (creator)))))))))
+
+;;; -------------------------------------- the new creator of a subscription ---------------------------------------
+
+(defn- do-with-subscription-of-crowberto
+  "Call `f` with a dashboard subscription by Crowberto to a dashboard in his personal collection, which Rasta cannot
+  read, the id of an inactive user, and the id of an active admin."
+  [f]
+  (mt/with-temp [:model/User {inactive-id :id} {:is_active false}
+                 :model/User {admin-id :id}    {:is_superuser true}]
+    (notification.tu/with-dashboard-notification
+      [notification {:dashboard     {:collection_id (personal-collection-id :crowberto)}
+                     :subscriptions [{:type :notification-subscription/cron :cron_schedule daily-cron}]
+                     :handlers      [{:channel_type :channel/email
+                                      :recipients   [{:type    :notification-recipient/user
+                                                      :user_id (mt/user->id :crowberto)}]}]}]
+      (testing "premise: rasta cannot read the dashboard, which is in crowberto's personal collection"
+        (is (false? (mt/with-current-user (mt/user->id :rasta)
+                      (mi/can-read? (t2/hydrate (t2/select-one :model/Dashboard
+                                                               :id (-> notification :payload :dashboard_id))
+                                                :can_read))))))
+      (f notification inactive-id admin-id))))
+
+(defn- check-new-creators
+  "Assert that `change!`, a function of the expected status and the new creator's id, refuses an inactive user and one
+  who cannot read the dashboard, and accepts an active user who can."
+  [id change! inactive-id admin-id]
+  (let [creator #(t2/select-one-fn :creator_id :model/Notification :id id)]
+    (testing "an inactive user is refused"
+      (let [before (creator)]
+        (change! 400 inactive-id)
+        (is (= before (creator)))))
+    (testing "a user who cannot read the dashboard is refused"
+      (let [before (creator)]
+        (change! 400 (mt/user->id :rasta))
+        (is (= before (creator)))))
+    (testing "control: an active user who can read the dashboard is accepted"
+      (change! 200 admin-id)
+      (is (= admin-id (creator))))))
+
+(deftest bulk-change-creator-of-a-subscription-checks-the-new-creator-test
+  (testing "POST /api/notification/admin/bulk change-creator refuses a creator who could not own the subscription"
+    (do-with-subscription-of-crowberto
+     (fn [{:keys [id]} inactive-id admin-id]
+       (check-new-creators id
+                           (fn [status creator-id]
+                             (mt/user-http-request :crowberto :post status "notification/admin/bulk"
+                                                   {:notification_ids [id]
+                                                    :action           "change-creator"
+                                                    :creator_id       creator-id}))
+                           inactive-id admin-id)))))
+
+(deftest put-new-creator-of-a-subscription-checks-the-new-creator-test
+  (testing "PUT /api/notification/:id with a new creator_id refuses a creator who could not own the subscription"
+    (do-with-subscription-of-crowberto
+     (fn [{:keys [id]} inactive-id admin-id]
+       (let [url (format "notification/%d" id)]
+         (check-new-creators id
+                             (fn [status creator-id]
+                               (mt/user-http-request :crowberto :put status url
+                                                     (-> (mt/user-http-request :crowberto :get 200 url)
+                                                         (dissoc :creator)
+                                                         (update :payload dissoc :id :dashboard)
+                                                         (assoc :creator_id creator-id))))
+                             inactive-id admin-id))))))
