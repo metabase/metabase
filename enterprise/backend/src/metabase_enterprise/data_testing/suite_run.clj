@@ -82,8 +82,9 @@
   "Run the members of `suite` in order, as the current user, and record the run. A member whose test the user may not
   read or run is `forbidden`, and one whose test this instance lacks is `missing`; neither runs. Unless the cluster
   reaper timed the run out while it ran, the suite passes iff every member passes; a timed-out run stays `timeout`,
-  keeps the member outcomes, and the result reports `timeout`. Each Database's default-login table privileges are read
-  once per run. Sends the `data_test_suite_run_completed` Snowplow event with the status the run was recorded with."
+  keeps the member outcomes, and the result reports `timeout`. For the action tests, each Database's default-login
+  table privileges are read once per run. Sends the `data_test_suite_run_completed` Snowplow event with the status the
+  run was recorded with."
   [suite :- ::data-testing.schema/test-suite]
   (let [members      (data-testing.db/suite-members [(:id suite)])
         tests        (data-testing.suite/saved-tests-by :entity_id (mapv data-testing.suite/member-ref members))

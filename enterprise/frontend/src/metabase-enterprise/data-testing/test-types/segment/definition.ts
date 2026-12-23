@@ -42,7 +42,7 @@ export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {
   testType: "segment",
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
-    t`Runs the segment on the test data and checks the rows it matches. The real tables aren't touched.`,
+    t`Runs the segment on the test data, in place of the tables it reads, and checks the rows it matches.`,
   SubjectLink: SegmentLink,
   TestDefinition: SegmentTestDefinition,
 };

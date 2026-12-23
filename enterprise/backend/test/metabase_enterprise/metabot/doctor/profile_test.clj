@@ -35,6 +35,15 @@
             scope/*current-user-metabot-permissions* scope/all-yes-permissions]
     (prompts/build-system-message-content (profiles/get-profile :doctor) per-request-context {} [])))
 
+(deftest doctor-prompt-names-the-assistant-test
+  (testing "the prompt names the doctor an AI assistant, as the chat does, and the regular chat by the Metabot name"
+    (mt/with-premium-features #{:ai-controls}
+      (mt/with-temporary-setting-values [metabot-name "Doc"]
+        (let [content (render-doctor-prompt {})]
+          (is (str/starts-with? content "You are an AI assistant, and here you troubleshoot"))
+          (is (not (str/includes? content "You are Doc")))
+          (is (str/includes? content "the regular Doc chat helps with that")))))))
+
 (deftest doctor-prompt-metadata-reference-guidance-test
   (let [content (render-doctor-prompt {})]
     (is (str/includes? content "## Treat metadata as reference data"))
@@ -75,7 +84,8 @@
   (testing "a superuser's unrestricted scope set gets the doctor's tools"
     (binding [scope/*current-user-scope* api-scope/unrestricted]
       (is (= #{"instance_status" "database_overview" "database_status" "check_database_connection" "question_status"
-               "read_logs" "notification_channels" "notification_task_history" "task_history"
+               "permission_status" "filter_status" "read_logs" "read_task_logs" "notification_channels"
+               "notification_task_history" "task_history"
                "alerts_and_subscriptions" "user_status" "sign_in_status" "settings" "read_resource" "search"
                "search_docs" "read_doc" "load_skill"}
              (set (keys (profiles/get-tools-for-profile :doctor #{})))))))
@@ -124,7 +134,8 @@
 
 (def ^:private doctor-skill-ids
   #{"troubleshoot-db-connection" "troubleshoot-sync-scan" "troubleshoot-email" "troubleshoot-slack"
-    "troubleshoot-webhook" "troubleshoot-sign-in"})
+    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-slow-dashboards"
+    "troubleshoot-filters" "troubleshoot-cant-see-data"})
 
 (deftest doctor-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
@@ -139,8 +150,8 @@
         (is (= [:doctor] (:profiles (skills/get-skill (keyword id)))) id))
       (is (not-any? (set (map keyword doctor-skill-ids))
                     (map :id (skills/skills-for-profile {:name :internal}
-                                                        ["database_status" "notification_channels"
-                                                         "notification_task_history"])))))))
+                                                        ["database_status" "filter_status" "notification_channels"
+                                                         "notification_task_history" "permission_status"])))))))
 
 (deftest ^:parallel doctor-skill-docs-pages-test
   (testing "each docs page that a doctor skill lists is a page of the docs, and each `#anchor` is a section of it"
@@ -156,6 +167,60 @@
             (str id ": " page " is not a metabase.com/docs/latest URL"))
         (is (some? (:text (doctor.docs/read-doc page)))
             (str id ": " page))))))
+
+(deftest doctor-prompt-docs-pages-test
+  (testing "each docs page that the how-to lines of the prompt name is a page of the docs"
+    (let [pages (re-seq #"https://www\.metabase\.com/docs/latest/[\w/#-]+\.html" (render-doctor-prompt {}))]
+      (is (seq pages))
+      (doseq [page pages]
+        (is (some? (:text (doctor.docs/read-doc page))) page)))))
+
+(deftest doctor-prompt-rules-test
+  (let [prompt (render-doctor-prompt {})]
+    (testing "the doctor lists the databases, subscriptions, sign-in methods or users that have a problem, and asks"
+      (is (str/includes? prompt "list them, with the name and the error of each, and ask which one the admin means")))
+    (testing "the support email holds the setup of the content"
+      (is (str/includes? prompt (str "the setup when the problem is about content (a dashboard or a question, "
+                                     "built with the query builder or in SQL, embedded or not)"))))
+    (testing "the one rule of each how-to topic"
+      (doseq [line ["to restrict access, start with the All Users group"
+                    "ask whether the viewers log in, and whether each viewer must see only their own data"
+                    "the first step is always a backup of the application database"
+                    "sends only when its results meet a condition"
+                    "Say how a field filter differs from a basic variable"]]
+        (is (str/includes? prompt line) line)))))
+
+(deftest doctor-slow-dashboards-skill-test
+  (testing "the skill says that the logs do not show ordinary slowness, so that an empty log does not rule it out"
+    (is (str/includes? (:body (skills/get-skill :troubleshoot-slow-dashboards)) "Ordinary slowness isn't logged"))))
+
+(deftest doctor-filters-safety-lines-test
+  (testing "the lines of the filters skill that keep an admin from showing data to the wrong people, or from a wrong fix"
+    (doseq [line ["never suggest unlocking it"
+                  "Keep the locked parameter connected to every card it filters now"
+                  "map it on each card to the same column, reached the same way"
+                  (str "If a card's column is a custom column or a column of a SQL question's results, Metabase "
+                       "gets the values by running the card, and the locked parameter doesn't narrow them")
+                  (str "When some cards map it to a table column and others to such a column, the values come only "
+                       "from the table columns")
+                  (str "A guest embed is a modular embed or a React SDK component, such as StaticDashboard, that "
+                       "loads with a signed token")
+                  "When the values come from the connected columns, \"Dropdown list\" and \"Search box\" don't decide"
+                  "On a number filter, \"Search box\" gives a number input with no dropdown list"
+                  "Only \"Do not include\" hides a column from filters and the query builder"
+                  "In an embed where a locked parameter limits rows, read EXIT-B1 first"
+                  "Do not ask the admin for what it shows"
+                  "scheduled scans and re-scans of the table or the database skip it"
+                  "A discard also deletes the custom display values of the column"]]
+      (is (str/includes? (:body (skills/get-skill :troubleshoot-filters)) line) line))))
+
+(deftest doctor-cant-see-data-safety-lines-test
+  (testing "the lines of the skill that keep the doctor from a wrong cause, and from asking for what its tool reads"
+    (doseq [line ["has no Metabase user, so groups, permissions and row and column security don't apply"
+                  "call `permission_status` for them"
+                  "The person needs access to the collection of each one underneath"
+                  "a question based on one can be refused too, but not always"]]
+      (is (str/includes? (:body (skills/get-skill :troubleshoot-cant-see-data)) line) line))))
 
 (deftest doctor-profile-needs-a-superuser-test
   (mt/with-premium-features #{:metabot-doctor}

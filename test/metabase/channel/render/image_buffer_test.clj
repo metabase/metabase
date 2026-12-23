@@ -1,7 +1,8 @@
 (ns metabase.channel.render.image-buffer-test
   (:require
    [clojure.test :refer :all]
-   [metabase.channel.render.image-buffer :as image-buffer])
+   [metabase.channel.render.image-buffer :as image-buffer]
+   [metabase.util.pool :as u.pool])
   (:import
    (java.awt.image BufferedImage)))
 
@@ -57,6 +58,23 @@
             "unblocks as soon as an array is released")
         (finally
           (run! image-buffer/release (rest held)))))))
+
+(deftest failed-acquire-returns-its-array-test
+  (testing "an acquire that fails after it took a pooled array gives the array back"
+    ;; a pool of one, so a single lost array blocks the next acquire, and a lost array cannot block the shared pool
+    (with-redefs [image-buffer/array-pool (u.pool/create-pool #(int-array @#'image-buffer/array-pixels)
+                                                              (fn [_array])
+                                                              {:max-size 1, :idle-minutes 10})]
+      (is (thrown? IllegalArgumentException (image-buffer/acquire 0 5))
+          "a raster with a zero side throws after the array is taken")
+      (let [next-acquire (future
+                           (image-buffer/release (image-buffer/acquire 100 100))
+                           ::acquired)]
+        (try
+          (is (= ::acquired (deref next-acquire 5000 ::timed-out))
+              "the next acquire gets the array back")
+          (finally
+            (future-cancel next-acquire)))))))
 
 (deftest release-nil-is-safe-test
   (is (nil? (image-buffer/release nil))))

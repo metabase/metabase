@@ -4,21 +4,22 @@
   circular dependencies between it and other Lib namespaces."
   (:refer-clojure :exclude [not-empty])
   (:require
-   [medley.core :as m]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.util :as lib.util]
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [not-empty]]))
 
+(mu/defn stage-clause-keys :- [:sequential :keyword]
+  "Return the unqualified operation keys of a stage, excluding its table or card source.
+  The stage may still lack `:lib/uuid`s, as the stages of an agent's query do before it is resolved."
+  [stage :- :map]
+  (filter simple-keyword? (keys (dissoc stage :source-table :source-card))))
+
 (mu/defn has-clauses? :- :boolean
   "Does given query stage have any clauses?"
   [query        :- ::lib.schema/query
    stage-number :- :int]
-  (-> (lib.util/query-stage query stage-number)
-      (dissoc :source-table :source-card)
-      (->> (m/filter-keys simple-keyword?))
-      not-empty
-      boolean))
+  (boolean (not-empty (stage-clause-keys (lib.util/query-stage query stage-number)))))
 
 (mu/defn append-stage :- ::lib.schema/query
   "Adds a new blank stage to the end of the pipeline."

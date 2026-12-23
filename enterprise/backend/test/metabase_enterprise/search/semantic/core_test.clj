@@ -12,6 +12,7 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.search.appdb.core :as appdb]
+   [metabase.search.config :as search.config]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    ;; fallback results scored by the in-place engine, until it is removed (BOT-2874)
@@ -256,25 +257,26 @@
                 (is (= 2 (count (semantic.core/results search-context))))))))))))
 
 (deftest fallback-results-zero-semantic-distance-test
-  (testing "fallback results record :semantic-distance as 0 in their score breakdown, leaving other scores intact"
-    (mt/with-premium-features #{:semantic-search}
-      (mt/with-temporary-setting-values [semantic-search-min-results-threshold 3]
-        (let [semantic-result  (assoc (make-card-result 1 "semantic-card" :score 0.9)
-                                      :all-scores [{:name :semantic-distance :score 0.95 :weight 10 :contribution 9.5}])
-              fallback-results [(assoc (make-card-result 2 "fallback-card" :score 0.5)
-                                       :all-scores [{:name :text :score 1 :weight 5 :contribution 5}])]
-              search-ctx       (assoc search-context :weights {:semantic-distance 10})]
-          (with-search-engine-mocks! [semantic-result] fallback-results
-            (fn []
-              (let [results     (vec (semantic.core/results search-ctx))
-                    result-by-id (fn [id] (some #(when (= id (:id %)) %) results))]
-                (testing "fallback result gains a zero semantic-distance entry, keeping its existing scores"
-                  (is (=? [{:name :text :score 1}
-                           {:name :semantic-distance :score 0 :weight 10 :contribution 0}]
-                          (:all-scores (result-by-id 2)))))
-                (testing "genuine semantic result keeps its computed distance"
-                  (is (=? [{:name :semantic-distance :score 0.95}]
-                          (:all-scores (result-by-id 1)))))))))))))
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-temporary-setting-values [semantic-search-min-results-threshold 3]
+      (let [distance    {:name :semantic-distance, :score 0.95}
+            text-scores (lazy-seq [{:name :text, :score 1}])
+            semantic    (assoc (make-card-result 1 "semantic" :score 0.9) :all-scores [distance])
+            fallback    (assoc (make-card-result 2 "keyword" :score 0.5) :all-scores text-scores)
+            ctx         (assoc search-context :weights {:semantic-distance 10})]
+        (with-search-engine-mocks! [semantic] [fallback]
+          (fn []
+            (let [results (vec (semantic.core/results ctx))]
+              (testing "Supplementing the results leaves the fallback scores unrealized"
+                (is (not (realized? text-scores))))
+              (testing "The fallback gets a zero distance score after its text score"
+                (is (= [[distance]
+                        [{:name :text, :score 1}
+                         {:name         :semantic-distance
+                          :score        0
+                          :weight       10
+                          :contribution 0}]]
+                       (mapv :all-scores results)))))))))))
 
 (deftest test-semantic-search-fallback-failure-resilient
   (testing "semantic search is resilient to fallback engine failure"
@@ -403,3 +405,55 @@
                            :model_counts     {:card 2 :dashboard 1}
                            :available_models #(= #{"card" "dashboard"} (set %))}
                           filter*)))))))))))
+
+(defn- card-row [id]
+  {:id id, :name (str "card" id), :model "card", :collection_id nil, :score 0})
+
+(defn- search-with-semantic-hits
+  "The search response for `q` when the semantic SQL returns the cards `hit-ids` from `raw-count` rows, and the
+  fallback engine returns the cards `fallback-ids`."
+  [q hit-ids raw-count fallback-ids]
+  (mt/with-dynamic-fn-redefs [semantic.embedding/get-configured-model (constantly semantic.tu/mock-embedding-model)
+                              semantic.pgvector-api/query             (fn [& _]
+                                                                        {:results   (mapv card-row hit-ids)
+                                                                         :raw-count raw-count})
+                              appdb/results                           (fn [_] (map card-row fallback-ids))]
+    (mt/user-http-request :crowberto :get 200 "search" :q q :include_model_counts true)))
+
+(deftest semantic-cap-survives-permission-filter-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-temporary-setting-values [search.settings/search-engine           "semantic"
+                                       semantic-search-min-results-threshold 1
+                                       semantic-search-results-limit         3]
+      (with-open [_ (semantic.tu/open-temp-index!)]
+        (mt/with-temp [:model/Card {card-1 :id} {:name "Capped card one"}
+                       :model/Card {card-2 :id} {:name "Capped card two"}]
+          (with-redefs [search.config/*db-max-results* 3]
+            (testing "a semantic search whose SQL reached its limit is capped, even when permissions drop some hits"
+              (is (=? {:engine              "search.engine/semantic"
+                       :total               2
+                       :total_capped        true
+                       :model_counts_capped true}
+                      (search-with-semantic-hits "capped" [card-1 card-2] 3 []))))
+            (testing "a semantic search under its SQL limit is not capped"
+              (is (not (contains? (search-with-semantic-hits "capped" [card-1 card-2] 2 []) :total_capped))))))))))
+
+(deftest semantic-cap-covers-fallback-results-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-temporary-setting-values [search.settings/search-engine           "semantic"
+                                       semantic-search-min-results-threshold 5
+                                       semantic-search-results-limit         3]
+      (with-open [_ (semantic.tu/open-temp-index!)]
+        (mt/with-temp [:model/Card {card-1 :id} {:name "Topped card one"}
+                       :model/Card {card-2 :id} {:name "Topped card two"}
+                       :model/Card {card-3 :id} {:name "Topped card three"}
+                       :model/Card {card-4 :id} {:name "Topped card four"}]
+          (testing "a short semantic list topped up from the fallback engine is capped when the fallback overflows it"
+            (is (=? {:total 3, :total_capped true}
+                    (search-with-semantic-hits "topped" [card-1] 1 [card-1 card-2 card-3 card-4]))))
+          (testing "a short semantic list topped up to exactly the limit is not capped"
+            (is (not (contains? (search-with-semantic-hits "topped" [card-1] 1 [card-1 card-2 card-3])
+                                :total_capped))))
+          (testing "a topped-up list is capped when the semantic SQL reached its limit before permissions dropped hits"
+            (is (=? {:total 2, :total_capped true}
+                    (search-with-semantic-hits "topped" [card-1] 3 [card-2])))))))))

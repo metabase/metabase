@@ -33,7 +33,7 @@ Setting up row and column security to restrict access to rows and columns in tab
 
 Using roles in your database to control what people can see and query, including in the SQL editor.
 
-## [Database routing](./database-routing.md)
+## [Database routing](../databases/database-routing.md)
 
 Sending queries to a different database depending on who's viewing the question.
 

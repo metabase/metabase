@@ -58,4 +58,4 @@ If you want people outside of your Metabase to use an action, you can share a [d
 ## Further reading
 
 - [Model actions](../data-modeling/models/actions/start.md)
-- [Editable tables](../data-modeling/editable-tables.md)
+- [Editable tables](../databases/editable-tables.md)
