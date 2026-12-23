@@ -57,3 +57,25 @@ export function joinTables(baseTable: string, joinTable: string) {
   selectFromPopover(XV_DATABASE_NAME);
   selectFromPopover(joinTable);
 }
+
+/**
+ * Adds a filter in the notebook filter step. HEAD shows the filter bar there,
+ * but older source versions, which run these specs too, show the filter picker.
+ */
+export function addNotebookFilter({
+  filterBar,
+  filterPicker,
+}: {
+  filterBar: Parameters<typeof H.addFilterBarFilter>[0];
+  filterPicker: () => void;
+}) {
+  H.getNotebookStep("filter").then(($step) => {
+    if ($step.find("[data-testid=notebook-filter-bar]").length > 0) {
+      cy.wrap($step).find(".ProseMirror").click();
+      H.addFilterBarFilter(filterBar);
+    } else {
+      cy.wrap($step).findByText("Add filters to narrow your answer").click();
+      filterPicker();
+    }
+  });
+}
