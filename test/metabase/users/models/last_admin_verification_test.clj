@@ -1,15 +1,18 @@
 (ns metabase.users.models.last-admin-verification-test
   (:require
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase.config.core :as config]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.session.models.session :as session]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.users.db :as users.db]
    [metabase.users.models.user :as user]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (defn- state
   "The flags, Administrators memberships, live sessions and user audit rows of the Users with `user-ids`."
@@ -50,25 +53,26 @@
     (cond-> {:a a :plain plain :inactive inactive :outsider outsider :member member}
       b (assoc :b b))))
 
-(defn- try-update!
-  "Run the update of `named-rows`, pairs of a User's name and its changes, on a fresh population and check that it is
-  refused with a 400 that changes nothing when `refused?`, and accepted otherwise."
-  [two-admins? named-rows refused?]
+(defn- check-updates!
+  "Check each `[named-rows refused?]` case against the same population. `named-rows` pairs User names with changes."
+  [two-admins? cases]
   (t2/with-transaction [_conn nil {:rollback-only true}]
     (let [ids     (population! two-admins?)
-          rows    (mapv (fn [[n changes]] (assoc changes :id (ids n))) named-rows)
           watched (vec (vals ids))
-          before  (state watched)
-          refusal (try
-                    (user/update-users! rows)
-                    nil
-                    (catch clojure.lang.ExceptionInfo e
-                      (or (:status-code (ex-data e))
-                          [:unexpected (ex-message e)])))]
-      (testing (pr-str {:two-admins? two-admins? :rows named-rows})
-        (is (= (when refused? 400) refusal))
-        (when refused?
-          (is (= before (state watched))))))))
+          before  (state watched)]
+      (doseq [[named-rows refused?] cases]
+        (t2/with-transaction [_conn nil {:rollback-only true}]
+          (let [rows    (mapv (fn [[n changes]] (assoc changes :id (ids n))) named-rows)
+                refusal (try
+                          (user/update-users! rows)
+                          nil
+                          (catch clojure.lang.ExceptionInfo e
+                            (or (:status-code (ex-data e))
+                                [:unexpected (ex-message e)])))]
+            (testing (pr-str {:two-admins? two-admins? :rows named-rows})
+              (is (= (when refused? 400) refusal))
+              (when refused?
+                (is (= before (state watched)))))))))))
 
 (def ^:private name-sets
   "Sets of Users that one call gives the same changes, with whether a change that deactivates or demotes them is refused
@@ -106,12 +110,13 @@
    [{:first_name "Renamed"}                     false]])
 
 (deftest update-users-refuses-losing-every-admin-test
-  (mt/with-model-cleanup [:model/User]
-    (doseq [[names one-admin two-admins] name-sets
-            [two-admins? refused-set?]    [[false one-admin] [true two-admins]]
-            :when                         (some? refused-set?)
-            [changes losing?]             uniform-changes]
-      (try-update! two-admins? (for [n names] [n changes]) (and refused-set? losing?)))))
+  (doseq [two-admins? [false true]]
+    (check-updates! two-admins?
+                    (for [[names one-admin two-admins] name-sets
+                          :let [refused-set? (if two-admins? two-admins one-admin)]
+                          :when (some? refused-set?)
+                          [changes losing?] uniform-changes]
+                      [(for [n names] [n changes]) (and refused-set? losing?)]))))
 
 (def ^:private mixed-cases
   "Calls whose rows give different Users different changes, with whether the population has two admins and whether the
@@ -129,21 +134,21 @@
    [false [[:member {:is_active false}] [:plain {:is_superuser true}]]                     false]])
 
 (deftest update-users-with-different-changes-per-row-test
-  (mt/with-model-cleanup [:model/User]
-    (doseq [[two-admins? named-rows refused?] mixed-cases]
-      (try-update! two-admins? named-rows refused?))))
+  (doseq [[two-admins? cases] (group-by first mixed-cases)]
+    (check-updates! two-admins? (for [[_ named-rows refused?] cases]
+                                  [named-rows refused?]))))
 
 (deftest update-users-refuses-last-admins-across-batches-test
   (testing "deactivating one admin and demoting other, in batches of one row, is refused before first batch"
-    (mt/with-model-cleanup [:model/User]
-      (let [batch-reads (atom 0)
-            read-users  (mt/original-fn #'users.db/users-with-all-columns)]
-        (mt/with-partition-size 1
-          (mt/with-dynamic-fn-redefs [users.db/users-with-all-columns (fn [user-ids]
-                                                                        (swap! batch-reads inc)
-                                                                        (read-users user-ids))]
-            (doseq [named-rows [[[:a {:is_active false}] [:b {:is_superuser false}]]
-                                [[:b {:is_superuser false}] [:plain {:first_name "Renamed"}] [:a {:is_active false}]]]]
-              (try-update! true named-rows true))))
-        (testing "no batch starts"
-          (is (zero? @batch-reads)))))))
+    (let [batch-reads (atom 0)
+          read-users  (mt/original-fn #'users.db/users-with-all-columns)]
+      (mt/with-partition-size 1
+        (mt/with-dynamic-fn-redefs [users.db/users-with-all-columns (fn [user-ids]
+                                                                      (swap! batch-reads inc)
+                                                                      (read-users user-ids))]
+          (check-updates! true [[[[:a {:is_active false}] [:b {:is_superuser false}]] true]
+                                [[[:b {:is_superuser false}]
+                                  [:plain {:first_name "Renamed"}]
+                                  [:a {:is_active false}]] true]])))
+      (testing "no batch starts"
+        (is (zero? @batch-reads))))))
