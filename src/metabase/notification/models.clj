@@ -790,8 +790,9 @@
 
 (mu/defn- new-notification-row :- ::notification-with-parts.create
   "The Notification that `write`, a NotificationWrite of a new notification or a SystemNotification, creates, with the
-  `:subscriptions` and `:handlers` it has: without the ids of its rows, and without the inline `:channel` of a handler,
-  which only the checks of `write` read. Throws a 500 for a write of an existing notification."
+  `:subscriptions` and `:handlers` it has: without the ids of its rows and of its inline templates, and without the
+  inline `:channel` of a handler, which only the checks of `write` read. Throws a 500 for a write of an existing
+  notification."
   [write :- [:or (ms/InstanceOfClass NotificationWrite) (ms/InstanceOfClass SystemNotification)]]
   (notification.write/check-existing! write false)
   (let [notification (notification.stored/stored-notification->map (notification.write/stored write))
@@ -801,6 +802,7 @@
                 (update :handlers (fn [handlers]
                                     (mapv (fn [handler]
                                             (-> (dissoc handler :id :channel)
+                                                (m/update-existing :template without-id)
                                                 (update :recipients #(mapv without-id %))))
                                           handlers))))
       (:payload notification) (update :payload without-id))))

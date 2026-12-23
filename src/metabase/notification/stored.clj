@@ -88,21 +88,22 @@
 
 (defn- with-stored-template-id
   "`handler` with the `:template_id` its stored row gets. A handler with an inline template has none: the template's
-  id is assigned when it is written. A handler of `templated-handler-ids` with no template gets nil: an
+  id is assigned when it is written. A handler of `template-ids`, a map from the id of each existing handler that has
+  a template to the template's id, gets nil when it has no inline template and names no other template by id: an
   update deletes a stored handler's template when its new body has none, and clears its id."
-  [templated-handler-ids {:keys [id template] :as handler}]
+  [template-ids {:keys [id template template_id] :as handler}]
   (cond-> handler
     (map? template)
     (dissoc :template_id)
 
-    (and (nil? template) (contains? templated-handler-ids id))
+    (and (nil? template) (contains? template-ids id) (contains? #{nil (template-ids id)} template_id))
     (assoc :template_id nil)))
 
 (defn- stored-handler
   "`handler`, a handler in the API's shape, as a stored notification holds it: its columns, `:recipients`, and an
-  inline `:template` or `:channel`. `templated-handler-ids` are the ids of the existing handlers that have a template."
-  [templated-handler-ids {:keys [template channel recipients] :as handler}]
-  (cond-> (assoc (stored-row :handler (with-stored-template-id templated-handler-ids handler))
+  inline `:template` or `:channel`. `template-ids` is as in [[with-stored-template-id]]."
+  [template-ids {:keys [template channel recipients] :as handler}]
+  (cond-> (assoc (stored-row :handler (with-stored-template-id template-ids handler))
                  :recipients (mapv #(stored-row :recipient %) recipients))
     (map? template) (assoc :template template)
     (map? channel)  (assoc :channel channel)))
@@ -115,12 +116,12 @@
   ([notification]
    (stored-notification-draft notification nil))
   ([{:keys [payload subscriptions handlers] :as notification} existing]
-   (let [templated-handler-ids (into #{} (comp (filter :template) (keep :id)) (:handlers existing))]
+   (let [template-ids (into {} (comp (filter :template) (map (juxt :id :template_id))) (:handlers existing))]
      (assoc (rec/draft StoredNotification)
             ::notification
             (cond-> (assoc (stored-row :notification notification)
                            :subscriptions (mapv #(stored-row :subscription %) subscriptions)
-                           :handlers      (mapv #(stored-handler templated-handler-ids %) handlers))
+                           :handlers      (mapv #(stored-handler template-ids %) handlers))
               (= :notification/card (keyword (:payload_type notification)))
               (assoc :payload (stored-row :payload (or payload {}))))))))
 

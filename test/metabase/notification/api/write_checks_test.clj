@@ -596,6 +596,138 @@
                                                 :subscriptions (partial mapv #(assoc % :cron_schedule "0 0 10 * * ? *"))))
                   (is (= iid (stored-internal-id id))))))))))))
 
+;;; ------------------------------------------------ handler templates -----------------------------------------------
+
+(defn- email-template
+  "An inline email template whose subject is `subject`."
+  [subject]
+  {:name         "Custom template"
+   :channel_type "channel/email"
+   :details      {:type "email/handlebars-text" :subject subject :body "{{payload.card.name}}"}})
+
+(defn- my-email-handler
+  "An email handler that sends to Crowberto, with the keys of `extra`."
+  [extra]
+  (merge (email-handler (user-recipient (mt/user->id :crowberto))) extra))
+
+(defn- create-with!
+  "The id of an alert on `card-id` that Crowberto creates over the API, whose one handler has the keys of `extra`."
+  [card-id extra]
+  (:id (mt/user-http-request :crowberto :post 200 "notification"
+                             (alert-body card-id {:handlers [(my-email-handler extra)]}))))
+
+(defn- stored-templates
+  "The `[template_id subject]` of each handler of notification `id`, in the order of the handlers."
+  [id]
+  (vec (for [template-id (t2/select-fn-vec :template_id :model/NotificationHandler :notification_id id {:order-by [[:id :asc]]})]
+         [template-id (when template-id
+                        (t2/select-one-fn (comp :subject :details) :model/ChannelTemplate :id template-id))])))
+
+(def ^:private foreign-template-message
+  "A destination can only name its own template. To use a copy of another one, send its content as the template.")
+
+(deftest handler-names-only-its-own-template-test
+  (mt/with-model-cleanup [:model/Notification :model/ChannelTemplate]
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (let [other       (create-with! card-id {:template (email-template "other")})
+            before      (stored-templates other)
+            [[other-id]] before
+            put!        (fn [status id f]
+                          (mt/user-http-request :crowberto :put status (format "notification/%d" id)
+                                                (put-body :crowberto id f)))
+            unchanged?  (fn [id stored]
+                          (is (= stored (stored-templates id)))
+                          (testing "and the other alert keeps its template"
+                            (is (= before (stored-templates other)))))]
+        (testing "premise: the other alert's handler has a template of its own"
+          (is (pos-int? other-id)))
+        (testing "POST /api/notification naming another alert's template is refused"
+          (let [alerts (alert-count card-id)]
+            (is (= foreign-template-message
+                   (mt/user-http-request :crowberto :post 400 "notification"
+                                         (alert-body card-id {:handlers [(my-email-handler {:template_id other-id})]}))))
+            (is (= alerts (alert-count card-id)))))
+        (testing "PUT /api/notification/:id naming another alert's template is refused"
+          (testing "for a handler without a template"
+            (let [id (create-with! card-id {})]
+              (is (= foreign-template-message (put! 400 id (partial mapv #(assoc % :template_id other-id)))))
+              (unchanged? id [[nil nil]])))
+          (testing "for a new handler, also when another handler of the same alert has that template"
+            (is (= foreign-template-message
+                   (put! 400 other #(conj (vec %) (my-email-handler {:template_id other-id})))))
+            (unchanged? other before))
+          (testing "for a handler with a template of its own, which it keeps"
+            (let [id     (create-with! card-id {:template (email-template "own")})
+                  stored (stored-templates id)]
+              (is (= foreign-template-message
+                     (put! 400 id (partial mapv #(-> % (dissoc :template) (assoc :template_id other-id))))))
+              (unchanged? id stored))))
+        (testing "a handler that names its own template passes"
+          (let [id     (create-with! card-id {:template (email-template "own")})
+                stored (stored-templates id)]
+            (testing "PUT of the body GET answered"
+              (put! 200 id identity)
+              (unchanged? id stored))
+            (testing "PUT of its id without its content, which deletes it"
+              (put! 200 id (partial mapv #(dissoc % :template)))
+              (unchanged? id [[nil nil]]))))
+        (testing "a handler copied from the other alert, with the content of its template, gets a copy of the template"
+          (let [copied (-> (mt/user-http-request :crowberto :get 200 (format "notification/%d" other))
+                           :handlers first (select-keys [:channel_type :template_id :template :recipients]))
+                copy?  (fn [id]
+                         (let [[[template-id subject]] (stored-templates id)]
+                           (is (= "other" subject))
+                           (is (not= other-id template-id))
+                           (is (= before (stored-templates other)))))]
+            (testing "premise: the copied handler holds the id and the content"
+              (is (= [other-id other-id] [(:template_id copied) (:id (:template copied))])))
+            (testing "POST /api/notification"
+              (copy? (create-with! card-id copied)))
+            (testing "PUT /api/notification/:id"
+              (let [id (create-with! card-id {:template (email-template "own")})]
+                (put! 200 id (partial mapv #(merge % (select-keys copied [:template_id :template]))))
+                (copy? id)))))))))
+
+(deftest stored-shared-template-is-left-alone-test
+  (testing "An alert whose handler already names another alert's template takes an update that does not change that"
+    (mt/with-model-cleanup [:model/Notification :model/ChannelTemplate]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (let [other     (create-with! card-id {:template (email-template "other")})
+              before    (stored-templates other)
+              id        (create-with! card-id {})]
+          (u.rec/with-unproven-write [:model/NotificationHandler] "a stored handler that no write makes any more"
+            (t2/update! :model/NotificationHandler {:notification_id id} {:template_id (ffirst before)}))
+          (mt/user-http-request :crowberto :put 200 (format "notification/%d" id)
+                                (-> (put-body :crowberto id identity)
+                                    (update :subscriptions (partial mapv #(assoc % :cron_schedule "0 0 10 * * ? *")))))
+          (is (= "0 0 10 * * ? *" (t2/select-one-fn :cron_schedule :model/NotificationSubscription :notification_id id)))
+          (is (= before (stored-templates id) (stored-templates other))))))))
+
+(deftest unsaved-send-uses-a-stored-template-test
+  (testing "POST /api/notification/send with the handler of a stored alert sends with that alert's template"
+    (mt/with-model-cleanup [:model/Notification :model/ChannelTemplate]
+      (notification.tu/with-card-notification
+        [{{card-id :card_id} :payload} {}]
+        (let [stored  (create-with! card-id {:template (email-template "Custom subject")})
+              handler (-> (mt/user-http-request :crowberto :get 200 (format "notification/%d" stored))
+                          :handlers first (select-keys [:channel_type :template_id :template :recipients]))
+              rows    #(mapv t2/count [:model/Notification :model/NotificationHandler :model/ChannelTemplate])
+              send!   (fn [handler]
+                        (let [before (rows)
+                              sent   (notification.tu/with-captured-channel-send!
+                                       (is (= {:status "sent"}
+                                              (mt/user-http-request :crowberto :post 200 "notification/send"
+                                                                    (alert-body card-id {:handlers [handler]})))))]
+                          (testing "and stores nothing"
+                            (is (= before (rows))))
+                          (map :subject (:channel/email sent))))]
+          (testing "control: without a template the email has the default subject"
+            (is (not= ["Custom subject"] (send! (dissoc handler :template :template_id)))))
+          (testing "the handler as GET answers it"
+            (is (= ["Custom subject"] (send! handler))))
+          (testing "the handler with the id of the template alone"
+            (is (= ["Custom subject"] (send! (dissoc handler :template))))))))))
+
 ;;; ------------------------------------------------ answers by kind ------------------------------------------------
 
 (deftest rest-answers-of-failed-checks-test

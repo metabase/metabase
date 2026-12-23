@@ -979,8 +979,8 @@
                 (testing "referencing an existing (system) template by id"
                   (testing "a non-admin who can view the card cannot"
                     (create! user 403 {:template_id system-template-id}))
-                  (testing "an admin can"
-                    (create! :crowberto 200 {:template_id system-template-id})))
+                  (testing "nor can an admin: a handler can name only its own template"
+                    (create! :crowberto 400 {:template_id system-template-id})))
                 (testing "attaching an inline template"
                   (testing "a non-admin who can view the card cannot"
                     (create! user 403 {:template inline-template}))

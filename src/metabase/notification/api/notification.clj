@@ -394,12 +394,12 @@
 (api.macros/defendpoint :post "/send" :- ::SendNotificationResponse
   "Send an unsaved notification."
   [_route _query body :- ::CreateNotificationParams request]
-  (-> body
-      (assoc :creator_id api/*current-user-id*)
-      (assoc-in [:payload :disable_links] (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))
-      (create-draft (models.notification/current-viewer))
-      notification.write/seal!
-      send-unsaved-notification!))
+  (->> (-> body
+           (assoc :creator_id api/*current-user-id*)
+           (assoc-in [:payload :disable_links] (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)))
+       (notification.write/send-draft (models.notification/current-viewer))
+       notification.write/seal!
+       send-unsaved-notification!))
 
 (defn unsubscribe-user!
   "Unsubscribe a user from a notification."

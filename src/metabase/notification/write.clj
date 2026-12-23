@@ -231,6 +231,12 @@
         (= (keyword (:payload_type existing))
            (:payload_type (stored/stored-notification->map stored)))))
 
+  (own-templates-only []
+    "a handler names no channel template by id but the one it already has"
+    (let [own (into {} (map (juxt :id :template_id)) (:handlers existing))]
+      (every? (fn [{:keys [id template_id]}] (or (nil? template_id) (= template_id (get own id))))
+              (:handlers (stored/stored-notification->map stored)))))
+
   (no-internal-templates []
     "a handler's inline template is not one of Metabase's internal templates"
     (not-any? internal-template? (:handlers (stored/stored-notification->map stored))))
@@ -274,6 +280,7 @@
           ::creator-active           (fn [_] (tru "The new creator must be an active user."))
           ::creator-can-read-card    (fn [_] (tru "The new creator must be able to view the alert''s question."))
           ::payload-type-unchanged   (fn [_] (tru "You can''t change the type of a notification."))
+          ::own-templates-only       (fn [_] (tru "A destination can only name its own template. To use a copy of another one, send its content as the template."))
           ::no-internal-templates    (fn [_] (tru "A destination can''t use one of Metabase''s internal templates."))
           ::no-internal-id           (fn [_] (tru "A notification can''t set an internal id."))
           ::goal-line                (fn [_] (tru "A goal alert needs a goal line on the question''s chart."))}))
@@ -302,6 +309,19 @@
          ::actor        actor
          ::stored       (u.rec/seal! (stored/stored-notification-draft notification existing) messages)
          ::existing     existing))
+
+(defn send-draft
+  "A draft of `actor`'s write of the new notification `notification`, as [[write-draft]] makes it, for a send that
+  stores nothing: a handler that names a channel template by id has a copy of that template as its inline one, since a
+  write may not name another handler's template."
+  [actor notification]
+  (let [templates (notification.db/channel-templates-by-id
+                   (into [] (comp (remove :template) (keep :template_id)) (:handlers notification)))]
+    (write-draft actor
+                 (update notification :handlers
+                         (partial mapv (fn [{:keys [template template_id] :as handler}]
+                                         (assoc handler :template (or template (get templates template_id))))))
+                 nil)))
 
 (defn report->ex-info
   "The HTTP error for `report`, the failure report of a [[NotificationWrite]] draft."
