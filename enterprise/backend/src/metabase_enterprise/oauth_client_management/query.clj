@@ -27,15 +27,36 @@
            [:like [:lower :c.redirect_uris] wildcard]])))
 
 (mu/defn client-where :- ::funnysql.schema/expr
-  "The `:where` for the dynamically registered clients matching `filters`, active by default."
-  [{:keys [status query]} :- ::ocm.schema/client-filters]
+  "The `:where` for the dynamically registered clients matching `filters`, active by default. Date ranges are
+  half-open: `after` inclusive, `before` exclusive. `:user-id` keeps the clients that user can still use at `now-ms`."
+  [{:keys [status ids user-id query registered-before registered-after revoked-before revoked-after
+           last-used-before last-used-after]}
+   :- ::ocm.schema/client-filters
+   now-ms :- :int]
   (into [:and
          ;; static clients, such as the JWT bearer grant's, are configured, not registered, and a revoke of one
          ;; could not be undone
          [:= :c.registration_type "dynamic"]]
         (cond-> (status-conditions status)
+          ;; an explicitly empty id list matches nothing; Postgres and MySQL refuse `IN ()`
+          (some? ids)
+          (conj (if (seq ids) [:in :c.client_id ids] [:inline false]))
+
+          user-id
+          (conj (oauth-server/user-holds-token-expr user-id now-ms))
+
           (not (str/blank? query))
-          (conj (client-search-where query)))))
+          (conj (client-search-where query))
+
+          registered-after  (conj [:>= :c.created_at registered-after])
+          registered-before (conj [:< :c.created_at registered-before])
+
+          revoked-after     (conj [:>= :c.revoked_at revoked-after])
+          revoked-before    (conj [:< :c.revoked_at revoked-before])
+
+          ;; not [[oauth-server/client-last-used-expr]]: a never-used client must match neither bound
+          last-used-after   (conj [:>= :c.last_used_at last-used-after])
+          last-used-before  (conj [:< :c.last_used_at last-used-before]))))
 
 (mu/defn client-order-by :- [:sequential :any]
   "The `:order-by` for the client list. `:live_access_tokens` and `:user_count` order by the `:select` aliases of those
