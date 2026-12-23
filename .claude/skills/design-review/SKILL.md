@@ -101,15 +101,16 @@ form is a finding.
 
 #### A card or filter has a different fill from what it sits on (Generic)
 
-A border around the parent's own fill looks transparent. If a card or filter sets a fill, that fill differs from the
-surface under it.
+A bordered card whose fill is the secondary background, on a page that is also the secondary background, looks
+transparent. On the secondary background, a card or filter is the primary background (white in light mode).
 
 - **From the diff:** For each container added or restyled, walk up to the layout component, find the fill of the
   surface under it, and compare the two tokens. A hand-styled `div` with a border and radius in place of `Card` is
   the usual cause.
 - **Rendered:** For each bordered region, check that the inside differs from the outside, in light and dark mode.
-- **Question, not a finding:** a container with a border and no fill of its own. Some containers sit on the page on
-  purpose.
+- **Question, not a finding:** a container with a border and no fill of its own, on the secondary background. Some
+  containers sit on the page on purpose.
+- **Not a finding:** A white card with a border on a white page. The rule is about the secondary background only.
 - **Bespoke screens:** report as a question. In the notebook editor, a bordered button takes the tint of the block
   it sits in, on purpose.
 
