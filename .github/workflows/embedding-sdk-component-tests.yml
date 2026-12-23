@@ -31,14 +31,14 @@ jobs:
       map: ${{ inputs.runner-map }}
 
   sdk-component-tests:
-    name: "SDK component tests (React ${{ matrix.react-version }} ${{ matrix.shard }}/2)"
+    name: "SDK component tests (React ${{ matrix.react-version }} ${{ matrix.shard }}/3)"
     needs: runners
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests'] }}
     timeout-minutes: 45
     strategy:
       matrix:
         react-version: [19]
-        shard: [1, 2]
+        shard: [1, 2, 3]
       fail-fast: false
     env:
       CI_CONDUCTOR_TEST_SUITE: embedding-sdk-component-react-${{ matrix.react-version }}
@@ -46,7 +46,7 @@ jobs:
       # leg would restore the other leg's failed set. `-attempt-N` is appended below.
       RERUN_ARTIFACT_BASE: failed-specs-embedding-sdk-component-react-${{ matrix.react-version }}-shard-${{ matrix.shard }}
       SHARD_INDEX: ${{ matrix.shard }}
-      SHARD_TOTAL: 2
+      SHARD_TOTAL: 3
       # Sensitive env vars (tokens, secrets) starting with `CYPRESS_` are accessed via async `cy.env()`
       # Example: `cy.env(["FOO"]).then(({ FOO }) => ...)`
       # For non-sensitive config, use `Cypress.expose()` in cypress config instead (synchronous)
@@ -254,13 +254,13 @@ jobs:
   # Embedding SDK Bundle (Metabase JAR) from the previous commit (N-1).
   # N - 1 is a target of a pull request, or a literal previous commit when this job is run on push in a branch.
   sdk-component-tests-backward-compatibility:
-    name: "SDK component tests (Backward compatibility ${{ matrix.shard }}/2)"
+    name: "SDK component tests (Backward compatibility ${{ matrix.shard }}/3)"
     needs: [decide-target-ref, runners]
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests-backward-compatibility'] }}
     timeout-minutes: 45
     strategy:
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
       fail-fast: false
     env:
       MB_RUN_MODE: "e2e"
@@ -269,7 +269,7 @@ jobs:
       CI_CONDUCTOR_TEST_SUITE: embedding-sdk-component-backward-compatibility
       RERUN_ARTIFACT_BASE: failed-specs-embedding-sdk-component-backward-compatibility-shard-${{ matrix.shard }}
       SHARD_INDEX: ${{ matrix.shard }}
-      SHARD_TOTAL: 2
+      SHARD_TOTAL: 3
       # Sensitive env vars (tokens, secrets) starting with `CYPRESS_` are accessed via async `cy.env()`
       # Example: `cy.env(["FOO"]).then(({ FOO }) => ...)`
       # For non-sensitive config, use `Cypress.expose()` in cypress config instead (synchronous)
