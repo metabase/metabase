@@ -2204,6 +2204,7 @@
    :uses #{api
            app-db
            audit-app
+           lib.be
            lib.schema
            permissions
            premium-features
@@ -4872,7 +4873,6 @@
    :model-exports #{:model/Sandbox}
    :model-imports #{:model/Card
                     :model/ConnectionImpersonation
-                    :model/Database
                     :model/Field
                     :model/PermissionsGroupMembership
                     :model/Table

@@ -7,6 +7,83 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- Sandbox writes (`POST /api/mt/gtap`, `PUT /api/mt/gtap/:id`, and each entry of `sandboxes` in
+  `PUT /api/permissions/graph`) no longer accept a non-`null` `card_id`, returning `400 Bad Request` with `error-code`
+  `card-id-replaced` (`card_id: null` is ignored). Writes take `query` instead (an MBQL 5, legacy MBQL, or native query
+  map) and an optional `source_question_id`:
+  - **Omitting `query` vs. `null`:** on creation, omitting `query` or sending `query: null` creates an attribute-only
+    sandbox. On update, omitting `query` leaves the sandbox's query and sandbox questions unchanged; sending
+    `query: null` makes the sandbox attribute-only and deletes its sandbox questions.
+  - **How a sandbox stores its query:** when `query` is provided, Metabase inlines its snippets, segments, and measures
+    and saves it as the sandbox's own top sandbox question (creating it on first query and updating it in place on later
+    writes, keeping `card_id` stable). The sandbox owns its top question and every copy `query` reaches at any depth;
+    previously owned copies no longer reached are deleted. `source_question_id`, when sent with `query`, records the
+    saved question it was copied from and gives the top question that card's `type` (`question`, `model`, or `metric`;
+    defaults to `question` when omitted on creation or `null`, and is preserved when omitted on update).
+  - **Using saved questions:** a sandbox `query` cannot reference ordinary saved questions directly. To base a sandbox
+    on a saved question `Q` or reference saved questions inside `query`, first call `POST /api/mt/gtap/copy` with their
+    IDs, then send the copied `query` (with `source_question_id: Q`) or reference the returned copy IDs from `copy_ids`.
+  - **Validation:** writes return `400 Bad Request` (with `message` and, where applicable, `error-code`) and change
+    nothing when `card_id` is non-`null` (`card-id-replaced`); when `query` references a missing question
+    (`missing-question`), an ordinary question or another sandbox's copy (`foreign-reference`), the sandbox's own top
+    question (`circular-reference`), two copies of the same original (`duplicate-snapshot`), or an unowned copy also
+    referenced by another sandbox in the same `PUT /api/permissions/graph` write (`foreign-reference`); when snippets,
+    segments, or measures cannot be inlined (`missing-snippet`, `circular-snippet`, `malformed-template`,
+    `snippet-changes-template`, `undefined-card-tag`, `snippet-limit`, `invalid-segment-or-measure`); when `query` is on
+    a different database than the sandbox's table (`other-database`); when `query` is not `null` in a
+    remote sync worktree (`no-sandbox-questions`); when the table's database does not support
+    `saved-question-sandboxing` (`saved-question-sandboxing-unsupported`); when `query` returns columns whose types do
+    not match the table (`expected`, `actual`); or when `attribute_remappings` targets a column that an MBQL `query`
+    does not return (`missing-remapping-column`).
+  - **Responses:** `GET /api/mt/gtap`, `GET /api/mt/gtap/:id`, `POST /api/mt/gtap`, `PUT /api/mt/gtap/:id`, and each
+    element of `sandboxes` in the `PUT /api/permissions/graph` response now include `questions` (`[]` when
+    attribute-only; otherwise the sandbox's own top question first, followed by each copy it reaches in depth-first
+    order, once each). Each item has `id`, `name`, `type`, `source_question_id`, `copied_at`, `query`, and
+    `question_ids` (sorted IDs of copies it references directly). `card_id` is still returned and holds the ID of the
+    sandbox's top question (or `null`). `GET /api/permissions/graph` does not return `sandboxes`.
+  - **Direct edits to sandbox questions:** `PUT /api/card/:id` returns `400 Bad Request` if it attempts to change a
+    sandbox question's `dataset_query`, `result_metadata`, or `type`, and `POST /api/revision/revert` returns
+    `400 Bad Request` for any sandbox question.
+
+- `POST /api/mt/gtap/validate` now accepts a single sandbox write in the shape of an entry of `sandboxes` in
+  `PUT /api/permissions/graph`: either `id` (an existing sandbox; `table_id` and `group_id` are not required, and an
+  unknown `id` returns `404 Not Found`) or both `group_id` and `table_id` (a new sandbox), along with optional
+  `attribute_remappings`, `query`, `source_question_id`, `card_id` (non-`null` refused with `400`), and `permission_id`
+  (ignored). It runs all pre-write save checks, including the database's `saved-question-sandboxing` feature when
+  `query` is non-`null`, without writing anything, and returns `204 No Content` or the save's `400 Bad Request`
+  (`message` and any `error-code`). Neither `validate` nor a save checks the column types of a newly edited native
+  query, whose columns are known only after it runs.
+
+- New `POST /api/mt/gtap/copy` (superuser, Sandboxes feature; returns `200 OK`) creates unowned sandbox questions
+  (copies, also called snapshots) from saved questions, models, or metrics, transitively copying every question they
+  reference at any depth with snippets, segments, and measures inlined so each copy references only copies.
+  - **Request:** `card_ids` (required, non-empty list of card IDs to copy) and optional `snapshot_ids` (IDs of the
+    copies that the sandbox's draft query already uses).
+  - **Reuse:** if `snapshot_ids` includes or reaches (at any depth) a copy of an original question, that original is not
+    copied again and the existing copy is reused. If it reaches multiple copies of the same original, the copy with the
+    highest `id` is chosen. Reused copies appear in `copy_ids` (for originals in `card_ids` or referenced by a new copy)
+    and are omitted from `questions`.
+  - **Response:** `questions` (newly created copies in the same object shape as sandbox `questions`, with new copies for
+    `card_ids` first) and `copy_ids` (map of original card ID to copy card ID, new or reused, for each card in
+    `card_ids` and each card referenced by a new copy).
+  - Returns `400 Bad Request` with an `error-code` and creates no copies if any question cannot be copied
+    (`missing-question`, `circular-reference`, inlining errors, or `no-sandbox-questions` in a remote sync worktree).
+
+- New `POST /api/mt/gtap/translate` (superuser, Sandboxes feature; returns `200 OK`, writes nothing) translates card
+  references in a sandbox draft `query` between the draft's copies (`snapshot_ids`) and the original saved questions
+  they were copied from.
+  - **Request:** `query` (query map), `snapshot_ids` (list of copy card IDs held by the draft), and `to` (`"originals"`
+    or `"snapshots"`).
+  - **`to: "originals"`:** replaces each copy in `snapshot_ids` whose original question still exists (including archived
+    originals) with that original's ID; copies whose original was deleted keep their own ID, and other card IDs are left
+    unchanged. Returns `{"query": ..., "cards": [...]}` where each element of `cards` (`id`, `name`, `type`, `display`,
+    `database_id`, `table_id`, `dataset_query`, `result_metadata`) presents the replaced copy's frozen query and columns
+    under its original question's `id` and `name`.
+  - **`to: "snapshots"`:** replaces each original question ID that has a copy in `snapshot_ids` (even if the original
+    was deleted) with that copy's ID, leaving other ordinary question IDs untouched. Returns `{"query": ...}` (no
+    `cards` key), or `400 Bad Request` (`error-code` `foreign-reference`) if the resulting query directly references any
+    sandbox question not in `snapshot_ids` (another sandbox's copy, an unheld copy, or a sandbox's own top question).
+
 - Users with Settings access who are not admins can no longer read or write the following settings through the
   settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
   these settings, and `GET /api/setting` no longer lists them. Only admins can write them. Clients that manage these

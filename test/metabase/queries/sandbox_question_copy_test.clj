@@ -313,6 +313,33 @@
       (counted (subvec originals 0 1))
       (is (= (counted (subvec originals 0 2)) (counted originals))))))
 
+(defn- newest-card-id []
+  (t2/select-one-pk :model/Card {:order-by [[:id :desc]]}))
+
+(deftest copy-reuses-the-snapshots-of-the-draft-test
+  (with-cards-cleanup
+    (let [y      (queries.tu/card! (queries.tu/price-venues-query 1))
+          x      (queries.tu/card! (queries.tu/card-query y))
+          z      (queries.tu/card! (queries.tu/card-query y))
+          {copy-ids :copy-ids} (queries.tu/copy-question! x)
+          x-copy (copy-ids x)
+          y-copy (copy-ids y)]
+      (t2/update! :model/Card :id y {:dataset_query (queries.tu/price-venues-query 2)})
+      (testing "a new question that reads an original the draft has a snapshot of is copied to read that snapshot,
+                which stays as it is although its original has changed"
+        (let [{:keys [copies copy-ids]} (queries/copy-questions! [z] {:snapshot-ids [x-copy]})
+              z-copy                    (copy-ids z)]
+          (is (= [z] (map :source_question_id copies)))
+          (is (= y-copy (copy-ids y)))
+          (is (= #{y-copy} (lib/all-source-card-ids (stored-query z-copy))))
+          (is (= (card-rows y-copy) (card-rows z-copy)))))
+      (testing "an original the draft has a snapshot of is not copied again"
+        (let [before (newest-card-id)
+              {:keys [copies copy-ids]} (queries/copy-questions! [y] {:snapshot-ids [x-copy]})]
+          (is (= [] copies))
+          (is (= y-copy (copy-ids y)))
+          (is (= before (newest-card-id))))))))
+
 (deftest unreferenced-snippet-tag-is-removed-test
   (with-snippets-cleanup
     (let [snippet-id   (snippet! "PRICE = 2" "unused_snip")
