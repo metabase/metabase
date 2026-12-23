@@ -255,9 +255,13 @@
       query))
 
 (defn- parameter-error?
-  "Whether `e` or one of its causes reports a parameter value that is missing or invalid."
+  "Whether `e` or one of its causes reports a parameter whose value is missing, invalid or conflicting."
   [e]
-  (some (comp #{qp.error-type/invalid-parameter qp.error-type/missing-required-parameter} :type ex-data)
+  (some (comp #{qp.error-type/invalid-parameter
+                qp.error-type/missing-required-parameter
+                qp.error-type/multiple-conflicting-parameter-values}
+              :type
+              ex-data)
         (u/full-exception-chain e)))
 
 (mu/defn- sandbox->query :- ::lib.schema/query

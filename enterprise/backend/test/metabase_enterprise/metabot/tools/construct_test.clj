@@ -268,6 +268,48 @@
           (mt/with-temp-vals-in-db :model/Card card-id {:result_metadata metadata}
             (check-access-rules-refusal! (count-query "VENUES") "cat" "secret")))))))
 
+(deftest construct-tools-refuse-unresolved-native-sandbox-parameter-test
+  (doseq [[problem tag remappings] [["two attributes give one variable different values"
+                                     {}
+                                     {:cat   ["variable" ["template-tag" "cat"]]
+                                      :other ["variable" ["template-tag" "cat"]]}]
+                                    ["no attribute gives a required variable a value"
+                                     {:required true}
+                                     {}]]]
+    (testing problem
+      (met/with-gtaps! {:gtaps      {:venues {:query      (-> (lib/native-query
+                                                               (mt/metadata-provider)
+                                                               "SELECT ID, NAME FROM VENUES WHERE CATEGORY_ID = {{cat}}")
+                                                              (lib/with-template-tags
+                                                                {"cat" (merge {:name         "cat"
+                                                                               :display-name "cat"
+                                                                               :type         :number}
+                                                                              tag)}))
+                                              :remappings remappings}}
+                        :attributes {"cat" "1", "other" "2"}}
+        (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
+        (check-access-rules-refusal! (count-query "VENUES") "`cat`" "{{cat}}")))))
+
+(deftest construct-tools-refuse-only-the-joined-table-test
+  (testing "a sandbox that cannot be applied to a joined table does not stop a query on the source table alone"
+    (met/with-gtaps! {:gtaps      {:products {:query      (let [mp (mt/metadata-provider)]
+                                                            (lib/query mp (lib.metadata/table mp (mt/id :products))))
+                                              :remappings {:cat ["variable" [:field (mt/id :products :category) nil]]}}
+                                   :orders   {:query (orders-sandbox-query)}}
+                      :attributes {}}
+      (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
+      (let [joined   (assoc-in (count-query "ORDERS") [:stages 0 :breakout]
+                               [["field"
+                                 {:source-field ["Metabot sandbox" "PUBLIC" "ORDERS" "PRODUCT_ID"]}
+                                 ["Metabot sandbox" "PUBLIC" "PRODUCTS" "CATEGORY"]]])]
+        (check-access-rules-refusal! joined)
+        (doseq [tool [construct/construct-notebook-query-tool
+                      slackbot-query/slackbot-construct-notebook-query-tool]]
+          (is (str/includes? (:text (test-util/tool-failure tool {:query joined :reasoning "orders by category"}))
+                             "a query without it may still run"))
+          (is (map? (get-in (test-util/call-tool tool {:query (count-query "ORDERS") :reasoning "count orders"})
+                            [:structured-output :query]))))))))
+
 (deftest construct-tools-refuse-access-rules-without-their-feature-test
   (testing "sandboxing"
     (met/with-gtaps! {:gtaps {:venues {}}}

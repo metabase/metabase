@@ -263,7 +263,8 @@
                       (is (= (str "The user does not have access to all the data that this query reads, so it cannot "
                                   "run.\n"
                                   "Tell the user that they need access to that data. "
-                                  "Do not retry with other columns or with another query on the same source.")
+                                  "Do not retry with other columns of the same data. If the query joins other "
+                                  "data, a query without it may still run.")
                              (response-text outcome)))
                       (is (= handles (t2/count :model/McpQueryHandle))))))))))))))
 

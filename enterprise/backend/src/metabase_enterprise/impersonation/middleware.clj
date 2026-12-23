@@ -84,10 +84,7 @@
                   (validate-impersonated-query driver/*driver* database q)))
         ;; Only assign the role for non-admin impersonated users
         role
-        (as-> q
-              ;; execution asserts this too, but asserting it here lets a caller that only preprocesses find out
-              (do (premium-features/assert-has-feature :advanced-permissions (tru "Advanced Permissions"))
-                  (assoc q :impersonation/role role)))))))
+        (assoc :impersonation/role role)))))
 
 (defenterprise apply-impersonation-postprocessing
   "Post-processing middleware. Binds the impersonation role dynamic var for driver use."

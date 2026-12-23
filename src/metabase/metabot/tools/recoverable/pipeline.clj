@@ -212,24 +212,27 @@
 
 ;;; Permissions
 
+(def ^:private same-data-advice
+  "Do not retry with other columns of the same data. If the query joins other data, a query without it may still run.")
+
 (defpipeline-error query-not-permitted!
   "The query reads data that the user cannot access, such as the tables under a model that they can open."
   [{:uses #{}
     :text (str "Tell the user that they need access to that data. "
-               "Do not retry with other columns or with another query on the same source.")}])
+               same-data-advice)}])
 
 (defpipeline-error query-access-rules-failed!
   "A sandbox, database routing or connection impersonation cannot be applied to the user, for example because a user
   attribute is missing or two groups conflict."
   [{:uses #{}
     :text (str "Tell the user to ask an admin to check their groups and user attributes. "
-               "Do not retry with other columns or with another query on the same source.")}])
+               same-data-advice)}])
 
 (defpipeline-error query-source-unavailable!
-  "The query reads an inactive table, or a saved question, model or metric while nested queries are disabled."
+  "The query reads an inactive table, or a saved question or model while nested queries are disabled."
   [{:uses #{}
     :text (str "Tell the user why the query cannot run. "
-               "Do not retry with other columns or with another query on the same source.")}])
+               same-data-advice)}])
 
 ;;; Table resolution
 

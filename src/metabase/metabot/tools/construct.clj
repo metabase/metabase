@@ -1436,7 +1436,7 @@
   "Whether the ex-data `data` says that an access rule could not be applied, or that its paid feature is unavailable."
   [data]
   (or (:access-policy-error? data)
-      ;; of the paid features, preprocessing asserts only the ones behind a configured access rule
+      ;; the check asserts only the paid features behind a configured access rule
       (= "error-premium-feature-not-available" (:status data))))
 
 (defn- check-failure->agent-error
@@ -1448,7 +1448,7 @@
     (cond
       ;; the original message can name the user attribute and hold its value, so the agent gets neither
       (some (comp access-rules-error? ex-data) chain)
-      (ex-info "The access rules for this data cannot be applied to the user, so no query on it can run."
+      (ex-info "An access rule on data that this query reads cannot be applied to the user, so the query cannot run."
                {:agent-error? true
                 :error        :query-access-rules-failed
                 :status-code  403}
@@ -1456,14 +1456,14 @@
 
       ;; the original message can name a table that the agent cannot see
       (some (comp :inactive-table? ex-data) chain)
-      (ex-info "A table that this query reads is no longer active, so no query on it can run."
+      (ex-info "A table that this query reads is no longer active, so the query cannot run."
                {:agent-error? true
                 :error        :query-source-unavailable
                 :status-code  400}
                e)
 
       (some #(and (= :disabled-feature (:type %)) (:card-id %)) (map ex-data chain))
-      (ex-info "Nested queries are disabled, so no query on a saved question, model or metric can run."
+      (ex-info "Nested queries are disabled, so a query that reads a saved question or model cannot run."
                {:agent-error? true
                 :error        :query-source-unavailable
                 :status-code  400}

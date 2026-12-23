@@ -14,6 +14,9 @@
 
 (set! *warn-on-reflection* true)
 
+(def ^:private same-data-advice
+  "Do not retry with other columns of the same data. If the query joins other data, a query without it may still run.")
+
 (defn- uri-hint
   "The `source-table:`-took-a-URI sentence, which varies by what the URI pointed at."
   [entity-type entity-id]
@@ -132,14 +135,14 @@
 
     :query-not-permitted
     (message/msg [(str "Tell the user that they need access to that data. "
-                       "Do not retry with other columns or with another query on the same source.")])
+                       same-data-advice)])
 
     :query-access-rules-failed
     (message/msg [(str "Tell the user to ask an admin to check their groups and user attributes. "
-                       "Do not retry with other columns or with another query on the same source.")])
+                       same-data-advice)])
 
     :query-source-unavailable
     (message/msg [(str "Tell the user why the query cannot run. "
-                       "Do not retry with other columns or with another query on the same source.")])
+                       same-data-advice)])
 
     nil))

@@ -23,12 +23,14 @@
    [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.tools.shared :as shared]
    [metabase.models.interface :as mi]
+   [metabase.premium-features.core :as premium-features]
    [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.setup :as qp.setup]
    [metabase.serialization.protocol.mp :as serialization.protocol.mp]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [toucan2.core :as t2]))
 
@@ -208,7 +210,11 @@
     ;; the run path preprocesses as the current user, then checks the preprocessed query: that is where the
     ;; saved questions under a card, their result_metadata and the EE block rule are checked
     (qp.setup/with-qp-setup [query normalized]
-      (qp.perms/check-query-permissions* (qp.preprocess/preprocess query))
+      (let [preprocessed (qp.preprocess/preprocess query)]
+        (qp.perms/check-query-permissions* preprocessed)
+        ;; the query processor asserts this only when it runs the query
+        (when (:impersonation/role preprocessed)
+          (premium-features/assert-has-feature :advanced-permissions (tru "Advanced Permissions"))))
       true)
     (catch clojure.lang.ExceptionInfo e
       ;; preprocessing wraps a refusal from a middleware in a `:type :qp` error, and a refusal such as the
