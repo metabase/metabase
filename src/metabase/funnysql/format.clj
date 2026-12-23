@@ -722,11 +722,12 @@
   (when-not (int? millis)
     (throw (ex-info "`:current-timestamp-plus-ms` takes one integer number of milliseconds" {:args args})))
   (let [now (clock-timestamp-sql context (utc-option? :current-timestamp-plus-ms options))]
-    ;; Spliced, never bound, so it can sit inside the Postgres interval literal.
+    ;; Spliced, never bound, so it stays a literal in Postgres, MySQL, and H2.
+    ;; Multiply a 1 ms interval on Postgres so offsets past 32-bit int milliseconds (~24.85 days) work on PG 14.
     (case (engine context)
-      :postgres (do (append-sql! context (str "(" now " + interval '"))
+      :postgres (do (append-sql! context (str "(" now " + ("))
                     (splice-number! millis context)
-                    (append-sql! context " millisecond')"))
+                    (append-sql! context " * interval '1 millisecond'))"))
       ;; MySQL and MariaDB have no millisecond unit for TIMESTAMPADD.
       :mysql    (do (append-sql! context "timestampadd(microsecond, ")
                     (splice-number! (* 1000 millis) context)
