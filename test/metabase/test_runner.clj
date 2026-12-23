@@ -175,23 +175,61 @@
     (catch java.io.IOException _ nil)
     (catch RuntimeException _ nil)))
 
+(defn- contiguous-partition-fits?
+  "True when positive `weights-vec` can be split into at most `total` contiguous slices each summing to at most `cap`."
+  [weights-vec total cap]
+  (loop [i 0, shards 1, acc 0N]
+    (if (= i (count weights-vec))
+      true
+      (let [w (weights-vec i)]
+        (if (<= (+' acc w) cap)
+          (recur (inc i) shards (+' acc w))
+          (if (< shards total)
+            (recur (inc i) (inc shards) (bigint w))
+            false))))))
+
+(defn- contiguous-weighted-slices
+  "Partition `items` with matching positive integer `weights-vec` into `total` contiguous slices, minimizing the
+  maximum slice weight while giving each slice at least one item whenever `(count items) >= total`."
+  [items weights-vec total]
+  (let [n (count items)]
+    (if (<= n total)
+      (into (mapv vector items) (repeat (- total n) []))
+      (let [lo  (apply max weights-vec)
+            hi  (reduce +' 0N weights-vec)
+            cap (loop [l (bigint lo), h hi]
+                  (if (< l h)
+                    (let [mid (quot (+' l h) 2)]
+                      (if (contiguous-partition-fits? weights-vec total mid)
+                        (recur l mid)
+                        (recur (inc mid) h)))
+                    l))]
+        (loop [i 0, shard-idx 0, acc 0N, cur [], out []]
+          (if (= i n)
+            (let [out (conj out cur)]
+              (into out (repeat (- total (count out)) [])))
+            (let [item        (items i)
+                  w           (weights-vec i)
+                  last-shard? (= shard-idx (dec total))
+                  must-split? (and (not last-shard?)
+                                   (seq cur)
+                                   (or (> (+' acc w) cap)
+                                       (= (- n i) (- total (inc shard-idx)))))]
+              (if must-split?
+                (recur (inc i) (inc shard-idx) (bigint w) [item] (conj out cur))
+                (recur (inc i) shard-idx (+' acc w) (conj cur item) out)))))))))
+
 (defn- weighted-ns-shard [tests weights total index]
   (let [test-namespace (comp ns-name :ns meta)
         times          (vec (sort (vals weights)))
         middle         (quot (count times) 2)
-        median         (if (odd? (count times))
-                         (times middle)
-                         (/ (+' (times (dec middle)) (times middle)) 2))
-        weight         #(get weights % median)
-        namespaces     (sort-by (juxt (comp - weight) str) (into #{} (map test-namespace) tests))
-        shards         (reduce (fn [shards nmspace]
-                                 (let [i (first (sort-by (juxt #(get-in shards [% :weight]) identity) (range total)))]
-                                   (-> shards
-                                       (update-in [i :weight] +' (weight nmspace))
-                                       (update-in [i :namespaces] conj nmspace))))
-                               (vec (repeat total {:weight 0 :namespaces #{}}))
-                               namespaces)]
-    (filterv (comp (get-in shards [index :namespaces]) test-namespace) tests)))
+        median         (max 1 (if (odd? (count times))
+                                (times middle)
+                                (quot (+' (times (dec middle)) (times middle)) 2)))
+        namespaces     (vec (sort-by str (into #{} (map test-namespace) tests)))
+        ns-weights     (mapv #(get weights % median) namespaces)
+        selected       (set (nth (contiguous-weighted-slices namespaces ns-weights total) index))]
+    (filterv (comp selected test-namespace) tests)))
 
 (defn- strided-ns-shard [tests total index]
   (let [test-namespace (comp ns-name :ns meta)

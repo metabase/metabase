@@ -40,15 +40,22 @@
         selected (map symbol (test-runner/find-tests sample-options))]
     (spit file (pr-str sample-weights))
     (with-redefs [test-runner/partition-weights-file file]
-      (testing ":weighted-ns balances whole namespaces by weight with median fallback for new namespaces"
+      (testing ":weighted-ns balances contiguous sorted namespaces by weight with median fallback for new namespaces"
         (let [candidate (assoc sample-options :partition/strategy :weighted-ns)
               parts     (partitioned-parts candidate 3)]
-          (is (= [#{"metabase.util.cond-test" "metabase.util.retry-test"}
-                  #{"metabase.util.queue-test"}
+          (is (= [#{"metabase.util.cond-test"}
+                  #{"metabase.util.queue-test" "metabase.util.retry-test"}
                   #{"metabase.util.yaml-test"}]
                  (mapv #(into #{} (map namespace) %) parts)))
           (is (= parts (partitioned-parts candidate 3)))
           (is (= (frequencies selected) (frequencies (mapcat identity parts))))
+          (testing "contiguous-weighted-slices handles edge cases without dropping or duplicating items"
+            (is (= [[[:a] [:b] []]]
+                   [(#'test-runner/contiguous-weighted-slices [:a :b] [5 5] 3)]))
+            (is (= [[:a] [:b :c] [:d]]
+                   (#'test-runner/contiguous-weighted-slices [:a :b :c :d] [100 1 1 1] 3)))
+            (is (= [[:a :b] [:c :d] [:e]]
+                   (#'test-runner/contiguous-weighted-slices [:a :b :c :d :e] [1 1 1 1 1] 3))))
           (testing "explicit test var selection bypasses strategy even when partition options are present"
             (let [test-id 'metabase.util.queue-test/take-batch-test
                   parsed  (test-runner/parse-options (assoc candidate

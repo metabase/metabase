@@ -64,6 +64,7 @@ jobs:
           DEFAULT_RUNNER: ${{ inputs.shard-runner || vars.DEFAULT_RUNNER_KEY }}
           E2E_MAX_JOBS: ${{ inputs.chunks }}
           E2E_SPEC_PATHS_FILE: ${{ steps.selection.outputs.paths-file }}
-          # Target 8-minute Cypress slices so full master E2E stays well below 30m wall clock on ubuntu-latest.
-          E2E_TARGET_RUNNER_MINUTES: ${{ vars.E2E_TARGET_RUNNER_MINUTES || 8 }}
+          # Pin 8-minute Cypress slices so full master E2E stays near ~20m wall clock on ubuntu-latest
+          # (the repo variable E2E_TARGET_RUNNER_MINUTES is currently 15, which yields 11 slow chunks).
+          E2E_TARGET_RUNNER_MINUTES: 8
         run: bun .github/scripts/build-e2e-matrix.ts
