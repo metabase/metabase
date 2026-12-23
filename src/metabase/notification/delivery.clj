@@ -36,27 +36,16 @@
   [model]
   (mi/can-write? (t2/hydrate (t2/instance model {}) :can_write)))
 
-(defn visible-recipient?
-  "Whether `viewer` may see the user `recipient` among the recipients of an alert or a subscription. Superusers see
-  every user. Sandboxed and impersonated users see only themselves. Other users see the users of their own tenant;
-  a user with no tenant sees the users with no tenant.
-
-  `viewer` holds `:id`, `:is_superuser`, `:tenant_id` and `:sandboxed-or-impersonated?`; `recipient` holds `:id` and
-  `:tenant_id`."
-  [{viewer-id :id :keys [is_superuser tenant_id sandboxed-or-impersonated?]} recipient]
+(defn- visible-recipient?
+  "Whether `viewer`, a value of [[metabase.notification.models/current-viewer]] with the user row `viewer-row`, may see
+  the user row `recipient` among the recipients of an alert or a subscription. Superusers see every user. Sandboxed
+  and impersonated users see only themselves. Other users see the users of their own tenant; a user with no tenant
+  sees the users with no tenant."
+  [viewer viewer-row recipient]
   (cond
-    is_superuser               true
-    sandboxed-or-impersonated? (= viewer-id (:id recipient))
-    :else                      (= tenant_id (:tenant_id recipient))))
-
-(defn- recipient-viewer
-  "`actor`, a value of [[metabase.notification.models/current-viewer]], as the `viewer` of [[visible-recipient?]], with
-  the tenant that `actor-row`, its user row, gives."
-  [actor actor-row]
-  {:id                         (:id actor)
-   :is_superuser               (:is_superuser actor)
-   :tenant_id                  (:tenant_id actor-row)
-   :sandboxed-or-impersonated? @(:sandboxed-or-impersonated actor)})
+    (:is_superuser viewer)               true
+    @(:sandboxed-or-impersonated viewer) (= (:id viewer) (:id recipient))
+    :else                                (= (:tenant_id viewer-row) (:tenant_id recipient))))
 
 (defenterprise validate-email-domains!
   "Check that whether `email-addresses` are allowed based on the value of the [[subscription-allowed-domains]] Setting,
@@ -149,13 +138,13 @@
                         ;; an admin sees every user, and every user sees itself
                         (or (true? (:is_superuser actor))
                             (empty? others)
-                            (let [users  (rec/fetch-each notification.db/users-by-id (conj others (:id actor)))
-                                  viewer (recipient-viewer actor (get users (:id actor)))]
+                            (let [users     (rec/fetch-each notification.db/users-by-id (conj others (:id actor)))
+                                  actor-row (get users (:id actor))]
                               (u.rec/every-or-failing :hidden
                                                       ;; a user id with no user is judged like a user the actor may not
                                                       ;; see, so the answer does not tell the actor whether the user
                                                       ;; exists
-                                                      #(some->> (get users %) (visible-recipient? viewer))
+                                                      #(some->> (get users %) (visible-recipient? actor actor-row))
                                                       others)))))
 
   (recipients-active [recipients-visible]

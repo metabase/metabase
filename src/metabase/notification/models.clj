@@ -408,14 +408,12 @@
 
 (defn current-viewer
   "The current user as the viewer of a read's recipients, and as the `actor` of a write. `:sandboxed-or-impersonated`
-  is a delay of whether a sandbox or a connection impersonation applies to the user, read once, when first deref'd;
-  false for a superuser. Use the value only in the current user's block."
+  is a delay of [[perms/sandboxed-or-impersonated-user?]]. Use the value only in the current user's block: the delay
+  answers for the user who is current when it is first deref'd."
   []
-  (let [superuser? (boolean api/*is-superuser?*)
-        restricted (bound-fn [] (and (not superuser?) (boolean (perms/sandboxed-or-impersonated-user?))))]
-    {:id                        api/*current-user-id*
-     :is_superuser              superuser?
-     :sandboxed-or-impersonated (delay (restricted))}))
+  {:id                        api/*current-user-id*
+   :is_superuser              (boolean api/*is-superuser?*)
+   :sandboxed-or-impersonated (delay (perms/sandboxed-or-impersonated-user?))})
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                         Public APIs                                             ;;
