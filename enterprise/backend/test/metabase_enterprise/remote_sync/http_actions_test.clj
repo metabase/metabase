@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.actions.models :as actions.models]
@@ -84,8 +85,12 @@
           (testing "a pull of a branch that removed a service's file while its actions stay deletes the service"
             (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
             (is (not (t2/exists? :model/HttpService :entity_id http-actions.tu/crm-service-eid))))
-          (testing "and leaves its actions"
-            (is (t2/exists? :model/Action :id id))))))))
+          (testing "and leaves its actions, which answer that their service is missing"
+            (is (=? {:status-code 400 :error-code "not-configured" :missing-service true}
+                    (try
+                      (http-actions.resolve/resolve-action (t2/select-one :model/Action :id id))
+                      (catch clojure.lang.ExceptionInfo e
+                        (ex-data e)))))))))))
 
 (deftest service-round-trip-test
   (remote-sync.tu/with-repository [url]

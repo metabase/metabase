@@ -59,7 +59,8 @@
                         (into #{}
                               (map (juxt :service_entity_id :name))
                               (http-request.db/rows-named (:model (models/kinds kind))
-                                                          (for [[eid used] names, n (kind used)] [eid n]))))
+                                                          (for [[eid used] names, n (kind used)] [eid n])
+                                                          {})))
         set-secrets   (set-names :secrets)
         set-variables (set-names :variables)]
     (for [{:keys [entity_id variables] :as service} services

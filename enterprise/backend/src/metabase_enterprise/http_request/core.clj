@@ -2,6 +2,7 @@
   (:require
    [metabase-enterprise.http-request.db :as http-request.db]
    [metabase-enterprise.http-request.identity :refer [sign-identity]]
+   [metabase-enterprise.http-request.mask]
    [metabase-enterprise.http-request.problems]
    [metabase-enterprise.http-request.render :refer [render-request]]
    [metabase-enterprise.http-request.response :refer [map-response]]
@@ -13,16 +14,20 @@
    [potemkin :as p]))
 
 (p/import-vars
+ [metabase-enterprise.http-request.mask
+  mask]
  [metabase-enterprise.http-request.problems
   problem-errors
   refusal
   schema-problems
   without-undeclared-keys]
  [metabase-enterprise.http-request.render
+  path-parameter-names
   request-template-errors
   template-names]
  [metabase-enterprise.http-request.send
-  error]
+  error
+  request-headers]
  [metabase-enterprise.http-request.usages
   usages])
 
@@ -62,3 +67,27 @@
   statement."
   [entity-ids :- [:or [:set ms/NanoIdString] [:sequential ms/NanoIdString]]]
   (into {} (map (juxt :entity_id identity)) (http-request.db/services-with-entity-ids (vec (set entity-ids)))))
+
+(defn- exactly-named
+  "The rows of `model` of the service with `service-eid` that have a value and are named exactly one of `names`, with
+  their values."
+  [model service-eid names]
+  (http-request.db/rows-named model (mapv #(vector service-eid %) names) {:values? true}))
+
+(mu/defn secret-values :- [:map-of :string [:map {:closed true}
+                                            [:value         :string]
+                                            [:allowed_hosts [:sequential :string]]]]
+  "The value and allowed hosts of each secret of the service with `service-eid` named exactly one of `names`, by name.
+  Only the sender of HTTP requests reads them."
+  [service-eid :- ms/NanoIdString
+   names       :- ::http-request.schema/names]
+  (into {}
+        (map (fn [{secret-name :name :keys [value allowed_hosts]}]
+               [secret-name {:value value :allowed_hosts allowed_hosts}]))
+        (exactly-named :model/HttpRequestSecret service-eid names)))
+
+(mu/defn variable-values :- [:map-of :string :string]
+  "The value of each variable of the service with `service-eid` named exactly one of `names`, by name."
+  [service-eid :- ms/NanoIdString
+   names       :- ::http-request.schema/names]
+  (into {} (map (juxt :name :value)) (exactly-named :model/HttpRequestVariable service-eid names)))

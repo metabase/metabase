@@ -3,6 +3,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu]
    [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase-enterprise.serialization.test-util :as ts]
@@ -116,7 +117,11 @@
                                   {:continue-on-error true})]
           (testing "an action whose request its service makes wrong is refused"
             (is (=? [{:model :model/Action :id "importedactionhttp002"}] (map ex-data (:errors report))))
-            (is (not (t2/exists? :model/Action :entity_id "importedactionhttp002")))))))))
+            (is (not (t2/exists? :model/Action :entity_id "importedactionhttp002"))))
+          (testing "and the other runs on the service"
+            (is (=? {:definition {:service service-eid :request {:url "{{variables.crm_base_url}}/deals/{{params.deal_id}}"}}}
+                    (http-actions.resolve/resolve-action
+                     (t2/select-one :model/Action :entity_id "importedactionhttp001"))))))))))
 
 (deftest export-action-with-service-test
   (testing "an export of an HTTP action takes the service it names, and no other"

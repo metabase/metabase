@@ -190,11 +190,12 @@
               (analytics/track-event! :snowplow/account {:event :new_instance_created} nil)
               (is (= [] (pop-event-data-and-user-id!))))))))))
 
-(defn- ai-service-event-schema-violation
-  "The failure of `event-data` against the Iglu schema that an ai_service_event is sent with, or nil when it is valid."
-  [event-data]
-  (let [path   (str "snowplow/iglu-client-embedded/schemas/com.metabase/ai_service_event/jsonschema/"
-                    (#'snowplow/schema->version :snowplow/ai_service_event))
+(defn schema-violation
+  "The failure of `event-data` against the Iglu schema that an event of `schema`, such as `:snowplow/action`, is sent
+  with, or nil when it is valid."
+  [schema event-data]
+  (let [path   (str "snowplow/iglu-client-embedded/schemas/com.metabase/" (name schema) "/jsonschema/"
+                    (#'snowplow/schema->version schema))
         ;; Otherwise the loader would fetch the meta-schema that `$schema` names over the network
         schema (-> (json/decode (slurp path)) (dissoc "$schema") json/encode)]
     (.validate (Validator/create (.load (SchemaLoader. schema))
@@ -244,8 +245,8 @@
                             (filter #(contains? (get % "event_details") "tools_hash")))]
             (is (= fingerprinted-turn (get data "event_details")))
             (is (= "1-0-0" (#'snowplow/schema->version :snowplow/ai_service_event)))
-            (is (nil? (ai-service-event-schema-violation data)))
-            (is (some? (ai-service-event-schema-violation (assoc data "tools_hash" "top-level")))
+            (is (nil? (schema-violation :snowplow/ai_service_event data)))
+            (is (some? (schema-violation :snowplow/ai_service_event (assoc data "tools_hash" "top-level")))
                 "the validator refuses a field the schema does not declare")))
         (is (true? (snowplow/track-event! :snowplow/ai_service_event (event "agent_used_tool" tool) nil)))
         (is (true? (snowplow/track-event! :snowplow/ai_service_event (event "agent_turn_finished" turn) nil)))

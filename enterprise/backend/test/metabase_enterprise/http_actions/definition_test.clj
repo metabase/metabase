@@ -134,10 +134,16 @@
 (deftest missing-service-test
   (let [action (assoc-in (request-discount) [:http_action :service] "missingservice0000001")]
     (testing "a save stores an action whose service is missing"
-      (is (nil? (http-actions.resolve/validate! [action]))))))
+      (is (nil? (http-actions.resolve/validate! [action]))))
+    (testing "a draft's check refuses it"
+      (is (=? {:errors {:http_action.service #".*missing.*"}} (thrown #(http-actions.resolve/check-draft action)))))
+    (testing "running it answers not-configured"
+      (is (=? {:status-code 400 :error-code "not-configured" :missing-service true}
+              (thrown #(http-actions.resolve/resolve-action (update action :type keyword))))))))
 
 (deftest unexpected-resolve-error-propagates-test
   (testing "an error that isn't a refusal of the definition doesn't make the action valid: it propagates"
     (mt/with-dynamic-fn-redefs [http-actions.definition/effective-problems (fn [_ _] (throw (ex-info "a defect" {})))]
       (let [action (update (request-discount) :type keyword)]
-        (is (thrown-with-msg? ExceptionInfo #"a defect" (http-actions.resolve/validate! [action])))))))
+        (doseq [f [#(http-actions.resolve/validate! [%]) http-actions.resolve/check-draft]]
+          (is (thrown-with-msg? ExceptionInfo #"a defect" (f action))))))))

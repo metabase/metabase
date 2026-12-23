@@ -146,6 +146,7 @@
   (api/check-superuser)
   (public-sharing.validation/check-public-sharing-enabled)
   (let [action (api/read-check :model/Action id :archived false)]
+    (api/check-400 (not (actions/http-type? action)) (tru "An HTTP action can''t be made public."))
     (actions/check-actions-enabled action)
     {:uuid (or (:public_uuid action)
                (let [uuid (str (random-uuid))]
@@ -195,6 +196,10 @@
                                    [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]
    request]
   (api/check-superuser)
+  (when (actions/http-type? action)
+    (let [message (tru "An HTTP action can''t be run ad hoc.")]
+      (throw (ex-info message {:status-code 400 :error-code "invalid-parameters" :message message
+                               :errors {:action message}}))))
   (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-action action))
   (let [action (first (actions/adhoc-actions [action]))]
     (actions/execute-action! action (actions/remap-parameter-keys action (update-keys parameters name)))))
@@ -215,13 +220,17 @@
                                                [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]]
    request]
   (let [resolved-id (eid-translation/->id-or-404 :model/Action id)
-        _           (some-> (data-apps/request-data-app request) (data-apps/check-action resolved-id))
-        {:keys [type] :as action} (api/read-check (actions/select-action :id resolved-id :archived false))]
-    (analytics/track-event! :snowplow/action
-                            {:event     :action-executed
-                             :source    :model_detail
-                             :type      type
-                             :action_id resolved-id})
-    (actions/execute-action! action
-                             (actions/remap-parameter-keys action
-                                                           (update-keys parameters name)))))
+        ;; archived ones too, so the type decides who checks it
+        action      (api/check-404 (actions/select-action :id resolved-id))]
+    (if (actions/http-type? action)
+      (actions/execute-action! action (update-keys parameters name))
+      (let [_                         (some-> (data-apps/request-data-app request) (data-apps/check-action resolved-id))
+            {:keys [type] :as action} (api/read-check (when-not (:archived action) action))]
+        (analytics/track-event! :snowplow/action
+                                {:event     :action-executed
+                                 :source    :model_detail
+                                 :type      type
+                                 :action_id resolved-id})
+        (actions/execute-action! action
+                                 (actions/remap-parameter-keys action
+                                                               (update-keys parameters name)))))))
