@@ -970,11 +970,7 @@
 
  :config-in-call
  {;; defrecord has no docstring slot, yet kondo's CLJS pass asks for one on every record.
-  cljs.core/defrecord        {:linters {:missing-docstring {:level :off}}}
-  ;; the exported hook of recognitum 0.1.0 defines a var for each check of a `defchecks`, and for each `defconcern`,
-  ;; without its docstring
-  recognitum.core/defchecks  {:linters {:missing-docstring {:level :off}}}
-  recognitum.core/defconcern {:linters {:missing-docstring {:level :off}}}}
+  cljs.core/defrecord {:linters {:missing-docstring {:level :off}}}}
 
  ;;
  ;; TEST CONFIG

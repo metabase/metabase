@@ -93,6 +93,18 @@
                                            (assoc (rec/draft Row) ::id -5)]
                                           {}))))))
 
+(rec/defproven Lenient [id]
+  rec/checks
+  (id [] (or (nil? id) (pos-int? id))))
+
+(deftest missing-required-field-test
+  (testing "a draft that lacks a required field, whose checks pass, is a bug in the code that made it, not a 400"
+    (doseq [thunk [#(u.rec/seal! (rec/draft Lenient) {})
+                   #(u.rec/seal-all! [(assoc (rec/draft Lenient) ::id 1) (rec/draft Lenient)] {})]]
+      (let [data (thrown-data thunk)]
+        (is (some? data))
+        (is (nil? (:status-code data)))))))
+
 (def ^:private columns {:required [:a :kind] :optional [:id :b :c]})
 
 (deftest ^:parallel stored-row-test

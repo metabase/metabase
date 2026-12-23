@@ -26,7 +26,9 @@
   ;; every other field has a granularity of a minute or coarser, so one second of the minute bounds the rate
   (boolean (re-matches #"[0-5]?\d" (first (str/split (str/trim cron) #"\s+")))))
 
-(rec/defchecks schedule [crons]
+(rec/defchecks schedule
+  "Checks of cron schedules: each is valid, fires, and fires at most once a minute."
+  [crons]
   rec/checks
   (cron-parses []
     "each schedule is a valid Quartz cron string"

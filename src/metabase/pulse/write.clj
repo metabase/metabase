@@ -112,7 +112,9 @@
 
 ;;; ------------------------------------------ Checks of what a send reads ------------------------------------------
 
-(rec/defchecks subscription-content [actor claimed-emails added-cards added-parameters dashboard-id]
+(rec/defchecks subscription-content
+  "Checks of the cards, attachments and parameters that a subscription adds, and of the addresses given for users."
+  [actor claimed-emails added-cards added-parameters dashboard-id]
   rec/checks
   ^::u.rec/not-found
   (cards-on-file []

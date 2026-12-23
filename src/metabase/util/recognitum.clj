@@ -145,12 +145,13 @@
               :failures    (into {} (map (fn [[id {:keys [data]}]] [id data])) (:failed report))})))
 
 (defn seal-or-throw
-  "The sealed value of `draft` when every check passes, else throws `(->error report)` for its failure report."
+  "The sealed value of `draft`, else throws `(->error report)` for its failure report when a check fails. A draft that
+  only lacks a required field throws recognitum's own error."
   [draft ->error]
   (let [report (rec/check draft rec/every)]
-    (if (true? report)
-      (rec/seal draft)
-      (throw (->error report)))))
+    (if (seq (:failed report))
+      (throw (->error report))
+      (rec/seal draft))))
 
 (defn seal!
   "The sealed value of `draft`, or throws the HTTP error of [[report->ex-info]] when a check fails."
@@ -162,7 +163,7 @@
   the HTTP error of [[report->ex-info]] for the first draft, in order, that fails a check."
   [drafts messages]
   (let [reports (rec/check-all drafts rec/every)]
-    (if-let [[draft report] (first (remove (comp true? second) (map vector drafts reports)))]
+    (if-let [[draft report] (first (filter (comp seq :failed second) (map vector drafts reports)))]
       (throw (report->ex-info draft report messages))
       (mapv rec/seal drafts))))
 

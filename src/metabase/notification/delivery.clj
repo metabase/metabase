@@ -64,7 +64,9 @@
     (catch clojure.lang.ExceptionInfo e
       {:message (ex-message e)})))
 
-(rec/defchecks acting [actor]
+(rec/defchecks acting
+  "Checks of who acts: the write is judged for the user of the request."
+  [actor]
   rec/checks
   ^::u.rec/permission
   (actor-is-current-user []
@@ -100,7 +102,9 @@
                 (map #(select-keys % [:id :channel_type])))
           destinations)))
 
-(rec/defchecks delivery [actor destinations existing-destinations]
+(rec/defchecks delivery
+  "Checks of the destinations of an alert or a subscription, and of their recipients, against the existing ones."
+  [actor destinations existing-destinations]
   rec/checks
   ^::u.rec/permission
   (channels-writable []
@@ -168,7 +172,9 @@
     (u.rec/every-or-failing :unknown #(some? (channel.settings/find-cached-slack-channel-or-username %))
                             (added-slack destinations existing-destinations))))
 
-(rec/defchecks emails [added-emails]
+(rec/defchecks emails
+  "Checks of the raw email addresses that a write adds."
+  [added-emails]
   rec/checks
   (emails-are-addresses []
     "each raw email address the write adds is an email address"

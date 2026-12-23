@@ -102,7 +102,9 @@
 
 ;;; ---------------------------------------------- Creator change ----------------------------------------------
 
-(rec/defchecks creator-change [actor creator card-id card]
+(rec/defchecks creator-change
+  "Checks of a change of a notification's creator to `creator`, which is nil when the creator stays."
+  [actor creator card-id card]
   rec/checks
   ^::u.rec/permission
   (creator-change-allowed []
