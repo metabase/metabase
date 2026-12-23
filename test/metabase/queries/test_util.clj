@@ -23,6 +23,15 @@
   [price]
   (lib/filter (venues-query) (lib/= (lib.metadata/field (mt/metadata-provider) (mt/id :venues :price)) price)))
 
+(defn price-venues-columns-query
+  "A query of the `ID`, `NAME` and `PRICE` of the Venues of `price`."
+  [price]
+  (let [mp    (mt/metadata-provider)
+        field #(lib.metadata/field mp (mt/id :venues %))]
+    (-> (venues-query)
+        (lib/with-fields (mapv field [:id :name :price]))
+        (lib/filter (lib/= (field :price) price)))))
+
 (defn card-query
   "A query of the Card `card-id`."
   [card-id]

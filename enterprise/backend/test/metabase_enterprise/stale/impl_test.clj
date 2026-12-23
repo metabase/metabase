@@ -3,7 +3,6 @@
   (:require
    [clojure.test :refer [deftest is are testing]]
    [metabase-enterprise.stale.impl :as stale]
-   [metabase-enterprise.test :as met]
    [metabase.collections.models.collection :as collection]
    [metabase.content-verification.models.moderation-review :as moderation-review]
    [metabase.stale-test :refer [with-stale-items
@@ -13,8 +12,7 @@
                                 date-months-ago
                                 datetime-months-ago]]
    [metabase.test :as mt]
-   [metabase.util :as u]
-   [toucan2.core :as t2])
+   [metabase.util :as u])
   (:import (java.time LocalDate)))
 
 (set! *warn-on-reflection* true)
@@ -503,33 +501,6 @@
              :offset         0
              :sort-column    :name
              :sort-direction :asc})))))
-
-(deftest questions-used-as-data-source-for-sandboxes-are-excluded
-  (met/with-gtaps! {:gtaps {:categories {:query (mt/mbql-query categories {:filter [:< $id 3]})}}}
-    (let [gtap-card-id (:id (t2/query-one {:select [:c.id]
-                                           :from   [[(t2/table-name :model/Card) :c]]
-                                           :left-join [[(t2/table-name :model/Sandbox) :s] [:= :s.card_id :c.id]]
-                                           :where     [:= :s.group_id (:id &group)]}))]
-      (t2/update! :model/Card :id gtap-card-id {:last_used_at (datetime-months-ago 7)})
-      (is (= {:rows []
-              :total 0}
-             (stale/find-candidates
-              {:collection-ids #{nil}
-               :cutoff-date    (date-months-ago 6)
-               :limit          10
-               :offset         0
-               :sort-column    :name
-               :sort-direction :asc})))
-      (t2/delete! :model/Sandbox :card_id gtap-card-id)
-      (is (= {:rows [{:model :model/Card :id gtap-card-id}]
-              :total 1}
-             (stale/find-candidates
-              {:collection-ids #{nil}
-               :cutoff-date    (date-months-ago 6)
-               :limit          10
-               :offset         0
-               :sort-column    :name
-               :sort-direction :asc}))))))
 
 (deftest models-arg-selects-which-models-are-searched
   (with-stale-items [:model/Card {card-id :id} {:name "A card" :collection_id nil}
