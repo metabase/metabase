@@ -367,12 +367,14 @@
   "Anthropic chat models offered in the Metabot model picker, keyed by model id.
   `list-models` returns the intersection of this map with the account's `/v1/models` catalog."
   {"claude-fable-5"             {:display-name "Claude Fable 5"    :max-tokens 128000 :context-window 1000000}
+   "claude-opus-5-6"            {:display-name "Claude Opus 5.6"   :max-tokens 128000 :context-window 1000000}
    "claude-opus-5-5"            {:display-name "Claude Opus 5.5"   :max-tokens 128000 :context-window 1000000}
    "claude-opus-5"              {:display-name "Claude Opus 5"     :max-tokens 128000 :context-window 1000000}
    "claude-opus-4-8"            {:display-name "Claude Opus 4.8"   :max-tokens 128000 :context-window 1000000}
    "claude-opus-4-7"            {:display-name "Claude Opus 4.7"   :max-tokens 128000 :context-window 1000000}
    "claude-opus-4-6"            {:display-name "Claude Opus 4.6"   :max-tokens 128000 :context-window 1000000}
    "claude-opus-4-5-20251101"   {:display-name "Claude Opus 4.5"   :max-tokens  64000 :context-window  200000}
+   "claude-sonnet-5-6"          {:display-name "Claude Sonnet 5.6" :max-tokens 128000 :context-window 1000000}
    "claude-sonnet-5-5"          {:display-name "Claude Sonnet 5.5" :max-tokens 128000 :context-window 1000000}
    "claude-sonnet-5"            {:display-name "Claude Sonnet 5"   :max-tokens 128000 :context-window 1000000}
    "claude-sonnet-4-6"          {:display-name "Claude Sonnet 4.6" :max-tokens 128000 :context-window 1000000}

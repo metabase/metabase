@@ -18,10 +18,11 @@
 (def ^:private intro-resource "metabase/cmd/resources/ai-provider-intro.md")
 
 (def ^:private provider-notes-resources
-  "Hand-written prose appended to a provider type's section, keyed by type. Only the managed provider has an entry: its
-  section is otherwise a models table, and what an admin needs to know about it — that it's a Metabase Cloud offering,
-  how it's billed, how it authenticates — is prose rather than anything the registry holds."
-  {"metabase" "metabase/cmd/resources/ai-provider-metabase.md"})
+  "Markdown resource holding each provider type's hand-written notes, keyed by type.
+  The notes are appended to the type's section of the page."
+  {"anthropic" "metabase/cmd/resources/ai-provider-anthropic.md"
+   "metabase"  "metabase/cmd/resources/ai-provider-metabase.md"
+   "google"    "metabase/cmd/resources/ai-provider-google.md"})
 
 (def ^:private dynamic-catalog-types
   "Provider types that serve whatever models the operator loaded, so there is no list to publish."

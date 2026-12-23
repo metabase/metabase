@@ -659,6 +659,7 @@
                   (body {:model model :tools tools :tool_choice "required"}))))))
     (testing "Opus and Sonnet from 5.5 reject a forced tool choice, so they get auto and keep thinking"
       (doseq [model ["claude-opus-5-5" "claude-sonnet-5-5" "anthropic.claude-sonnet-5-5" "claude-opus-5.5"
+                     "claude-opus-5-6" "claude-sonnet-5-6"
                      "claude-opus-5-5-20261005" "claude-sonnet-5-5-2026-10-05"]]
         (testing model
           (is (=? {:tool_choice {:type "auto"}
