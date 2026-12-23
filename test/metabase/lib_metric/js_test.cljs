@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [metabase.lib-metric.js :as lib-metric.js]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]))
 
 ;;; -------------------------------------------------- Test Data --------------------------------------------------
@@ -526,3 +527,86 @@
       (is (= 1 (count (:filters result))))
       (is (= "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
              (:lib/uuid (first (:filters result))))))))
+
+;;; -------------------------------------------------- Required filter --------------------------------------------------
+
+(def ^:private dimension-id "11111111-1111-4111-8111-111111111111")
+
+(def ^:private fk-dimension-id "22222222-2222-4222-8222-222222222222")
+
+(defn- orders-metadata
+  "JS metadata of a Table with a required filter on its Created At field, and one Measure on the Table."
+  []
+  (clj->js
+   {:databases {"1" {:id 1, :name "db", :engine "h2", :features []}}
+    :tables    {"7" {:id 7, :db_id 1, :name "ORDERS", :display_name "Orders"
+                     :required_filter_field_id 70, :required_filter_set_at "2026-12-11T10:00:00Z"}}
+    :fields    {"70" {:id 70, :table_id 7, :name "CREATED_AT", :display_name "Created At"
+                      :base_type "type/DateTime", :effective_type "type/DateTime", :active true
+                      :visibility_type "normal"}}
+    :measures  {"99" {:id         99
+                      :name       "Order count"
+                      :table_id   7
+                      :created_at "2026-12-20T00:00:00Z"
+                      :definition {"lib/type" "mbql/query"
+                                   :database  1
+                                   :stages    [{"lib/type"     "mbql.stage/mbql"
+                                                :source-table 7
+                                                :aggregation  [["count" {"lib/uuid" "33333333-3333-4333-8333-333333333333"}]]}]}
+                      :dimensions [{:id fk-dimension-id, :name "CREATED_AT_2", :display_name "Created At via a FK"
+                                    :effective_type "type/DateTime"}
+                                   {:id dimension-id, :name "CREATED_AT", :display_name "Created At"
+                                    :effective_type "type/DateTime"}]
+                      :dimension_mappings [{:type "table", :table_id 7, :dimension_id fk-dimension-id
+                                            :target ["field" {"source-field" 71} 70]}
+                                           {:type "table", :table_id 7, :dimension_id dimension-id
+                                            :target ["field" {} 70]}]}}
+    :settings  {}}))
+
+(defn- orders-definition []
+  (let [provider (lib-metric.js/metadataProvider (orders-metadata))]
+    (lib-metric.js/fromMeasureMetadata provider (lib-metric.js/measureMetadata provider 99))))
+
+(defn- created-at-column [a-query]
+  (:field (lib/required-filter-violation a-query)))
+
+(deftest ^:parallel toQuery-test
+  (let [definition (orders-definition)
+        a-query    (lib-metric.js/toQuery definition)]
+    (testing "a Measure with no filter breaks the required filter rule of its Table"
+      (is (= 70 (:id (created-at-column a-query)))))
+    (testing "a dimension filter on the required field meets the rule"
+      (let [dimension (lib-metric.js/dimensionForColumn definition (created-at-column a-query))
+            clause    (lib-metric.js/relativeDateFilterClause #js {:dimension dimension, :unit "day", :value -30})]
+        (is (nil? (lib/required-filter-violation
+                   (lib-metric.js/toQuery (lib-metric.js/filter definition clause)))))))
+    (testing "a relative date filter with an offset meets the rule"
+      (let [dimension (lib-metric.js/dimensionForColumn definition (created-at-column a-query))
+            clause    (lib-metric.js/relativeDateFilterClause
+                       #js {:dimension dimension, :unit "day", :value -30, :offsetUnit "day", :offsetValue -7})]
+        (is (nil? (lib/required-filter-violation
+                   (lib-metric.js/toQuery (lib-metric.js/filter definition clause)))))))))
+
+(deftest ^:parallel sourceMeasureCreatedAt-test
+  (is (= "2026-12-20T00:00:00Z"
+         (lib-metric.js/sourceMeasureCreatedAt (orders-definition)))))
+
+(deftest ^:parallel dimensionForColumn-test
+  (let [definition (orders-definition)
+        column     (created-at-column (lib-metric.js/toQuery definition))]
+    (testing "the dimension mapped to the column itself, not the one that reaches the field over a foreign key"
+      (is (= dimension-id
+             (:id (lib-metric.js/dimensionForColumn definition column)))))
+    (testing "nil when no dimension is mapped to the column"
+      (is (nil? (lib-metric.js/dimensionForColumn definition (assoc column :id 71)))))))
+
+(deftest ^:parallel sourceMeasureHasRequiredFilter-test
+  (testing "true for a Measure of a Table with a required filter"
+    (is (true? (lib-metric.js/sourceMeasureHasRequiredFilter (orders-definition)))))
+  (testing "false for a Measure of a Table with none, without reading the Measure's definition"
+    (let [metadata (orders-metadata)
+          _        (js-delete (aget metadata "tables" "7") "required_filter_field_id")
+          _        (aset metadata "measures" "99" "definition" #js {})
+          provider (lib-metric.js/metadataProvider metadata)]
+      (is (false? (lib-metric.js/sourceMeasureHasRequiredFilter
+                   (lib-metric.js/fromMeasureMetadata provider (lib-metric.js/measureMetadata provider 99))))))))

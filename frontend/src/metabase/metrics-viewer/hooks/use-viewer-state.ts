@@ -1,7 +1,7 @@
 import { useDisclosure } from "@mantine/hooks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { measureApi, metricApi, segmentApi } from "metabase/api";
+import { measureApi, metricApi, segmentApi, tableApi } from "metabase/api";
 import { selectMetricMetadataProvider } from "metabase/metadata-store";
 import { useDispatch, useStore } from "metabase/redux";
 import { useLocation } from "metabase/router";
@@ -42,6 +42,7 @@ import {
 } from "../utils";
 import { computeMetricSlots } from "../utils/metric-slots";
 import { remapDimensionMappings } from "../utils/remap-dimension-mappings";
+import { withRequiredFilterDefault } from "../utils/required-filter";
 
 import { useViewerDerivedData } from "./use-viewer-derived-data";
 import { type LoadSourcesRequest, useViewerUrl } from "./use-viewer-url";
@@ -78,12 +79,21 @@ async function loadMeasureDefinition(
   if (!result.data) {
     throw new Error(`Failed to load measure ${measureId}`);
   }
+  const { table } = result.data;
+  if (table?.required_filter_field_id != null) {
+    // Lib finds no violation of the rule without the fields of the Table.
+    await dispatch(
+      tableApi.endpoints.getTableQueryMetadata.initiate({ id: table.id }),
+    );
+  }
   const provider = selectMetricMetadataProvider(getState());
   const meta = LibMetric.measureMetadata(provider, measureId);
   if (!meta) {
     throw new Error(`Measure ${measureId} not found in metadata`);
   }
-  return LibMetric.fromMeasureMetadata(provider, meta);
+  return withRequiredFilterDefault(
+    LibMetric.fromMeasureMetadata(provider, meta),
+  );
 }
 
 export function useViewerState(): UseViewerStateResult {

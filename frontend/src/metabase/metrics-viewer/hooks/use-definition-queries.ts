@@ -43,6 +43,7 @@ import {
   findStandaloneSlot,
 } from "../utils/metric-slots";
 import { parseExpression } from "../utils/parse-expression";
+import { getRequiredFilterViolation } from "../utils/required-filter";
 
 export interface UseDefinitionQueriesResult {
   resultsByEntityIndex: Map<number, Dataset>;
@@ -95,6 +96,7 @@ function buildArithmeticRequest(
   const leafRefs = new Map<number, ExpressionRef>();
   const projections: TypedProjection[] = [];
   const filters: InstanceFilter[] = [];
+  let hasRequiredFilterViolation = false;
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
@@ -123,6 +125,8 @@ function buildArithmeticRequest(
     }
 
     modifiedDefinitionsBySlotIndex.set(slotIndex, modifiedDefinition);
+    hasRequiredFilterViolation ||=
+      getRequiredFilterViolation(modifiedDefinition) != null;
 
     const uuid = `leaf-${i}`;
     const metricId = LibMetric.sourceMetricId(modifiedDefinition);
@@ -154,6 +158,10 @@ function buildArithmeticRequest(
         filter: f.filter,
       })),
     );
+  }
+
+  if (hasRequiredFilterViolation) {
+    return;
   }
 
   const expr = parseExpression(tokens, leafRefs);
@@ -209,11 +217,13 @@ function buildQueryItems(
       if (!modifiedDefinition) {
         return;
       }
-      const jsDefinition = toJsDefinition(modifiedDefinition);
-      datasetRequestsByEntityIndex.set(entityIndex, {
-        definition: jsDefinition,
-      });
       modifiedDefinitionsBySlotIndex.set(slot.slotIndex, modifiedDefinition);
+      if (getRequiredFilterViolation(modifiedDefinition)) {
+        return;
+      }
+      datasetRequestsByEntityIndex.set(entityIndex, {
+        definition: toJsDefinition(modifiedDefinition),
+      });
     }
 
     if (isExpressionEntry(entity)) {
@@ -260,7 +270,11 @@ export function useDefinitionQueries(
         return [];
       }
       const effectiveEntry = getEffectiveDefinitionEntry(entity, definitions);
-      if (!effectiveEntry.definition || !entryHasBreakout(effectiveEntry)) {
+      if (
+        !effectiveEntry.definition ||
+        !entryHasBreakout(effectiveEntry) ||
+        getRequiredFilterViolation(effectiveEntry.definition)
+      ) {
         return [];
       }
 

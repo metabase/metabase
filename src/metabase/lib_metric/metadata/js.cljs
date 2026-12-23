@@ -62,7 +62,8 @@
           raw-obj (or (object-get measure-obj "_plainObject") measure-obj)
           parsed  (-> (js->clj raw-obj :keywordize-keys true)
                       (update-keys u/->kebab-case-en))]
-      (assoc parsed :lib/type :metadata/measure))))
+      (cond-> (assoc parsed :lib/type :metadata/measure)
+        (:dimension-mappings parsed) (update :dimension-mappings #(mapv u/normalize-map %))))))
 
 (defn- parse-measures
   "Parse all measures from JS metadata object.
