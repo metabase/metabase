@@ -906,6 +906,11 @@
     ;; DEFAULTS TO TRUE
     :date-arithmetics
     ;;
+    ;; Can the amount in `:datetime-add` and `:datetime-subtract` be an expression, like a column, rather than
+    ;; just a literal integer? A `:sql` driver that says yes accepts a HoneySQL form as the `amount` in
+    ;; [[metabase.driver.sql.query-processor/add-interval-honeysql-form]]. (default: false)
+    :date-arithmetics/expression-amount
+    ;;
     ;; Does the driver support the :now function
     :now
     ;;

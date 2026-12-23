@@ -7,6 +7,11 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 ## Metabase 0.67.0
 
+- `:date-arithmetics/expression-amount` -- new driver feature: the amount in `:datetime-add` and `:datetime-subtract`
+  can be an expression, like a column, rather than just a literal integer. Defaults to `false`. For a `:sql` driver
+  that supports it, `metabase.driver.sql.query-processor/add-interval-honeysql-form` must accept a HoneySQL form as
+  its `amount`, and return null when the amount is null. Drivers that don't support it still get only numbers.
+
 - `:row-generators` -- new driver feature: the driver can compile a stage whose source is a `:source-sequence`,
   the integers 0 to `:count` - 1 in one column. Defaults to `false`. A `:sql` driver that supports it implements
   `metabase.driver.sql.query-processor/sequence->honeysql` `[driver row-count column-name]`, a new multimethod with no
