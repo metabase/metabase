@@ -26,21 +26,30 @@
                                  :function {:name "record_table_name" :arguments "{\"table_name\": \"orders\"}"}}]}
    :finish_reason "tool_calls"})
 
+(defn- as-if-auto
+  "Answers a request as a model does when nothing forces the tool call: only the prompt that asks for it gets one."
+  [{[{:keys [content]}] :messages}]
+  (if (re-find #"table name" content)
+    tool-call
+    {:message {:content "Hello!" :tool_calls []} :finish_reason "stop"}))
+
 (defn- no-model-list []
   (throw (ex-info "clj-http: status 404" {:status 404 :body "Not Found"})))
 
 (defn- connect!
   "Run the connect-time listing against a stubbed server, returning the listing and the models the checks named.
 
-  The stub's `GET /models` answers `(models-response)`, and its chat completions answer `(choice request-body)`."
-  [models-response choice & {:keys [model] :or {model "gpt-oss-120b"}}]
+  The stub's `GET /models` answers `(models-response)`, and its chat completions answer `(choice request-body)`, with
+  `fingerprint` as their `system_fingerprint`."
+  [models-response choice & {:keys [model fingerprint] :or {model "gpt-oss-120b"}}]
   (let [checked (atom [])]
     (mt/with-dynamic-fn-redefs [http/request (fn [{:keys [url body]}]
                                                (if (re-find #"/models$" (str url))
                                                  (models-response)
                                                  (let [request (json/decode+kw (str body))]
                                                    (swap! checked conj (:model request))
-                                                   {:status 200, :body {:choices [(choice request)]}})))]
+                                                   {:status 200, :body {:choices            [(choice request)]
+                                                                        :system_fingerprint fingerprint}})))]
       {:listing (openai-compatible/list-models {:credentials (assoc credentials :model-id model)
                                                 :model       model
                                                 :probe?      true})
@@ -85,14 +94,11 @@
          clojure.lang.ExceptionInfo
          #"^gpt-oss-120b answered with text instead of calling a tool. Check that the server supports tool calling"
          (connect! no-model-list (constantly {:message {:content "Orders it is." :tool_calls []} :finish_reason "stop"})))))
-  (testing "a server that ignores tool_choice, as Ollama does"
+  (testing "Ollama, which has a provider of its own"
     (is (thrown-with-msg?
          clojure.lang.ExceptionInfo
-         #"^The server answered with text when tool_choice required a tool call\. If this is an Ollama server, add an Ollama provider instead\.$"
-         (connect! no-model-list (fn [{[{:keys [content]}] :messages}]
-                                   (if (re-find #"table name" content)
-                                     tool-call
-                                     {:message {:content "Hello!" :tool_calls []} :finish_reason "stop"}))))))
+         #"^This is an Ollama server, which ignores a forced tool call\. Add an Ollama provider instead\.$"
+         (connect! no-model-list as-if-auto :fingerprint "fp_ollama"))))
   (testing "a model ID the server doesn't serve keeps the server's own reason"
     (mt/with-dynamic-fn-redefs [http/request (fn [_]
                                                (throw (ex-info "clj-http: status 404"
@@ -170,6 +176,20 @@
          #"HTTP 500"
          (connect-with-forced-call-rejected! "prod-smart" 500)))))
 
+(deftest connect-through-a-gateway-that-replaces-forced-calls-test
+  (testing "a gateway that turns `required` into `auto`, as LiteLLM's drop_params does, connects without forced calls"
+    (is (= {vllm/reasoning-config-key "false", :forced-tool-calls "false"}
+           (get-in (connect! no-model-list as-if-auto :model "prod-smart") [:listing :connection-info]))))
+  (testing "its model still has to accept a tool result"
+    (is (thrown-with-msg?
+         clojure.lang.ExceptionInfo
+         #"reasoning_content must be passed back"
+         (connect! no-model-list
+                   (fn [{:keys [messages] :as request}]
+                     (if (= "tool" (:role (last messages)))
+                       (throw (ex-info "rejected" {:status 400, :body "reasoning_content must be passed back"}))
+                       (as-if-auto request))))))))
+
 (defn- sent-tool-choice [model & {:as opts}]
   (:tool_choice (sent-body openai-compatible/openai-compatible (assoc opts :model model))))
 
@@ -218,6 +238,19 @@
                                    :model      "claude-opus-5-5"
                                    :schema     answer-schema
                                    :max-tokens 512))))))
+
+(deftest chat-token-cap-test
+  (testing "a chat turn on a Claude model sends the cap that Anthropic's API requires, and others send none"
+    (doseq [[model cap] {"claude-opus-5-5"                                   32000
+                         "@anthropic-prod/claude-opus-4-1"                   32000
+                         "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1" 32000
+                         "anthropic/claude-3-5-sonnet-20241022"              nil
+                         "org/Qwen3-14B-Claude-Opus-5.5-Distill"             nil
+                         "gpt-oss-120b"                                      nil}]
+      (testing model
+        (is (= cap (:max_tokens (sent-body openai-compatible/openai-compatible :model model)))))))
+  (testing "a caller's own cap is kept"
+    (is (= 4096 (:max_tokens (sent-body openai-compatible/openai-compatible :model "claude-opus-5-5" :max-tokens 4096))))))
 
 (deftest chat-request-test
   (testing "a chat turn goes to the connection's server, with its key and vLLM's timeout"

@@ -8,6 +8,7 @@
    [clojure.string :as str]
    [metabase.metabot.self.adapter :as adapter]
    [metabase.metabot.self.claude :as claude]
+   [metabase.metabot.self.core :as core]
    [metabase.metabot.self.openai.chat-completions :as chat-completions]
    [metabase.metabot.self.vllm :as vllm]
    [metabase.util :as u]
@@ -16,14 +17,27 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- rejects-forced-calls?
-  "Whether `model` is a Claude model that rejects a forced tool call.
-  Its ID can carry a gateway's prefix, as in `bedrock/global.anthropic.claude-opus-5-5`."
+(defn- without-gateway-prefix
+  "The lower-case `model` ID, less a gateway's prefix when a Claude model's ID follows it.
+  `bedrock/global.anthropic.claude-opus-5-5` gives `claude-opus-5-5`."
   [model]
   ;; Only `/` and `.` end a prefix: `qwen3-14b-claude-opus-5.5-distill` is not a Claude model.
   ;; The match is greedy because a gateway's own name can start with `claude-` too.
-  (let [claude-id (str/replace (u/lower-case-en model) #"^.*[/.](?=claude-)" "")]
-    (not (claude/model-supports-forced-tool-choice? claude-id))))
+  (str/replace (u/lower-case-en model) #"^.*[/.](?=claude-)" ""))
+
+(defn- rejects-forced-calls?
+  "Whether `model` is a Claude model that rejects a forced tool call."
+  [model]
+  (not (claude/model-supports-forced-tool-choice? (without-gateway-prefix model))))
+
+(defn- default-max-tokens
+  "The `max_tokens` for a call to `model` whose caller gives none, or nil to send none.
+
+  Anthropic's API requires one, and some gateways, such as Portkey, pass the request on without adding it."
+  [model]
+  ;; Claude 3 and older put the version first, as in `claude-3-5-sonnet`, and some reject a cap this high.
+  (when (re-find #"^claude-[a-z]+-\d" (without-gateway-prefix model))
+    core/chat-max-output-tokens))
 
 (def ^:private server
   (vllm/server
@@ -38,7 +52,7 @@
     :reasoning-as-text       #(tru "{0} writes its reasoning into its answers, where it would show up in Metabot''s replies. Use a model or server setting that returns reasoning separately." %)
     :invalid-tool-arguments  #(tru "{0} returned a tool call whose arguments are not valid JSON. Check that the server supports tool calling for this model." %)
     :answered-with-text      #(tru "{0} answered with text instead of calling a tool. Check that the server supports tool calling for this model." %)
-    :forced-call-ignored     #(tru "The server answered with text when tool_choice required a tool call. If this is an Ollama server, add an Ollama provider instead.")
+    :forced-call-ignored     #(tru "This is an Ollama server, which ignores a forced tool call. Add an Ollama provider instead.")
     :connection-test-timeout #(tru "The server did not answer the connection test within {0}ms. A server this slow to answer a short prompt can''t run Metabot." %)
     :request-timeout         #(tru "The server did not respond within {0}ms. Check that it is not overloaded." %)
     :stopped-responding      #(tru "The server stopped responding after {0}ms. Try again, or use a faster model." %)
@@ -106,5 +120,8 @@
 
 (defn openai-compatible
   "Call an OpenAI-compatible server's Chat Completions API, return AISDK stream."
-  [opts]
-  (eduction (openai-compatible->aisdk-chunks-xf) (chat-completions/usage-once (vllm/server-raw server opts))))
+  [{:keys [model max-tokens] :as opts}]
+  (let [max-tokens (or max-tokens (some-> model default-max-tokens))]
+    (eduction (openai-compatible->aisdk-chunks-xf)
+              (chat-completions/usage-once
+               (vllm/server-raw server (cond-> opts max-tokens (assoc :max-tokens max-tokens)))))))

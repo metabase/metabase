@@ -81,8 +81,8 @@
 
   - `:rejects-forced-calls?` takes a model ID and says whether that model is known to reject one.
     By default no model is.
-  - `:allow-unforced?` says whether [[preflight!]] accepts a model that turns out to reject one.
-    By default it doesn't."
+  - `:allow-unforced?` says whether [[preflight!]] accepts a model that turns out to reject one, or a gateway that
+    asks for the tool with `auto` instead. By default it doesn't."
   [spec :- adapter/ProviderSpec
    copy :- Copy
    {:keys [temperature? allow-unforced? rejects-forced-calls?]
@@ -269,8 +269,8 @@
                 :error-code  :vllm-preflight-failed}))
 
 (defn- probe-chat!
-  "Run one non-streaming Chat Completions turn against `model` and return the first choice. The
-  `finish_reason` is part of the return value because a generation truncated at
+  "Run one non-streaming Chat Completions turn against `model` and return the first choice, with the reply's
+  `:system_fingerprint`. The `finish_reason` is part of the return value because a generation truncated at
   [[adapter/probe-max-tokens]] and a server that will not call tools both produce empty `tool_calls`."
   [{:keys [provider temperature?]} req model tool-choice messages]
   (let [res (adapter/request! provider
@@ -285,7 +285,7 @@
                                                                     :max_tokens  adapter/probe-max-tokens}
                                                              temperature? (assoc :temperature 0))))
                               (probe-timeouts))]
-    (get-in res [:body :choices 0])))
+    (assoc (get-in res [:body :choices 0]) :system_fingerprint (get-in res [:body :system_fingerprint]))))
 
 (defn- check-context-budget!
   [copy {:keys [id max_model_len]}]
@@ -349,7 +349,7 @@
 
   Returns whether the model takes a forced tool call."
   [{:keys [copy allow-unforced? rejects-forced-calls?] :as server} req model]
-  (let [{:keys [message finish_reason] :as choice}
+  (let [{:keys [message finish_reason system_fingerprint] :as choice}
         (if (rejects-forced-calls? model)
           ::rejected
           (try
@@ -359,12 +359,18 @@
               ;; reported first. So when only this one is refused, the server objects to forcing the call.
               (if (and allow-unforced? (contains? #{400 404 422} (:status (ex-data e))))
                 ::rejected
-                (throw e)))))]
+                (throw e)))))
+        ;; LiteLLM with `drop_params` on changes `required` to `auto`, so the model answers this prompt with text.
+        ;; Ollama ignores `tool_choice` too, but has a provider of its own that can force a call.
+        ignored? (and allow-unforced?
+                      (= "stop" finish_reason)
+                      (empty? (:tool_calls message))
+                      (not= "fp_ollama" system_fingerprint))]
     (cond
       ;; Some models that reject a forced call also reject a tool result that comes back without their reasoning, and
       ;; would fail every chat after its first tool call. DeepSeek's thinking mode does:
       ;; https://api-docs.deepseek.com/guides/thinking_mode
-      (= ::rejected choice)
+      (or (= ::rejected choice) ignored?)
       (do (probe-chat! server req model "auto" tool-result-messages)
           false)
 
