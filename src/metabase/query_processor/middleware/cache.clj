@@ -9,6 +9,8 @@
   about how the cache backends themselves."
   (:refer-clojure :exclude [get-in])
   (:require
+   [buddy.core.codecs :as codecs]
+   [buddy.core.hash :as buddy-hash]
    [clojure.string :as str]
    [java-time.api :as t]
    [medley.core :as m]
@@ -24,8 +26,10 @@
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.util :as qp.util]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [get-in]])
@@ -359,6 +363,14 @@
           (fn [metadata]
             (save-results-xform start-time-ns metadata query-hash cache-strategy (rff metadata)))))))
 
+(mu/defn- cache-hash :- bytes?
+  "The hash that keys the cached results of `query`: its query hash, and in a worktree the tables it has copies of too."
+  [query :- ::qp.schema/any-query]
+  (let [query-hash (qp.util/query-hash query)]
+    (if-let [remapping-key (table-remapping/cache-key (:database query))]
+      (buddy-hash/sha3-256 (str (codecs/bytes->hex query-hash) (json/encode remapping-key)))
+      query-hash)))
+
 (mu/defn- run-query-with-cache :- :any
   [qp                                                 :- fn?
    {:keys [cache-strategy middleware], :as query} :- ::qp.schema/any-query
@@ -366,7 +378,7 @@
   ;; Query will already have `info.hash` if it's a userland query. It's not the same hash, because this is calculated
   ;; after normalization, instead of before. This is necessary to make caching work properly with sandboxed users, see
   ;; #14388.
-  (let [query-hash      (qp.util/query-hash query)
+  (let [query-hash      (cache-hash query)
         ignore-cache?   (:ignore-cached-results? middleware)
         [status result] (maybe-serve-cached-results ignore-cache? query-hash cache-strategy rff)]
     (analytics/inc! :metabase-query-processor/cache-lookups
