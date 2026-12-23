@@ -1,9 +1,9 @@
-import type { BaseEntityId, HttpAction } from "metabase-types/api";
+import type { BaseEntityId, HttpAction, HttpService } from "metabase-types/api";
 
 import { createMockEntityId } from "./entity-id";
 import { createMockUserInfo } from "./user";
 
-/** The entity id of the service that [[createMockHttpAction]] names. */
+/** The entity id of [[createMockHttpService]]'s service, which [[createMockHttpAction]] names. */
 const MOCK_HTTP_SERVICE_ENTITY_ID: BaseEntityId = createMockEntityId(
   "crmservicehttpaction1",
 );
@@ -30,4 +30,27 @@ export const createMockHttpAction = ({
   },
   ...opts,
   type: "http_action",
+});
+
+export const createMockHttpService = (
+  opts?: Partial<HttpService>,
+): HttpService => ({
+  id: 1,
+  entity_id: MOCK_HTTP_SERVICE_ENTITY_ID,
+  name: "CRM",
+  description: null,
+  builtin: null,
+  secrets: [{ name: "crm_api_token", allowed_hosts: ["https://crm.acme.com"] }],
+  variables: [{ name: "crm_base_url" }],
+  request: {
+    url: "{{variables.crm_base_url}}",
+    headers: { Authorization: "Bearer {{secrets.crm_api_token}}" },
+  },
+  response: null,
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+  action_count: 0,
+  status: "ok",
+  status_reasons: [],
+  ...opts,
 });

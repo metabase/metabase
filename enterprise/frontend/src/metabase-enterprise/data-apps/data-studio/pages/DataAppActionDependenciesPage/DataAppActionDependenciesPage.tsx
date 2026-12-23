@@ -1,6 +1,6 @@
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { DependencyGraphTab } from "metabase/common/data-studio/components/DependencyGraphTab";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
-import { ActionDependenciesContent } from "metabase/data-studio/actions/components/ActionDependenciesContent";
 import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
@@ -21,9 +21,9 @@ export function DataAppActionDependenciesPage() {
   return (
     <PageContainer data-testid="data-app-action-dependencies">
       <DataAppActionHeader app={app} action={action} />
-      <ActionDependenciesContent
-        action={action}
+      <DependencyGraphTab
         baseUrl={Urls.dataStudioDataAppActionDependencies(app.slug, action.id)}
+        entry={{ id: action.id, type: "action" }}
       />
     </PageContainer>
   );

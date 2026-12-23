@@ -22,7 +22,10 @@ import { getDataStudioTransformRoutes } from "metabase/transforms/routes";
 import { canAccessTransforms } from "metabase/transforms/selectors";
 import * as Urls from "metabase/urls";
 
-import { getDataStudioActionRoutes } from "./actions/routes";
+import {
+  getDataStudioActionRoutes,
+  getDataStudioServiceRoutes,
+} from "./actions/routes";
 import { getDataStudioMetadataRoutes } from "./data-model/routes";
 import { getDataStudioGlossaryRoutes } from "./glossary/routes";
 import { GuidePage } from "./guide/pages/GuidePage/GuidePage";
@@ -123,6 +126,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           {getDataStudioSnippetRoutes()}
           {PLUGIN_DATA_TESTING.getDataStudioTestFixtureRoutes()}
           {getDataStudioActionRoutes(IsAdmin)}
+          {getDataStudioServiceRoutes(IsAdmin)}
           {PLUGIN_DATA_APPS.isEnabled ? (
             PLUGIN_DATA_APPS.getDataStudioRoutes(IsAdmin)
           ) : (

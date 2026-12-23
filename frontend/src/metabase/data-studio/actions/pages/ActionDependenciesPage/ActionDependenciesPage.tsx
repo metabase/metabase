@@ -1,9 +1,9 @@
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { DependencyGraphTab } from "metabase/common/data-studio/components/DependencyGraphTab";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
-import { ActionDependenciesContent } from "../../components/ActionDependenciesContent";
 import { ActionHeader } from "../../components/ActionHeader";
 import { useRouteAction } from "../../hooks/use-route-action";
 
@@ -21,9 +21,9 @@ export function ActionDependenciesPage() {
   return (
     <PageContainer data-testid="action-dependencies">
       <ActionHeader action={action} />
-      <ActionDependenciesContent
-        action={action}
+      <DependencyGraphTab
         baseUrl={Urls.dataStudioActionDependencies(action.id)}
+        entry={{ id: action.id, type: "action" }}
       />
     </PageContainer>
   );

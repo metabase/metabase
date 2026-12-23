@@ -4,17 +4,21 @@ import {
   buildCollectionTreeChildren,
   buildCollectionTreeNode,
 } from "metabase/data-studio/common/utils";
+import { PLUGIN_DATA_APPS } from "metabase/plugins";
 import type {
   Collection,
   CollectionId,
-  WritebackAction,
+  DataActionListItem,
 } from "metabase-types/api";
+import { isHttpAction } from "metabase-types/guards";
 
-function createActionNode(action: WritebackAction): TreeItem {
+function createActionNode(action: DataActionListItem): TreeItem {
   return {
     id: `action:${action.id}`,
     name: action.name,
-    icon: "bolt",
+    ...(isHttpAction(action)
+      ? PLUGIN_DATA_APPS.decorateHttpActionRow(action)
+      : { icon: "bolt" }),
     model: "action",
     data: {
       id: action.id,
@@ -30,11 +34,11 @@ function createActionNode(action: WritebackAction): TreeItem {
 }
 
 function isDataAction(
-  action: WritebackAction,
+  action: DataActionListItem,
   collectionIds: Set<CollectionId>,
 ) {
   return (
-    action.model_id == null &&
+    (isHttpAction(action) || action.model_id == null) &&
     (action.collection_id == null || collectionIds.has(action.collection_id))
   );
 }
@@ -45,7 +49,7 @@ function isDataAction(
  */
 export function buildActiveActionTree(
   actionCollections: Collection[],
-  actions: WritebackAction[],
+  actions: DataActionListItem[],
 ): TreeItem[] {
   if (!actionCollections.some(isRootCollection)) {
     return [];
@@ -71,7 +75,7 @@ export function buildActiveActionTree(
  */
 export function buildArchivedActionTree(
   archivedCollections: Collection[],
-  archivedActions: WritebackAction[],
+  archivedActions: DataActionListItem[],
   activeCollections: Collection[],
 ): TreeItem[] {
   const collectionIds = new Set(

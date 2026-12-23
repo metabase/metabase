@@ -78,6 +78,7 @@ export const ENTERPRISE_TAG_TYPES = [
   "data-test-run",
   "test-suite",
   "test-suite-run",
+  "http-action-service",
 ] as const;
 
 export type EnterpriseTagType = TagType | (typeof ENTERPRISE_TAG_TYPES)[number];

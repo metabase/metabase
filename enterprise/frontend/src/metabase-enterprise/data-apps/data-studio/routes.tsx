@@ -100,12 +100,7 @@ export function getDataStudioDataAppRoutes(IsAdmin: ComponentType) {
           <Route
             path=":slug/actions/:actionId/dependencies"
             lazy={actionDependenciesPage}
-          >
-            <Route
-              index
-              element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />}
-            />
-          </Route>
+          />
         )}
       </Route>
     </Route>
