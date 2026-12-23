@@ -19,6 +19,7 @@ import {
   Button,
   Flex,
   Group,
+  Icon,
   Select,
   type SelectProps,
   Stack,
@@ -26,8 +27,6 @@ import {
 } from "metabase/ui";
 import { getRemappings } from "metabase-lib/v1/queries/utils/field";
 import type { Database, Field, FieldId, FieldValue } from "metabase-types/api";
-
-import SubInputIllustration from "../../../illustrations/sub-input.svg?component";
 
 import {
   type ChangeOptions,
@@ -288,7 +287,13 @@ export const RemappingPicker = ({
       {isFkMapping && (
         <>
           <Flex ml={rem(12)}>
-            <SubInputIllustration />
+            <Icon
+              name="sub_input"
+              width={2}
+              height={16}
+              color="border-neutral"
+              aria-hidden
+            />
           </Flex>
 
           {fkTargetTable && disabled && (

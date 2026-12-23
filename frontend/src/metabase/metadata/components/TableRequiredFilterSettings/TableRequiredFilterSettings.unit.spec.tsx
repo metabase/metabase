@@ -14,7 +14,9 @@ import { getLastRequestBody } from "metabase/metadata/pages/shared/tests/setup-d
 import { defer } from "metabase/utils/promise";
 import type {
   Field,
+  FieldId,
   Table,
+  TableId,
   TableRequiredFilterDefault,
 } from "metabase-types/api";
 import {
@@ -26,11 +28,11 @@ import {
 
 import { TableRequiredFilterSettings } from "./TableRequiredFilterSettings";
 
-const TABLE_ID = 1;
+const TABLE_ID: TableId = 1;
 const PUT_ROUTE = `table-${TABLE_ID}-put`;
 
 function mockField(
-  id: number,
+  id: FieldId,
   displayName: string,
   effectiveType: Field["effective_type"],
   opts?: Partial<Field>,
@@ -452,7 +454,9 @@ describe("TableRequiredFilterSettings", () => {
         "placeholder",
         "Deleted At (inactive)",
       );
-      expect(getDefaultValueButton()).toHaveTextContent("Previous 30 days");
+      expect(getDefaultValueButton()).toHaveTextContent(
+        "Deleted At is in the previous 30 days",
+      );
     });
   });
 
@@ -625,7 +629,9 @@ describe("TableRequiredFilterSettings", () => {
       });
 
       const button = getDefaultValueButton();
-      expect(button).toHaveTextContent("Previous 30 seconds");
+      expect(button).toHaveTextContent(
+        "Created At is in the previous 30 seconds",
+      );
       expect(button).not.toHaveTextContent("No default value");
 
       await userEvent.click(button);
@@ -655,7 +661,7 @@ describe("TableRequiredFilterSettings", () => {
       });
 
       expect(getDefaultValueButton()).toHaveAccessibleName(
-        "Default value (optional) Previous 30 days",
+        "Default value (optional) Created At is in the previous 30 days",
       );
     });
 

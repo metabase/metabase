@@ -37,8 +37,6 @@ import type {
   TableRequiredFilterDefault,
 } from "metabase-types/api";
 
-import SubInputIllustration from "../illustrations/sub-input.svg?component";
-
 import { useRequiredFilterUpdateHandlers } from "./use-required-filter-update-handlers";
 import {
   type RequiredFieldState,
@@ -81,16 +79,16 @@ export function TableRequiredFilterSettings({
   const fieldId = table.required_filter_field_id;
   const isFieldInTable = table.fields?.some((field) => field.id === fieldId);
   const {
-    currentData: inactiveField,
-    error: inactiveFieldError,
-    isFetching: isInactiveFieldFetching,
-    refetch: refetchInactiveField,
+    currentData: missingField,
+    error: missingFieldError,
+    isFetching: isMissingFieldFetching,
+    refetch: refetchMissingField,
   } = useGetFieldQuery(
     fieldId != null && !isFieldInTable ? { id: fieldId } : skipToken,
   );
   const fieldState = getRequiredFieldState(table, {
-    data: inactiveField,
-    error: isInactiveFieldFetching ? undefined : inactiveFieldError,
+    data: missingField,
+    error: isMissingFieldFetching ? undefined : missingFieldError,
   });
   const {
     isUpdating,
@@ -101,7 +99,7 @@ export function TableRequiredFilterSettings({
 
   const hasDefaultValueRow =
     fieldState.type === "on" || fieldState.type === "off";
-  const segments = table.segments ?? [];
+  const segments = useMemo(() => table.segments ?? [], [table.segments]);
 
   return (
     <Stack gap="xl">
@@ -112,12 +110,18 @@ export function TableRequiredFilterSettings({
           disabled={disabled}
           isUpdating={isUpdating}
           onChange={handleFieldChange}
-          onRetry={refetchInactiveField}
+          onRetry={refetchMissingField}
         />
         {hasDefaultValueRow && (
           <>
             <Flex ml={rem(12)}>
-              <SubInputIllustration />
+              <Icon
+                name="sub_input"
+                width={2}
+                height={16}
+                color="border-neutral"
+                aria-hidden
+              />
             </Flex>
             <Box pl="lg">
               <DefaultValueInput
@@ -164,7 +168,17 @@ function RequiredFieldSelect({
   onChange,
   onRetry,
 }: RequiredFieldSelectProps) {
-  const fields = getSelectableFields(table);
+  const fields = useMemo(() => getSelectableFields(table), [table]);
+  const selectData = useMemo(
+    () => [
+      { value: NONE, label: t`No required field` },
+      ...fields.map((field) => ({
+        value: String(field.id),
+        label: field.display_name,
+      })),
+    ],
+    [fields],
+  );
   const { value, placeholder, error, loadErrorMessage, icon, isLoading } =
     getRequiredFieldSelectDisplay(fieldState);
 
@@ -176,13 +190,7 @@ function RequiredFieldSelect({
         aria-busy={isUpdating || undefined}
         label={t`Required field`}
         description={t`New questions on this table must filter on this field. Existing questions are not changed.`}
-        data={[
-          { value: NONE, label: t`No required field` },
-          ...fields.map((field) => ({
-            value: String(field.id),
-            label: field.display_name,
-          })),
-        ]}
+        data={selectData}
         value={value}
         placeholder={placeholder}
         error={error}
@@ -304,8 +312,7 @@ function DefaultValueInput({
       ? getDefaultValueDisplayName(value, queryContext)
       : undefined;
   const canClear = value !== null && !disabled && !isUpdating;
-  const canOpen =
-    !disabled && !isUpdating && (isRelativeDate || queryContext !== undefined);
+  const canOpen = !disabled && !isUpdating && queryContext !== undefined;
   const isDropdownOpen = isOpen && canOpen;
   const leftIcon = isRelativeDate
     ? "calendar"
@@ -373,22 +380,22 @@ function DefaultValueInput({
           </Input>
         </Popover.Target>
         <Popover.Dropdown p={isRelativeDate ? undefined : 0}>
-          {isRelativeDate ? (
-            <RelativeDateDefaultPicker
-              value={value}
-              displayName={displayName}
-              onChange={handleSelectDefault}
-              onClose={() => setIsOpen(false)}
-            />
-          ) : (
-            queryContext !== undefined && (
+          {queryContext !== undefined &&
+            (isRelativeDate ? (
+              <RelativeDateDefaultPicker
+                value={value}
+                queryContext={queryContext}
+                displayName={displayName}
+                onChange={handleSelectDefault}
+                onClose={() => setIsOpen(false)}
+              />
+            ) : (
               <FilterDefaultPicker
                 value={value}
                 queryContext={queryContext}
                 onChange={handleSelectDefault}
               />
-            )
-          )}
+            ))}
         </Popover.Dropdown>
       </Popover>
     </Input.Wrapper>
@@ -397,6 +404,7 @@ function DefaultValueInput({
 
 interface RelativeDateDefaultPickerProps {
   value: TableRequiredFilterDefault | null;
+  queryContext: TableFieldQueryContext;
   displayName?: string;
   onChange: (value: TableRequiredFilterDefault) => void;
   onClose: () => void;
@@ -404,11 +412,13 @@ interface RelativeDateDefaultPickerProps {
 
 function RelativeDateDefaultPicker({
   value,
+  queryContext,
   displayName,
   onChange,
   onClose,
 }: RelativeDateDefaultPickerProps) {
-  const pickerValue = value !== null ? getPickerValue(value) : undefined;
+  const pickerValue =
+    value !== null ? getPickerValue(value, queryContext) : undefined;
   const isUnsupportedValue = value !== null && pickerValue === undefined;
 
   return (
@@ -420,7 +430,7 @@ function RelativeDateDefaultPicker({
       )}
       <RelativeDatePicker
         value={pickerValue}
-        availableUnits={[...DATE_PICKER_TRUNCATION_UNITS]}
+        availableUnits={DATE_PICKER_TRUNCATION_UNITS}
         availableDirections={AVAILABLE_DIRECTIONS}
         onChange={(nextValue) => onChange(getStoredDefault(nextValue))}
         onBack={onClose}
@@ -518,6 +528,16 @@ function DefaultSegmentSelect({
   const hasUnavailableSelectedSegment =
     selectedSegmentId !== null && !hasSelectedSegment;
   const hasNoSegments = segments.length === 0;
+  const selectData = useMemo(
+    () => [
+      { value: NONE, label: t`No default segment` },
+      ...segments.map((segment) => ({
+        value: String(segment.id),
+        label: segment.name,
+      })),
+    ],
+    [segments],
+  );
 
   const description = hasNoSegments ? (
     <>
@@ -572,13 +592,7 @@ function DefaultSegmentSelect({
         searchable
         allowDeselect={false}
         nothingFoundMessage={t`No matching segments`}
-        data={[
-          { value: NONE, label: t`No default segment` },
-          ...segments.map((segment) => ({
-            value: String(segment.id),
-            label: segment.name,
-          })),
-        ]}
+        data={selectData}
         value={selectValue}
         placeholder={
           hasUnavailableSelectedSegment ? t`Unavailable segment` : undefined
