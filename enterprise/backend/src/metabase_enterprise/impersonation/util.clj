@@ -21,6 +21,13 @@
        (throw (ex-info (str (tru "No current user found"))
                        {:status-code 403}))))))
 
+(defenterprise impersonation-enabled-for-db?
+  "Whether any group has a connection impersonation policy on the Database `db-or-id`, with the `:advanced-permissions`
+  feature available: the condition on which the query processor holds every native query there to one statement."
+  :feature :none
+  [db-or-id]
+  (impersonation.driver/impersonation-enabled-for-db? db-or-id))
+
 ;; TODO: this function should only return true if an impersonation policy is enforced for the user
 (defenterprise impersonated-user?
   "Returns a boolean if the current user is in a group that has a connection impersonation in place for any database.

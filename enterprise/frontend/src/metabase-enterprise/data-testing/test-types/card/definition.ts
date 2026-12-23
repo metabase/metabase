@@ -49,7 +49,7 @@ export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   getTypeLabel: () => t`Metric test`,
   getListLabel: () => t`Tests`,
   getRunDescription: () =>
-    t`Runs the query on the test data and checks the rows it returns. The real tables aren't touched.`,
+    t`Runs the query on the test data, in place of the tables it reads, and checks the rows it returns.`,
   SubjectLink: CardLink,
   TestDefinition: CardTestDefinition,
 };

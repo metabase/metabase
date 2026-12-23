@@ -49,7 +49,7 @@ export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   getTypeLabel: () => t`Transform test`,
   getListLabel: () => t`Transform tests`,
   getRunDescription: () =>
-    t`Runs the transform on the test data and checks its output. The real tables aren't touched.`,
+    t`Runs the transform on the test data, in place of the tables it reads, and checks its output.`,
   SubjectLink: TransformLink,
   TestDefinition: TransformTestDefinition,
 };

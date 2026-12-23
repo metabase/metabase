@@ -734,7 +734,8 @@
          ;; The default login stays the test login, which may change every table.
          (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (data-testing.test-util/writable-copy
                                                                                 (:details (mt/db)))}
-           (is (=? {:error-code "action-test.writable-default-login"}
+           (is (=? {:error-code "action-test.writable-default-login"
+                    :message    #"(?s)Action tests on this database require a read-only .*\(insert, update, delete\).*"}
                    (mt/user-http-request :crowberto :post 422 "ee/action-test" (body action-id))))
            (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
              (is (=? {:error-code "action-test.writable-default-login"}
@@ -762,7 +763,8 @@
        (mt/with-premium-features #{:transforms-testing}
          (testing "premise: a writable connection is saved on the database"
            (is (some? (:write_data_details (t2/select-one :model/Database :id (mt/id))))))
-         (is (=? {:error-code "action-test.shared-write-login"}
+         (is (=? {:error-code "action-test.shared-write-login"
+                  :message    "Action tests require a writable connection, which your plan does not include."}
                  (mt/user-http-request :crowberto :post 422 "ee/action-test" (body action-id))))
          (is (not (t2/exists? :model/ActionTest :action_id action-id))))))))
 

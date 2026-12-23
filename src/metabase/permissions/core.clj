@@ -132,6 +132,7 @@
   PathSchema
   check-revision-numbers
   impersonated-user?
+  impersonation-enabled-for-db?
   impersonation-enforced-for-db?
   log-permissions-changes
   routed-user?

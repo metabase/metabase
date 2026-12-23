@@ -142,6 +142,26 @@
           (is (= result (protocol/swap-tables graal dialect sql replacements)) "GraalPy")
           (is (= result (protocol/swap-tables java dialect sql replacements)) "Java"))))))
 
+(deftest statement-types-matches-graalpy-test
+  (testing "both parsers give the type of each statement, leaving out empty ones"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [[dialect sql expected] [["mysql" "DROP SCHEMA other" ["Drop"]]
+                                      ["mysql" "CREATE TABLE s.made AS SELECT id FROM s.src" ["Create"]]
+                                      ["postgres" "SELECT 1; SELECT 2" ["Select" "Select"]]
+                                      ["postgres" "SELECT 1; -- done" ["Select"]]
+                                      ["postgres" "SELECT 1;;" ["Select"]]
+                                      ["postgres" "SELECT id INTO made FROM src" ["Select"]]
+                                      ["postgres" "(SELECT 1) UNION (SELECT 2)" ["Union"]]
+                                      ["postgres" "INSERT INTO t VALUES (1); COMMIT" ["Insert" "Commit"]]
+                                      ["postgres" "UPDATE t SET a = 1; DELETE FROM t" ["Update" "Delete"]]
+                                      ["postgres" "ALTER TABLE t ADD COLUMN b INT" ["Alter"]]
+                                      ["postgres" "TRUNCATE t" ["TruncateTable"]]
+                                      ["postgres" "CALL p()" ["Command"]]]]
+        (testing (str dialect ": " sql)
+          (is (= expected (protocol/statement-types graal dialect sql)) "GraalPy")
+          (is (= expected (protocol/statement-types java dialect sql)) "Java"))))))
+
 (deftest unparsed-commands-matches-graalpy-test
   (testing "both parsers give the same command words for each unparsed_commands case"
     (let [graal (sql-parsing/parser :sqlglot)

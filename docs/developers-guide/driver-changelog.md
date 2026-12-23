@@ -6,6 +6,12 @@ nav: false
 
 # Driver Interface Changelog
 
+## Metabase 0.66.4
+
+- `metabase.driver/current-user-table-privileges`: data tests now read a database's default-login privileges only for
+  action tests. A method that takes no options, which gets an arity error, now gets only the action tests on its
+  databases refused.
+
 ## Metabase 0.66.0
 
 - `metabase.driver/current-user-table-privileges` and `metabase.driver.sql-jdbc.sync/current-user-table-privileges`
