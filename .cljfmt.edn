@@ -130,7 +130,7 @@
   potemkin/defrecord+                                                                         [[:block 2] [:inner 1]]
   potemkin/deftype+                                                                           [[:block 2] [:inner 1]]
   potemkin/import-vars                                                                        [[:default]]
-  recognitum.core/defchecks                                                                   [[:block 2] [:inner 1]]
+  recognitum.core/defchecks                                                                   [[:inner 0] [:inner 1]]
   recognitum.core/defproven                                                                   [[:block 2] [:inner 1]]
   taoensso.nippy/extend-freeze                                                                [[:inner 0]]
   taoensso.nippy/extend-thaw                                                                  [[:inner 0]]
