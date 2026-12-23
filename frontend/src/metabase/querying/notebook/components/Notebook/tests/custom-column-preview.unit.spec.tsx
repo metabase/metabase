@@ -1,21 +1,13 @@
 import { QueryStatus } from "@reduxjs/toolkit/query";
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import { useState } from "react";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupAdhocQueryEndpoint,
   setupDatabasesEndpoints,
 } from "__support__/server-mocks";
-import {
-  act,
-  mockGetBoundingClientRect,
-  renderWithProviders,
-  screen,
-  waitFor,
-  within,
-} from "__support__/ui";
+import { act, screen, waitFor, within } from "__support__/ui";
 import { Api } from "metabase/api";
 import { type Deferred, defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
@@ -26,7 +18,6 @@ import {
   SAMPLE_PROVIDER,
   createMetadataProvider,
 } from "metabase-lib/test-helpers";
-import Question from "metabase-lib/v1/Question";
 import type {
   Database,
   Dataset,
@@ -35,7 +26,6 @@ import type {
   RowValues,
 } from "metabase-types/api";
 import {
-  createMockCard,
   createMockColumn,
   createMockDataset,
   createMockField,
@@ -49,12 +39,16 @@ import {
 import { isObject } from "metabase-types/guards";
 
 import * as columnPreviewDataModule from "../../NotebookStep/NotebookStepPreview/CustomColumnPreview/column-preview-data";
-import { Notebook } from "../Notebook";
 
 import {
   createOrdersQueryWithExpressions,
   createSummarizedOrdersQuery,
 } from "./orders-fixtures";
+import {
+  getPreviewBodyRows,
+  getPreviewHeaders,
+  renderPreviewNotebook,
+} from "./preview-setup";
 
 registerVisualizations();
 
@@ -152,34 +146,9 @@ function setup({
   database = createSampleDatabase(),
   metadata = SAMPLE_METADATA,
 }: SetupOpts) {
-  const updateQuestion = jest.fn<void, [Question]>();
   setupDatabasesEndpoints([database]);
   setupAdhocQueryEndpoint(() => getDataset());
-  // the grid renders only the rows that fit its viewport
-  mockGetBoundingClientRect({ height: 1000 });
-
-  function StatefulNotebook() {
-    const [question, setQuestion] = useState(() =>
-      new Question(createMockCard(), metadata).setQuery(query),
-    );
-    return (
-      <Notebook
-        question={question}
-        reportTimezone="UTC"
-        isDirty={false}
-        isRunnable={false}
-        isResultDirty={false}
-        hasVisualizeButton={false}
-        runQuestionQuery={async () => undefined}
-        updateQuestion={async (question) => {
-          updateQuestion(question);
-          setQuestion(question);
-        }}
-      />
-    );
-  }
-
-  const { store } = renderWithProviders(<StatefulNotebook />);
+  const { store, updateQuestion } = renderPreviewNotebook({ query, metadata });
 
   /** Waits until the app has handled every answered request, as a late response needs. */
   async function waitForSettledRequests() {
@@ -209,18 +178,6 @@ function getReturnedColumnNames(query: Lib.Query, stageIndex: number) {
   return Lib.returnedColumns(query, stageIndex).map(
     (column) => Lib.displayInfo(query, stageIndex, column).displayName,
   );
-}
-
-async function getPreviewHeaders() {
-  const table = await screen.findByRole("grid", { name: "Preview" });
-  return within(table)
-    .getAllByTestId("header-cell")
-    .map((cell) => cell.textContent);
-}
-
-function getPreviewBodyRows() {
-  const table = screen.getByTestId("custom-column-preview-table");
-  return within(table).getAllByRole("row").slice(1);
 }
 
 describe("Notebook > custom column preview", () => {

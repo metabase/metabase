@@ -1,27 +1,18 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import { useState } from "react";
 
 import {
   setupAdhocQueryEndpoint,
   setupDatabasesEndpoints,
 } from "__support__/server-mocks";
-import {
-  act,
-  mockGetBoundingClientRect,
-  renderWithProviders,
-  screen,
-  waitFor,
-  within,
-} from "__support__/ui";
+import { act, screen, waitFor, within } from "__support__/ui";
 import type { ExpressionPartsPrinter } from "metabase/querying/expressions";
 import * as formatterModule from "metabase/querying/expressions/formatter/formatter";
 import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
-import { SAMPLE_METADATA, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import Question from "metabase-lib/v1/Question";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
   Dataset,
   DatasetColumn,
@@ -30,19 +21,13 @@ import type {
   TestAggregationSpec,
   TestBreakoutSpec,
 } from "metabase-types/api";
-import {
-  createMockCard,
-  createMockColumn,
-  createMockDataset,
-} from "metabase-types/api/mocks";
+import { createMockColumn, createMockDataset } from "metabase-types/api/mocks";
 import {
   ORDERS,
   ORDERS_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 import { isObject } from "metabase-types/guards";
-
-import { Notebook } from "../Notebook";
 
 import {
   getSummarizeStep,
@@ -51,6 +36,11 @@ import {
   run,
   typeFormula,
 } from "./custom-filter-and-summary-setup";
+import {
+  getPreviewHeaders,
+  getPreviewRows,
+  renderPreviewNotebook,
+} from "./preview-setup";
 
 registerVisualizations();
 
@@ -150,52 +140,12 @@ function setup({
   rowCount = 3,
   getDataset = (datasetQuery) => createSummaryDataset(datasetQuery, rowCount),
 }: SetupOpts) {
-  const updateQuestion = jest.fn<void, [Question]>();
-  let setHostQuestion: (
-    update: (question: Question) => Question,
-  ) => void = () => undefined;
   setupDatabasesEndpoints([createSampleDatabase()]);
   setupAdhocQueryEndpoint(({ options }) => {
     const body: unknown = JSON.parse(String(options.body));
     return isDatasetQuery(body) ? getDataset(body) : createMockDataset();
   });
-  // the grid renders only the rows that fit its viewport
-  mockGetBoundingClientRect({ height: 1000 });
-
-  function StatefulNotebook() {
-    const [question, setQuestion] = useState(() =>
-      new Question(createMockCard(), SAMPLE_METADATA).setQuery(query),
-    );
-    setHostQuestion = setQuestion;
-    return (
-      <Notebook
-        question={question}
-        reportTimezone="UTC"
-        isDirty={false}
-        isRunnable={false}
-        isResultDirty={false}
-        hasVisualizeButton={false}
-        runQuestionQuery={async () => undefined}
-        updateQuestion={async (question) => {
-          updateQuestion(question);
-          setQuestion(question);
-        }}
-      />
-    );
-  }
-
-  renderWithProviders(<StatefulNotebook />);
-
-  /** Changes the query from outside the notebook, as another view of the question can. */
-  function changeHostQuery(change: (query: Lib.Query) => Lib.Query) {
-    act(() =>
-      setHostQuestion((question) =>
-        question.setQuery(change(question.query())),
-      ),
-    );
-  }
-
-  return { updateQuestion, changeHostQuery };
+  return renderPreviewNotebook({ query });
 }
 
 function withWeeklyGrouping(query: Lib.Query) {
@@ -218,25 +168,6 @@ async function openStepPreview() {
   await userEvent.click(
     within(getSummarizeStep()).getByTestId("step-preview-button"),
   );
-}
-
-async function getPreviewHeaders() {
-  const table = await screen.findByRole("grid", { name: "Preview" });
-  return within(table)
-    .getAllByTestId("header-cell")
-    .map((cell) => cell.textContent);
-}
-
-function getPreviewRows() {
-  const table = screen.getByTestId("custom-column-preview-table");
-  return within(table)
-    .getAllByRole("row")
-    .slice(1)
-    .map((row) =>
-      within(row)
-        .getAllByTestId("cell-data")
-        .map((cell) => cell.textContent),
-    );
 }
 
 describe("Notebook > custom summary preview", () => {
