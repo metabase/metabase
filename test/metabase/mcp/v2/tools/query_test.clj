@@ -180,21 +180,63 @@
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest validate-only-test
-  (mt/with-current-user (mt/user->id :rasta)
-    (mt/with-model-cleanup [:model/McpQueryHandle]
-      (let [sid    (str (random-uuid))
-            result (call! sid {:query         (orders-query {:limit 3})
-                               :validate_only true})
-            body   (payload result)]
-        (testing "GHY-4142: validate_only mints a handle without executing"
-          (is (= 0 (:returned body)))
-          (is (false? (:truncated body)))
-          (is (string? (:query_handle body)))
-          (is (nil? (:rows body)))
-          (is (str/includes? (response-text result) "Query validated, not executed")))
-        (testing "GHY-4142: the affordance the message names works — the minted handle executes the validated query"
-          (let [run-body (payload (call! sid {:query_handle (:query_handle body)}))]
-            (is (= 3 (:returned run-body)))))))))
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-current-user (mt/user->id :rasta)
+      (mt/with-model-cleanup [:model/McpQueryHandle]
+        (let [sid    (str (random-uuid))
+              result (call! sid {:query         (orders-query {:limit 3})
+                                 :validate_only true})
+              body   (payload result)]
+          (testing "GHY-4142: validate_only mints a handle without executing"
+            (is (= 0 (:returned body)))
+            (is (false? (:truncated body)))
+            (is (string? (:query_handle body)))
+            (is (nil? (:rows body)))
+            (is (not (contains? body :notebook_warnings)))
+            (is (str/includes? (response-text result) "Query validated, not executed")))
+          (testing "GHY-4142: the affordance the message names works — the minted handle executes the validated query"
+            (let [run-body (payload (call! sid {:query_handle (:query_handle body)}))]
+              (is (= 3 (:returned run-body))))))))))
+
+(deftest single-row-summary-limit-test
+  (mt/with-full-data-perms-for-all-users!
+    (let [user-id (mt/user->id :rasta)]
+      (mt/with-current-user user-id
+        (mt/with-model-cleanup [:model/McpQueryHandle]
+          (doseq [validate-only? [true false]
+                  limit [0 1]]
+            (testing (str "validate_only " validate-only? ", limit " limit)
+              (let [sid    (str (random-uuid))
+                    query  (orders-query {:aggregation [["count" {}]], :limit limit})
+                    body   (payload (call! sid {:query query, :validate_only validate-only?}))
+                    handle (:query_handle body)]
+                (is (string? handle))
+                (is (= (if validate-only? 0 limit) (:returned body)))
+                (is (nil? (:notebook_warnings body)))
+                (is (= limit (:returned (payload (call! sid {:query_handle handle})))))
+                (testing "a limit of 0 is kept, and a limit of 1 on one row is removed"
+                  (is (= (when (zero? limit) 0)
+                         (get-in (v2.queries/resolve-query-handle-for-save! sid user-id handle)
+                                 [:query :stages 0 :limit]))))))))))))
+
+(deftest single-row-summary-handle-has-no-sort-test
+  (mt/with-full-data-perms-for-all-users!
+    (let [user-id (mt/user->id :rasta)]
+      (mt/with-current-user user-id
+        (mt/with-model-cleanup [:model/McpQueryHandle]
+          (doseq [explicit-sort? [false true]]
+            (testing (if explicit-sort? "Removes the caller's sort, which cannot reorder one row" "Adds no sort")
+              (let [session-id (str (random-uuid))
+                    query      (orders-query (cond-> {:aggregation [["count" {}]]}
+                                               explicit-sort? (assoc :order-by [["asc" {} ["aggregation" {} 0]]])))
+                    body       (payload (call! session-id {:query query, :row_limit 1}))
+                    stored     (:query (v2.queries/resolve-query-handle-for-save!
+                                        session-id user-id (:query_handle body)))]
+                (is (= 1 (:returned body)))
+                (is (false? (:truncated body)))
+                (is (nil? (:next_cursor body)))
+                (is (empty? (get-in stored [:stages 0 :order-by])))
+                (is (nil? (:notebook_warnings body)))))))))))
 
 ;;; ------------------------------------------------ Cursor paging -------------------------------------------------
 
@@ -794,12 +836,33 @@
                       :definition (let [mp (mt/metadata-provider)]
                                     (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                                         (lib/aggregate (lib/count))))}]
-        (let [sid  (str (random-uuid))
-              body (payload (call! sid {:query (numeric-orders-query
-                                                {:aggregation [["measure" {} measure-id]]})}))]
-          (testing "a numeric measure ref executes"
-            (is (= 1 (:returned body)))
-            (is (pos-int? (ffirst (:rows body))))))))))
+        (let [sid           (str (random-uuid))
+              user-id       (mt/user->id :rasta)
+              external      (numeric-orders-query {:aggregation [["measure" {} measure-id]]})
+              serialize     (fn [query]
+                              (lib/prepare-for-serialization
+                               (get-in (v2.queries/execute-representations-query query) [:structured-output :query])))
+              mint-handle   (fn [serialized]
+                              (v2.queries/mint-query-handle! sid user-id
+                                                             (v2.queries/encode-serialized-query serialized)))
+              unsorted      (mint-handle (serialize external))
+              duplicate-sort (mint-handle
+                              (-> (numeric-orders-query {:aggregation [["measure" {} measure-id] ["count" {}]]
+                                                         :order-by    [["asc" {} ["aggregation" {} 0]]]})
+                                  serialize
+                                  (update-in [:stages 0 :order-by] #(conj % (first %)))))]
+          (doseq [[label args] [["Inline query" {:query external}]
+                                ["Unsorted query handle" {:query_handle unsorted}]
+                                ["Handle with a duplicate sort" {:query_handle duplicate-sort}]]]
+            (testing label
+              (let [body   (payload (call! sid args))
+                    stored (:query (v2.queries/resolve-query-handle-for-save! sid user-id (:query_handle body)))]
+                (is (= 1 (:returned body)))
+                (is (pos-int? (ffirst (:rows body))))
+                (is (seq (get-in stored [:stages 0 :order-by])))
+                (is (= ["The notebook has no control for stages[0].order-by added by MCP for paging."]
+                       (:notebook_warnings body)))
+                (is (nil? (:notebook_warnings (payload (call! sid {:query_handle (:query_handle body)})))))))))))))
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest numeric-segment-ref-executes-test

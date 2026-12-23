@@ -5,6 +5,7 @@ redirect_from:
   - /docs/latest/operations-guide/running-metabase-on-elastic-beanstalk
   - /docs/latest/installation-and-operation/advanced-topics-for-running-Metabase-in-AWS-ElasticBeanstalk
   - /docs/latest/operations-guide/advanced-topics-for-running-Metabase-in-AWS-ElasticBeanstalk
+nav: false
 ---
 
 # Running Metabase on AWS Elastic Beanstalk

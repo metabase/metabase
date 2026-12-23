@@ -2555,6 +2555,13 @@
   [a-query]
   (lib.core/stage-count a-query))
 
+(defn ^:export notebook-allows-step
+  "Whether [[lib.core/step-restriction]] permits the notebook step for `clause-type`.
+  Negative stage numbers count from the last stage.
+  Callers check database features and whether the query has data."
+  [a-query stage-number clause-type]
+  (nil? (lib.core/step-restriction a-query stage-number (keyword clause-type))))
+
 (defn ^:export filter-args-display-name
   "Provides a reasonable display name for `a-filter-clause`, excluding the column name.
 
