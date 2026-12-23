@@ -116,9 +116,12 @@ export function FormulaDraftEditor({
     });
   }, []);
 
+  // a picked function is a template to fill in, so only a blank new clause starts with the prompt
+  const isBlankNewClause =
+    askAi?.isNewClause === true && initialExpressionClause === undefined;
   const ai = useAskAi({
     generation: askAi?.generation,
-    isNewClause: askAi?.isNewClause ?? false,
+    isNewClause: isBlankNewClause,
     source: draft.source,
     onSourceChange: draft.onSourceChange,
     onGenerated: draft.runGenerated,
