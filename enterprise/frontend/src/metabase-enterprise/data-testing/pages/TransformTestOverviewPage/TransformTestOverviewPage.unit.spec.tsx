@@ -98,7 +98,7 @@ function setup({
     />,
     {
       withRouter: true,
-      initialRoute: `${Urls.transformTest(transform.id, test.id)}${hash}`,
+      initialRoute: `${Urls.transformTest({ id: transform.id }, test.id)}${hash}`,
     },
   );
 }
@@ -116,7 +116,10 @@ describe("TransformTestOverviewPage", () => {
     ).toHaveLength(2);
     expect(
       await screen.findByRole("link", { name: "Customer revenue" }),
-    ).toHaveAttribute("href", Urls.transformTestList(1));
+    ).toHaveAttribute(
+      "href",
+      Urls.transformTestList({ id: 1, name: "Customer revenue" }),
+    );
   });
 
   it("shows a loading indicator, not the previous test, while another test of the transform loads", async () => {
@@ -126,7 +129,7 @@ describe("TransformTestOverviewPage", () => {
     ).not.toHaveLength(0);
 
     act(() => {
-      router?.navigate(Urls.transformTest(1, SLOW_TEST_ID));
+      router?.navigate(Urls.transformTest({ id: 1 }, SLOW_TEST_ID));
     });
 
     expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
@@ -171,10 +174,10 @@ describe("TransformTestOverviewPage", () => {
 
     expect(
       await screen.findByRole("link", { name: "See all runs" }),
-    ).toHaveAttribute("href", Urls.transformTestRuns(1, 2));
+    ).toHaveAttribute("href", Urls.transformTestRuns({ id: 1 }, 2));
     expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",
-      Urls.transformTestRuns(1, 2),
+      Urls.transformTestRuns({ id: 1, name: "Customer revenue" }, 2),
     );
   });
 

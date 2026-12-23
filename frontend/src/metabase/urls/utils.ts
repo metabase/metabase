@@ -1,8 +1,18 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
+import slugg from "slugg";
+
 import { getBasename } from "metabase/utils/basename";
 
 export function appendSlug(path: string | number, slug?: string) {
   return slug ? `${path}-${slug}` : String(path);
+}
+
+export function appendNameSlug(path: string | number, name?: string | null) {
+  return appendSlug(path, name ? slugg(name) : undefined);
+}
+
+export function stripSlugs(path: string) {
+  return path.replace(/\/(\d+)-[^/?#]*/g, "/$1");
 }
 
 export function extractEntityId(slug = "") {

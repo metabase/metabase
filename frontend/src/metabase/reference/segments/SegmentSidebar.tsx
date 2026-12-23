@@ -6,6 +6,7 @@ import { Breadcrumbs } from "metabase/common/components/Breadcrumbs";
 import CS from "metabase/css/core/index.css";
 import S from "metabase/reference/components/Sidebar.module.css";
 import { SidebarItem } from "metabase/reference/components/SidebarItem";
+import * as Urls from "metabase/urls";
 import MetabaseSettings from "metabase/utils/settings";
 import type { SegmentId, User } from "metabase-types/api";
 
@@ -27,27 +28,33 @@ const SegmentSidebar = ({
       <div>
         <Breadcrumbs
           className={cx(CS.py4, CS.ml3)}
-          crumbs={[[t`Segments`, "/reference/segments"], [segmentName]]}
+          crumbs={[[t`Segments`, Urls.referenceSegments()], [segmentName]]}
           inSidebar={true}
           placeholder={t`Data Reference`}
         />
       </div>
       <ol className={CS.mx3}>
         <SidebarItem
-          key={`/reference/segments/${segmentId}`}
-          href={`/reference/segments/${segmentId}`}
+          key="details"
+          href={Urls.referenceSegment({ id: segmentId, name: segmentName })}
           icon="document"
           name={t`Details`}
         />
         <SidebarItem
-          key={`/reference/segments/${segmentId}/fields`}
-          href={`/reference/segments/${segmentId}/fields`}
+          key="fields"
+          href={Urls.referenceSegmentFields({
+            id: segmentId,
+            name: segmentName,
+          })}
           icon="field"
           name={t`Fields in this segment`}
         />
         <SidebarItem
-          key={`/reference/segments/${segmentId}/questions`}
-          href={`/reference/segments/${segmentId}/questions`}
+          key="questions"
+          href={Urls.referenceSegmentQuestions({
+            id: segmentId,
+            name: segmentName,
+          })}
           icon="folder"
           name={t`Questions about this segment`}
         />
@@ -62,8 +69,11 @@ const SegmentSidebar = ({
         )}
         {user && user.is_superuser && (
           <SidebarItem
-            key={`/reference/segments/${segmentId}/revisions`}
-            href={`/reference/segments/${segmentId}/revisions`}
+            key="revisions"
+            href={Urls.referenceSegmentRevisions({
+              id: segmentId,
+              name: segmentName,
+            })}
             icon="history"
             name={t`Revision history`}
           />

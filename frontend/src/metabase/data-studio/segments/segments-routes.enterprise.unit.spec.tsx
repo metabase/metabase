@@ -306,7 +306,9 @@ describe("segment pages in the data model", () => {
 
       expect(await screen.findByText("Segment created")).toBeInTheDocument();
       await waitFor(() => {
-        expect(getPathname()).toBe(segmentUrl(ORDERS_ID, NEW_SEGMENT_ID));
+        expect(getPathname()).toBe(
+          `${segmentUrl(ORDERS_ID, NEW_SEGMENT_ID)}-premium-orders`,
+        );
       });
       expect(
         await screen.findByDisplayValue("Premium Orders"),

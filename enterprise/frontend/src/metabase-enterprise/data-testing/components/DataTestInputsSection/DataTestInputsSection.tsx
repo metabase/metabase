@@ -92,7 +92,7 @@ function getInputDescription({
         const fixtureLink = (
           <Link
             key="fixture"
-            to={Urls.dataStudioTestFixture(fixture.id)}
+            to={Urls.dataStudioTestFixture(fixture)}
             variant="brand"
           >
             {fixture.name}
