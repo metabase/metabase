@@ -74,6 +74,9 @@
 (defn- totp-row [user-id]
   (t2/select-one [:model/AuthIdentity :confirmed_at :credentials] :user_id user-id :provider "totp"))
 
+(defn- session-count [user-id]
+  (t2/count :model/Session :user_id user-id))
+
 (defn- set-active! [user-id active?]
   (t2/update! :model/User :id user-id {:is_active active?}))
 
@@ -217,6 +220,28 @@
           (t2/update! :model/User :id (mt/user->id :rasta) {:is_active true})
           (t2/delete! :model/AuthIdentity :user_id (mt/user->id :rasta) :provider "totp"))))))
 
+(deftest deactivated-user-has-no-code-stored-test
+  (with-mfa-enforcement! :optional
+    (mt/with-temp [:model/User {user-id :id, :as user} {}
+                   :model/AuthIdentity _ {:user_id      user-id
+                                          :provider     "totp"
+                                          :confirmed_at (t/instant)
+                                          :credentials  {:secret (totp/generate-secret)}}]
+      (let [sent (atom [])]
+        (mt/with-dynamic-fn-redefs [channel.settings/email-configured?   (constantly true)
+                                    channel.email/send-message-or-throw! (fn [msg] (swap! sent conj msg))]
+          (let [{:keys [challenge_token]} (password-login! user (str "Pw-" (random-uuid)))]
+            (testing "a user deactivated after the password step has no emailed code stored"
+              (set-active! user-id false)
+              (mt/client :post 401 "session/mfa/send-email-otp" {:challenge_token challenge_token})
+              (is (nil? (get-in (totp-row user-id) [:credentials :email_otp])))
+              (is (= 0 (count @sent))))
+            (testing "the same token stores and sends a code while the user is active"
+              (set-active! user-id true)
+              (mt/client :post 200 "session/mfa/send-email-otp" {:challenge_token challenge_token})
+              (is (=? {:hash string?} (get-in (totp-row user-id) [:credentials :email_otp])))
+              (is (= 1 (count @sent))))))))))
+
 (deftest user-deactivated-after-token-check-is-not-emailed-a-code-test
   (with-mfa-enforcement! :optional
     (mt/with-temp [:model/User {user-id :id, :as user} {}
@@ -262,6 +287,54 @@
           (is (false? (t2/select-one-fn :is_active :model/User :id user-id)))
           (is (= {:confirmed_at nil} (select-keys (totp-row user-id) [:confirmed_at]))))))))
 
+(defn- deactivate-after!
+  "`f`, which deactivates the user with `user-id` once it has accepted a code."
+  [f user-id]
+  (fn [& args]
+    (u/prog1 (apply f args)
+      (when <>
+        (set-active! user-id false)))))
+
+(deftest user-deactivated-after-code-is-accepted-cannot-verify-test
+  (with-mfa-enforcement! :optional
+    (let [secret (totp/generate-secret)]
+      (mt/with-temp [:model/User {user-id :id, :as user} {}
+                     :model/AuthIdentity _ {:user_id      user-id
+                                            :provider     "totp"
+                                            :confirmed_at (t/instant)
+                                            :credentials  {:secret secret}}]
+        (let [{:keys [challenge_token]} (password-login! user (str "Pw-" (random-uuid)))
+              original                  (mt/original-fn #'verification/verify-attempt!)]
+          (mt/with-dynamic-fn-redefs [verification/verify-attempt! (deactivate-after! original user-id)]
+            (mt/client :post 401 "session/mfa/verify" {:challenge_token challenge_token
+                                                       :code            (totp/generate-code secret)}))
+          (testing "the code was accepted before the user was deactivated"
+            (is (false? (t2/select-one-fn :is_active :model/User :id user-id))))
+          (testing "no session is created"
+            (is (= 0 (session-count user-id)))))))))
+
+(deftest user-deactivated-after-enrollment-is-saved-gets-no-session-test
+  (with-mfa-enforcement! :required
+    (mt/with-temp [:model/User {user-id :id, :as user} {}]
+      (let [login    (password-login! user (str "Pw-" (random-uuid)))
+            original (mt/original-fn #'enrollment/confirm-enrollment!)]
+        (mt/with-dynamic-fn-redefs [enrollment/confirm-enrollment! (deactivate-after! original user-id)]
+          (enroll! 401 login))
+        (testing "the code was accepted before the user was deactivated"
+          (is (false? (t2/select-one-fn :is_active :model/User :id user-id))))
+        (testing "no session is created"
+          (is (= 0 (session-count user-id))))))))
+
+(deftest enrollment-at-login-test
+  (with-mfa-enforcement! :required
+    (mt/with-temp [:model/User {user-id :id, :as user} {}]
+      (let [login (password-login! user (str "Pw-" (random-uuid)))]
+        (testing "a right code returns the recovery codes and a session"
+          (is (=? {:id string?, :recovery_codes #(= 10 (count (set %)))}
+                  (enroll! 200 login))))
+        (is (some? (:confirmed_at (totp-row user-id))))
+        (is (= 1 (session-count user-id)))))))
+
 (deftest enrollment-at-login-without-remember-test
   (with-mfa-enforcement! :required
     (mt/with-temp [:model/User user {}]
@@ -270,6 +343,51 @@
           (is (=? {:id string?, :recovery_codes #(= 10 (count (set %)))}
                   (mt/client :post 200 "session/mfa/enroll" {:enrollment_token enrollment_token
                                                              :code             (totp/generate-code secret)}))))))))
+
+(deftest mfa-endpoints-refuse-tokens-for-other-purpose-test
+  (let [secret (totp/generate-secret)
+        sent   (atom [])]
+    (mt/with-dynamic-fn-redefs [channel.settings/email-configured?   (constantly true)
+                                channel.email/send-message-or-throw! (fn [msg] (swap! sent conj msg))]
+      (with-mfa-enforcement! :optional
+        (mt/with-temp [:model/User {user-id :id} {}
+                       :model/AuthIdentity _ {:user_id      user-id
+                                              :provider     "totp"
+                                              :confirmed_at (t/instant)
+                                              :credentials  {:secret secret}}]
+          (let [challenge  (session.challenge/issue-challenge-token user-id :provider/password)
+                enrollment (session.challenge/issue-enrollment-token user-id :provider/password)
+                row        (totp-row user-id)]
+            (testing "/mfa/send-email-otp refuses an enrollment token"
+              (mt/client :post 401 "session/mfa/send-email-otp" {:challenge_token enrollment})
+              (is (= 0 (count @sent)))
+              (is (= row (totp-row user-id))))
+            (testing "/mfa/verify refuses an enrollment token"
+              (mt/client :post 401 "session/mfa/verify" {:challenge_token enrollment
+                                                         :code            (totp/generate-code secret)})
+              (is (= 0 (session-count user-id)))
+              (is (= row (totp-row user-id))))
+            (testing "both accept a challenge token"
+              (mt/client :post 200 "session/mfa/send-email-otp" {:challenge_token challenge})
+              (is (= 1 (count @sent)))
+              (mt/client :post 200 "session/mfa/verify" {:challenge_token challenge
+                                                         :code            (totp/generate-code secret)})
+              (is (= 1 (session-count user-id)))))))
+      (with-mfa-enforcement! :required
+        (mt/with-temp [:model/User {user-id :id} {}
+                       :model/AuthIdentity _ {:user_id     user-id
+                                              :provider    "totp"
+                                              :credentials {:secret secret}}]
+          (let [row (totp-row user-id)]
+            (testing "/mfa/enroll refuses a challenge token"
+              (enroll! 401 {:enrollment_token (session.challenge/issue-challenge-token user-id :provider/password)
+                            :secret           secret})
+              (is (= 0 (session-count user-id)))
+              (is (= row (totp-row user-id))))
+            (testing "/mfa/enroll accepts an enrollment token"
+              (enroll! 200 {:enrollment_token (session.challenge/issue-enrollment-token user-id :provider/password)
+                            :secret           secret})
+              (is (= 1 (session-count user-id))))))))))
 
 (deftest mfa-functions-refuse-unproven-tokens-test
   (mt/with-premium-features #{:multi-factor-auth}
