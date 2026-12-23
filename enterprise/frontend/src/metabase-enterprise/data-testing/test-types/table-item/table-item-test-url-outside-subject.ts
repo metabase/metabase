@@ -19,14 +19,14 @@ export function getTableItemTestUrlOutsideSubject(
   }
   const { getPublishedItemUrl, getDataModelItemUrl } = TABLE_ITEMS[kind];
   const itemUrl = PLUGIN_LIBRARY.isEnabled
-    ? getPublishedItemUrl(table.id, itemId)
+    ? getPublishedItemUrl(table.id, { id: itemId })
     : getDataModelItemUrl(
         {
           databaseId: table.db_id,
           schemaName: table.schema ?? "",
           tableId: table.id,
         },
-        itemId,
+        { id: itemId },
       );
   return Urls.dataTest(itemUrl, testId);
 }

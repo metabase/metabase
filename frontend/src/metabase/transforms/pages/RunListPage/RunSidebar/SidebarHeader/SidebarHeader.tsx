@@ -45,7 +45,7 @@ export function SidebarHeader({ run, onClose }: SidebarHeaderProps) {
         fz="h3"
         fw="bold"
         lh="h3"
-        to={transform != null ? Urls.transform(transform.id) : ""}
+        to={transform != null ? Urls.transform(transform) : ""}
         target="_blank"
       >
         {label}
@@ -59,7 +59,7 @@ export function SidebarHeader({ run, onClose }: SidebarHeaderProps) {
             <ActionIcon
               variant="subtle"
               component={ForwardRefLink}
-              to={Urls.transform(transform.id)}
+              to={Urls.transform(transform)}
               target="_blank"
               aria-label={t`View this transform`}
             >

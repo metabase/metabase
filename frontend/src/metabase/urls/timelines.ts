@@ -2,6 +2,7 @@ import type { Collection, Timeline, TimelineEvent } from "metabase-types/api";
 
 import { collection as getCollectionUrl } from "./collections";
 import type { UrlableModel } from "./modelToUrl";
+import { appendNameSlug } from "./utils";
 
 export function timelinesInCollection(collection?: Collection) {
   const collectionUrl = getCollectionUrl(collection);
@@ -13,7 +14,7 @@ export function timelinesArchiveInCollection(collection?: Collection) {
 }
 
 export function timelineInCollection(timeline: Timeline) {
-  return `${timelinesInCollection(timeline.collection)}/${timeline.id}`;
+  return `${timelinesInCollection(timeline.collection)}/${appendNameSlug(timeline.id, timeline.name)}`;
 }
 
 export function newTimelineInCollection(collection?: Collection) {
@@ -49,7 +50,7 @@ export function editEventInCollection(
   timeline: Timeline,
 ) {
   const timelineUrl = timelineInCollection(timeline);
-  return `${timelineUrl}/events/${event.id}/edit`;
+  return `${timelineUrl}/events/${appendNameSlug(event.id, event.name)}/edit`;
 }
 
 export function moveEventInCollection(
@@ -57,7 +58,7 @@ export function moveEventInCollection(
   timeline: Timeline,
 ) {
   const timelineUrl = timelineInCollection(timeline);
-  return `${timelineUrl}/events/${event.id}/move`;
+  return `${timelineUrl}/events/${appendNameSlug(event.id, event.name)}/move`;
 }
 
 export function deleteEventInCollection(
@@ -65,9 +66,9 @@ export function deleteEventInCollection(
   timeline: Timeline,
 ) {
   const timelineUrl = timelineInCollection(timeline);
-  return `${timelineUrl}/events/${event.id}/delete`;
+  return `${timelineUrl}/events/${appendNameSlug(event.id, event.name)}/delete`;
 }
 
 export function timeline(timeline: UrlableModel) {
-  return `/collection/${timeline.collection_id}/timelines/${timeline.id}`;
+  return `/collection/${timeline.collection_id}/timelines/${appendNameSlug(String(timeline.id), timeline.name)}`;
 }

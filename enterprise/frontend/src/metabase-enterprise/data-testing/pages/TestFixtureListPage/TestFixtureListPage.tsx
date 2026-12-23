@@ -51,7 +51,7 @@ function TestFixtureTable({ fixtures }: TestFixtureTableProps) {
 
   const handleRowActivate = useCallback(
     (row: Row<TestFixture>) => {
-      navigate(Urls.dataStudioTestFixture(row.original.id));
+      navigate(Urls.dataStudioTestFixture(row.original));
     },
     [navigate],
   );
