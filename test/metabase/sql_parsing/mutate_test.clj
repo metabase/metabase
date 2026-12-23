@@ -27,11 +27,13 @@
   (str/replace sql #"\s+" " "))
 
 (defn- operator-sqls
-  "The SQL of each mutant of `sql`, in Postgres, that `operator` makes, on one line."
-  [operator sql]
-  (into []
-        (comp (filter #(= operator (:operator %))) (map (comp one-line :sql)))
-        (:mutants (sql-parsing/mutants "postgres" sql 100))))
+  "The SQL of each mutant of `sql` that `operator` makes, in `dialect` or else Postgres, on one line."
+  ([operator sql]
+   (operator-sqls "postgres" operator sql))
+  ([dialect operator sql]
+   (into []
+         (comp (filter #(= operator (:operator %))) (map (comp one-line :sql)))
+         (:mutants (sql-parsing/mutants dialect sql 100)))))
 
 (deftest ^:parallel operators-test
   (testing "each operator makes its one edit, which the diff shows"
@@ -263,6 +265,64 @@
       "postgres" "SELECT B'1'\n'0' AS b FROM t"))
   (testing "nor does SQL that holds the character of the placeholders"
     (is (thrown-with-msg? Exception #"U\+E000" (mutate/mutants "postgres" "SELECT '\uE000' AS a FROM t" 3)))))
+
+(deftest ^:parallel recursive-with-is-not-edited-test
+  (testing "no edit is made inside a recursive WITH, where it can make a query that never ends"
+    (are [dialect sql] (= ["SELECT n FROM s"
+                           "SELECT n FROM s WHERE n >= 1"
+                           "SELECT n FROM s WHERE n > 2"]
+                          (map #(second (re-find #"(?s)5 ?\) (SELECT n.*)" (one-line (:sql %))))
+                               (:mutants (sql-parsing/mutants dialect sql 100))))
+      "postgres"   "WITH RECURSIVE s AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM s WHERE n < 5) SELECT n FROM s WHERE n > 1"
+      "mysql"      "WITH RECURSIVE s AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM s WHERE n < 5) SELECT n FROM s WHERE n > 1"
+      "clickhouse" "WITH RECURSIVE s AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM s WHERE n < 5) SELECT n FROM s WHERE n > 1"
+      "redshift"   "WITH RECURSIVE s(n) AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM s WHERE n < 5) SELECT n FROM s WHERE n > 1"
+      ;; SQL Server has no RECURSIVE: a query that reads its own name is recursive.
+      "tsql"       "WITH S AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM s WHERE n < 5) SELECT n FROM s WHERE n > 1"))
+  (testing "a plain WITH is edited, also one that has the name of the table it reads"
+    (are [dialect sql] (= ["n >= 1" "n > 2"]
+                          (keep #(second (re-find #"WHERE (n [^)]*?) ?\)" (one-line (:sql %))))
+                                (:mutants (sql-parsing/mutants dialect sql 100))))
+      "postgres" "WITH s AS (SELECT n FROM s WHERE n > 1) SELECT n FROM s"
+      "tsql"     "WITH s AS (SELECT n FROM dbo.s WHERE n > 1) SELECT n FROM s")))
+
+(deftest ^:parallel one-edit-in-the-text-test
+  (testing "a mutant's SQL has the one edit and no other change"
+    (are [dialect operator sql mutated] (= mutated (operator-sqls dialect operator sql))
+      ;; What leaves a COALESCE keeps its own operands.
+      "postgres" "drop-coalesce" "SELECT p - COALESCE(d + c, 0) AS x FROM t"      ["SELECT p - (d + c) AS x FROM t"]
+      "postgres" "drop-coalesce" "SELECT NOT COALESCE(a OR b, c) AS x FROM t"     ["SELECT NOT (a OR b) AS x FROM t"]
+      "postgres" "drop-coalesce" "SELECT COALESCE(a IN (1), c) = d AS x FROM t"   ["SELECT (a IN (1)) = d AS x FROM t"]
+      "postgres" "drop-coalesce" "SELECT COALESCE(NOT a, c) = d AS x FROM t"      ["SELECT (NOT a) = d AS x FROM t"]
+      "postgres" "drop-coalesce" "SELECT x || COALESCE(j -> 'a', y) AS x FROM t"  ["SELECT x || (j -> 'a') AS x FROM t"]
+      "postgres" "drop-coalesce" "SELECT c - COALESCE(date_add(a, INTERVAL '1 day'), b) AS x FROM t"
+      ["SELECT c - (a + INTERVAL '1 day') AS x FROM t"]
+      "postgres" "drop-coalesce" "SELECT p - COALESCE(d, 0) AS x FROM t"          ["SELECT p - d AS x FROM t"]
+      "postgres" "drop-coalesce" "SELECT p - COALESCE(SUM(d), 0) AS x FROM t"     ["SELECT p - SUM(d) AS x FROM t"]
+      "postgres" "drop-coalesce" "SELECT p - COALESCE((d + c), 0) AS x FROM t"    ["SELECT p - (d + c) AS x FROM t"]
+      ;; A division is not cast.
+      "postgres"   "arithmetic-swap" "SELECT (a * b) % c AS x FROM t"             ["SELECT (a / b) % c AS x FROM t"]
+      "redshift"   "arithmetic-swap" "SELECT a * b AS x FROM t"                   ["SELECT a / b AS x FROM t"]
+      "tsql"       "arithmetic-swap" "SELECT a * b AS x FROM t"                   ["SELECT a / b AS x FROM t"]
+      "mysql"      "arithmetic-swap" "SELECT a * b AS x FROM t"                   ["SELECT a / b AS x FROM t"]
+      "clickhouse" "arithmetic-swap" "SELECT a * b AS x FROM t"                   ["SELECT a / b AS x FROM t"]
+      "mysql"      "arithmetic-swap" "SELECT CAST(a AS SIGNED) * CAST(b AS SIGNED) AS x FROM t"
+      ["SELECT CAST(a AS SIGNED) / CAST(b AS SIGNED) AS x FROM t"]
+      "clickhouse" "arithmetic-swap" "SELECT CAST(a AS Int32) * CAST(b AS Int32) AS x FROM t"
+      ["SELECT CAST(a AS Int32) / CAST(b AS Int32) AS x FROM t"]
+      ;; COUNT_BIG stays one.
+      "tsql" "aggregate-swap" "SELECT COUNT_BIG(a) AS x FROM t"          ["SELECT COUNT_BIG(DISTINCT a) AS x FROM t"]
+      "tsql" "drop-distinct"  "SELECT COUNT_BIG(DISTINCT a) AS x FROM t" ["SELECT COUNT_BIG(a) AS x FROM t"]
+      ;; A join of another kind keeps it, so its side is not edited.
+      "clickhouse" "join-type" "SELECT a FROM t LEFT ANTI JOIN u ON u.id = t.id" []
+      "clickhouse" "join-type" "SELECT a FROM t LEFT ANY JOIN u ON u.id = t.id"  []
+      "clickhouse" "join-type" "SELECT a FROM t ASOF JOIN u ON u.id = t.id AND u.d < t.d" []
+      ;; Nor is the only key of a GROUP BY that has more than its keys.
+      "mysql"      "drop-group-key" "SELECT a, COUNT(*) AS n FROM t GROUP BY a WITH ROLLUP" []
+      "clickhouse" "drop-group-key" "SELECT a, COUNT(*) AS n FROM t GROUP BY a WITH TOTALS" []
+      "tsql"       "drop-group-key" "SELECT a, COUNT(*) AS n FROM t GROUP BY a WITH CUBE"   []
+      "mysql"      "drop-group-key" "SELECT a, COUNT(*) AS n FROM t GROUP BY a, b WITH ROLLUP"
+      ["SELECT MIN(a) AS a, COUNT(*) AS n FROM t GROUP BY b WITH ROLLUP"])))
 
 (deftest ^:parallel edits-of-the-docstring-test
   (testing "an aggregate, a number and a GROUP BY key are edited as the docstring of `mutants` says"

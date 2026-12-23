@@ -566,18 +566,23 @@
   A mutant edits one node of the parsed tree: it flips a comparison or its boundary, swaps `AND` and `OR`, drops a
   `NOT` (not that of a `NOT LIKE`, a `NOT ILIKE` or an `IS NOT DISTINCT FROM`), a conjunct of a `WHERE` or `HAVING`
   (each conjunct of a chain of `AND`s once), or the whole `WHERE`, flips `IS NULL`, drops a `COALESCE`, adds 1 to a
-  number literal (`-1` is the negation of `1`, so it becomes `-2`), flips a join with an `ON` between `LEFT` and inner,
-  drops a conjunct of a join's `ON`, changes an aggregate (`MIN` to `MAX` and back, `SUM` to `AVG`, `COUNT(x)` to
-  `COUNT(DISTINCT x)`), drops the `DISTINCT` of a select or of a `COUNT` of one expression, drops a `GROUP BY` key that
-  the select list reads, swaps `+` and `-` or `*` and `/`, or flips `UNION` and `UNION ALL`.
+  number literal (`-1` is the negation of `1`, so it becomes `-2`), flips a join with an `ON` between `LEFT` and inner
+  (not a join of another kind, such as ClickHouse's `ANTI`, `ANY` and `ASOF`), drops a conjunct of a join's `ON`,
+  changes an aggregate (`MIN` to `MAX` and back, `SUM` to `AVG`, `COUNT(x)` to `COUNT(DISTINCT x)`), drops the
+  `DISTINCT` of a select or of a `COUNT` of one expression, drops a `GROUP BY` key that the select list reads, swaps
+  `+` and `-` or `*` and `/`, or flips `UNION` and `UNION ALL`.
+
+  Nothing inside a recursive `WITH` is edited, since the mutant could run without end. A mutant elsewhere can still take
+  far longer than `sql`, for example when `generate_series(1, n / m)` becomes `generate_series(1, n * m)`, or when a
+  `LIMIT` that ends a recursion is no longer reached. Run each with a time limit.
 
   For a dropped key, each select-list item that is the key, bare or under an alias, becomes `MIN` of the key under the
   same name, quoted as before. A key is not dropped when the select list does not read it or writes it otherwise (`a`
   and `t.a`), when it is given by position or by a select-list alias, when it is inside parentheses, `ROLLUP`, `CUBE`
   or `GROUPING SETS`, when a select-list item that is the key is an expression without an alias (the database names
-  that column, and would give its `MIN` another name), or when the select reads it after grouping anywhere else. The
-  database can still reject a dropped key: when it has no `MIN` for the key's type, or when another select-list item
-  depends on the key as a primary key.
+  that column, and would give its `MIN` another name), when the select reads it after grouping anywhere else, or when
+  it is the only key beside a `WITH ROLLUP`, `WITH CUBE` or `WITH TOTALS`. The database can still reject a dropped
+  key: when it has no `MIN` for the key's type, or when another select-list item depends on the key as a primary key.
 
   A number in a `LIMIT`, an `OFFSET`, a `FETCH` or a type is not edited. These edits, which mostly cannot change the
   rows, are not made either: a number that is a select-list position in `ORDER BY`, `GROUP BY` or `DISTINCT ON` (also

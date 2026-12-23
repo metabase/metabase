@@ -80,8 +80,21 @@
 
 (defn- binary
   "A node of the expression type `new-type` over the operands of the binary node `node`."
-  ^Expr [new-type node]
-  (ast/create new-type {"this" (ast/this node) "expression" (ast/arg node "expression")}))
+  ^Expr [new-type node dialect]
+  (cond-> (ast/create new-type {"this" (ast/this node) "expression" (ast/arg node "expression")})
+    ;; As the parser reads a `/` in the dialects whose division of integers is one of integers. Without it, a cast of an
+    ;; operand is printed too; in another dialect, one is printed with it.
+    (and (= "Div" new-type) (#{"postgres" "redshift" "tsql"} dialect)) (ast/set-arg! "typed" true)))
+
+(defn- operand
+  "`node`, the argument of a function, as it is written in the place of the call: in parentheses, so that no operator
+  around the call takes a part of it, unless it is plainly one operand. Another function than an aggregate or an unknown
+  one is not: `date_add(a, INTERVAL '1 day')` is printed as `a + INTERVAL '1 day'`."
+  ^Expr [node]
+  (if (or (#{"Column" "Literal" "Paren" "Subquery" "Anonymous"} (type-name node))
+          (instance? (ast/ast-class "AggFunc") node))
+    node
+    (ast/create "Paren" {"this" node})))
 
 (def ^:private flips
   "For each operator that swaps a binary node for another type over the same operands, the type it swaps each type
@@ -244,14 +257,12 @@
   "The [[edits]] of the `COUNT` `node`: dropping its `DISTINCT` when it counts one expression, or adding a `DISTINCT`.
   None for `COUNT(*)`."
   [node]
-  (let [counted  (ast/this node)
-        count-of #(ast/create "Count" {"this" %})]
+  (let [counted (ast/this node)]
     (case (some-> counted type-name)
       ("Star" nil) nil
       "Distinct"   (when (= 1 (count (ast/expressions counted)))
-                     [["drop-distinct" #(ast/replace! % (count-of (first (ast/expressions (ast/this %)))))]])
-      [["aggregate-swap"
-        #(ast/replace! % (count-of (ast/create "Distinct" {"expressions" [(ast/this %)]})))]])))
+                     [["drop-distinct" #(ast/set-arg! % "this" (first (ast/expressions (ast/this %))))]])
+      [["aggregate-swap" #(ast/set-arg! % "this" (ast/create "Distinct" {"expressions" [(ast/this %)]}))]])))
 
 (defn- edits
   "The one-edit mutations of `node`, each `[operator edit!]`: `edit!` takes the node at the same position of a copy
@@ -262,7 +273,7 @@
      (for [[operator types] flips
            :let  [new-type (types t)]
            :when new-type]
-       [operator #(ast/replace! % (binary new-type %))])
+       [operator #(ast/replace! % (binary new-type % dialect))])
      ;; A chain of `AND`s is one node per `AND`; its top one drops each conjunct in turn.
      (when (and (= "And" t) (not= "And" (some-> (ast/parent node) type-name)))
        (when-let [operator ({:filter "drop-conjunct" :join "widen-join"} (condition-kind node))]
@@ -276,10 +287,12 @@
                              (not= "Not" (some-> (ast/parent node) type-name)))
                     [["is-null-flip" #(ast/set-arg! % "negate" (not (ast/arg % "negate")))]])
        "Where"    [["drop-where" #(ast/set-arg! (ast/parent %) "where" nil)]]
-       "Coalesce" [["drop-coalesce" #(ast/replace! % (ast/this %))]]
+       "Coalesce" [["drop-coalesce" #(ast/replace! % (operand (ast/this %)))]]
        "Literal"  (when (number-literal? node)
                     [["shift-number" #(ast/replace! % (shifted-number %))]])
-       "Join"     (when (and (ast/arg node "on") (not= "CROSS" (some-> (ast/arg node "kind") u/upper-case-en)))
+       ;; Not a join of another kind, such as `CROSS` or ClickHouse's `ANTI`, `ANY` and `ASOF`: the edit would lose it.
+       "Join"     (when (and (ast/arg node "on")
+                             (contains? #{nil "INNER" "OUTER"} (some-> (ast/arg node "kind") u/upper-case-en)))
                     (case (some-> (ast/arg node "side") u/upper-case-en)
                       "LEFT" [["join-type" #(-> % (ast/set-arg! "side" nil) (ast/set-arg! "kind" nil))]]
                       nil    [["join-type" #(-> % (ast/set-arg! "side" "LEFT") (ast/set-arg! "kind" nil))]]
@@ -293,7 +306,10 @@
        ;; Only a key that `droppable-group-key?` accepts. A key read by a select-list item that is neither a column
        ;; nor aliased is left alone: the database names that column by its own rule (Postgres calls
        ;; `EXTRACT(year FROM d)` `extract`), so its `MIN` would get another name.
-       "Group"    (when (= "Select" (some-> (ast/parent node) type-name))
+       "Group"    (when (and (= "Select" (some-> (ast/parent node) type-name))
+                             ;; Dropping the only key would lose a `WITH ROLLUP`, `WITH CUBE` or `WITH TOTALS` too.
+                             (or (next (ast/expressions node))
+                                 (not-any? #(ast/arg node %) ["rollup" "cube" "totals"])))
                     (for [[i group-key] (map-indexed vector (ast/expressions node))
                           :when (droppable-group-key? (ast/parent node) group-key dialect)]
                       ["drop-group-key" #(drop-group-key % i dialect)]))
@@ -326,17 +342,40 @@
           (mapcat (fn [i] (keep #(nth % i nil) queues)))
           (range (transduce (map count) max 0 queues)))))
 
+(defn- recursive-with?
+  "Whether `node` is a recursive `WITH`. In SQL Server, which has no `RECURSIVE`, one with a query that reads its own
+  name is."
+  [node dialect]
+  (and (= "With" (type-name node))
+       (boolean
+        (or (ast/arg node "recursive")
+            (and (= "tsql" dialect)
+                 (some (fn [cte]
+                         (some #(and (= "Table" (type-name %))
+                                     (str/blank? (ast/text % "db"))
+                                     (= (ast/lower (ast/node-name %)) (ast/lower (ast/node-alias cte))))
+                               (ast/dfs cte)))
+                       (ast/expressions node)))))))
+
 (defn- candidates
   "Every one-edit mutation of `tree`, unrendered, each `{:id :operator :index :edit!}`, `:index` the pre-order index
-  of the node `edit!` edits."
+  of the node `edit!` edits. None inside a recursive `WITH`: an edit there, such as a dropped `WHERE`, can make a query
+  that never ends."
   [tree dialect]
-  (into []
-        (mapcat (fn [[index node]]
-                  (let [node-edits (edits node dialect)]
-                    (map (fn [id [operator edit!]] {:id id :operator operator :index index :edit! edit!})
-                         (ids (map first node-edits) index)
-                         node-edits))))
-        (map-indexed vector (ast/dfs tree))))
+  (let [nodes     (ast/dfs tree)
+        recursive (into #{}
+                        (mapcat (fn [[index node]]
+                                  (when (recursive-with? node dialect)
+                                    (range index (+ index (count (ast/dfs node)))))))
+                        (map-indexed vector nodes))]
+    (into []
+          (comp (remove (comp recursive first))
+                (mapcat (fn [[index node]]
+                          (let [node-edits (edits node dialect)]
+                            (map (fn [id [operator edit!]] {:id id :operator operator :index index :edit! edit!})
+                                 (ids (map first node-edits) index)
+                                 node-edits)))))
+          (map-indexed vector nodes))))
 
 ;;; The parser changes some strings when it reads or prints them: it reads an escaped backslash of a Postgres E-string
 ;;; as one backslash and prints it alone, and it rewrites a format such as `to_char`'s to its own form and back. So each
