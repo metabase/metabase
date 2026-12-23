@@ -39,7 +39,8 @@ describe("scenarios > embedding-sdk > requests", () => {
     });
 
     it("properly performs session token refresh request when multiple data requests are triggered at the same time", () => {
-      // Fake only Date: the SDK and the table layout need real timers
+      // We fake only Date.now(). setTimeout and setInterval keep the real timing,
+      // so that the table can measure its size with setTimeout when it mounts
       cy.clock(Date.now(), ["Date"]);
 
       cy.intercept("POST", "/api/dataset").as("dataset");
