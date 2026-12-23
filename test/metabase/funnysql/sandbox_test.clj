@@ -19,10 +19,10 @@
 
 (def ^:private options
   "Sandbox options keeping the rows of every filtered test table whose `w` is [[kept]]."
-  {:row-filters {:sbx_a {:column :w, :value kept}
-                 :sbx_b {:column :w, :value kept}
-                 :sbx_u {:column :w, :value kept}
-                 :sbx_v {:column :w, :value kept}}})
+  {:row-filters {:sbx_a [{:column :w, :value kept}]
+                 :sbx_b [{:column :w, :value kept}]
+                 :sbx_u [{:column :w, :value kept}]
+                 :sbx_v [{:column :w, :value kept}]}})
 
 (def ^:private tables
   "The test tables, each with rows of both a kept and another value of `w`, but `sbx_n`, which the sandbox does not

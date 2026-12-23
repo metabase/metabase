@@ -792,17 +792,27 @@
    [:analyze-table ::query.analyze-table]])
 
 (mr/def ::sandbox.row-filter
-  "The rows of a table a sandboxed query keeps: those whose `:column` holds `:value`."
-  [:map {:closed true}
-   [:column :keyword]
-   [:value  ::bindable]])
+  "The rows of a table a sandboxed query keeps: those whose `:column` holds `:value`, which the sandbox also writes into
+  every inserted row; those whose `:column` is NULL or does not start with `:not-prefix`; or those whose `:column` holds
+  the `id` of a row of the table `:references` that the sandbox keeps, a table that has no reference filter of its own.
+  The last two write nothing into inserts."
+  [:or
+   [:map {:closed true}
+    [:column :keyword]
+    [:value  ::bindable]]
+   [:map {:closed true}
+    [:column     :keyword]
+    [:not-prefix [:string {:min 1}]]]
+   [:map {:closed true}
+    [:column     :keyword]
+    [:references :keyword]]])
 
 (mr/def ::sandbox.options
   "How [[metabase.funnysql.sandbox/sandbox-query]] rewrites a query: the tables it reads in place of others, and the
-  rows of each table it keeps."
+  row filters of each table, which all hold."
   [:map {:closed true}
    [:table-substitutions {:optional true} [:map-of :keyword :keyword]]
-   [:row-filters         {:optional true} [:map-of :keyword ::sandbox.row-filter]]])
+   [:row-filters         {:optional true} [:map-of :keyword [:sequential {:min 1} ::sandbox.row-filter]]]])
 
 (mr/def ::form
   "What [[metabase.funnysql.core/format]] compiles: a top-level [[::query]], or a single [[::expr]]."
