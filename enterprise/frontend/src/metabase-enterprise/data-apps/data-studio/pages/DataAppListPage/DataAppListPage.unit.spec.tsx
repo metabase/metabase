@@ -66,6 +66,16 @@ describe("DataAppListPage", () => {
     expect(screen.getByText("Live, outdated")).toBeInTheDocument();
   });
 
+  it("links each app's row to the app's page", async () => {
+    setup({
+      apps: [createMockDataApp({ slug: "order-desk", name: "Order desk" })],
+    });
+
+    expect(
+      await screen.findByRole("link", { name: /Order desk/ }),
+    ).toHaveAttribute("href", "/data-studio/apps/order-desk");
+  });
+
   it("explains how to create a data app when there are none", async () => {
     setup({ apps: [] });
 

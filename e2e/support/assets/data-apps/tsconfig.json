@@ -10,7 +10,9 @@
     "../../../../frontend/src/embedding-sdk-shared/types/*.d.ts",
     "../../../../frontend/src/metabase/dayjs/index.ts",
     "data_apps/*/src/**/*.ts",
-    "data_apps/*/src/**/*.tsx"
+    "data_apps/*/src/**/*.tsx",
+    "repositories/*/data_apps/*/src/**/*.ts",
+    "repositories/*/data_apps/*/src/**/*.tsx"
   ],
   "exclude": [".build"]
 }

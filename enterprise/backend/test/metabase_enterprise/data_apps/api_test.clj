@@ -635,3 +635,24 @@
       (testing "an HTTP action whose definition the schema of an HTTP action refuses is refused, naming the wrong part"
         (is (=? {:errors {(keyword "parameters[0].type") string?}}
                 (generate 400 [(assoc-in http-action [:http_action :parameters 0 :type] "text")])))))))
+
+(deftest app-allowed-actions-test
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-temp [:model/Collection    {coll-id :id}   {:namespace :data-apps}
+                   :model/DataApp       app             {:resource_collection_id coll-id}
+                   :model/Collection    {folder-id :id} {:namespace "data-actions" :name "Shop actions"}
+                   :model/Action        {zeta-id :id}   {:type :http_action :name "zeta" :collection_id folder-id}
+                   :model/Action        {alpha-id :id
+                                         alpha-eid :entity_id} {:type :implicit :name "alpha"}
+                   :model/Action        {old-id :id}    {:type :implicit :name "old" :archived true}
+                   :model/Action        _               {:type :implicit :name "unlisted"}
+                   :model/DataAppAction _               {:data_app_id (:id app) :action_id zeta-id}
+                   :model/DataAppAction _               {:data_app_id (:id app) :action_id alpha-id}
+                   :model/DataAppAction _               {:data_app_id (:id app) :action_id old-id}]
+      (testing "an admin reads the unarchived actions the app lists in allowed_actions, by collection and name"
+        (is (=? [{:id alpha-id :entity_id alpha-eid :name "alpha" :type "implicit" :collection_id nil}
+                 {:id zeta-id :name "zeta" :type "http_action" :collection_id folder-id}]
+                (:allowed_actions (mt/user-http-request :crowberto :get 200 (data-apps.tu/app-url app))))))
+      (testing "a viewer reads only the app's navigational fields"
+        (group-access/add-groups! app [(:id (perms/all-users-group))])
+        (is (not (contains? (mt/user-http-request :rasta :get 200 (data-apps.tu/app-url app)) :allowed_actions)))))))

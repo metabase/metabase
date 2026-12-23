@@ -1,6 +1,16 @@
-import type { WritebackActionId } from "./actions";
+import type { WritebackActionId, WritebackActionType } from "./actions";
+import type { HttpActionType } from "./http-actions";
 
 export type DataAppId = number;
+
+/** An action a data app lists in its `allowed_actions`. */
+export type DataAppAllowedAction = {
+  id: WritebackActionId;
+  entity_id: string;
+  name: string;
+  type: WritebackActionType | HttpActionType;
+  collection_id: number | null;
+};
 
 /**
  * A data app: its manifest fields, plus a bundle cached in the app DB and
@@ -36,6 +46,8 @@ export interface DataApp {
   allowed_hosts: string[];
   /** SHA-256 of the cached bundle; `null` while the app has none. */
   bundle_hash: string | null;
+  /** The actions the app runs besides its own, from its `allowed_actions`; for admins only. */
+  allowed_actions?: DataAppAllowedAction[];
   created_at: string;
   updated_at: string;
 }
