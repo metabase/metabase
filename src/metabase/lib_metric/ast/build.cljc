@@ -207,8 +207,9 @@
                    :dimension (dimension-ref-or-expression dimension-ref)
                    :value     value
                    :unit      (keyword unit)}
-            offset-value (assoc :offset-value offset-value
-                                :offset-unit (keyword offset-unit))))
+            offset-value            (assoc :offset-value offset-value
+                                           :offset-unit (keyword offset-unit))
+            (:include-current opts) (assoc :include-current true)))
 
         :else
         (throw (ex-info "Unsupported filter operator" {:operator operator :clause mbql-clause}))))))
