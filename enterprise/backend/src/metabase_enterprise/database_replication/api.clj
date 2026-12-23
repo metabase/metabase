@@ -30,12 +30,6 @@
       (database-replication.settings/database-replication-connections! pruned-conns))
     pruned-conns))
 
-(defn- kw-id [id]
-  (->> id str keyword))
-
-(defn- database-id->connection-id [conns database-id]
-  (->> database-id kw-id (get conns) :connection-id))
-
 (defn- schema-filter->fn [{:keys [type patterns]}]
   (if (= type "all")
     (constantly true)
@@ -163,12 +157,14 @@
   (let [database   (database-replication.db/database database-id)
         db-details (:details database)]
     (api/check-404 database)
+    (api/check-400 (not (:is_stub database)) "A stub database cannot be replicated.")
     (api/check-400 (= :postgres (:engine database)) "PG replication is only supported for PostgreSQL databases.")
     (api/check-400 (not (:tunnel-enabled db-details)) "PG replication is not supported with SSH Tunnel.")
     (api/check-400 (not (or (:ssl-client-cert db-details) (:ssl-root-cert db-details)))
                    "PG replication is not supported with root or client certificates.")
     (let [conns (pruned-database-replication-connections)]
-      (api/check-400 (not (database-id->connection-id conns database-id)) "Database already has an active replication connection.")
+      (api/check-400 (not (database-replication.settings/database-connection-id conns database-id))
+                     "Database already has an active replication connection.")
       (let [secret (->secret database replicationSchemaFilters)]
         (if (:can-set-replication (preview-replication (premium-features/quotas) (preview-tables secret)))
           (let [{:keys [id]} (try
@@ -178,8 +174,19 @@
                                    (when (not= "incorrect" error)
                                      (throw e))
                                    (api/check-400 false error-detail))))
-                conn         {:connection-id id}]
-            (database-replication.settings/database-replication-connections! (assoc conns (kw-id database-id) conn))
+                conn         {:connection-id id}
+                ;; under the Database row lock, which a stub takes too, so that the two cannot overlap
+                stub?        (database-replication.db/do-with-database-locked
+                              database-id
+                              (fn [stub?]
+                                (when-not stub?
+                                  (let [k (database-replication.settings/database-connection-key database-id)]
+                                    (database-replication.settings/database-replication-connections!
+                                     (assoc conns k conn))))
+                                stub?))]
+            (when stub?
+              (hm.client/call :delete-connection, :connection-id id)
+              (api/check-400 false "A stub database cannot be replicated."))
             conn)
           (api/check-400 false "Not enough quota"))))))
 
@@ -192,9 +199,10 @@
   [{:keys [database-id]} :- [:map {:closed true} [:database-id ms/PositiveInt]]]
   (api/check-400 (database-replication.settings/database-replication-enabled) "PG replication integration is not enabled.")
   (let [conns (pruned-database-replication-connections)]
-    (when-let [connection-id (database-id->connection-id conns database-id)]
+    (when-let [connection-id (database-replication.settings/database-connection-id conns database-id)]
       (hm.client/call :delete-connection, :connection-id connection-id)
-      (database-replication.settings/database-replication-connections! (dissoc conns (kw-id database-id)))
+      (database-replication.settings/database-replication-connections!
+       (dissoc conns (database-replication.settings/database-connection-key database-id)))
       nil)))
 
 (def ^{:arglists '([request respond raise])} routes
