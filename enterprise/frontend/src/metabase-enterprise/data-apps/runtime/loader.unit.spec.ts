@@ -13,6 +13,7 @@ jest.mock("metabase-enterprise/data-apps/sandbox/sandbox", () => ({
 }));
 
 const ALLOWED_HOSTS_HEADER = "X-Metabase-Data-App-Allowed-Hosts";
+const RUNNABLE_ACTIONS_HEADER = "X-Metabase-Data-App-Runnable-Actions";
 
 const mockedCreateSandbox = jest.mocked(createDataAppSandbox);
 
@@ -96,6 +97,7 @@ describe("fetchDataAppBundleCode", () => {
         code: "CODE",
         allowedHosts: expected,
         contentSecurityPolicy: null,
+        runnableActions: [],
       });
     },
   );
@@ -134,6 +136,21 @@ describe("fetchDataAppBundleCode", () => {
       code: "CODE",
       allowedHosts: ["https://api.example.com"],
       contentSecurityPolicy: "default-src 'none';",
+      runnableActions: [],
+    });
+  });
+
+  it("reads the runnable actions header", async () => {
+    setup(
+      new Response("CODE", {
+        headers: {
+          [RUNNABLE_ACTIONS_HEADER]: JSON.stringify(["requestDiscount000001"]),
+        },
+      }),
+    );
+
+    await expect(fetchDataAppBundleCode("demo")).resolves.toMatchObject({
+      runnableActions: ["requestDiscount000001"],
     });
   });
 

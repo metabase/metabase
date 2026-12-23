@@ -1,3 +1,39 @@
+type HttpActionParameterBase = {
+  slug: string;
+  name?: string;
+  description?: string | null;
+  required?: boolean;
+  hidden?: boolean;
+};
+
+/** Each scalar parameter type's own fields: its default and its limits. */
+type HttpScalarParameterFields = {
+  string: { default?: string; max_length?: number };
+  integer: { default?: number; min?: number; max?: number };
+  number: { default?: number; min?: number; max?: number };
+  boolean: { default?: boolean };
+  date: { default?: string };
+  datetime: { default?: string };
+  enum: { default?: string; values: string[] };
+};
+
+/** One member per key of `TFields`, with that key as its `type`. */
+type ByType<TFields> = {
+  [K in keyof TFields]: { type: K } & TFields[K];
+}[keyof TFields];
+
+type HttpActionScalarParameter = HttpActionParameterBase &
+  ByType<HttpScalarParameterFields>;
+
+export type HttpActionParameter = HttpActionScalarParameter;
+
+export type HttpActionResultFieldType =
+  | "string"
+  | "integer"
+  | "number"
+  | "boolean"
+  | "json";
+
 /**
  * An HTTP action as its YAML file holds it, but its collection: what a data app's dev preview runs. The server checks
  * its definition.

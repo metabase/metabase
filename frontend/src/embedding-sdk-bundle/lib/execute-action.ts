@@ -34,6 +34,8 @@ type ActionParametersPayload = Record<string, unknown>;
 export type ExecuteActionParams = {
   actionId: SdkActionInput;
   parameters?: ActionParametersPayload;
+  /** The submission's id, which only an HTTP action sends. */
+  requestId?: string;
 };
 
 /**
@@ -161,6 +163,7 @@ async function executeHttpAction(
   reduxStore: SdkStore,
   definition: SdkHttpActionDefinition,
   parameters: ActionParametersPayload,
+  requestId: string | undefined,
 ): Promise<ExecuteActionResult> {
   if (isDataAppDev()) {
     // A call can come before the SDK has loaded the user, who would then be taken for a non-admin.
@@ -191,6 +194,7 @@ async function executeHttpAction(
     reduxStore,
     parseActionId(definition.entityId),
     parameters,
+    requestId,
   );
 }
 
@@ -211,6 +215,7 @@ function executeById(
   reduxStore: SdkStore,
   id: WritebackActionId | BaseEntityId,
   parameters: ActionParametersPayload,
+  requestId?: string,
 ): Promise<ExecuteActionResult> {
   return reduxStore
     .dispatch(
@@ -219,6 +224,7 @@ function executeById(
         // Forwarded unchanged: the SDK keeps the parameter bag loose, and the
         // endpoint validates the values server-side.
         parameters: parameters as ParametersForActionExecution,
+        requestId,
       }),
     )
     .unwrap();
@@ -236,9 +242,10 @@ export const executeAction =
   async ({
     actionId,
     parameters = {},
+    requestId,
   }: ExecuteActionParams): Promise<ExecuteActionResult> => {
     if (isHttpActionDefinition(actionId)) {
-      return executeHttpAction(reduxStore, actionId, parameters);
+      return executeHttpAction(reduxStore, actionId, parameters, requestId);
     }
 
     if (isActionDefinition(actionId)) {

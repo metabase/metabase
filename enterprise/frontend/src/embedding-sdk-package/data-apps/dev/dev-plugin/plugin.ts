@@ -37,6 +37,7 @@ const isBundledFile = (root: string, file: string) => {
 export function dataAppSandboxDevPlugin(
   appSlug: string,
   allowedHosts: string[],
+  allowedActions: string[],
 ): Plugin {
   const diagnostics = new DiagnosticsStore();
   let instanceUrl: string | null = null;
@@ -56,6 +57,7 @@ export function dataAppSandboxDevPlugin(
       loadDataAppVirtualModule(id, {
         appSlug,
         allowedHosts: dropInstanceOrigin(allowedHosts, instanceUrl),
+        allowedActions,
         instanceUrl,
       }),
 

@@ -1,6 +1,7 @@
 import { type ComponentType, useEffect, useState } from "react";
 import { t } from "ttag";
 
+import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
 import type { DataAppMetabaseProviderProps } from "metabase-enterprise/data-apps/sandbox/types";
 
 import {
@@ -48,7 +49,7 @@ export const useDataAppBundle = (
     setError(null);
 
     const load = async () => {
-      const { code, allowedHosts, contentSecurityPolicy } =
+      const { code, allowedHosts, contentSecurityPolicy, runnableActions } =
         await fetchDataAppBundleCode(slug, { embedded });
 
       if (cancelled) {
@@ -72,6 +73,11 @@ export const useDataAppBundle = (
         return;
       }
 
+      // Before the app renders, so that its hooks' `canExecute` is right on
+      // the first render.
+      ensureMetabaseProviderPropsStore().updateInternalProps({
+        dataApp: { name: slug, runnableActions },
+      });
       setData({ component, providerProps });
     };
 

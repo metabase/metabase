@@ -1,3 +1,5 @@
+import fetchMock from "fetch-mock";
+
 import { getStore } from "__support__/entities-store";
 import { createMockApiState, seedCurrentUserApiState } from "__support__/state";
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
@@ -5,7 +7,7 @@ import { DATA_APP_DEV_RESOURCE_PATH } from "embedding-sdk-shared/constants/data-
 import { Api } from "metabase/api";
 import { createMockUser } from "metabase-types/api/mocks";
 
-// An HTTP action as a data app declares it in its `src/metabase.actions.ts`.
+// An HTTP action as `defineHttpAction` declares it in a data app's `src/metabase.actions.ts`.
 export const REQUEST_DISCOUNT = {
   type: "http_action",
   entityId: "requestDiscount000001",
@@ -84,4 +86,30 @@ export function createActionStore({
   // SDK-only slices of `SdkStoreState`. The action functions only touch
   // `dispatch`, and `getState` for the current user, which are compatible.
   return store as unknown as SdkStore;
+}
+
+export type ExecuteResponse = {
+  status: number;
+  body: Record<string, unknown>;
+};
+
+export const getRequestIds = (path: string) =>
+  fetchMock.callHistory
+    .calls(path)
+    .map((call) =>
+      new Headers(call.options.headers).get("x-metabase-request-id"),
+    );
+
+export function respondInOrder(
+  path: string,
+  responses: (ExecuteResponse | Promise<ExecuteResponse>)[],
+) {
+  const pending = [...responses];
+  fetchMock.post(path, () => {
+    const response = pending.shift();
+    if (response === undefined) {
+      throw new Error(`No response left for ${path}`);
+    }
+    return response;
+  });
 }

@@ -17,6 +17,7 @@ import * as ReactDOMServer from "react-dom/server";
 import * as ReactJsxDevRuntime from "react/jsx-dev-runtime";
 import * as ReactJsxRuntime from "react/jsx-runtime";
 import {
+  allowedActions,
   allowedHosts,
   appSlug,
   buildIdHeader,
@@ -117,6 +118,7 @@ async function loadAndRender() {
   appRoot.render(
     <DataAppDevProvider
       appSlug={appSlug}
+      runnableActions={allowedActions}
       authConfig={authConfig}
       {...safeProviderProps}
     >

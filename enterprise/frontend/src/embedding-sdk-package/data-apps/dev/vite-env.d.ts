@@ -8,6 +8,7 @@ interface ImportMeta {
 
 declare module "virtual:metabase-data-app-dev-config" {
   export const allowedHosts: string[];
+  export const allowedActions: string[];
   export const appSlug: string;
   export const instanceUrl: string | null;
   export const bundleUrl: string;

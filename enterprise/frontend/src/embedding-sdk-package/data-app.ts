@@ -47,6 +47,7 @@ export {
 } from "./data-apps/public/hooks/use-data-app-location";
 export { defineQuery } from "./hooks/public/use-metabase-query/define-query";
 export { defineAction } from "./hooks/public/use-action/define-action";
+export { defineHttpAction } from "./hooks/public/use-action/define-http-action";
 export { useDataAppAction as useAction } from "./hooks/public/use-action";
 export {
   aggregations,
@@ -75,12 +76,21 @@ export type {
 } from "./hooks/public/use-metabase-query";
 export type {
   ActionDefinition,
+  ActionExecuteError,
   ActionKindFromDefinition,
   ActionParameterDefinition,
   ActionParametersFromDefinition,
   DefinedAction,
+  DefinedHttpAction,
+  ExecuteHttpActionOptions,
+  HttpActionParameters,
+  HttpActionResult,
+  HttpActionTypes,
+  HttpParameterType,
+  HttpResultType,
   ImplicitActionDefinition,
   TableActionDefinition,
+  UseHttpActionResult,
 } from "./hooks/public/use-action";
 export type {
   DataAppFactory,
