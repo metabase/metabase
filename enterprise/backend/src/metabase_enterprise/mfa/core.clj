@@ -15,7 +15,8 @@
    [metabase.session.challenge :as session.challenge]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
-   [potemkin :as p]))
+   [potemkin :as p]
+   [toucan2.core :as t2]))
 
 (comment metabase-enterprise.mfa.settings/keep-me)
 
@@ -65,6 +66,13 @@
   [user-id]
   (enrollment/start-enrollment! user-id))
 
+(defn- lock-active-user!
+  "Locks the User with `user-id` until the current transaction ends, so that nobody can deactivate the account before
+  then. Throws a 401 if the account is not active."
+  [user-id]
+  (when-not (:is_active (mfa.db/lock-user user-id))
+    (throw (ex-info (tru "Authentication session expired. Please log in again.") {:status-code 401}))))
+
 (defenterprise confirm-enrollment!
   "Complete enrollment of a new authenticator for a currently pending enrollment. Requires the `code` and
   `token`, a proven \"mfa-enrollment\" [[session.challenge/LoginToken]].
@@ -73,18 +81,21 @@
   recovery codes, and consumes the `jti` so it can't be reused either.
 
   Returns a map containing the plaintext recovery codes + the id of the AuthIdentity record which was confirmed,
-  or nil if any conditions fail.
+  or nil if any conditions fail. Throws a 401 if the account is no longer active.
 
   Note that this actually requires the `:multi-factor-auth` feature. [[verify-second-factor!]] above will still verify
   existing OTPs after a downgrade, but we won't allow new enrollments. The OSS counterpart always returns nil."
   :feature :multi-factor-auth
   [token code]
   (let [{::session.challenge/keys [user-id jti]} (session.challenge/check-token token "mfa-enrollment")]
-    (enrollment/confirm-enrollment! user-id code jti)))
+    (t2/with-transaction [_conn]
+      (lock-active-user! user-id)
+      (enrollment/confirm-enrollment! user-id code jti))))
 
 (defenterprise send-mfa-email-otp!
   "Generate + email a one-time fallback code for the confirmed enrollment of the user of `token`, a proven
-  \"mfa-challenge\" [[session.challenge/LoginToken]]; rejects a token that already minted a session.
+  \"mfa-challenge\" [[session.challenge/LoginToken]]; rejects a token that already minted a session, and an account that
+  is no longer active.
 
   OSS fallback throws (unreachable, as above)."
   :feature :none
@@ -94,7 +105,9 @@
     (when (verification/jti-consumed? user-id jti)
       (throw (ex-info (tru "Authentication session expired. Please log in again.")
                       {:status-code 401})))
-    (let [code       (or (verification/set-email-otp! user-id)
+    (let [code       (or (t2/with-transaction [_conn]
+                           (lock-active-user! user-id)
+                           (verification/set-email-otp! user-id))
                          ;; nil = no confirmed enrollment — same message, no oracle semantics
                          (throw (ex-info (tru "Authentication session expired. Please log in again.")
                                          {:status-code 401})))
