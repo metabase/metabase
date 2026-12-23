@@ -1,6 +1,7 @@
 (ns metabase.embedding-rest.api.preview-embed
   "Endpoints for previewing how Cards and Dashboards will look when embedding them.
-   These endpoints are basically identical in functionality to the ones in `/api/embed`, but:
+   The `/custom-viz-plugin` endpoints are basically identical in functionality to the ones in
+  `/api/ee/custom-viz-plugin/guest`, and the others to the ones in `/api/embed`, but:
 
    1.  Require admin access
    2.  Ignore the values of `:enabled_embedding` for Cards/Dashboards
@@ -17,12 +18,14 @@
    [metabase.embedding.jwt :as embed]
    [metabase.embedding.validation :as embedding.validation]
    [metabase.parameters.schema :as parameters.schema]
+   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.public-sharing-rest.api :as api.public]
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.streaming :as qp.streaming]
    [metabase.request.core :as request]
    [metabase.tiles.api :as api.tiles]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
    [ring.util.codec :as codec]))
 
@@ -318,3 +321,38 @@
      (api.embed.common/tile-parameters-for-dashboard
       dashboard (embed/get-in-unsigned-token-or-throw unsigned-token [:params]) parameters)
      zoom x y latField lonField)))
+
+(defenterprise preview-custom-viz-plugins
+  "The custom visualization plugins used by the question or dashboard named in `unsigned-token`. OSS has none."
+  metabase-enterprise.custom-viz-plugin.api.guest
+  [_unsigned-token _base-path]
+  [])
+
+(defenterprise preview-custom-viz-bundle
+  "The response with the JS bundle of a custom visualization plugin. OSS has none, so this is a 404 response."
+  metabase-enterprise.custom-viz-plugin.api.guest
+  [_unsigned-token _id]
+  {:status 404
+   :body   (tru "Not found.")})
+
+(api.macros/defendpoint :get "/custom-viz-plugin/:token/list"
+  :- [:sequential [:map {:closed true}
+                   [:id           ms/PositiveInt]
+                   [:identifier   ms/NonBlankString]
+                   [:display_name ms/NonBlankString]
+                   [:bundle_url   ms/NonBlankString]
+                   [:bundle_hash  ms/NonBlankString]
+                   [:icon         :nil]
+                   [:warnings     [:= []]]]]
+  "List the custom visualization plugins used by the question or dashboard you're considering embedding by passing a JWT
+  `token`."
+  [{:keys [token]} :- [:map {:closed true}
+                       [:token api.embed.common/EncodedToken]]]
+  (preview-custom-viz-plugins (check-and-unsign token) (str "/api/preview_embed/custom-viz-plugin/" token)))
+
+(api.macros/defendpoint :get "/custom-viz-plugin/:token/:id/bundle" :- :any
+  "The JS bundle of a plugin used by the question or dashboard you're considering embedding by passing a JWT `token`."
+  [{:keys [token id]} :- [:map {:closed true}
+                          [:token api.embed.common/EncodedToken]
+                          [:id    ms/PositiveInt]]]
+  (preview-custom-viz-bundle (check-and-unsign token) id))

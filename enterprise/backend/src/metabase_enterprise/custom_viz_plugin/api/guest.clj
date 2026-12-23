@@ -1,7 +1,10 @@
 (ns metabase-enterprise.custom-viz-plugin.api.guest
   "/api/ee/custom-viz-plugin/guest endpoints: the custom visualizations a guest embed needs, authorized by its signed JWT
   instead of a session. The token of a static embed works too: only the frontend keeps custom visualizations out of
-  those."
+  those.
+
+  The `preview-*` functions serve the same data for an admin's embed preview, where the question or dashboard need not
+  be published."
   (:require
    [metabase-enterprise.custom-viz-plugin.cache :as cache]
    [metabase-enterprise.custom-viz-plugin.db :as custom-viz-plugin.db]
@@ -12,6 +15,7 @@
    [metabase.eid-translation.core :as eid-translation]
    [metabase.embedding.jwt :as embedding.jwt]
    [metabase.embedding.validation :as embedding.validation]
+   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]))
@@ -30,11 +34,12 @@
    [:warnings     [:= []]]])
 
 (defn- check-embeddable
-  [object]
+  [object preview?]
   (api/check-404 object)
   (api/check-not-archived object)
-  (api/check (:enable_embedding object)
-             [400 (tru "Embedding is not enabled for this object.")]))
+  (when-not preview?
+    (api/check (:enable_embedding object)
+               [400 (tru "Embedding is not enabled for this object.")])))
 
 (defn- dashboard-displays
   "The displays that the dashboard draws from the main card of each dashcard."
@@ -49,19 +54,20 @@
 
 (defn- token-displays
   "The displays that the resource named in `unsigned-token` draws, as a set of strings. Throws a 400 or a 404 when that
-  resource can't be embedded."
-  [unsigned-token]
+  resource can't be embedded; with `preview?`, it need not be published."
+  [unsigned-token preview?]
   (let [{:keys [question dashboard]} (embedding.jwt/get-in-unsigned-token-or-throw unsigned-token [:resource])
         displays                     (cond
                                        question
                                        (let [card (custom-viz-plugin.db/embedded-card
                                                    (eid-translation/->id-or-404 :model/Card question))]
-                                         (check-embeddable card)
+                                         (check-embeddable card preview?)
                                          [(:display card)])
 
                                        dashboard
                                        (let [dashboard-id (eid-translation/->id-or-404 :model/Dashboard dashboard)]
-                                         (check-embeddable (custom-viz-plugin.db/embedded-dashboard dashboard-id))
+                                         (check-embeddable (custom-viz-plugin.db/embedded-dashboard dashboard-id)
+                                                           preview?)
                                          (dashboard-displays dashboard-id))
 
                                        :else
@@ -72,8 +78,8 @@
 (defn- token-plugins
   "The enabled, uploaded custom visualization plugins that draw the resource named in `unsigned-token`. None when custom
   visualizations are off."
-  [unsigned-token]
-  (let [displays (token-displays unsigned-token)]
+  [unsigned-token preview?]
+  (let [displays (token-displays unsigned-token preview?)]
     (when (custom-viz.settings/custom-viz-enabled)
       (->> (custom-viz-plugin.db/active-enabled-non-blob-plugins)
            (filter #(contains? displays (str "custom:" (:identifier %))))
@@ -113,7 +119,7 @@
 (api.macros/defendpoint :get "/:token/list" :- [:sequential GuestPluginResponse]
   "List the custom visualization plugins used by the question or dashboard signed in `token`."
   [{:keys [token]} :- [:map {:closed true} [:token embedding.jwt/EncodedToken]]]
-  (plugin-list (token-plugins (check-and-unsign token))
+  (plugin-list (token-plugins (check-and-unsign token) false)
                (str "/api/ee/custom-viz-plugin/guest/" token)))
 
 (api.macros/defendpoint :get "/:token/:id/bundle" :- :any
@@ -123,7 +129,23 @@
   [{:keys [token id]} :- [:map {:closed true}
                           [:token embedding.jwt/EncodedToken]
                           [:id    ms/PositiveInt]]]
-  (bundle-response (token-plugins (check-and-unsign token)) id))
+  (bundle-response (token-plugins (check-and-unsign token) false) id))
+
+(defenterprise preview-custom-viz-plugins
+  "The custom visualization plugins used by the question or dashboard named in `unsigned-token`, with their bundles
+  served under `base-path`. The question or dashboard need not be published, so the caller must check that the user is
+  an admin."
+  :feature :custom-viz
+  [unsigned-token base-path]
+  (plugin-list (token-plugins unsigned-token true) base-path))
+
+(defenterprise preview-custom-viz-bundle
+  "The response with the JS bundle of the plugin with `id`, or a 404 response when the question or dashboard named in
+  `unsigned-token` does not use that plugin or the bundle can't be read. The question or dashboard need not be
+  published, so the caller must check that the user is an admin."
+  :feature :custom-viz
+  [unsigned-token id]
+  (bundle-response (token-plugins unsigned-token true) id))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/custom-viz-plugin/guest` routes."
