@@ -23,4 +23,17 @@ describe("getFilterItems", () => {
     const items = getFilterItems(query);
     expect(items.length).toEqual(STAGE_COUNT);
   });
+
+  it("should number filters within each stage", () => {
+    const query = createMultiStageFilteredQuery();
+    const items = getFilterItems(query);
+    expect(
+      items.map(({ stageIndex, filterIndex }) => ({ stageIndex, filterIndex })),
+    ).toEqual([
+      { stageIndex: 0, filterIndex: 0 },
+      { stageIndex: 1, filterIndex: 0 },
+      { stageIndex: 2, filterIndex: 0 },
+      { stageIndex: 3, filterIndex: 0 },
+    ]);
+  });
 });
