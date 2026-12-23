@@ -3,6 +3,8 @@
   (:require
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.queries.core :as queries]
+   [metabase.queries.models.card :as card]
    [metabase.test :as mt]))
 
 (defn table-query
@@ -15,3 +17,36 @@
   "A query of every Venue."
   []
   (table-query :venues))
+
+(defn card-query
+  "A query of the Card `card-id`."
+  [card-id]
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/card mp card-id))))
+
+(defn native-query
+  "A native query of `sql`. `snippet-name->id`, when given, sets the id of each snippet its tags name."
+  ([sql]
+   (lib/native-query (mt/metadata-provider) sql))
+  ([sql snippet-name->id]
+   (let [query (lib/native-query (mt/metadata-provider) sql)]
+     (lib/with-template-tags query (mapv (fn [tag]
+                                           (cond-> tag
+                                             (= :snippet (:type tag)) (assoc :snippet-id (snippet-name->id (:snippet-name tag)))))
+                                         (lib/template-tags query))))))
+
+(defn card!
+  "Creates a Card of `query` as Crowberto, with the Card `columns` given, and returns its id."
+  [query & {:as columns}]
+  (:id (first (card/create-cards! [(merge {:name                   (mt/random-name)
+                                           :display                :table
+                                           :visualization_settings {}
+                                           :creator_id             (mt/user->id :crowberto)
+                                           :database_id            (mt/id)
+                                           :dataset_query          query}
+                                          columns)]))))
+
+(defn copy-question!
+  "Copies the Card `card-id`, and what it reads, as sandbox questions of no sandbox."
+  [card-id]
+  (queries/copy-questions! [card-id] nil))
