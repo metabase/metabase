@@ -14,7 +14,7 @@ type HistogramSliderProps = {
   histogram: Histogram;
   values: readonly number[];
   isBinSelected: (bin: Bin) => boolean;
-  onChange: (values: number[]) => void;
+  onChange: (values: number[], thumbIndex: number) => void;
   onChangeEnd: () => void;
 };
 
@@ -45,9 +45,10 @@ export const HistogramSlider = ({
   const { ref } = useMove<HTMLDivElement>(
     ({ x }) => {
       const value = clamp(roundToStep(min + x * (max - min), step), min, max);
-      const index = activeIndexRef.current ?? getNearestIndex(positions, value);
-      activeIndexRef.current = index;
-      onChange(moveThumb(positions, index, value));
+      const thumbIndex =
+        activeIndexRef.current ?? getNearestIndex(positions, value);
+      activeIndexRef.current = thumbIndex;
+      onChange(moveThumb(positions, thumbIndex, value), thumbIndex);
     },
     {
       // useMove delays onChange to the next frame, so on a quick click

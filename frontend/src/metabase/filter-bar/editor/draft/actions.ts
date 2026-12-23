@@ -21,6 +21,7 @@ import { getDraftPill, toPillToken } from "./pill";
 import {
   findDraftAt,
   findDraftStartingAt,
+  getCaretInput,
   getCompleteParts,
   getDraftRange,
   isEmptyDraft,
@@ -52,8 +53,19 @@ export const commitDraft = (
   }
   const pill = getDraftPill(editor, draft, parts);
   if (pill) {
-    const apply = keepOpen ? upsertDraftPill : placePill;
-    apply(editor, getDraftRange(draft), pill, parts.targetTree);
+    const range = getDraftRange(draft);
+    if (keepOpen) {
+      upsertDraftPill(
+        editor,
+        range,
+        pill,
+        parts.targetTree,
+        "value",
+        getCaretInput(editor)?.index,
+      );
+    } else {
+      placePill(editor, range, pill, parts.targetTree);
+    }
   }
   return true;
 };
@@ -190,7 +202,8 @@ const upsertDraftPill = <F>(
   range: Range,
   pill: PillToken<F>,
   targetTree: number,
-  step: DraftStep | null = "value",
+  step: DraftStep | null,
+  inputIndex?: number,
 ) => {
   if (!isPartsPillContent(pill.content)) {
     return false;
@@ -204,6 +217,7 @@ const upsertDraftPill = <F>(
       column: { type: "column", column, targetTree },
       operator: { type: "operator", operator },
       values,
+      inputIndex,
     },
     step,
   );

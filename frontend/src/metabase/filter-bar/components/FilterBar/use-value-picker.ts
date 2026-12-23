@@ -50,8 +50,8 @@ export const useValuePicker = <F>(
       query: info.query,
       inputIndex: info.inputIndex,
       keys: popoverKeyHandlerRef,
-      onChange: ({ values, shouldCommit }) => {
-        updateDraftValues(editor, values, shouldCommit);
+      onChange: ({ values, inputIndex, shouldCommit }) => {
+        updateDraftValues(editor, values, shouldCommit, inputIndex);
         if (ownsFocus && shouldCommit) {
           editor.commands.focus();
         }

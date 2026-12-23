@@ -37,9 +37,10 @@ export const NumberValuePicker = ({
       histogram={histogram}
       values={getSliderValues(operator, values, histogram)}
       isBinSelected={(bin) => isBinSelected(operator, values, bin)}
-      onChange={(newValues) =>
+      onChange={(newValues, thumbIndex) =>
         onChange({
           values: getChangedValues(operator, parts.values, newValues),
+          inputIndex: thumbIndex,
           shouldCommit: false,
         })
       }

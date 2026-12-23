@@ -96,6 +96,7 @@ export type ValuePickerProps<F> = {
   keys: Ref<KeyHandler>;
   onChange: (change: {
     values: readonly unknown[];
+    inputIndex?: number;
     shouldCommit: boolean;
   }) => void;
   onApply: () => void;

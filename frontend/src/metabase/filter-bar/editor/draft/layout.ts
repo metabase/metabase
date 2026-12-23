@@ -76,6 +76,10 @@ const layoutDraft = (
         )
         .with("range", () => {
           const [from = "", to = ""] = texts;
+          const isFirstInput =
+            parts.inputIndex === undefined
+              ? from === ""
+              : parts.inputIndex === 0;
           return {
             content: [
               ...fixed,
@@ -83,7 +87,7 @@ const layoutDraft = (
               rangeAndContent(),
               inputContent(null, to),
             ],
-            caretIndex: from === "" ? fixed.length : fixed.length + 2,
+            caretIndex: isFirstInput ? fixed.length : fixed.length + 2,
           };
         })
         .otherwise(() =>
@@ -176,10 +180,11 @@ export const setDraftValues = (
   editor: Editor,
   draft: DraftPos,
   values: readonly unknown[],
+  inputIndex?: number,
 ) =>
   placeDraftInput(
     editor,
     draft,
-    { ...readDraft(draft), values, valuesPart: null },
+    { ...readDraft(draft), values, valuesPart: null, inputIndex },
     "value",
   );
