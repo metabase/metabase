@@ -328,6 +328,13 @@
                                              :schema      schema
                                              :active      true
                                              :serdes/meta [{:model "Table"}]}
+                                            ;; Another table than the one above: names are not trimmed.
+                                            (str table-dir name "_.yaml")
+                                            {:name        (str name " ")
+                                             :db_id       db-name
+                                             :schema      schema
+                                             :active      true
+                                             :serdes/meta [{:model "Table"}]}
                                             (str table-dir "fields/name.yaml")
                                             {:name          "name"
                                              :table_id      [db-name schema name]
@@ -369,17 +376,35 @@
               (is (re-find #"z_fails.yaml"
                            (str (post-archive :crowberto 422 (with-transform {"z_fails.yaml" content}))))))))))))
 
-(deftest adhoc-run-duplicate-entity-id-test
-  (testing "two test files with one entity id are a 422 that names the entity and a file, so none is left out"
+(deftest adhoc-run-duplicate-entity-test
+  (testing "two files of one entity are a 422 that names the entity and a file, and no test runs"
     (mt/test-driver :postgres
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
-        (testing "control: with its own entity id, the failing copy makes the run fail"
-          (is (=? {:status "failed"}
-                  (post-archive :crowberto 200 (with-transform {"z_copy.yaml" (failing-test)})))))
-        (is (re-find #"More than one file holds TransformTest \"adhocTestPasses000001\": .*a_good\.yaml"
-                     (str (post-archive :crowberto 422
-                                        (with-transform {"z_copy.yaml" (assoc (failing-test)
-                                                                              :entity_id "adhocTestPasses000001")})))))))))
+        (let [run-adhoc-test! (dynamic-redefs/original-fn #'data-testing.runner/run-adhoc-test!)
+              runs            (atom 0)
+              collection      {:name        "People"
+                               :entity_id   "adhocCollection000001"
+                               :serdes/meta [{:model "Collection"}]}]
+          (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test! (fn [& args]
+                                                                            (swap! runs inc)
+                                                                            (apply run-adhoc-test! args))]
+            (testing "control: with its own entity id, the failing copy makes the run fail"
+              (is (=? {:status "failed"}
+                      (post-archive :crowberto 200 (with-transform {"z_copy.yaml" (failing-test)}))))
+              (is (= 2 @runs)))
+            (doseq [[description [archive message]]
+                    {"two test files"
+                     [(with-transform {"z_copy.yaml" (assoc (failing-test) :entity_id "adhocTestPasses000001")})
+                      #"More than one file holds TransformTest \"adhocTestPasses000001\": .*a_good\.yaml"]
+                     "two files of an entity that no test uses"
+                     [(assoc (with-transform {})
+                             "collections/main/people.yaml" collection
+                             "collections/main/z_copy.yaml" (assoc collection :name "Copy"))
+                      #"More than one file holds Collection \"adhocCollection000001\": .*people\.yaml"]}]
+              (testing description
+                (reset! runs 0)
+                (is (re-find message (str (post-archive :crowberto 422 archive))))
+                (is (= 0 @runs))))))))))
 
 (deftest adhoc-run-two-export-directories-test
   (testing "an archive with two export directories is a 400 that names both, so neither's tests are left out"
@@ -642,6 +667,24 @@
                         (mt/with-test-user :crowberto (run-below-endpoint! archive)))))
               (is (=? {:results [{:status :refused :error {:error_code "transform-test.unreadable-fixture"}}]}
                       (mt/with-test-user :rasta (run-below-endpoint! archive)))))))))))
+
+(deftest adhoc-run-modifying-statement-test
+  (testing "a test of an archive transform whose SQL holds a statement that changes the database is refused"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people     (data-testing.test-util/qualified :people)
+              select-sql (str "SELECT id, name FROM " people " WHERE name IS NOT NULL")]
+          ;; Statements that would change nothing if they ran.
+          (doseq [[sql word] {(str select-sql "; DROP TABLE IF EXISTS adhoc_no_such_table")  "DROP"
+                              (str "DELETE FROM " people " WHERE 1 = 0; " select-sql)        "DELETE"}]
+            (testing sql
+              (is (=? {:results [{:status "refused"
+                                  :error  {:error_code "transform-test.modifying-statement"
+                                           :message    (re-pattern (str ".*change the database: " word "\\. .*"))}}]}
+                      (post-archive :crowberto 200 (assoc (with-transform {})
+                                                          "collections/transforms/people_summary.yaml"
+                                                          (assoc-in (transform-entity)
+                                                                    [:source :query :stages 0 :native] sql))))))))))))
 
 (deftest adhoc-run-ambiguous-database-name-test
   (testing "an archive transform naming a Database by a name two Databases share is `error`, and runs on neither"
