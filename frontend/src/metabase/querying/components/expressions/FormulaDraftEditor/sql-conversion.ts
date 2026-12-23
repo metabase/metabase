@@ -269,6 +269,11 @@ function toSqlName(name: string) {
     .replace(/^_|_$/g, "");
 }
 
+/** `products.id` for "Products → ID", while "Products ID" stays `products_id`. */
+function toSqlPath(parts: string[]) {
+  return parts.map(toSqlName).join(".");
+}
+
 function getSourceGroups(
   source: string,
   masked: string,
@@ -292,8 +297,8 @@ function getSourceGroups(
 function getColumnIndex(columnNames: readonly string[]): ColumnIndex {
   const index: ColumnIndex = new Map();
   for (const name of columnNames) {
-    const sqlName = toSqlName(name);
-    index.set(sqlName, index.has(sqlName) ? null : name);
+    const sqlPath = toSqlPath(name.split("→"));
+    index.set(sqlPath, index.has(sqlPath) ? null : name);
   }
   return index;
 }
@@ -352,8 +357,7 @@ function getSqlFixes(
     if (isLiteralOrKeyword) {
       continue;
     }
-    // `products.id` matches only "Products → ID", never the ID of the base table
-    const columnName = columnIndex.get(toSqlName(word.replace(/\./g, "_")));
+    const columnName = columnIndex.get(toSqlPath(word.split(".")));
     if (typeof columnName === "string") {
       addFix(match.index, match.index + word.length, `[${columnName}]`);
     }

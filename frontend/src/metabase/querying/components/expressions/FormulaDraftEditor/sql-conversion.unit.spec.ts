@@ -137,6 +137,21 @@ describe("convertSqlToExpression", () => {
     ).toBe("isNull(products.id)");
   });
 
+  it("doesn't match a qualified name to a column whose name only has the same words", () => {
+    expect(
+      convertSqlToExpression("products.id IS NULL", ["ID", "Products ID"]),
+    ).toBe("isNull(products.id)");
+    expect(convertSqlToExpression("created.at IS NULL", COLUMN_NAMES)).toBe(
+      "isNull(created.at)",
+    );
+    expect(
+      convertSqlToExpression("products.id = products_id", [
+        "Products ID",
+        "Products → ID",
+      ]),
+    ).toBe("[Products → ID] = [Products ID]");
+  });
+
   it("keeps a bare name that two columns share", () => {
     expect(
       convertSqlToExpression("product_id IS NULL", [
