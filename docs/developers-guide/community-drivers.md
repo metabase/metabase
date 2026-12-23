@@ -4,6 +4,7 @@ summary: Use a community-built driver to connect your self-hosted Metabase to a 
 redirect_from:
   - /docs/latest/developers-guide-drivers
   - /docs/latest/developers-guide/partner-and-community-drivers
+nav: false
 ---
 
 # Community drivers
