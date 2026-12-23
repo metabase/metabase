@@ -1,8 +1,10 @@
 (ns metabase.search.semantic.core
   (:require
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.search.deadline :as search.deadline]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (defn- oss-semantic-search-error
@@ -105,7 +107,10 @@
   [_ opts]
   (try
     (log/debug "Initializing semantic search engine")
-    (init! (search.ingestion/searchable-documents) opts)
+    (u/prog1 (init! (search.ingestion/searchable-documents) opts)
+      ;; Every write has committed, so the deadline no longer applies, unless it passed while they were running.
+      (search.deadline/check!)
+      (search.deadline/committed!))
     (catch Exception e
       (log/errorf "Error initializing semantic search engine: %s" (ex-message e))
       (throw e))))

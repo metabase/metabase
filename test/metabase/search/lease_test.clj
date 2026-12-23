@@ -1428,6 +1428,28 @@
             @claim
             (delete-coordinate! coordinate)))))))
 
+(deftest running-rebuild-blocks-only-its-own-locale-test
+  (let [english (coordinate)
+        french  (assoc english :lang_code "fr")
+        entered (promise)
+        release (promise)
+        worker  (future
+                  (lease/do-with-lease english (fn []
+                                                 (deliver entered true)
+                                                 (deref release 10000 nil))))]
+    (try
+      (is (true? (deref entered 5000 false)))
+      (testing "a rebuild for a new site locale starts while the old locale's is still running"
+        (is (= {:acquired? true, :result :done}
+               (lease/do-with-lease french (constantly :done)))))
+      (testing "a second rebuild for the same locale does not"
+        (is (= {:acquired? false}
+               (lease/do-with-lease english (constantly :must-not-start)))))
+      (finally
+        (deliver release true)
+        (deref worker 10000 nil)
+        (run! delete-coordinate! [english french])))))
+
 (deftest deadline-after-acquisition-removes-lease-test
   (doseq [interrupt-verification? [false true]]
     (let [coordinate (coordinate)

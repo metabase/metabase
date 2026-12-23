@@ -11,6 +11,7 @@
    [metabase-enterprise.search.semantic.settings :as semantic.settings]
    [metabase-enterprise.search.semantic.test-util :as semantic.tu]
    [metabase-enterprise.search.semantic.util :as semantic.util]
+   [metabase.search.deadline :as search.deadline]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.lease :as search.lease]
    [metabase.test :as mt]
@@ -109,6 +110,31 @@
                                    pgvector index-metadata [{:model "card", :id "1", :name "Dog Training Guide", :searchable_text "dogs"}]))))))
       (finally
         (semantic.tu/cleanup-index-metadata! pgvector index-metadata)))))
+
+(deftest init-rolls-back-when-the-deadline-passes-test
+  (let [pgvector          (semantic.env/get-pgvector-datasource!)
+        model             semantic.tu/mock-embedding-model
+        initialize-index! (mt/original-fn #'semantic.pgvector-api/initialize-index!)]
+    (doseq [[label initial-state expected-calls] [["while waiting for the migration lock" :timed-out 0]
+                                                  ["during the migration"                 :running   1]]]
+      (testing label
+        (let [index-metadata (semantic.tu/unique-index-metadata)
+              state          (atom initial-state)
+              calls          (atom 0)]
+          (try
+            (mt/with-dynamic-fn-redefs [semantic.pgvector-api/initialize-index!
+                                        (fn [& args]
+                                          (swap! calls inc)
+                                          (u/prog1 (apply initialize-index! args)
+                                            (reset! state :timed-out)))]
+              (is (thrown-with-msg? Exception #"deadline exceeded"
+                                    (binding [search.deadline/*run-context* {:state state}]
+                                      (semantic.pgvector-api/init-semantic-search! pgvector index-metadata model)))))
+            (is (= expected-calls @calls))
+            (is (false? (semantic.util/table-exists? pgvector (:metadata-table-name index-metadata)))
+                "no migration was committed")
+            (finally
+              (semantic.tu/cleanup-index-metadata! pgvector index-metadata))))))))
 
 (deftest ensure-active-hnsw-index!-test
   (mt/with-premium-features #{:semantic-search}
