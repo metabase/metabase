@@ -155,4 +155,4 @@ On self-hosted Metabases, you can also set these settings with [environment vari
 - [Metabot AI settings](../ai/settings.md)
 - [Notification permissions](../permissions/notifications.md)
 - [Setting up email](./email.md)
-- [Usage analytics](../usage-and-performance-tools/usage-analytics.md)
+- [Usage analytics](../monitor/usage-analytics.md)

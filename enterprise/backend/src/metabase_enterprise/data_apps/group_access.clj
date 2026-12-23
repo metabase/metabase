@@ -3,6 +3,7 @@
    [metabase-enterprise.data-apps.db :as data-apps.db]
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase.api.common :as api]
+   [metabase.collections.core :as collections]
    [metabase.graph.core :as graph]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -91,12 +92,31 @@
        (sort-by (juxt :database_name :schema :name))
        vec))
 
+(defn- opted-in-actions
+  "The unarchived actions that `app` opts in to, with the collections of the data actions namespace they are in, nil for
+  its root."
+  [{app-id :id}]
+  (->> (data-apps.db/actions-with-collections (vec (get (data-apps.db/opted-in-action-ids [app-id]) app-id)))
+       (remove :archived)
+       (map #(select-keys % [:id :name :collection_id :collection_name]))
+       (sort-by (juxt :collection_name :name :id))
+       vec))
+
+(defn- action-collection
+  "The collection whose readers can run `action`, an opted-in action: its id, or the root of the data actions namespace."
+  [{:keys [collection_id]}]
+  (or collection_id
+      {:metabase.collections.models.collection.root/is-root? true
+       :namespace                                            collections/data-actions-ns}))
+
 (defn- resource-table-ids
-  "The IDs of the tables the cards and actions in the resource collection with `collection-id` read, directly or
-  through the cards, measures, segments and snippets they use, with a transform they name standing for its output."
-  [collection-id]
+  "The IDs of the tables that the cards and actions in the resource collection with `collection-id` and the opted-in
+  actions with `action-ids` read, directly or through the cards, measures, segments and snippets they use, with a
+  transform they name standing for its output."
+  [collection-id action-ids]
   (let [nodes (models.dependency/entities->nodes {:card   (data-apps.db/collection-card-ids collection-id)
-                                                  :action (data-apps.db/collection-action-ids collection-id)})
+                                                  :action (into (data-apps.db/collection-action-ids collection-id)
+                                                                action-ids)})
         graph (models.dependency/filtered-graph-dependencies nil {:types #{:action :card :measure :segment :snippet}})
         {:keys [table transform]} (models.dependency/group-nodes (graph/transitive graph (vec nodes)))
         outputs (->> (models.dependency/entities->nodes {:transform transform})
@@ -108,24 +128,30 @@
     (vec (into (set table) outputs))))
 
 (defn permission-warnings
-  "Missing table access for the groups with access to `app`, including access inherited from the matching tenancy."
+  "The tables that the groups with access to `app` can't view, and the actions it opts in to that they can't run, each
+  including the access inherited from the matching tenancy."
   [{collection-id :resource_collection_id :as app}]
-  (let [assigned-ids (sort (access-group-ids app))
-        table-ids    (when (seq assigned-ids)
-                       (resource-table-ids collection-id))]
-    (if (seq table-ids)
-      (let [tables         (table-details table-ids)
-            tenant-flags   (perms/group-tenant-flags (set assigned-ids))
-            all-users-id   (:id (perms/all-users-group))
-            all-tenants-id (:id (perms/all-external-users-group))
-            access         (group-table-access (into (set assigned-ids) [all-users-id all-tenants-id]) tables)]
-        (into []
-              (keep (fn [group-id]
-                      (let [inherited-id (if (get tenant-flags group-id) all-tenants-id all-users-id)
-                            missing      (filterv #(not (or (group-has-table-access? access group-id %)
-                                                            (group-has-table-access? access inherited-id %)))
-                                                  tables)]
-                        (when (seq missing)
-                          {:group_id group-id :missing_tables missing}))))
-              assigned-ids))
-      [])))
+  (if-let [assigned-ids (seq (sort (access-group-ids app)))]
+    (let [actions        (opted-in-actions app)
+          tables         (table-details (resource-table-ids collection-id (map :id actions)))
+          tenant-flags   (perms/group-tenant-flags (set assigned-ids))
+          all-users-id   (:id (perms/all-users-group))
+          all-tenants-id (:id (perms/all-external-users-group))
+          group-ids      (into (set assigned-ids) [all-users-id all-tenants-id])
+          table-access   (group-table-access group-ids tables)
+          read-grants    (perms/collection-read-grants (vec group-ids) (into [] (comp (map action-collection) (distinct)) actions))]
+      (into []
+            (keep (fn [group-id]
+                    (let [source-ids      [group-id (if (get tenant-flags group-id) all-tenants-id all-users-id)]
+                          missing-tables  (filterv (fn [table]
+                                                     (not-any? #(group-has-table-access? table-access % table) source-ids))
+                                                   tables)
+                          missing-actions (filterv (fn [action]
+                                                     (not-any? #(contains? read-grants [% (action-collection action)]) source-ids))
+                                                   actions)]
+                      (when (or (seq missing-tables) (seq missing-actions))
+                        {:group_id        group-id
+                         :missing_tables  missing-tables
+                         :missing_actions missing-actions}))))
+            assigned-ids))
+    []))

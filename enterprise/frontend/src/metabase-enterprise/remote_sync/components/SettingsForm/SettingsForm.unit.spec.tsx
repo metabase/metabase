@@ -79,6 +79,13 @@ const MARKETING = createMockCollectionItem({
   name: "Marketing",
   model: "collection",
 });
+const LIBRARY = createMockCollectionItem({
+  id: 10,
+  name: "Library",
+  model: "collection",
+  type: "library",
+  is_remote_synced: false,
+});
 const SALES = createMockCollectionItem({
   id: 30,
   name: "Sales",
@@ -327,8 +334,8 @@ describe("SettingsForm", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("sets up git integration for chosen collections without creating a Library", async () => {
-    const { onSaved } = setup();
+  it("sets up git integration for Library, transforms, and chosen collections", async () => {
+    const { onSaved } = setup({ collections: [LIBRARY, MARKETING] });
 
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
@@ -360,11 +367,9 @@ describe("SettingsForm", () => {
       "git-sync-auto-import": true,
       "git-sync-branch-read-only": false,
       "git-sync-mark-official": true,
-      collections: { [MARKETING.id]: true },
+      "git-sync-transforms": true,
+      collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
     });
-    expect(
-      fetchMock.callHistory.called("path:/api/ee/library", { method: "POST" }),
-    ).toBe(false);
   });
 
   it("protects main branch of new setups when asked", async () => {
@@ -635,24 +640,15 @@ describe("SettingsForm", () => {
     });
   });
 
-  it("allows publishing from git while git integration is off, whatever worktrees exist", async () => {
-    setup({ worktrees: [createMockRemoteSyncWorktree()] });
-
-    expect(
-      await screen.findByRole("radio", { name: /Read-only/ }),
-    ).toBeEnabled();
-  });
-
-  it("blocks publishing from git while worktrees exist", async () => {
+  it("allows read-only while worktrees exist", async () => {
     setup({
       isEnabled: true,
       worktrees: [createMockRemoteSyncWorktree()],
     });
 
     expect(
-      await screen.findByText(/Delete the worktrees first/),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /Read-only/ })).toBeDisabled();
+      await screen.findByRole("radio", { name: /Read-only/ }),
+    ).toBeEnabled();
   });
 
   it("keeps automatic pulls off for existing setups that turned them off", async () => {
@@ -794,6 +790,23 @@ describe("SettingsForm", () => {
     const body = await getSettingsRequestBody();
     expect(body.collections).toEqual({
       [SYNCABLE_TENANT_COLLECTION.id]: true,
+    });
+  });
+
+  it("syncs Library and transforms when asked", async () => {
+    setup({
+      isEnabled: true,
+      collections: [LIBRARY, MARKETING],
+    });
+
+    await userEvent.click(await screen.findByLabelText("Sync the Library"));
+    await userEvent.click(screen.getByLabelText("Sync transforms"));
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const body = await getSettingsRequestBody();
+    expect(body).toMatchObject({
+      "git-sync-transforms": true,
+      collections: { [LIBRARY.id]: true },
     });
   });
 

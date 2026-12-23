@@ -10,6 +10,7 @@
    [clojure.string :as str]
    [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
    [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
+   [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
@@ -61,11 +62,11 @@
         resources))
 
 (defn- synced-documents
-  "The `[key document]` of each of the synced rows of `model`, keyed by their identity columns, with the blob ids
-  [[deps.remote-sync-object/remote-sync-objects]] gives them."
-  [model]
+  "The `[key document]` of each of the rows of `model` synced with `opts`, keyed by their identity columns, with the
+  blob ids [[deps.remote-sync-object/remote-sync-objects]] gives them."
+  [model opts]
   (let [pk   (first (t2/primary-keys model))
-        rows (deps.remote-sync-object/remote-sync-objects model (serialization/identity-columns model))]
+        rows (deps.remote-sync-object/remote-sync-objects model (serialization/identity-columns model) opts)]
     (mapv (fn [k {:keys [row] :as doc}]
             [k (assoc doc :row [model (get row pk)])])
           (serialization/row-keys model (mapv :row rows))
@@ -76,7 +77,13 @@
   []
   (task.remote-sync-object/drain!)
   (serialization/with-export-transaction
-    (into {} (mapcat synced-documents) (remote-sync/exported-models))))
+    (let [opts (deps.remote-sync-object/synced-filter-opts)]
+      (into {} (mapcat #(synced-documents % opts)) (remote-sync/exported-models)))))
+
+(defn synced-keys
+  "The keys of the rows that remote sync syncs with the `::metabase.remote-sync.schema/synced-filter-opts` `opts`."
+  [opts]
+  (into #{} (mapcat #(serialization/row-keys % (remote-sync.db/synced-rows % opts))) (remote-sync/exported-models)))
 
 (defn- parsed
   "The document `doc`, holding its `:yaml` and `:resources`, with its `:entity`."

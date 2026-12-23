@@ -1,0 +1,21 @@
+custom_position: 1
+description_set: true
+field_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+- FIELD_ACTIVE
+fk_target_field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- ID
+fk_target_field_id_set: true
+has_field_values: list
+json_unfolding: true
+semantic_type: type/FK
+semantic_type_set: true
+visibility_type: details-only
+serdes/meta:
+- model: FieldUserSettings

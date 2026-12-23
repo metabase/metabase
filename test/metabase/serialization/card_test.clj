@@ -7,6 +7,7 @@
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (defn- query-count [thunk]
@@ -133,3 +134,13 @@
               (is (=? {:dataset_query   {:stages [{:native "SELECT ID, NAME FROM VENUES ORDER BY ID"}]}
                        :result_metadata nil}
                       (t2/select-one :model/Card :id (:id card)))))))))))
+
+(deftest column-table-id-of-card-test
+  (testing "a native Card exports and imports its metadata without the `card__<id>` table id of a column"
+    (mt/with-temp [:model/Card card {:dataset_query   (lib/native-query (mt/metadata-provider) "SELECT ID FROM VENUES")
+                                     :result_metadata [{:name "ID" :display_name "ID" :base_type :type/Integer}]}]
+      (let [column   {:name "ID" :display_name "ID" :base_type :type/Integer}
+            exported (extract-one :model/Card (assoc card :result_metadata [(assoc column :table_id "card__1")]))]
+        (is (= [column] (:result_metadata exported)))
+        (serialization/load :model/Card [(assoc exported :result_metadata [(assoc column :table_id (u/generate-nano-id))])])
+        (is (not-any? :table_id (t2/select-one-fn :result_metadata :model/Card :id (:id card))))))))

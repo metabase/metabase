@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { t } from "ttag";
 
 import { CodeEditor } from "metabase/common/components/CodeEditor";
@@ -26,7 +26,7 @@ type DataTestDataCardProps = {
   readonly id?: string;
   readonly name: string;
   readonly icon: IconName;
-  readonly description: string;
+  readonly description: ReactNode;
   readonly data: DataTestInputData;
 };
 

@@ -264,6 +264,8 @@
         remapped-fid    (parameters/remapped-field-id field-id)]
     (if remapped-fid
       (let [remapped-field (metrics.db/field remapped-fid)]
-        (parameters/remapped-value field remapped-field parsed-value))
+        ;; The user may have no access to the Table of the remapped Field, or it may have no row for the value.
+        (or (parameters/remapped-value field remapped-field parsed-value)
+            [parsed-value]))
       ;; No remapping - return the value as-is
       [parsed-value])))

@@ -42,7 +42,7 @@
   (and (.isFile f) (str/ends-with? (.getName f) ".yaml")))
 
 (defn- list-dirs [^File dir]
-  (if (.isDirectory dir) (filterv #(.isDirectory ^File %) (.listFiles dir)) []))
+  (if (.isDirectory dir) (filterv File/.isDirectory (.listFiles dir)) []))
 
 (defn- list-yamls [^File dir]
   (if (.isDirectory dir) (filterv yaml-file? (.listFiles dir)) []))
@@ -222,7 +222,7 @@
       (.append sb (format "%02x" (bit-and (aget bs i) 0xff))))
     (.toString sb)))
 
-(def ^:private ^"[Ljava.nio.file.OpenOption;" no-open-options
+(def ^:private ^OpenOption/1 no-open-options
   (make-array OpenOption 0))
 
 (defn- sha256-file-hex
@@ -245,7 +245,7 @@
   (let [dir-file (io/file dir)
         root     (.toPath dir-file)
         entries  (->> (file-seq dir-file)
-                      (filter #(.isFile ^File %))
+                      (filter File/.isFile)
                       (map (fn [^File f]
                              [(->> (.relativize root (.toPath f))
                                    .iterator

@@ -38,7 +38,7 @@
   "The schema of each property of a Segment: its columns, the keys some callers hydrate, and the one serialization adds."
   {:id                      ::lib.schema.id/segment
    :table_id                ::lib.schema.id/table
-   :creator_id              ::lib.schema.id/user
+   :creator_id              ::models.schema/creator-id
    :name                    ::segment.name
    :description             :string
    :archived                [:boolean {:default false}]

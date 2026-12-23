@@ -42,6 +42,20 @@
     (throw (ex-info "provider must be a string" {:provider provider})))
   (t2/exists? :model/AuthIdentity :user_id (long user-id) :provider provider))
 
+(mu/defn auth-identity-times-of-users :- [:sequential [:map {:closed true}
+                                                       [:user_id      ::lib.schema.id/user]
+                                                       [:provider     :string]
+                                                       [:created_at   ms/TemporalInstant]
+                                                       [:last_used_at [:maybe ms/TemporalInstant]]
+                                                       [:confirmed_at [:maybe ms/TemporalInstant]]]]
+  "The user id, provider and times of each AuthIdentity of the Users with `user-ids`, without the credentials and the
+  metadata."
+  [user-ids :- [:set ::lib.schema.id/user]]
+  (mdb/select-batched #(t2/select [:model/AuthIdentity :user_id :provider :created_at :last_used_at :confirmed_at]
+                                  :user_id [:in %]
+                                  {:order-by [[:id :asc]]})
+                      user-ids))
+
 (mu/defn user-ids-with-used-password :- [:set ::lib.schema.id/user]
   "The ids among `user-ids` of the Users whose `password` AuthIdentity has been used to log in."
   [user-ids :- [:set ::lib.schema.id/user]]
@@ -50,6 +64,26 @@
                                                    :provider     "password"
                                                    :last_used_at [:not= nil])
                                 user-ids)))
+
+(mu/defn user-ids-with-expired-password-and-no-support-access-grant :- [:set ::lib.schema.id/user]
+  "The ids among `user-ids` of the Users whose `password` AuthIdentity expired before `now`, and who have no
+  `support-access-grant` AuthIdentity, one statement per partition of the ids."
+  [user-ids :- [:set ::lib.schema.id/user]
+   now      :- ms/TemporalInstant]
+  (let [table (t2/table-name :model/AuthIdentity)]
+    (into #{} (mdb/select-batched
+               #(t2/select-fn-set :user_id [:model/AuthIdentity :user_id]
+                                  {:where [:and
+                                           [:in :user_id %]
+                                           [:= :provider "password"]
+                                           [:< :expires_at now]
+                                           [:not [:exists ^:allow-subquery
+                                                  {:select [1]
+                                                   :from   [[table :sag]]
+                                                   :where  [:and
+                                                            [:= :sag.user_id (u/qualified-key table :user_id)]
+                                                            [:= :sag.provider "support-access-grant"]]}]]]})
+               user-ids))))
 
 (mu/defn insert-auth-identity!
   "Insert the AuthIdentity `row`, returning the number inserted."

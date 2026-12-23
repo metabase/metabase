@@ -172,7 +172,7 @@
            permissions
            public-sharing
            util}
-   :model-imports #{:model/Action :model/Card :model/Database}}
+   :model-imports #{:model/Action :model/Card}}
 
   activity-feed
   {:team "UX West"
@@ -392,7 +392,8 @@
            metabase.app-db.setup
            metabase.app-db.sql-errors
            metabase.app-db.transient-error}
-   :uses #{auth-provider
+   :uses #{analytics.interface
+           auth-provider
            connection-pool
            funnysql
            global-system
@@ -657,6 +658,18 @@
            util
            util.config}
    :model-imports #{:model/Channel}}
+
+  cli-usage
+  {:team "Metabot"
+   :api  #{metabase.cli-usage.init
+           metabase.cli-usage.models.agent-api-call-log
+           metabase.cli-usage.usage}
+   :uses #{api
+           app-db
+           lib.schema
+           premium-features
+           request
+           util}}
 
   cloud-migration
   {:team "UX West"
@@ -1565,7 +1578,10 @@
   logger
   {:team "Gadget"
    :api  #{metabase.logger.core metabase.logger.init}
-   :uses #{util.classloader util.config}}
+   :uses #{global-system
+           util
+           util.classloader
+           util.config}}
 
   logger.rest
   {:team "Gadget"
@@ -1716,7 +1732,6 @@
    :api  #{metabase.measures.schema}
    :uses #{lib
            lib.be
-           lib.metric
            lib.schema
            models
            users.schema
@@ -1743,8 +1758,7 @@
               metabase.metabot.tools.construct
               metabase.metabot.tools.search
               metabase.metabot.usage-controls}
-   :module-exports #{metabot.agent-api
-                     metabot.llm
+   :module-exports #{metabot.llm
                      metabot.slackbot
                      metabot.toolkit}
    :uses    #{activity-feed
@@ -1832,21 +1846,6 @@
                     :model/Transform
                     :model/User}}
 
-  metabot.agent-api
-  {:team    "Metabot"
-   :module-exports #{metabot.agent-api.usage}
-   :ns-prefix "metabase.agent-api"
-   :api     #{metabase.agent-api.init metabase.agent-api.models.agent-api-call-log}
-   :uses    #{app-db lib.schema util}}
-
-  metabot.agent-api.usage
-  {:team "Metabot"
-   :api  #{metabase.metabot.agent-api.usage}
-   :uses #{api
-           premium-features
-           request
-           util}}
-
   metabot.llm
   {:team "Metabot"
    :ns-prefix "metabase.llm"
@@ -1911,7 +1910,10 @@
 
   metabot.toolkit
   {:team "Metabot"
-   :api  #{metabase.metabot.toolkit.dashboard-op-schema metabase.metabot.toolkit.dashboard-ops metabase.metabot.toolkit.dashboard-write}
+   :api  #{metabase.metabot.toolkit.dashboard-op-schema
+           metabase.metabot.toolkit.dashboard-ops
+           metabase.metabot.toolkit.dashboard-write
+           metabase.metabot.toolkit.native-sql}
    :uses #{api
            app-db
            dashboards
@@ -1924,10 +1926,10 @@
 
   metrics
   {:team "UX West"
-   :api  #{metabase.metrics.api
-           metabase.metrics.core}
+   :api  #{metabase.metrics.api metabase.metrics.core metabase.metrics.init}
    :uses #{api
            app-db
+           collections
            lib
            lib.be
            lib.metadata
@@ -1936,10 +1938,13 @@
            models
            parameters
            permissions
+           queries
            query-processor
            request
            serialization
            server
+           settings
+           task
            util}
    :model-imports #{:model/Card
                     :model/Field
@@ -2053,7 +2058,6 @@
            change-log
            channel
            dashboards
-           driver
            dynamic-goals
            embedding
            events
@@ -2327,7 +2331,6 @@
            channel
            collection-items
            collections
-           driver
            embedding
            events
            lib
@@ -2579,6 +2582,7 @@
            query-processor.cache-backend
            query-processor.pivot
            request
+           serialization
            server
            settings
            sync.analyze
@@ -2701,6 +2705,7 @@
            lib.schema
            models
            parameters
+           premium-features
            queries
            query-permissions
            revisions.schema
@@ -2767,6 +2772,7 @@
            metabase.search.index-health
            metabase.search.ingestion
            metabase.search.init
+           metabase.search.lease
            metabase.search.scoring
            metabase.search.spec
            metabase.search.task.search-index}
@@ -2915,6 +2921,7 @@
                     :model/Channel
                     :model/Collection
                     :model/Dashboard
+                    :model/DashboardCard
                     :model/DashboardTab
                     :model/Database
                     :model/Dimension
@@ -2947,6 +2954,7 @@
            api-scope
            app-db
            appearance
+           cli-usage
            core.initialization-status
            data-apps
            driver
@@ -2954,7 +2962,6 @@
            global-system
            lib.be
            lib.schema
-           metabot.agent-api.usage
            premium-features
            query-processor
            remote-sync
@@ -3037,6 +3044,7 @@
    :ns-prefix "metabase.settings-rest"
    :api  #{metabase.settings-rest.api}
    :uses #{api
+           channel
            permissions
            settings
            util}}
@@ -3246,6 +3254,7 @@
    :uses #{api
            app-db
            lib.schema
+           logger
            models
            permissions
            premium-features
@@ -3646,6 +3655,7 @@
            sso
            sso.auth-identity
            system
+           transforms
            users
            users.schema
            users.tenants
@@ -4124,6 +4134,17 @@
                     :model/QueryCache
                     :model/QueryExecution}}
 
+  enterprise/cli-usage
+  {:team "Metabot"
+   :codeowners true
+   :api #{metabase-enterprise.cli-usage.init}
+   :uses #{analytics
+           cli-usage
+           metabot
+           premium-features
+           task
+           util}}
+
   enterprise/cloud
   {:team "Billing"
    :ns-prefix "metabase-enterprise.harbormaster"
@@ -4273,7 +4294,6 @@
            api
            api-scope
            app-db
-           audit-app
            collections
            data-apps
            dependencies
@@ -4282,17 +4302,15 @@
            lib.be
            lib.schema
            lib.types
-           metabot
-           metrics
            models
            permissions
            premium-features
+           query-processor
            remote-sync
            search
            serialization
            server
            settings
-           system
            util
            util.graph
            enterprise/dependencies}
@@ -4300,14 +4318,10 @@
                     :model/Card
                     :model/Collection
                     :model/DataPermissions
-                    :model/Database
-                    :model/Field
-                    :model/Measure
                     :model/Permissions
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
                     :model/Table
-                    :model/TableUserSettings
                     :model/User}
    :model-exports #{:model/DataApp}}
 
@@ -4383,6 +4397,7 @@
            transforms.base
            transforms.schema
            util
+           warehouses.schema
            enterprise/workspaces}
    :model-exports #{:model/ActionTest
                     :model/CardTest
@@ -4591,8 +4606,7 @@
   enterprise/metabot
   {:team           "Metabot"
    :codeowners     true
-   :module-exports #{enterprise/metabot.agent-api
-                     enterprise/metabot.analytics
+   :module-exports #{enterprise/metabot.analytics
                      enterprise/metabot.data-complexity-score
                      enterprise/metabot.doctor}
    :api            #{metabase-enterprise.metabot.api metabase-enterprise.metabot.api.routes metabase-enterprise.metabot.init}
@@ -4610,19 +4624,6 @@
                      util
                      enterprise/cloud.add-ons}
    :model-imports #{:model/AiUsageLog :model/PermissionsGroup :model/PermissionsGroupMembership}}
-
-  enterprise/metabot.agent-api
-  {:team "Metabot"
-   :codeowners true
-   :ns-prefix "metabase-enterprise.agent-api"
-   :api #{metabase-enterprise.agent-api.init}
-   :uses #{analytics
-           metabot
-           metabot.agent-api
-           metabot.agent-api.usage
-           premium-features
-           task
-           util}}
 
   enterprise/metabot.analytics
   {:team "Metabot"
@@ -4690,15 +4691,32 @@
    :uses #{api
            api-scope
            app-db
+           channel
+           dashboards
            driver
+           global-system
+           logger
            metabot
+           metabot.llm
+           notification
+           parameters
+           permissions
            premium-features
+           pulse
            queries
+           request
+           settings
+           sso
+           sso.auth-identity
            task.history
+           users
+           users.tenants
            util
            util.config
            warehouses
-           warehouses.schema}}
+           warehouses.schema
+           enterprise/permissions.debug
+           enterprise/workspaces}}
 
   enterprise/mfa
   {:team "Security"
@@ -4759,8 +4777,9 @@
   enterprise/permissions.debug
   {:team "Security"
    :ns-prefix "metabase-enterprise.permission-debug"
-   :api #{metabase-enterprise.permission-debug.api}
+   :api #{metabase-enterprise.permission-debug.api metabase-enterprise.permission-debug.core}
    :uses #{api
+           api-keys
            app-db
            audit-app
            collections
@@ -4768,6 +4787,7 @@
            lib.schema
            models
            permissions
+           query-permissions
            query-processor
            request
            session
@@ -4781,10 +4801,10 @@
                     :model/Dashboard
                     :model/DashboardCard
                     :model/DashboardCardSeries
+                    :model/DataPermissions
                     :model/Database
                     :model/DatabaseRouter
                     :model/Field
-                    :model/Permissions
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
                     :model/Sandbox
@@ -5039,6 +5059,7 @@
            api
            app-db
            appearance
+           channel
            collections
            lib.schema
            logger

@@ -4,12 +4,19 @@ import type { DataTestRun } from "./data-test-run";
 import type { DatabaseId } from "./database";
 import type { Measure, MeasureId } from "./measure";
 import type { Segment, SegmentId } from "./segment";
+import type { SchemaName, TableId } from "./table";
 import type { Transform, TransformId } from "./transform";
 import type { UserId } from "./user";
 
 export type DataTestTable = {
   schema?: string | null;
   name: string;
+};
+
+export type DataTestSubjectTable = {
+  id: TableId;
+  db_id: DatabaseId;
+  schema: SchemaName | null;
 };
 
 export type DataTestColumn = {
@@ -207,6 +214,7 @@ export type SegmentTest = {
   id: SegmentTestId;
   entity_id: string;
   segment_id: SegmentId;
+  table: DataTestSubjectTable | null;
   creator_id: UserId;
   name: string;
   description: string | null;
@@ -234,6 +242,7 @@ export type MeasureTest = {
   id: MeasureTestId;
   entity_id: string;
   measure_id: MeasureId;
+  table: DataTestSubjectTable | null;
   creator_id: UserId;
   name: string;
   description: string | null;

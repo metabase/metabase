@@ -32,7 +32,7 @@ export function PublishedTableNewSegmentPage() {
       table={table}
       breadcrumbs={<PublishedTableSegmentBreadcrumbs table={table} />}
       getSuccessUrl={(segment) =>
-        Urls.dataStudioPublishedTableSegment(tableId, segment.id)
+        Urls.dataStudioPublishedTableSegment(tableId, segment)
       }
     />
   );

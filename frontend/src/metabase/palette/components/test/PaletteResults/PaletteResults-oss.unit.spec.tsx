@@ -1,6 +1,10 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import {
+  setupSearchEndpoints,
+  setupSearchErrorEndpoint,
+} from "__support__/server-mocks";
 import { act, screen, waitFor, within } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import {
@@ -181,7 +185,7 @@ describe("PaletteResults", () => {
     });
     expect(
       within(option).getByRole("link", { name: "Count of orders" }),
-    ).toHaveAttribute("href", "/metric/2");
+    ).toHaveAttribute("href", "/metric/2-count-of-orders");
   });
 
   it("should link a data app search result to its app", async () => {
@@ -398,6 +402,25 @@ describe("PaletteResults", () => {
     expect(await screen.findByText("New action")).toBeInTheDocument();
   });
 
+  it("should offer the New action action once a failed model check succeeds on reopening the palette", async () => {
+    setup({
+      query: "new action",
+      isAdmin: true,
+      databases: [ACTIONS_DATABASE],
+    });
+    setupSearchErrorEndpoint({ status: 503 });
+    expect(
+      await screen.findByText(`Search Metabase's docs for "new action"`),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("New action")).not.toBeInTheDocument();
+
+    setupSearchEndpoints([createMockSearchResult({ model: "dataset" })]);
+    await userEvent.click(screen.getByRole("button", { name: "Hide palette" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show palette" }));
+
+    expect(await screen.findByText("New action")).toBeInTheDocument();
+  });
+
   it("should not offer the New action action to non-admins", async () => {
     setup({
       query: "new action",
@@ -484,6 +507,18 @@ describe("PaletteResults", () => {
       await screen.findByText(`Search Metabase's docs for "zzzz"`),
     ).toBeInTheDocument();
     expect(screen.queryByText("Search everything")).not.toBeInTheDocument();
+  });
+
+  it("should show why search failed", async () => {
+    setup({ query: "model" });
+    setupSearchErrorEndpoint({
+      status: 503,
+      message: "Search is unavailable in this worktree.",
+    });
+
+    expect(
+      await screen.findByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
   });
 
   it("should not allow you to select or click disabled items", async () => {

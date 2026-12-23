@@ -49,4 +49,4 @@
 (defn loaded-entities
   "The Action `entities` an import loads, all but the HTTP actions it no longer loads."
   [entities]
-  (filterv #(not= "http" (some-> % :type name)) entities))
+  (filterv #(not (contains? #{:http "http"} (:type %))) entities))

@@ -1,0 +1,15 @@
+name: FIELD_VISIBILITY_TYPE_RETIRED
+display_name: Field 5
+active: false
+visibility_type: retired
+table_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+database_type: text
+base_type: type/Integer
+preview_display: false
+position: 0
+database_position: 0
+serdes/meta:
+- model: Field

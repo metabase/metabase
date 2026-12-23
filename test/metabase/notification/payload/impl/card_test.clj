@@ -785,6 +785,36 @@
                 (is (pos-int? (count (:channel/email messages))))
                 (is (nil? (:channel/slack messages)))))))))))
 
+(defn- task-history-rows
+  "The rows of `task` that the send of the notification `notification-id` wrote. A failed row keeps the details that
+  the send gave it under `:original-info`."
+  [task notification-id]
+  (filter #(= notification-id (or (-> % :task_details :notification_id)
+                                  (-> % :task_details :original-info :notification_id)))
+          (t2/select :model/TaskHistory :task task)))
+
+(deftest slack-send-with-no-slack-token-test
+  (mt/with-temporary-setting-values [slack-app-token nil]
+    (notification.tu/with-channel-fixtures [:channel/email]
+      (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+        (testing "a chart for Slack fails the Slack handler with the reason, and the email of the alert still goes out"
+          (notification.tu/with-card-notification
+            [{id :id :as notification} {:card     {:dataset_query (mt/mbql-query orders {:aggregation [["count"]]
+                                                                                         :breakout    [!month.created_at]})
+                                                   :display       :line}
+                                        :handlers [notification.tu/default-slack-handler
+                                                   @notification.tu/default-email-handler]}]
+            (let [emails (notification.tu/with-mock-inbox-email!
+                           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to deliver to channel/slack$"
+                                                 (notification/send-notification! notification))))]
+              (is (= 1 (count emails))))
+            (is (=? [{:status       :failed
+                      :task_details {:ex-data {:failed-handlers [{:channel_type "channel/slack"
+                                                                  :error_type   "slack/not-configured"
+                                                                  :message      (str "Slack is not connected: no Slack "
+                                                                                     "app token is set")}]}}}]
+                    (task-history-rows "notification-send" id)))))))))
+
 (deftest skip-for-archived-cards-test
   (testing "should not send for archived cards"
     (notification.tu/with-card-notification

@@ -3,6 +3,7 @@
    [metabase.actions.types :as actions.types]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema.actions :as lib.schema.actions]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
@@ -120,13 +121,20 @@
    [true  ::lib-be.schema/empty-query]
    [false ::query-action.native-dataset-query]])
 
+(defn- normalize-action-parameter
+  [m]
+  (when-let [m (lib.schema.common/normalize-map-no-kebab-case m)]
+    ;; the namespaced annotations are computed from the Fields on read, and a stored or exported Field id breaks import
+    (into {} (remove (comp qualified-keyword? key)) m)))
+
 (mr/def ::action.parameter
   "One entry of an Action's `:parameters`. An implicit action's are computed from the model's Fields rather than
-  authored, and carry annotations `metabase.actions.models/implicit-action-parameters` adds and
-  `select-actions-implicit-params` reads when it filters and orders them."
+  authored, and carry namespaced annotations that `select-actions-implicit-params` reads when it filters and orders
+  them. Normalizing drops every namespaced key, so they are never stored or exported."
   [:merge
    ::parameters.schema/parameter
    [:map
+    {:decode/normalize normalize-action-parameter}
     [:is-auto-increment                {:optional true} [:maybe :boolean]]
     [:metabase.actions.models/field-id {:optional true} [:maybe ::lib.schema.id/field]]
     [:metabase.actions.models/pk?      {:optional true} [:maybe :boolean]]]])
@@ -152,7 +160,7 @@
    :public_uuid            ms/UUIDString
    :public_uuid_prefix     :string
    :made_public_by_id      ::lib.schema.id/user
-   :creator_id             ::lib.schema.id/user
+   :creator_id             ::models.schema/creator-id
    :entity_id              ms/NanoIdString
    :action_id              ::lib.schema.id/action
    :dataset_query          ::query-action.dataset-query
@@ -164,8 +172,8 @@
    :collection             :metabase.collections.schema/collection-or-root
    :model                  :metabase.queries.schema/card
    :can_write              :boolean
-   :query                  [:sequential [:ref ::external-query-action]]
-   :implicit               [:sequential [:ref ::external-implicit-action]]
+   :query                  [:sequential {:default []} [:ref ::external-query-action]]
+   :implicit               [:sequential {:default []} [:ref ::external-implicit-action]]
    :serdes/meta            ::models.schema/external-meta})
 
 (def ^:private request-properties
@@ -296,9 +304,9 @@
   [:schema {:registry lib-be.schema/external-registry}
    (mu/map-of
     properties
-    {:required [:name :type :archived :archived_directly :entity_id]
+    {:required [:name :type :archived :archived_directly :entity_id :query :implicit]
      :optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
-                :public_uuid :made_public_by_id :creator_id :query :implicit :serdes/meta]})])
+                :public_uuid :made_public_by_id :creator_id :serdes/meta]})])
 
 (mr/def ::external-query-action
   "A QueryAction as serialization writes it, with portable references in place of ids."

@@ -1,0 +1,13 @@
+archived: false
+archived_directly: false
+content_type: application/json+vnd.prose-mirror
+creator_id: user@example.com
+document:
+  content: []
+  type: doc
+entity_id: earlier_0000000000011
+name: Document referenced
+serdes/meta:
+- id: earlier_0000000000011
+  label: text
+  model: Document

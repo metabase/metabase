@@ -8,6 +8,7 @@ import { useMetadataToasts } from "metabase/common/hooks";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { useParams } from "metabase/router";
+import { canCreatePythonLibraries } from "metabase/transforms/selectors";
 import { Alert, Box, Card, Stack } from "metabase/ui";
 import type * as Urls from "metabase/urls";
 import { isResourceNotFoundError } from "metabase/utils/errors";
@@ -40,6 +41,7 @@ type PythonLibraryEditorProps = {
 function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
   const [source, setSource] = useState(EMPTY_LIBRARY_SOURCE);
   const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
+  const canCreate = useSelector(canCreatePythonLibraries);
 
   const {
     data: library,
@@ -84,6 +86,7 @@ function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
   }, [library]);
 
   const isDirty = source !== (library?.source || EMPTY_LIBRARY_SOURCE);
+  const readOnly = library != null ? !library.can_write : !canCreate;
 
   if (isLoading || (error && !isResourceNotFoundError(error))) {
     return (
@@ -100,7 +103,7 @@ function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
           <PythonLibraryEditorHeader
             onSave={handleSave}
             onRevert={handleRevert}
-            isDirty={isDirty && !isRemoteSyncReadOnly}
+            isDirty={isDirty && !readOnly}
             isSaving={isSaving}
           />
 
@@ -122,7 +125,7 @@ function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
             withPandasCompletions
             className={S.editor}
             data-testid="python-editor"
-            readOnly={isRemoteSyncReadOnly}
+            readOnly={readOnly}
           />
         </Card>
       </PageContainer>

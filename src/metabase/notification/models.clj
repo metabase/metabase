@@ -31,7 +31,8 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.realize :as t2.realize]))
 
 (set! *warn-on-reflection* true)
 
@@ -855,6 +856,15 @@
                                      [:ref ::FullyHydratedNotification]
                                      [:sequential ::notification.schema/notification]]]
   (t2/hydrate notification-or-notifications :creator :payload :subscriptions [:handlers :channel :template [:recipients :recipients-detail]]))
+
+(mu/defn readable-notifications :- [:sequential ::FullyHydratedNotification]
+  "The Notifications that match `filters`, as [[notification.db/notifications-matching]] takes them, and that the
+  current user can read, fully hydrated."
+  [filters :- :map]
+  (->> (notification.db/notifications-matching filters)
+       (into [] (map t2.realize/realize))
+       mi/readable
+       hydrate-notification))
 
 (mu/defn notifications-for-cards :- [:map-of ::lib.schema.id/card [:sequential ::FullyHydratedNotification]]
   "The active card notifications of the Cards with `card-ids`, fully hydrated, by the id of their Card."

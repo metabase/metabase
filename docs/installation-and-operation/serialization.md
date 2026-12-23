@@ -190,9 +190,12 @@ To get an item's Entity ID in Metabase:
 
 1. Visit the item in Metabase.
 2. Click on the info button.
-3. At the bottom of the info panel, click **Entity ID info**, then copy the Entity ID.
+3. At the bottom of the info panel, click **Entity ID info**.
+4. Copy the Entity ID.
 
-You can also see the Entity IDs of items in the exported YAML files in the `entity_id` field. This ID also appears in the `serdes/meta → id` field (these IDs must match).
+The **Entity ID info** section only appears on Pro and Enterprise plans, and not when Metabase is embedded in an iframe.
+
+You can also see the Entity IDs of items in the exported YAML files in the `entity_id` field. The `serdes/meta` field names only the type of the item, like `model: Card`.
 
 Metabase uses simplified versions of entity names for file and directory names in exports. Names are lowercased, and special characters are replaced with underscores. Names are also truncated for filesystem compatibility.
 
@@ -246,7 +249,7 @@ Metabase will read the imported YAML files and look for [Entity IDs](#metabase-u
 
 - If you import an item with an [`entity_id`](#metabase-uses-entity-ids-to-identify-metabase-items) that doesn't exist in your target Metabase, Metabase will create a new item.
 - If you import an item with an `entity_id` that already exists in your target Metabase, the import will overwrite the existing item. In particular, this means that if you export a question, then make a change in an exported YAML file — like rename a question by directly editing the `name` field — and then import the edited file back, Metabase will try to apply the changes you made to the YAML.
-- If you import an item with a blank `entity_id`, Metabase will create a new item. Any `serdes/meta → id` will be ignored in this case.
+- If you import an item with no `entity_id`, or with `entity_id: null`, Metabase will create a new item.
 - All items and data sources referenced in YAML must either exist in the target Metabase already, or be included in the import. For example, if an exported YAML has the field `collection_id: onou5H28Wvy3kWnjxxdKQ`, then the collection `onou5H28Wvy3kWnjxxdKQ` must already exist in the target instance, or there must be a YAML file with the export of a collection that has this ID.
 
 ## Export options
@@ -405,7 +408,7 @@ Here's a typical serialization export/import setup with default settings via the
 
 ### Step 1: Set up an API key
 
-1. Create an [API key](../people-and-groups/api-keys.md).
+1. Create an [API key](../authentication/api-keys.md).
 2. Assign the key to the Admin group.
 
 ### Step 2: Export
@@ -559,9 +562,8 @@ Before starting this perilous journey, review [how export works](#how-export-wor
 You'll need to keep in mind:
 
 - Importing an item with an Entity ID that already exists will overwrite the existing item. To use an existing YAML file to create a new item, you'll need to either a) create a new Entity ID or b) clear the Entity ID.
-- Two items cannot have the same Entity IDs.
-- `entity_id` and `serdes/meta → id` fields in the YAML file should match.
-- If the `entity_id` and `serdes/meta → id` fields in a YAML file for an item are blank, Metabase will create a new item with a new Entity ID.
+- Two items of the same type (for example, two questions, or a question and a model) can't have the same Entity ID.
+- If the YAML file for an item has no `entity_id` field, or its `entity_id` is `null`, Metabase will create a new item with a new Entity ID.
 - All items and data sources referenced by an item should either already exist in target Metabase or be included in the import.
 
   For example, a collection can contain a dashboard that contains a question that is built on a model that references a data source. All of those dependencies must be either included in the import or already exist in the target instance.
@@ -577,7 +579,7 @@ For example, to duplicate a collection that contains _only_ questions that are b
 4. Get the Entity ID of the target collection from its export.
 5. In the YAML files for questions in the template collection export:
 
-   - Clear the values for the fields `entity_id` and `serdes/meta → id` for questions. This will ensure that the template questions don't get overwritten, and instead Metabase will create new questions.
+   - Remove the `entity_id` field from questions, or set it to `null`. This will ensure that the template questions don't get overwritten, and instead Metabase will create new questions.
    - Replace `collection_id` references to the template collection with the ID of the new collection
 
 6. Import the edited files.
@@ -590,9 +592,9 @@ If your collections contain dashboards, models, and other items that can add dep
 
 ### Using serialization to swap the data source for questions within one instance
 
-> We've since built an official solution for situations where you want to build one dashboard and change the database it queries based on who's viewing it. Check out [Database routing](../permissions/database-routing.md).
+> We've since built an official solution for situations where you want to build one dashboard and change the database it queries based on who's viewing it. Check out [Database routing](../databases/database-routing.md).
 
-Read the blockquote above before proceeding, as that's probably what you're looking for. We're leaving the docs below as a backup in case [database routing](../permissions/database-routing.md) doesn't solve your problem.
+Read the blockquote above before proceeding, as that's probably what you're looking for. We're leaving the docs below as a backup in case [database routing](../databases/database-routing.md) doesn't solve your problem.
 
 If you want to switch _every_ question built on database A to use database B instead, and database B has exactly the same schema as database A, you don't need to use serialization: you can just swap the connection string in **Admin > Databases**.
 
@@ -647,7 +649,7 @@ We're interested in how we can improve serialization to suit your workflow. [Upv
 
 - [Git integration](../data-modeling/semantic-layer/git-integration.md)
 - [Serialization tutorial](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/serialization)
-- [Database routing](../permissions/database-routing.md)
+- [Database routing](../databases/database-routing.md)
 - [Multiple environments](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/multi-env)
 - [Setting up a git-based workflow](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/git-based-workflow)
 - Need help? Contact [support@metabase.com](mailto:support@metabase.com)

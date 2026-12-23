@@ -39,6 +39,8 @@
                                                  :database_position 1
                                                  :position          1
                                                  :fingerprint       {:global {:distinct-count 10}}
+                                                 :fingerprint_origin {:source :sample :method :unspecified :row-count 7
+                                                                      :collected-at "2026-01-02T03:04:05Z"}
                                                  :last_analyzed     #t "2026-01-01T00:00:00Z"}]
     (let [doc   (get (entries db-id) ["public" "orders"])
           field (field-named doc "total")]
@@ -52,6 +54,9 @@
                  :fingerprint   {:global {:distinct-count 10}}
                  :last_analyzed string?}
                 field)))
+      (testing "with the origin of its fingerprint, in the form JSON gives it"
+        (is (= {:source "sample" :method "unspecified" :row-count 7 :collected-at "2026-01-02T03:04:05Z"}
+               (:fingerprint_origin field))))
       (testing "nothing that belongs to one instance is in the entry"
         (is (empty? (set/intersection #{:id :db_id :table_id :created_at :updated_at :entity_id :parent_id
                                         :fk_target_field_id :is_published :collection_id :owner_user_id}
@@ -297,6 +302,7 @@
                                                  :database_type       "INT"
                                                  :visibility_type     :sensitive
                                                  :fingerprint         {:type {:type/Number {:min 1 :max 9}}}
+                                                 :fingerprint_origin  {:source :sample}
                                                  :fingerprint_version 5
                                                  :last_analyzed       #t "2026-01-01T00:00:00Z"}
                  :model/Field    _              {:table_id            table-id
@@ -310,7 +316,8 @@
       (testing "a sensitive Field is sent, as sensitive, without its fingerprint, which holds values of its column"
         (is (=? {:visibility_type "sensitive"} (field-named doc "salary")))
         (is (= #{} (set (keys (select-keys (field-named doc "salary")
-                                           [:fingerprint :fingerprint_version :last_analyzed]))))))
+                                           [:fingerprint :fingerprint_origin :fingerprint_version
+                                            :last_analyzed]))))))
       (testing "another Field keeps its fingerprint"
         (is (=? {:fingerprint {:type {:type/Number {:min 1 :max 9}}} :fingerprint_version 5 :last_analyzed string?}
                 (field-named doc "age")))))))

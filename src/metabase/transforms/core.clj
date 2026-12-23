@@ -40,6 +40,7 @@
   transform-source-type]
  [metabase.transforms.models.transform
   assoc-permissions
+  current-user-can-create-transforms?
   forget-checkpoints!]
  [metabase.transforms.util
   add-source-readable

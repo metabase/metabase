@@ -7,9 +7,9 @@
    [metabase.notification.core :as notification]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse :as models.pulse]
+   [metabase.pulse.schema :as pulse.schema]
    [metabase.task-history.core :as task-history]
    [metabase.util :as u]
-   [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]))
 
@@ -64,8 +64,6 @@
      :attachment_only (boolean (get-in pulse-channel [:details :attachment_only]))
      :include_pdf     (boolean (get-in pulse-channel [:details :include_pdf]))}))
 
-(defn- maybe-name [x] (some-> x name))
-
 (defn- notification-info
   [pulse dashboard pulse-channel]
   (if (= :pulse (alert-or-pulse pulse))
@@ -97,10 +95,7 @@
                                        :else                               :goal_below)}
 
      :subscriptions [{:type :notification-subscription/cron
-                      :cron_schedule (u.cron/schedule-map->cron-string (-> (select-keys pulse-channel u.cron/schedule-keys)
-                                                                           (update :schedule_type maybe-name)
-                                                                           (update :schedule_day maybe-name)
-                                                                           (update :schedule_frame maybe-name)))}]
+                      :cron_schedule (pulse.schema/pulse-channel-cron-string pulse-channel)}]
      :handlers      [(get-notification-handler pulse-channel)]}))
 
 (defn- delivery-failure?
@@ -156,18 +151,22 @@
   "Extract task run info from a pulse for use with [[metabase.task-history.core/with-task-run]].
    - Dashboard subscriptions: entity_type :dashboard
    - Legacy pulses (no dashboard): entity_type :card (first card)
-   - Returns nil if neither dashboard_id nor cards are present."
-  [{:keys [dashboard_id cards]}]
+   - Returns nil if neither dashboard_id nor cards are present.
+
+   The `notification_id` of the run is the id of the pulse. A test send has no pulse id, so its run has none."
+  [{dashboard-id :dashboard_id, :keys [id cards]}]
   (cond
-    dashboard_id
-    {:run_type    :subscription
-     :entity_type :dashboard
-     :entity_id   dashboard_id}
+    dashboard-id
+    {:run_type        :subscription
+     :entity_type     :dashboard
+     :entity_id       dashboard-id
+     :notification_id id}
 
     (seq cards)
-    {:run_type    :subscription
-     :entity_type :card
-     :entity_id   (:id (first cards))}
+    {:run_type        :subscription
+     :entity_type     :card
+     :entity_id       (:id (first cards))
+     :notification_id id}
 
     :else nil))
 

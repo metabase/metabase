@@ -79,9 +79,9 @@ describe("scenarios > metrics > question", () => {
     H.cartesianChartCircle().eq(23).click({ force: true });
     H.popover().findByText("See these Orders").click();
     cy.wait("@dataset");
-    cy.findByTestId("qb-filters-panel")
-      .findByText("Created At: Month is Mar 1–31, 2027")
-      .should("be.visible");
+    H.filterPill("Created At between March 1, 2027 - March 31, 2027").should(
+      "be.visible",
+    );
     H.assertQueryBuilderRowCount(445);
   });
 

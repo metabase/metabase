@@ -74,12 +74,7 @@ function setup({
       database: 1,
     },
   });
-  setupDatabasesEndpoints([
-    createMockDatabase({
-      id: 1,
-      transforms_permissions: "write",
-    }),
-  ]);
+  setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });
@@ -103,7 +98,7 @@ function setup({
     />,
     {
       withRouter: true,
-      initialRoute: `${Urls.transformTest(transform.id, test.id)}${hash}`,
+      initialRoute: `${Urls.transformTest({ id: transform.id }, test.id)}${hash}`,
     },
   );
 }
@@ -121,7 +116,10 @@ describe("TransformTestOverviewPage", () => {
     ).toHaveLength(2);
     expect(
       await screen.findByRole("link", { name: "Customer revenue" }),
-    ).toHaveAttribute("href", Urls.transformTestList(1));
+    ).toHaveAttribute(
+      "href",
+      Urls.transformTestList({ id: 1, name: "Customer revenue" }),
+    );
   });
 
   it("shows a loading indicator, not the previous test, while another test of the transform loads", async () => {
@@ -131,7 +129,7 @@ describe("TransformTestOverviewPage", () => {
     ).not.toHaveLength(0);
 
     act(() => {
-      router?.navigate(Urls.transformTest(1, SLOW_TEST_ID));
+      router?.navigate(Urls.transformTest({ id: 1 }, SLOW_TEST_ID));
     });
 
     expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
@@ -176,10 +174,10 @@ describe("TransformTestOverviewPage", () => {
 
     expect(
       await screen.findByRole("link", { name: "See all runs" }),
-    ).toHaveAttribute("href", Urls.transformTestRuns(1, 2));
+    ).toHaveAttribute("href", Urls.transformTestRuns({ id: 1 }, 2));
     expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",
-      Urls.transformTestRuns(1, 2),
+      Urls.transformTestRuns({ id: 1, name: "Customer revenue" }, 2),
     );
   });
 
@@ -239,8 +237,9 @@ describe("TransformTestOverviewPage", () => {
         transform_id: 1,
         can_run: false,
         database_refusal: {
-          message: "Data tests on this database require a writable connection.",
-          error_code: "transform-test.shared-write-login",
+          message:
+            "Data tests are not available on databases that use database routing.",
+          error_code: "transform-test.routing-database",
           database_id: 1,
         },
       }),
@@ -250,7 +249,7 @@ describe("TransformTestOverviewPage", () => {
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
     expect(screen.getByTestId("data-test-database-refusal")).toHaveTextContent(
-      "Data tests on this database require a writable connection.",
+      "Data tests are not available on databases that use database routing.",
     );
   });
 

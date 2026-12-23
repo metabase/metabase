@@ -40,7 +40,7 @@
   - `\"throw\"` -- the `ex-data` of the thrown exception, which the endpoint hands back as the 400's `:data`. The
     field-keyed error map a connection check reports a bad detail with, as in `{:errors {:email \"Invalid email\"}}`."
   [:multi {:dispatch #(get % :return-type "unset")}
-   ["unset"        [:map {:closed true}]]
+   ["unset"        [:= {} {}]]
    ["return-value" [:map {:closed true}
                     [:return-type  [:= "return-value"]]
                     [:return-value :boolean]]]

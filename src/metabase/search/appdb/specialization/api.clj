@@ -1,6 +1,8 @@
 (ns metabase.search.appdb.specialization.api
   (:require
-   [metabase.app-db.core :as mdb]))
+   [metabase.app-db.core :as mdb]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]))
 
 (defn- db-type [& _] (mdb/db-type))
 
@@ -50,9 +52,29 @@
   db-type)
 
 (defmulti batch-upsert!
-  "Insert or update multiple entries in the index table."
-  {:arglists '([table-name entries])}
+  "Insert or update multiple entries in the index table, on `conn`."
+  {:arglists '([table-name entries] [conn table-name entries])}
   db-type)
+
+(defmulti batch-delete!
+  "Delete one batch of model IDs, on `conn` when given, and return the number of rows deleted. Call [[delete-rows!]] to
+  handle batching."
+  {:arglists '([table model ids] [conn table model ids])}
+  db-type)
+
+(mu/defn delete-rows! :- nat-int?
+  "Delete the search index rows for `model` and `model-ids`, on `conn` when given, and return the number deleted."
+  ([table     :- [:or :keyword :string]
+    model     :- [:or :keyword :string]
+    model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
+   (delete-rows! nil table model model-ids))
+  ([conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    table     :- [:or :keyword :string]
+    model     :- [:or :keyword :string]
+    model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
+   (mdb/sum-batched mdb/delete-partition-size
+                    (partial batch-delete! conn (keyword table) (name model))
+                    (map str model-ids))))
 
 (defmulti extra-entry-fields
   "Populate additional fields only present for this database driver's index table"

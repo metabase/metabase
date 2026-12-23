@@ -7,6 +7,7 @@ import {
   CollectionRowModal,
   type CollectionRowModalState,
 } from "metabase/common/collections/components/CollectionRowModal";
+import { EntityEmptyState } from "metabase/common/components/EntityEmptyState";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import type { OmniPickerTableItem } from "metabase/common/components/Pickers";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
@@ -37,7 +38,6 @@ export function ActionListPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [collectionModal, setCollectionModal] =
     useState<CollectionRowModalState>();
-  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
   const {
     databases,
     isLoading: isLoadingDatabases,
@@ -50,9 +50,7 @@ export function ActionListPage() {
     rootCollection,
     isLoading: isLoadingActions,
     error: actionsError,
-  } = useBuildActionTree({
-    canCreateActions: !isRemoteSyncReadOnly && canCreate,
-  });
+  } = useBuildActionTree();
   useErrorHandling(actionsError ?? databasesError);
 
   const isSearchActive = searchQuery.trim().length > 0;
@@ -75,6 +73,12 @@ export function ActionListPage() {
       isSearchActive={isSearchActive}
       searchQuery={searchQuery}
       emptyMessage={t`No actions yet`}
+      listEmptyState={
+        !isSearchActive &&
+        tree.length === 0 && (
+          <ActionsEmptyState isAdmin={isAdmin} canCreate={canCreate} />
+        )
+      }
       createMenu={canCreate && <ActionsCreateMenu />}
       pageMenu={{
         label: t`Data action options`,
@@ -96,6 +100,56 @@ export function ActionListPage() {
         onClose={() => setCollectionModal(undefined)}
       />
     </LibraryTreePage>
+  );
+}
+
+type ActionsEmptyStateProps = {
+  isAdmin: boolean;
+  canCreate: boolean;
+};
+
+/** Says what data actions are and, when the user cannot create one, what stands in the way. */
+function ActionsEmptyState({ isAdmin, canCreate }: ActionsEmptyStateProps) {
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
+  const title = t`No actions yet`;
+
+  if (isRemoteSyncReadOnly) {
+    return (
+      <EntityEmptyState
+        icon="bolt"
+        title={title}
+        description={t`Queries that change data`}
+      />
+    );
+  }
+  if (!isAdmin) {
+    return (
+      <EntityEmptyState
+        icon="bolt"
+        title={title}
+        description={t`Actions are queries that change data. Only admins can create them.`}
+      />
+    );
+  }
+  if (!canCreate) {
+    return (
+      <EntityEmptyState
+        icon="bolt"
+        title={title}
+        description={t`Actions are queries that change data. To create one, first turn on data actions for a database in its settings.`}
+        actionLabel={t`Go to databases`}
+        actionUrl={Urls.viewDatabases()}
+      />
+    );
+  }
+  return (
+    <EntityEmptyState
+      icon="bolt"
+      title={title}
+      description={t`Queries that change data`}
+      actionLabel={t`New action`}
+      actionUrl={Urls.newDataStudioAction()}
+    />
   );
 }
 

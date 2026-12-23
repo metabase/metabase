@@ -1,0 +1,4 @@
+name: Refused H2
+engine: h2
+serdes/meta:
+- {id: Refused H2, model: Database}

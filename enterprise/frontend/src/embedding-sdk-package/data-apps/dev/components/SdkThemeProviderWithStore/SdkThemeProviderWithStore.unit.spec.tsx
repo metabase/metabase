@@ -1,5 +1,5 @@
-import { act, render, screen } from "@testing-library/react";
-import type { PropsWithChildren } from "react";
+import { act, render, screen, within } from "@testing-library/react";
+import { type PropsWithChildren, useEffect } from "react";
 
 import type { MetabaseEmbeddingSdkBundleExports } from "embedding-sdk-bundle/types/sdk-bundle";
 import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
@@ -35,24 +35,32 @@ const setReduxStore = (store: unknown) => {
   });
 };
 
+const MountCounter = ({ onMount }: { onMount: () => void }) => {
+  useEffect(() => {
+    onMount();
+  }, [onMount]);
+
+  return <div>content</div>;
+};
+
 afterEach(() => {
   delete window.METABASE_EMBEDDING_SDK_BUNDLE;
   ensureMetabaseProviderPropsStore().cleanup();
 });
 
 describe("package SdkThemeProviderWithStore", () => {
-  it("renders children untouched before the bundle is on the page", () => {
+  it("renders nothing before the bundle is on the page", () => {
     render(
       <SdkThemeProviderWithStore>
         <div>content</div>
       </SdkThemeProviderWithStore>,
     );
 
-    expect(screen.getByText("content")).toBeInTheDocument();
+    expect(screen.queryByText("content")).not.toBeInTheDocument();
     expect(screen.queryByTestId("themed")).not.toBeInTheDocument();
   });
 
-  it("renders children untouched while the redux store is not initialized, even with the bundle present", () => {
+  it("renders nothing while the redux store is not initialized, even with the bundle present", () => {
     // Regression: the data-app dev preview crashed on its second mount —
     // the bundle global from the previous page lifecycle was already there, so
     // the wrapper mounted the bundle's theme provider (which reads the redux
@@ -65,7 +73,7 @@ describe("package SdkThemeProviderWithStore", () => {
       </SdkThemeProviderWithStore>,
     );
 
-    expect(screen.getByText("content")).toBeInTheDocument();
+    expect(screen.queryByText("content")).not.toBeInTheDocument();
     expect(screen.queryByTestId("themed")).not.toBeInTheDocument();
   });
 
@@ -99,5 +107,25 @@ describe("package SdkThemeProviderWithStore", () => {
     expect(screen.getByTestId("themed")).toBeInTheDocument();
     expect(screen.getByTestId("theme-preset")).toHaveTextContent("dark");
     expect(screen.getByText("content")).toBeInTheDocument();
+  });
+
+  it("mounts its children once, inside the bundle's themed provider, when the bundle and the store arrive after the first render", () => {
+    const onMount = jest.fn<void, []>();
+
+    render(
+      <SdkThemeProviderWithStore>
+        <MountCounter onMount={onMount} />
+      </SdkThemeProviderWithStore>,
+    );
+
+    setBundleGlobal(true);
+    act(() => {
+      setReduxStore({});
+    });
+
+    expect(
+      within(screen.getByTestId("themed")).getByText("content"),
+    ).toBeInTheDocument();
+    expect(onMount).toHaveBeenCalledTimes(1);
   });
 });

@@ -440,6 +440,38 @@
       (refuse! "connection details" match)))
   (validate-url-building-details! driver details))
 
+(mu/defn do-with-database-log-context
+  "Impl of [[with-database-log-context]]."
+  [{:keys [id name]} :- [:maybe [:map
+                                 [:id   {:optional true} [:maybe pos-int?]]
+                                 [:name {:optional true} [:maybe :string]]]]
+   thunk             :- fn?]
+  (log/with-thread-context (u/remove-nils {:db-id id, :db-name name})
+    (thunk)))
+
+(defmacro with-database-log-context
+  "Run `body` with the id and the name of `database` in the log context, as `mb-db-id` and `mb-db-name`. Each event
+  that `body` logs on this thread then names the database, so a reader of the logs can filter on it. `database` is a
+  map, not an id. A `database` that is not in the app DB yet can have only a name, and a nil `database` adds
+  nothing. This does not change the exceptions that `body` throws, as
+  [[metabase.util.log/with-context]] does.
+
+    (with-database-log-context database
+      (sync-database! database))"
+  {:style/indent 1}
+  [database & body]
+  `(do-with-database-log-context ~database (fn [] ~@body)))
+
+(defn can-connect-before-timeout?
+  "Whether `driver` can connect with `details-map`, as [[metabase.driver/can-connect?]] tells. Throws a
+  `TimeoutException` when the test takes longer than [[metabase.driver.settings/db-connection-timeout-ms]]. The events
+  that the driver logs have the log context of the caller."
+  [driver details-map]
+  ;; the test runs on a pool thread, which does not inherit the log context
+  (let [can-connect? (log/bound-context-fn #(driver/can-connect? driver details-map))]
+    (u/with-timeout (driver.settings/db-connection-timeout-ms)
+      (can-connect?))))
+
 (defn can-connect-with-details?
   "Check whether we can connect to a database with `driver` and `details-map` and perform a basic query such as `SELECT
   1`. Specify optional param `throw-exceptions` if you want to handle any exceptions thrown yourself (e.g., so you
@@ -456,9 +488,8 @@
       ;; revealing. The boolean arity reaches it through its own `try`, so that one still answers `false`.
       (validate-connection-hosts! driver details-map)
       (try
-        (u/with-timeout (driver.settings/db-connection-timeout-ms)
-          (or (driver/can-connect? driver details-map)
-              (throw (Exception. "Failed to connect to Database"))))
+        (or (can-connect-before-timeout? driver details-map)
+            (throw (Exception. "Failed to connect to Database")))
         ;; actually if we are going to `throw-exceptions` we'll rethrow the original but attempt to humanize the
         ;; message first
         (catch Throwable e
@@ -586,7 +617,10 @@
 
 (def ^:private skip-internal-features
   #{;; used intenrally during the sync process, does not really need to be hydrated
-    :metadata/table-writable-check})
+    :metadata/table-writable-check
+    :table-random-sample
+    ;; only sync checks this, for the driver itself; a client has no use for it
+    :table-statistics})
 
 (defn- feature-set
   "The set of features for which `supported?` returns truthy, minus the ones we never hydrate."

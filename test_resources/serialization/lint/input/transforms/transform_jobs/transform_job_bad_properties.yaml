@@ -1,0 +1,16 @@
+job_tags:
+- tag_id: tag_00000000000000000
+- position: 0
+  tag_id:
+    unexpected: true
+- position: 0
+- entity_id:
+    unexpected: true
+  position: 0
+  tag_id: tag_00000000000000000
+- position:
+    unexpected: true
+  tag_id: tag_00000000000000000
+- unexpected: true
+serdes/meta:
+- model: TransformJob

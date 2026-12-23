@@ -38,8 +38,44 @@
       (index-documents! [{:model "card", :id 1, :name "Renamed orders"}])
       (is (= 2 (search.db/index-entry-count table)))
       (is (= "Renamed orders" (:name (search.db/index-row table "card" "1"))))
-      (search.db/delete-index-rows! table "card" ["1"])
+      (specialization/delete-rows! table "card" ["1"])
       (is (= 1 (search.db/index-entry-count table))))))
+
+(deftest delete-during-index-creation-test
+  (search.index/with-temp-index-table
+    (let [table (search.index/active-table)]
+      (index-documents! [{:model "card", :id 1, :name "Orders"}
+                         {:model "card", :id 2, :name "Revenue"}])
+      ;; Another node can discover the table between CREATE TABLE and CREATE UNIQUE INDEX.
+      (t2/query [(format "DROP INDEX %1$s_identity_idx ON %1$s" (name table))])
+      (mt/with-partition-size 1
+        (t2/with-call-count [call-count]
+          (is (= 2 (specialization/delete-rows! table "card" [1 2])))
+          (is (= 4 (call-count)) "Each batch tries the identity index and retries once without the hint"))))))
+
+(deftest delete-concurrent-insert-test
+  (search.index/with-temp-index-table
+    (let [table     (search.index/active-table)
+          inserted  (promise)
+          unrelated (promise)
+          commit    (promise)
+          writer    (future
+                      (t2/with-transaction [_]
+                        (index-documents! [{:model "card", :id 1, :name "Orders"}])
+                        (deliver inserted true)
+                        (deref commit 15000 ::timeout)))]
+      (try
+        (is (true? (deref inserted 5000 false)))
+        (let [deletion (future
+                         (deliver unrelated (specialization/delete-rows! table "card" [2]))
+                         (specialization/delete-rows! table "card" [1]))]
+          (is (= 0 (deref unrelated 5000 ::timeout)))
+          (is (= ::blocked (deref deletion 200 ::blocked)))
+          (deliver commit true)
+          (is (= 1 (deref deletion 5000 ::timeout))))
+        (finally
+          (deliver commit true)
+          (is (true? (deref writer 5000 false))))))))
 
 (deftest view-count-percentiles-test
   (search.index/with-temp-index-table
@@ -261,7 +297,7 @@
       (mt/with-dynamic-fn-redefs
         [search.db/mysql-fulltext-options (constantly {:stopwords initial})
          search.db/set-mysql-fulltext-stopwords! #(reset! enabled? %)
-         search.db/create-search-index-table! (fn [_]
+         search.db/create-search-index-table! (fn [_conn _table]
                                                 (is (false? @enabled?))
                                                 (throw (ex-info "Index creation failed" {})))]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Index creation failed"
@@ -274,7 +310,7 @@
       (mt/with-dynamic-fn-redefs
         [search.db/mysql-fulltext-options (constantly {:stopwords initial})
          search.db/set-mysql-fulltext-stopwords! #(reset! enabled? %)
-         search.db/create-search-index-table! (fn [_] (is (false? @enabled?)))]
+         search.db/create-search-index-table! (fn [_conn _table] (is (false? @enabled?)))]
         (search.index/create-table! :unused))
       (is (= (pos? initial) @enabled?)))))
 
@@ -289,16 +325,16 @@
                         :from   [[(search.index/active-table) :search_index]]}))))))
 
 (deftest explicit-innodb-engine-test
-  (t2/with-connection [_conn]
+  (t2/with-connection [conn]
     (let [original (:engine (t2/query-one {:select [[[:system-variable :default_storage_engine] :engine]]}))
           table    (keyword (str "fts_probe_" (str/replace (str (random-uuid)) "-" "")))]
       (try
         (t2/query ["SET SESSION default_storage_engine = MyISAM"])
-        (search.db/create-search-index-table! table)
+        (search.db/create-search-index-table! conn table)
         (is (= "InnoDB" (:engine (search.db/mysql-table-statistics (name table)))))
         (finally
           (try
-            (search.db/drop-search-index-table-if-exists! table)
+            (search.db/drop-search-index-table-if-exists! conn table)
             (finally
               (t2/query ["SET SESSION default_storage_engine = ?" original]))))))))
 

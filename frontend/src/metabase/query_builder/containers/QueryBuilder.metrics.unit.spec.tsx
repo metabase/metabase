@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import { getInstanceByDom } from "echarts/core";
 import fetchMock, { type CallLog } from "fetch-mock";
 
+import { focusBar, pickColumnAndOperator } from "__support__/filter-bar";
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupCardEndpoints,
@@ -401,13 +402,12 @@ describe("query builder > metrics in questions", () => {
         name: "Filter",
       }),
     );
-    const popover = await screen.findByRole("dialog");
-    await userEvent.click(within(popover).getByText("Product"));
-    await userEvent.click(await within(popover).findByText("Category"));
-    await userEvent.click(await within(popover).findByText("Gadget"));
+    await focusBar();
+    await pickColumnAndOperator("Category", "is");
     await userEvent.click(
-      within(popover).getByRole("button", { name: "Add filter" }),
+      await screen.findByRole("option", { name: "Gadget" }),
     );
+    await userEvent.keyboard("{Enter}");
     const body = await visualize();
 
     expect(body).toMatchObject({ stages: [FILTERED_BY_GADGET_STAGE] });

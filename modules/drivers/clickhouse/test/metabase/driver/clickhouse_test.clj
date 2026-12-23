@@ -8,6 +8,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.clickhouse :as clickhouse]
+   [metabase.driver.clickhouse-introspection :as clickhouse-introspection]
    [metabase.driver.clickhouse-qp :as clickhouse-qp]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.settings :as driver.settings]
@@ -83,13 +84,6 @@
                    (= [{:db schema}]
                       (jdbc/query (sql-jdbc.conn/connection-details->spec :clickhouse details)
                                   ["SELECT currentDatabase() AS db"]))))))))))
-
-;; the mt/with-dynamic-redefs macro was renamed to mt/with-dynamic-fn-redefs for 0.53+
-;; as 0.52 is still tested by CI we will check which macro is defined and use that
-(defmacro with-dynamic-redefs [bindings & body]
-  (if (resolve `mt/with-dynamic-redefs)
-    `(mt/with-dynamic-redefs ~bindings ~@body)
-    `(mt/with-dynamic-fn-redefs ~bindings ~@body)))
 
 (deftest ^:parallel expr->columns-test
   (testing "splits a ClickHouse key expression into its top-level columns/expressions (no live DB needed)"
@@ -1022,7 +1016,10 @@
                              "toInt64(getSetting('max_execution_time'))")
                         (lib/native-query (mt/metadata-provider))
                         qp/process-query
-                        mt/rows)))))
+                        mt/rows)))
+            (testing "and sync can read the row counts of the tables, with no time limit it cannot set"
+              (is (map? (#'clickhouse-introspection/query-row-count-estimates
+                         :clickhouse (driver.u/ensure-lib-database db) ["default"]))))))
         (finally
           (ctd/exec-statements ["DROP USER IF EXISTS metabase_readonly_user;"
                                 "DROP SETTINGS PROFILE IF EXISTS metabase_readonly_profile;"]

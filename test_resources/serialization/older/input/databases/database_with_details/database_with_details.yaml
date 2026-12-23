@@ -1,0 +1,16 @@
+# A Database with its connection details, whose low-level keys an import drops, and its own schedules.
+name: Older Database
+engine: postgres
+details:
+  host: localhost
+  port: 5432
+  dbname: older
+  let-user-control-scheduling: true
+  subname: mem:older
+  classname: com.example.Driver
+  connection-uri: jdbc:example:mem:older
+  INIT: SELECT 1
+metadata_sync_schedule: 0 10 * * * ? *
+cache_field_values_schedule: 0 0 16 * * ? *
+serdes/meta:
+- {id: Older Database, model: Database}

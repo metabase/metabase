@@ -15,12 +15,14 @@
    [toucan2.core :as t2]))
 
 (mu/defn synced-snippets-clause :- [:fn vector?]
-  "The clause over the NativeQuerySnippet table aliased `alias` selecting the snippets remote sync syncs."
+  "The clause over the NativeQuerySnippet table aliased `alias` selecting the snippets remote sync syncs, none
+  without the Library."
   [alias :- :keyword
    opts  :- ::remote-sync.schema/synced-filter-opts]
-  (if (:include-archived? opts)
-    [:= 1 1]
-    [:= (u/qualified-key alias :archived) false]))
+  (cond
+    (not (:library-synced? opts)) [:= 1 0]
+    (:include-archived? opts)     [:= 1 1]
+    :else                         [:= (u/qualified-key alias :archived) false]))
 
 (mu/defn snippets-by-archived
   "The NativeQuerySnippets whose archived flag is `archived`, in case-insensitive name order."

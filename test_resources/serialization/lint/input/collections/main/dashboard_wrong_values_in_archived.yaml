@@ -1,0 +1,13 @@
+name: Dashboard archived
+entity_id: malformed_00000000002
+creator_id: user@example.com
+archived:
+  unexpected: true
+enable_embedding:
+  unexpected: true
+show_in_getting_started:
+  unexpected: true
+serdes/meta:
+- model: Dashboard
+archived_directly:
+  unexpected: true

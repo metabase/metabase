@@ -347,7 +347,10 @@ describe("Remote Sync", () => {
 
       visitDataStudioGlossary();
       cy.intercept("POST", "/api/glossary").as("createGlossaryTerm");
-      cy.findByRole("button", { name: /new term/i }).click();
+      // An empty glossary offers the button in its empty state too
+      cy.findAllByRole("button", { name: /new term/i })
+        .first()
+        .click();
       cy.findByPlaceholderText(/boat/i).type(GLOSSARY_TERM);
       cy.findByPlaceholderText(/a small vessel.*/i).type(
         `${GLOSSARY_DEFINITION}{enter}`,

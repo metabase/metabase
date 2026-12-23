@@ -3,7 +3,7 @@
    A metric's dimensions are the same for every user, whether the metric stores them or they are
    computed when it is read, but they are returned to individual users filtered by:
    1. Field visibility_type (hidden/sensitive excluded)
-   2. Table-level view-data permissions
+   2. Table-level view-data permissions, and for a measure create-queries permissions too
    3. Column-level sandbox restrictions (EE, via defenterprise)"
   (:require
    [metabase.api.common :as api]
@@ -121,30 +121,34 @@
                       [(:id dim) field-id]))))
           dimensions)))
 
-(defn filter-dimensions-for-user-batch
-  "Batched [[filter-dimensions-for-user]] across many `metrics`.
+(defn- accessible-table-ids
+  "The ids of those Tables of `table->db` on which the current user has each permission of `required-perms`, a map of
+   permission type to the least permissive value that suffices."
+  [required-perms table->db]
+  (let [user-info (perms/user-info api/*current-user-id*)]
+    (reduce-kv (fn [table-ids perm-type perm-value]
+                 (let [table->value (perms/table-permissions-for-user user-info perm-type (select-keys table->db table-ids))]
+                   (into #{}
+                         (filter #(perms/at-least-as-permissive? perm-type (get table->value %) perm-value))
+                         table-ids)))
+               (into #{} (keys table->db))
+               required-perms)))
 
-   Does the permission lookups ONCE for the whole seq — one Field SELECT, one Table SELECT, one
-   sandbox lookup, and a `user-can-access-table?` check memoized per `(db,table)` — instead of
-   repeating them per metric. Returns the metrics in the
-   same order with `:dimensions`/`:dimension_mappings` filtered.
+(defn- filter-dimensions-batch
+  "`entities`, metrics or measures, in the same order, with the `:dimensions` and `:dimension_mappings` that the current
+   user may see. A dimension needs each permission of `required-perms` on the Table of its Field.
 
-   Same semantics as [[filter-dimensions-for-user]]: superusers bypass all checks; dimensions
-   without a resolvable field ID are kept, unless they are orphaned."
-  [metrics]
+   Does the permission lookups once for the whole seq."
+  [required-perms entities]
   (if api/*is-superuser?*
-    (vec metrics)
-    (let [dim->fids      (mapv #(build-dim->field-id (:dimensions %) (:dimension_mappings %)) metrics)
+    (vec entities)
+    (let [dim->fids      (mapv #(build-dim->field-id (:dimensions %) (:dimension_mappings %)) entities)
           all-field-ids  (into #{} (mapcat vals) dim->fids)
           field-info     (batch-field-info all-field-ids)
           table-ids      (into #{} (keep :table_id) (vals field-info))
           table->db      (batch-table-db-ids table-ids)
           sandbox-map    (sandbox-restricted-fields table-ids)
-          view-data      (perms/table-permissions-for-user (perms/user-info api/*current-user-id*)
-                                                           :perms/view-data
-                                                           (into {} (filter val) table->db))
-          can-access?    (fn [_db-id table-id]
-                           (= :unrestricted (get view-data table-id)))
+          accessible?    (accessible-table-ids required-perms (into {} (filter val) table->db))
           allowed?       (fn [dim->field-id dim]
                            (let [fid (get dim->field-id (:id dim))]
                              (if-not fid
@@ -158,20 +162,31 @@
                                   (not (hidden-field? visibility_type))
                                   ;; user has table access
                                   (or (nil? db-id)
-                                      (can-access? db-id table_id))
+                                      (accessible? table_id))
                                   ;; sandbox allows this field
                                   (or (nil? sandbox-map)
                                       (nil? (get sandbox-map table_id))
                                       (contains? (get sandbox-map table_id) fid)))))))]
-      (mapv (fn [{:keys [dimensions dimension_mappings] :as metric} dim->field-id]
+      (mapv (fn [{:keys [dimensions dimension_mappings] :as entity} dim->field-id]
               (if (empty? dimensions)
-                metric
+                entity
                 (let [kept-ids (into #{} (comp (filter #(allowed? dim->field-id %)) (map :id)) dimensions)]
-                  (assoc metric
+                  (assoc entity
                          :dimensions         (filterv #(contains? kept-ids (:id %)) dimensions)
                          :dimension_mappings (filterv #(contains? kept-ids (:dimension-id %)) dimension_mappings)))))
-            metrics
+            entities
             dim->fids))))
+
+(defn filter-dimensions-for-user-batch
+  "Batched [[filter-dimensions-for-user]] across many `metrics`.
+
+   Does the permission lookups once for the whole seq, instead of repeating them per metric. Returns the metrics in
+   the same order with `:dimensions`/`:dimension_mappings` filtered.
+
+   Same semantics as [[filter-dimensions-for-user]]: superusers bypass all checks; dimensions
+   without a resolvable field ID are kept, unless they are orphaned."
+  [metrics]
+  (filter-dimensions-batch {:perms/view-data :unrestricted} metrics))
 
 (defn filter-dimensions-for-user
   "Filter dimensions and dimension_mappings on a metric, removing those the
@@ -187,3 +202,13 @@
    per-metric queries."
   [metric]
   (first (filter-dimensions-for-user-batch [metric])))
+
+(defn filter-measure-dimensions-for-user
+  "[[filter-dimensions-for-user]] for a measure, whose dimensions also need create-queries permissions on their Table.
+
+   A metric runs with the permissions of its Collection, but a measure runs as a query of the user's own, which can use
+   only the Tables that the user may query."
+  [measure]
+  (first (filter-dimensions-batch {:perms/view-data      :unrestricted
+                                   :perms/create-queries :query-builder}
+                                  [measure])))

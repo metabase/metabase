@@ -12,7 +12,8 @@ function Orders() {
   const { pathname } = useDataAppLocation();
   const orders = useMetabaseQuery(
     defineQuery({
-      source: { type: "card", entityId: "embeddedOrderCount001" },
+      entityId: "embeddedOrderCount001",
+      columns: { count: { type: "column", name: "count", jsType: "number" } },
     }),
   );
   const [notes, setNotes] = useState("");

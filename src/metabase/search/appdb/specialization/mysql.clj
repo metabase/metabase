@@ -3,8 +3,10 @@
   (:require
    [clojure.string :as str]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.db :as search.db]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.search.ingestion.query :as search.ingestion.query]
    [metabase.search.util :as search.util]
    [metabase.util :as u]
@@ -59,9 +61,11 @@
       (finally
         (search.db/set-mysql-fulltext-stopwords! stopwords?)))))
 
+(def ^:private identity-suffix "identity_idx")
+
 (def ^:private index-statements
   "The suffix of each index name, and the statement that creates the index from its name and the table name."
-  [["identity_idx"       "CREATE UNIQUE INDEX %s ON %s (model, model_id)"]
+  [[identity-suffix      "CREATE UNIQUE INDEX %s ON %s (model, model_id)"]
    ["text_idx"           "CREATE FULLTEXT INDEX %s ON %s (search_terms)"]
    ["native_text_idx"    "CREATE FULLTEXT INDEX %s ON %s (native_search_terms)"]
    ["name_idx"           "CREATE FULLTEXT INDEX %s ON %s (name_terms)"]
@@ -89,6 +93,19 @@
   (and (not (specialization/table-complete? table-name))
        (search.db/mysql-table-older-than? (name table-name) abandoned-after-minutes)))
 
+(defmethod specialization/batch-delete! :mysql
+  ([table model ids] (specialization/batch-delete! nil table model ids))
+  ([conn table model ids]
+   ;; MariaDB 10.6 can scan (model, archived) and wait on unrelated records even at READ COMMITTED.
+   (let [index (keyword (index-name (name table) identity-suffix))]
+     (try
+       (search.db/delete-index-batch! conn [table :s {:force-index index}] model ids)
+       (catch Exception e
+         ;; A pending table is visible between CREATE TABLE and CREATE UNIQUE INDEX.
+         (if (= :index-not-found (sql-errors/error-kind e))
+           (search.db/delete-index-batch! conn table model ids)
+           (throw e)))))))
+
 (def ^:private max-allowed-packet
   (mdb/memoize-for-application-db #(search.db/mysql-max-allowed-packet)))
 
@@ -111,20 +128,27 @@
 (defn- packet-too-large? [e]
   (boolean (some #(some->> (ex-message %) (re-find #"max_allowed_packet")) (take-while some? (iterate ex-cause e)))))
 
-(defmethod specialization/batch-upsert! :mysql [table entries]
-  ;; The server rejects a statement larger than `max_allowed_packet`, 16 MiB by default on MariaDB, and the whole
-  ;; batch fails with it. A quarter of the limit leaves room for escaping and the rest of the statement.
-  (when (seq entries)
-    (doseq [batch (byte-batches (quot (max-allowed-packet) 4) entries)]
-      (try
-        (search.db/mysql-batch-upsert! table batch)
-        (catch Exception e
-          ;; A document whose row alone is too large is left out, rather than the documents after it.
-          (if (and (= 1 (count batch)) (packet-too-large? e))
-            (let [{:keys [model model_id]} (first batch)]
-              (log/warnf "Skipping search document %s %s: its index row is larger than max_allowed_packet"
-                         model model_id))
-            (throw e)))))))
+(defmethod specialization/batch-upsert! :mysql
+  ([table entries] (specialization/batch-upsert! nil table entries))
+  ([conn table entries]
+   ;; The server rejects a statement larger than `max_allowed_packet`, 16 MiB by default on MariaDB, and the whole
+   ;; batch fails with it. A quarter of the limit leaves room for escaping and the rest of the statement.
+   (when (seq entries)
+     (doseq [batch (byte-batches (quot (max-allowed-packet) 4) entries)]
+       (try
+         (search.db/mysql-batch-upsert! conn table batch)
+         (catch Exception e
+           (when-not (and (= 1 (count batch)) (packet-too-large? e))
+             (throw e))
+           ;; A document whose row alone is too large can never be written. A rebuild counts the documents it leaves
+           ;; out, so tell it. Any other write leaves out this document, rather than the documents after it too.
+           (when (true? search.ingestion/*fail-on-error*)
+             (throw (ex-info "The document's index row is larger than max_allowed_packet"
+                             {:type ::specialization/document-rejected}
+                             e)))
+           (let [{:keys [model model_id]} (first batch)]
+             (log/warnf "Skipping search document %s %s: its index row is larger than max_allowed_packet"
+                        model model_id))))))))
 
 (defn- normalize-text [text]
   (-> text u/lower-case-en (str/replace #"[_']" " ")))

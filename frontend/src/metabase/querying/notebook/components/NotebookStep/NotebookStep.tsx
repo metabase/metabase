@@ -6,12 +6,13 @@ import { ExpandingContent } from "metabase/common/components/ExpandingContent";
 import { useToggle } from "metabase/common/hooks/use-toggle";
 import CS from "metabase/css/core/index.css";
 import { Box, Flex } from "metabase/ui";
-import type * as Lib from "metabase-lib";
 
 import type {
   NotebookStep as INotebookStep,
+  NotebookQueryUpdate,
   NotebookStepAction,
 } from "../../types";
+import { useNotebookContext } from "../Notebook/context";
 
 import { NotebookActionButton } from "./NotebookActionButton";
 import S from "./NotebookStep.module.css";
@@ -29,7 +30,7 @@ interface NotebookStepProps {
   reportTimezone: string;
   readOnly?: boolean;
   openStep: (id: string) => void;
-  updateQuery: (query: Lib.Query) => Promise<void>;
+  updateQuery: NotebookQueryUpdate;
 }
 
 export function NotebookStep({
@@ -91,7 +92,15 @@ export function NotebookStep({
     }
   }, [step, updateQuery]);
 
-  const { title, color, Step, StepHeader } = getStepConfig(step.type);
+  const { FilterBarStep } = useNotebookContext();
+  const {
+    title,
+    color,
+    Step: DefaultStep,
+    StepHeader,
+  } = getStepConfig(step.type);
+  const Step =
+    step.type === "filter" && FilterBarStep ? FilterBarStep : DefaultStep;
 
   const canPreview = step.previewQuery != null && !readOnly;
   const hasPreviewButton = !isPreviewOpen && canPreview;

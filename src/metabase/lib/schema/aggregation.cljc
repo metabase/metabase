@@ -184,7 +184,7 @@
   [:and
    [:ref :metabase.lib.schema.mbql-clause/clause]
    [:fn
-    {:error/message #(i18n/tru "Aggregations should contain at least one aggregation function.")
+    {:error/fn       (fn [_error _options] (str (i18n/tru "Aggregations should contain at least one aggregation function.")))
      :error/friendly true}
     aggregation-expression?]])
 
@@ -220,7 +220,7 @@
   [:and
    [:ref ::aggregation]
    [:fn
-    {:error/message #(i18n/tru "Fields in custom aggregations must be wrapped with a function like Sum.")
+    {:error/fn       (fn [_error _options] (str (i18n/tru "Fields in custom aggregations must be wrapped with a function like Sum.")))
      :error/friendly true}
     (complement has-unaggregated-ref?)]])
 

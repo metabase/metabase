@@ -23,7 +23,32 @@ type SetupOpts = {
   dataAppQueries?: MetabaseTestOptions["dataAppQueries"];
 };
 
-const ORDERS_TABLE = {
+const ORDERS_QUERY = defineQuery({
+  entityId: "ordersListEntity",
+  columns: {
+    id: { type: "column", name: "id", displayName: "ID", jsType: "number" },
+    status: {
+      type: "column",
+      name: "status",
+      displayName: "Status",
+      jsType: "string",
+    },
+    total: {
+      type: "column",
+      name: "total",
+      displayName: "Total",
+      jsType: "number",
+    },
+  },
+});
+
+const REFUNDED_ORDERS = {
+  filters: [filter({ type: "column", name: "status" }, "=", "refunded")],
+} as const;
+
+// An app built for Metabase 65 or 66 defines a query on a table of its
+// `metabase.schema.ts`, and filters it by the table's fields.
+const OLDER_APP_ORDERS_TABLE = {
   type: "table",
   id: 1,
   fields: {
@@ -33,7 +58,6 @@ const ORDERS_TABLE = {
       tableId: 1,
       name: "id",
       slug: "id",
-      displayName: "ID",
       jsType: "number",
     },
     status: {
@@ -42,28 +66,18 @@ const ORDERS_TABLE = {
       tableId: 1,
       name: "status",
       slug: "status",
-      displayName: "Status",
       jsType: "string",
-    },
-    total: {
-      type: "column",
-      fieldId: 102,
-      tableId: 1,
-      name: "total",
-      slug: "total",
-      displayName: "Total",
-      jsType: "number",
     },
   },
 } as const;
 
-const ORDERS_QUERY = defineQuery({
-  entityId: "ordersListEntity",
-  source: ORDERS_TABLE,
+const OLDER_APP_ORDERS_QUERY = defineQuery({
+  entityId: "olderAppOrdersEntity",
+  source: OLDER_APP_ORDERS_TABLE,
 });
 
-const REFUNDED_ORDERS = {
-  filters: [filter({ type: "column", name: "status" }, "=", "refunded")],
+const OLDER_APP_PAID_ORDERS = {
+  filters: [filter(OLDER_APP_ORDERS_TABLE.fields.status, "=", "paid")],
 } as const;
 
 const ORDERS_BY_STATUS = {
@@ -125,6 +139,23 @@ function OrdersByStatus() {
         ))}
       </ul>
     </div>
+  );
+}
+
+function OlderAppPaidOrders() {
+  const { data } = useMetabaseQuery(
+    OLDER_APP_ORDERS_QUERY,
+    OLDER_APP_PAID_ORDERS,
+  );
+
+  return (
+    <ul>
+      {data?.rows.map((row) => (
+        <li key={String(row.id)}>
+          {row.id} {row.status}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -208,6 +239,22 @@ describe("mockDataAppQuery", () => {
     expect(await screen.findByText("paid: 12")).toBeInTheDocument();
     expect(screen.getByText("refunded:")).toBeInTheDocument();
     expect(screen.getByText("status,count")).toBeInTheDocument();
+  });
+
+  it("serves the rows of an older app's table query", async () => {
+    render(
+      <MetabaseTestProvider
+        dataAppQueries={[
+          mockDataAppQuery(OLDER_APP_ORDERS_QUERY, OLDER_APP_PAID_ORDERS, [
+            { id: 1, status: "paid" },
+          ]),
+        ]}
+      >
+        <OlderAppPaidOrders />
+      </MetabaseTestProvider>,
+    );
+
+    expect(await screen.findByText("1 paid")).toBeInTheDocument();
   });
 
   it("records every request it answers", async () => {
