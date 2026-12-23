@@ -1,9 +1,13 @@
 import { act, renderHook } from "@testing-library/react";
 
+import { ROW_HEIGHT } from "../constants";
+import type { ColumnOptions } from "../types";
+
 import { useDataGridInstance } from "./use-data-grid-instance";
 
 type TestRow = { value: string };
 type TwoColumnRow = { a: string; b: string };
+type NullableRow = { value: string | null };
 
 // Module scope so the hook sees a stable reference across renders, which is
 // what the fix relies on
@@ -88,6 +92,73 @@ describe("useDataGridInstance", () => {
         isTruncated: false,
         onExpand: expect.any(Function),
       });
+    });
+  });
+
+  describe("getMinRowHeight", () => {
+    interface SetupOpts {
+      data: NullableRow[];
+      getMinRowHeight: (value: string | null) => number | undefined;
+    }
+
+    const setup = ({ data, getMinRowHeight }: SetupOpts) => {
+      const columnsOptions: ColumnOptions<NullableRow, string | null>[] = [
+        {
+          id: "value",
+          name: "Value",
+          accessorFn: (row) => row.value,
+          getMinRowHeight,
+        },
+      ];
+      // Pagination turns off row virtualization, so every row reports the
+      // height computed for it
+      const { result } = renderHook(() =>
+        useDataGridInstance<NullableRow, string | null>({
+          data,
+          columnsOptions,
+          pageSize: data.length,
+        }),
+      );
+      return result.current.getCenterRows().map((row) => ({
+        value: row.origin.original.value,
+        height: row.height,
+      }));
+    };
+
+    it("makes a row as tall as the height returned for its value", () => {
+      const rows = setup({
+        data: [{ value: "https://example.com/a.png" }, { value: "b" }],
+        getMinRowHeight: (value) =>
+          value === "https://example.com/a.png" ? 156 : undefined,
+      });
+
+      expect(rows).toEqual([
+        { value: "https://example.com/a.png", height: 156 },
+        { value: "b", height: ROW_HEIGHT },
+      ]);
+    });
+
+    it("keeps the default height for rows with an empty value in the column", () => {
+      const getMinRowHeight = jest.fn((_value: string | null) => 156);
+      const rows = setup({
+        data: [{ value: "https://example.com/a.png" }, { value: null }],
+        getMinRowHeight,
+      });
+
+      expect(rows).toEqual([
+        { value: "https://example.com/a.png", height: 156 },
+        { value: null, height: ROW_HEIGHT },
+      ]);
+      expect(getMinRowHeight).not.toHaveBeenCalledWith(null);
+    });
+
+    it("never makes rows shorter than the default height", () => {
+      const rows = setup({
+        data: [{ value: "a" }],
+        getMinRowHeight: () => ROW_HEIGHT - 10,
+      });
+
+      expect(rows).toEqual([{ value: "a", height: ROW_HEIGHT }]);
     });
   });
 });

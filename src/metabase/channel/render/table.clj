@@ -243,7 +243,7 @@
                (and (= (:view_as col-settings) "image")
                     (image-url? cell))
                [:img {:src (hiccup.util/escape-html cell)
-                      :style (style/style style/view-as-img-style)}]
+                      :style (style/style (style/view-as-img-style (:image_size col-settings)))}]
 
                :else
                (hiccup.util/escape-html cell))]))]))])

@@ -212,7 +212,12 @@ describe("ColumnSettings", () => {
       "number_style",
       "currency",
     ]);
-    expect(settingIds.slice(-3)).toEqual(["view_as", "link_text", "link_url"]);
+    expect(settingIds.slice(-4)).toEqual([
+      "view_as",
+      "image_size",
+      "link_text",
+      "link_url",
+    ]);
   });
 
   it("shows each number format as an example in the column's separators and currency", () => {

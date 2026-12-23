@@ -931,6 +931,52 @@ describe("registered JSX value formatting", () => {
     expect(formatted.props.src).toEqual("http://metabase.com/logo.png");
   });
 
+  it("should render images at the default height of 30px", () => {
+    render(
+      <div>
+        {formatValue("http://metabase.com/logo.png", {
+          jsx: true,
+          rich: true,
+          view_as: "image",
+        })}
+      </div>,
+    );
+
+    expect(screen.getByRole("img")).toHaveStyle({ height: "30px" });
+  });
+
+  it("should render images at the height given by imageHeightPx", () => {
+    render(
+      <div>
+        {formatValue("http://metabase.com/logo.png", {
+          jsx: true,
+          rich: true,
+          view_as: "image",
+          imageHeightPx: 150,
+        })}
+      </div>,
+    );
+
+    expect(screen.getByRole("img")).toHaveStyle({ height: "150px" });
+  });
+
+  // Only the table shows the image_size setting, so other views, like object
+  // details, keep the default height
+  it("should ignore the image_size setting", () => {
+    render(
+      <div>
+        {formatValue("http://metabase.com/logo.png", {
+          jsx: true,
+          rich: true,
+          view_as: "image",
+          image_size: "large",
+        })}
+      </div>,
+    );
+
+    expect(screen.getByRole("img")).toHaveStyle({ height: "30px" });
+  });
+
   it("should render image with a click behavior in jsx + rich mode (metabase#17161)", () => {
     // Unjustified type cast. FIXME
     const formatted = formatValue("http://metabase.com/logo.png", {
