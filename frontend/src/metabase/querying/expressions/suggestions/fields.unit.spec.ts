@@ -234,6 +234,17 @@ describe("suggestFields", () => {
       expect(await getLabels("datetimeAdd([Created At], [|")).toEqual([]);
     });
 
+    it("should suggest only date columns for the column of an interval", async () => {
+      expect(await getLabels("interval([|")).toEqual(["Created At"]);
+      expect(await getLabels("intervalStartingFrom([|")).toEqual([
+        "Created At",
+      ]);
+    });
+
+    it("should suggest no column for the value of a percentile", async () => {
+      expect(await getLabels("Percentile([Price], [|")).toEqual([]);
+    });
+
     it("should use the type of the repeated argument after the defined ones", async () => {
       expect(await getLabels("contains([Title], [Vendor], [|")).toEqual([
         "Category",
