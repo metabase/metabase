@@ -31,6 +31,9 @@ const RECIPE = crypto
   .update(fs.readFileSync(require.resolve("subset-font")))
   .digest("hex");
 
+/** @type {Map<string, Promise<void>>} */
+const pendingChunks = new Map();
+
 /**
  * Builds the bundled `@font-face` rules, then splits each face into a latin
  * chunk and a chunk holding everything else, declared with a `unicode-range`.
@@ -88,18 +91,16 @@ async function rewrite(loader) {
       ["rest", restCharacters()],
     ]) {
       const chunkRel = path.join(dir, `${base}.${key}.${name}.woff2`);
-      const chunkPath = path.join(outputDir, chunkRel);
+      const chunkPath = path.resolve(outputDir, chunkRel);
       if (!fs.existsSync(chunkPath)) {
-        const subset = await subsetFace(buf, characters);
-        // The woff2 goes last: it is the one whose presence marks the chunk as
-        // made, so the formats derived from it have to exist before it does.
-        for (const extension of fallbackFormatsFor(dir)) {
-          writeAtomic(
-            chunkPath.replace(/woff2$/, extension),
-            await convertFace(subset, extension),
-          );
+        let pending = pendingChunks.get(chunkPath);
+        if (!pending) {
+          pending = writeChunk(chunkPath, buf, characters, dir).finally(() => {
+            pendingChunks.delete(chunkPath);
+          });
+          pendingChunks.set(chunkPath, pending);
         }
-        writeAtomic(chunkPath, subset);
+        await pending;
       }
       made[name] = chunkRel;
     }
@@ -167,8 +168,27 @@ function swapped(face) {
 }
 
 /**
- * Both compilers generate the same chunks in parallel, so a reader must see
- * either the old file or the complete new one, never a half-written font.
+ * @param {string} chunkPath
+ * @param {Buffer} buf
+ * @param {string} characters
+ * @param {string} dir
+ */
+async function writeChunk(chunkPath, buf, characters, dir) {
+  const subset = await subsetFace(buf, characters);
+  // The woff2 is the cache marker, so publish the fallback formats first.
+  for (const extension of fallbackFormatsFor(dir)) {
+    writeAtomic(
+      chunkPath.replace(/woff2$/, extension),
+      await convertFace(subset, extension),
+    );
+  }
+  writeAtomic(chunkPath, subset);
+}
+
+/**
+ * Separate build processes may share the disk cache.
+ * @param {string} target
+ * @param {Buffer} contents
  */
 function writeAtomic(target, contents) {
   const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;

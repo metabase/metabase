@@ -31,6 +31,15 @@ describe("cache-keys.sh", () => {
     }
   });
 
+  it("emits an exact, runner-scoped cache for generated font subsets only", () => {
+    const spec = run(["font-subsets"], { RUNNER_ARCH: "X64" });
+    expect(spec).toMatch(
+      /^font-subsets-path=node_modules\/\.cache\/font-subsets\nfont-subsets-key=font-subsets-Linux-X64-[a-f0-9]{64}\n$/,
+    );
+    expect(run(["font-subsets"], { RUNNER_ARCH: "X64" })).toBe(spec);
+    expect(run(["font-subsets"], { RUNNER_ARCH: "ARM64" })).not.toBe(spec);
+  });
+
   // Silently returning "" for a name that does not exist is how a caller ends up building a key with a
   // hole in it.
   it("fails on an unknown output name", () => {
