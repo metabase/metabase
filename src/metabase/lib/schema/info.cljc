@@ -103,6 +103,9 @@
    ;; [[metabase.query-processor.middleware.process-userland-query]] records the whole pivot's running time under the
    ;; hash that the cache strategy's `:avg-execution-ms` lookup uses.
    [:pivot/query-hash        {:optional true} [:maybe [:ref ::hash]]]
+   ;; Added by [[metabase.query-processor.pivot]] to every subquery but the first, so that
+   ;; [[metabase.query-processor.middleware.count-successes]] does not count them as separate queries.
+   [:pivot/subquery?         {:optional true} [:maybe :boolean]]
    ;; Pivot QP runs multiple queries, and in the dataset api, we need to have access to the original query
    ;; so that we can pass it to the pivot.qp for downloads on unsaved questions
    ;; this gets added by [[metabase.query-processor.pivot]] for pivot queries; it's merged in to other metadata

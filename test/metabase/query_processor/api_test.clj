@@ -513,7 +513,7 @@
   (testing "POST /api/dataset/stats is counted apart from the other queries"
     (mt/with-prometheus-system! [_ system]
       (let [query       (count-by-price-query)
-            bad-query   (mt/native-query {:query "bad query"})
+            bad-query   (dissoc (lib/native-query (mt/metadata-provider) "bad query") :lib/metadata)
             query-count (fn [status is-stats]
                           (mt/metric-value system :metabase-query-processor/query
                                            {:driver :h2 :status status :is-stats is-stats}))]

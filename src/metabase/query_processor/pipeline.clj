@@ -41,6 +41,22 @@
   [query]
   (= (-> query :info :context) :filter-stats))
 
+(defn count-success-rff
+  "Wrap `rff` to count one successful query in the `:metabase-query-processor/query` metric when the reduction completes.
+  [[metabase.query-processor/process-query]] already does this. Code that calls [[*reduce*]] outside of it must wrap its
+  `rff` to be counted."
+  [rff is-stats?]
+  (fn [metadata]
+    (let [rf (rff metadata)]
+      (fn
+        ([] (rf))
+        ([acc]
+         (analytics/inc! :metabase-query-processor/query {:driver   driver/*driver*
+                                                          :status   "success"
+                                                          :is-stats is-stats?})
+         (rf acc))
+        ([acc row] (rf acc row))))))
+
 (defn do-with-own-canceled-chan
   "Call `thunk` so that the query it runs cannot close a cancellation channel another query still needs.
 
@@ -128,10 +144,6 @@
                                                        (fn wrapper
                                                          ([] (rf))
                                                          ([acc]
-                                                          (analytics/inc! :metabase-query-processor/query
-                                                                          {:driver   driver/*driver*
-                                                                           :status   "success"
-                                                                           :is-stats (boolean (::filter-stats? (meta metadata)))})
                                                           (some-> *canceled-chan* a/close!)
                                                           (rf acc))
                                                          ([acc row]
@@ -165,9 +177,7 @@
       nil)
     ;; Normal execution path
     (letfn [(respond [metadata reducible-rows]
-              (*reduce* rff
-                        (vary-meta metadata assoc ::filter-stats? (filter-stats-query? query))
-                        reducible-rows))]
+              (*reduce* rff metadata reducible-rows))]
       (try
         (*execute* driver/*driver* query respond)
         (catch Throwable e
