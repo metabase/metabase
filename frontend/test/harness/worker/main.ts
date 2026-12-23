@@ -3,6 +3,7 @@
 // to stop or decides that it is spent.
 import { createRequire } from "node:module";
 import path from "node:path";
+import { type TestContext, test } from "node:test";
 
 import { requireFromRoot } from "../jest-config.ts";
 import {
@@ -20,8 +21,7 @@ import { installTestGlobals } from "./collect.ts";
 import { installDom } from "./dom.ts";
 import { startFileLog } from "./file-log.ts";
 import { installJestObject } from "./jest-object.ts";
-import { prepareMocks, recordSetupMocks } from "./mocks.ts";
-import { evictProjectModules } from "./module-cache.ts";
+import { prepareMocks } from "./mocks.ts";
 import { aPackageHoldsAMock, registerModuleHooks } from "./module-hooks.ts";
 import { watchPackageLoading } from "./package-loading.ts";
 import { project } from "./project.ts";
@@ -39,7 +39,7 @@ import { createFakeClock, isPoisoned, trackTimers } from "./timers.ts";
 const MAX_RESIDENT_MB = Number(process.env.NT_MAX_RSS_MB ?? 1500);
 const MAX_FILES = Number(process.env.NT_MAX_FILES ?? Infinity);
 // jsdom's animation frame timer and the app's intervals keep the event loop
-// alive, so the worker exits explicitly after sending its final IPC message.
+// alive, so the worker exits explicitly, after node:test has reported.
 const EXIT_DELAY_MS = Number(process.env.NT_EXIT_DELAY_MS ?? 100);
 
 installEnvironment();
@@ -64,14 +64,12 @@ function installEnvironment(): void {
   loadSchedulerWithRealTimers();
   trackTimers();
   trackAsyncActs();
-  setRepositoryReset(loadRepositoryReset());
-  evictProjectModules();
   runSetupFiles();
-  recordSetupMocks();
   trackAsyncWrapper();
   guardActEnvironment();
   recordRealmBaseline();
   recordEnvironmentBaseline();
+  setRepositoryReset(loadRepositoryReset());
   rememberCanvasMocks();
 }
 
@@ -90,7 +88,7 @@ async function runFilesFromPool(): Promise<void> {
     if (!file) {
       return exit(0);
     }
-    await runFileOrRecordFailure(file);
+    await test(file, (t) => runFileOrRecordFailure(t, file));
     // The result goes back before anything else, so that a worker that is
     // about to stop does not take it along.
     send({
@@ -111,11 +109,15 @@ async function runFilesFromPool(): Promise<void> {
 
 // A file that cannot be loaded has no test to carry its failure, so the file
 // itself is recorded as failed.
-async function runFileOrRecordFailure(file: string): Promise<void> {
+async function runFileOrRecordFailure(
+  t: TestContext,
+  file: string,
+): Promise<void> {
   try {
-    await runFile(path.resolve(file));
+    await runFile(t, path.resolve(file));
   } catch (error) {
     recordFailure("(the file did not load)", error, "");
+    throw error;
   }
 }
 

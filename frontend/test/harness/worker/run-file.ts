@@ -1,7 +1,8 @@
-// Runs one spec file: collects its tests, runs them in jest's order with
-// jest's hooks, and then resets the worker for the next file.
+// Runs one spec file: collects its tests, runs them as node:test subtests in
+// jest's order with jest's hooks, and then resets the worker for the next file.
 import { createRequire } from "node:module";
 import path from "node:path";
+import type { TestContext } from "node:test";
 import { setImmediate as realSetImmediate } from "node:timers";
 
 import { root, testTimeoutMs } from "../jest-config.ts";
@@ -48,7 +49,7 @@ import {
   takeAssertionErrors,
   testTimeoutOfFile,
 } from "./jest-object.ts";
-import { resetMocksForNextFile } from "./mocks.ts";
+import { recordSetupMocks, resetMocksForNextFile } from "./mocks.ts";
 import { evictModules, evictProjectModules } from "./module-cache.ts";
 import {
   WINDOW_BOUND_PACKAGES,
@@ -128,16 +129,17 @@ export function setRepositoryReset(reset: () => void): void {
 }
 
 /**
- * Keep uncaught exceptions instead of letting Node abort the worker while a
- * test is still cleaning up. As in jest, the error fails the running test, or
- * else the file.
+ * node:test fails the running test on an uncaught exception and moves on
+ * while the runner is still cleaning it up, so the cleanup would land inside
+ * later tests. The error is kept instead. As in jest, it fails the test that
+ * is running, or else the file.
  */
 export function captureUncaughtExceptions(): void {
   process.setUncaughtExceptionCaptureCallback(captureError);
 }
 
-// Keep our rejection handler as the sole listener so unhandled rejections fail
-// the running test or file instead of crashing the worker.
+// node:test adds its own listener for unhandled rejections when its first
+// test starts, and that listener aborts the running test in the same way.
 function captureUnhandledRejections(): void {
   for (const listener of process.listeners("unhandledRejection")) {
     if (listener !== captureError) {
@@ -174,21 +176,26 @@ function recordPendingErrorOnFile(): void {
 }
 
 let previousFile: string | null = null;
-// installEnvironment() already ran setup files for the initial default window.
-let setupReadyForDefaultWindow = true;
 
-export function runFile(file: string): Promise<void> {
-  return runInFileScope(file, () => runFileInScope(file));
+export function runFile(t: TestContext, file: string): Promise<void> {
+  return runInFileScope(file, () => runFileInScope(t, file));
 }
 
-async function runFileInScope(file: string): Promise<void> {
+async function runFileInScope(t: TestContext, file: string): Promise<void> {
   const startedAt = Date.now();
   const environmentOptions = environmentOptionsOf(file);
-  const hasCustomEnvironmentOptions =
-    Object.keys(environmentOptions).length > 0;
+  // The window for the next file has the project's options, so a file with
+  // options of its own gets a window of its own.
+  if (Object.keys(environmentOptions).length > 0) {
+    replaceWindowForNextFile(environmentOptions);
+  }
   captureUnhandledRejections();
   forgetTestTimeoutOfFile();
+  recordSetupMocks();
   startSnapshots(file);
+  evictProjectModules();
+  runSetupFiles();
+  trackAsyncWrapper();
 
   // The scheduler of an earlier file runs on real timers, so a root that its
   // cleanup did not unmount can still render after the last check of that file.
@@ -198,15 +205,6 @@ async function runFileInScope(file: string): Promise<void> {
       : "Code that ran before this file",
     `The tests of this file are skipped. ${NEXT_FILE_IN_NEW_WORKER}`,
   );
-  // Run setup after the between-file React check so any warning or module load
-  // triggered by the previous file's flush cannot leak into this file's setup.
-  if (hasCustomEnvironmentOptions || !setupReadyForDefaultWindow) {
-    if (hasCustomEnvironmentOptions) {
-      replaceWindowForNextFile(environmentOptions);
-    }
-    prepareSetupForFile();
-  }
-  setupReadyForDefaultWindow = false;
   const fileSuite = createSuite(file, "run");
   try {
     collect(fileSuite, () => require(file));
@@ -226,7 +224,7 @@ async function runFileInScope(file: string): Promise<void> {
     if (isStuckBeforeTests) {
       recordNotRun(fileSuite);
     } else {
-      await runFileSuite(fileSuite);
+      await runFileSuite(t, fileSuite);
     }
   } finally {
     logFile(path.relative(root, file), startedAt);
@@ -240,7 +238,7 @@ async function runFileInScope(file: string): Promise<void> {
   }
 }
 
-async function runFileSuite(fileSuite: Suite): Promise<void> {
+async function runFileSuite(t: TestContext, fileSuite: Suite): Promise<void> {
   const setupError = await runBeforeAll([
     ...packageHooks.beforeAll,
     ...rootSuite.beforeAll,
@@ -252,7 +250,7 @@ async function runFileSuite(fileSuite: Suite): Promise<void> {
     } else if (fileSuite.mode === "skip") {
       recordNotRun(fileSuite);
     } else {
-      await runSuite(fileSuite, {
+      await runSuite(t, fileSuite, {
         isFileLevel: true,
         beforeEach: [...packageHooks.beforeEach, ...rootSuite.beforeEach],
         afterEach: [...packageHooks.afterEach, ...rootSuite.afterEach],
@@ -379,6 +377,7 @@ function failTestsIn(suite: Suite, { error }: Failure): void {
 }
 
 async function runSuite(
+  t: TestContext,
   suite: Suite,
   outer: HookChain & { isFileLevel: boolean },
 ): Promise<void> {
@@ -395,13 +394,17 @@ async function runSuite(
   if (setupError) {
     failTestsIn(suite, setupError);
   } else {
-    await runChildren(suite, hooks);
+    await runChildren(t, suite, hooks);
   }
   await runAfterAll(suite.afterAll);
   releaseSuite(suite, hooks);
 }
 
-async function runChildren(suite: Suite, hooks: HookChain): Promise<void> {
+async function runChildren(
+  t: TestContext,
+  suite: Suite,
+  hooks: HookChain,
+): Promise<void> {
   // In a spent worker, every later test and block of this file is skipped:
   // its results would only show what the earlier test or hook left behind.
   for (const child of suite.children) {
@@ -409,21 +412,33 @@ async function runChildren(suite: Suite, hooks: HookChain): Promise<void> {
       const skip = isPoisoned() || child.suite.mode === "skip";
       if (skip) {
         recordNotRun(child.suite);
-      } else {
-        await runSuite(child.suite, { ...hooks, isFileLevel: false });
       }
+      await t.test(child.suite.name, { skip }, (nested) =>
+        runSuite(nested, child.suite, { ...hooks, isFileLevel: false }),
+      );
       continue;
     }
     const identity = { ancestors: child.path, title: child.name };
     if (child.mode === "todo") {
       recordTodo([identity]);
+      await t.test(child.name, { todo: true }, () => {});
       continue;
     }
     if (isPoisoned() || child.mode === "skip") {
       recordSkipped([identity]);
+      await t.test(child.name, { skip: true }, () => {});
       continue;
     }
-    await runTest(child, hooks);
+    // No node:test timeout: the hooks and the body each have their own
+    // deadline, and node:test would start the next test while this one still
+    // runs its afterEach hooks. node:test can also end a test early, so the
+    // runner waits for its own run of it as well.
+    let running: Promise<void> = Promise.resolve();
+    await t.test(child.name, () => {
+      running = runTest(child, hooks);
+      return running;
+    });
+    await running.catch(() => {});
   }
 }
 
@@ -473,6 +488,7 @@ async function runTest(test: TestNode, hooks: HookChain): Promise<void> {
     return;
   }
   recordFailure(testScope.name, failure.error, output, identity);
+  throw failure.error;
 }
 
 async function runHooksAndBody(
@@ -548,8 +564,9 @@ async function runBeforeEachAndBody(
   }
 }
 
-// Drop the suite's callbacks once it finishes so closures do not retain the
-// spec's modules after eviction.
+// node:test keeps every test it ran until the process ends, and with it the
+// callbacks of this tree. Emptied, they no longer hold the spec's functions
+// and, through those, every module the file loaded.
 function releaseSuite(suite: Suite, hooks: HookChain): void {
   for (const child of suite.children) {
     if (child.type === "test") {
@@ -589,13 +606,10 @@ async function resetForNextFile(): Promise<void> {
   restoreSharedPackages();
   restoreSetupMocks();
   restoreCanvasMocks();
+  rememberCanvasMocks();
   repositoryReset();
 
   resetMocksForNextFile();
-  evictProjectModules();
-}
-
-function prepareSetupForFile(): void {
   evictProjectModules();
   resetClipboard();
   runSetupFiles();

@@ -7,18 +7,8 @@ import type * as Jsdom from "jsdom";
 
 import { runnerDirectory } from "../jest-config.ts";
 
-import {
-  installFastGetComputedStyle,
-  patchJsdomHelpers,
-  patchJsdomPrototypes,
-} from "./jsdom-fast-path.ts";
 import { project } from "./project.ts";
 import { globals, propertiesOf, tryTo } from "./properties.ts";
-
-// Patch jsdom's form-control helper and inline-style mixin before requiring
-// "jsdom", because labelable element modules destructure getLabelsForLabelable
-// and HTMLElement/SVGElement mix in ElementCSSInlineStyle at load time.
-patchJsdomHelpers();
 
 const require = createRequire(import.meta.url);
 // The jsdom version that jest's environment uses, not the one at the top of
@@ -26,8 +16,6 @@ const require = createRequire(import.meta.url);
 const { JSDOM }: typeof Jsdom = createRequire(
   require.resolve("jest-environment-jsdom"),
 )("jsdom");
-
-patchJsdomPrototypes();
 
 // Globals that stay Node's own. Everything else that the window has is copied
 // onto the global object.
@@ -172,6 +160,10 @@ export function installDom(): void {
     return;
   }
   replaceNodeFetch();
+  // Match jsdom's URL surface because Node's createObjectURL rejects jsdom
+  // Blobs and jsdom leaves both static methods undefined.
+  tryTo(() => Reflect.deleteProperty(globalThis.URL, "createObjectURL"));
+  tryTo(() => Reflect.deleteProperty(globalThis.URL, "revokeObjectURL"));
   if (globals.self === undefined) {
     globals.self = globalThis;
   }
@@ -250,7 +242,6 @@ function createDom(options: Record<string, unknown> = {}): Jsdom.JSDOM {
       writable: true,
     });
   });
-  installFastGetComputedStyle(created.window);
   return created;
 }
 

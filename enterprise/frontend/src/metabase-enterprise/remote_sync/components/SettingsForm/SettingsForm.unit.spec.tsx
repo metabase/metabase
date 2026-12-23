@@ -527,7 +527,7 @@ describe("SettingsForm", () => {
       await screen.findByRole("radio", { name: /Read-only/ }),
     ).toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-    const branchInput = await screen.findByLabelText("Branch");
+    const branchInput = await screen.findByRole("textbox", { name: "Branch" });
     await userEvent.clear(branchInput);
     await userEvent.type(branchInput, "develop");
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));

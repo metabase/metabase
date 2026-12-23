@@ -9,6 +9,8 @@ test("starts with a fresh window", () => {
     headChildren: document.head.children.length,
     customElement: typeof customElements.get("leaked-element"),
     urlLeaked: URL.leakedBySpec,
+    createObjectURL: typeof URL.createObjectURL,
+    revokeObjectURL: typeof URL.revokeObjectURL,
   };
   expect(state).toEqual({
     href: "http://localhost/",
@@ -20,5 +22,7 @@ test("starts with a fresh window", () => {
     headChildren: 0,
     customElement: "undefined",
     urlLeaked: undefined,
+    createObjectURL: "undefined",
+    revokeObjectURL: "undefined",
   });
 });
