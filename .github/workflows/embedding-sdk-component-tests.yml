@@ -69,14 +69,6 @@ jobs:
           mysql: false
           mongo: false
 
-      - name: Retrieve uberjar artifact for ee
-        uses: ./.github/actions/fetch-artifact
-        with:
-          commit: ${{ github.event.pull_request.head.sha || github.sha }}
-          edition: ee
-          extract-path: "target/uberjar"
-          output-name: "metabase.jar"
-
       - name: Retrieve Embedding SDK dist artifact
         uses: actions/download-artifact@v8
         with:
@@ -91,6 +83,16 @@ jobs:
       - name: Prepare Cypress environment
         id: cypress-prep
         uses: ./.github/actions/prepare-cypress
+
+      # Overlap all container/toolchain/Cypress setup above with uberjar.yml, then wait for commit N's JAR.
+      - name: Retrieve uberjar artifact for ee
+        uses: ./.github/actions/fetch-artifact
+        with:
+          commit: ${{ github.event.pull_request.head.sha || github.sha }}
+          edition: ee
+          extract-path: "target/uberjar"
+          output-name: "metabase.jar"
+          wait-seconds: "1200"
 
       - name: Resolve previous attempt
         if: ${{ github.run_attempt != '1' }}

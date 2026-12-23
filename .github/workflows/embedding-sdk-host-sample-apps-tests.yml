@@ -143,14 +143,6 @@ jobs:
           test_suite="${{ matrix.test_suite }}"
           echo "sample_app_name=${test_suite%-e2e}" >> "$GITHUB_OUTPUT"
 
-      - name: Retrieve uberjar artifact for ee
-        uses: ./.github/actions/fetch-artifact
-        with:
-          commit: ${{ github.event.pull_request.head.sha || github.sha }}
-          edition: ee
-          extract-path: "target/uberjar"
-          output-name: "metabase.jar"
-
       - name: Retrieve Embedding SDK dist artifact
         uses: actions/download-artifact@v8
         with:
@@ -176,6 +168,16 @@ jobs:
           else
             echo "sample_app_branch_exists=false" >> "$GITHUB_OUTPUT"
           fi
+
+      # Overlap toolchain/Cypress setup above with uberjar.yml, then wait for commit N's JAR.
+      - name: Retrieve uberjar artifact for ee
+        uses: ./.github/actions/fetch-artifact
+        with:
+          commit: ${{ github.event.pull_request.head.sha || github.sha }}
+          edition: ee
+          extract-path: "target/uberjar"
+          output-name: "metabase.jar"
+          wait-seconds: "1200"
 
       - name: Prepare and launch Sample Apps
         if: ${{ steps.check-sample-app-branch.outputs.sample_app_branch_exists == 'true' }}
@@ -400,14 +402,6 @@ jobs:
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
-      - name: Retrieve uberjar artifact for ee
-        uses: ./.github/actions/fetch-artifact
-        with:
-          commit: ${{ github.event.pull_request.head.sha || github.sha }}
-          edition: ee
-          extract-path: "target/uberjar"
-          output-name: "metabase.jar"
-
       - name: Retrieve Embedding SDK dist artifact
         uses: actions/download-artifact@v8
         with:
@@ -437,6 +431,16 @@ jobs:
       - name: Compile CLJS
         if: steps.prebuilt-cljs.outcome != 'success'
         run: bun run build-pure:cljs
+
+      # Overlap toolchain/Cypress/CLJS setup above with uberjar.yml, then wait for commit N's JAR.
+      - name: Retrieve uberjar artifact for ee
+        uses: ./.github/actions/fetch-artifact
+        with:
+          commit: ${{ github.event.pull_request.head.sha || github.sha }}
+          edition: ee
+          extract-path: "target/uberjar"
+          output-name: "metabase.jar"
+          wait-seconds: "1200"
 
       # The data-app suite publishes copies of real actions, and Metabase only permits
       # those against a writable warehouse, which comes from the `qa-db`

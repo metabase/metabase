@@ -43,14 +43,6 @@ runs:
       with:
         version: latest
 
-    - name: Retrieve uberjar artifact for ee
-      uses: ./.github/actions/fetch-artifact
-      with:
-        commit: ${{ inputs.commit }}
-        edition: ee
-        extract-path: "target/uberjar"
-        output-name: "metabase.jar"
-
     - name: Retrieve Embedding SDK dist artifact
       uses: actions/download-artifact@v8
       with:
@@ -77,6 +69,16 @@ runs:
         else
           echo "sample_app_branch_exists=false" >> "$GITHUB_OUTPUT"
         fi
+
+    # Overlap frontend/Cypress setup above with uberjar.yml, then wait for commit N's JAR.
+    - name: Retrieve uberjar artifact for ee
+      uses: ./.github/actions/fetch-artifact
+      with:
+        commit: ${{ inputs.commit }}
+        edition: ee
+        extract-path: "target/uberjar"
+        output-name: "metabase.jar"
+        wait-seconds: "1200"
 
     - name: Prepare and launch Shoppy containers
       if: ${{ steps.check-sample-app-branch.outputs.sample_app_branch_exists == 'true' }}
