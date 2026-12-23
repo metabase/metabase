@@ -310,7 +310,8 @@
 (def ^:private cohorts-metadata-provider
   "A database with the features a Cohorts analysis needs."
   (meta/updated-metadata-provider update :features into [:stage-ctes :row-generators :window-functions
-                                                         :expressions/datetime]))
+                                                         :expressions/datetime
+                                                         :date-arithmetics/expression-amount]))
 
 (defn- cohorts-orders-query []
   (lib/query cohorts-metadata-provider (lib.metadata/table cohorts-metadata-provider (meta/id :orders))))
@@ -508,7 +509,8 @@
                 (plan (lib/> created-at "2024-01-01") show-empty-periods?)))))))
 
 (deftest ^:parallel cohorts-unsupported-database-test
-  (doseq [features (let [needed #{:stage-ctes :row-generators :window-functions :expressions/datetime}]
+  (doseq [features (let [needed #{:stage-ctes :row-generators :window-functions :expressions/datetime
+                                  :date-arithmetics/expression-amount}]
                      (cons #{} (map #(disj needed %) needed)))
           :let [mp       (meta/updated-metadata-provider assoc :features features)
                 analysis (assoc (make-cohorts-analysis)
@@ -535,7 +537,7 @@
 
 (deftest ^:parallel required-features-test
   (testing "Cohorts needs the features its plan is built on"
-    (is (= #{:stage-ctes :row-generators :window-functions :expressions/datetime}
+    (is (= #{:stage-ctes :row-generators :window-functions :expressions/datetime :date-arithmetics/expression-amount}
            (set (analysis/required-features :cohorts)))))
   (testing "Habit needs its stages, its events and the windows of its percent and breakout"
     (is (= #{:nested-queries :expressions :window-functions}
@@ -771,25 +773,20 @@
               (last (:stages query))))
       (is (= ["cohort" "date" "offset" "cohort_size" "retained" "avg_events" "retention"]
              (columns by-date))))
-    (testing "a date is a period somebody did something in, so the cells of the other periods are left out"
-      (is (=? [{:source-cte some?
-                :breakout   [[:field {} "CREATED_AT"]]}
+    (testing "the dates are the cohort's offsets, so a period nobody did anything in has its cells too"
+      (is (=? [{:source-sequence some?}
                {:joins       [{:alias      "cohorts"
                                :strategy   :inner-join
-                               :conditions [[:>= {}
-                                             [:field {} "CREATED_AT"]
-                                             [:field {:join-alias "cohorts"} "cohort"]]]}]
-                :expressions [[:datetime-diff {:lib/expression-name "offset"}
-                               [:field {:join-alias "cohorts"} "cohort"]
-                               [:field {} "CREATED_AT"]
-                               :week]
-                              [:field {:lib/expression-name "cohort", :join-alias "cohorts"} "cohort"]
+                               :conditions [[:<= {}
+                                             [:field {} "offset"]
+                                             [:field {:join-alias "cohorts"} "max_offset"]]]}]
+                :expressions [[:field {:lib/expression-name "cohort", :join-alias "cohorts"} "cohort"]
                               [:field {:lib/expression-name "cohort_size", :join-alias "cohorts"} "cohort_size"]
-                              [:field {:lib/expression-name "date"} "CREATED_AT"]]
-                :filters     absent}]
-              (take 2 (:stages query))))
-      (testing "without a row generator, which only the offsets need"
-        (is (not-any? :source-sequence (:stages query)))))
+                              [:datetime-add {:lib/expression-name "date"}
+                               [:field {:join-alias "cohorts"} "cohort"]
+                               [:field {} "offset"]
+                               :week]]}]
+              (take 2 (:stages query)))))
     (testing "only the curves of each cohort by the \"exactly\" rule can run along the dates"
       (doseq [[description changes] {"the table"         {:cohorts.view :table}
                                      "the average"       {:cohorts.lines :average}
