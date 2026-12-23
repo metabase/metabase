@@ -1,9 +1,27 @@
 (ns metabase-enterprise.http-request.core
   (:require
+   [metabase-enterprise.http-request.db :as http-request.db]
    [metabase-enterprise.http-request.identity :refer [sign-identity]]
+   [metabase-enterprise.http-request.problems]
    [metabase-enterprise.http-request.render :refer [render-request]]
    [metabase-enterprise.http-request.response :refer [map-response]]
-   [metabase-enterprise.http-request.send :refer [check-secret-origins send!]]))
+   [metabase-enterprise.http-request.schema :as http-request.schema]
+   [metabase-enterprise.http-request.send :refer [check-secret-origins send!]]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
+   [potemkin :as p]))
+
+(p/import-vars
+ [metabase-enterprise.http-request.problems
+  problem-errors
+  refusal
+  schema-problems
+  without-undeclared-keys]
+ [metabase-enterprise.http-request.render
+  request-template-errors
+  template-names]
+ [metabase-enterprise.http-request.send
+  error])
 
 (def ^:private default-timeout-ms 10000)
 
@@ -35,3 +53,9 @@
                                    identity (assoc :identity-header identity)))]
     (when trace (vswap! trace assoc :response response))
     (:result (map-response response-spec response (map :value (vals secrets))))))
+
+(mu/defn services-by-entity-id :- [:map-of ms/NanoIdString ::http-request.schema/service]
+  "The services of the worktree this thread works in whose entity id is one of `entity-ids`, by entity id, read in one
+  statement."
+  [entity-ids :- [:or [:set ms/NanoIdString] [:sequential ms/NanoIdString]]]
+  (into {} (map (juxt :entity_id identity)) (http-request.db/services-with-entity-ids (vec (set entity-ids)))))

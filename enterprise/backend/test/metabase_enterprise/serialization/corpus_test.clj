@@ -16,6 +16,7 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [malli.core :as mc]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.models :as serdes.models]
    [metabase.lib-be.json-schema :as json-schema]
@@ -25,7 +26,8 @@
    [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util.json :as json])
+   [metabase.util.json :as json]
+   [metabase.util.malli.registry :as mr])
   (:import
    (com.github.erosb.jsonsKema FormatValidationPolicy JsonParser SchemaLoader Validator ValidatorConfig)
    (java.io File)))
@@ -208,9 +210,28 @@
              (serialization/yaml-content entity)
              ids))))
 
+(defn- kind-of
+  "A fn of an entity of `model` giving its kind: the dispatch value of the schema of its spec when that is a `:multi`,
+  whose branches hold different keys, and nil for every entity otherwise."
+  [model]
+  (let [schema (mc/deref-all (mr/resolve-schema (serialization.spec/schema model)))]
+    (if (= :multi (mc/type schema))
+      (:dispatch (mc/properties schema))
+      (constantly nil))))
+
+(defn- next-of-kind
+  "Each of `entities`, entities of `model`, paired with the next one of its [[kind-of]], the last one with the first."
+  [model entities]
+  (let [kind  (kind-of model)
+        nexts (into {}
+                    (mapcat (fn [is] (map vector is (concat (rest is) (take 1 is)))))
+                    (vals (group-by (comp kind entities) (range (count entities)))))]
+    (map #(nth entities (nexts %)) (range (count entities)))))
+
 (defn- swapped-files
-  "`files` with each entity that holds the values of the next one of its model: an earlier version of the same entities,
-  with other values, other children, and values where there are none. Those that others refer to stay as they are."
+  "`files` with each entity that holds the values of the next one of its model and kind: an earlier version of the same
+  entities, with other values, other children, and values where there are none. Those that others refer to stay as they
+  are."
   [files]
   (letfn [(referenced? [{entity-name :name}]
             (str/ends-with? (str entity-name) "referenced"))
@@ -222,9 +243,10 @@
               (merge (select-keys entity fixed) (apply dissoc (rename-children model other) fixed))))]
     (update-entities files
                      (fn [model entities]
-                       (map (fn [entity other] (if (referenced? entity) entity (swapped model entity other)))
-                            entities
-                            (concat (rest entities) (take 1 entities)))))))
+                       (let [entities (vec entities)]
+                         (map (fn [entity other] (if (referenced? entity) entity (swapped model entity other)))
+                              entities
+                              (next-of-kind model entities)))))))
 
 (deftest import-over-other-files-test
   (let [files (read-files "import_export/input")]
