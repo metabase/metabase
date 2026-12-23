@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
+import { compareNumberValues } from "metabase/utils/number";
 import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import * as LibMetric from "metabase-lib/metric";
@@ -135,8 +136,9 @@ function getBetweenFilterParts(
 ): LibMetric.CoordinateFilterParts | undefined {
   const [startValue, endValue] = values;
   if (isNotNull(startValue) && isNotNull(endValue)) {
-    const minValue = startValue < endValue ? startValue : endValue;
-    const maxValue = startValue < endValue ? endValue : startValue;
+    const startIsSmaller = compareNumberValues(startValue, endValue) < 0;
+    const minValue = startIsSmaller ? startValue : endValue;
+    const maxValue = startIsSmaller ? endValue : startValue;
 
     return {
       operator,
@@ -179,15 +181,20 @@ function getInsideFilterParts(
   const isLatitude = LibMetric.isLatitude(dimension);
   const [upperLatitude, leftLongitude, lowerLatitude, rightLongitude] = values;
 
+  const lowerLatIsSmaller =
+    compareNumberValues(lowerLatitude, upperLatitude) < 0;
+  const leftLonIsSmaller =
+    compareNumberValues(leftLongitude, rightLongitude) < 0;
+
   return {
     operator,
     dimension: isLatitude ? dimension : secondDimension,
     longitudeDimension: isLatitude ? secondDimension : dimension,
     values: [
-      lowerLatitude < upperLatitude ? upperLatitude : lowerLatitude,
-      leftLongitude < rightLongitude ? leftLongitude : rightLongitude,
-      lowerLatitude < upperLatitude ? lowerLatitude : upperLatitude,
-      leftLongitude < rightLongitude ? rightLongitude : leftLongitude,
+      lowerLatIsSmaller ? upperLatitude : lowerLatitude,
+      leftLonIsSmaller ? leftLongitude : rightLongitude,
+      lowerLatIsSmaller ? lowerLatitude : upperLatitude,
+      leftLonIsSmaller ? rightLongitude : leftLongitude,
     ],
   };
 }

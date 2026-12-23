@@ -1,4 +1,5 @@
 import type { DateFilterValue } from "metabase/querying/common/types";
+import type { NumberFilterValue } from "metabase/querying/parameters/types";
 import type { ParameterValueOrArray } from "metabase-types/api";
 
 import {
@@ -30,17 +31,26 @@ describe("string parameters", () => {
 });
 
 describe("number parameters", () => {
-  it.each([
-    { value: [0], expectedValue: [0] },
-    { value: [1], expectedValue: [1] },
-    { value: [-1], expectedValue: [-1] },
-    { value: [10.1], expectedValue: [10.1] },
-    { value: [-10.1], expectedValue: [-10.1] },
-    { value: [10, 9007199254740993n], expectedValue: [10, "9007199254740993"] },
-    { value: [10, 20], expectedValue: [10, 20] },
-    { value: [10, null], expectedValue: [10, null] },
-    { value: [null, 20], expectedValue: [null, 20] },
-  ])("should serialize $value", ({ value, expectedValue }) => {
+  it.each<{ value: NumberFilterValue[]; expectedValue: ParameterValueOrArray }>(
+    [
+      { value: [0], expectedValue: [0] },
+      { value: [1], expectedValue: [1] },
+      { value: [-1], expectedValue: [-1] },
+      { value: [10.1], expectedValue: [10.1] },
+      { value: [-10.1], expectedValue: [-10.1] },
+      {
+        value: [10, 9007199254740993n],
+        expectedValue: [10, "9007199254740993"],
+      },
+      {
+        value: ["12345678901234567890.1234567890"],
+        expectedValue: ["12345678901234567890.1234567890"],
+      },
+      { value: [10, 20], expectedValue: [10, 20] },
+      { value: [10, null], expectedValue: [10, null] },
+      { value: [null, 20], expectedValue: [null, 20] },
+    ],
+  )("should serialize $value", ({ value, expectedValue }) => {
     expect(serializeNumberParameterValue(value)).toEqual(expectedValue);
   });
 
@@ -55,6 +65,10 @@ describe("number parameters", () => {
         {
           value: ["9007199254740993"],
           expectedValue: [9007199254740993n],
+        },
+        {
+          value: ["12345678901234567890.1234567890"],
+          expectedValue: ["12345678901234567890.1234567890"],
         },
       ])("should deserialize $value", ({ value, expectedValue }) => {
         expect(deserializeNumberParameterValue(type, value)).toEqual(

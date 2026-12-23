@@ -1,3 +1,11 @@
+const STRICT_DECIMAL_REGEX = /^-?\d+\.\d+$/;
+
+export type DecimalString = `${number}.${number}`;
+
+export const isDecimalString = (value: unknown): value is DecimalString => {
+  return typeof value === "string" && STRICT_DECIMAL_REGEX.test(value);
+};
+
 export const isObject = (
   value: unknown,
 ): value is Record<string | number | symbol, unknown> => {
