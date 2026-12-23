@@ -1759,6 +1759,8 @@
       "zai/glm-5.3-flash"                    1048576 ; Z.AI direct
       "openrouter/z-ai/glm-5.3-flash"        1048575 ; lower of context_length and top_provider.context_length
       "openrouter/google/gemini-3.8-flash"   1048576 ; OpenRouter serving limit
+      "openrouter/mistralai/mistral-5-flash" 1048576 ; OpenRouter serving limit
+      "openrouter/mistralai/mistral-large-4-0" 1048576 ; OpenRouter serving limit
       "azure/openai/my-deployment"           nil     ; unmatched deployment
       "anthropic/some-future-model"          nil     ; unknown model
       "unknown"                              nil)))  ; no such connection
