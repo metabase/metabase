@@ -68,6 +68,20 @@ describe("QuestionInfoSidebar", () => {
       expect(input).toHaveValue(card.description);
       expect(input).toBeDisabled();
     });
+
+    it("uses the standard section gap between the Description title and input (metabase#89414)", async () => {
+      await setup({});
+
+      const descriptionSection = screen
+        .getAllByTestId("sidebar-section")
+        .find((section) =>
+          within(section).queryByRole("heading", { name: "Description" }),
+        );
+
+      expect(descriptionSection).toHaveStyle({
+        "--stack-gap": "var(--mantine-spacing-lg)",
+      });
+    });
   });
 
   describe("sections", () => {

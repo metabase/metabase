@@ -8,7 +8,7 @@ export const SidebarSection = ({
   children,
   gap = "lg",
 }: SidebarSectionProps) => (
-  <Stack gap={gap}>
+  <Stack gap={gap} data-testid="sidebar-section">
     <Flex justify="space-between" align="center">
       <Title order={4} fz="md" lh="1rem" fw="bold" c="text-primary">
         {title}
