@@ -50,7 +50,7 @@
                    :model/Table    {table-id :id :as table} {:db_id db-id}]
       (let [[field-id] (mapv :id (field/create-fields! (field-rows table-id 1)))
             rule       {:required_filter_field_id field-id
-                        :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
+                        :required_filter_default  {:type "filter" :operator "time-interval" :args [-30 "day"]}
                         :required_filter_set_at   (java.time.OffsetDateTime/now)}]
         ;; a display name keeps the settings row, which would otherwise be deleted once it holds no user value
         (table-user-settings/upsert-table-user-settings! table (assoc rule :display_name "Kept"))

@@ -1300,6 +1300,12 @@
   [a-query created-at stored-query]
   (lib.core/pre-existing-question? a-query created-at stored-query))
 
+(defn ^:export required-filter-default-clause
+  "Returns the MBQL 5 filter clause for `default-value` on `column`, or `null` when it does not fit."
+  [column default-value]
+  (when (some? default-value)
+    (lib.core/required-filter-default-clause column (js->clj default-value :keywordize-keys true))))
+
 (defn ^:export exclude-date-filter-clause
   "Creates an exclude date filter clause based on FE-friendly filter parts. It should be possible to destructure each
    created expression with [[exclude-date-filter-parts]]."

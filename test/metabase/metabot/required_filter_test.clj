@@ -37,7 +37,7 @@
 
 (use-fixtures :once (fixtures/initialize :db :web-server :test-users))
 
-(def ^:private past-30-days {:type "relative-date" :value -30 :unit "day"})
+(def ^:private past-30-days {:type "filter" :operator "time-interval" :args [-30 "day"]})
 
 (def ^:private violation-message "Queries on Orders need a filter on Created At.")
 
@@ -89,8 +89,8 @@
 (defn- default-filters
   "The first-stage filters of a query that got the default of the required filter and nothing else."
   []
-  [[:time-interval {} [:field {} (mt/id :orders :created_at)]
-    (:value past-30-days) (keyword (:unit past-30-days))]])
+  (let [[value unit] (:args past-30-days)]
+    [[:time-interval {} [:field {} (mt/id :orders :created_at)] value (keyword unit)]]))
 
 ;;; ------------------------------------------------------ Metabot -----------------------------------------------------
 

@@ -1,4 +1,14 @@
 field_order: smart
+required_filter_default:
+  args: []
+  operator: is-null
+  type: filter
+required_filter_field_id:
+- Fixture Database
+- null
+- TABLE_FIELD_ORDER_SMART
+- NOTES
+required_filter_set: true
 table_id:
 - Fixture Database
 - null

@@ -196,7 +196,7 @@
                 :table    (t2/select-one-fn :data_authority :model/Table :id table-id)}))))))
 
 (deftest required-filter-and-default-segment-test
-  (let [rule {:type "relative-date" :value -30 :unit "day"}]
+  (let [rule {:type "filter" :operator "time-interval" :args [-30 "day"]}]
     (mt/with-temp [:model/Table   {table-id :id :as table} {}
                    :model/Field   {field-id :id}           {:table_id table-id :base_type :type/DateTime}
                    :model/Segment {segment-id :id}         {:table_id table-id}]
@@ -216,7 +216,7 @@
 
 (deftest required-filter-in-worktree-test
   (when config/ee-available?
-    (let [rule {:type "relative-date" :value -7 :unit "day"}]
+    (let [rule {:type "filter" :operator "time-interval" :args [-7 "day"]}]
       (worktree.tu/with-worktree [worktree-id]
         (mt/with-temp [:model/Table {table-id :id} {}
                        :model/Field {field-id :id} {:table_id table-id :base_type :type/DateTime}]
@@ -244,14 +244,14 @@
           (table-user-settings/upsert-table-user-settings!
            (t2/select-one :model/Table :id table-id)
            {:required_filter_field_id worktree-field
-            :required_filter_default  {:type "relative-date" :value -7 :unit "day"}
+            :required_filter_default  {:type "filter" :operator "time-interval" :args [-7 "day"]}
             :required_filter_set_at   (t/offset-date-time)})
           ;; a delete that bypasses the Field write function, as in another remote sync worktree, where
           ;; ON DELETE SET NULL clears only the required field
           (t2/delete! :model/Field :id worktree-field)
           (testing "a worktree whose own required field is deleted has no rule, not the rule of the main app"
             (is (=? {:required_filter_field_id nil
-                     :required_filter_default  {:type "relative-date" :value -7 :unit "day"}
+                     :required_filter_default  {:type "filter" :operator "time-interval" :args [-7 "day"]}
                      :required_filter_set_at   some?}
                     (user-table table-id))))
           (testing "the main app keeps its rule"
@@ -263,7 +263,7 @@
                  :model/Field {field-id :id}           {:table_id table-id :base_type :type/DateTime}]
     (let [set-rule! #(table-user-settings/upsert-table-user-settings!
                       table {:required_filter_field_id field-id
-                             :required_filter_default  {:type "relative-date" :value -7 :unit "day"}
+                             :required_filter_default  {:type "filter" :operator "time-interval" :args [-7 "day"]}
                              :required_filter_set_at   (t/offset-date-time)})]
       (set-rule!)
       (table-user-settings/upsert-table-user-settings!
@@ -285,7 +285,7 @@
                  :model/Field {field-id :id}           {:table_id table-id :base_type :type/DateTime}]
     (table-user-settings/upsert-table-user-settings!
      table {:required_filter_field_id field-id
-            :required_filter_default  {:type "relative-date" :value -7 :unit "day"}
+            :required_filter_default  {:type "filter" :operator "time-interval" :args [-7 "day"]}
             :required_filter_set_at   (t/offset-date-time 2020 1 1 0 0 0 0 (t/zone-offset 0))})
     (let [set-ats #(vector (t2/select-one-fn :required_filter_set_at :model/TableUserSettings :table_id table-id)
                            (:required_filter_set_at (user-table table-id)))

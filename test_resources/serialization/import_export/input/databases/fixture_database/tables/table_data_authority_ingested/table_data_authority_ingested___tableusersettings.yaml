@@ -2,6 +2,18 @@ data_authority: ingested
 data_layer: hidden
 data_source: unknown
 field_order: custom
+required_filter_default:
+  args:
+  - 1
+  - 10
+  operator: between
+  type: filter
+required_filter_field_id:
+- Fixture Database
+- null
+- TABLE_DATA_AUTHORITY_INGESTED
+- AMOUNT
+required_filter_set: true
 table_id:
 - Fixture Database
 - null

@@ -20,9 +20,11 @@ is_writable: false
 owner_email: text
 owner_user_id: user@example.com
 required_filter_default:
-  type: relative-date
-  unit: day
-  value: -30
+  args:
+  - -30
+  - day
+  operator: time-interval
+  type: filter
 required_filter_field_id:
 - Fixture Database
 - text

@@ -117,7 +117,7 @@
                                     (map (fn [table-id field-id]
                                            {:table_id                 table-id
                                             :required_filter_field_id field-id
-                                            :required_filter_default  {:type "relative-date" :value -30 :unit "day"}})
+                                            :required_filter_default  {:type "filter" :operator "time-interval" :args [-30 "day"]}})
                                          table-ids field-ids))
                         (counted! #(field/delete-fields! field-ids)))))]
       (delete! 1)

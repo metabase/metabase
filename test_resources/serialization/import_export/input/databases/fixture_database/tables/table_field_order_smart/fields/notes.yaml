@@ -1,0 +1,13 @@
+name: NOTES
+display_name: Notes
+visibility_type: normal
+table_id:
+- Fixture Database
+- null
+- TABLE_FIELD_ORDER_SMART
+database_type: VARCHAR
+base_type: type/Text
+position: 0
+database_position: 0
+serdes/meta:
+- model: Field

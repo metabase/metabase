@@ -7,3 +7,12 @@ serdes/meta:
 - model: Table
 data_authority: unconfigured
 data_layer: internal
+required_filter_default:
+  args: []
+  operator: is-null
+  type: filter
+required_filter_field_id:
+- Fixture Database
+- null
+- TABLE_FIELD_ORDER_SMART
+- NOTES
