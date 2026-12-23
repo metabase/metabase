@@ -144,19 +144,23 @@
                     (named-people-health!)))))))))
 
 (deftest measured-sql-keeps-string-literal-test
-  (testing "health measures SQL whose E-string has an escaped backslash with the string that the caller wrote"
+  (testing "health measures SQL with the strings that the caller wrote, which the parser would change"
     (mt/test-driver :postgres
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
-        ;; Read with the backslash lost, the string is `xy`, which keeps the other person.
-        (is (=? {:status :measured :mutants pos?}
-                (subject-health! (str "SELECT id, name FROM " (data-testing.test-util/qualified :people)
-                                      " WHERE id > 0 AND name <> E'x\\\\y'")
-                                 [{"id" 1 "name" "x\\y"} {"id" 2 "name" "xy"}]
-                                 [{:type    :equals
-                                   :name    "only xy"
-                                   :format  :rows
-                                   :columns (data-testing.test-util/id+name)
-                                   :rows    [{"id" 2 "name" "xy"}]}])))))))
+        (doseq [[expression written changed]
+                [["E'x\\\\y'" "x\\y" "xy"]
+                 ["to_char(DATE '2026-03-04', '\"Added\" YYYY')" "Added 2026" "ADDeD 2026"]]]
+          (testing expression
+            ;; With the string changed, the transform would keep the other person.
+            (is (=? {:status :measured :mutants pos?}
+                    (subject-health! (str "SELECT id, name FROM " (data-testing.test-util/qualified :people)
+                                          " WHERE id > 0 AND name <> " expression)
+                                     [{"id" 1 "name" written} {"id" 2 "name" changed}]
+                                     [{:type    :equals
+                                       :name    "the other person"
+                                       :format  :rows
+                                       :columns (data-testing.test-util/id+name)
+                                       :rows    [{"id" 2 "name" changed}]}])))))))))
 
 (deftest expectation-query-warehouse-error-is-invalid-test
   (testing "a mutant whose expectation query the warehouse cancels is invalid, not killed"

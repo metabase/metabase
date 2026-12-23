@@ -7,9 +7,10 @@
   refer to content by id. Everything else gets an id that no row on this instance has: counting down from the largest
   int, per request. A query from the archive that names archive content is imported through a
   [[serialization.mp/import-store]], which resolves a reference against the archive first, then against this instance.
-  One that names none is imported against this instance alone, which also finds a sensitive or a retired column. Either
-  way the query then carries a metadata provider that serves the archive's content before this instance's, so the QP
-  compiles it as if the content were saved, whichever query reads it and at any depth.
+  One that names none is imported against this instance alone, which also finds a sensitive or a retired column. A card,
+  measure or segment of another Database than the query that reads it is refused. Either way the query then carries a
+  metadata provider that serves the archive's content before this instance's, so the QP compiles it as if the content
+  were saved, whichever query reads it and at any depth.
 
   A target table is served only when this instance has no table with its schema and name, since the store finds
   tables in the app DB first. Its columns are the ones the tests of the run declare for it, with the base type their

@@ -338,57 +338,121 @@
                          node-edits))))
         (map-indexed vector (ast/dfs tree))))
 
-(def ^:private escaped-backslash
-  "A character of the Private Use Area that stands for an escaped backslash of an escape string in SQL to parse."
+;;; The parser changes some strings when it reads or prints them: it reads an escaped backslash of a Postgres E-string
+;;; as one backslash and prints it alone, and it rewrites a format such as `to_char`'s to its own form and back. So each
+;;; string is hidden behind a placeholder while the SQL is a tree, and put back as it was written.
+
+(def ^:private placeholder-char
+  "A character of the Private Use Area, which begins and ends each placeholder."
   "\uE000")
 
-(defn- hide-escaped-backslashes
-  "`sql` with each `\\\\` of an escape string, such as Postgres's `E'\\\\d'`, as [[escaped-backslash]]. The parser reads
-  `\\\\` as one backslash, as it reads the one of `\\d`, and prints it alone, so the string would change."
+(defn- placeholder
+  "The string literal that stands for the string with the number `n`."
+  [n]
+  (str "'" placeholder-char n placeholder-char "'"))
+
+(defn- string-tokens
+  "The string literals of `sql`, of any kind, in order: each with its `:type`, its `:text` as the tokenizer reads it,
+  its `:start` and `:end`, and `:raw`, the literal as written."
   [sql dialect]
-  (reduce (fn [sql [start end]]
-            (str (subs sql 0 start)
-                 (str/replace (subs sql start end) #"(?s)\\." #(if (= "\\\\" %) escaped-backslash %))
-                 (subs sql end)))
-          sql
-          ;; From the last, so that a replacement moves no span still to come.
-          (reverse (for [[token-type _ start end] (ast/tokenize sql dialect)
-                         :when (= "BYTE_STRING" token-type)]
-                     [start end]))))
-
-(defn- string-literals
-  "The text of each string literal of `tree`, of any kind, in order."
-  [tree]
   (into []
-        (comp (filter #(or (str/includes? (type-name %) "String")
-                           (and (= "Literal" (type-name %)) (ast/arg % "is_string"))))
-              (map ast/this))
-        (ast/dfs tree)))
+        (keep (fn [[token-type text start end]]
+                (when (str/includes? token-type "STRING")
+                  {:type token-type :text text :start start :end end :raw (subs sql start end)})))
+        (ast/tokenize sql dialect)))
 
-(defn- check-string-literals
-  "Throw when `rendered`, the SQL of `tree`, does not read back with the string literals of `tree`."
-  [tree rendered dialect]
-  (when (not= (string-literals tree)
-              (try
-                (string-literals (ast/parse-one (hide-escaped-backslashes rendered dialect) dialect))
-                (catch Exception _
-                  nil)))
+(defn- with-strings
+  "`sql` with each of its [[string-tokens]] `tokens` replaced by the one of `replacements` at the same position, unless
+  that is nil."
+  [sql tokens replacements]
+  (reduce (fn [sql [{:keys [start end]} replacement]]
+            (if replacement
+              (str (subs sql 0 start) replacement (subs sql end))
+              sql))
+          sql
+          ;; From the last, so that a replacement moves no token still to come.
+          (reverse (map vector tokens replacements))))
+
+(defn- parse-statement
+  "The tree of `sql`, one statement in `dialect`."
+  [sql dialect]
+  (let [statements (ast/nonempty-statements (ast/parse sql dialect))]
+    (when (not= 1 (count statements))
+      (throw (ast/python-error "ValueError" (str "mutants takes one statement, got " (count statements)))))
+    (first statements)))
+
+(defn- placeholders
+  "A placeholder for each of the [[string-tokens]] `tokens` of `sql`, the same for the same literal, or nil for one that
+  the parser has to read: a date unit (`date_part('month', d)`), a JSON path, the number of `INTERVAL '3' MONTH`. A
+  literal is one of those when its placeholder does not come back as a string of its own."
+  [sql tokens dialect]
+  (let [hidden   (map-indexed (fn [i {token-type :type}]
+                                ;; `UESCAPE` can follow a Unicode string only.
+                                (when-not (#{"UNICODE_STRING" "HEX_STRING" "BIT_STRING"} token-type)
+                                  (placeholder i)))
+                              tokens)
+        rendered (when (some some? hidden)
+                   (try
+                     (ast/pretty-sql (parse-statement (with-strings sql tokens hidden) dialect) dialect)
+                     (catch Exception _
+                       nil)))
+        back     (frequencies (map :raw (some-> rendered (string-tokens dialect))))
+        numbers  (zipmap (distinct (map :raw tokens)) (range))]
+    (mapv (fn [{:keys [raw]} hidden]
+            (when (= 1 (back hidden))
+              (placeholder (numbers raw))))
+          tokens hidden)))
+
+(defn- kept?
+  "Whether the token `[token-type text start end]` of the SQL `rendered` is the author's string literal `token`: as
+  written, or, for one that the parser had to read, with the same text, also as the quoted name that MySQL takes from
+  `AS \"x\"`; with the unit of its `INTERVAL` added; or as the date unit that it names."
+  [{:keys [raw] author-text :text} hidden rendered [token-type text start end]]
+  (or (= raw (subs rendered start end))
+      (and (not hidden)
+           ;; The text of an escape string does not tell `\\d` from `\d`.
+           (not (str/includes? raw "\\"))
+           (cond
+             (= "IDENTIFIER" token-type)
+             (= author-text text)
+
+             (str/includes? token-type "STRING")
+             (or (= author-text text)
+                 (and (re-matches #"-?\d+ [A-Z]+" text)
+                      (= author-text (first (str/split text #" ")))))
+
+             :else
+             (and (re-matches #"[A-Za-z]+" author-text)
+                  (= text (u/upper-case-en author-text)))))))
+
+(defn- check-strings
+  "Throw unless `rendered` holds each of the author's string literals `tokens`, in order. It can hold others, which the
+  parser adds: the separator of `GROUP_CONCAT`, say."
+  [tokens hidden rendered dialect]
+  (when (seq (reduce (fn [[[token hidden] & more :as left] rendered-token]
+                       (cond
+                         (empty? left)                                (reduced nil)
+                         (kept? token hidden rendered rendered-token) more
+                         :else                                        left))
+                     (map vector tokens hidden)
+                     (ast/tokenize rendered dialect)))
     (throw (ast/python-error "ValueError" "the SQL cannot be written with the same string literals"))))
 
 (defn mutants
   "The one-edit mutants of `sql`, one statement in `dialect`, at most `max-mutants` of them, as
   [[metabase.sql-parsing.core/mutants]] describes them."
   [dialect sql max-mutants]
-  (when (str/includes? sql escaped-backslash)
+  (when (str/includes? sql placeholder-char)
     (throw (ast/python-error "ValueError" "the SQL holds the character U+E000")))
-  (let [statements (ast/nonempty-statements (ast/parse (hide-escaped-backslashes sql dialect) dialect))
-        _          (when (not= 1 (count statements))
-                     (throw (ast/python-error "ValueError"
-                                              (str "mutants takes one statement, got " (count statements)))))
-        tree       (first statements)
-        pretty     #(str/replace (ast/pretty-sql % dialect) escaped-backslash "\\\\")
+  (let [strings    (string-tokens sql dialect)
+        hidden     (placeholders sql strings dialect)
+        written    (dissoc (zipmap hidden (map :raw strings)) nil)
+        tree       (parse-statement (with-strings sql strings hidden) dialect)
+        ;; No edit changes a string, so a mutant writes each string that it keeps as the original does.
+        pretty     (fn [tree]
+                     (str/replace (ast/pretty-sql tree dialect) #"'\uE000\d+\uE000'" written))
         original   (pretty tree)
-        _          (check-string-literals tree original dialect)
+        _          (check-strings strings hidden original dialect)
         all        (candidates tree dialect)
         render     (fn [{:keys [id operator index edit!]}]
                      (let [copy (ast/copy tree)]

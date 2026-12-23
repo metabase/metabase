@@ -219,8 +219,8 @@
     health entry. Health starts no run after the first 240 seconds of the request; a transform not measured by then
     gets the reason `time-budget`. A run in flight then finishes, and nothing limits the tests' own runs but the query
     timeout of each statement, so the response can still come after a client's 290-second deadline, and that client
-    gets no result. With `health=true`, a response without `health` comes from a server that does not know the
-    parameter."
+    gets no result. With `health=true`, a 200 response without `health` comes from a server that does not know
+    the parameter."
   {:multipart true}
   [_route-params
    _query-params

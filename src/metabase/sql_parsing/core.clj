@@ -572,9 +572,10 @@
 
   For a dropped key, each select-list item that is the key, bare or under an alias, becomes `MIN` of the key under the
   same name, quoted as before. A key is not dropped when the select list does not read it, when it is given by position
-  or by a select-list alias, or when the select reads it after grouping anywhere else. The database can still reject a
-  dropped key: when it has no `MIN` for the key's type, or when another select-list item depends on the key as a
-  primary key.
+  or by a select-list alias, when a select-list item that is the key is an expression without an alias (the database
+  names that column, and would give its `MIN` another name), or when the select reads it after grouping anywhere else.
+  The database can still reject a dropped key: when it has no `MIN` for the key's type, or when another select-list item
+  depends on the key as a primary key.
 
   A number in a `LIMIT`, an `OFFSET`, a `FETCH` or a type is not edited. These edits, which mostly cannot change the
   rows, are not made either: a number that is a select-list position in `ORDER BY`, `GROUP BY` or `DISTINCT ON` (also
@@ -592,7 +593,8 @@
   pretty printer, so it shows only the edit. The work grows with `max-mutants` and with the size of the query.
 
   Always made by the Java port of sqlglot, whatever the parser backend. Throws a parse error when `sql` does not
-  parse, and another error when the parser cannot write it with the same string literals."
+  parse, and another error when the parser cannot write it with each string literal of `sql`, in order. It can add
+  strings, such as the separator of `GROUP_CONCAT`."
   [dialect sql max-mutants]
   ;; Loaded on first use, as the parser backends are in [[base-parser]].
   ((requiring-resolve 'metabase.sql-parsing.sqlglot-java/mutants) dialect sql max-mutants))

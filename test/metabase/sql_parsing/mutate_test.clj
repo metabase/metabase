@@ -155,7 +155,7 @@
         (is (= 3 (count (:mutants (sql-parsing/mutants
                                    "postgres"
                                    (str "SELECT a FROM t WHERE " (str/join " AND " (map #(str "c" % " > " %)
-                                                                                       (range n))))
+                                                                                        (range n))))
                                    3)))))))))
 
 (deftest ^:parallel mutation-that-renders-as-the-original-is-left-out-test
@@ -171,40 +171,65 @@
       (is (= [] (filter #(= original (:sql %)) mutants))))))
 
 (deftest ^:parallel original-keeps-string-literals-test
-  (testing "`:original` holds each string as the SQL does, also an escaped backslash of a Postgres E-string"
-    (are [literal rendered] (= (str "SELECT " rendered " AS a, 'tail' AS b FROM t")
-                               (one-line (:original (sql-parsing/mutants
-                                                     "postgres"
-                                                     (str "SELECT " literal " AS a, 'tail' AS b FROM t")
-                                                     1))))
-      "'abc'"         "'abc'"
-      "'a\\\\'"       "'a\\\\'"
-      "E'\\n'"        "e'\\n'"
-      "E'a\\'b'"      "e'a''b'"
-      "E'a\\\\'"      "e'a\\\\'"
-      "E'a\\\\b'"     "e'a\\\\b'"
-      "E'x\\\\y'"     "e'x\\\\y'"
-      "E'\\\\d+'"     "e'\\\\d+'"
-      "E'\\\\\\\\'"   "e'\\\\\\\\'"
-      ;; A backslash and a quote.
-      "E'\\\\\\''"    "e'\\\\'''"
+  (testing "`:original` holds each string as the SQL does, of any kind and with any escape"
+    (are [literal] (= (str "SELECT " literal " AS a, 'tail' AS b FROM t")
+                      (one-line (:original (sql-parsing/mutants
+                                            "postgres" (str "SELECT " literal " AS a, 'tail' AS b FROM t") 1))))
+      "'it''s'"
+      "'a\\\\'"
+      "E'\\n'"
+      "E'a\\'b'"
+      "E'a\\\\'"
+      "E'x\\\\y'"
+      "E'\\\\d+'"
+      "E'\\\\\\\\'"
+      "E'\\\\\\''"
+      "$$a'b$$"
+      "U&'d\\0061t'"
+      "U&'d!0061t' UESCAPE '!'"
+      "N'abc'"
       ;; After a character outside the Basic Multilingual Plane.
-      "'🐦', E'\\\\'" "'🐦', e'\\\\'"))
-  (testing "every mutant holds them too"
-    (is (= ["SELECT a FROM t WHERE b <> e'x\\\\y' AND c >= 1"]
-           (operator-sqls "comparison-boundary" "SELECT a FROM t WHERE b <> E'x\\\\y' AND c > 1")))))
+      "'🐦', E'\\\\'"
+      ;; The parser rewrites the formats that it knows.
+      "TO_CHAR(d, '\"Added\" YYYY')"
+      "TO_CHAR(n, 'FM9999.00 \"dollars\"')"
+      "TO_CHAR(d, 'iyyy-iw')"
+      "TO_CHAR(d, '%Y-%m')"
+      "DATE_TRUNC('month', d)"
+      "INTERVAL '1 day'"))
+  (testing "so does every mutant, for the strings that it keeps"
+    (is (= ["SELECT a FROM t WHERE b <> E'x\\\\y' AND c >= 1"]
+           (operator-sqls "comparison-boundary" "SELECT a FROM t WHERE b <> E'x\\\\y' AND c > 1")))
+    (is (= ["SELECT a FROM t WHERE c = 'y'"]
+           (take 1 (operator-sqls "drop-conjunct" "SELECT a FROM t WHERE b = 'x' AND c = 'y'"))))
+    (testing "and a key that is written twice is still one key"
+      (is (= ["SELECT MIN(TO_CHAR(d, 'yyyy')) AS y, COUNT(*) AS n FROM t"]
+             (operator-sqls "drop-group-key"
+                            "SELECT TO_CHAR(d, 'yyyy') AS y, COUNT(*) AS n FROM t GROUP BY TO_CHAR(d, 'yyyy')"))))))
 
-(deftest ^:parallel changed-string-literal-is-refused-test
-  (testing "SQL that the parser would write with another string gets no mutants"
-    (let [pretty (dynamic-redefs/original-fn #'ast/pretty-sql)]
-      (doseq [[written message] {"'abd'" #"the SQL cannot be written with the same string literals"
-                                 "'ab"   #"the SQL cannot be written with the same string literals"}]
-        (testing written
-          (dynamic-redefs/with-dynamic-fn-redefs [ast/pretty-sql (fn [tree dialect]
-                                                                   (str/replace (pretty tree dialect) "'abc'" written))]
-            (is (thrown-with-msg? Exception message
-                                  (mutate/mutants "postgres" "SELECT a FROM t WHERE b = 'abc'" 3))))))))
-  (testing "SQL that holds the character that stands for a backslash gets none either"
+(deftest ^:parallel string-that-the-parser-reads-test
+  (testing "a string that the parser has to read keeps its meaning, also beside the same string in another place"
+    (are [sql rendered] (= rendered (one-line (:original (sql-parsing/mutants "postgres" sql 1))))
+      "SELECT date_part('month', d) AS a, date_trunc('month', d) AS b, to_char(d, 'month') AS c FROM t"
+      "SELECT EXTRACT(MONTH FROM d) AS a, DATE_TRUNC('month', d) AS b, TO_CHAR(d, 'month') AS c FROM t"
+      "SELECT INTERVAL '3' month AS a FROM t"
+      "SELECT INTERVAL '3 MONTH' AS a FROM t"))
+  (testing "a string that the parser adds is no reason to refuse"
+    (are [dialect sql rendered] (= rendered (one-line (:original (sql-parsing/mutants dialect sql 1))))
+      "mysql"      "SELECT GROUP_CONCAT(a) AS x, 'y' AS b FROM t"
+      "SELECT GROUP_CONCAT(a SEPARATOR ',') AS x, 'y' AS b FROM t"
+      "mysql"      "SELECT a AS \"Total\", 'y' AS b FROM t"        "SELECT a AS `Total`, 'y' AS b FROM t"
+      "mysql"      "SELECT SPACE(3) AS x, 'y' AS b FROM t"        "SELECT REPEAT(' ', 3) AS x, 'y' AS b FROM t"
+      "tsql"       "SELECT SPACE(3) AS x, 'y' AS b FROM t"        "SELECT REPLICATE(' ', 3) AS x, 'y' AS b FROM t"
+      "tsql"       "SELECT FORMAT(d, '\"Month\" MM') AS x FROM t" "SELECT FORMAT(d, '\"Month\" MM') AS x FROM t"
+      "clickhouse" "SELECT toStartOfMonth(d) AS x, 'y' AS b FROM t" "SELECT dateTrunc('MONTH', d) AS x, 'y' AS b FROM t"
+      "redshift"   "SELECT DATEADD('day', 1, d) AS x FROM t"      "SELECT DATEADD(DAY, 1, d) AS x FROM t"
+      "mysql"      "SELECT JSON_EXTRACT(a, '$.b') AS x FROM t"    "SELECT JSON_EXTRACT(a, '$.b') AS x FROM t"))
+  (testing "SQL that the parser would write without one of its strings gets no mutants"
+    ;; The parser writes the second string without its quotes, which makes it a subtraction.
+    (is (thrown-with-msg? Exception #"cannot be written with the same string literals"
+                          (mutate/mutants "postgres" "SELECT date_bin('15 minutes', d, '2001-01-01') AS a FROM t" 3))))
+  (testing "nor does SQL that holds the character of the placeholders"
     (is (thrown-with-msg? Exception #"U\+E000" (mutate/mutants "postgres" "SELECT '\uE000' AS a FROM t" 3)))))
 
 (deftest ^:parallel edits-of-the-docstring-test
