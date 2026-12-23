@@ -208,7 +208,7 @@ type ErrorBreakoutQueryOpts = McpFilters &
 /**
  * Build a "count of failed tool calls grouped by `breakoutColumn`" query (filtered to
  * `status = error`, ordered by count desc). Used by the error breakdown charts — by tool, by
- * error type.
+ * error category.
  */
 export function buildErrorBreakoutQuery({
   provider,
@@ -277,6 +277,7 @@ export const MCP_EVENT_SORT_COLUMNS = [
   "ip_address",
   "status",
   "duration_ms",
+  "error_category",
   "error_type",
   "error_message",
 ] as const;
@@ -298,6 +299,7 @@ export function mcpEventColumnKeys(
     ...(hasPii ? (["ip_address"] as const) : []),
     "status",
     "duration_ms",
+    "error_category",
     "error_type",
     ...(hasPii ? (["error_message"] as const) : []),
   ];
