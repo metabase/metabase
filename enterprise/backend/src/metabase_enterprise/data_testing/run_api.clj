@@ -178,14 +178,12 @@
   - A card whose query is the MBQL 4 of an older export over another card, with the database `database/__virtual`,
     does not import, since its Database is not resolved. The test is an `error` when the card is its subject or a
     subject from the archive names it, and `refused` when another query reads it.
-  - An MBQL query from the archive that itself names archive content cannot name a column of this instance that is
-    sensitive, retired or inactive: the test is an `error` when the query is its subject's, and `refused` when it is
-    that of a card, segment or measure that the subject uses. An MBQL query that names none can, as it then resolves
-    on this instance alone. But an inactive column in `fields`, of a stage or a join, is left out: the output lacks it,
-    and the test is `refused` when a later part of the query other than `fields` names it. The output of an MBQL query
-    over an MBQL card that groups by an inactive column lacks it too, unless the query groups by it. SQL can read all
-    of these columns. A card that the subject uses makes the test `refused` too when its result metadata names such a
-    column and also a table that an archive transform writes.
+  - SQL can read a column of this instance that is sensitive, retired or inactive. An MBQL query from the archive that
+    itself names archive content cannot name one: the test is an `error` when the query is its subject's, and `refused`
+    when it is that of a card, segment or measure that the subject uses. An MBQL query that names none can name a
+    sensitive or a retired column of its own source table. With one of a joined table, or an inactive one, the test can
+    be `refused`, or the output can lack the column. A card that the subject uses makes the test `refused` too when its
+    result metadata names such a column and also a table that an archive transform writes.
   - Archive content that a subject uses but that does not import makes its test `refused`, with the import's
     message. Archive content that no subject uses does not affect the results.
   - A segment or measure on a table that neither this instance nor an archive transform has makes the test of a
