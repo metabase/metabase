@@ -63,6 +63,7 @@
                               :transforms-basic
                               :transforms-python
                               :transforms-testing
+                              :data-test-quality
                               :upload-management
                               :whitelabel
                               :collection-cleanup
@@ -121,6 +122,7 @@
             :transforms-basic               true
             :transforms-python              true
             :transforms-testing             true
+            :data-test-quality              true
             :upload_management              true
             :whitelabel                     true
             :collection_cleanup             true

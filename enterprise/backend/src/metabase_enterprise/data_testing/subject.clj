@@ -25,6 +25,7 @@
    [metabase.segments.schema :as segments.schema]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.schema :as transforms.schema]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
@@ -188,9 +189,12 @@
   "{{output}}")
 
 (defn compile-failure-message
-  "The message of the refusal of a query under test whose compile threw `e`."
+  "The message of the refusal of a query under test whose compile threw `e`: that of the typed refusal that `e` wraps,
+  if any, without the names of functions that the query processor puts before it."
   [e]
-  (tru "The query under test could not be compiled to SQL: {0}" (ex-message e)))
+  (if-let [refusal (u/seek (comp :error-type ex-data) (take-while some? (iterate ex-cause e)))]
+    (ex-message refusal)
+    (tru "The query under test could not be compiled to SQL: {0}" (ex-message e))))
 
 (mu/defn compile-preprocessed :- ::compiled-subject
   "`preprocessed`, a preprocessed query, compiled to SQL, and whether that SQL includes SQL written by hand: a native

@@ -290,9 +290,9 @@
     `measure-by-id`."))
 
 (p.types/defprotocol+ SnippetStore
-  "Native query snippets by entity id, served by a [[ContentStore]] that also implements this. A store whose content
-  store does not serves no snippet: an import that names one throws `:not-implemented-yet`, as before snippets were
-  served. A separate protocol, so that a content store need not implement it."
+  "Native query snippets by entity id. An import store serves snippets only when its [[ContentStore]] also implements
+  this protocol; otherwise an import that names a snippet throws `:not-implemented-yet`. A separate protocol, so that a
+  content store need not implement it."
   (snippet-by-entity-id [this entity-id]
     "Return the snippet row for the given `entity_id`, or nil. The returned map must carry `:id`. Snippets belong to
     no database, so there is no cross-database guard."))
@@ -808,8 +808,8 @@
   [metadata-provider content-store direction]
   (reify protocol/Store
     (select-by-pks [_ model pks columns]
-      ;; An import asks for the numeric ids of every model it resolves, so this is asked for none of a model, like
-      ;; snippets, that the store serves only by ref.
+      ;; An import asks for the numeric ids of every model it resolves, even when there are none. For a model that the
+      ;; store serves only by ref, such as snippets, `check-served` would throw on that empty request.
       (if (empty? (remove nil? pks))
         []
         (do

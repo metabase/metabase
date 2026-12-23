@@ -11,10 +11,13 @@
    [metabase.app-db.core :as app-db]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.measures.schema :as measures.schema]
    [metabase.models.interface :as mi]
+   [metabase.queries.schema :as queries.schema]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.run-tracking.core :as rt]
+   [metabase.segments.schema :as segments.schema]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -839,21 +842,35 @@
                                     batch)}))
          refs)))
 
-(mu/defn databases-named :- [:sequential [:map [:id ::lib.schema.id/database] [:name :string] [:engine :keyword]]]
-  "The id, name and engine of each Database whose name is one of `db-names`."
+(mu/defn databases-named :- [:sequential ::data-testing.schema/adhoc-run.database]
+  "The id, name and engine of each Database whose name is one of `db-names`, without the `:features` that the Database
+  model adds."
   [db-names :- [:sequential :string]]
-  (app-db/select-batched #(t2/select [:model/Database :id :name :engine] :name [:in %]) db-names))
+  (mapv #(select-keys % [:id :name :engine])
+        (app-db/select-batched #(t2/select [:model/Database :id :name :engine] :name [:in %]) db-names)))
 
 (mu/defn transforms
   "The Transforms with `transform-ids`."
   [transform-ids :- [:sequential ::lib.schema.id/transform]]
   (app-db/select-batched #(t2/select :model/Transform :id [:in %]) transform-ids))
 
-(mu/defn subjects-by-entity-ids :- [:sequential :map]
+(mu/defn subjects-by-entity-ids :- [:sequential [:or
+                                                 ::queries.schema/card
+                                                 ::segments.schema/segment
+                                                 ::measures.schema/measure]]
   "The Cards, Segments or Measures, of `model`, with `entity-ids`, as a saved test of one reads it."
   [model      :- [:enum :model/Card :model/Segment :model/Measure]
    entity-ids :- [:sequential :string]]
   (app-db/select-batched #(t2/select model :entity_id [:in %]) entity-ids))
+
+(mu/defn content-ids :- [:map-of ::data-testing.schema/adhoc-run.content-key ::data-testing.schema/adhoc-run.content-id]
+  "The ids of the rows of this instance among `model+entity-ids`, `[model entity-id]` keys, by those keys."
+  [model+entity-ids :- [:maybe [:sequential ::data-testing.schema/adhoc-run.content-key]]]
+  (into {}
+        (mapcat (fn [[model entity-ids]]
+                  (map (juxt (juxt (constantly model) :entity_id) :id)
+                       (app-db/select-batched #(t2/select [model :id :entity_id] :entity_id [:in %]) entity-ids))))
+        (u/group-by first second model+entity-ids)))
 
 (mu/defn active-table-exists?
   "Whether a Table with `table-id` exists and is active. Sync marks a Table inactive when its table is dropped."

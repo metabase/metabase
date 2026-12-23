@@ -1,5 +1,6 @@
 (ns ^:mb/driver-tests metabase-enterprise.data-testing.runner-test
   (:require
+   [clojure.core.async :as a]
    [clojure.test :refer :all]
    [malli.core :as mc]
    [medley.core :as m]
@@ -11,14 +12,18 @@
    [metabase-enterprise.data-testing.util :as data-testing.u]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
+   [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util.metadata-providers.mock :as providers.mock]
    [metabase.query-processor :as qp]
+   [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.sql-tools.settings :as sql-tools.settings]
    [metabase.test :as mt]
+   [metabase.util :as u]
+   [metabase.util.connection :as u.connection]
    [metabase.util.malli.registry :as mr]
    [next.jdbc]
    [toucan2.core :as t2])
@@ -832,3 +837,31 @@
                                            :inputs       [(data-testing.test-util/categories-input)]
                                            :expectations [(data-testing.test-util/categories-named "Wood Shop"
                                                                                                    "Food")]})))))))))
+
+(deftest cancel-stops-a-statement-in-the-database-test
+  (testing "a value on the cancel channel stops the statement of a data test, and the next one has no limit"
+    (mt/test-drivers (into #{}
+                           (filter #(driver.u/supports? % :jdbc/set-query-timeout nil))
+                           (data-testing.test-util/data-test-drivers))
+      (let [people   (data-testing.test-util/qualified :people)
+            ;; Rows by the ten trillions, none of them kept: it needs no disk, and would run for hours.
+            endless  (str "SELECT COUNT(*) FROM " people " a CROSS JOIN " people " b CROSS JOIN " people " c"
+                          " CROSS JOIN " people " d WHERE a.id + b.id + c.id + d.id < 0")
+            canceled (a/promise-chan)
+            timer    (u/start-timer)]
+        (driver/do-with-test-connection
+         driver/*driver* (mt/id)
+         (fn [conn]
+           (testing "stopped by the channel alone, where the server rejects a statement timeout"
+             (mt/with-dynamic-fn-redefs [u.connection/set-query-timeout! (constantly false)]
+               (binding [qp.pipeline/*canceled-chan* canceled]
+                 (a/go (a/<! (a/timeout 2000)) (a/>! canceled ::stop))
+                 (is (thrown? Exception
+                              (driver/query-on-connection driver/*driver* conn [endless []] {:max-rows 1})))
+                 (is (< 1900 (u/since-ms timer) 60000)))))))
+        (driver/do-with-test-connection
+         driver/*driver* (mt/id)
+         (fn [conn]
+           (is (= 1 (count (:rows (driver/query-on-connection
+                                   driver/*driver* conn
+                                   [(str "SELECT COUNT(*) FROM " people) []] {:max-rows 1})))))))))))

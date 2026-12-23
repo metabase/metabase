@@ -751,3 +751,14 @@ SELECT TO_CHAR(date_day, 'YYYYMMDD')::int AS date_key, date_day FROM date_spine 
         (testing "columns that UNION branch reads from CTE declared before UNION are not missing"
           (is (= #{}
                  (sql-tools/validate-query :postgres query))))))))
+
+(deftest ^:parallel mutants-on-every-parser-backend-test
+  (testing "mutants come from the Java port whatever the parser backend, so test health works on every instance"
+    (let [sql        "SELECT a FROM t WHERE x > 0"
+          by-backend (into {}
+                           (for [backend [:macaw :sqlglot :sqlglot-java :sqlglot-shadow :sqlglot-java-shadow]]
+                             [backend (binding [sql-tools.settings/*parser-backend-override* backend]
+                                        (sql-tools/mutants :postgres sql 30))]))]
+      (is (= ["drop-where@6" "comparison-boundary@7" "shift-number@10"]
+             (mapv :id (:mutants (:sqlglot by-backend)))))
+      (is (apply = (vals by-backend))))))

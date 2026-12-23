@@ -160,6 +160,7 @@ export const createMockTokenFeatures = (
   "transforms-basic": false,
   "transforms-python": false,
   "transforms-testing": false,
+  "data-test-quality": false,
   library: false,
   library_retrieval: false,
   "support-users": false,
