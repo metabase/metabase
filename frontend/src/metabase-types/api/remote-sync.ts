@@ -384,6 +384,7 @@ export type RemoteSyncWorktree = {
   id: RemoteSyncWorktreeId;
   branch: string;
   is_default: boolean;
+  isolation_schema: string | null;
   creator_id: UserId | null;
   creator?: RemoteSyncWorktreeUser | null;
   users?: RemoteSyncWorktreeUser[];

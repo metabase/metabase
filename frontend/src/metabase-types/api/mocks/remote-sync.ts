@@ -51,6 +51,7 @@ export function createMockRemoteSyncWorktree(
     id: 2,
     branch: "feature-branch",
     is_default: false,
+    isolation_schema: "mb__isolation_1",
     creator_id: 1,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",

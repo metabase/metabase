@@ -1198,6 +1198,11 @@
   (and (some? schema-name)
        (str/starts-with? schema-name workspace-isolated-prefix)))
 
+(defn random-workspace-isolated-schema
+  "A new schema name that [[workspace-isolated-schema?]] is true of, which no other call returns."
+  []
+  (str workspace-isolated-prefix (str/replace (str (random-uuid)) "-" "")))
+
 (defn workspace-isolated-schema-clause
   "Returns a HoneySQL [:like column pattern] clause that matches workspace isolation schemas.
    `column` is typically `:schema`."

@@ -13,6 +13,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :as collections.tu]
+   [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.curation :as metabot.curation]
@@ -918,6 +919,17 @@
               (is (= (mdb/with-default-worktree-scope
                        (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))
                      (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))))))))))
+
+(deftest create-worktree-isolation-schema-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+        (let [create! #(:isolation_schema (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
+                                                                {:branch "main"}))
+              schemas [(create!) (create!)]]
+          (testing "each worktree gets a schema of its own that sync ignores"
+            (is (every? driver.u/workspace-isolated-schema? schemas))
+            (is (apply distinct? schemas))))))))
 
 (deftest checkout-worktree-test
   (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]

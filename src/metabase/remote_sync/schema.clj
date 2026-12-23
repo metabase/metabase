@@ -18,9 +18,10 @@
 (mr/def ::worktree
   "A remote sync worktree, a checkout of a branch whose content lives in the same tables as the main app."
   [:map {:closed true}
-   [:id         ms/PositiveInt]
-   [:branch     :string]
-   [:is_default :boolean]
-   [:creator_id [:maybe ms/PositiveInt]]
-   [:created_at ms/TemporalInstant]
-   [:updated_at ms/TemporalInstant]])
+   [:id               ms/PositiveInt]
+   [:branch           :string]
+   [:is_default       :boolean]
+   [:isolation_schema [:maybe :string]]
+   [:creator_id       [:maybe ms/PositiveInt]]
+   [:created_at       ms/TemporalInstant]
+   [:updated_at       ms/TemporalInstant]])

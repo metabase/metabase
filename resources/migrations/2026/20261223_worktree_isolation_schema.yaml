@@ -1,0 +1,13 @@
+databaseChangeLog:
+  - changeSet:
+      id: r6wk2p
+      author: ranquild
+      comment: Add the warehouse schema that the transforms of a remote sync worktree write to
+      changes:
+        - addColumn:
+            tableName: remote_sync_worktree
+            columns:
+              - column:
+                  name: isolation_schema
+                  type: varchar(254)
+                  remarks: The warehouse schema that transforms run in this worktree write to instead of the schemas of their targets, null for the default worktree and for worktrees created before this column

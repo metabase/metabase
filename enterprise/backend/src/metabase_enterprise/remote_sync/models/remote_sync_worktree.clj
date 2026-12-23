@@ -6,6 +6,7 @@
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
+   [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -43,7 +44,7 @@
 (t2/define-before-insert :model/RemoteSyncWorktree
   [worktree]
   (check-not-default (:is_default worktree))
-  worktree)
+  (merge {:isolation_schema (driver.u/random-workspace-isolated-schema)} worktree))
 
 (t2/define-before-update :model/RemoteSyncWorktree
   [worktree]
