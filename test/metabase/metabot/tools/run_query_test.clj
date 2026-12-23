@@ -3,6 +3,7 @@
    [clojure.core.async :as a]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [clojure.walk :as walk]
    [metabase.api-scope.core :as api-scope]
    [metabase.driver.settings :as driver.settings]
    [metabase.lib-be.core :as lib-be]
@@ -1250,16 +1251,15 @@
              (:description new))))
     (testing "it is declared as an object and not as null, since some models send a nullable object as JSON text"
       (is (= "object" (:type new))))
-    (testing "it names the required keys and the sources, since weaker models send {} for an object without properties"
-      (is (= (:required built) (:required new)))
-      (is (= #{"lib/type" "stages"} (set (keys (:properties new)))))
-      (is (= #{"lib/type" "source-table" "source-card"}
-             (set (keys (get-in new [:properties "stages" :items :properties]))))))
+    (testing "apart from descriptions it is the schema that construct_notebook_query declares, since DeepSeek often"
+      (testing "fails to write a query when the clauses of a stage are not named"
+        (is (= (walk/postwalk #(cond-> % (map? %) (dissoc :description)) built)
+               (dissoc new :description)))))
     (testing "every array in it declares its items, which the providers require"
       (is (every? #(contains? % :items)
                   (filter #(and (map? %) (= "array" (:type %))) (tree-seq coll? seq new)))))
     (testing "it is much smaller than the one that construct_notebook_query declares"
-      (is (< (count (json/encode new)) 600 (count (json/encode built)))))))
+      (is (< (count (json/encode new)) 1000 (count (json/encode built)))))))
 
 (deftest run-query-null-query-is-accepted-test
   (testing "a call that sends `query: null` with a `query_id` still passes validation"

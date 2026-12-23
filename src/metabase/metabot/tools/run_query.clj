@@ -4,6 +4,8 @@
    may have Metabot write SQL, and only when the SQL is a single read-only SELECT statement."
   (:require
    [clojure.string :as str]
+   [clojure.walk :as walk]
+   [malli.core :as mc]
    [malli.json-schema :as mjs]
    [metabase.api.common :as api]
    [metabase.audit-app.core :as audit]
@@ -926,21 +928,15 @@
    [:maybe [:int {:min 1 :max max-row-limit}]]])
 
 (def ^:private new-query-json-schema
-  "What the model is told about the `query` of `run_query`: the outline of the `query` of construct_notebook_query,
-   without its rules. A turn that declares this argument declares construct_notebook_query too, so the model reads the
-   rules there and in the skills, and no request sends them twice."
-  ;; The keys stay listed because weaker models send `{}` for an object that declares no properties.
-  {:type        "object"
-   :description (str "An MBQL 5 query as a JSON object, never a quoted string, in the same shape as the `query` of"
-                     " `construct_notebook_query`. Load the `construct-notebook-query-*` skills for its rules.")
-   :required    ["lib/type" "stages"]
-   :properties  {"lib/type" {:type "string" :const "mbql/query"}
-                 "stages"   {:type     "array"
-                             :minItems 1
-                             :items    {:type       "object"
-                                        :properties {"lib/type"     {:type "string" :const "mbql.stage/mbql"}
-                                                     "source-table" {:type "array" :items {}}
-                                                     "source-card"  {:type "string"}}}}}})
+  "What the model is told about the `query` of `run_query`: the schema of the `query` of construct_notebook_query,
+   without the descriptions of its parts. A turn that declares this argument declares construct_notebook_query too, so
+   the model reads the rules there and in the skills, and no request sends them twice."
+  ;; The clauses of a stage stay listed: without them, DeepSeek V4 Flash ended far fewer turns normally.
+  (-> (walk/postwalk #(cond-> % (map? %) (dissoc :description))
+                     (:json-schema (mc/properties construct/LLMQueryArgument)))
+      (assoc :description (str "An MBQL 5 query as a JSON object, never a quoted string, in the same shape as the"
+                               " `query` of `construct_notebook_query`. Load the `construct-notebook-query-*` skills"
+                               " for its rules."))))
 
 (def ^:private new-query-arg
   "The schema of the `query` of `run_query`. A null one is accepted, but [[new-query-json-schema]] does not say so."
