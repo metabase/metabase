@@ -18,11 +18,12 @@ This changelog covers the `@metabase/custom-viz` npm package — the API and CLI
 ### Features
 
 - `FormatValueOptions` and `ColumnVisualizationSettings` include the duration options `duration_unit`, `duration_style` and `duration_precision`, used when `number_style` is `"duration"` ([#87151](https://github.com/metabase/metabase/pull/87151)).
-- `FormatValueOptions` and `ColumnVisualizationSettings` include `currency_position`, which places the currency label `"before"` or `"after"` the amount ([#85764](https://github.com/metabase/metabase/pull/85764)).
+- `FormatValueOptions` and `ColumnVisualizationSettings` include `currency_position`, which places the currency label `"before"` or `"after"` the amount. It requires Metabase 66 or newer ([#85764](https://github.com/metabase/metabase/pull/85764)).
 
 ### Bug Fixes
 
 - **Security:** updated Vite in scaffolded projects from 8.1.6 to 8.1.7 to pick up the fix for [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7), a critical vulnerability that permits remote code execution through a Vite dev server exposed to the network with `--host` or `server.host`. The scaffolded `dev` script runs `vite build --watch` and doesn't start that server ([#90508](https://github.com/metabase/metabase/pull/90508)).
+- Newly scaffolded projects declare support for Metabase 66. In an existing project, widen `metabase.version` in `metabase-plugin.json` yourself, for example to `">=1.64 <1.67"`; otherwise Metabase 66 shows a compatibility warning for the plugin on the admin page ([#91028](https://github.com/metabase/metabase/pull/91028)).
 - The scaffolded `icon.svg` now uses `currentColor` instead of black ([#88385](https://github.com/metabase/metabase/pull/88385)).
 
 ### Update Vite in existing projects
