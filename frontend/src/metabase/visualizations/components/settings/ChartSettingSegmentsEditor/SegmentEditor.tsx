@@ -1,3 +1,4 @@
+import { ActionIcon, Flex, Group, Icon, Stack, Text, Tooltip } from "metabase/ui";
 import { t } from "ttag";
 
 import { ColorSelector } from "metabase/common/components/ColorSelector";
@@ -57,6 +58,16 @@ export function SegmentEditor({
 
     onRemove();
   };
+  {(isMinEmpty || isMaxEmpty) && (
+  <Text c="feedback-negative" fz="sm" mt="xs">
+    {isMinEmpty && isMaxEmpty
+      ? t`Min and max values are required`
+      : isMinEmpty
+        ? t`Min value is required`
+        : t`Max value is required`}
+  </Text>
+)}
+
 
   return (
     <Stack gap="sm">
@@ -120,6 +131,7 @@ export function SegmentEditor({
           onChange={(max) => onChange({ max })}
         />
       </Group>
+      export function SegmentEditor({
     </Stack>
   );
 }
