@@ -93,7 +93,6 @@
     :model/CollectionPermissionGraphRevision
     :model/ConnectionImpersonation
     :model/ContentTranslation
-    :model/Session
     :model/User
     :model/DataComplexityScore
     :model/Undo
@@ -157,7 +156,9 @@
   "The models of other tables, with `worktree_id` but without the hook, since the column names a worktree rather than
   scoping the row."
   #{;; Its worktree_id is the user's checked-out worktree.
-    :model/RemoteSyncWorktreeUser})
+    :model/RemoteSyncWorktreeUser
+    ;; Its worktree_id is the worktree the session was signed in for.
+    :model/Session})
 
 (defn- model-table
   "The lower-cased table of `model`."

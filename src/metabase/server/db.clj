@@ -25,7 +25,8 @@
   (session/select-group-manager
    (merge (session/session-from-and-joins)
           {:select (conj (session/user-info-columns :session.user_id :user)
-                         [:auth_identity.provider :auth-provider])
+                         [:auth_identity.provider :auth-provider]
+                         [:session.worktree_id :session-worktree-id])
            :where  (into [:and
                           [:= :session.key_hashed session-key-hash]
                           [:= :session.anti_csrf_token anti-csrf-token]]
@@ -70,7 +71,7 @@
                                                   mfa-required?)))))
 
 (mu/defn session-user-info
-  "The user id, superuser/data-analyst/group-manager flags, locale, and auth provider for the active, unexpired
+  "The user id, superuser/data-analyst/group-manager flags, locale, auth provider and worktree for the active, unexpired
   Session whose `key_hashed` is `session-key-hash`, or nil if there is none. `anti-csrf-token`, when present,
   additionally requires the Session's `anti_csrf_token` to match it (a full-app-embed session); `max-age-minutes`
   and `session-timeout-seconds` (which may be nil) bound how old or idle the Session may be."

@@ -27,6 +27,7 @@
   transforms-synced?]
  [remote-sync.worktrees
   delete-checkouts!
+  enabled-worktree
   ensure-built-ins!
   user-worktree-id
   worktree

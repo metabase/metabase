@@ -63,7 +63,8 @@
 
 (def ^:private own-reason-errors
   "These `:error` values identify refused JWT logins whose `:message` was written by Metabase for the caller."
-  #{:non-personal-user :missing-email :missing-exp-or-iat :future-iat :invalid-tenant})
+  #{:non-personal-user :missing-email :missing-exp-or-iat :future-iat :invalid-tenant :invalid-worktree
+    :worktree-without-session})
 
 (defn- verified-login-refusal?
   "Whether a refused JWT login `result` comes from an assertion that passed verification.

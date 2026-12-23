@@ -37,6 +37,14 @@
   (when (= mdb/default-worktree-id worktree-id)
     default-worktree))
 
+(defn enabled-worktree
+  "The worktree with `worktree-id` when a request can work in it, else nil: any one while worktrees are enabled, and the
+  default one always."
+  [worktree-id]
+  (when-let [found (worktree worktree-id)]
+    (when (or (:is_default found) (worktrees-enabled?))
+      found)))
+
 (defenterprise user-worktree-id
   "The id of the worktree the user with `user-id` works in: the one they checked out, or the default one, the only one
   without the enterprise code."
