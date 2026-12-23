@@ -9,6 +9,7 @@
   (:require
    [clojure.core.async :as a]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.cache.models.cache-config :as cache-config]
    [metabase.dynamic-goals.core :as dynamic-goals]
    [metabase.lib.core :as lib]
@@ -342,6 +343,16 @@
                                                     :definition (venues-count-measure)}]
       (mt/with-perm-for-group-and-table! (perms/all-users-group) (mt/id :venues) :perms/view-data :blocked
         (is (=? {:status "failed" :error string?}
+                (source-result (goal-values :rasta [{:type "measure" :id measure-id}]) :measure measure-id)))))))
+
+(deftest measure-source-skips-required-filter-test
+  (testing "a measure runs as saved on a table whose required filter it doesn't use"
+    (mt/with-temp [:model/Measure {measure-id :id} {:name       "Venue count"
+                                                    :table_id   (mt/id :venues)
+                                                    :definition (venues-count-measure)}]
+      (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:required_filter_field_id (mt/id :venues :price)
+                                                             :required_filter_set_at   (t/offset-date-time)}
+        (is (=? {:status "completed" :data {:rows [[100]]}}
                 (source-result (goal-values :rasta [{:type "measure" :id measure-id}]) :measure measure-id)))))))
 
 (deftest card-source-needs-only-read-perms-test

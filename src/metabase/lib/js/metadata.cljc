@@ -215,6 +215,10 @@
       :field-order         (keyword v)
       :initial-sync-status (keyword v)
       :data-layer          (keyword v)
+      :required-filter-default (if (map? v)
+                                 (perf/keywordize-keys v)
+                                 #?(:cljs (js->clj v :keywordize-keys true)
+                                    :clj  v))
       v)))
 
 (defn- use-schema-name

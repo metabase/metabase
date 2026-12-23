@@ -13,6 +13,7 @@ import {
   getRowName,
 } from "metabase/detail-view/utils";
 import { NAV_SIDEBAR_WIDTH } from "metabase/nav/constants";
+import { DefaultFilterNote } from "metabase/querying/required-filter";
 import { Box, Group, Stack, rem } from "metabase/ui";
 import { isPK } from "metabase-lib/v1/types/utils/isa";
 import type {
@@ -31,6 +32,8 @@ interface Props {
   rowId: string | number;
   entityType?: TableEntityType | null;
   tableForeignKeys?: ForeignKey[];
+  /** The display name of the Table's default filter when the row was looked up within it. */
+  defaultFilterName?: string | null;
 }
 
 const BREAKPOINT_MEDIUM = 1024;
@@ -43,6 +46,7 @@ export function DetailViewPage({
   rowId,
   entityType,
   tableForeignKeys,
+  defaultFilterName,
 }: Props) {
   const headerColumns = useMemo(() => getHeaderColumns(columns), [columns]);
   const rowName = getRowName(columns, row) || rowId;
@@ -102,6 +106,9 @@ export function DetailViewPage({
                 responsive={isSmallBreakpoint}
                 row={row}
               />
+            )}
+            {defaultFilterName != null && (
+              <DefaultFilterNote filterName={defaultFilterName} />
             )}
           </Stack>
         </Group>

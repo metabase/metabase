@@ -17,6 +17,7 @@ import * as Lib from "metabase-lib";
 import type { Dataset } from "metabase-types/api";
 
 import type { NotebookStep } from "../../../types";
+import { useEditedQuestionId } from "../../Notebook/context";
 
 import S from "./NotebookStepPreview.module.css";
 import type { QuestionResultLoaderChildrenProps } from "./QuestionResultLoader";
@@ -51,6 +52,7 @@ export const NotebookStepPreview = ({
   onClose,
 }: NotebookStepPreviewProps) => {
   const buildQuestion = useQuestionFromOptsBuilder();
+  const editedQuestionId = useEditedQuestionId();
   const previewQuestion = useMemo(
     () => getPreviewQuestion(step, buildQuestion),
     [step, buildQuestion],
@@ -97,7 +99,10 @@ export const NotebookStepPreview = ({
           <Button onClick={refresh}>{t`Refresh`}</Button>
         </Flex>
       ) : (
-        <QuestionResultLoader question={activeQuestion}>
+        <QuestionResultLoader
+          question={activeQuestion}
+          editedQuestionId={editedQuestionId}
+        >
           {({ rawSeries, result, error }) => (
             <VisualizationPreview
               rawSeries={rawSeries}

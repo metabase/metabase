@@ -1,6 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import cx from "classnames";
-import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { c, t } from "ttag";
 
@@ -37,6 +36,7 @@ export function QueryVisualization(props: QueryVisualizationProps) {
     isDirtyStateShownForError,
     result,
     errorAction,
+    emptyStateMessage,
     maxTableRows = HARD_ROW_LIMIT,
     onOpenChartSettings,
   } = props;
@@ -114,16 +114,14 @@ export function QueryVisualization(props: QueryVisualizationProps) {
             onUpdateGoalWarning={setHasGoalWarning}
           />
         ) : !isRunning && !isDirtyStateShown ? (
-          <VisualizationEmptyState>
-            {t`Here's where your results will appear`}
-          </VisualizationEmptyState>
+          <VisualizationEmptyState message={emptyStateMessage} />
         ) : null}
       </Box>
     </Box>
   );
 }
 
-const VisualizationEmptyState = ({ children }: { children: ReactNode }) => {
+const VisualizationEmptyState = ({ message }: { message?: string }) => {
   const keyboardShortcut = getRunQueryShortcut();
 
   return (
@@ -132,13 +130,17 @@ const VisualizationEmptyState = ({ children }: { children: ReactNode }) => {
         <Box maw="3rem" mb="0.75rem">
           <img src={EmptyCodeResult} alt="Code prompt icon" />
         </Box>
+        {message == null && (
+          <Text c="text-secondary">
+            {c("{0} refers to the keyboard shortcut")
+              .jt`To run your code, click on the Run button or type ${(
+              <b key="shortcut">({keyboardShortcut})</b>
+            )}`}
+          </Text>
+        )}
         <Text c="text-secondary">
-          {c("{0} refers to the keyboard shortcut")
-            .jt`To run your code, click on the Run button or type ${(
-            <b key="shortcut">({keyboardShortcut})</b>
-          )}`}
+          {message ?? t`Here's where your results will appear`}
         </Text>
-        <Text c="text-secondary">{children}</Text>
       </Stack>
     </Flex>
   );

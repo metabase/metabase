@@ -250,7 +250,9 @@ function getTableQueryUrl(
   query: Lib.Query,
   table: Lib.TableMetadata | Lib.CardMetadata,
 ) {
-  const tableQuery = Lib.queryFromTableOrCardMetadata(query, table);
+  const { query: tableQuery } = Lib.applyNewQueryDefaults(
+    Lib.queryFromTableOrCardMetadata(query, table),
+  );
   return Urls.serializedQuestion({
     display: "table",
     visualization_settings: {},

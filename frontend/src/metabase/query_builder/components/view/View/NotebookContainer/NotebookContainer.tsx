@@ -9,12 +9,17 @@ import {
   Notebook,
   type NotebookProps,
 } from "metabase/querying/notebook/components/Notebook";
+import { getPreExistingQuestionId } from "metabase/querying/required-filter";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
 import { Box, Flex, rem } from "metabase/ui";
 
 import { setNotebookNativePreviewSidebarWidth } from "../../../../actions";
-import { getUiControls } from "../../../../store/selectors";
+import {
+  getOriginalQuestion,
+  getRequiredFilterState,
+  getUiControls,
+} from "../../../../store/selectors";
 import { canShowNativePreview } from "../../ViewHeader/utils";
 
 import { NotebookNativePreview } from "./NotebookNativePreview";
@@ -51,6 +56,8 @@ export const NotebookContainer = ({
 
   const { isShowingNotebookNativePreview, notebookNativePreviewSidebarWidth } =
     useSelector(getUiControls);
+  const requiredFilter = useSelector(getRequiredFilterState);
+  const originalQuestion = useSelector(getOriginalQuestion);
 
   const renderNativePreview =
     isShowingNotebookNativePreview &&
@@ -138,6 +145,8 @@ export const NotebookContainer = ({
             question={question.setType("question")}
             isDirty={isDirty}
             isRunnable={isRunnable}
+            requiredFilter={requiredFilter}
+            editedQuestionId={getPreExistingQuestionId(originalQuestion)}
             isResultDirty={isResultDirty}
             reportTimezone={reportTimezone}
             readOnly={readOnly}

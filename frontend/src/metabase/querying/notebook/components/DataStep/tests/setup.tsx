@@ -9,6 +9,7 @@ import {
 } from "__support__/server-mocks";
 import { renderWithProviders, waitForLoaderToBeRemoved } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import type { RequiredFilterState } from "metabase/querying/required-filter";
 import * as Lib from "metabase-lib";
 import { columnFinder } from "metabase-lib/test-helpers";
 import type { Database, SearchResult } from "metabase-types/api";
@@ -34,6 +35,7 @@ export interface SetupOpts {
   /** Re-render the step with each query passed to `updateQuery` */
   applyQueryUpdates?: boolean;
   databases?: Database[];
+  requiredFilter?: RequiredFilterState;
 }
 export const setup = async ({
   step = createMockNotebookStep(),
@@ -44,6 +46,7 @@ export const setup = async ({
   filterSearchByScope = false,
   applyQueryUpdates = false,
   databases = [createSampleDatabase()],
+  requiredFilter,
 }: SetupOpts = {}) => {
   if (enterprisePlugins) {
     enterprisePlugins.forEach((plugin) => {
@@ -74,7 +77,7 @@ export const setup = async ({
   }
 
   renderWithProviders(
-    <NotebookProvider>
+    <NotebookProvider requiredFilter={requiredFilter}>
       <TestDataStep
         initialStep={step}
         readOnly={readOnly}

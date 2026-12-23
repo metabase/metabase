@@ -20,6 +20,7 @@ import {
   updateCardTemplateTagNames,
   updateSnippetNames,
 } from "metabase/querying/native";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import { setErrorPage } from "metabase/redux/app";
 import type { DispatchFn } from "metabase/redux/hooks";
@@ -279,6 +280,25 @@ export async function updateTemplateTagNames(
   return query;
 }
 
+function withNewQueryDefaults(question: Question): Question {
+  const blankQuery = question.query();
+  const { query } = Lib.applyNewQueryDefaults(blankQuery);
+  // Lib returns the query it was given when the Table has no defaults; the card then keeps its query as built.
+  return query === blankQuery ? question : question.setQuery(query);
+}
+
+function shouldRunOnLoad(
+  question: Question,
+  originalQuestion: Question | null | undefined,
+  isNative: boolean,
+): boolean {
+  return (
+    question.canRun() &&
+    (question.isSaved() || !isNative) &&
+    !getRequiredFilterState(question, originalQuestion).violation
+  );
+}
+
 // Tracks the most recent initializeQB invocation so that stale, in-flight
 // calls (whose location has been superseded by a newer navigation before they
 // finished awaiting metadata) don't overwrite the QB state with results
@@ -426,6 +446,9 @@ async function handleQBInit(
   }
 
   let question = selectQuestionFromCard(getState(), card);
+  if (!hasCard) {
+    question = withNewQueryDefaults(question);
+  }
   const query = question.query();
   const { isNative, isEditable } = Lib.queryDisplayInfo(query);
 
@@ -512,7 +535,9 @@ async function handleQBInit(
 
   if (uiControls.queryBuilderMode !== "notebook") {
     const { isNative } = Lib.queryDisplayInfo(question.query());
-    if (question.canRun() && (question.isSaved() || !isNative)) {
+    const originalQuestion =
+      originalCard && selectQuestionFromCard(getState(), originalCard);
+    if (shouldRunOnLoad(question, originalQuestion, isNative)) {
       // Timeout to allow Parameters widget to set parameterValues
       setTimeout(
         () => dispatch(runQuestionQuery({ shouldUpdateUrl: false })),

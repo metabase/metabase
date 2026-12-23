@@ -728,7 +728,7 @@
           copies (when (seq rows)
                    (t2/with-transaction [_conn]
                      (run! #(collection/maybe-reconcile-collection-position! (select-keys % [:collection_id :collection_position])) rows)
-                     (queries.card/create-cards! rows)))]
+                     (queries.card/create-cards! rows {:copy? true})))]
       {:copied     (zipmap (map :id entries) copies)
        :discarded  discard
        :referenced reference})))

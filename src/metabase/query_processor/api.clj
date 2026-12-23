@@ -28,6 +28,7 @@
    [metabase.query-processor :as qp]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.db :as query-processor.db]
+   [metabase.query-processor.interface :as qp.i]
    [metabase.query-processor.middleware.constraints :as qp.constraints]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.pivot :as qp.pivot]
@@ -110,21 +111,27 @@
                                       rff))
           (qp/process-query (assoc query :info info) rff))))))
 
+(def ^:private EditedQuestionParams
+  "The query parameters of the dataset endpoints that run a query: the id of the question being edited."
+  [:map {:closed true}
+   [:question-id {:optional true} [:maybe ms/PositiveInt]]])
+
 (api.macros/defendpoint :post "/"
   :- ::qp.streaming/query-result-response
   "Execute a query and retrieve the results in the usual format. The query will not use the cache."
   {:scope api-scope/data-app}
   [_route-params
-   _query-params
+   {:keys [question-id]} :- EditedQuestionParams
    query :- ::lib-be.schema/maybe-legacy-or-internal-query
    request]
   (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))
-  (run-streaming-query
-   (-> query
-       (dissoc :cache-strategy)
-       (update-in [:middleware :js-int-to-string?] (fnil identity true))
-       qp/userland-query-with-default-constraints)
-   :metabot-link (:metabot/query-run-link request)))
+  (binding [qp.i/*edited-question-id* question-id]
+    (run-streaming-query
+     (-> query
+         (dissoc :cache-strategy)
+         (update-in [:middleware :js-int-to-string?] (fnil identity true))
+         qp/userland-query-with-default-constraints)
+     :metabot-link (:metabot/query-run-link request))))
 
 ;;; ----------------------------------- Downloading Query Results in Other Formats -----------------------------------
 
@@ -152,7 +159,7 @@
   {:scope api-scope/data-app}
   [{:keys [export-format]} :- [:map {:closed true}
                                [:export-format ::qp.schema/export-format]]
-   _query-params
+   {:keys [question-id]} :- EditedQuestionParams
    {{:keys [was-pivot] :as query} :query
     format-rows                   :format_rows
     pivot-results                 :pivot_results
@@ -197,11 +204,12 @@
                                                                           :display                (some-> display keyword)
                                                                           :process-viz-settings?  true
                                                                           :skip-results-metadata? true))))]
-    (run-streaming-query
-     (qp/userland-query query)
-     :export-format export-format
-     :context      (export-format->context export-format)
-     :was-pivot    was-pivot)))
+    (binding [qp.i/*edited-question-id* question-id]
+      (run-streaming-query
+       (qp/userland-query query)
+       :export-format export-format
+       :context      (export-format->context export-format)
+       :was-pivot    was-pivot))))
 
 ;;; ------------------------------------------------ Other Endpoints -------------------------------------------------
 
@@ -276,20 +284,22 @@
   "Generate a pivoted dataset for an ad-hoc query"
   {:scope api-scope/data-app}
   [_route-params
-   _query-params
+   {:keys [question-id]} :- EditedQuestionParams
    {:keys [database] :as query} :- ::lib-be.schema/maybe-legacy-query
    request]
   (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))
   (api/read-check :model/Database database)
   (let [info {:executed-by api/*current-user-id*
               :context     :ad-hoc}]
-    (qp.streaming/streaming-response [rff :api]
-      (qp.pivot/run-pivot-query (assoc (-> query
-                                           (dissoc :cache-strategy)
-                                           (update :middleware select-keys [:js-int-to-string? :ignore-cached-results?]))
-                                       :constraints (qp.constraints/default-query-constraints)
-                                       :info        info)
-                                rff))))
+    (binding [qp.i/*edited-question-id* question-id]
+      (qp.streaming/streaming-response [rff :api]
+        (qp.pivot/run-pivot-query (assoc (-> query
+                                             (dissoc :cache-strategy)
+                                             (update :middleware select-keys
+                                                     [:js-int-to-string? :ignore-cached-results?]))
+                                         :constraints (qp.constraints/default-query-constraints)
+                                         :info        info)
+                                  rff)))))
 
 ;;; ------------------------------------------- External Form of a Query ---------------------------------------------
 

@@ -2,10 +2,11 @@ import { type ReactNode, forwardRef, useState } from "react";
 
 import { LeaveConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { SaveQuestionModal } from "metabase/common/components/SaveQuestionModal";
+import type { RequiredFilterState } from "metabase/querying/required-filter";
 import { Flex } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import type { Dataset, RawSeries } from "metabase-types/api";
+import type { CardId, Dataset, RawSeries } from "metabase-types/api";
 
 import { MetricEditorBody } from "./MetricEditorBody";
 import { MetricEditorFooter } from "./MetricEditorFooter";
@@ -27,6 +28,8 @@ type MetricEditorProps = {
   onCancel: (question: Question) => void;
   onRunQuery: () => Promise<void>;
   onCancelQuery: () => void;
+  requiredFilter?: RequiredFilterState;
+  editedQuestionId?: CardId;
 };
 
 export const MetricEditor = forwardRef<HTMLDivElement, MetricEditorProps>(
@@ -46,11 +49,14 @@ export const MetricEditor = forwardRef<HTMLDivElement, MetricEditorProps>(
       onCancel,
       onRunQuery,
       onCancelQuery,
+      requiredFilter,
+      editedQuestionId,
     },
     ref,
   ) {
     const [modalType, setModalType] = useState<MetricModalType>();
-    const isRunnable = Lib.canRun(question.query(), "metric");
+    const isRunnable =
+      Lib.canRun(question.query(), "metric") && !requiredFilter?.violation;
 
     const handleCreate = (question: Question) => {
       return onCreate(question.setDefaultDisplay());
@@ -96,6 +102,8 @@ export const MetricEditor = forwardRef<HTMLDivElement, MetricEditorProps>(
           isDirty={isDirty}
           isResultDirty={isResultDirty}
           isRunnable={isRunnable}
+          requiredFilter={requiredFilter}
+          editedQuestionId={editedQuestionId}
           onChange={onChange}
           onRunQuery={onRunQuery}
         />

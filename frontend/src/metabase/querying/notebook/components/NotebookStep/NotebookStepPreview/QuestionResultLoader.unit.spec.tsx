@@ -1,8 +1,17 @@
+import fetchMock from "fetch-mock";
+
 import { createMockMetadata } from "__support__/metadata";
-import { setupCardQueryEndpoints } from "__support__/server-mocks";
+import {
+  setupAdhocQueryEndpoint,
+  setupCardQueryEndpoints,
+} from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import Question from "metabase-lib/v1/Question";
-import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
+import {
+  createMockCard,
+  createMockDataset,
+  createMockUnsavedCard,
+} from "metabase-types/api/mocks";
 
 import type { QuestionResultLoaderChildrenProps } from "./QuestionResultLoader";
 import { QuestionResultLoader } from "./QuestionResultLoader";
@@ -43,5 +52,23 @@ describe("QuestionResultLoader", () => {
         result: expect.objectContaining({ data: dataset.data }),
       }),
     );
+  });
+
+  it("sends the edited question id as question-id on an ad-hoc run", async () => {
+    const question = new Question(
+      createMockUnsavedCard(),
+      createMockMetadata(),
+    );
+    setupAdhocQueryEndpoint(createMockDataset());
+
+    renderWithProviders(
+      <QuestionResultLoader question={question} editedQuestionId={5}>
+        {({ loading }) => <div>{loading ? "loading" : "done"}</div>}
+      </QuestionResultLoader>,
+    );
+
+    expect(await screen.findByText("done")).toBeInTheDocument();
+    const [call] = fetchMock.callHistory.calls("path:/api/dataset");
+    expect(new URL(call.url).searchParams.get("question-id")).toBe("5");
   });
 });

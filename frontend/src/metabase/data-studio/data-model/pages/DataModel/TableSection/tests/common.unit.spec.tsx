@@ -8,7 +8,11 @@ import {
   createMockTable,
   createMockTransform,
 } from "metabase-types/api/mocks";
-import { createOrdersQuantityField } from "metabase-types/api/mocks/presets";
+import {
+  ORDERS,
+  createOrdersCreatedAtField,
+  createOrdersQuantityField,
+} from "metabase-types/api/mocks/presets";
 
 import { setup } from "./setup";
 
@@ -192,6 +196,27 @@ describe("TableSection", () => {
       expect(
         screen.getByRole("menuitem", { name: /Discard cached field values/ }),
       ).toBeInTheDocument();
+    });
+
+    it("shows the required filter of a table that cannot be written as read-only", () => {
+      setup({
+        table: {
+          ...READ_ONLY_TABLE,
+          fields: [createOrdersCreatedAtField()],
+          required_filter_field_id: ORDERS.CREATED_AT,
+        },
+      });
+
+      expect(screen.getByText("Required filter")).toBeInTheDocument();
+      expect(
+        screen.getByRole("combobox", { name: "Required field" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: "Default value" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole("combobox", { name: "Default segment" }),
+      ).toBeDisabled();
     });
 
     it("shows the fields of a table that cannot be written as read-only", () => {

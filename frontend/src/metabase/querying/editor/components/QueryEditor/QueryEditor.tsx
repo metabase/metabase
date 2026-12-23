@@ -1,9 +1,10 @@
 import { useElementSize } from "@mantine/hooks";
-import type { ComponentType, ReactNode } from "react";
+import { type ComponentType, type ReactNode, useMemo } from "react";
 import { t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { NativeQueryPreview } from "metabase/querying/notebook/components/NativeQueryPreview";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
 import { Center, Flex, Modal } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 import type { DatasetQuery } from "metabase-types/api";
@@ -57,13 +58,14 @@ export function QueryEditor({
 }: QueryEditorProps) {
   const {
     question,
+    editedQuestionId,
     error,
     result,
     rawSeries,
     selectedText,
     isLoading,
     isNative,
-    isRunnable,
+    isRunnable: isQueryRunnable,
     isRunning,
     isResultDirty,
     setQuestion,
@@ -90,6 +92,19 @@ export function QueryEditor({
     onChangeUiState,
     onRunQueryStart,
   });
+
+  const requiredFilterOptions = uiOptions?.requiredFilter;
+  const requiredFilter = useMemo(
+    () =>
+      requiredFilterOptions && question
+        ? getRequiredFilterState(
+            question,
+            requiredFilterOptions.originalQuestion,
+          )
+        : undefined,
+    [question, requiredFilterOptions],
+  );
+  const isRunnable = isQueryRunnable && !requiredFilter?.violation;
 
   const { ref, height: availableHeight } = useElementSize();
 
@@ -152,6 +167,8 @@ export function QueryEditor({
             onBlur={onBlur}
             topBarInnerContent={topBarInnerContent}
             extraButton={extraEditorButton}
+            requiredFilter={requiredFilter}
+            editedQuestionId={editedQuestionId}
           />
           {!uiOptions?.hidePreview && (
             <QueryEditorVisualization

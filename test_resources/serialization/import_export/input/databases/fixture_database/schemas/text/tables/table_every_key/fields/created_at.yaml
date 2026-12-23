@@ -1,0 +1,13 @@
+name: CREATED_AT
+display_name: Created At
+visibility_type: normal
+table_id:
+- Fixture Database
+- text
+- TABLE_EVERY_KEY
+database_type: TIMESTAMP
+base_type: type/DateTime
+position: 0
+database_position: 0
+serdes/meta:
+- model: Field

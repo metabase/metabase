@@ -52,7 +52,9 @@ export const getQuestion = ({
     return;
   }
 
-  let query = Lib.queryFromTableOrCardMetadata(metadataProvider, table);
+  let { query } = Lib.applyNewQueryDefaults(
+    Lib.queryFromTableOrCardMetadata(metadataProvider, table),
+  );
   if (getCount) {
     query = Lib.aggregateByCount(query, -1);
   }

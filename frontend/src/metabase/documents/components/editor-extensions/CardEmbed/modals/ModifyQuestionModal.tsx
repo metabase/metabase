@@ -7,6 +7,7 @@ import {
   useQuestionFromCardBuilder,
 } from "metabase/metadata-store";
 import { Notebook } from "metabase/querying/notebook/components/Notebook";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import { useEditorHost } from "metabase/rich_text_editing/tiptap/EditorHost";
 import { getSetting } from "metabase/settings";
@@ -58,6 +59,12 @@ export const ModifyQuestionModal = ({
     }
     return baseQuestion;
   }, [card, buildQuestion, isOpen, modifiedQuestion]);
+
+  // The modified question is saved as a new card, so the rule applies to it as to a new question
+  const requiredFilter = useMemo(
+    () => modifiedQuestion && getRequiredFilterState(modifiedQuestion, null),
+    [modifiedQuestion],
+  );
 
   const handleUpdateQuestion = async (newQuestion: Question) => {
     const currentDependencies = modifiedQuestion
@@ -137,13 +144,18 @@ export const ModifyQuestionModal = ({
               reportTimezone={reportTimezone}
               hasVisualizeButton={false}
               updateQuestion={handleUpdateQuestion}
+              requiredFilter={requiredFilter ?? undefined}
             />
           </Box>
           <Modal.Footer>
             <Button variant="subtle" color="neutral" onClick={onClose}>
               {t`Cancel`}
             </Button>
-            <Button variant="filled" onClick={handleSave}>
+            <Button
+              variant="filled"
+              disabled={requiredFilter?.violation != null}
+              onClick={handleSave}
+            >
               {t`Save and use`}
             </Button>
           </Modal.Footer>

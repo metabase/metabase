@@ -8,6 +8,7 @@ import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/select
 import {
   FieldOrderPicker,
   NameDescriptionInput,
+  TableRequiredFilterSettings,
 } from "metabase/metadata/components";
 import { ResponsiveButton } from "metabase/metadata/components/ResponsiveButton";
 import { TableFieldList } from "metabase/metadata/components/TableFieldList";
@@ -34,6 +35,7 @@ import type { FieldId, Table } from "metabase-types/api";
 import { MeasureList } from "./MeasureList";
 import { SegmentList } from "./SegmentList";
 import { TableActionsMenu } from "./TableActionsMenu";
+import AttributesS from "./TableAttributes.module.css";
 import { TableAttributesEditSingle } from "./TableAttributesEditSingle";
 import { TableCollection } from "./TableCollection";
 import { TableMetadata } from "./TableMetadata";
@@ -195,6 +197,21 @@ const TableSectionBase = ({
               </Group>
 
               <TableAttributesEditSingle table={table} onUpdate={onUpdate} />
+
+              <TableSectionGroup title={t`Required filter`}>
+                <div className={AttributesS.container}>
+                  <TableRequiredFilterSettings
+                    table={table}
+                    disabled={readOnly}
+                    className={AttributesS.gridLabelInput}
+                    classNames={{
+                      input: AttributesS.input,
+                      label: AttributesS.label,
+                    }}
+                    onUpdate={onUpdate}
+                  />
+                </div>
+              </TableSectionGroup>
 
               <TableSectionGroup title={t`Metadata`}>
                 <TableMetadata table={table} />

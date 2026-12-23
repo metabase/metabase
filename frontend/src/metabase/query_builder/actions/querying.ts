@@ -4,6 +4,7 @@ import { t } from "ttag";
 
 import { isAbortError } from "metabase/api/client";
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
+import { getPreExistingQuestionId } from "metabase/querying/required-filter";
 import { runQuestionQuery as apiRunQuestionQuery } from "metabase/querying/run-query";
 import { syncVizSettingsWithSeries } from "metabase/querying/viz-settings/utils/sync-viz-settings";
 import { createThunkAction } from "metabase/redux";
@@ -24,6 +25,7 @@ import {
   SET_DOCUMENT_TITLE,
   SET_DOCUMENT_TITLE_TIMEOUT_ID,
   SET_SHOW_LOADING_COMPLETE_FAVICON,
+  clearQueryResult,
 } from "../store/actions";
 import {
   getAllNativeEditorSelectedText,
@@ -36,6 +38,7 @@ import {
   getOriginalQuestionWithParameterValues,
   getQueryResults,
   getQuestion,
+  getRequiredFilterState,
   getTimeoutId,
   toMetabotCardBaseline,
 } from "../store/selectors";
@@ -131,6 +134,15 @@ export const runQuestionQuery = ({
   overrideWithQuestion?: Question | null;
 } = {}) => {
   return async (dispatch: Dispatch, getState: GetState) => {
+    const missesRequiredFilter =
+      overrideWithQuestion == null &&
+      getRequiredFilterState(getState())?.violation != null;
+    if (missesRequiredFilter) {
+      dispatch(cancelQuery());
+      dispatch(clearQueryResult());
+      return;
+    }
+
     dispatch(loadStartUIControls());
 
     const question = overrideWithQuestion
@@ -170,6 +182,7 @@ export const runQuestionQuery = ({
       signal: cancelQueryController.signal,
       ignoreCache: ignoreCache,
       isDirty: isQueryDirty,
+      editedQuestionId: getPreExistingQuestionId(originalQuestion),
     })
       .then((queryResults) => dispatch(queryCompleted(question, queryResults)))
       .catch((error) => dispatch(queryErrored(startTime, error)));

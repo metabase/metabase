@@ -2,10 +2,18 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupCardDataset } from "__support__/server-mocks";
+import {
+  setupCardDataset,
+  setupTableQueryMetadataEndpoint,
+} from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, waitForLoaderToBeRemoved } from "__support__/ui";
+import { getFirstStageFilters } from "metabase/detail-view/test-utils";
+import {
+  createRequiredFilterRule,
+  defaultFilterMatcher,
+} from "metabase/querying/required-filter/test-utils";
 import { Route } from "metabase/router";
 import type { Table } from "metabase-types/api";
 import { createMockForeignKey } from "metabase-types/api/mocks";
@@ -15,6 +23,7 @@ import {
 } from "metabase-types/api/mocks/dataset";
 import {
   ORDERS,
+  ORDERS_ID,
   PRODUCTS,
   createOrdersProductIdField,
   createOrdersTable,
@@ -54,14 +63,21 @@ interface SetupOpts {
   table?: Table;
 }
 
-function setup({ dataset = DATASET }: SetupOpts = {}) {
+function setup({ dataset = DATASET, table }: SetupOpts = {}) {
   const onClick = jest.fn();
+  const fk =
+    table == null
+      ? FK
+      : { ...FK, origin: createOrdersProductIdField({ table }) };
 
   const TestComponent = () => (
-    <Relationship fk={FK} rowId={ROW_ID} onClick={onClick} />
+    <Relationship fk={fk} rowId={ROW_ID} onClick={onClick} />
   );
 
   setupCardDataset({ dataset });
+  if (table != null) {
+    setupTableQueryMetadataEndpoint(table);
+  }
 
   renderWithProviders(<Route path="/" element={<TestComponent />} />, {
     withRouter: true,
@@ -93,6 +109,17 @@ describe("Relationship", () => {
     expect(screen.getByRole("link")).toBeInTheDocument();
     await userEvent.click(screen.getByText("5"));
     expect(onClick).toHaveBeenCalled();
+  });
+
+  it("loads no related Table metadata when the related Table has no rule", async () => {
+    setup();
+    await waitForLoaderToBeRemoved();
+
+    expect(
+      fetchMock.callHistory
+        .calls()
+        .filter(({ url }) => url.includes("/api/table/")),
+    ).toHaveLength(0);
   });
 
   it("should render non-clickable zero count when no related records", async () => {
@@ -159,5 +186,52 @@ describe("Relationship", () => {
     expect(screen.getByText("1")).toBeInTheDocument();
     expect(screen.getByText("Order")).toBeInTheDocument();
     expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+  });
+
+  describe("on a related Table with a required filter", () => {
+    const RULE = createRequiredFilterRule({
+      tableId: ORDERS_ID,
+      fieldId: ORDERS.CREATED_AT,
+    });
+
+    it("counts within the related Table's default filter and names it", async () => {
+      setup({ table: createOrdersTable(RULE) });
+      await waitForLoaderToBeRemoved();
+
+      const [call] = fetchMock.callHistory.calls("dataset-post");
+      expect(
+        getFirstStageFilters(JSON.parse(String(call.options.body))),
+      ).toEqual([
+        [
+          "=",
+          expect.anything(),
+          ["field", expect.anything(), ORDERS.PRODUCT_ID],
+          ROW_ID,
+        ],
+        defaultFilterMatcher(ORDERS.CREATED_AT),
+      ]);
+      await userEvent.hover(screen.getByText("5"));
+      expect(
+        await screen.findByText(
+          "Counts rows where Created At is in the previous 30 days, the default filter for this table.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("sends no count query when the rule has no default value", async () => {
+      setup({
+        table: createOrdersTable({ ...RULE, required_filter_default: null }),
+      });
+      await waitForLoaderToBeRemoved();
+
+      expect(screen.getByText("Unknown")).toBeInTheDocument();
+      expect(fetchMock.callHistory.calls("dataset-post")).toHaveLength(0);
+      await userEvent.hover(screen.getByText("Unknown"));
+      expect(
+        await screen.findByText(
+          "Queries on Orders need a filter on Created At, and it has no default value.",
+        ),
+      ).toBeInTheDocument();
+    });
   });
 });

@@ -1,0 +1,23 @@
+creator_id: user@example.com
+definition:
+  database: Fixture Database
+  stages:
+  - filters:
+    - - not-null
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - text
+          - TABLE_EVERY_KEY
+          - CREATED_AT
+    source-table:
+    - Fixture Database
+    - text
+    - TABLE_EVERY_KEY
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+entity_id: segment_0000000000003
+name: Segment default of table
+serdes/meta:
+- model: Segment

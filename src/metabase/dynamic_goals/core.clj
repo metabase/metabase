@@ -23,6 +23,7 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.query-processor :as qp]
    [metabase.query-processor.card :as qp.card]
+   [metabase.query-processor.interface :as qp.i]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.request.core :as request]
@@ -129,11 +130,13 @@
 (defn- run-query
   "Run `query` top-level. Its own cancel chan, fed from the caller's: a finished query closes its chan, and later
   sources still need one. A card runs as a saved question (`card-id`), so reading it is enough; a measure has no such
-  check and needs query perms on its table."
+  check and needs query perms on its table. A measure also runs as saved, so its table's required filter is not
+  checked."
   [query card-id]
   (qp.pipeline/do-with-own-canceled-chan
    (fn []
-     (binding [qp.perms/*card-id* card-id]
+     (binding [qp.perms/*card-id*                card-id
+               qp.i/*skip-required-filter-check* (nil? card-id)]
        (qp/process-query query)))))
 
 (defn- load-sources

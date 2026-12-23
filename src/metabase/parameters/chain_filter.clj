@@ -80,6 +80,7 @@
    [metabase.parameters.params :as params]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.query-processor :as qp]
+   [metabase.query-processor.interface :as qp.i]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.query-processor.preprocess :as qp.preprocess]
@@ -670,7 +671,9 @@
       (let [query-limit (lib/current-limit mbql-query)
             ;; FIXME: this can OOM for text column if each value are too large. See #46411
             ;; Consider using the [[field-values/distinct-text-field-rff] rff]
-            values      (qp/process-query mbql-query (constantly conj))]
+            ;; a lookup of a Field's values that Metabase builds itself, not a query a user wrote
+            values      (binding [qp.i/*skip-required-filter-check* true]
+                          (qp/process-query mbql-query (constantly conj)))]
         {:values          values
          ;; It's unlikely that we don't have a query-limit, but better safe than sorry and default it true
          ;; so that calling chain-filter-search on the same field will search from DB.

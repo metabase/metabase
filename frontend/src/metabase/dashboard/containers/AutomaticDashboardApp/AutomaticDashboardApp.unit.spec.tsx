@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import {
   setupAutoDashboardEndpoints,
@@ -9,6 +10,7 @@ import { createMockEntitiesState } from "__support__/store";
 import {
   renderWithProviders,
   screen,
+  waitFor,
   waitForDashboardToLoad,
   within,
 } from "__support__/ui";
@@ -25,7 +27,9 @@ const TEST_DATABASE_WITH_ACTIONS = createMockDatabase({
   settings: { "database-enable-actions": true },
 });
 
-const setup = async () => {
+const setup = async ({
+  isDashboardLoaded = true,
+}: { isDashboardLoaded?: boolean } = {}) => {
   const mockDashboard = createMockDashboard();
   const dashboardId = mockDashboard.id;
 
@@ -37,7 +41,7 @@ const setup = async () => {
   );
   setupDatabaseListEndpoint([TEST_DATABASE_WITH_ACTIONS]);
 
-  renderWithProviders(
+  const { store } = renderWithProviders(
     <Route path="/auto/dashboard/*" element={<AutomaticDashboardApp />} />,
     {
       withRouter: true,
@@ -51,14 +55,30 @@ const setup = async () => {
     },
   );
 
-  await waitForDashboardToLoad();
+  if (isDashboardLoaded) {
+    await waitForDashboardToLoad();
+  }
 
   return {
     dashboardId,
+    store,
   };
 };
 
 describe("AutomaticDashboardApp", () => {
+  it("shows the error page when the x-ray request fails", async () => {
+    const dashboardId = createMockDashboard().id;
+    fetchMock.get(`path:/api/automagic-dashboards/table/${dashboardId}`, {
+      status: 400,
+      body: { message: "This table needs a filter" },
+    });
+    const { store } = await setup({ isDashboardLoaded: false });
+
+    await waitFor(() =>
+      expect(store.getState().app.errorPage).toMatchObject({ status: 400 }),
+    );
+  });
+
   it("Shows 'See it' link next to Save button when dashboard is saved", async () => {
     const { dashboardId } = await setup();
     await userEvent.click(screen.getByRole("button", { name: "Save this" }));

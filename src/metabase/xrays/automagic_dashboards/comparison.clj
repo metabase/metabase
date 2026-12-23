@@ -8,11 +8,13 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.xrays.automagic-dashboards.combination :as combination]
    [metabase.xrays.automagic-dashboards.core :refer [->related-entity ->root automagic-analysis capitalize-first]]
    [metabase.xrays.automagic-dashboards.filters :as filters]
    [metabase.xrays.automagic-dashboards.names :as names]
@@ -107,11 +109,13 @@
           new-filter-clauses))
 
 (mu/defn- inject-filter
-  "Inject filter clause into card."
+  "Inject filter clause into card, then the defaults of `root`'s starting Table."
   [{:keys [query-filter cell-query] :as root} :- ::ads/root
    card                                       :- CardOrProcessed]
   (-> card
-      (update :dataset_query #(add-filter-clauses % (cons cell-query query-filter)))
+      (update :dataset_query #(-> %
+                                  (add-filter-clauses (cons cell-query query-filter))
+                                  (combination/apply-query-defaults root)))
       (update :series (partial map (partial inject-filter root)))))
 
 (mu/defn- multiseries?
@@ -303,12 +307,13 @@
     (let [opts               (-> opts
                                  (m/update-existing-in [:left  :cell-query] (partial lib/normalize ::ads/root.cell-query))
                                  (m/update-existing-in [:right :cell-query] (partial lib/normalize ::ads/root.cell-query)))
+          visible?           (memoize perms/sandbox-keeps-field?)
           left               (-> left
                                  ->root
-                                 (merge (:left opts)))
+                                 (merge (:left opts) {:required-field-visible? visible?}))
           right              (-> right
                                  ->root
-                                 (merge (:right opts)))
+                                 (merge (:right opts) {:required-field-visible? visible?}))
           left               (cond-> left
                                (-> opts :left :cell-query)
                                (assoc :comparison-name (->> opts
@@ -325,8 +330,9 @@
           segment-dashboards (->> (concat (segment-constituents left)
                                           (segment-constituents right))
                                   distinct
-                                  (map #(automagic-analysis % {:source       (:source left)
-                                                               :rules-prefix ["comparison"]})))]
+                                  (map #(automagic-analysis % {:source         (:source left)
+                                                               :rules-prefix   ["comparison"]
+                                                               :query-defaults :deferred})))]
       (assert (or (lib.equality/= (get-in left [:source :dataset_query])
                                   (get-in right [:source :dataset_query]))
                   (= (-> left :source :table_id)

@@ -31,6 +31,8 @@ import {
   MetabotContext,
   defaultContext,
 } from "metabase/metabot";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
+import { createRequiredFilterDatabase } from "metabase/querying/required-filter/test-utils";
 import * as Lib from "metabase-lib";
 import {
   SAMPLE_PROVIDER,
@@ -109,6 +111,7 @@ interface SetupOpts {
   availableHeight?: number;
   isActive: boolean;
   readOnly?: boolean;
+  appliesRequiredFilter?: boolean;
 }
 
 const setup = async ({
@@ -118,6 +121,7 @@ const setup = async ({
   availableHeight = 600,
   isActive,
   readOnly = false,
+  appliesRequiredFilter = false,
 }: SetupOpts) => {
   setupUserMetabotPermissionsEndpoint();
   setupDatabasesEndpoints([database]);
@@ -159,6 +163,11 @@ const setup = async ({
         availableHeight={availableHeight}
         question={question}
         readOnly={readOnly}
+        requiredFilter={
+          appliesRequiredFilter
+            ? getRequiredFilterState(question, null)
+            : undefined
+        }
         onResizeStop={_.noop}
         onSetDatabaseId={onSetDatabaseId}
         setQuery={_.noop}
@@ -294,5 +303,18 @@ describe("DatasetQueryEditor", () => {
     expect(await getViewedItems()).not.toContainEqual(
       expect.objectContaining({ type: "code_editor" }),
     );
+  });
+
+  it("asks for the required filter of a new notebook model on a Table with a rule", async () => {
+    await setup({
+      database: createRequiredFilterDatabase(),
+      card: TEST_NOTEBOOK_MODEL,
+      isActive: true,
+      appliesRequiredFilter: true,
+    });
+
+    expect(
+      await screen.findByText("Add a filter on Created At (required)"),
+    ).toBeInTheDocument();
   });
 });

@@ -72,7 +72,8 @@
         (v2.queries/mint-query-handle!
          session-id
          api/*current-user-id*
-         (-> (v2.queries/execute-representations-query query {:preprocess-check? true})
+         (-> (v2.queries/execute-representations-query query {:preprocess-check?        true
+                                                              :required-filter-default? true})
              (get-in [:structured-output :query])
              lib/prepare-for-serialization
              v2.queries/encode-serialized-query)

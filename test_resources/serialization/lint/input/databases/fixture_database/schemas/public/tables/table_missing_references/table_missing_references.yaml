@@ -1,0 +1,11 @@
+name: TABLE_MISSING_REFERENCES
+db_id: Fixture Database
+schema: PUBLIC
+active: true
+serdes/meta:
+- model: Table
+required_filter_field_id:
+- Fixture Database
+- PUBLIC
+- TABLE_MISSING_REFERENCES
+- MISSING_349

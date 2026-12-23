@@ -498,10 +498,10 @@
 (defn- create-card!
   "Creates a Card from `card` for the current user, reconciling the positions in its Collection and putting it on its
   Dashboard when it is a dashboard question, in one transaction."
-  [card]
+  [card opts]
   (t2/with-transaction [_conn]
     (collection/maybe-reconcile-collection-position! (select-keys card [:collection_id :collection_position]))
-    (let [[created] (queries.card/create-cards! [(queries.card/new-card-row card api/*current-user-id*)])]
+    (let [[created] (queries.card/create-cards! [(queries.card/new-card-row card api/*current-user-id*)] opts)]
       (queries.card/place-new-dashboard-questions! [created] [card])
       created)))
 
@@ -511,7 +511,8 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/"
   "Create a new `Card`. Card `type` can be `question`, `metric`, or `model`. `source_card_id`, if given, must be a
-  Card the current user can read; the new Card is then treated as a copy of it for timeline-permission purposes."
+  Card the current user can read; the new Card is then treated as a copy of it for timeline-permission purposes, and,
+  when its query is the stored query of that Card, for the required filter check."
   [_route-params
    _query-params
    {card-type :type, collection-id :collection_id, source-card-id :source_card_id, :as card} :- CardCreateSchema]
@@ -528,7 +529,8 @@
       (queries/check-allowed-to-create-card! card card-type))
     (queries/check-new-dashboard-questions-timeline-permissions [card])
     (queries/check-new-dashboard-questions-goal-permissions [card])
-    (let [created-card (create-card! card)]
+    (let [created-card (create-card! card (when (and source-card (queries.card/stored-query? source-card query))
+                                            {:copy? true}))]
       (when (and (some? (:result_metadata card))
                  (= (name (:type created-card)) "question"))
         (events/publish-event! :event/card-create-with-result-metadata
@@ -554,7 +556,7 @@
       (queries/check-new-card-goal-references new-card))
     (queries/check-new-dashboard-questions-timeline-permissions [new-card])
     (queries/check-new-dashboard-questions-goal-permissions [new-card])
-    (-> (create-card! new-card)
+    (-> (create-card! new-card {:copy? true})
         hydrate-card-details
         (assoc :last-edit-info (revisions/edit-information-for-user @api/*current-user*)))))
 

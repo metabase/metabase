@@ -3,6 +3,7 @@ import { createMockLocation } from "__support__/state";
 import { getNextId } from "__support__/utils";
 import { serializeCardForUrl } from "metabase/common/utils/card";
 import type { DraftQuestionBuilder } from "metabase/metadata-store";
+import { createRequiredFilterDatabase } from "metabase/querying/required-filter/test-utils";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
@@ -748,5 +749,38 @@ describe("getTableUrlForPristineQuestion", () => {
     expect(
       getTableUrlForPristineQuestion(native, buildDraftQuestion),
     ).toBeNull();
+  });
+
+  describe("on a Table with a required filter", () => {
+    const ruleMetadata = createMockMetadata({
+      databases: [createRequiredFilterDatabase()],
+    });
+    const buildRuleDraftQuestion: DraftQuestionBuilder = (opts) =>
+      Question.create({ ...opts, metadata: ruleMetadata });
+    const blankOrders = Question.create({
+      DEPRECATED_RAW_MBQL_databaseId: SAMPLE_DB_ID,
+      DEPRECATED_RAW_MBQL_tableId: ORDERS_ID,
+      metadata: ruleMetadata,
+    });
+    const defaultedOrders = blankOrders.setQuery(
+      Lib.applyNewQueryDefaults(blankOrders.query()).query,
+    );
+
+    it("treats the question with the defaults as pristine", () => {
+      expect(
+        getTableUrlForPristineQuestion(defaultedOrders, buildRuleDraftQuestion),
+      ).toBe("/table/2-orders");
+    });
+
+    it("returns null once a default is removed", () => {
+      const query = defaultedOrders.query();
+      const [segment] = Lib.filters(query, 0);
+      const withoutSegment = defaultedOrders.setQuery(
+        Lib.removeClause(query, 0, segment),
+      );
+      expect(
+        getTableUrlForPristineQuestion(withoutSegment, buildRuleDraftQuestion),
+      ).toBeNull();
+    });
   });
 });

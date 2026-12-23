@@ -12,6 +12,7 @@ import {
 import { fireEvent, getIcon, screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import { createRequiredFilterDatabase } from "metabase/querying/required-filter/test-utils";
 import { METAKEY, isTouchDevice } from "metabase/utils/browser";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
@@ -508,6 +509,51 @@ describe("DataStep", () => {
     await userEvent.click(await screen.findByText("Products"));
 
     expect(getNextTableName()).toBe("Products");
+  });
+
+  it("should start the new table with its required filter and default segment", async () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+    });
+    const { getNextQuery } = await setup({
+      step: createMockNotebookStep({ query }),
+      databases: [createRequiredFilterDatabase()],
+      requiredFilter: { isEnforced: true, violation: null },
+    });
+
+    await userEvent.click(screen.getByText("Products"));
+    await userEvent.click(await screen.findByText("Orders"));
+
+    const nextQuery = getNextQuery();
+    expect(
+      Lib.filters(nextQuery, 0).map(
+        (filter) => Lib.displayInfo(nextQuery, 0, filter).displayName,
+      ),
+    ).toEqual(["Big orders", "Created At is in the previous 30 days"]);
+  });
+
+  it("should add no filter to a table with a rule where the notebook does not apply the rule", async () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+    });
+    const { getNextQuery } = await setup({
+      step: createMockNotebookStep({ query }),
+      databases: [createRequiredFilterDatabase()],
+    });
+
+    await userEvent.click(screen.getByText("Products"));
+    await userEvent.click(await screen.findByText("Orders"));
+
+    expect(Lib.filters(getNextQuery(), 0)).toHaveLength(0);
+  });
+
+  it("should add no filter when the new table has no rule", async () => {
+    const { getNextQuery } = await setup();
+
+    await userEvent.click(screen.getByText("Orders"));
+    await userEvent.click(await screen.findByText("Products"));
+
+    expect(Lib.filters(getNextQuery(), 0)).toHaveLength(0);
   });
 
   it("should open the data picker modal on the selected table", async () => {

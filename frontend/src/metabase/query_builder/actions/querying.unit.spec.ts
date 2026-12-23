@@ -1,9 +1,13 @@
+import fetchMock from "fetch-mock";
+
 import { createMockMetadata } from "__support__/metadata";
+import { setupCardDataset } from "__support__/server-mocks/dataset";
 import {
   createMockQueryBuilderState,
   createMockState,
 } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
+import { createRequiredFilterDatabase } from "metabase/querying/required-filter/test-utils";
 import { ADD_METABOT_CARD_BASELINE } from "metabase/redux/query-builder";
 import type { MetabotCardBaseline, State } from "metabase/redux/store";
 import { checkNotNull } from "metabase/utils/types";
@@ -26,16 +30,17 @@ import {
   createMockDatasetData,
 } from "metabase-types/api/mocks";
 import {
+  ORDERS_ID,
   PEOPLE,
   PEOPLE_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { QUERY_COMPLETED } from "../store/actions";
+import { CLEAR_QUERY_RESULT, QUERY_COMPLETED } from "../store/actions";
 import { queryBuilderReducer } from "../store/reducer";
 import { getQuestion, toMetabotCardBaseline } from "../store/selectors";
 
-import { queryCompleted } from "./querying";
+import { queryCompleted, runQuestionQuery } from "./querying";
 
 registerVisualizations();
 
@@ -437,5 +442,36 @@ describe("queryCompleted on a question Metabot opened", () => {
         ([action]) => action?.type === ADD_METABOT_CARD_BASELINE,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("runQuestionQuery", () => {
+  const ORDERS_CARD = createMockCard({
+    id: undefined,
+    dataset_query: Lib.toJsQuery(
+      Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [{ source: { type: "table", id: ORDERS_ID } }],
+      }),
+    ),
+  });
+
+  it("sends no query and clears the previous result while a new question misses its Table's required filter", async () => {
+    setupCardDataset();
+    const database = createRequiredFilterDatabase();
+    const state = createMockState({
+      entities: createMockEntitiesState({ databases: [database] }),
+      qb: createMockQueryBuilderState({
+        card: ORDERS_CARD,
+        queryResults: [createMockDataset()],
+      }),
+    });
+    const dispatch = jest.fn();
+
+    await runQuestionQuery()(dispatch, () => state);
+
+    expect(dispatch).toHaveBeenCalledWith({ type: CLEAR_QUERY_RESULT });
+    expect(
+      fetchMock.callHistory.calls("path:/api/dataset", { method: "POST" }),
+    ).toHaveLength(0);
   });
 });

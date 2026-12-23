@@ -14,6 +14,7 @@ interface FilterPanelPopoverProps {
   stageIndex: number;
   filter: Lib.FilterClause;
   filterIndex: number;
+  isRemovable: boolean;
   onChange: (query: Lib.Query) => void;
 }
 
@@ -22,6 +23,7 @@ export function FilterPanelPopover({
   stageIndex,
   filter,
   filterIndex,
+  isRemovable,
   onChange,
 }: FilterPanelPopoverProps) {
   const [isOpened, setIsOpened] = useState(false);
@@ -56,7 +58,7 @@ export function FilterPanelPopover({
       <Popover.Target>
         <FilterPill
           onClick={() => setIsOpened((isOpened) => !isOpened)}
-          onRemoveClick={handleRemove}
+          onRemoveClick={isRemovable ? handleRemove : undefined}
         >
           {translatedFilterName}
         </FilterPill>

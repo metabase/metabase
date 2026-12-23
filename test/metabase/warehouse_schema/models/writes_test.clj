@@ -44,6 +44,22 @@
         (field/delete-fields! [parent-id])
         (is (empty? (t2/select :model/Field :id [:in [parent-id child-id leaf-id]])))))))
 
+(deftest delete-fields-clears-required-filters-test
+  (testing "deleting the required field of a Table clears its required filter, its default value included"
+    (mt/with-temp [:model/Database {db-id :id} {}
+                   :model/Table    {table-id :id :as table} {:db_id db-id}]
+      (let [[field-id] (mapv :id (field/create-fields! (field-rows table-id 1)))
+            rule       {:required_filter_field_id field-id
+                        :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
+                        :required_filter_set_at   (java.time.OffsetDateTime/now)}]
+        ;; a display name keeps the settings row, which would otherwise be deleted once it holds no user value
+        (table-user-settings/upsert-table-user-settings! table (assoc rule :display_name "Kept"))
+        (field/delete-fields! [field-id])
+        (doseq [[model k] [[:model/Table :id] [:model/TableUserSettings :table_id]]]
+          (is (=? {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
+                  (t2/select-one model k table-id))
+              (str model)))))))
+
 (def ^:private published (atom []))
 
 (doseq [topic [:event/table-create :event/table-update :event/table-delete

@@ -5,13 +5,16 @@ import { t } from "ttag";
 import { ExpandingContent } from "metabase/common/components/ExpandingContent";
 import { useToggle } from "metabase/common/hooks/use-toggle";
 import CS from "metabase/css/core/index.css";
+import { isLockedRequiredFilter } from "metabase/querying/required-filter";
 import { Box, Flex } from "metabase/ui";
+import * as Lib from "metabase-lib";
 
 import type {
   NotebookStep as INotebookStep,
   NotebookQueryUpdate,
   NotebookStepAction,
 } from "../../types";
+import { useRequiredFilterState } from "../Notebook/context";
 
 import { NotebookActionButton } from "./NotebookActionButton";
 import S from "./NotebookStep.module.css";
@@ -41,6 +44,7 @@ export function NotebookStep({
   updateQuery,
   readOnly = false,
 }: NotebookStepProps) {
+  const requiredFilter = useRequiredFilterState();
   const [isPreviewOpen, { turnOn: openPreview, turnOff: closePreview }] =
     useToggle(false);
 
@@ -95,7 +99,17 @@ export function NotebookStep({
 
   const canPreview = step.previewQuery != null && !readOnly;
   const hasPreviewButton = !isPreviewOpen && canPreview;
-  const canRevert = step.revert != null && !readOnly;
+  const holdsRequiredFilter =
+    step.type === "filter" &&
+    Lib.filters(step.query, step.stageIndex).some((filter) =>
+      isLockedRequiredFilter(
+        requiredFilter,
+        step.query,
+        step.stageIndex,
+        filter,
+      ),
+    );
+  const canRevert = step.revert != null && !readOnly && !holdsRequiredFilter;
 
   return (
     <ExpandingContent isInitiallyOpen={!isLastOpened} isOpen>

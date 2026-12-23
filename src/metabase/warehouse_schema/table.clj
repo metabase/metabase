@@ -17,13 +17,23 @@
   (when (and instance (mi/can-read? (t2/hydrate instance :can_read)))
     instance))
 
-(defn present-table
-  "Given a table, shape it for the API."
-  [table]
+(defenterprise hide-sandboxed-required-filters
+  "`tables` with the required filter set to nil on each Table whose required field the current user's column sandbox
+  hides. OSS no-op."
+  metabase-enterprise.sandbox.api.column-filter
+  [tables]
+  tables)
+
+(defn- shape-table [table]
   (-> table
       (update :db dissoc :router_database_id)
       (m/update-existing :collection nil-if-unreadable)
       (update :schema str)))
+
+(defn present-table
+  "Given a table, shape it for the API."
+  [table]
+  (first (hide-sandboxed-required-filters [(shape-table table)])))
 
 (defn present-tables
   "Given tables, shape each for the API like [[present-table]], reading the readability of all their Collections at
@@ -32,12 +42,13 @@
   (let [readable-ids (into #{}
                            (comp (filter mi/can-read?) (map :id))
                            (t2/hydrate (into [] (comp (keep :collection) (distinct)) tables) :can_read))]
-    (mapv (fn [table]
-            (-> table
-                (update :db dissoc :router_database_id)
-                (m/update-existing :collection #(when (contains? readable-ids (:id %)) %))
-                (update :schema str)))
-          tables)))
+    (hide-sandboxed-required-filters
+     (mapv (fn [table]
+             (-> table
+                 (update :db dissoc :router_database_id)
+                 (m/update-existing :collection #(when (contains? readable-ids (:id %)) %))
+                 (update :schema str)))
+           tables))))
 
 (defn- format-fields-for-response [resp]
   (update resp :fields
@@ -86,7 +97,7 @@
   (let [include-sensitive-fields? (contains? (sensitive-fields-table-ids include-sensitive-fields? [table]) (:id table))
         hydration-keys            (cond-> [:db [:fields [:target :has_field_values] :has_field_values :dimensions :name_field]
                                            [:segments :definition_description] [:measures :definition_description] :metrics :collection
-                                           :can_write]
+                                           :can_write :default_segment_id]
                                     (premium-features/any-transforms-enabled?) (conj :transform))]
     (-> table
         (update :collection nil-if-unreadable)
@@ -113,18 +124,19 @@
      (let [tables (t2/hydrate (warehouse-schema.db/tables ids) :can_read)
            tables (filter can-access-table-for-query-metadata? tables)
            sensitive-table-ids (sensitive-fields-table-ids include-sensitive-fields? tables)
-           tables (t2/hydrate tables [:fields [:target :has_field_values] :has_field_values :dimensions :name_field] :segments :measures :metrics)]
-       (for [table tables
-             :let [excluded-visibility-types (cond-> #{}
-                                               (not include-hidden-fields?)
-                                               (conj :hidden)
-                                               (not (contains? sensitive-table-ids (:id table)))
-                                               (conj :sensitive))]]
-         (-> table
-             (m/dissoc-in [:db :details])
-             format-fields-for-response
-             present-table
-             (update :fields #(remove (comp excluded-visibility-types :visibility_type) %))))))))
+           tables (t2/hydrate tables [:fields [:target :has_field_values] :has_field_values :dimensions :name_field] :segments :measures :metrics :default_segment_id)]
+       (hide-sandboxed-required-filters
+        (for [table tables
+              :let [excluded-visibility-types (cond-> #{}
+                                                (not include-hidden-fields?)
+                                                (conj :hidden)
+                                                (not (contains? sensitive-table-ids (:id table)))
+                                                (conj :sensitive))]]
+          (-> table
+              (m/dissoc-in [:db :details])
+              format-fields-for-response
+              shape-table
+              (update :fields #(remove (comp excluded-visibility-types :visibility_type) %)))))))))
 
 (defenterprise fetch-table-query-metadata
   "Returns the query metadata used to power the Query Builder for the given table `id`. `include-sensitive-fields?`,
@@ -261,8 +273,9 @@
                                      (mi/readable candidate-tables))
                             can-query? (#(t2/hydrate % :can_query))
                             can-query? (filter mi/can-query?))
-         hydration-keys   (cond-> [:collection]
+         hydration-keys   (cond-> [:collection :default_segment_id]
                             (premium-features/any-transforms-enabled?)   (conj :transform)
                             include-measures? (conj :measures))]
-     (map #(update % :collection nil-if-unreadable)
-          (apply t2/hydrate filtered-tables hydration-keys)))))
+     (hide-sandboxed-required-filters
+      (map #(update % :collection nil-if-unreadable)
+           (apply t2/hydrate filtered-tables hydration-keys))))))

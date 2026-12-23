@@ -4,6 +4,7 @@ import {
   selectMetadataProvider,
   selectQuestionFromOptsBuilder,
 } from "metabase/metadata-store";
+import { withRequiredFilterDefault } from "metabase/querying/required-filter";
 import type { State } from "metabase/redux/store";
 import * as Urls from "metabase/urls";
 import { parseNumber } from "metabase/utils/number";
@@ -73,10 +74,13 @@ export const getForeignKeyQuery = createSelector(
       return;
     }
 
-    return Lib.filter(
-      Lib.queryFromTableOrCardMetadata(metadataProvider, table),
-      STAGE_INDEX,
-      filter,
+    // The count starts from the related Table, so its rule and default apply.
+    return withRequiredFilterDefault(
+      Lib.filter(
+        Lib.queryFromTableOrCardMetadata(metadataProvider, table),
+        STAGE_INDEX,
+        filter,
+      ),
     );
   },
 );

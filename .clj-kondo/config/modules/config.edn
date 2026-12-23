@@ -1477,6 +1477,7 @@
                     :model/PersistedInfo
                     :model/Segment
                     :model/Table
+                    :model/TableUserSettings
                     :model/Transform}}
 
   lib.legacy-mbql
@@ -1757,6 +1758,7 @@
               metabase.metabot.tools
               metabase.metabot.tools.construct
               metabase.metabot.tools.search
+              metabase.metabot.tools.shared.required-filter
               metabase.metabot.usage-controls}
    :module-exports #{metabot.llm
                      metabot.slackbot
@@ -3856,6 +3858,7 @@
    :ns-prefix "metabase.warehouse-schema-rest"
    :api #{metabase.warehouse-schema-rest.api}
    :uses #{analytics
+           analytics.interface
            api
            api-scope
            app-db
@@ -3885,6 +3888,7 @@
                     :model/Database
                     :model/Dimension
                     :model/Field
+                    :model/Segment
                     :model/Table
                     :model/TableUserSettings}}
 
@@ -3913,7 +3917,8 @@
            metabase.xrays.init
            metabase.xrays.related
            metabase.xrays.spec}
-   :uses #{api
+   :uses #{analytics.interface
+           api
            app-db
            appearance
            collections
@@ -3927,6 +3932,7 @@
            lib.schema
            lib.types
            models
+           permissions
            queries
            query-permissions
            query-processor

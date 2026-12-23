@@ -85,6 +85,8 @@ export type QueryEditorUiOptions = {
   resizable?: boolean;
   /** If true, a mod+Enter hotkey to run query will be attached */
   canRunViaHotkey?: boolean;
+  /** Applies the Table's required filter rule. `originalQuestion` is the saved question that the editor changes, or null for a new one. */
+  requiredFilter?: { originalQuestion: Question | null };
 };
 
 /**

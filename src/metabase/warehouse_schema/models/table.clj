@@ -13,6 +13,7 @@
    [metabase.dependencies.core :as dependencies]
    [metabase.driver :as driver]
    [metabase.events.core :as events]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -133,7 +134,8 @@
                              (partial mi/assert-optional-enum data-sources)
                              (some-fn keyword identity))
    ;; Warning: by using a transform to handle unexpected enum values, serialization becomes lossy
-   :data_authority          transform-data-authority})
+   :data_authority          transform-data-authority
+   :required_filter_default mi/transform-json})
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
@@ -356,6 +358,15 @@
   (mi/instances-with-hydrated-data
    tables k
    #(warehouse-schema.db/collections-by-published-table-id (into #{} (keep :id) tables))
+   :id
+   {:default nil}))
+
+(methodical/defmethod t2/batched-hydrate [:model/Table :default_segment_id]
+  "Hydrate the ID of the default Segment each of the tables has in its user settings, nil for one that has none."
+  [_model k tables]
+  (mi/instances-with-hydrated-data
+   tables k
+   #(lib-be/default-segment-ids-by-table-id (into #{} (keep :id) tables))
    :id
    {:default nil}))
 
@@ -648,6 +659,13 @@
               (assoc-in [:row :data_authority] stored))))
         items))
 
+(defn- before-load
+  "The load `items` of Tables, with their configured data authorities kept and their `required_filter_set_at` set."
+  [items]
+  (-> items
+      keep-configured-data-authorities
+      warehouse-schema.serialization/stamp-required-filter-set-at))
+
 (defn- storage-paths
   "The storage path of each of the Table `entities`, in the directory of its Database and schema."
   [entities _ctx]
@@ -666,7 +684,7 @@
   {:track [:name :description :entity_type :active :db_id :display_name :schema :points_of_interest
            :caveats :show_in_getting_started :field_order :is_upload :database_require_filter :deactivated_at
            :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
-           :transform_target]
+           :transform_target :required_filter_field_id :required_filter_default :required_filter_set_at]
    :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper]})
 
 (defn- loaded-entities
@@ -683,17 +701,20 @@
    :identity            [:db_id :schema :name]
    :copy                [:name :description :entity_type :active :display_name :schema
                          :points_of_interest :caveats :show_in_getting_started :field_order :is_upload
-                         :database_require_filter :is_writable :data_source :data_layer :owner_email]
+                         :database_require_filter :is_writable :data_source :data_layer :owner_email
+                         :required_filter_default]
    :skip                [:estimated_row_count :initial_sync_status :view_count :transform_target
-                         :is_defective_duplicate :unique_table_helper]
-   :transform           {:archived_at    serialization/date-transform
-                         :deactivated_at serialization/date-transform
-                         :db_id          serialization/database-transform
-                         :owner_user_id  (assoc serialization/user-transform :import import-owner-ids)
-                         :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
+                         :is_defective_duplicate :unique_table_helper :required_filter_set_at]
+   :transform           {:archived_at              serialization/date-transform
+                         :deactivated_at           serialization/date-transform
+                         :db_id                    serialization/database-transform
+                         :owner_user_id            (assoc serialization/user-transform :import import-owner-ids)
+                         :data_authority           {:export serialization/export-unchanged
+                                                    :import import-data-authorities}
+                         :required_filter_field_id serialization/field-transform}
    :defaults            {:is_upload               false
                          :show_in_getting_started false}
-   :before-load         keep-configured-data-authorities
+   :before-load         before-load
    :storage-paths       storage-paths
    :import-dependencies warehouse-schema.serialization/table-import-dependencies
    :loaded-entities     loaded-entities
@@ -708,7 +729,8 @@
                     :database_require_filter :deactivated_at :description :display_name :entity_type
                     :estimated_row_count :field_order :initial_sync_status :is_defective_duplicate
                     :is_upload :is_writable :owner_email :owner_user_id :points_of_interest :schema
-                    :show_in_getting_started :transform_target :unique_table_helper]
+                    :show_in_getting_started :transform_target :unique_table_helper :required_filter_field_id
+                    :required_filter_default :required_filter_set_at]
    :skip           [:view_count]
    :topics         {}})
 

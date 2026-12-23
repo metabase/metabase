@@ -19,3 +19,12 @@ deactivated_at: '2024-01-02T03:04:05Z'
 is_writable: false
 owner_email: text
 owner_user_id: user@example.com
+required_filter_default:
+  type: relative-date
+  unit: day
+  value: -30
+required_filter_field_id:
+- Fixture Database
+- text
+- TABLE_EVERY_KEY
+- CREATED_AT

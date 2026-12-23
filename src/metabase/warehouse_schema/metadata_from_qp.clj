@@ -41,7 +41,8 @@
                          query-xform
                          (assoc-in [:middleware :disable-remaps?] true)
                          schema.metadata-queries/add-required-filters-if-needed)]
-     (binding [qp.i/*disable-qp-logging* true]
+     (binding [qp.i/*disable-qp-logging*           true
+               qp.i/*skip-required-filter-check* true]
        (qp/process-query query rff)))))
 
 (mu/defn field-distinct-count

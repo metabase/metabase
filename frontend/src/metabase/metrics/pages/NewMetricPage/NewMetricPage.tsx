@@ -130,6 +130,7 @@ export function NewMetricPage({
         <Card withBorder shadow="none" p={0} flex={1}>
           <MetricQueryEditor
             query={query}
+            originalQuestion={null}
             uiState={uiState}
             onChangeQuery={handleChangeQuery}
             onChangeUiState={setUiState}
