@@ -96,15 +96,17 @@ describe("scenarios > question > custom column", () => {
   });
 
   it("keeps a snippet draft, previews the calculation and saves the applied column", () => {
+    cy.clock(Date.now(), ["Date"]);
     H.openOrdersTable({ mode: "notebook" });
     H.addCustomColumn();
     H.openExpressionList().within(() => {
       cy.findByText("Snippets").click();
       cy.findByText("Multiply two columns").click();
     });
-    H.CustomExpressionEditor.completion("Tax").click();
+    H.CustomExpressionEditor.readyCompletion("Tax").click();
+    H.CustomExpressionEditor.value().should("contain", "[Tax] * [Number 2]");
     cy.realPress("Tab");
-    H.CustomExpressionEditor.completion("Total").click();
+    H.CustomExpressionEditor.readyCompletion("Total").click();
     H.CustomExpressionEditor.value().should("contain", "[Tax] * [Total]");
     H.getNotebookStep("expression").findByTestId("expression-pill").click();
     H.modal().button("Keep editing").click();

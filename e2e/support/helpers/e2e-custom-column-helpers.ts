@@ -168,6 +168,12 @@ export const CustomExpressionEditor = codeMirrorHelpers(
         .contains(name)
         .first();
     },
+    readyCompletion(name: string) {
+      CustomExpressionEditor.completion(name).should("be.visible");
+      // CodeMirror ignores clicks and navigation for 75 ms after opening the list.
+      cy.tick(75);
+      return CustomExpressionEditor.completion(name);
+    },
     blur() {
       cy.findByTestId("expression-editor").click("bottomRight", {
         force: true,

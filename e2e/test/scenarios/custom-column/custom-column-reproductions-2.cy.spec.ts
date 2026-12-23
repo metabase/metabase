@@ -10,6 +10,7 @@ describe("issue #55984", () => {
   });
 
   it("should let users select long column suggestions with or without spaces (metabase#55984)", () => {
+    cy.clock(Date.now(), ["Date"]);
     const longName =
       "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt";
     const longNameWithoutSpaces = longName.replaceAll(" ", "_");
@@ -34,10 +35,8 @@ describe("issue #55984", () => {
       expect(H.isScrollableHorizontally($list[0])).to.equal(false);
     });
     H.CustomExpressionEditor.completion(longName).should("be.visible");
-    H.CustomExpressionEditor.completion(longNameWithoutSpaces)
-      .scrollIntoView()
-      .should("be.visible")
-      .click();
+    H.CustomExpressionEditor.completion(longNameWithoutSpaces).scrollIntoView();
+    H.CustomExpressionEditor.readyCompletion(longNameWithoutSpaces).click();
     H.CustomExpressionEditor.value().should(
       "contain",
       `[${longNameWithoutSpaces}]`,

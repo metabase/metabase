@@ -656,18 +656,16 @@ describe("scenarios > filters", () => {
   });
 
   it("should handle the keyboard in the custom expression editor (metabase#16210)", () => {
-    // CodeMirror ignores navigation and acceptance for 75 ms after opening a list.
     cy.clock(Date.now(), ["Date"]);
     H.openReviewsTable({ mode: "notebook" });
     H.filter({ mode: "notebook" });
     H.popover().findByText("Custom Expression").click();
 
     H.CustomExpressionEditor.shouldBeFocused();
-    H.CustomExpressionEditor.completion("contains").should("be.visible");
+    H.CustomExpressionEditor.readyCompletion("contains");
     H.CustomExpressionEditor.completions()
       .findByRole("option", { selected: true })
       .should("contain.text", "contains");
-    cy.tick(75);
     cy.realPress("ArrowDown");
     H.CustomExpressionEditor.completions()
       .findByRole("option", { selected: true })
@@ -676,8 +674,7 @@ describe("scenarios > filters", () => {
     cy.realPress("Escape");
     H.CustomExpressionEditor.completions().should("not.exist");
     H.CustomExpressionEditor.clear().type("[Rat");
-    H.CustomExpressionEditor.completion("Rating").should("be.visible");
-    cy.tick(75);
+    H.CustomExpressionEditor.readyCompletion("Rating");
     cy.realPress("Tab");
     H.CustomExpressionEditor.value().should("contain", "[Rating]");
     H.CustomExpressionEditor.type(" + 1 > 4", { focus: false });
@@ -700,11 +697,12 @@ describe("scenarios > filters", () => {
   });
 
   it("offers real field values and applies the selected value as a quoted filter", () => {
+    cy.clock(Date.now(), ["Date"]);
     H.openProductsTable({ mode: "notebook" });
     H.filter({ mode: "notebook" });
     H.clauseStepPopover().findByText("Custom Expression").click();
     H.CustomExpressionEditor.type('[Category] = "Gi');
-    H.CustomExpressionEditor.completion("Gizmo").click();
+    H.CustomExpressionEditor.readyCompletion("Gizmo").click();
     H.CustomExpressionEditor.value().should("contain", '[Category] = "Gizmo"');
     H.runNotebookExpression();
     cy.findByTestId("custom-column-preview-table")

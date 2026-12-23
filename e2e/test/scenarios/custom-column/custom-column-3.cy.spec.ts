@@ -27,6 +27,7 @@ describe("scenarios > question > custom column > path", () => {
   }
 
   it("should allow to use a path function", () => {
+    cy.clock(Date.now(), ["Date"]);
     const CC_NAME = "URL_URL";
     const questionDetails: StructuredQuestionDetails = {
       name: "path from url",
@@ -68,8 +69,7 @@ describe("scenarios > question > custom column > path", () => {
     H.getNotebookStep("data").button("Custom column").click();
 
     H.CustomExpressionEditor.type("path(");
-    H.CustomExpressionEditor.completion(CC_NAME).should("be.visible");
-    H.CustomExpressionEditor.completion(CC_NAME).click();
+    H.CustomExpressionEditor.readyCompletion(CC_NAME).click();
     H.CustomExpressionEditor.value().should("contain", `path([${CC_NAME}])`);
     H.renameExpressionPill("extracted path");
     H.runNotebookExpression();
