@@ -30,7 +30,7 @@ export function DashboardParameterPanelSkeleton({
 }: DashboardParameterPanelSkeletonProps) {
   const hiddenSlugs = buildHiddenParametersSlugSet(hideParameters);
   const visibleParameters = (sketch?.parameters ?? []).filter(
-    (parameter) => !hiddenSlugs.has(parameter.slug),
+    ({ slug }) => slug == null || !hiddenSlugs.has(slug),
   );
 
   if (!sketch || visibleParameters.length === 0) {

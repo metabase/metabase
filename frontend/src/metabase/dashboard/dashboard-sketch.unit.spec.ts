@@ -14,6 +14,7 @@ import {
   type DashboardSketch,
   buildDashboardSketch,
   getSketchTabCards,
+  toRememberedDashboardSketch,
 } from "./dashboard-sketch";
 
 const OVERVIEW_TAB_ID = 100;
@@ -107,6 +108,22 @@ describe("buildDashboardSketch", () => {
       { id: "state-filter", slug: "state", name: "Xxxxxxxx Xxxxx" },
       { id: "date-filter", slug: "date", name: "Xxxxxxx Xx" },
     ]);
+  });
+
+  it("leaves filter slugs, which are made from the filters' names, out of what's remembered", () => {
+    const sketch = buildDashboardSketch(createDashboard());
+    const remembered = toRememberedDashboardSketch(sketch);
+
+    expect(remembered).toEqual({
+      ...sketch,
+      parameters: [
+        { id: "state-filter", name: "Xxxxxxxx Xxxxx" },
+        { id: "date-filter", name: "Xxxxxxx Xx" },
+      ],
+    });
+    expect(
+      DASHBOARD_SKETCH_MEMORY.schema.validateSync(remembered, { strict: true }),
+    ).toEqual(remembered);
   });
 
   it("leaves out filters that sit inline on a card", () => {
@@ -332,10 +349,6 @@ describe("DASHBOARD_SKETCH_MEMORY", () => {
       [
         "a filter whose id isn't text",
         { ...sketch, parameters: [{ ...parameter, id: 7 }] },
-      ],
-      [
-        "a filter without a slug",
-        { ...sketch, parameters: [withoutKey(parameter, "slug")] },
       ],
       [
         "a filter without a name",

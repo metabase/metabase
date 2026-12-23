@@ -1,12 +1,12 @@
 import * as Yup from "yup";
 
-import type { SkeletonMemoryStore } from "metabase/common/components/Skeletons/types";
 import { toSkeletonFiller } from "metabase/common/components/Skeletons/utils";
 import {
   isDashcardInlineParameter,
   isHeadingDashCard,
   isTextDashCard,
 } from "metabase/dashboard/utils";
+import type { SkeletonMemoryStore } from "metabase/utils/skeleton-memory";
 import type {
   Dashboard,
   DashboardCard,
@@ -37,8 +37,11 @@ export type DashboardSketch = {
   isFixedWidth: boolean;
   hasLastEditInfo: boolean;
   tabs: { id: DashboardTabId; name: string }[];
-  /** The filters in the dashboard's header, which excludes inline ones. */
-  parameters: { id: string; slug: string; name: string }[];
+  /**
+   * The filters in the dashboard's header, which excludes inline ones. Their
+   * slugs are only known for a dashboard that has loaded in this session.
+   */
+  parameters: { id: string; name: string; slug?: string }[];
   cards: DashboardSketchCard[];
 };
 
@@ -61,7 +64,6 @@ const dashboardSketchSchema = Yup.object({
     .of(
       Yup.object({
         id: Yup.string().required(),
-        slug: Yup.string().defined(),
         name: Yup.string().defined(),
       }),
     )
@@ -90,6 +92,19 @@ export const DASHBOARD_SKETCH_MEMORY: SkeletonMemoryStore<DashboardSketch> = {
   maxEntries: 50,
   schema: dashboardSketchSchema,
 };
+
+/**
+ * The sketch as it's kept between visits. A filter's slug is made from its
+ * name, so unlike the rest of the sketch it is content, and is left out.
+ */
+export function toRememberedDashboardSketch(
+  sketch: DashboardSketch,
+): DashboardSketch {
+  return {
+    ...sketch,
+    parameters: sketch.parameters.map(({ id, name }) => ({ id, name })),
+  };
+}
 
 function getTextLines(text: string): string[] {
   return text
