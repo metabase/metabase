@@ -44,18 +44,37 @@ jobs:
     timeout-minutes: 5
     name: Determine app DB versions
     outputs:
-      mariadb: ${{ steps.versions.outputs.mariadb }}
-      mysql: ${{ steps.versions.outputs.mysql }}
+      mariadb-matrix: ${{ steps.versions.outputs.mariadb-matrix }}
+      mysql-matrix: ${{ steps.versions.outputs.mysql-matrix }}
       postgres: ${{ steps.versions.outputs.postgres }}
       shards: ${{ steps.versions.outputs.shards }}
-      mariadb-extra: ${{ steps.versions.outputs.mariadb-extra }}
     steps:
+      # On force-run (master pushes and ci:run-all PRs), test.gate.yml marks every filter matched.
+      # Check whether app_db_snapshot files actually changed so snapshot drift replay (2x full changelog across
+      # 6 engines) runs only when migrations or snapshot tooling changed. H2 still checks drift on every run.
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        if: ${{ needs.gate.outputs.force-run == 'true' }}
+        with:
+          sparse-checkout: .github/file-paths.yaml
+          sparse-checkout-cone-mode: false
+
+      - name: Check whether snapshot inputs changed
+        id: snapshot-changes
+        if: ${{ needs.gate.outputs.force-run == 'true' }}
+        continue-on-error: true
+        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
+        with:
+          token: ${{ github.token }}
+          filters: .github/file-paths.yaml
+
       - name: Select versions and shards to test
         id: versions
         uses: actions/github-script@v9
         env:
           RUN_ALL: ${{ needs.gate.outputs.force-run }}
           MATCHED_FILTERS: ${{ needs.gate.outputs.matched }}
+          SNAPSHOT_DIFF_OUTCOME: ${{ steps.snapshot-changes.outcome }}
+          SNAPSHOT_DIFF_CHANGED: ${{ steps.snapshot-changes.outputs.app_db_snapshot }}
         with:
           script: | # js
             const matchedFilters = JSON.parse(process.env.MATCHED_FILTERS || '[]');
@@ -63,7 +82,11 @@ jobs:
             const runAll = process.env.RUN_ALL === 'true' || matchedFilters.includes('backend_deps');
             // The app DB snapshot drift comparison replays the whole changelog twice, so the migrations shard turns
             // it on only when something that decides the migrated DB changed (see metabase.app-db.snapshot-test).
-            const snapshotDrift = matchedFilters.includes('app_db_snapshot');
+            // On force-run, rely on the dedicated diff check above (falling back to true if that check errored).
+            const snapshotDrift = process.env.RUN_ALL === 'true'
+              ? (process.env.SNAPSHOT_DIFF_OUTCOME !== 'success' || process.env.SNAPSHOT_DIFF_CHANGED === 'true')
+              : matchedFilters.includes('app_db_snapshot');
+            core.info(`snapshotDrift: ${snapshotDrift}`);
 
             const versions = {
               mariadb: [
@@ -72,14 +95,16 @@ jobs:
                   image: 'metabase/mariadb:10.6',
                   'junit-name': 'be-tests-mariadb-10-6-ee',
                   env: { 'enable-ssl-tests': 'false' },
-                  latest: false
+                  latest: false,
+                  migrationShards: 2,
                 },
                 {
                   name: 'MariaDB Latest',
                   image: 'mariadb:latest',
                   'junit-name': 'be-tests-mariadb-latest-ee',
                   env: { 'enable-ssl-tests': 'false' },
-                  latest: true
+                  latest: true,
+                  migrationShards: 2,
                 },
               ],
               mysql: [
@@ -88,7 +113,8 @@ jobs:
                   image: 'mysql:8.4',
                   'junit-name': 'be-tests-mysql-8-ee',
                   env: { 'enable-ssl-tests': 'false', 'enable-aws-iam-tests': 'false' },
-                  latest: false
+                  latest: false,
+                  migrationShards: 3,
                 },
                 {
                   name: 'MySQL 9',
@@ -96,7 +122,8 @@ jobs:
                   'junit-name': 'be-tests-mysql-9-ee',
                   env: { 'enable-ssl-tests': 'true', 'enable-aws-iam-tests': 'true' },
                   // treating 9.0 as latest until we introduce mysql 26+ support
-                  latest: true
+                  latest: true,
+                  migrationShards: 2,
                 },
               ],
               postgres: [
@@ -117,49 +144,86 @@ jobs:
               ],
             };
 
-
+            const selectedByDb = {};
             for (const [db, dbVersions] of Object.entries(versions)) {
               const selected = runAll ? dbVersions : dbVersions.filter((version) => version.latest);
+              selectedByDb[db] = selected;
               core.info(`${db}: ${selected.map((version) => version.name).join(', ')}`);
-              core.setOutput(db, JSON.stringify(selected));
+              if (db === 'postgres') {
+                core.setOutput(db, JSON.stringify(selected));
+              }
             }
 
             const commonExcludes = ":mb/driver-tests :mb/transforms-python-test :mb/old-migrations-test";
 
-            const shards = [
-              {
-                name: 'Enterprise Tests',
-                'build-static-viz': false,
-                'test-args': `:only '"enterprise/backend/test"' :exclude-tags '[${commonExcludes}]'`,
-              },
-              {
-                name: 'EE App DB Tests (Part 1)', // migrations shard
-                'build-static-viz': true,
-                'snapshot-drift': snapshotDrift ? 'true' : 'false',
-                'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
-              },
-            ];
-            // Everything else in `test`, in parts of equal test count: Part 2, Part 3 and Part 4. With two parts,
-            // each ran about 10,400 tests and the slowest took the whole 40 minutes of its job.
-            const partitions = 3;
-            for (let index = 0; index < partitions; index++) {
-              shards.push({
+            // Enterprise tests are >93% single-threaded. Contiguous 2-way Hawk partitioning balances the suite
+            // without mixing namespaces across shards.
+            const enterpriseShards = [0, 1].map((index) => ({
+              name: `Enterprise Tests (Part ${index + 1})`,
+              'build-static-viz': false,
+              'test-args': `:only '"enterprise/backend/test"' :partition/total 2 :partition/index ${index} :exclude-tags '[${commonExcludes}]'`,
+            }));
+
+            // Non-migration tests in `test` balanced by contiguous profiled namespace weights across 5 shards (Parts 2..6).
+            const appDbPartitions = 5;
+            const appDbShards = [];
+            for (let index = 0; index < appDbPartitions; index++) {
+              appDbShards.push({
                 name: `EE App DB Tests (Part ${index + 2})`,
                 'build-static-viz': true,
-                'test-args': `:only '"test"' :partition/total ${partitions} :partition/index ${index} :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
+                'test-args': `:only '"test"' :partition/strategy :weighted-ns :partition/total ${appDbPartitions} :partition/index ${index} :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
               });
             }
+
+            // Postgres keeps 1 migration shard (already ~17-18m without static-viz wait).
+            const singleMigrationShard = {
+              name: 'EE App DB Tests (Part 1)',
+              'build-static-viz': false,
+              'snapshot-drift': snapshotDrift ? 'true' : 'false',
+              'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
+            };
+            const shards = [...enterpriseShards, singleMigrationShard, ...appDbShards];
             core.setOutput('shards', JSON.stringify(shards));
 
+            // MySQL and MariaDB migrations are slower than Postgres. Stride by test var so heavy namespaces like
+            // schema-migrations-test split evenly across shards (3 for MySQL 8, 2 for MySQL 9 and MariaDB).
+            const letters = ['a', 'b', 'c', 'd'];
+            const buildMigrationShards = (migCount) =>
+              Array.from({ length: migCount }, (_, index) => ({
+                name: migCount > 1 ? `EE App DB Tests (Part 1${letters[index]})` : 'EE App DB Tests (Part 1)',
+                'build-static-viz': false,
+                'snapshot-drift': snapshotDrift ? 'true' : 'false',
+                'test-args': migCount > 1
+                  ? `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :partition/strategy :strided-vars :partition/total ${migCount} :partition/index ${index} :exclude-tags '[${commonExcludes}]'`
+                  : `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
+              }));
+
+            const mysqlMatrix = [];
+            for (const version of selectedByDb.mysql) {
+              const migShards = buildMigrationShards(version.migrationShards || 1);
+              for (const job of [...enterpriseShards, ...migShards, ...appDbShards]) {
+                mysqlMatrix.push({ version, job });
+              }
+            }
+            core.setOutput('mysql-matrix', JSON.stringify(mysqlMatrix));
+
+            const mariadbMatrix = [];
+            for (const version of selectedByDb.mariadb) {
+              const migShards = buildMigrationShards(version.migrationShards || 1);
+              for (const job of [...enterpriseShards, ...migShards, ...appDbShards]) {
+                mariadbMatrix.push({ version, job });
+              }
+            }
+
             // MariaDB 10.6 is the only server that loads the mariadb_legacy_timestamp snapshot, so a PR that runs the
-            // drift comparison also runs the migrations shard there.
-            const migrationsShard = shards.find((shard) => shard['snapshot-drift'] !== undefined);
+            // drift comparison also runs the migrations shards there.
             const legacyTimestampServer = versions.mariadb.find((version) => version.name === 'MariaDB 10.6');
-            const mariadbExtra = snapshotDrift && !runAll
-              ? [{ version: legacyTimestampServer, job: migrationsShard }]
-              : [];
-            core.info(`mariadb extra: ${mariadbExtra.map(({ version, job }) => `${version.name} ${job.name}`).join(', ')}`);
-            core.setOutput('mariadb-extra', JSON.stringify(mariadbExtra));
+            if (snapshotDrift && !runAll) {
+              for (const job of buildMigrationShards(legacyTimestampServer.migrationShards || 1)) {
+                mariadbMatrix.push({ version: legacyTimestampServer, job });
+              }
+            }
+            core.setOutput('mariadb-matrix', JSON.stringify(mariadbMatrix));
 
   be-tests-mariadb:
     needs: [app-db-matrix, runners]
@@ -168,10 +232,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(needs.app-db-matrix.outputs.mariadb) }}
-        job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
-        # one extra version and shard pairing, outside the cross product above
-        include: ${{ fromJSON(needs.app-db-matrix.outputs.mariadb-extra) }}
+        include: ${{ fromJSON(needs.app-db-matrix.outputs.mariadb-matrix) }}
 
     services:
       mysql:
@@ -228,12 +289,11 @@ jobs:
   be-tests-mysql:
     needs: [app-db-matrix, runners]
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-mysql'] }}
-    timeout-minutes: 60
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(needs.app-db-matrix.outputs.mysql) }}
-        job: ${{ fromJSON(needs.app-db-matrix.outputs.shards) }}
+        include: ${{ fromJSON(needs.app-db-matrix.outputs.mysql-matrix) }}
 
     services:
       mysql:
