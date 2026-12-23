@@ -21,19 +21,23 @@
    (fn [template] (format template prefix table-name))
    ["CREATE UNIQUE INDEX %s_identity_idx ON %s (model, model_id)"]))
 
-(defmethod specialization/batch-delete! :h2 [table model ids]
-  (search.db/delete-index-batch! table model ids))
+(defmethod specialization/batch-delete! :h2
+  ([table model ids] (specialization/batch-delete! nil table model ids))
+  ([conn table model ids]
+   (search.db/delete-index-batch! conn table model ids)))
 
 (def ^:private upsert-lock (Object.))
 
-(defmethod specialization/batch-upsert! :h2 [table entries]
-  ;; it's in memory, let's just do it quick and dirty (HoneySQL can't speak MERGE WITH)
-  ;; TODO just generate raw SQL
-  (locking upsert-lock
-    (when (seq entries)
-      (doseq [[model model-entries] (group-by :model entries)]
-        (specialization/delete-rows! table model (map :model_id model-entries)))
-      (search.db/insert-rows! table entries))))
+(defmethod specialization/batch-upsert! :h2
+  ([table entries] (specialization/batch-upsert! nil table entries))
+  ([conn table entries]
+   ;; it's in memory, let's just do it quick and dirty (HoneySQL can't speak MERGE WITH)
+   ;; TODO just generate raw SQL
+   (locking upsert-lock
+     (when (seq entries)
+       (doseq [[model model-entries] (group-by :model entries)]
+         (specialization/delete-rows! conn table model (map :model_id model-entries)))
+       (search.db/insert-rows! conn table entries)))))
 
 (defn- wildcard-tokens [search-term]
   (->> (str/split search-term #"\s+")

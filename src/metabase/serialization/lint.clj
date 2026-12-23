@@ -72,7 +72,8 @@
 
 (defn lint-all
   "Checks the entities with the `[model ref]` keys `ks`, which `read-batch` reads as for
-  [[metabase.serialization.load/load-all]], without loading them. Returns `{:errors [[k e] ...] :warnings [[k e] ...]}`.
+  [[metabase.serialization.load/load-all]], without loading them. The entities with the keys `unchecked-ks` exist, so
+  a reference to one is no error, but they are not read. Returns `{:errors [[k e] ...] :warnings [[k e] ...]}`.
 
   Errors:
 
@@ -87,9 +88,9 @@
 
   - [[serialization.error/missing-entity-error]]: the entity refers to a Database, Table or Field that is not among the
     entities. Only the outermost missing one is reported."
-  [ks read-batch]
+  [ks read-batch unchecked-ks]
   (let [invalid (into [] (keep (fn [k] (some->> (lint-entity k read-batch) (vector k)))) ks)
-        exists? (into #{} (map first) invalid)
+        exists? (into (set unchecked-ks) (map first) invalid)
         valid   (remove exists? ks)
         missing (into {} (remove (comp exists? key)) (missing-references valid read-batch))
         lint    (fn [reported?]

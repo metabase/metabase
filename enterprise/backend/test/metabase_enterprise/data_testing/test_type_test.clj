@@ -2,7 +2,7 @@
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [malli.core :as mc]
-   [metabase-enterprise.data-testing.models]
+   [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.action-test]
    [metabase-enterprise.data-testing.models.card-test]
    [metabase-enterprise.data-testing.models.measure-test]
@@ -35,6 +35,20 @@
                                                                               [model :can_query]))))))
       (testing "names how to find the subjects with no saved test"
         (is (ifn? untested))))))
+
+(deftest subject-keys-test
+  (let [saved-test-specs (into []
+                               (map (comp data-testing.models/saved-test-spec
+                                          :model
+                                          data-testing.test-type/spec))
+                               (mc/children (mr/resolve-schema ::data-testing.schema/test-type)))]
+    (doseq [{:keys [test-type subject-key]} saved-test-specs]
+      (testing test-type
+        (testing "names the column of a saved test that holds its subject's id"
+          (is (keyword? subject-key)))))
+    (testing "premise: a segment test and a measure test name the model of their subject"
+      (is (= #{:model/Segment :model/Measure}
+             (into #{} (keep :table-subject-model) saved-test-specs))))))
 
 (deftest unknown-test-type-has-no-spec-test
   (is (nil? (data-testing.test-type/spec :no-such-test-type))))

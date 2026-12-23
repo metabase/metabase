@@ -48,8 +48,9 @@ export const onUpdateVisualizationSettings =
     await dispatch(
       updateQuestion(question.updateSettings(settings), {
         shouldUpdateUrl: isEditable,
-        // A saved question keeps its history entry when an edit creates an ad hoc question.
+        // A saved question keeps its browser history entry when an edit creates an ad hoc question.
         ...(isAutomatic && !question.isSaved() && { replaceState: true }),
+        history: isAutomatic ? "skip" : "record",
       }),
     );
   };

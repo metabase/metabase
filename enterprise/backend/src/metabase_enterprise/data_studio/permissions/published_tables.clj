@@ -24,6 +24,13 @@
                       [table-id :query-builder])))
             table-id->collection-id))))
 
+(defenterprise published-table-collection-ids
+  "The Collection id of each published Table among `table-ids`, as `{table-id collection-id}`."
+  :feature :library
+  [table-ids]
+  (when (seq table-ids)
+    (data-studio.db/published-table-collection-ids (vec table-ids))))
+
 (defenterprise user-has-any-published-table-permission?
   "Returns true if user has access to any published table via collection permissions."
   :feature :library

@@ -308,6 +308,13 @@
    sql    :- :string]
   (sql-parsing/unparsed-commands (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
 
+(mu/defn statement-types :- [:sequential :string]
+  "The sqlglot expression type of each statement in `sql`, in order, such as `\"Select\"`, `\"Insert\"` and
+  `\"Drop\"`. See [[metabase.sql-parsing.core/statement-types]]."
+  [driver :- :keyword
+   sql    :- :string]
+  (sql-parsing/statement-types (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
+
 (mu/defn referenced-tables-raw-with-catalog :- [:sequential ::table-spec]
   "The table references in `sql-str`, each with the catalog written before its schema under `:db`, nil when none is
   written. Names are as written, as [[referenced-tables-raw]] gives them. Parses with sqlglot whatever the parser

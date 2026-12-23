@@ -668,10 +668,21 @@ When a schema is used in 2+ places or has a name worth documenting, extract it i
 
 `mr/def` keys are always `::namespaced` keywords; downstream callers reference via the fully-qualified keyword. Single-use schemas stay inline in the `mu/defn`'s `:-` annotation — no need to extract.
 
-**Never bind a schema to a var with plain `def`** (`(def Foo [:map …])`). A named schema always goes through
-`mr/def` with a `::qualified` keyword, and other schemas reference it by that keyword, not by var. This holds in
-`dev/` and research code too: registered schemas resolve through the default registry, get cached validators and
-explainers, and `mr/def` takes a docstring.
+**Never bind a schema to a var with plain `def`** (`(def Foo [:map …])`). A named schema always goes through `mr/def`
+with a `::qualified` keyword, and other schemas reference it by that keyword, bare or in `[:ref ::x]` (see below), not
+by var. This holds in `dev/` and research code too: registered schemas resolve through the default registry, get
+cached validators and explainers, and `mr/def` takes a docstring.
+
+### Big or recursive schemas: refer with `[:ref ::x]`
+
+Inside another schema, use `[:ref ::x]` when `::x` is recursive, or when a large schema repeats across `:map`
+keys or `:multi` branches.
+
+A bare keyword compiles its own copy of the schema it names, and `:map` and `:multi` compile every child up front, so
+the copies multiply. A ref compiles on first use, and nested refs to the same schema reuse it.
+
+- Inside `:cat` or `:*`, write `[:schema [:ref ::x]]`. Malli rejects a bare `:ref` there.
+- Small leaf schemas, and a return or fixed-argument annotation that is only `:- ::x` (already a ref), can stay bare.
 
 ### Decoders — `mr/cached` + `mr/explain`, not a `def`'d `mc/coercer`
 
@@ -755,7 +766,7 @@ Other useful map ops:
 - **`(set! *warn-on-reflection* true)` missing from a file that does Java interop, or present in one that does not** — the line is there to surface reflective calls, so it follows the interop, not the convention of neighbouring files. In `.cljc`, it is `#?(:clj (set! *warn-on-reflection* true))` when a `:clj` branch does interop. See the `*warn-on-reflection*` paragraph under "Code Organization".
 - **`(ns … (:require [a :as a] [b :as b]))` on one line; `(:import java.io.File java.net.URI)` bare** — both wrong shapes. Requires one per line under `:require`, imports as `(Package Class)` lists.
 - **Inventing a fresh `:as` alias for `metabase.util`, `metabase.util.malli`, `metabase.util.log`, `java-time.api`, etc.** — use the canonical alias (see the table in Style Conventions). Mixing aliases makes `grep`-based discovery worse.
-- **`(def Foo [:map …])` for a Malli schema** — `(mr/def ::foo "doc" [:map …])` and reference it as `::foo`, even in `dev/`. See "Schemas".
+- **`(def Foo [:map …])` for a Malli schema** — `(mr/def ::foo "doc" [:map …])` and reference it by keyword, even in `dev/`. See "Schemas".
 - **`(def decode (mc/decoder ::foo xf))` or `mc/coercer`** — build the decoder inside the fn with `(mr/cached ::key ::foo #(mc/decoder ::foo xf))` and validate with `mr/explain`. See "Decoders".
 
 ## When in doubt

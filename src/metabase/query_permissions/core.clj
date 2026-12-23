@@ -20,6 +20,7 @@
   has-perm-for-query?
   merge-resolved-source-ids
   native-query-database-ids
+  native-query-database-ids-for-groups
   perms-exception
   queryable-table-ids
   query->resolved-source-ids
