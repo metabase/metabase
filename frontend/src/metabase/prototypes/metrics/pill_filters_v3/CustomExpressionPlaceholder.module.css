@@ -1,0 +1,53 @@
+.box {
+  display: flex;
+  align-items: stretch;
+  height: 4rem;
+  border: 0.5px solid var(--mb-color-border-neutral-strongest);
+  border-radius: var(--mantine-radius-xs);
+  overflow: hidden;
+}
+
+.modes {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 2rem;
+}
+
+.mode {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 2rem;
+  border-right: 0.5px solid var(--mb-color-border-neutral-strongest);
+  background: var(--mb-color-background_surface-secondary);
+  color: var(--mb-color-text-secondary);
+}
+
+.mode + .mode {
+  border-top: 0.5px solid var(--mb-color-border-neutral-strongest);
+}
+
+.active {
+  border-right-color: transparent;
+  background: var(--mb-color-background_surface-primary);
+  color: var(--mb-color-icon-brand);
+}
+
+.input {
+  flex: 1;
+  align-self: center;
+  padding: 0 var(--mantine-spacing-md);
+  color: var(--mb-color-text-disabled);
+}
+
+.key {
+  padding: 0 0.3rem;
+  border-radius: var(--mantine-radius-xs);
+  background: var(--mb-color-background_surface-secondary);
+  font-size: var(--mantine-font-size-sm);
+}
+
+.optionsGroupLabel {
+  display: none;
+}

@@ -43,6 +43,7 @@ describe("getAppSwitcherApps", () => {
       { id: "data-studio", url: "/data-studio" },
       { id: "monitor", url: "/monitor" },
       { id: "embedding-hub", url: "/embedding" },
+      { id: "prototypes", url: "/prototypes" },
     ]);
   });
 
@@ -58,6 +59,7 @@ describe("getAppSwitcherApps", () => {
       "main",
       "data-studio",
       "monitor",
+      "prototypes",
     ]);
   });
 });

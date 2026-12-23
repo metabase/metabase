@@ -1,0 +1,70 @@
+.controls {
+  position: fixed;
+  bottom: 1.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+}
+
+.controls[data-raised="true"] {
+  bottom: 5rem;
+}
+
+.bar {
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: 999px;
+  background-color: var(--mb-color-background_surface-primary);
+  box-shadow: 0 2px 8px var(--mb-color-shadow-default);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.option {
+  border-radius: 999px;
+  color: var(--mb-color-text-secondary);
+  white-space: nowrap;
+}
+
+.option:hover {
+  color: var(--mb-color-text-primary);
+}
+
+.selected {
+  background-color: var(--mb-color-background_surface-secondary);
+  color: var(--mb-color-text-primary);
+}
+
+.ball {
+  --ball-size: 2.5rem;
+
+  position: fixed;
+  right: 1.5rem;
+  bottom: 1.5rem;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ball-size);
+  height: var(--ball-size);
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: 50%;
+  background-color: var(--mb-color-background_surface-primary);
+  box-shadow: 0 2px 8px var(--mb-color-shadow-default);
+  cursor: grab;
+  touch-action: none;
+}
+
+.ball[data-raised="true"] {
+  bottom: 5rem;
+}
+
+/* Clamped here, so the ball stays reachable when the window shrinks. */
+.ball[data-moved="true"] {
+  inset: clamp(0.5rem, var(--ball-y), calc(100vh - var(--ball-size) - 0.5rem))
+    auto auto
+    clamp(0.5rem, var(--ball-x), calc(100vw - var(--ball-size) - 0.5rem));
+}
+
+.ball[data-dragging="true"] {
+  cursor: grabbing;
+}

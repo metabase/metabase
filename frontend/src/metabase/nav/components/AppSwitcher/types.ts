@@ -5,7 +5,8 @@ type CurrentApp =
   | "admin"
   | "data-studio"
   | "monitor"
-  | "embedding-hub";
+  | "embedding-hub"
+  | "prototypes";
 
 export type AppSwitcherApp = {
   id: CurrentApp;

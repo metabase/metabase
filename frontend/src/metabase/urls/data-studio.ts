@@ -316,6 +316,10 @@ export function dataStudioMetricDependencies(cardId: CardId) {
   return `${dataStudioMetric(cardId)}/dependencies`;
 }
 
+export function dataStudioMetricTree(cardId: CardId) {
+  return `${dataStudioMetric(cardId)}/metric-tree`;
+}
+
 export function dataStudioMetricHistory(cardId: CardId) {
   return `${dataStudioMetric(cardId)}/history`;
 }

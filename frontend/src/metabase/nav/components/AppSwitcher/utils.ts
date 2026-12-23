@@ -25,6 +25,10 @@ export function getCurrentApp(pathname: string): AppSwitcherApp["id"] {
       (path) => path.startsWith(Urls.embeddingHub()),
       () => "embedding-hub",
     )
+    .when(
+      (path) => path.startsWith("/prototypes"),
+      () => "prototypes",
+    )
     .otherwise(() => "main");
 }
 
@@ -85,6 +89,14 @@ export function getAppSwitcherApps({
       url: Urls.embeddingHub(),
       icon: "embed",
       isVisible: canAccessEmbeddingHub,
+    },
+    // DSN-785 throwaway prototyping canvas; this branch never merges
+    {
+      id: "prototypes",
+      name: t`Prototypes`,
+      url: "/prototypes",
+      icon: "palette",
+      isVisible: true,
     },
   ] satisfies (AppSwitcherApp & { isVisible: boolean })[];
 

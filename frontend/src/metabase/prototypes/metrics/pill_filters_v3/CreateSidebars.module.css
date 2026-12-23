@@ -1,0 +1,64 @@
+.sidePanel {
+  border-left: 1px solid var(--mb-color-border-neutral);
+}
+
+/* V8 beside chart: a card, like the chart's. */
+.besideChart {
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-xxs);
+  overflow: hidden;
+}
+
+/* Right of the chart: About's width, wider while a panel is there. */
+.besideChartColumn {
+  flex: 0 0 360px;
+  min-width: 0;
+  transition: flex-basis 200ms ease-out;
+
+  &.wide {
+    flex-basis: 480px;
+  }
+}
+
+/* V9: nothing there until a panel opens. Closed, it also hides the row's gap;
+   the panel keeps its width, so its content doesn't reflow as it slides open. */
+.sliding {
+  flex-basis: 0;
+  margin-left: calc(-1 * var(--mantine-spacing-lg));
+  overflow: hidden;
+  transition:
+    flex-basis 200ms ease-out,
+    margin-left 200ms ease-out;
+
+  &.wide {
+    margin-left: 0;
+  }
+
+  & > * {
+    width: 480px;
+  }
+}
+
+/* V9: the panel's corners match the cards beside it. */
+.sliding .besideChart {
+  border-radius: var(--mantine-radius-sm);
+}
+
+.fadeIn {
+  animation: fade-in 200ms ease-out;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .besideChartColumn,
+  .sliding,
+  .fadeIn {
+    transition: none;
+    animation: none;
+  }
+}

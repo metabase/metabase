@@ -1,0 +1,10 @@
+/* Edge to edge: undoes PageContainer's padding, which `bottom` counts from too. */
+.bottomBar {
+  position: sticky;
+  bottom: -2rem;
+  z-index: 3;
+  margin: auto -3.5rem -2rem;
+  padding: 0.5rem 3.5rem;
+  background: var(--mb-color-background_page-primary);
+  border-top: 1px solid var(--mb-color-border-neutral);
+}
