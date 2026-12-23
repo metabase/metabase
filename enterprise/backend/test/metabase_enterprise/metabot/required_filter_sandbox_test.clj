@@ -8,11 +8,11 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.mcp.v2.queries :as v2.queries]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.browse :as tools.browse]
-   ;; Register the MCP tool these tests call.
+   ;; Register the MCP tools these tests call.
+   [metabase.mcp.v2.tools.query]
    [metabase.mcp.v2.tools.visualize]
    [metabase.metabot.test-util :as metabot.tu]
    [metabase.metabot.tools.construct :as construct]
@@ -24,7 +24,7 @@
 
 (set! *warn-on-reflection* true)
 
-(comment metabase.mcp.v2.tools.visualize/keep-me)
+(comment metabase.mcp.v2.tools.query/keep-me metabase.mcp.v2.tools.visualize/keep-me)
 
 (use-fixtures :once (fixtures/initialize :db :web-server :test-users))
 
@@ -97,27 +97,41 @@
                :source-table [db-name "PUBLIC" "ORDERS"]
                :limit        5}]})
 
+(def ^:private hidden-violation-message
+  "Queries on Orders need a filter on a column you cannot access.")
+
 (deftest ^:synchronized sandboxed-required-field-gets-no-default-filter-test
   (met/with-gtaps! {:gtaps {:orders {:query (orders-without-created-at)}}}
     (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
                        :required_filter_default  {:type "relative-date" :value -30 :unit "day"}})
     ;; the sandbox runs on a copy of the Database, which has the name of the original
     (t2/update! :model/Database :id (mt/id) {:name "Sandboxed copy"})
-    (testing "construct_notebook_query adds no filter, and the query the model reads back does not name created_at"
-      (let [{:keys [query query-json]} (:structured-output
-                                        (mt/with-current-user (mt/user->id :rasta)
-                                          (metabot.tu/call-tool construct/construct-notebook-query-tool
-                                                                {:query (agent-orders-query "Sandboxed copy")})))]
-        (is (empty? (lib/filters query)))
-        (is (not (str/includes? (pr-str query-json) "CREATED_AT")))))
-    (testing "visualize_query stores a query with no filter"
-      (let [session-id (str (random-uuid))
-            stored     (mt/with-current-user (mt/user->id :rasta)
-                         (let [outcome (registry/call-tool v2.tu/all-scopes session-id "visualize_query"
-                                                           {:query (agent-orders-query "Sandboxed copy")}
-                                                           {:supports-mcp-ui? true})]
-                           (:query (v2.queries/resolve-query-handle! session-id (mt/user->id :rasta)
-                                                                     (-> outcome :result :structuredContent
-                                                                         :query_handle)))))]
-        (is (some? stored))
-        (is (empty? (lib/filters (lib/query (lib-be/application-database-metadata-provider (mt/id)) stored))))))))
+    (testing "construct_notebook_query rejects without naming created_at"
+      (let [failure (mt/with-current-user (mt/user->id :rasta)
+                      (metabot.tu/tool-failure construct/construct-notebook-query-tool
+                                               {:query (agent-orders-query "Sandboxed copy")}))]
+        (is (= {:class :recoverable
+                :code  :metabase.metabot.tools.recoverable.pipeline/missing-required-filter
+                :text  (str hidden-violation-message
+                            "\nThe user cannot start a new query from this table because they cannot access "
+                            "the required filter column. Use saved questions or models built on this table instead.")}
+               failure))))
+    (testing "visualize_query rejects without minting a handle or naming created_at"
+      (let [outcome (mt/with-current-user (mt/user->id :rasta)
+                      (registry/call-tool v2.tu/all-scopes (str (random-uuid)) "visualize_query"
+                                          {:query (agent-orders-query "Sandboxed copy")}
+                                          {:supports-mcp-ui? true}))
+            text    (-> outcome :result :content first :text)]
+        (is (true? (-> outcome :result :isError)))
+        (is (nil? (-> outcome :result :structuredContent :query_handle)))
+        (is (str/includes? text hidden-violation-message))
+        (is (not (re-find #"(?i)created" text)))))
+    (testing "execute_query(validate_only=true) rejects without minting a handle or naming created_at"
+      (let [outcome (mt/with-current-user (mt/user->id :rasta)
+                      (registry/call-tool v2.tu/all-scopes (str (random-uuid)) "execute_query"
+                                          {:query         (agent-orders-query "Sandboxed copy")
+                                           :validate_only true}))
+            text    (-> outcome :result :content first :text)]
+        (is (true? (-> outcome :result :isError)))
+        (is (str/includes? text hidden-violation-message))
+        (is (not (re-find #"(?i)created" text)))))))
