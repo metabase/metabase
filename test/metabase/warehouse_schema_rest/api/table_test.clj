@@ -2227,11 +2227,19 @@
         (is (= unix-id (user-table-fn :required_filter_field_id table-id)))))))
 
 (deftest required-filter-default-redacted-for-sensitive-and-inactive-fields-test
-  (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id)}
-                 :model/Field {text-id :id}  {:table_id table-id :base_type :type/Text :effective_type :type/Text}]
+  (mt/with-temp [:model/Table {table-id :id}       {:db_id (mt/id)}
+                 :model/Field {pk-id :id}          {:table_id table-id :base_type :type/Integer :semantic_type :type/PK}
+                 :model/Field {text-id :id}        {:table_id table-id :base_type :type/Text :effective_type :type/Text}
+                 :model/Table {other-table-id :id} {:db_id (mt/id)}
+                 :model/Field {_fk-id :id}         {:table_id           other-table-id
+                                                    :base_type          :type/Integer
+                                                    :semantic_type      :type/FK
+                                                    :fk_target_field_id pk-id}]
     (let [secret-default {:type "filter" :operator "=" :args ["VIP-secret-account-123"]}
           table-path     (str "table/" table-id)
           qm-path        (str table-path "/query_metadata")
+          fks-path       (str table-path "/fks")
+          related-path   (str "table/" other-table-id "/related")
           db-meta-path   (str "database/" (mt/id) "/metadata")]
       (mt/user-http-request :crowberto :put 200 table-path {:required_filter_field_id text-id
                                                             :required_filter_default  secret-default})
@@ -2243,10 +2251,22 @@
           (is (nil? (:required_filter_default (mt/user-http-request :rasta :get 200 qm-path))))
           (let [db-table (some #(when (= table-id (:id %)) %)
                                (:tables (mt/user-http-request :rasta :get 200 db-meta-path)))]
-            (is (nil? (:required_filter_default db-table)))))
+            (is (nil? (:required_filter_default db-table))))
+          (let [fks (mt/user-http-request :rasta :get 200 fks-path)]
+            (is (seq fks))
+            (is (every? #(nil? (get-in % [:destination :table :required_filter_default])) fks)))
+          (let [related       (mt/user-http-request :rasta :get 200 related-path)
+                related-table (some #(when (= table-id (:id %)) %) (:linking-to related))]
+            (is (some? related-table))
+            (is (nil? (:required_filter_default related-table)))))
         (testing (str "when the required field becomes " label ", admins still see the stored default")
           (is (= secret-default (:required_filter_default (mt/user-http-request :crowberto :get 200 table-path))))
-          (is (= secret-default (:required_filter_default (mt/user-http-request :crowberto :get 200 qm-path)))))))))
+          (is (= secret-default (:required_filter_default (mt/user-http-request :crowberto :get 200 qm-path))))
+          (let [fks (mt/user-http-request :crowberto :get 200 fks-path)]
+            (is (every? #(= secret-default (get-in % [:destination :table :required_filter_default])) fks)))
+          (let [related       (mt/user-http-request :crowberto :get 200 related-path)
+                related-table (some #(when (= table-id (:id %)) %) (:linking-to related))]
+            (is (= secret-default (:required_filter_default related-table)))))))))
 
 (deftest required-filter-update-after-field-deleted-test
   (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id)}
