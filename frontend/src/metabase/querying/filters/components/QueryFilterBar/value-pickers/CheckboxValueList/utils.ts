@@ -15,12 +15,17 @@ type CheckboxValueListState = {
   isSelectedAllIndeterminate: boolean;
 };
 
-const getVisibleItems = (items: CheckboxValueItem[]): CheckboxValueItem[] => {
-  const firstUncheckedItems = new Set(
-    items.filter(({ isChecked }) => !isChecked).slice(0, VALUES_LIMIT),
+const getVisibleItems = (
+  items: CheckboxValueItem[],
+  pinnedValues: ReadonlySet<string>,
+): CheckboxValueItem[] => {
+  const firstUnpinnedItems = new Set(
+    items
+      .filter(({ value }) => !pinnedValues.has(value))
+      .slice(0, VALUES_LIMIT),
   );
   return items.filter(
-    (item) => item.isChecked || firstUncheckedItems.has(item),
+    (item) => pinnedValues.has(item.value) || firstUnpinnedItems.has(item),
   );
 };
 
@@ -28,6 +33,7 @@ export const getListState = (
   options: readonly CheckboxValueOption[],
   selectedValues: readonly string[],
   initialValues: readonly string[],
+  pinnedValues: ReadonlySet<string>,
   query: string,
 ): CheckboxValueListState => {
   const optionsByValue = new Map(
@@ -54,7 +60,7 @@ export const getListState = (
 
   return {
     items,
-    visibleItems: getVisibleItems(items),
+    visibleItems: getVisibleItems(items, pinnedValues),
     hasItems: items.length > 0,
     isSearching: search !== "",
     isSelectedAll,

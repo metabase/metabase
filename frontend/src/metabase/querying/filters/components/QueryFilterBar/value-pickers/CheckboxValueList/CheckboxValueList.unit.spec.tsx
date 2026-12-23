@@ -346,6 +346,31 @@ describe("CheckboxValueList", () => {
       );
     });
 
+    it("keeps an unchecked value in the list", () => {
+      const { update } = setup({ options: MANY_OPTIONS });
+
+      update({ selectedValues: ["500"] });
+      update({ selectedValues: [] });
+
+      expect(
+        screen.getByRole("option", { name: "Company 500" }),
+      ).not.toBeChecked();
+    });
+
+    it("toggles the same value again on the second Enter", () => {
+      const { onChange, pressKey, update } = setup({ options: MANY_OPTIONS });
+      update({ selectedValues: ["500", "999"] });
+
+      pressKey("ArrowUp");
+      pressKey("ArrowUp");
+      pressKey("Enter");
+      expect(onChange).toHaveBeenLastCalledWith(["999"]);
+      update({ selectedValues: ["999"] });
+
+      pressKey("Enter");
+      expect(onChange).toHaveBeenLastCalledWith(["999", "500"]);
+    });
+
     it("shows Select all only when every value fits", () => {
       const { update } = setup({
         options: MANY_OPTIONS.slice(0, VALUES_LIMIT),

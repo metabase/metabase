@@ -131,6 +131,20 @@ const getRowCount = (
   };
 };
 
+const usePinnedValues = (
+  selectedValues: readonly string[],
+): ReadonlySet<string> => {
+  const [pinnedValues, setPinnedValues] = useState<ReadonlySet<string>>(
+    new Set(selectedValues),
+  );
+  if (selectedValues.every((value) => pinnedValues.has(value))) {
+    return pinnedValues;
+  }
+  const newPinnedValues = new Set([...pinnedValues, ...selectedValues]);
+  setPinnedValues(newPinnedValues);
+  return newPinnedValues;
+};
+
 /** A multi-select checkbox list without its own input */
 export const CheckboxValueList = ({
   options,
@@ -145,6 +159,7 @@ export const CheckboxValueList = ({
 }: CheckboxValueListProps) => {
   const store = useCombobox();
   const [initialValues] = useState(selectedValues);
+  const pinnedValues = usePinnedValues(selectedValues);
   const {
     items,
     visibleItems,
@@ -152,7 +167,7 @@ export const CheckboxValueList = ({
     isSearching,
     isSelectedAll,
     isSelectedAllIndeterminate,
-  } = getListState(options, selectedValues, initialValues, query);
+  } = getListState(options, selectedValues, initialValues, pinnedValues, query);
 
   const { selectOption, resetSelectedOption } = store;
 
