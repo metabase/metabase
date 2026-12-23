@@ -3,6 +3,9 @@ import type { EmbeddingType } from "metabase-types/api";
 export const STATIC_LEGACY_EMBEDDING_TYPE: EmbeddingType = "static-legacy";
 export const GUEST_EMBED_EMBEDDING_TYPE: EmbeddingType = "guest-embed";
 
+export const GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATH =
+  "/api/ee/custom-viz-plugin/guest";
+
 /**
  * URL query param used to signal that a sub-flow (dashboard editing,
  * database connection, xray picker) was entered from the embedding setup

@@ -438,13 +438,16 @@ Metabase runs plugin code in an isolated sandbox, so a visualization works only 
 - **Device and credential APIs**: clipboard, geolocation, camera and microphone, service workers, the Credentials and Permissions APIs, USB, Bluetooth, HID, serial, WebXR, and Web Share.
 - **Browser UI**: `window.open`, dialogs (`alert`, `confirm`, `prompt`, `print`), notifications, modal dialogs, fullscreen, and payment requests.
 - **Navigation and the rest of the app**: history changes, the host page's URL and referrer, and any DOM outside the plugin's own container.
+- **Page-wide events**: listening for typing, clipboard, `storage`, or `message` events on `window` or `document`. You can still listen for events on elements that your visualization creates. A library that needs `message` events while it loads, such as JSZip, stops your visualization from loading.
 - **Unsafe DOM and timing APIs**: `document.write`, `execCommand`, constructable stylesheets, raw HTML parsers (`DOMParser`, `setHTMLUnsafe`, `XSLTProcessor`), and resource-timing APIs that expose other requests the page has made.
 
-### Custom visualizations only work in authenticated embeds
+### Custom visualizations in embeds
 
 [Modular embeds](../embedding/modular-embedding.md) can render custom visualizations when you allowlist them with the `allowedCustomVisualizations` setting, both with web components and with the [React SDK](../embedding/sdk/introduction.md). See [Custom visualizations in embeds](../embedding/custom-visualizations.md).
 
-In [guest embeds](../embedding/introduction.md) and [public links](../embedding/public-links.md), any question that uses a custom visualization falls back to the default visualization for the query's results.
+In [guest embeds](../embedding/introduction.md), only the custom visualizations that the embedded question or dashboard uses can load, and they must be in the allowlist too. Custom visualization icons and bundles served from a dev server don't load for guests.
+
+In [public links](../embedding/public-links.md) and static embeds, any question that uses a custom visualization falls back to the default visualization for the query's results.
 
 ### Custom visualizations don't render in exports and subscriptions
 
