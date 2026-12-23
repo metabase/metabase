@@ -22,6 +22,7 @@ import type { CardId } from "metabase-types/api";
 import { useMetricsViewerContext } from "../../context";
 
 import S from "./MetricsViewerVisualization.module.css";
+import { RequiredFilterPrompts } from "./RequiredFilterPrompts";
 
 type MetricsViewerVisualizationProps = {
   onBrush?: OnBrush;
@@ -88,7 +89,7 @@ export function MetricsViewerVisualization({
   }
 
   if (rawSeries.length === 0) {
-    return null;
+    return <RequiredFilterPrompts isInPlaceOfChart />;
   }
 
   const hasNoResults = rawSeries.every((series) =>
@@ -97,14 +98,17 @@ export function MetricsViewerVisualization({
 
   if (hasNoResults) {
     return (
-      <Center h="100%">
-        <ErrorMessage
-          type="noRows"
-          title={t`No results`}
-          message={t`This may be the answer you're looking for. If not, try removing or changing your filters to make them less specific.`}
-          action={null}
-        />
-      </Center>
+      <>
+        <RequiredFilterPrompts />
+        <Center h="100%">
+          <ErrorMessage
+            type="noRows"
+            title={t`No results`}
+            message={t`This may be the answer you're looking for. If not, try removing or changing your filters to make them less specific.`}
+            action={null}
+          />
+        </Center>
+      </>
     );
   }
 
@@ -114,6 +118,7 @@ export function MetricsViewerVisualization({
 
   return (
     <Flex ref={ref} direction="column" flex="1 0 auto" gap="sm">
+      <RequiredFilterPrompts />
       {rawSeries.length > 1 &&
       !DISPLAY_TYPE_REGISTRY[dimensionBreakout.display]
         .supportsMultipleSeries ? (

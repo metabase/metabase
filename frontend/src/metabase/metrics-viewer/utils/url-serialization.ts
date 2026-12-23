@@ -94,6 +94,12 @@ export function applySerializedDefinitionInfo(
   }
 
   if (filters) {
+    // The serialized filters replace the ones the definition starts with.
+    for (const clause of LibMetric.filters(result)) {
+      if (!LibMetric.isSegmentFilter(clause)) {
+        result = LibMetric.removeClause(result, clause);
+      }
+    }
     for (const filter of filters) {
       const dimension = findFilterDimensionById(result, filter.dimensionId);
       if (dimension) {
@@ -136,7 +142,11 @@ function serializeSubToken(
     if (!serializedSource) {
       return { type: "metric", sourceId: token.sourceId };
     }
-    const annotatedSource = annotateSource(serializedSource, effectiveEntry);
+    const annotatedSource = annotateSource(
+      serializedSource,
+      effectiveEntry,
+      definitions[token.sourceId]?.definition,
+    );
     return {
       type: "metric",
       sourceId: token.sourceId,
@@ -332,6 +342,7 @@ export function deserializeDimensionBreakout(
 function annotateSource(
   source: SerializedSource,
   entry: MetricsViewerDefinitionEntry,
+  startingDefinition: MetricDefinition | null | undefined,
 ): SerializedSource {
   if (!entry.definition) {
     return source;
@@ -378,7 +389,12 @@ function annotateSource(
   }
 
   const definitionFilters = extractDefinitionFilters(entry.definition);
-  if (definitionFilters.length > 0) {
+  const hasRemovedFilters =
+    definitionFilters.length === 0 &&
+    startingDefinition != null &&
+    extractDefinitionFilters(startingDefinition).length > 0;
+  // An empty list keeps a removed filter from coming back when the URL loads.
+  if (definitionFilters.length > 0 || hasRemovedFilters) {
     source.filters = definitionFilters.map((filter) => ({
       dimensionId: filter.dimensionId,
       value: filter.value,
@@ -425,7 +441,13 @@ export function stateToSerializedState(
       if (!source) {
         continue;
       }
-      formulaEntities.push(annotateSource(source, effectiveEntry));
+      formulaEntities.push(
+        annotateSource(
+          source,
+          effectiveEntry,
+          state.definitions[entity.id]?.definition,
+        ),
+      );
     } else if (isExpressionEntry(entity)) {
       formulaEntities.push({
         type: "expression",

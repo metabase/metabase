@@ -4,6 +4,7 @@
   (:require
    [clojure.string :as str]
    [goog.object :as gobject]
+   [medley.core :as m]
    [metabase.lib-metric.clause :as lib-metric.clause]
    [metabase.lib-metric.core :as lib-metric]
    [metabase.lib-metric.definition :as lib-metric.definition]
@@ -14,6 +15,7 @@
    [metabase.lib-metric.projection :as lib-metric.projection]
    [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib-metric.types.isa :as types.isa]
+   [metabase.lib.core :as lib]
    [metabase.lib.field :as lib.field]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.util :as u]
@@ -214,6 +216,30 @@
                        (->metadata-provider definition)
                        {:lib/type :metadata/measure, :id #{measure-id}})))))
 
+(defn ^:export sourceMeasureHasRequiredFilter
+  "Whether the Table of the source measure has a required filter rule."
+  [definition]
+  (let [table-id (sourceMeasureTableId definition)]
+    (boolean
+     (and table-id
+          (:required-filter-field-id (lib.metadata.protocols/table (->metadata-provider definition) table-id))))))
+
+(defn ^:export sourceMeasureCreatedAt
+  "Get the creation timestamp of the source measure, or null if not measure-based."
+  [definition]
+  (when-let [measure-id (lib-metric.definition/source-measure-id definition)]
+    (:created-at (first (lib.metadata.protocols/metadatas
+                         (->metadata-provider definition)
+                         {:lib/type :metadata/measure, :id #{measure-id}})))))
+
+(defn ^:export toQuery
+  "The Lib query that a single-source Measure definition runs, on the Database of the Measure's Table."
+  [definition]
+  (assert-single-source! definition)
+  (lib/query (lib-metric/database-provider-for-table (:metadata-provider definition)
+                                                     (sourceMeasureTableId definition))
+             (:plan/mbql (lib-metric.definition/->query-plan definition))))
+
 (defn ^:export sourceInstances
   "Get expression leaf instances as JS arrays.
    Returns a JS array of ['metric'|'measure', {'lib/uuid': '...'}, id] arrays."
@@ -382,6 +408,17 @@
    (let [inst (->source-instance source-instance)
          uuid (lib-metric.definition/expression-leaf-uuid inst)]
      (lib-metric.filter/add-filter definition filter-clause uuid))))
+
+(defn ^:export dimensionForColumn
+  "The filterable dimension of a single-source definition that is mapped to `column` itself, not to the same field
+  reached over a foreign key. Null when there is none."
+  [definition column]
+  (assert-single-source! definition)
+  (m/find-first (fn [dimension]
+                  (let [[_tag opts field-id] (get-in dimension [:dimension-mapping :target])]
+                    (and (= field-id (:id column))
+                         (not (:source-field opts)))))
+                (lib-metric.filter/filterable-dimensions definition)))
 
 (defn ^:export filterableDimensionOperators
   "Get available filter operators for a dimension.
