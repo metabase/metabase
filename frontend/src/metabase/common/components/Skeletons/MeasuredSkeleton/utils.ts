@@ -35,14 +35,25 @@ const MEDIA_SELECTOR =
 
 const BORDER_SIDES = ["top", "right", "bottom", "left"] as const;
 
-/** Whether a computed color, like `rgba(0, 0, 255, 0)`, has no alpha. */
-function isTransparent(color: string): boolean {
+/**
+ * Whether a computed color has no alpha. Browsers write one as
+ * `rgba(0, 0, 255, 0)`, or as `color(srgb 0 0 1 / 0)` when it comes from
+ * `color-mix()` or another color space, where the alpha follows a slash.
+ */
+export function isTransparent(color: string): boolean {
   if (color === "transparent") {
     return true;
   }
-  const channels = color.match(/\(([^)]*)\)/)?.[1].split(/[\s,/]+/) ?? [];
+  const channels = color.match(/\(([^)]*)\)/)?.[1];
+  if (channels == null) {
+    return false;
+  }
+  if (channels.includes("/")) {
+    return parseFloat(channels.split("/")[1]) === 0;
+  }
+  const legacyChannels = channels.split(",");
 
-  return channels.length === 4 && parseFloat(channels[3]) === 0;
+  return legacyChannels.length === 4 && parseFloat(legacyChannels[3]) === 0;
 }
 
 /**
@@ -52,6 +63,10 @@ function isTransparent(color: string): boolean {
  * isn't seen as a surface.
  */
 function hasSurface(style: CSSStyleDeclaration, backdrop: string): boolean {
+  // It has no box to paint a background or border on
+  if (style.display === "contents") {
+    return false;
+  }
   const hasBorder = BORDER_SIDES.every((side) => {
     const borderStyle = style.getPropertyValue(`border-${side}-style`);
     const width = style.getPropertyValue(`border-${side}-width`);

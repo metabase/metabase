@@ -10,7 +10,7 @@ import {
   placeText,
   restoreLayout,
 } from "./test-utils";
-import { measureBones } from "./utils";
+import { isTransparent, measureBones } from "./utils";
 
 interface SetupOpts {
   /** The sample to measure. */
@@ -440,6 +440,51 @@ describe("measureBones", () => {
       const { covered } = measure();
 
       expect(covered).toEqual(new Set([pill]));
+    });
+
+    it("doesn't count an element without a box of its own as a surface", () => {
+      // `display: contents` paints no background, so there's nothing to cover
+      const { measure } = setup({
+        sample: (
+          <div
+            data-testid="wrapper"
+            style={{ display: "contents", backgroundColor: "rgb(0, 0, 255)" }}
+          >
+            Save
+          </div>
+        ),
+      });
+      placeText("Save", { left: 30, top: 28, width: 40, height: 16 });
+
+      const { bones, covered } = measure();
+
+      expect(bones).toEqual([expect.objectContaining({ left: 30, width: 40 })]);
+      expect(covered.size).toBe(0);
+    });
+  });
+
+  describe("isTransparent", () => {
+    it.each([
+      "transparent",
+      "rgba(0, 0, 255, 0)",
+      "rgba(0, 0, 0, 0)",
+      "color(srgb 0 0 1 / 0)",
+      "oklch(0.5 0.2 240 / 0)",
+    ])("reads %p as transparent", (color) => {
+      expect(isTransparent(color)).toBe(true);
+    });
+
+    it.each([
+      "rgb(0, 0, 0)",
+      "rgb(255, 128, 0)",
+      "rgba(0, 0, 255, 0.5)",
+      // An opaque color whose last channel is zero, as `color-mix()` computes to
+      "color(srgb 1 0.5 0)",
+      "color(srgb 0 0 0)",
+      "color(srgb 0 0 1 / 0.1)",
+      "oklch(0.5 0.2 0)",
+    ])("reads %p as a color that shows", (color) => {
+      expect(isTransparent(color)).toBe(false);
     });
   });
 
