@@ -32,6 +32,7 @@ export {
 export * from "./permissions";
 export * from "./security-center";
 export * from "./questions";
+export * from "./remote-sync";
 export * from "./timelines";
 export * from "./transforms";
 export * from "./utils";

@@ -1,0 +1,115 @@
+.diff {
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-sm);
+  overflow: hidden;
+}
+
+.header {
+  border-bottom: 1px solid var(--mb-color-border-neutral);
+  background-color: var(--mb-color-background_page-secondary);
+}
+
+.addedCount {
+  color: var(--mb-color-feedback-positive);
+}
+
+.removedCount {
+  color: var(--mb-color-feedback-negative);
+}
+
+.table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-family: var(--mb-default-monospace-font-family);
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--mb-color-text-primary);
+}
+
+.numberColumn {
+  width: 44px;
+}
+
+.markerColumn {
+  width: 24px;
+}
+
+.number {
+  padding: 0 10px;
+  text-align: right;
+  vertical-align: top;
+  color: var(--mb-color-text-secondary);
+  user-select: none;
+}
+
+.marker {
+  text-align: center;
+  vertical-align: top;
+  user-select: none;
+}
+
+.code {
+  padding-right: 10px;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.added {
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-feedback-positive) 14%,
+    transparent
+  );
+
+  &.number {
+    color: var(--mb-color-text-primary);
+    background-color: color-mix(
+      in srgb,
+      var(--mb-color-feedback-positive) 32%,
+      transparent
+    );
+  }
+}
+
+.removed {
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-feedback-negative) 12%,
+    transparent
+  );
+
+  &.number {
+    color: var(--mb-color-text-primary);
+    background-color: color-mix(
+      in srgb,
+      var(--mb-color-feedback-negative) 28%,
+      transparent
+    );
+  }
+}
+
+.empty {
+  background-color: var(--mb-color-background_page-secondary);
+}
+
+.expand {
+  width: 100%;
+  padding: 4px 12px;
+  text-align: center;
+  cursor: pointer;
+  font-family: var(--mb-default-font-family);
+  color: var(--mb-color-text-secondary);
+  background-color: var(--mb-color-background_surface-brand-subtle);
+
+  &:hover {
+    color: var(--mb-color-core-brand);
+    background-color: var(--mb-color-background_surface-brand-subtle-hover);
+  }
+}
+
+.movedPath {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

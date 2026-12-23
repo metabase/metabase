@@ -6,6 +6,7 @@ import { isLongSidebarItemName } from "../../utils";
 
 type SidebarItemNameTooltipProps = {
   itemName: string;
+  openDelay?: number;
   children: ReactElement<{ "aria-describedby"?: string }>;
 };
 
@@ -16,13 +17,14 @@ type SidebarItemNameTooltipProps = {
  */
 export function SidebarItemNameTooltip({
   itemName,
+  openDelay,
   children,
 }: SidebarItemNameTooltipProps) {
   if (!isLongSidebarItemName(itemName)) {
     return children;
   }
   return (
-    <Tooltip label={itemName} withArrow maw="65ch">
+    <Tooltip label={itemName} withArrow maw="65ch" openDelay={openDelay}>
       {/* The tooltip repeats the accessible name, so it mustn't also describe it. */}
       {cloneElement(children, { "aria-describedby": undefined })}
     </Tooltip>

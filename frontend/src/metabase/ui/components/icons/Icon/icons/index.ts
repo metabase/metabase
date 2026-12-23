@@ -106,6 +106,9 @@ import eye_outline_component from "./eye_outline.svg?component";
 import factory_component from "./factory.svg?component";
 import field_component from "./field.svg?component";
 import fields_component from "./fields.svg?component";
+import file_added_component from "./file_added.svg?component";
+import file_changed_component from "./file_changed.svg?component";
+import file_removed_component from "./file_removed.svg?component";
 import filter_component from "./filter.svg?component";
 import filter_plus_component from "./filter_plus.svg?component";
 import find_replace_component from "./find_replace.svg?component";
@@ -152,6 +155,8 @@ import join_right_outer_component from "./join_right_outer.svg?component";
 import key_component from "./key.svg?component";
 import label_component from "./label.svg?component";
 import layout_grid_component from "./layout_grid.svg?component";
+import layout_split_component from "./layout_split.svg?component";
+import layout_unified_component from "./layout_unified.svg?component";
 import ldap_component from "./ldap.svg?component";
 import learn_component from "./learn.svg?component";
 import lightbulb_component from "./lightbulb.svg?component";
@@ -409,6 +414,9 @@ export const Icons: Record<IconName, React.FC> = {
   eye_outline: eye_outline_component,
   factory: factory_component,
   field: field_component,
+  file_added: file_added_component,
+  file_changed: file_changed_component,
+  file_removed: file_removed_component,
   fields: fields_component,
   filter: filter_component,
   filter_plus: filter_plus_component,
@@ -457,6 +465,8 @@ export const Icons: Record<IconName, React.FC> = {
   key: key_component,
   label: label_component,
   layout_grid: layout_grid_component,
+  layout_split: layout_split_component,
+  layout_unified: layout_unified_component,
   ldap: ldap_component,
   learn: learn_component,
   lightbulb: lightbulb_component,
