@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import {
   setupCardEndpoints,
@@ -226,6 +227,42 @@ describe("Embed flow > custom visualizations", () => {
         "custom:thumbs",
       ]);
     });
+  });
+
+  it("stops allowing the custom visualizations of a guest dashboard in the preview after a change to a question that uses none", async () => {
+    const card = createMockCard({ id: 1, display: "table" });
+    setupCardEndpoints(card);
+    setupCardQueryMetadataEndpoint(card, createMockCardQueryMetadata());
+
+    setup({
+      modularEmbeddingEnabled: true,
+      dashboard: createMockDashboard({
+        id: 1,
+        enable_embedding: true,
+        dashcards: [
+          createMockDashboardCard({
+            id: 1,
+            card: createMockCard({ display: "custom:calendar" }),
+          }),
+        ],
+      }),
+      initialState: { isGuest: true },
+    });
+
+    await waitFor(() => {
+      expect(window.metabaseConfig?.allowedCustomVisualizations).toEqual([
+        "custom:calendar",
+      ]);
+    });
+
+    await userEvent.click(screen.getByRole("radio", { name: /Chart/ }));
+    await waitForRequestsToSettle();
+
+    expect(
+      fetchMock.callHistory.calls("path:/api/card/1").length,
+    ).toBeGreaterThan(0);
+    expect(window.metabaseConfig?.isGuest).toBe(true);
+    expect(window.metabaseConfig?.allowedCustomVisualizations).toBeUndefined();
   });
 
   it("allows the custom visualizations of a guest dashboard in the preview and in the copied code", async () => {
