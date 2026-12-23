@@ -10,6 +10,7 @@
    [metabase-enterprise.dependencies.models.dependency-status :as deps.dependency-status]
    [metabase-enterprise.dependencies.schema :as deps.schema]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
+   [metabase-enterprise.http-request.schema]
    [metabase-enterprise.sandbox.schema]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
@@ -65,7 +66,10 @@
    :segment-test   [:name :description :created_at :creator :creator_id :last_run :segment_id :segment]
    :measure-test   [:name :description :created_at :creator :creator_id :last_run :measure_id :measure]
    :action-test    [:name :description :created_at :creator :creator_id :last_run :action_id :action]
-   :test-fixture   [:name :created_at :creator :creator_id]})
+   :test-fixture   [:name :created_at :creator :creator_id]
+   :http-action-secret   [:name :created_at]
+   :http-action-variable [:name :created_at]
+   :http-action-service  [:name :created_at]})
 
 (mr/def ::data-value
   :metabase.util.malli/value)
@@ -83,7 +87,7 @@
   [:map-of
    [:enum :table :snippet :transform :dashboard :document :sandbox :segment :question :model :metric :measure :action
     :data-app :transform-test :question-test :model-test :metric-test :segment-test :measure-test :action-test
-    :test-fixture]
+    :test-fixture :http-action-service]
    ::deps.dependency-types/entity-id])
 
 (mr/def ::dependent-error
@@ -196,8 +200,8 @@
     [:type [:= :data-app]]
     [:data (fields-for :data-app)]]])
 
-(mu/defn- data-testing-entity :- vector?
-  "The schema of a node of the saved tests or test fixtures of `entity-type`."
+(mu/defn- plain-entity :- vector?
+  "The schema of a node of `entity-type` whose `:data` has the fields of its type only."
   [entity-type :- ::deps.dependency-types/dependency-types]
   [:merge ::base-entity
    [:map
@@ -205,12 +209,16 @@
     [:type [:= entity-type]]
     [:data (fields-for entity-type)]]])
 
-(mr/def ::transform-test-entity "A transform test node." (data-testing-entity :transform-test))
-(mr/def ::card-test-entity      "A card test node."      (data-testing-entity :card-test))
-(mr/def ::segment-test-entity   "A segment test node."   (data-testing-entity :segment-test))
-(mr/def ::measure-test-entity   "A measure test node."   (data-testing-entity :measure-test))
-(mr/def ::action-test-entity    "An action test node."   (data-testing-entity :action-test))
-(mr/def ::test-fixture-entity   "A test fixture node."   (data-testing-entity :test-fixture))
+(mr/def ::transform-test-entity "A transform test node." (plain-entity :transform-test))
+(mr/def ::card-test-entity      "A card test node."      (plain-entity :card-test))
+(mr/def ::segment-test-entity   "A segment test node."   (plain-entity :segment-test))
+(mr/def ::measure-test-entity   "A measure test node."   (plain-entity :measure-test))
+(mr/def ::action-test-entity    "An action test node."   (plain-entity :action-test))
+(mr/def ::test-fixture-entity   "A test fixture node."   (plain-entity :test-fixture))
+
+(mr/def ::http-action-secret-entity   "A secret node."   (plain-entity :http-action-secret))
+(mr/def ::http-action-variable-entity "A variable node." (plain-entity :http-action-variable))
+(mr/def ::http-action-service-entity  "A service node."  (plain-entity :http-action-service))
 
 (mr/def ::entity
   [:multi {:dispatch :type}
@@ -230,7 +238,10 @@
    [:segment-test   [:ref ::segment-test-entity]]
    [:measure-test   [:ref ::measure-test-entity]]
    [:action-test    [:ref ::action-test-entity]]
-   [:test-fixture   [:ref ::test-fixture-entity]]])
+   [:test-fixture   [:ref ::test-fixture-entity]]
+   [:http-action-secret   [:ref ::http-action-secret-entity]]
+   [:http-action-variable [:ref ::http-action-variable-entity]]
+   [:http-action-service  [:ref ::http-action-service-entity]]])
 
 (mr/def ::entity-data
   "The `:data` of an `::entity` as the helpers that filter and sort entities read it: the keys of `entity-keys`, each
@@ -267,7 +278,9 @@
    ::actions.schema/action
    :metabase.data-apps.schema/data-app
    ::data-testing.schema/saved-test.graph-node
-   ::data-testing.schema/test-fixture.graph-node])
+   ::data-testing.schema/test-fixture.graph-node
+   :metabase-enterprise.http-request.schema/secret
+   :metabase-enterprise.http-request.schema/variable])
 
 (mu/defn- entity-value :- ::entity
   [entity-type :- ::deps.dependency-types/dependency-types
@@ -312,7 +325,11 @@
    :segment-test   [:id :name :description :created_at :creator_id :segment_id]
    :measure-test   [:id :name :description :created_at :creator_id :measure_id]
    :action-test    [:id :name :description :created_at :creator_id :action_id]
-   :test-fixture   [:id :name :created_at :creator_id]})
+   :test-fixture   [:id :name :created_at :creator_id]
+   ;; never a secret's value
+   :http-action-secret   [:id :name :created_at]
+   :http-action-variable [:id :name :created_at]
+   :http-action-service  [:id :name :created_at]})
 
 (mr/def ::include-archived-items
   [:enum :exclude :all :only])
@@ -501,7 +518,8 @@
     ;; Like the data-app API, which gives a non-admin only an app's names.
     :data-app (cond->> entities
                 (not api/*is-superuser?*) (map #(select-keys % [:id :slug :name])))
-    :test-fixture (t2/hydrate entities :creator)))
+    :test-fixture (t2/hydrate entities :creator)
+    (:http-action-secret :http-action-variable :http-action-service) entities))
 
 (mu/defn- hydrate-entities :- [:sequential Entity]
   "`entities` of the entity type `entity-type`, hydrated with what the dependency graph responses show."

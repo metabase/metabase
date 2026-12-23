@@ -3,6 +3,7 @@
   (:require
    [metabase.actions.actions]
    [metabase.actions.args]
+   [metabase.actions.db]
    [metabase.actions.error]
    [metabase.actions.events]
    [metabase.actions.execution]
@@ -42,6 +43,8 @@
   action-arg-map-schema
   normalize-action-arg-map
   validate-inputs!]
+ [metabase.actions.db
+  http-actions]
  [metabase.actions.error
   incorrect-value-type
   violate-check-constraint

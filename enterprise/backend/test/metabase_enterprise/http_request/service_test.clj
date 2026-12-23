@@ -33,3 +33,10 @@
   (testing "what the schema refuses"
     (is (= #{[:request :method]} (problem-paths (assoc-in linear [:request :method] "GET"))))
     (is (= #{[:request]} (problem-paths (dissoc linear :request))))))
+
+(deftest ^:parallel names-test
+  (testing "the names a service lists or its request uses"
+    (is (= {:secrets #{"linear_api_key" "linear_other_key"} :variables #{"linear_api_url" "linear_region"}}
+           (service/names (-> linear
+                              (update :secrets conj {:name "linear_other_key"})
+                              (assoc-in [:request :headers :X-Region] "{{variables.linear_region}}")))))))

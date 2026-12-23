@@ -10,6 +10,7 @@
    [metabase-enterprise.http-request.service :as http-request.service]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
+   [metabase.dependencies.core :as dependencies]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
@@ -180,10 +181,15 @@
   (create-values! :model/HttpRequestVariable rows :event/http-request-variable-create))
 
 (def kinds
-  "The secrets and the variables: the model of each and its delete function."
+  "The secrets and the variables, each by the key of its names in what [[http-request.service/names]] answers: its
+  model and its write functions."
   {:secrets   {:model   :model/HttpRequestSecret
+               :create! create-http-request-secrets!
+               :update! update-http-request-secrets!
                :delete! delete-http-request-secrets!}
    :variables {:model   :model/HttpRequestVariable
+               :create! create-http-request-variables!
+               :update! update-http-request-variables!
                :delete! delete-http-request-variables!}})
 
 (defn- check-service-definitions
@@ -274,3 +280,50 @@
 
 (defmethod app-db-copy/spec :model/HttpRequestVariable [_model]
   {:skip? false})
+
+(defn- hydrate-service-dependencies
+  "`services` with, in their metadata, the ids of every secret and variable stored under each, used or not, read for
+  all of them at once."
+  [services]
+  (let [entity-ids   (mapv :entity_id services)
+        secret-ids   (http-request.db/value-ids-by-service :model/HttpRequestSecret entity-ids)
+        variable-ids (http-request.db/value-ids-by-service :model/HttpRequestVariable entity-ids)]
+    (mapv (fn [{:keys [entity_id] :as service}]
+            (vary-meta service assoc ::dependencies
+                       {:http-action-secret   (get secret-ids entity_id #{})
+                        :http-action-variable (get variable-ids entity_id #{})}))
+          services)))
+
+(defn- service-dependencies
+  "The dependencies of the hydrated `service`."
+  [service]
+  (::dependencies (meta service) {}))
+
+(defn- named-by-services
+  "The HTTP actions that may name one of `_services`, created services: every one of this worktree, as an action names
+  its service by entity id."
+  [_services]
+  {:action (http-request.db/http-action-ids)})
+
+(defn- named-by-values
+  "The services that `values`, created secrets or variables, are stored under, of every worktree, as every worktree
+  shares the secrets and variables of a service."
+  [values]
+  {:http-action-service (http-request.db/service-ids-of-any-worktree (vec (distinct (map :service_entity_id values))))})
+
+(defmethod dependencies/spec :model/HttpService [_model]
+  {:type               :http-action-service
+   :items              (partial http-request.db/dependency-items :model/HttpService)
+   :hydrate            hydrate-service-dependencies
+   :dependencies       service-dependencies
+   :named-by           named-by-services})
+
+(defmethod dependencies/spec :model/HttpRequestSecret [_model]
+  {:type     :http-action-secret
+   :items    (partial http-request.db/dependency-items :model/HttpRequestSecret)
+   :named-by named-by-values})
+
+(defmethod dependencies/spec :model/HttpRequestVariable [_model]
+  {:type     :http-action-variable
+   :items    (partial http-request.db/dependency-items :model/HttpRequestVariable)
+   :named-by named-by-values})
