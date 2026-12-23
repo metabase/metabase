@@ -1,6 +1,7 @@
 (ns metabase-enterprise.http-actions.serialization-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
@@ -24,10 +25,11 @@
   (mt/with-model-cleanup [:model/Action :model/HttpRequestSecret :model/HttpRequestVariable]
     (let [entity       (http-actions.tu/request-discount-entity)
           {:keys [id]} (import! entity)
-          _            (t2/update! :model/Action :id id {:creator_id (mt/user->id :crowberto)})
+          _            (t2/update! :model/Action :id id {:creator_id           (mt/user->id :crowberto)
+                                                         :cache_invalidated_at (t/offset-date-time)})
           exported     (export :model/Action :id id)]
       (testing "an HTTP action at the data actions root exports its name, description, entity id, type and definition,
-               and nothing else, not its creator"
+               and nothing else, not its creator or when its cache was cleared"
         (is (= #{:name :description :entity_id :type :http_action :serdes/meta} (set (keys exported))))
         (is (= (:http_action entity) (:http_action exported))))
       (testing "an HTTP action at the data actions root is stored in the data_actions folder"

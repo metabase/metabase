@@ -1,0 +1,20 @@
+## HTTP actions: when an admin last cleared an HTTP action's result cache. Each node puts it in the key of the results
+## it stores, so a clear reaches every node at once
+
+databaseChangeLog:
+  - changeSet:
+      id: dbwiji
+      author: Timofei
+      comment: Add action.cache_invalidated_at
+      changes:
+        - addColumn:
+            tableName: action
+            columns:
+              - column:
+                  name: cache_invalidated_at
+                  type: ${timestamp_type}
+                  remarks: When an admin last cleared the HTTP action's result cache; results stored before it aren't served
+      rollback:
+        - dropColumn:
+            tableName: action
+            columnName: cache_invalidated_at
