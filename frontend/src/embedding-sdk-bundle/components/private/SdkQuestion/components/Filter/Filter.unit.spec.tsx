@@ -24,6 +24,7 @@ import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
   OpaqueDatasetQuery,
   TestColumnSpec,
+  TestExpressionSpec,
   TestLiteralSpec,
 } from "metabase-types/api";
 import {
@@ -42,15 +43,26 @@ const TOTAL_FILTER = "Total is greater than 50";
 const COUNT_FILTER = "Count is greater than 5";
 
 const FIVE: TestLiteralSpec = { type: "literal", value: 5 };
+const FIFTY: TestLiteralSpec = { type: "literal", value: 50 };
 const QUANTITY: TestColumnSpec = { type: "column", name: "QUANTITY" };
+const SUBTOTAL_PLUS_THREE: TestExpressionSpec = {
+  type: "operator",
+  operator: "+",
+  args: [
+    { type: "column", name: "SUBTOTAL" },
+    { type: "literal", value: 3 },
+  ],
+};
 
 interface SetupOpts {
-  countFilterValue?: TestLiteralSpec | TestColumnSpec;
+  totalFilterValue?: TestExpressionSpec;
+  countFilterValue?: TestExpressionSpec;
 }
 
-const createTwoStageCard = (
-  countFilterValue: TestLiteralSpec | TestColumnSpec,
-) =>
+const createTwoStageCard = ({
+  totalFilterValue = FIFTY,
+  countFilterValue = FIVE,
+}: SetupOpts) =>
   createMockCard({
     dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
       stages: [
@@ -60,10 +72,7 @@ const createTwoStageCard = (
             {
               type: "operator",
               operator: ">",
-              args: [
-                { type: "column", name: "TOTAL" },
-                { type: "literal", value: 50 },
-              ],
+              args: [{ type: "column", name: "TOTAL" }, totalFilterValue],
             },
           ],
           aggregations: [{ type: "operator", operator: "count" }],
@@ -82,9 +91,9 @@ const createTwoStageCard = (
     }),
   });
 
-const setup = async ({ countFilterValue = FIVE }: SetupOpts = {}) => {
+const setup = async (opts: SetupOpts = {}) => {
   const { state } = setupSdkState();
-  const card = createTwoStageCard(countFilterValue);
+  const card = createTwoStageCard(opts);
   const dataset = createMockDataset();
   const queryMetadata = createMockCardQueryMetadata({
     databases: [DATABASE],
@@ -111,7 +120,7 @@ const setup = async ({ countFilterValue = FIVE }: SetupOpts = {}) => {
   );
 
   await waitForLoaderToBeRemoved();
-  await screen.findByText(TOTAL_FILTER);
+  await screen.findByText(/^Total is greater than/);
 };
 
 /** The filters of each stage in the last query that the SDK ran. */
@@ -192,6 +201,28 @@ describe("SDK question filters on a multi-stage query", () => {
 
     expect(await getLastRunFilters()).toEqual([
       ["Total is greater than 70"],
+      [COUNT_FILTER],
+    ]);
+  });
+
+  it("should update a custom expression filter of an earlier stage", async () => {
+    await setup({ totalFilterValue: SUBTOTAL_PLUS_THREE });
+
+    await userEvent.click(
+      screen.getByText("Total is greater than Subtotal + 3"),
+    );
+    const editor = await screen.findByTestId("custom-expression-query-editor");
+    await waitFor(() => expect(editor).toHaveProperty("readOnly", false));
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "[[Total] > [[Subtotal] + 7");
+    await userEvent.tab();
+
+    const updateButton = screen.getByRole("button", { name: "Update" });
+    await waitFor(() => expect(updateButton).toBeEnabled());
+    await userEvent.click(updateButton);
+
+    expect(await getLastRunFilters()).toEqual([
+      ["Total is greater than Subtotal + 7"],
       [COUNT_FILTER],
     ]);
   });
