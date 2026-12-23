@@ -65,10 +65,122 @@ jobs:
           stats-url: ${{ secrets.ENG_STATS_URL }}
           stats-api-key: ${{ secrets.ENG_STATS_API_KEY }}
 
-  uberjar:
-    needs: [gate, runners]
+  # Runs in parallel with `gate` so cache lookups add no serial wait to the critical path.
+  # Soft-fails (`continue-on-error`) so a cache-API hiccup falls back to building from source.
+  cache-check:
+    name: Check CLJS and static-viz caches
+    needs: [runners]
+    continue-on-error: true
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    timeout-minutes: 5
+    outputs:
+      cljs-hit: ${{ steps.decide.outputs.cljs-hit }}
+      sv-skip: ${{ steps.decide.outputs.sv-skip }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compute CLJS and static-viz cache specs
+        id: spec
+        run: node .github/scripts/static-viz-cache-key.mjs | tee -a "$GITHUB_OUTPUT"
+      - name: Look up CLJS release cache
+        id: cljs-lookup
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.spec.outputs.cljs-release-path }}
+          key: ${{ steps.spec.outputs.cljs-release-key }}
+          lookup-only: true
+      - name: Look up static-viz (ee) cache
+        id: sv-ee-lookup
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.spec.outputs.static-viz-path }}
+          key: ${{ steps.spec.outputs.static-viz-ee-key }}
+          lookup-only: true
+      - name: Look up static-viz (oss) cache
+        id: sv-oss-lookup
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.spec.outputs.static-viz-path }}
+          key: ${{ steps.spec.outputs.static-viz-oss-key }}
+          lookup-only: true
+      - name: Decide cache skips
+        id: decide
+        shell: bash
+        env:
+          CLJS_HIT: ${{ steps.cljs-lookup.outputs.cache-hit }}
+          SV_EE_HIT: ${{ steps.sv-ee-lookup.outputs.cache-hit }}
+          SV_OSS_HIT: ${{ steps.sv-oss-lookup.outputs.cache-hit }}
+          RUNNER_MAP: ${{ needs.runners.outputs.map }}
+        run: |
+          set -euo pipefail
+          cljs_hit="false"
+          if [ "$CLJS_HIT" = "true" ]; then
+            cljs_hit="true"
+          fi
+
+          # Only skip the static-viz workflow when both editions hit GitHub's cache AND every
+          # backend/app-db/static-viz job runs on a GitHub runner (Blacksmith uses a separate pool).
+          sv_skip="false"
+          if [ "$SV_EE_HIT" = "true" ] && [ "$SV_OSS_HIT" = "true" ]; then
+            has_blacksmith=$(jq -r '
+              to_entries
+              | map(select(.key | test("^(backend|app-db|static-viz) - ")))
+              | map(.value | ascii_downcase)
+              | any(contains("blacksmith"))
+            ' <<<"$RUNNER_MAP")
+            if [ "$has_blacksmith" = "false" ]; then
+              sv_skip="true"
+            fi
+          fi
+
+          echo "cljs-hit=$cljs_hit" | tee -a "$GITHUB_OUTPUT"
+          echo "sv-skip=$sv_skip" | tee -a "$GITHUB_OUTPUT"
+
+  # Build target/cljs_release once on a cache miss and share it via a run artifact (and PR branch
+  # cache) across uberjar, static-viz, frontend, loki, e2e, and sdk jobs. Skipped on cache hit.
+  build-cljs:
+    name: Build CLJS release
+    needs: [gate, runners, cache-check]
     if: >-
-      ${{ needs.gate.outputs.verdict != 'force-skip'
+      ${{ !cancelled()
+      && needs.gate.result == 'success'
+      && needs.runners.result == 'success'
+      && needs.gate.outputs.verdict != 'force-skip'
+      && needs.gate.outputs.verdict != 'stack-skip'
+      && needs.cache-check.outputs.cljs-hit != 'true' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['run-tests - build-cljs'] }}
+    timeout-minutes: 15
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Prepare front-end environment
+        uses: ./.github/actions/prepare-frontend
+      - name: Prepare CLJS release
+        uses: ./.github/actions/prepare-cljs
+        with:
+          link-dev: "false"
+          try-artifact: "false"
+          verify-ana: "true"
+          save-cache: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
+      - name: Upload compiled CLJS release
+        uses: actions/upload-artifact@v7
+        with:
+          name: cljs-release-${{ github.event.pull_request.head.sha || github.sha }}
+          path: target/cljs_release
+          if-no-files-found: error
+          # Uploads fail when an artifact of this name already exists in the run,
+          # so replace it rather than fail on a re-run.
+          overwrite: true
+
+  uberjar:
+    needs: [gate, build-cljs, runners]
+    if: >-
+      ${{ !cancelled()
+      && needs.gate.result == 'success'
+      && needs.runners.result == 'success'
+      && needs.gate.outputs.verdict != 'force-skip'
+      && needs.build-cljs.result != 'failure'
+      && needs.build-cljs.result != 'cancelled'
       && contains(fromJSON(needs.gate.outputs.matched), 'build_uberjar') }}
     # `actions: write` lets the build delete an uploaded JAR that turns out not to start.
     permissions:
@@ -116,38 +228,19 @@ jobs:
       runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
-  # Compile CLJS in parallel with the uberjar and pass it to each e2e group.
-  # The compile is doesn't depend on MB_EDITION
-  e2e-cljs:
-    name: Compile CLJS for e2e
-    needs: [gate, runners]
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['run-tests - e2e-cljs'] }}
-    timeout-minutes: 15
-    steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-      - name: Prepare front-end environment
-        uses: ./.github/actions/prepare-frontend
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
-      - name: Compile CLJS
-        run: bun run build-pure:cljs
-      - name: Upload compiled CLJS
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-cljs-${{ github.event.pull_request.head.sha || github.sha }}
-          path: target/cljs_dev
-          if-no-files-found: error
-          # Uploads fail when an artifact of this name already exists in the run
-          # replace it rather than fail on a re-run.
-          overwrite: true
-
-  # Built once and downloaded by every backend job that renders charts (backend and app-db suites).
+  # Built once on cache miss and downloaded by every backend job that renders charts (backend and
+  # app-db suites). Skipped when both editions hit actions/cache on matching runners.
   static-viz:
-    needs: [gate, runners]
+    needs: [gate, build-cljs, cache-check, runners]
     if: >-
-      ${{ needs.gate.outputs.verdict != 'force-skip'
-      && needs.gate.outputs.verdict != 'stack-skip' }}
+      ${{ !cancelled()
+      && needs.gate.result == 'success'
+      && needs.runners.result == 'success'
+      && needs.gate.outputs.verdict != 'force-skip'
+      && needs.gate.outputs.verdict != 'stack-skip'
+      && needs.build-cljs.result != 'failure'
+      && needs.build-cljs.result != 'cancelled'
+      && needs.cache-check.outputs.sv-skip != 'true' }}
     uses: ./.github/workflows/static-viz.yml
     with:
       runner: ${{ fromJSON(needs.runners.outputs.map)['static-viz - build'] }}
@@ -155,11 +248,13 @@ jobs:
   # Same rule as e2e-tests: a `skipped` build still enters the suite, whose own gate decides. A failed
   # one keeps the suite out, so its required check stays pending instead of failing on a missing artifact.
   backend-tests:
-    needs: [gate, static-viz, runners]
+    needs: [gate, build-cljs, static-viz, runners]
     if: |
       !cancelled() &&
       needs.gate.result == 'success' &&
       needs.gate.outputs.verdict != 'force-skip' &&
+      needs.build-cljs.result != 'failure' &&
+      needs.build-cljs.result != 'cancelled' &&
       needs.static-viz.result != 'failure' &&
       needs.static-viz.result != 'cancelled'
     uses: ./.github/workflows/backend.yml
@@ -177,12 +272,14 @@ jobs:
     secrets: inherit
 
   app-db-tests:
-    needs: [gate, static-viz, runners]
+    needs: [gate, build-cljs, static-viz, runners]
     # Same rule as backend-tests.
     if: |
       !cancelled() &&
       needs.gate.result == 'success' &&
       needs.gate.outputs.verdict != 'force-skip' &&
+      needs.build-cljs.result != 'failure' &&
+      needs.build-cljs.result != 'cancelled' &&
       needs.static-viz.result != 'failure' &&
       needs.static-viz.result != 'cancelled'
     uses: ./.github/workflows/app-db.yml
@@ -199,11 +296,13 @@ jobs:
     secrets: inherit
 
   frontend-tests:
-    needs: [gate, create-test-plan, runners]
-    # `!cancelled()` so a skipped planner (no plan) still runs the suite.
+    needs: [gate, build-cljs, create-test-plan, runners]
+    # `!cancelled()` so a skipped planner or skipped build-cljs (cache hit) still runs the suite.
     if: >-
       ${{ !cancelled() && needs.gate.result == 'success'
-      && needs.gate.outputs.verdict != 'force-skip' }}
+      && needs.gate.outputs.verdict != 'force-skip'
+      && needs.build-cljs.result != 'failure'
+      && needs.build-cljs.result != 'cancelled' }}
     uses: ./.github/workflows/frontend.yml
     secrets: inherit
     with:
@@ -212,11 +311,13 @@ jobs:
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
   loki-tests:
-    needs: [gate, create-test-plan, runners]
-    # `!cancelled()` so a skipped planner (no plan) still runs the suite.
+    needs: [gate, build-cljs, create-test-plan, runners]
+    # `!cancelled()` so a skipped planner or skipped build-cljs (cache hit) still runs the suite.
     if: >-
       ${{ !cancelled() && needs.gate.result == 'success'
-      && needs.gate.outputs.verdict != 'force-skip' }}
+      && needs.gate.outputs.verdict != 'force-skip'
+      && needs.build-cljs.result != 'failure'
+      && needs.build-cljs.result != 'cancelled' }}
     uses: ./.github/workflows/loki.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
@@ -224,21 +325,23 @@ jobs:
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
   e2e-tests:
-    needs: [gate, uberjar, e2e-cljs, create-test-plan, runners]
-    # Skip e2e tests when the uberjar build failed or was cancelled — the
+    needs: [gate, uberjar, build-cljs, create-test-plan, runners]
+    # Skip e2e tests when the uberjar or CLJS build failed or was cancelled — the
     # downstream tests can't fetch a missing artifact, and we don't want to
-    # mask the uberjar failure with a wave of misleading e2e errors. We still
-    # enter the workflow when uberjar is `skipped` (docs-only PRs), because
-    # the suite's own gate handles that path and reports the required
-    # `e2e-tests-result` check as success. When the uberjar genuinely failed,
-    # this whole job is skipped, the inner required checks never report, and
-    # branch protection blocks the merge as pending.
+    # mask the build failure with a wave of misleading e2e errors. We still
+    # enter the workflow when uberjar or build-cljs is `skipped`, because
+    # cache hits skip build-cljs and the suite's own gate handles docs-only PRs
+    # and reports the required `e2e-tests-result` check as success. When a build
+    # genuinely failed, this whole job is skipped, the inner required checks
+    # never report, and branch protection blocks the merge as pending.
     if: |
       !cancelled() &&
       needs.gate.result == 'success' &&
       needs.gate.outputs.verdict != 'force-skip' &&
       needs.uberjar.result != 'failure' &&
-      needs.uberjar.result != 'cancelled'
+      needs.uberjar.result != 'cancelled' &&
+      needs.build-cljs.result != 'failure' &&
+      needs.build-cljs.result != 'cancelled'
     uses: ./.github/workflows/e2e-tests.yml
     secrets: inherit
     with:
@@ -255,7 +358,7 @@ jobs:
     secrets: inherit
 
   sdk-tests:
-    needs: [gate, uberjar, embedding-sdk-package, runners]
+    needs: [gate, uberjar, build-cljs, embedding-sdk-package, runners]
     # Same rule as e2e-tests: a `skipped` artifact build still enters the suite, whose own gate then
     # skips every job and reports the required result check. A genuine failure keeps this job out, so
     # the check stays pending instead of being buried under missing-artifact errors. A failed gate
@@ -265,6 +368,8 @@ jobs:
       needs.gate.result == 'success' &&
       needs.uberjar.result != 'failure' &&
       needs.uberjar.result != 'cancelled' &&
+      needs.build-cljs.result != 'failure' &&
+      needs.build-cljs.result != 'cancelled' &&
       needs.embedding-sdk-package.result != 'failure' &&
       needs.embedding-sdk-package.result != 'cancelled'
     uses: ./.github/workflows/embedding-sdk.yml

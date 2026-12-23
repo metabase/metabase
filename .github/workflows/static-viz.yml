@@ -30,15 +30,35 @@ jobs:
         edition: ${{ fromJSON(inputs.editions) }}
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Compute static-viz cache spec (${{ matrix.edition }})
+        id: spec
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf resources/frontend_client/app/dist .github/static-viz-sources.yaml
+          node .github/scripts/static-viz-cache-key.mjs --edition "${{ matrix.edition }}" | tee -a "$GITHUB_OUTPUT"
+      - name: Restore static-viz bundle from cache (${{ matrix.edition }})
+        id: sv-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.spec.outputs.static-viz-path }}
+          key: ${{ steps.spec.outputs.static-viz-key }}
       - name: Prepare front-end environment
+        if: steps.sv-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/prepare-frontend
-      # Needed for shadow-cljs.
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
+      - name: Prepare CLJS release
+        if: steps.sv-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/prepare-cljs
+        with:
+          link-dev: "false"
       - name: Build static-viz frontend
-        run: bun run build-static-viz
+        if: steps.sv-cache.outputs.cache-hit != 'true'
         env:
           MB_EDITION: ${{ matrix.edition }}
+        run: |
+          set -euo pipefail
+          bun run build-release:static-viz
+          node .github/scripts/static-viz-cache-key.mjs --verify-manifest .github/static-viz-sources.yaml
       - name: Upload static-viz bundle
         uses: actions/upload-artifact@v7
         with:
