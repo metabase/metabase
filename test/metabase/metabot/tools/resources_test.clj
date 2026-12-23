@@ -14,6 +14,9 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.metabot.agent.core :as agent]
+   [metabase.metabot.agent.memory :as memory]
+   [metabase.metabot.config :as metabot.config]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools :as metabot.tools]
@@ -161,11 +164,11 @@
                        :total 1 :page 1 :pages 1}})
 
 (defn- already-read-text
-  "The start of the error for a URI read twice with the same output."
+  "The start of the error for a URI read again with the same output."
   [uri]
-  (str "You already read `" uri "` twice in this turn, and its content has not changed."))
+  (str "You already read `" uri "` in this turn, and its content has not changed."))
 
-(deftest repeated-identical-read-is-refused-test
+(deftest ^:parallel repeated-identical-read-is-refused-test
   (let [uri-a      "metabase://metric/82/dimensions/437"
         uri-b      "metabase://metric/82/dimensions"
         dispatched (atom [])]
@@ -179,7 +182,7 @@
               (testing (str "read " n)
                 (is (nil? error))
                 (is (str/includes? output (str "Content of " uri-a)))
-                (is (not (str/includes? output "twice in this turn")))))))
+                (is (not (str/includes? output "You already read")))))))
         (testing "the third identical read returns the error and no content; another URI in the call still reads"
           (reset! dispatched [])
           (let [{:keys [output error]} (read-in-turn uri-a uri-b)]
@@ -197,15 +200,41 @@
       (testing "the same URI three times in one call: the third item is refused"
         (let [{:keys [output]} ((turn-reader) uri-a uri-a uri-a)]
           (is (= 2 (count (re-seq (re-pattern (str "Content of " uri-a)) output))))
-          (is (= 1 (count (re-seq #"twice in this turn" output))))))
-      (testing "a new turn reads the URI again"
-        (let [read-in-turn (turn-reader)]
-          (dotimes [_ 2] (read-in-turn uri-a))
-          (let [{:keys [output error]} ((turn-reader) uri-a)]
-            (is (nil? error))
-            (is (str/includes? output (str "Content of " uri-a)))))))))
+          (is (= 1 (count (re-seq #"You already read" output)))))))))
 
-(deftest repeated-read-of-changed-content-is-never-refused-test
+(defn- start-turn!
+  "Start a turn of the internal Metabot as an admin, as the agent loop does, with `memory-atom` and the `state` of the
+  turns before. Return the turn's `read_resource` function."
+  [memory-atom state]
+  (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions
+            scope/*current-user-scope*               (scope/user-metabot-perms->scopes scope/all-yes-permissions)]
+    (let [{:keys [tools]} (#'agent/init-agent {:messages    [{:role :user :content "Show the dimensions"}]
+                                               :state       state
+                                               :metabot     (t2/select-one :model/Metabot
+                                                                           :entity_id metabot.config/internal-metabot-id)
+                                               :profile-id  :internal
+                                               :memory-atom memory-atom})
+          read-fn         (:fn (get tools "read_resource"))]
+      (fn [uri]
+        (read-fn {:uris [uri]})))))
+
+(deftest identical-read-count-starts-again-each-turn-test
+  (testing "a turn after one that reached the cap reads the URI again"
+    (let [uri         "metabase://metric/82/dimensions"
+          memory-atom (atom nil)]
+      (mt/with-dynamic-fn-redefs [read-resource/dispatch (fn [_uri] (list-of-one "Same"))]
+        (mt/with-test-user :crowberto
+          (let [read-in-turn-1 (start-turn! memory-atom nil)]
+            (dotimes [_ 2] (read-in-turn-1 uri))
+            (testing "turn 1 reaches the cap"
+              (is (str/includes? (:output (read-in-turn-1 uri)) (already-read-text uri)))))
+          (let [{:keys [output error]} ((start-turn! memory-atom (memory/get-state @memory-atom)) uri)]
+            (testing "turn 2, with the same memory atom and the state of turn 1, reads the URI"
+              (is (nil? error))
+              (is (str/includes? output "Same"))
+              (is (not (str/includes? output "You already read"))))))))))
+
+(deftest ^:parallel repeated-read-of-changed-content-is-never-refused-test
   (let [uri   "metabase://document/7"
         reads (atom 0)]
     (mt/with-dynamic-fn-redefs [read-resource/dispatch (fn [_uri]
@@ -216,9 +245,9 @@
             (let [{:keys [output error]} (read-in-turn uri)]
               (is (nil? error))
               (is (str/includes? output (str "Version " n)))
-              (is (not (str/includes? output "twice in this turn"))))))))))
+              (is (not (str/includes? output "You already read"))))))))))
 
-(deftest repeated-read-without-memory-is-not-counted-test
+(deftest ^:parallel repeated-read-without-memory-is-not-counted-test
   (testing "a call with no memory atom (no conversation) reads every time"
     (mt/with-dynamic-fn-redefs [read-resource/dispatch (fn [_uri] (list-of-one "Same"))]
       (dotimes [n 4]
