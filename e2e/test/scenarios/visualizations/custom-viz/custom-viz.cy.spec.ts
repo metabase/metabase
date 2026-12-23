@@ -1594,6 +1594,31 @@ describe("sandbox", () => {
       ),
     },
     {
+      // A custom visualization never needs `message` events on the window.
+      name: 'window.addEventListener("message")',
+      payload: 'window.addEventListener("message", function(){});',
+      errorPattern: blockedPattern(
+        /addEventListener for global event type: message/,
+      ),
+    },
+    {
+      name: 'addEventListener("message")',
+      payload: 'addEventListener("message", function(){});',
+      errorPattern: blockedPattern(
+        /addEventListener for global event type: message/,
+      ),
+    },
+    {
+      name: "window.onmessage setter",
+      payload: "window.onmessage = function () {};",
+      errorPattern: blockedPattern(/API call: set onmessage/),
+    },
+    {
+      name: "document.body.onmessage setter",
+      payload: "document.body.onmessage = function () {};",
+      errorPattern: blockedPattern(/API call: set onmessage/),
+    },
+    {
       name: 'setAttribute("onclick", ...)',
       payload: 'document.body.setAttribute("onclick", "alert(1)");',
       errorPattern: blockedPattern(
