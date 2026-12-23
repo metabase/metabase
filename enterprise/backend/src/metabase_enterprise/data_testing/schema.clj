@@ -910,6 +910,21 @@
    [:status   [:enum :passed :failed :timeout]]
    [:members  [:sequential ::test-suite-run.member]]])
 
+(mr/def ::adhoc-run.content-id
+  "The id an ad hoc run gives a card, measure, segment or snippet of the archive."
+  [:or ::lib.schema.id/card ::lib.schema.id/measure ::lib.schema.id/segment ::lib.schema.id/native-query-snippet])
+
+(mr/def ::adhoc-run.content-key
+  "The `[model entity-id]` of a card, measure, segment or snippet."
+  [:tuple :keyword :string])
+
+(mr/def ::adhoc-run.database
+  "What an ad hoc run reads of a Database of this instance."
+  [:map {:closed true}
+   [:id     ::lib.schema.id/database]
+   [:name   :string]
+   [:engine :keyword]])
+
 (mr/def ::adhoc-run.selection
   "Which tests of an archive an ad hoc run runs: `:all`, or those with the entity ids given, at least one."
   [:or [:= :all] [:sequential {:min 1} ms/NonBlankString]])
@@ -1004,11 +1019,11 @@
      [:subject    ::adhoc-run.health-subject]
      [:tests      [:sequential :string]]
      [:status     [:= :measured]]
-     [:enumerated nat-int?]
-     [:mutants    nat-int?]
-     [:killed     nat-int?]
-     [:survived   nat-int?]
-     [:invalid    nat-int?]
+     [:enumerated ms/IntGreaterThanOrEqualToZero]
+     [:mutants    ms/IntGreaterThanOrEqualToZero]
+     [:killed     ms/IntGreaterThanOrEqualToZero]
+     [:survived   ms/IntGreaterThanOrEqualToZero]
+     [:invalid    ms/IntGreaterThanOrEqualToZero]
      [:catch_rate [:maybe number?]]
      [:results    [:sequential ::adhoc-run.mutant]]]]
    [:not_measured

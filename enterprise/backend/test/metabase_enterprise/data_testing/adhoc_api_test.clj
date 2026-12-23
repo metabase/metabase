@@ -1445,6 +1445,51 @@
             (is (=? {:status "passed" :results [{:status "passed"}]}
                     (post-archive :crowberto 200 archive)))))))))
 
+(deftest adhoc-run-inactive-column-without-archive-content-test
+  (testing (str "a transform that uses no archive content runs without a column that is inactive on this instance, so "
+                "its output lacks the column (a limit)")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              archive    (archive-content-archive
+                          {"inactive" {:files {}
+                                       :query (mbql-stage (named-people-stage people-tbl))
+                                       :test  [[(people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])]
+                                               [(only-ann)]]}})]
+          (testing "control: the column is active"
+            (is (=? {:results [{:status "passed"}]} (post-archive :crowberto 200 archive))))
+          (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:active false}
+            (is (=? {:results [{:status "failed"
+                                :result {:expectations [{:status "error"
+                                                         :error  {:message #".*column \"name\", which .*"}}]}}]}
+                    (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-one-provider-and-store-per-database-test
+  (testing "a transform of the archive and one of this instance share the provider and stores of their Database"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (mt/with-temp [:model/Transform _ (instance-transform "adhocOneProvider00001")]
+          (let [provider-and-store (dynamic-redefs/original-fn #'data-testing.archive-content/provider-and-store)
+                built              (atom [])
+                response           (mt/with-dynamic-fn-redefs
+                                     [data-testing.archive-content/provider-and-store
+                                      (fn [content database]
+                                        (swap! built conj (:id database))
+                                        (provider-and-store content database))]
+                                     (post-archive
+                                      :crowberto 200
+                                      {"collections/transforms/people_summary.yaml" (transform-entity)
+                                       (str dir "archive.yaml") (passing-test)
+                                       (str dir "instance.yaml")
+                                       (test-entity "adhocOneProviderTest1" "adhocOneProvider00001"
+                                                    [(people-input [{"id" 1 "name" "Ann"}])] [(no-null-names)])
+                                       ;; Only an archive with content gives an instance's transform the provider.
+                                       "collections/c/unused.yaml"
+                                       (card-entity "adhocOneProviderCard1" "question"
+                                                    (mbql-stage {:source-table (people-ref)}))}))]
+            (is (=? {:results [{:status "passed"} {:status "passed"}]} response))
+            (is (= [(mt/id)] @built))))))))
+
 (deftest adhoc-run-archive-target-on-instance-test
   (testing (str "a table that an archive transform writes and this instance already has is the instance's, so a "
                 "transform that reads a sensitive column of it imports against this instance alone, and passes")
@@ -2544,6 +2589,52 @@
   []
   {:type "empty" :name "only named people" :sql "SELECT * FROM {{output}} WHERE name IS NULL"})
 
+(deftest adhoc-run-card-metadata-names-hidden-column-and-target-test
+  (testing (str "a card whose result metadata names a sensitive column and a table that an archive transform writes "
+                "passes its own test, which imports its query alone, and makes the test of a transform that reads it "
+                "refused")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [eid     "adhocHiddenAndTarget1"
+              target  "adhoc_hidden_and_target"
+              archive {"collections/transforms/writer.yaml"
+                       (query-transform "adhocHiddenWriter0001" target (:query (:source (transform-entity))))
+                       "collections/c/model.yaml"
+                       (assoc (card-entity eid "model"
+                                           {:lib/type "mbql/query"
+                                            :database (:name (mt/db))
+                                            :stages   [{:lib/type "mbql.stage/native"
+                                                        :native   (str "SELECT id, name FROM "
+                                                                       (data-testing.test-util/qualified :people)
+                                                                       " WHERE name IS NOT NULL")}]})
+                              :result_metadata [(assoc (mapped-column "id" "type/Integer")
+                                                       :fk_target_field_id (conj (people-ref target) "id"))
+                                                (mapped-column "name" "type/Text")])
+                       "collections/tests/card.yaml"
+                       (subject-test "CardTest" :card_id "adhocHiddenCardTest01" eid
+                                     [(people-with-a-nameless)] [(no-null-output-names)])
+                       "collections/transforms/reader.yaml"
+                       (query-transform "adhocHiddenReader0001" "adhoc_hidden_reader" (mbql-stage {:source-card eid}))
+                       "collections/tests/reader.yaml"
+                       (test-entity "adhocHiddenReaderTst1" "adhocHiddenReader0001"
+                                    [(people-with-a-nameless)] [(only-named-people "card" "adhoc_hidden_reader")])
+                       ;; Declares the columns of the table that the archive's transform writes.
+                       "collections/transforms/reads_target.yaml"
+                       (query-transform "adhocHiddenReader0002" "adhoc_hidden_reads"
+                                        (mbql-stage (named-people-stage target)))
+                       "collections/tests/reads_target.yaml"
+                       (test-entity "adhocHiddenReaderTst2" "adhocHiddenReader0002"
+                                    [(people-with-a-nameless target)]
+                                    [(only-named-people "card" "adhoc_hidden_reads")])}
+              run     (fn []
+                        (let [{:keys [results]} (post-archive :crowberto 200 archive)]
+                          (mapv #(:status (result-for results (str "collections/tests/" % ".yaml")))
+                                ["card" "reader" "reads_target"])))]
+          (testing "control: the column is not sensitive"
+            (is (= ["passed" "passed" "passed"] (run))))
+          (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:visibility_type "sensitive"}
+            (is (= ["passed" "refused" "passed"] (run)))))))))
+
 (defn- cards-with-tests
   "The files of an archive of `n` cards on the people that name no archive content, MBQL questions and SQL models with
   mapped columns in turn, each reading another column besides the id and name, and a test of each: of the card, or with
@@ -2608,6 +2699,7 @@
                                  :statements @statements}))]
           (doseq [subject [:card :transform]]
             (testing (str "a test of a " (name subject))
+              (run 1 subject)
               (let [five (run 5 subject)]
                 (testing "premise: the tests ran, and the imports sent statements"
                   (is (=? {:statuses {"passed" 5} :statements pos?} five)))
@@ -2778,7 +2870,11 @@
                  (is (=? {:status "failed"} (run "card" (assoc card :archived true)))))
                (testing "two Databases share the name that the archive's card gives"
                  (mt/with-temp [:model/Database _ {:name (:name (mt/db)) :engine :h2 :details {}}]
-                   (is (=? (refused #"(?s).*More than one database on this instance is named.*") (run "card" card)))
+                   (testing "the message is that sentence alone, without the function that the query processor names"
+                     (is (=? (refused (format (str "More than one database on this instance is named \"%s\", so the "
+                                                   "archive could mean any of them.")
+                                              (:name (mt/db))))
+                             (run "card" card))))
                    (testing "control: a card that the query does not read"
                      (is (=? {:status "passed"} (run "card" (assoc card :entity_id "adhocUnrelatedCard001")))))))))))))))
 

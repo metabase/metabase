@@ -807,15 +807,12 @@
                                     batch)}))
          refs)))
 
-(mu/defn databases-named :- [:sequential [:map {:closed true}
-                                          [:id       ::lib.schema.id/database]
-                                          [:name     :string]
-                                          [:engine   :keyword]
-                                          [:features {:optional true} [:set :keyword]]]]
-  "The id, name and engine of each Database whose name is one of `db-names`, with the `:features` of its driver when
-  that driver is registered, which the Database model adds."
+(mu/defn databases-named :- [:sequential ::data-testing.schema/adhoc-run.database]
+  "The id, name and engine of each Database whose name is one of `db-names`, without the `:features` that the Database
+  model adds."
   [db-names :- [:sequential :string]]
-  (app-db/select-batched #(t2/select [:model/Database :id :name :engine] :name [:in %]) db-names))
+  (mapv #(select-keys % [:id :name :engine])
+        (app-db/select-batched #(t2/select [:model/Database :id :name :engine] :name [:in %]) db-names)))
 
 (mu/defn transforms
   "The Transforms with `transform-ids`."
@@ -839,9 +836,9 @@
    entity-ids :- [:sequential :string]]
   (app-db/select-batched #(t2/select model :entity_id [:in %]) entity-ids))
 
-(mu/defn content-ids :- [:map-of [:tuple :keyword :string] ms/PositiveInt]
+(mu/defn content-ids :- [:map-of ::data-testing.schema/adhoc-run.content-key ::data-testing.schema/adhoc-run.content-id]
   "The ids of the rows of this instance among `model+entity-ids`, `[model entity-id]` keys, by those keys."
-  [model+entity-ids :- [:maybe [:sequential [:tuple :keyword :string]]]]
+  [model+entity-ids :- [:maybe [:sequential ::data-testing.schema/adhoc-run.content-key]]]
   (into {}
         (mapcat (fn [[model entity-ids]]
                   (map (juxt (juxt (constantly model) :entity_id) :id)

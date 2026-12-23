@@ -5,10 +5,11 @@
 
   Content that this instance holds too, with the same entity id, gets this instance's id, since the queries saved here
   refer to content by id. Everything else gets an id that no row on this instance has: counting down from the largest
-  int, per request. An import of the transform's query resolves a reference against the archive first, then against
-  this instance, through a [[serialization.mp/import-store]]. The query then carries a metadata provider that serves
-  the archive's content before this instance's, so the QP compiles it as if the content were saved, whichever query
-  reads it and at any depth.
+  int, per request. A query from the archive that names archive content is imported through a
+  [[serialization.mp/import-store]], which resolves a reference against the archive first, then against this instance.
+  One that names none is imported against this instance alone, which also finds a sensitive or a retired column. Either
+  way the query then carries a metadata provider that serves the archive's content before this instance's, so the QP
+  compiles it as if the content were saved, whichever query reads it and at any depth.
 
   A target table is served only when this instance has no table with its schema and name, since the store finds
   tables in the app DB first. Its columns are the ones the tests of the run declare for it, with the base type their
@@ -16,6 +17,8 @@
   (:require
    [clojure.string :as str]
    [medley.core :as m]
+   [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -40,16 +43,13 @@
   [model]
   (contains? content-models model))
 
-(mr/def ::content-id
-  "The id an ad hoc run gives a card, measure, segment or snippet of the archive."
-  [:or ::lib.schema.id/card ::lib.schema.id/measure ::lib.schema.id/segment ::lib.schema.id/native-query-snippet])
-
 (mr/def ::content
   "The archive's content of one request: each content entity, raw as its file holds it, by `[model entity-id]`, with
   its id; each archive transform's target table, with its columns; and the id of each Database the archive names by
   name, among those on this instance."
   [:map {:closed true}
-   [:entities [:map-of [:tuple :keyword :string] [:map [:id ::content-id] [:entity :map]]]]
+   [:entities [:map-of ::data-testing.schema/adhoc-run.content-key
+               [:map [:id ::data-testing.schema/adhoc-run.content-id] [:entity :map]]]]
    [:tables   [:sequential [:map
                             [:id       ::lib.schema.id/table]
                             [:database :string]
@@ -76,8 +76,8 @@
   `instance-ids` the ids of those that this instance holds too, by the same key; `targets` the `:target` of each
   archive transform; `columns-by-table` the columns that the tests declare for each `[schema name]` table; `db-ids` the
   ids of the Databases the archive names, by name."
-  [entities         :- [:map-of [:tuple :keyword :string] :map]
-   instance-ids     :- [:map-of [:tuple :keyword :string] ::content-id]
+  [entities         :- [:map-of ::data-testing.schema/adhoc-run.content-key :map]
+   instance-ids     :- [:map-of ::data-testing.schema/adhoc-run.content-key ::data-testing.schema/adhoc-run.content-id]
    targets          :- [:sequential :map]
    columns-by-table :- [:map-of [:tuple [:maybe :string] :string] [:sequential :map]]
    db-ids           :- [:map-of :string ::lib.schema.id/database]]
@@ -265,9 +265,11 @@
   [content {db-name :name} entity]
   (when (and (= db-name (or (get-in entity [:dataset_query :database]) (get-in entity [:definition :database])))
              (not (contains? (:db-ids content) db-name)))
-    (throw (ex-info (tru "More than one database on this instance is named {0}, so the archive could mean any of them."
-                         (pr-str db-name))
-                    {:database db-name}))))
+    (throw (data-testing.errors/ex
+            ::data-testing.errors/uncompilable-subject
+            (tru "More than one database on this instance is named {0}, so the archive could mean any of them."
+                 (pr-str db-name))
+            {}))))
 
 (mu/defn uses-content? :- :boolean
   "Whether the exported `query` itself names any of `content`: an archive card, metric, measure, segment or snippet, or
@@ -388,7 +390,7 @@
   archive's target tables of `database` and its content before this instance's, `:store` resolves references against
   both, and `:on-instance` against this instance alone."
   [content  :- ::content
-   database :- [:map [:id ::lib.schema.id/database] [:name :string] [:engine :keyword]]]
+   database :- ::data-testing.schema/adhoc-run.database]
   (let [instance (lib-be/application-database-metadata-provider (:id database))
         tables   (lib/composed-metadata-provider (targets-provider content database) instance)
         table-id #(first (serialization/column-ids (serialization.mp/import-store tables) :model/Table [%] {}))
@@ -431,7 +433,7 @@
   [model                 :- [:enum :model/Card :model/Segment :model/Measure]
    content               :- ::content
    entity                :- :map
-   database              :- [:maybe [:map [:id ::lib.schema.id/database] [:name :string] [:engine :keyword]]]
+   database              :- [:maybe ::data-testing.schema/adhoc-run.database]
    provider-and-store-of :- ifn?]
   (let [query-key   (query-keys model)
         read-entity (checked model entity)

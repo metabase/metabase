@@ -180,11 +180,12 @@
     subject from the archive names it, and `refused` when another query reads it.
   - A query from the archive that itself names archive content cannot read a column of this instance that is sensitive,
     retired or inactive: the test is an `error` when the query is its subject's, and `refused` when it is that of a
-    card, segment or measure that the subject uses. A query that names none can, as it then resolves on this instance
-    alone. A card whose result metadata names such a column, and also a table that an archive transform writes, makes
-    the test `refused` too.
+    card, segment or measure that the subject uses. A query that names none can read a sensitive or a retired column,
+    as it then resolves on this instance alone. It still cannot read an inactive column: the query runs, and its output
+    lacks that column. A card that the subject uses makes the test `refused` too when its result metadata names such a
+    column and also a table that an archive transform writes.
   - Archive content that a subject uses but that does not import makes its test `refused`, with the import's
-    message. Archive content that no subject uses is not read.
+    message. Archive content that no subject uses does not affect the results.
   - A segment or measure on a table that neither this instance nor an archive transform has makes the test of a
     subject whose own query names it an `error`, as a table that the query names would. A test whose subject uses it
     through a card is `refused`.
@@ -218,13 +219,14 @@
     health entry. Health starts no run after the first 240 seconds of the request; a transform not measured by then
     gets the reason `time-budget`. A run in flight then finishes, and nothing limits the tests' own runs but the query
     timeout of each statement, so the response can still come after a client's 290-second deadline, and that client
-    gets no result."
+    gets no result. With `health=true`, a response without `health` comes from a server that does not know the
+    parameter."
   {:multipart true}
   [_route-params
    _query-params
    {:keys [file tests health]} :- [:map {:closed true}
                                    [:file   (mu/with ms/File {:description ".tgz with serialization data"})]
-                                   [:health {:optional true}
+                                   [:health {:optional true :default false}
                                     (mu/with :boolean {:description "plant bugs; needs the data-test-quality feature"})]
                                    [:tests {:optional true}
                                     [:vector {:min           1

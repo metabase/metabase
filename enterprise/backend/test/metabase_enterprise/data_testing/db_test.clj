@@ -72,6 +72,15 @@
                                     :model/MeasureTest :measure_id [m3 m1 m2]))]
           (is (= #{mt1 mt2 mt3 mt4} (set (map :id (names-of-tests)))))
           (is (= (names-of-tests) (mt/with-partition-size 2 (names-of-tests))))))))
+  (mt/with-temp [:model/Card {card-1 :id eid-1 :entity_id} {}
+                 :model/Card {card-2 :id eid-2 :entity_id} {}
+                 :model/Card {card-3 :id eid-3 :entity_id} {}]
+    (testing "the ids of content by entity id, over partitions"
+      (let [read #(data-testing.db/content-ids [[:model/Card eid-1] [:model/Card eid-2] [:model/Card eid-3]
+                                                [:model/Segment eid-1] [:model/Card "noSuchCard00000000001"]])]
+        (is (= {[:model/Card eid-1] card-1 [:model/Card eid-2] card-2 [:model/Card eid-3] card-3}
+               (read)
+               (mt/with-partition-size 2 (read)))))))
   (mt/with-temp [:model/Database {db-2 :id}      {:engine :h2 :details {}}
                  :model/Database {db-3 :id}      {:engine :h2 :details {}}
                  :model/Table    {orders-2 :id}  {:db_id db-2 :schema "PUBLIC" :name "ORDERS" :active true}

@@ -546,7 +546,8 @@
   documents, with `:health?` also the [[data-testing.health/measure!]] of each transform the transform tests ran
   against, planting no bug after `:health-deadline`. Records nothing.
 
-  Reads this instance's content without permission checks: the caller must have checked that the user is a superuser.
+  Reads this instance's content without permission checks: the caller must have checked that the user is a superuser,
+  and, before it passes a true `:health?`, that the instance has the `data-test-quality` feature.
 
   Assumes an archive for which serialization lint reports no error, other than a `missing-entity` error for an entity
   that this instance has. Throws the first file that ingestion could not read, and when a test it runs, or a transform
