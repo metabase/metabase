@@ -58,9 +58,3 @@
     (mt/with-premium-features #{:scim}
       (testing "A non-admin cannot create a SCIM API key"
         (mt/user-http-request :rasta :post 403 "ee/scim/api_key")))))
-
-(deftest ^:parallel post-api-key-test-3
-  (testing "POST /api/ee/scim/api_key"
-    (mt/with-premium-features #{:scim}
-      (testing "A non-admin cannot create a SCIM API key"
-        (mt/user-http-request :rasta :post 403 "ee/scim/api_key")))))
