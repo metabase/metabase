@@ -303,7 +303,7 @@
   "Project a storage `::table-spec` (`{:schema :table}` with a `\"\"` sentinel) into the
    consumer-shaped `{:schema :name}` map (with a `nil` schema when absent). The storage
    sentinel stays below this line; consumers (`:model/Table` predicates, transform
-   targets, sync's describe-fields lookups) work with `nil`."
+   targets) work with `nil`."
   [{:keys [schema table]}]
   {:schema (denormalize-level schema)
    :name   table})
@@ -315,37 +315,20 @@
   {:schema (normalize-level schema)
    :table  name})
 
-(defn table-remapper
-  "A function of a canonical `from-spec` to the `{:schema :name}` of its workspace destination, or nil, built from
-  the remappings of `database-id`, read once."
-  [database-id]
-  (let [remappings (ws.remapping/remappings-for-db database-id)]
-    (fn [from-spec]
-      (some-> (get remappings (consumer-shape->spec from-spec))
-              spec->consumer-shape))))
-
 (defn remap-table
   "Returns `{:schema :name}` for the workspace destination of canonical `from-spec` on the Database with
-  `database-id`, or nil if no remapping exists, as [[table-remapper]] does for one Table."
+  `database-id`, or nil if no remapping exists."
   [database-id from-spec]
-  ((table-remapper database-id) from-spec))
+  (some-> (get (ws.remapping/remappings-for-db database-id) (consumer-shape->spec from-spec))
+          spec->consumer-shape))
 
 (defenterprise workspace-remap-schema+name
-  "Enterprise impl of the sync hook. Returns `{:schema :name}` for the
-   isolated warehouse table when a `TableRemapping` row exists — sync asks the
-   driver there, while app-db rows keep their logical identity. Deliberately
+  "Enterprise impl: [[remap-table]]. Deliberately
    ungated on premium features: if rows exist they must be respected, regardless
    of current token state."
   :feature :none
   [db-id from-spec]
   (remap-table db-id from-spec))
-
-(defenterprise workspace-table-remapper
-  "The [[table-remapper]] of the Database with `db-id`, ungated on premium features like
-  [[workspace-remap-schema+name]]."
-  :feature :none
-  [db-id]
-  (table-remapper db-id))
 
 (defn all-mappings-for-db
   "Return all remappings for a given database as a map of `from-spec` to `to-spec`,
@@ -356,107 +339,6 @@
    [[metabase-enterprise.workspaces.query-processor.middleware]]."
   [database-id]
   (ws.remapping/remappings-for-db database-id))
-
-(defenterprise table-remappings-exist?
-  "Enterprise impl of the sync predicate. Like the other sync hooks, deliberately ungated on premium features:
-   if rows exist they must be respected, regardless of current token state."
-  :feature :none
-  [db-id]
-  ;; The store's `exists?` check, not [[ws.remapping/enabled-for-db?]]: sync must not honour `*skip-remapping?*`.
-  (boolean (ws.remapping/enabled-for-db?* ws.remapping/*remapping-store* db-id)))
-
-(defenterprise filter-workspace-side-tables
-  "Enterprise impl of the table-list filter. Drops tuples whose `(schema, name)`
-   matches the to-side of any active `TableRemapping` row for `db-id`. Workspace
-   isolation tables show up in `describe-database` because the connection has
-   GRANT on the isolation schema, but they must not become `:model/Table` rows —
-   canonical Tables back them via remap. Like the read-side hook, deliberately
-   ungated on premium features: if rows exist, the filter must apply. See DEV-1898."
-  :feature :none
-  [tuples db-id]
-  ;; Storage rows carry the `""` sentinel for absent slots; sync tuples carry
-  ;; `nil`. Denormalize both sides so the comparison matches across the boundary.
-  (let [to-pairs (into #{}
-                       (map (fn [to-spec] [(denormalize-level (:schema to-spec)) (:table to-spec)]))
-                       (vals (all-mappings-for-db db-id)))]
-    (if (empty? to-pairs)
-      tuples
-      (into #{} (remove (fn [t] (contains? to-pairs [(denormalize-level (:schema t)) (:name t)]))) tuples))))
-
-(defenterprise expand-schema-names-with-workspace
-  "Enterprise impl: augment a `:schema-names` list with `to_schema` values for
-   any active remap row whose `from_schema` matches one of the input schemas.
-   Lets sync's FK fetch reach the workspace-isolated warehouse tables that
-   physically back canonical Tables on a workspace child."
-  :feature :none
-  [schema-names db-id]
-  (if (empty? schema-names)
-    schema-names
-    (let [from->to (into {}
-                         (map (fn [[from-spec to-spec]]
-                                [(:schema from-spec) (:schema to-spec)]))
-                         (all-mappings-for-db db-id))
-          extras   (into #{} (keep from->to) schema-names)]
-      (vec (distinct (concat schema-names extras))))))
-
-(defenterprise inject-workspace-canonical-tuples
-  "Enterprise impl: augment a `describe-database` result with synthetic
-   canonical-side `(from_schema, from_table_name)` tuples for every active
-   remap row. Without this, `sync-tables-and-database!` would diff app-db's
-   canonical Table rows against a `describe-database` result that excludes
-   them (the canonical name only exists virtually, backed by the workspace
-   warehouse table). The diff would then retire those rows on every sync.
-
-   Adds one synthetic tuple per remap row, whether or not the canonical
-   tuple is already present (`into` deduplicates; tuples are equal by value).
-   Tuples carry only `:schema` and `:name` -- the only fields the
-   `sync-tables-and-database!` diff keys on."
-  :feature :none
-  [tuples db-id]
-  ;; Storage rows carry the `""` sentinel for absent slots; the sync diff
-  ;; matches against `nil` for a table without a schema. Use
-  ;; `denormalize-level` so synthetic tuples match the diff key shape.
-  (let [mappings (all-mappings-for-db db-id)]
-    (if (empty? mappings)
-      tuples
-      (let [synthetic (into #{}
-                            (map (fn [[from-spec _]]
-                                   {:schema (denormalize-level (:schema from-spec))
-                                    :name   (:table from-spec)}))
-                            mappings)]
-        (into tuples synthetic)))))
-
-(defenterprise rewrite-fk-result-canonical
-  "Enterprise impl: walk an FK-result collection, rewriting workspace-side
-   `(schema, name)` pairs back to canonical `(from_schema, from_table_name)`
-   on both fk-side and pk-side. Rows whose pairs don't match any active
-   `to_*` tuple pass through unchanged — used for FKs to non-remapped tables
-   and for the legacy `describe-table-fks` fallback whose fk-side is already
-   canonical."
-  :feature :none
-  [rows db-id]
-  ;; Storage `:schema` is the `""` sentinel for absent slots; FK-result rows
-  ;; carry `nil` for a table without a schema. Denormalize on both sides of
-  ;; the lookup so the rewrite matches across the boundary. Output `:schema`
-  ;; values come from the canonical from-spec — also denormalized.
-  (let [to->from (into {}
-                       (map (fn [[from-spec to-spec]]
-                              [[(denormalize-level (:schema to-spec)) (:table to-spec)]
-                               [(denormalize-level (:schema from-spec)) (:table from-spec)]]))
-                       (all-mappings-for-db db-id))]
-    (if (empty? to->from)
-      rows
-      (mapv (fn [row]
-              (let [fk-key [(denormalize-level (:fk-table-schema row)) (:fk-table-name row)]
-                    pk-key [(denormalize-level (:pk-table-schema row)) (:pk-table-name row)]]
-                (cond-> row
-                  (contains? to->from fk-key)
-                  (assoc :fk-table-schema (first (to->from fk-key))
-                         :fk-table-name   (second (to->from fk-key)))
-                  (contains? to->from pk-key)
-                  (assoc :pk-table-schema (first (to->from pk-key))
-                         :pk-table-name   (second (to->from pk-key))))))
-            rows))))
 
 (defenterprise canonical-schema+name
   "Enterprise impl: invert an active workspace remapping. Given a workspace-side

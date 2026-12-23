@@ -1,19 +1,15 @@
 (ns metabase.sync.fetch-metadata-test
   (:require
    [clojure.test :refer :all]
-   [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.sync.fetch-metadata :as fetch-metadata]
-   [metabase.sync.sync-metadata :as sync-metadata]
-   [metabase.sync.sync-metadata.fks :as sync-fks]
    [metabase.sync.util-test :as sync.util-test]
    [metabase.test :as mt]
    [metabase.tracing.core :as tracing]
    [metabase.tracing.test-util :as tracing.tu]
-   [metabase.workspaces.table-remapping :as ws.table-remapping]
    [toucan2.core :as t2])
   (:import
    (com.mchange.v2.resourcepool CannotAcquireResourceException)
@@ -28,7 +24,7 @@
   (let [attempted (atom 0)
         ;; outside the redef: the first `mt/db` creates and syncs the test DB, which must not see the failures
         db        (lib.metadata/database (mt/metadata-provider))]
-    (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata (fn [_database _table _remap-table]
+    (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata (fn [_database _table]
                                                                        (swap! attempted inc)
                                                                        (throw e))]
       (let [threw? (try
@@ -70,9 +66,9 @@
 
 (defn- include-nested-fields!
   "Call [[fetch-metadata/include-nested-fields-for-table]] for `fields` of the venues table, with a driver that supports
-  `:nested-field-columns` when `supported?`, a search that finds one nested field, and `remap-table`. Returns the
-  fields and the names of the tables the search ran for."
-  [fields supported? remap-table]
+  `:nested-field-columns` when `supported?`, and a search that finds one nested field. Returns the fields and the
+  names of the tables the search ran for."
+  [fields supported?]
   (let [searched (atom [])
         nested   {:name "doc → a", :database-type "text", :base-type :type/Text, :database-position 0
                   :nfc-path [:doc :a]}
@@ -84,45 +80,25 @@
       (with-redefs [sql-jdbc.sync/describe-nested-field-columns (fn [_driver _db table]
                                                                   (swap! searched conj (:name table))
                                                                   #{nested})]
-        {:fields   (fetch-metadata/include-nested-fields-for-table fields db table remap-table)
+        {:fields   (fetch-metadata/include-nested-fields-for-table fields db table)
          :searched @searched
          :nested   nested}))))
 
 (deftest include-nested-fields-for-table-skips-tables-without-json-test
   (testing "the search for nested field columns runs only for a table that has a JSON column"
-    (let [id-field  {:name "id", :database-type "int", :base-type :type/Integer, :database-position 0}
+    (let [id-field {:name "id", :database-type "int", :base-type :type/Integer, :database-position 0}
           ;; a subtype of `:type/JSON`, so that only `isa?` and not `=` finds it
-          doc       {:name "doc", :database-type "json", :base-type :type/DruidJSON, :database-position 1}
-          remap     (constantly {:schema "ISO", :name "VENUES_COPY"})
-          throwing  (fn [_from-spec] (throw (ex-info "the remap read failed" {})))]
-      (testing "no JSON column: no search, no remap, and the fields are returned as they are"
+          doc      {:name "doc", :database-type "json", :base-type :type/DruidJSON, :database-position 1}]
+      (testing "no JSON column: no search, and the fields are returned as they are"
         (is (= {:fields #{id-field}, :searched []}
-               (dissoc (include-nested-fields! #{id-field} true throwing) :nested))))
+               (dissoc (include-nested-fields! #{id-field} true) :nested))))
       (testing "a JSON column on a driver without `:nested-field-columns`: no search"
         (is (= {:fields #{id-field doc}, :searched []}
-               (dissoc (include-nested-fields! #{id-field doc} false throwing) :nested))))
-      (testing "a JSON column: the search runs at the remapped location and its fields are added"
-        (let [{:keys [fields searched nested]} (include-nested-fields! #{id-field doc} true remap)]
+               (dissoc (include-nested-fields! #{id-field doc} false) :nested))))
+      (testing "a JSON column: the search runs and its fields are added"
+        (let [{:keys [fields searched nested]} (include-nested-fields! #{id-field doc} true)]
           (is (= #{id-field doc nested} fields))
-          (is (= ["VENUES_COPY"] searched)))))))
-
-(deftest index-metadata-reads-the-remapped-table-test
-  (testing "index-metadata asks the driver for the indexes of the table that remap-table gives"
-    (mt/test-driver :h2
-      (let [database (lib.metadata/database (mt/metadata-provider))
-            table    (t2/select-one :model/Table :id (mt/id :venues))
-            asked    (atom [])]
-        ;; `describe-table-indexes` is a multimethod, which `mt/with-dynamic-fn-redefs` cannot replace
-        (with-redefs [driver/describe-table-indexes (fn [_driver _database t]
-                                                      (swap! asked conj (select-keys t [:schema :name]))
-                                                      #{})]
-          (testing "without a remap, the table itself"
-            (fetch-metadata/index-metadata database table (constantly nil))
-            (is (= [{:schema "PUBLIC" :name "VENUES"}] @asked)))
-          (reset! asked [])
-          (testing "with a remap, the workspace copy"
-            (fetch-metadata/index-metadata database table (constantly {:schema "ISO" :name "VENUES_COPY"}))
-            (is (= [{:schema "ISO" :name "VENUES_COPY"}] @asked))))))))
+          (is (= ["VENUES"] searched)))))))
 
 (deftest nested-field-search-count-skips-tables-without-json-test
   (testing "a table with no JSON column is neither searched for nested field columns nor counted as searched"
@@ -147,7 +123,7 @@
         (let [database (driver.u/lib-database (mt/id))
               table    (t2/select-one :model/Table :id (mt/id :venues))]
           (fetch-metadata/db-metadata database)
-          (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
+          (fetch-metadata/table-fields-metadata database table)
           ;; no span for `describe-database`: its table list can be a reducible that is read later
           (is (= #{"sync.catalog.describe-table-fields"}
                  (into #{} (map :name) (tracing.tu/finished-spans exporter)))))
@@ -160,8 +136,8 @@
     (let [database (driver.u/lib-database (mt/id))
           table    (t2/select-one :model/Table :id (mt/id :venues))]
       (mt/with-prometheus-system! [_ system]
-        (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
-        (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
+        (fetch-metadata/table-fields-metadata database table)
+        (fetch-metadata/table-fields-metadata database table)
         (let [labels {:driver "h2" :read "describe-table-fields"}]
           (is (= 2.0 (mt/metric-value system :metabase-sync/catalog-reads labels)))
           (testing "the time of the reads is a total in a counter, not a histogram"
@@ -187,20 +163,3 @@
         (let [step-info (:step-info (sync.util-test/sync-database! "sync-fields" (mt/db)))]
           (is (pos? @searched))
           (is (= @searched (:nested-field-tables step-info))))))))
-
-(deftest table-remapper-defers-failed-read-test
-  (let [database (mt/db)
-        venues   (t2/select-one :model/Table :id (mt/id :venues))]
-    (mt/with-dynamic-fn-redefs [ws.table-remapping/workspace-table-remapper (fn [_db-id] (throw (ex-info "no remappings" {})))]
-      (testing "table-remapper returns a function that throws what the read threw"
-        (let [remap-table (fetch-metadata/table-remapper database)]
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no remappings"
-                                (remap-table {:schema "PUBLIC" :name "VENUES"})))))
-      (testing "sync-table-metadata! still reaches its foreign key step"
-        (let [fk-syncs (atom 0)
-              original (mt/original-fn #'sync-fks/sync-fks-for-table!)]
-          (mt/with-dynamic-fn-redefs [sync-fks/sync-fks-for-table! (fn [& args]
-                                                                     (swap! fk-syncs inc)
-                                                                     (apply original args))]
-            (sync-metadata/sync-table-metadata! venues)
-            (is (= 1 @fk-syncs))))))))

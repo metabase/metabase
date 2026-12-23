@@ -4,11 +4,8 @@
    [metabase.premium-features.core :refer [defenterprise]]))
 
 (defenterprise workspace-remap-schema+name
-  "In workspace mode, a Table at the canonical identity `from-spec` may be backed
-  by a physically-different warehouse table recorded in `table_remapping`. Returns
-  a `{:schema :name}` map for the workspace destination when a remapping
-  exists so sync asks the driver about the isolated warehouse location; returns
-  nil otherwise (OSS fallback) so the driver is queried at the logical identity.
+  "The `{:schema :name}` of the workspace copy that a `TableRemapping` row records for the
+  canonical table `from-spec`, or nil when there is no such row. OSS fallback is nil.
 
   Both input and output are the same `{:schema :name}` shape — symmetric so
   call sites don't have to translate between vector tuples and maps. The schema is
@@ -16,59 +13,6 @@
   metabase-enterprise.workspaces.table-remapping
   [_db-id _from-spec]
   nil)
-
-(defenterprise workspace-table-remapper
-  "A function of a canonical `{:schema :name}` to what [[workspace-remap-schema+name]] returns for it on the
-  Database with `db-id`, with the remappings read once for every Table of the Database; the OSS fallback maps every
-  Table to nil."
-  metabase-enterprise.workspaces.table-remapping
-  [_db-id]
-  (constantly nil))
-
-(defenterprise table-remappings-exist?
-  "Whether the Database with `db-id` has any TableRemapping. OSS fallback is false."
-  metabase-enterprise.workspaces.table-remapping
-  [_db-id]
-  false)
-
-(defenterprise filter-workspace-side-tables
-  "Drop tuples from a `describe-database` result whose `(schema, name)` matches
-  the to-side of any active TableRemapping for `db-id`. The workspace's physical
-  isolation tables are surfaced by the warehouse driver but must not become
-  `:model/Table` rows in app-db -- they back canonical Tables via remap, not
-  their own identity. OSS fallback is identity (no filtering). See DEV-1898."
-  metabase-enterprise.workspaces.table-remapping
-  [tuples _db-id]
-  tuples)
-
-(defenterprise expand-schema-names-with-workspace
-  "Augment a list of `:schema-names` with workspace-isolation schemas
-  (`to_schema` values) for any remap whose `from_schema` appears in the input.
-  Lets sync's FK fetch reach the warehouse tables that physically back canonical
-  Tables on a workspace child. OSS fallback is identity."
-  metabase-enterprise.workspaces.table-remapping
-  [schema-names _db-id]
-  schema-names)
-
-(defenterprise inject-workspace-canonical-tuples
-  "Augment a `describe-database` result with synthetic canonical-side tuples for
-  any `from_*` remap row whose to-side is materialized in the warehouse. The
-  canonical name doesn't physically exist on a workspace child (only the
-  isolation-schema copy does), so without this it'd be diffed against app-db's
-  Table rows and silently retired. OSS fallback is identity."
-  metabase-enterprise.workspaces.table-remapping
-  [tuples _db-id]
-  tuples)
-
-(defenterprise rewrite-fk-result-canonical
-  "Translate workspace-side identifiers in a `describe-fks` result back to canonical
-  names. When sync redirects FK lookups to the workspace warehouse table, the
-  returned rows reference workspace-side `(schema, name)` on both sides; app-db's
-  view needs them in canonical terms so subsequent FK resolution finds the
-  matching `:model/Table`. OSS fallback is identity (no rewriting)."
-  metabase-enterprise.workspaces.table-remapping
-  [rows _db-id]
-  rows)
 
 (defenterprise call-with-display-context
   "Invoke `thunk` with workspace remapping suppressed. Used by display-only paths

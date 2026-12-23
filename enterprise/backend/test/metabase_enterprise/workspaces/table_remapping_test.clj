@@ -9,15 +9,11 @@
    [java-time.api :as t]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase-enterprise.workspaces.test-util :as workspaces.tu]
-   [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.util :as driver.u]
-   [metabase.events.test-util :as events.tu]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.sql-tools.core :as sql-tools]
-   [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.sync-metadata :as sync-metadata]
-   [metabase.sync.sync-metadata.fields :as sync-fields]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -135,130 +131,54 @@
              (is (= {{:schema "PUBLIC" :table "ORDERS"} {:schema "ws_idem" :table "PUBLIC__ORDERS"}}
                     (ws.table-remapping/all-mappings-for-db (mt/id)))))))))))
 
-(deftest workspace-remap-schema+name-redirects-sync-fetch-test
-  (testing "sync's fetch-metadata hook returns [to-schema to-table-name] when a TableRemapping exists"
+(deftest workspace-remap-schema+name-gives-the-copy-test
+  (testing "the hook returns the copy when a TableRemapping exists"
     (let [db-id (mt/id)]
       (clean-db-fixture!
        db-id
        (fn []
          (is (nil? (ws.table-remapping/workspace-remap-schema+name db-id {:schema "PUBLIC" :name "ORDERS"}))
-             "without a remapping, the hook returns nil so sync queries the logical table")
+             "without a remapping, the hook returns nil")
          (ws.table-remapping/add-mapping! db-id
                                           {:schema "PUBLIC"     :table "ORDERS"}
                                           {:schema "mb_iso_ws"  :table "orders_copy"})
          (is (= {:schema "mb_iso_ws" :name "orders_copy"}
                 (ws.table-remapping/workspace-remap-schema+name db-id {:schema "PUBLIC" :name "ORDERS"}))
-             "with a remapping, the hook returns the isolated warehouse location so sync asks the driver there"))))))
+             "with a remapping, the hook returns the copy"))))))
 
-(deftest table-remapper-matches-single-table-hook-test
-  (testing "the remapper resolved once for a Database answers every Table as the single-Table hook does"
-    (let [db-id (mt/id)
-          specs (conj (t2/select-fn-vec #(select-keys % [:schema :name]) :model/Table :db_id db-id :active true)
-                      {:schema "nope_schema" :name "nope_table"})
-          check (fn []
-                  (let [remap (fetch-metadata/table-remapper (driver.u/lib-database db-id))]
-                    (doseq [spec specs]
-                      (is (= (ws.table-remapping/workspace-remap-schema+name db-id spec)
-                             (remap spec))
-                          (pr-str spec)))))]
-      (clean-db-fixture!
-       db-id
-       (fn []
-         (testing "without remapping rows"
-           (check))
-         (ws.table-remapping/add-mapping! db-id
-                                          {:schema "PUBLIC"    :table "ORDERS"}
-                                          {:schema "mb_iso_ws" :table "orders_copy"})
-         (testing "with remapping row"
-           (is (= {:schema "mb_iso_ws" :name "orders_copy"}
-                  ((fetch-metadata/table-remapper (driver.u/lib-database db-id)) {:schema "PUBLIC" :name "ORDERS"})))
-           (check)))))))
-
-(defn- sync-fields-statement-count!
-  "The number of app-DB statements of a Fields sync, the lower of two, over a fresh H2 warehouse of `n` Tables whose
-  Database has one TableRemapping row."
-  [n]
-  (let [warehouse (str "ws_remap_sync_fields_" n)
-        details   {:db (str "mem:" warehouse ";DB_CLOSE_DELAY=-1")}
-        spec      {:classname "org.h2.Driver" :subprotocol "h2" :subname (:db details)}]
-    (jdbc/execute! spec ["DROP ALL OBJECTS"])
-    (doseq [i (range n)]
-      (jdbc/execute! spec [(format "CREATE TABLE T%d (ID INT PRIMARY KEY, A VARCHAR)" i)]))
-    (mt/with-model-cleanup [:model/Database]
-      (let [db-id (t2/insert-returning-pk! :model/Database {:name warehouse :engine :h2 :details details})]
-        (try
-          (ws.table-remapping/add-mapping! db-id {:schema "PUBLIC" :table "T0"} {:schema "mb_iso_ws" :table "t0_copy"})
-          (sync-metadata/sync-db-metadata! db-id)
-          (let [database (driver.u/lib-database db-id)
-                measure  #(events.tu/real-statement-count! (fn [] (sync-fields/sync-fields! database)))]
-            (min (measure) (measure)))
-          (finally
-            (ws.table-remapping/clear-mappings-for-db! db-id)))))))
-
-(deftest sync-fields-remapping-statement-count-test
+(deftest sync-describes-the-target-from-its-own-warehouse-table-test
   (mt/test-driver :h2
-    (testing "Fields sync of Database with remapping row issues as many statements for 16 Tables as for 4"
-      (sync-fields-statement-count! 2)
-      (is (= (sync-fields-statement-count! 4)
-             (sync-fields-statement-count! 16))))))
-
-(deftest fk-metadata-reads-the-workspace-schema-test
-  (testing "fk-metadata probes the workspace schema too, once, and names the canonical tables in the rows"
-    (let [db-id (mt/id)
-          calls (atom [])]
-      (clean-db-fixture!
-       db-id
-       (fn []
-         (ws.table-remapping/add-mapping! db-id
-                                          {:schema "PUBLIC"    :table "ORDERS"}
-                                          {:schema "mb_iso_ws" :table "orders_copy"})
-         (with-redefs [driver/describe-fks
-                       (fn [_driver _db & {:keys [schema-names]}]
-                         (swap! calls conj (set schema-names))
-                         [{:fk-table-schema "mb_iso_ws" :fk-table-name "orders_copy" :fk-column-name "USER_ID"
-                           :pk-table-schema "PUBLIC"    :pk-table-name "PEOPLE"      :pk-column-name "ID"}])]
-           (is (=? [{:fk-table-schema "PUBLIC" :fk-table-name "ORDERS"
-                     :pk-table-schema "PUBLIC" :pk-table-name "PEOPLE"}]
-                   (into [] (fetch-metadata/fk-metadata (driver.u/lib-database db-id) :schema-names ["PUBLIC"])))))
-         (is (= [#{"PUBLIC" "mb_iso_ws"}] @calls)))))))
-
-(deftest table-fields-metadata-honors-workspace-remapping-test
-  (testing "sync/fetch-metadata/table-fields-metadata asks the driver about the remapped warehouse table"
-    (let [db-id          (mt/id)
-          describe-calls (atom [])]
-      (clean-db-fixture!
-       db-id
-       (fn []
-         (ws.table-remapping/add-mapping! db-id
-                                          {:schema "PUBLIC"    :table "ORDERS"}
-                                          {:schema "mb_iso_ws" :table "orders_copy"})
-         (with-redefs [driver/describe-fields
-                       (fn [_driver _db & {:keys [table-names schema-names]}]
-                         (swap! describe-calls conj {:path         :describe-fields
-                                                     :table-names  table-names
-                                                     :schema-names schema-names})
-                         #{})
-                       driver/describe-table
-                       (fn [_driver _db table]
-                         (swap! describe-calls conj {:path   :describe-table
-                                                     :schema (:schema table)
-                                                     :name   (:name table)})
-                         {:fields #{}})]
-           (let [logical-table (t2/instance :model/Table
-                                            {:id 999 :name "ORDERS" :schema "PUBLIC" :db_id db-id})
-                 database      (driver.u/lib-database db-id)]
-             (fetch-metadata/table-fields-metadata database logical-table (fetch-metadata/table-remapper database)))
-           (is (= 1 (count @describe-calls)))
-           (let [call (first @describe-calls)]
-             (testing "driver is asked about the remapped (to_schema, to_table_name), not the logical source"
-               (case (:path call)
-                 :describe-fields
-                 (do (is (= ["orders_copy"] (:table-names call)))
-                     (is (= ["mb_iso_ws"]   (:schema-names call))))
-                 :describe-table
-                 (do (is (= "orders_copy" (:name call)))
-                     (is (= "mb_iso_ws"   (:schema call))))
-                 (is false (str "unexpected path " (:path call))))))))))))
+    (testing "a Table whose name a remapping sends to a copy is described from its own warehouse table"
+      (let [warehouse "ws_sync_target_and_copy"
+            details   {:db (str "mem:" warehouse ";DB_CLOSE_DELAY=-1")}]
+        (jdbc/execute! {:classname "org.h2.Driver" :subprotocol "h2" :subname (:db details)}
+                       ["DROP ALL OBJECTS;
+                         CREATE TABLE TARGET (ID INT PRIMARY KEY, A VARCHAR);
+                         CREATE SCHEMA COPIES;
+                         CREATE TABLE COPIES.PUBLIC__TARGET (ID INT, A INT, B INT);"]
+                       {:transaction? false})
+        (mt/with-model-cleanup [:model/Database]
+          (let [db-id   (t2/insert-returning-pk! :model/Database {:name warehouse :engine :h2 :details details})
+                columns (fn []
+                          (into {}
+                                (map (fn [{:keys [id schema name]}]
+                                       [[schema name] (t2/select-fn->fn :name :base_type :model/Field
+                                                                        :table_id id :active true)]))
+                                (t2/select :model/Table :db_id db-id :active true)))
+                synced  {["PUBLIC" "TARGET"]         {"ID" :type/Integer "A" :type/Text}
+                         ["COPIES" "PUBLIC__TARGET"] {"ID" :type/Integer "A" :type/Integer "B" :type/Integer}}]
+            (try
+              (ws.table-remapping/add-mapping! db-id
+                                               {:schema "PUBLIC" :table "TARGET"}
+                                               {:schema "COPIES" :table "PUBLIC__TARGET"})
+              (testing "in a sync of the Database, which lists the copy as a table of its own"
+                (sync-metadata/sync-db-metadata! db-id)
+                (is (= synced (columns))))
+              (testing "in a sync of the one Table"
+                (sync-metadata/sync-table-metadata! (t2/select-one :model/Table :db_id db-id :name "TARGET"))
+                (is (= synced (columns))))
+              (finally
+                (ws.table-remapping/clear-mappings-for-db! db-id)))))))))
 
 (deftest add-transform-target-mapping!-requires-workspaced-db-test
   (testing "throws with a clear error when db is not workspaced (db-workspace-namespace returns nil)"
@@ -458,7 +378,7 @@
              "remap-table operates on strings only — no :model/Table lookup on the to-side"))))))
 
 (deftest workspace-remap-schema+name-works-without-to-side-model-table-test
-  (testing "the sync hook returns [to-schema to-table-name] even when no :model/Table exists for it"
+  (testing "the hook returns [to-schema to-table-name] even when no :model/Table exists for it"
     (clean-db-fixture!
      (mt/id)
      (fn []
@@ -471,7 +391,7 @@
                                           {:schema to-schema  :table to-table})
          (is (= {:schema to-schema :name to-table}
                 (ws.table-remapping/workspace-remap-schema+name (mt/id) {:schema "PUBLIC" :name "ORDERS"}))
-             "sync hook returns the remap pair regardless of to-side sync state"))))))
+             "the hook returns the remap pair regardless of to-side sync state"))))))
 
 (deftest all-mappings-for-db-works-without-to-side-model-tables-test
   (testing "all-mappings-for-db returns rows whose to-side has no :model/Table yet"
@@ -572,287 +492,6 @@
                  (let [other-after (cache-config-invalidated-at other-db-id)]
                    (is (= (t/instant other-initial) (t/instant other-after))
                        "the other database's invalidated_at is untouched")))))))))))
-
-;;; -------------------------- DEV-1898: filter-workspace-side-tables --------------------------
-
-(deftest filter-workspace-side-tables-no-rows-test
-  (testing "without any remap rows, the filter is identity"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (let [tuples #{{:schema "public" :name "orders"}
-                      {:schema "public" :name "users"}}]
-         (is (= tuples (ws.table-remapping/filter-workspace-side-tables tuples (mt/id)))))))))
-
-(deftest filter-workspace-side-tables-drops-only-to-side-test
-  (testing "with a remap row, only the to-side (schema, name) tuple is dropped"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:schema "public"   :table "orders"}
-        {:schema "ws_alice" :table "orders"})
-       (let [tuples   #{{:schema "public"   :name "orders"}
-                        {:schema "public"   :name "users"}
-                        {:schema "ws_alice" :name "orders"}}
-             filtered (ws.table-remapping/filter-workspace-side-tables tuples (mt/id))]
-         (is (= #{{:schema "public" :name "orders"}
-                  {:schema "public" :name "users"}}
-                filtered)
-             "ws_alice.orders is removed; canonical tuples pass through"))))))
-
-(deftest filter-workspace-side-tables-scoped-by-database-test
-  (testing "remappings on db A do not affect filtering on db B"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:schema "public"   :table "orders"}
-        {:schema "ws_alice" :table "orders"})
-       (let [other-db-id 999999
-             tuples      #{{:schema "ws_alice" :name "orders"}}]
-         (is (= tuples (ws.table-remapping/filter-workspace-side-tables tuples other-db-id))
-             "another database's table-list is untouched"))))))
-
-(deftest sync-tables-and-database-skips-workspace-side-tuples-test
-  (testing "DEV-1898: sync-tables-and-database! does not create :model/Table rows for workspace-side tuples"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (mt/with-temp [:model/Table _ {:db_id  (mt/id)
-                                      :schema "public"
-                                      :name   "dev_1898_orders"}]
-         (ws.table-remapping/add-mapping!
-          (mt/id)
-          {:schema "public"      :table "dev_1898_orders"}
-          {:schema "ws_dev_1898" :table "dev_1898_orders"})
-         ;; Simulate a driver whose describe-database surfaces both the canonical
-         ;; and workspace-isolation schemas.
-         (let [fake-metadata {:tables #{{:schema "public"      :name "dev_1898_orders"}
-                                        {:schema "ws_dev_1898" :name "dev_1898_orders"}}}]
-           (mt/with-dynamic-fn-redefs [fetch-metadata/db-metadata (constantly fake-metadata)]
-             (sync-tables/sync-tables-and-database! (driver.u/lib-database (mt/id)))))
-         (let [created-pairs (set (t2/select-fn-set (juxt :schema :name)
-                                                    :model/Table
-                                                    :db_id (mt/id)
-                                                    :name  "dev_1898_orders"))]
-           (is (contains? created-pairs ["public" "dev_1898_orders"])
-               "canonical Table row exists")
-           (is (not (contains? created-pairs ["ws_dev_1898" "dev_1898_orders"]))
-               "workspace-side Table row is filtered out and never persisted")))))))
-
-;;; -------------------------- expand-schema-names-with-workspace --------------------------
-
-(deftest expand-schema-names-no-rows-test
-  (testing "without remap rows, schema-names pass through unchanged"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (is (= ["public" "analytics"]
-              (ws.table-remapping/expand-schema-names-with-workspace
-               ["public" "analytics"] (mt/id))))))))
-
-(deftest expand-schema-names-adds-workspace-schemas-test
-  (testing "input schemas with active remappings get their to-side schema added"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:schema "public" :table "orders"}
-        {:schema "ws_alice" :table "orders"})
-       (let [expanded (ws.table-remapping/expand-schema-names-with-workspace
-                       ["public" "analytics"] (mt/id))]
-         (is (= #{"public" "analytics" "ws_alice"} (set expanded))
-             "ws_alice is appended; analytics (no remap) untouched"))))))
-
-(deftest expand-schema-names-no-duplicates-test
-  (testing "expansion does not introduce duplicates if to-schema is already in input"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:schema "public" :table "orders"}
-        {:schema "ws_alice" :table "orders"})
-       (let [expanded (ws.table-remapping/expand-schema-names-with-workspace
-                       ["public" "ws_alice"] (mt/id))]
-         (is (= 2 (count expanded)) "no duplicate ws_alice")
-         (is (= #{"public" "ws_alice"} (set expanded))))))))
-
-;;; -------------------------- rewrite-fk-result-canonical --------------------------
-
-(deftest rewrite-fk-no-remappings-test
-  (testing "without remap rows, rows pass through unchanged"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (let [rows [{:fk-table-schema "public" :fk-table-name "orders" :fk-column-name "user_id"
-                    :pk-table-schema "public" :pk-table-name "users"  :pk-column-name "id"}]]
-         (is (= rows (ws.table-remapping/rewrite-fk-result-canonical rows (mt/id)))))))))
-
-(deftest rewrite-fk-translates-both-sides-test
-  (testing "FK row referencing workspace identifiers on both ends gets translated"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:schema "public" :table "orders"}
-        {:schema "ws_alice" :table "orders"})
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:schema "public" :table "users"}
-        {:schema "ws_alice" :table "users"})
-       (let [workspace-row {:fk-table-schema "ws_alice" :fk-table-name "orders" :fk-column-name "user_id"
-                            :pk-table-schema "ws_alice" :pk-table-name "users"  :pk-column-name "id"}
-             [out]         (ws.table-remapping/rewrite-fk-result-canonical [workspace-row] (mt/id))]
-         (is (= "public" (:fk-table-schema out)))
-         (is (= "orders" (:fk-table-name out)))
-         (is (= "public" (:pk-table-schema out)))
-         (is (= "users"  (:pk-table-name out))))))))
-
-(deftest rewrite-fk-leaves-non-remapped-targets-alone-test
-  (testing "FK to a canonical-only table (no remap) passes through; remapped end is rewritten"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:schema "public" :table "orders"}
-        {:schema "ws_alice" :table "orders"})
-       (let [row   {:fk-table-schema "ws_alice" :fk-table-name "orders" :fk-column-name "audit_id"
-                    :pk-table-schema "audit"    :pk-table-name "events" :pk-column-name "id"}
-             [out] (ws.table-remapping/rewrite-fk-result-canonical [row] (mt/id))]
-         (is (= "public" (:fk-table-schema out))
-             "remapped fk-side is back-translated")
-         (is (= "orders" (:fk-table-name out)))
-         (is (= "audit"  (:pk-table-schema out))
-             "non-remapped pk-side passes through unchanged")
-         (is (= "events" (:pk-table-name out))))))))
-
-(deftest rewrite-fk-self-referential-test
-  (testing "self-referential FK within a remapped table is translated on both sides"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:schema "public" :table "employees"}
-        {:schema "ws_alice" :table "employees"})
-       (let [row   {:fk-table-schema "ws_alice" :fk-table-name "employees" :fk-column-name "manager_id"
-                    :pk-table-schema "ws_alice" :pk-table-name "employees" :pk-column-name "id"}
-             [out] (ws.table-remapping/rewrite-fk-result-canonical [row] (mt/id))]
-         (is (= "public" (:fk-table-schema out)))
-         (is (= "public" (:pk-table-schema out)))
-         (is (= "employees" (:fk-table-name out)))
-         (is (= "employees" (:pk-table-name out))))))))
-
-;;; -------------------------- inject-workspace-canonical-tuples --------------------------
-
-(deftest inject-canonical-tuples-no-rows-test
-  (testing "without remap rows, tuples pass through unchanged"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (let [tuples #{{:schema "public" :name "orders"}}]
-         (is (= tuples (ws.table-remapping/inject-workspace-canonical-tuples tuples (mt/id)))))))))
-
-(deftest inject-canonical-tuples-adds-from-side-test
-  (testing "for each remap row, the from-side tuple is added so the diff doesn't retire the canonical Table"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:schema "public" :table "my_transform_output"}
-        {:schema "ws_alice" :table "my_transform_output"})
-       ;; Simulating describe-database AFTER filter-workspace-side-tables ran:
-       ;; only canonical input schema is present, no workspace-side tuples.
-       (let [tuples   #{{:schema "public" :name "src"}}
-             injected (ws.table-remapping/inject-workspace-canonical-tuples tuples (mt/id))]
-         (is (contains? injected {:schema "public" :name "src"})
-             "non-remapped canonical tuple still present")
-         (is (contains? injected {:schema "public" :name "my_transform_output"})
-             "synthetic canonical tuple injected for the remapped table"))))))
-
-(deftest inject-canonical-tuples-deduplicates-test
-  (testing "if the canonical tuple is already present (e.g. before the workspace transform was wired up), no duplication"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:schema "public" :table "orders"}
-        {:schema "ws_alice" :table "orders"})
-       (let [tuples   #{{:schema "public" :name "orders"}}
-             injected (ws.table-remapping/inject-workspace-canonical-tuples tuples (mt/id))]
-         (is (= 1 (count injected)) "set semantics dedupe by value"))))))
-
-(deftest sync-does-not-retire-canonical-tables-with-active-remappings-test
-  (testing "Canonical Table rows whose physical backing is in the isolation schema must not be retired
-            on a sync where describe-database doesn't surface the canonical name."
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (mt/with-temp [:model/Table _ {:db_id  (mt/id)
-                                      :schema "public"
-                                      :name   "ws_canonical_keep"
-                                      :active true}]
-         (ws.table-remapping/add-mapping!
-          (mt/id)
-          {:schema "public"   :table "ws_canonical_keep"}
-          {:schema "ws_alice" :table "ws_canonical_keep"})
-         ;; describe-database returns ONLY the workspace-side tuple (which DEV-1898
-         ;; will filter out) and an unrelated canonical table. The canonical
-         ;; ws_canonical_keep does not physically exist on the warehouse.
-         (let [fake-metadata {:tables #{{:schema "public"   :name "unrelated_table"}
-                                        {:schema "ws_alice" :name "ws_canonical_keep"}}}]
-           (mt/with-dynamic-fn-redefs [fetch-metadata/db-metadata (constantly fake-metadata)]
-             (sync-tables/sync-tables-and-database! (driver.u/lib-database (mt/id)))))
-         (let [{:keys [active]} (t2/select-one [:model/Table :active] :db_id (mt/id) :name "ws_canonical_keep")]
-           (is (true? active)
-               "canonical Table row with an active remap stays active across syncs")))))))
-
-;;; ----------------------------------- Tables without a schema -----------------------------------
-;;;
-;;; A remap row stores the absent schema of a table as `""`, while sync tuples and FK rows carry `:schema nil` for it.
-;;; The filter, inject and rewrite functions must treat the two as one.
-
-(deftest filter-workspace-side-tables-without-schema-test
-  (clean-db-fixture!
-   (mt/id)
-   (fn []
-     (ws.table-remapping/add-mapping! (mt/id) {:schema nil :table "orders"} {:schema nil :table "__orders"})
-     (is (= #{{:schema nil :name "orders"} {:schema nil :name "users"}}
-            (ws.table-remapping/filter-workspace-side-tables #{{:schema nil :name "orders"}
-                                                               {:schema nil :name "__orders"}
-                                                               {:schema nil :name "users"}}
-                                                             (mt/id)))))))
-
-(deftest inject-workspace-canonical-tuples-without-schema-test
-  (clean-db-fixture!
-   (mt/id)
-   (fn []
-     (ws.table-remapping/add-mapping! (mt/id) {:schema nil :table "my_output"} {:schema nil :table "__my_output"})
-     (let [injected (ws.table-remapping/inject-workspace-canonical-tuples #{{:schema nil :name "unrelated"}} (mt/id))]
-       (is (contains? injected {:schema nil :name "my_output"}))
-       (is (contains? injected {:schema nil :name "unrelated"}))))))
-
-(deftest rewrite-fk-result-canonical-without-schema-test
-  (clean-db-fixture!
-   (mt/id)
-   (fn []
-     (doseq [table ["orders" "users"]]
-       (ws.table-remapping/add-mapping! (mt/id) {:schema nil :table table} {:schema nil :table (str "__" table)}))
-     (is (= [{:fk-table-schema nil :fk-table-name "orders" :fk-column-name "user_id"
-              :pk-table-schema nil :pk-table-name "users"  :pk-column-name "id"}]
-            (into [] (ws.table-remapping/rewrite-fk-result-canonical
-                      [{:fk-table-schema nil :fk-table-name "__orders" :fk-column-name "user_id"
-                        :pk-table-schema nil :pk-table-name "__users"  :pk-column-name "id"}]
-                      (mt/id))))))))
 
 ;;; ------------------------------------- Names without a schema in native SQL -------------------------------------
 

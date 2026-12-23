@@ -383,10 +383,10 @@
                                 (is (run-failed? (t2/select-one :model/Transform :id (:id ok-transform))))
                                 (is (= after-success (remap-rows))))
                               (testing "the main table still reads the earlier run's output"
-                                (let [tgt-table (t2/select-one :model/Table
-                                                               :db_id (:id ws-db) :schema main-schema :name tgt-name)]
-                                  (is (= 3 (count (mt/rows (qp/process-query
-                                                            (lib/query mp (lib.metadata/table mp (:id tgt-table)))))))))))))))
+                                (is (= 3 (count (mt/rows (qp/process-query
+                                                          (lib/native-query mp (format "SELECT * FROM %s"
+                                                                                       (qualified-table-sql admin-driver admin-details
+                                                                                                            main-schema tgt-name))))))))))))))
                     (finally
                       (table-remapping/delete-all-table-remappings!)
                       (t2/update! :model/Database :id (:id ws-db) {:details admin-details})
