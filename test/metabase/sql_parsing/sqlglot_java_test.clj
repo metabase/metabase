@@ -142,7 +142,7 @@
           (is (= result (protocol/swap-tables graal dialect sql replacements)) "GraalPy")
           (is (= result (protocol/swap-tables java dialect sql replacements)) "Java"))))))
 
-(deftest replace-names-matches-graalpy-test
+(deftest ^:parallel replace-names-matches-graalpy-test
   (testing "both parsers rewrite each replace_names case into the same SQL"
     (let [graal (sql-parsing/parser :sqlglot)
           java  (sql-parsing/parser :sqlglot-java)]
@@ -151,7 +151,7 @@
           (is (= expected (protocol/replace-names graal dialect sql replacements)) "GraalPy")
           (is (= expected (protocol/replace-names java dialect sql replacements)) "Java"))))))
 
-(deftest statement-types-matches-graalpy-test
+(deftest ^:parallel statement-types-matches-graalpy-test
   (testing "both parsers give the type of each statement, leaving out empty ones"
     (let [graal (sql-parsing/parser :sqlglot)
           java  (sql-parsing/parser :sqlglot-java)]
