@@ -141,6 +141,15 @@ export function useNotebookEditor(): NotebookEditorContextValue {
   return context;
 }
 
+export function useRunAfterDiscard() {
+  const context = useContext(NotebookEditorContext);
+  return context?.runAfterDiscard ?? runImmediately;
+}
+
+function runImmediately(action: () => void) {
+  action();
+}
+
 function isSameEditor(
   editor: NotebookEditor,
   stepId: string,

@@ -543,6 +543,23 @@ describe("Notebook > custom column editor", () => {
     expect(queryEditor()).not.toBeInTheDocument();
   });
 
+  it("should wait for discard confirmation before visualizing with a changed draft", async () => {
+    const onVisualize = jest.fn();
+    setup({ onVisualize });
+    const input = await openNewColumn();
+    await typeFormula(input, "[Tax] + 1");
+
+    await userEvent.click(screen.getByRole("button", { name: "Visualize" }));
+    const discard = await screen.findByRole("button", {
+      name: "Discard changes",
+    });
+    expect(onVisualize).not.toHaveBeenCalled();
+
+    await userEvent.click(discard);
+    expect(onVisualize).toHaveBeenCalledWith("view");
+    expect(queryEditor()).not.toBeInTheDocument();
+  });
+
   it("should ask before removing the step of a changed draft, and remove it once after Discard", async () => {
     const onVisualize = jest.fn();
     const { onUpdateQuestion, getExpressionNames } = setup({
