@@ -95,7 +95,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
 
       if (granularity === "month") {
         H.filterPill(
-          "Created At between September 1, 2025 12:00 AM - February 1, 2026 12:00 AM",
+          "Created At between September 1, 2025 - February 28, 2026",
         ).should("exist");
       } else {
         H.filterPill(/^Created At: Month of year is between .+ and .+$/).should(
