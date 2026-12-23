@@ -14,6 +14,13 @@ import {
   getChartTexts,
   hoverChartElement,
 } from "__support__/echarts-interaction";
+import {
+  focusBar,
+  getPillTexts,
+  pickColumnAndOperator,
+  selectTextBeforeCaret,
+  typeText,
+} from "__support__/filter-bar";
 import { setupFieldValuesEndpoint } from "__support__/server-mocks";
 import {
   act,
@@ -487,23 +494,12 @@ describe("QueryBuilder > bar, row and combo charts", () => {
 
       // filter out Gadget
       expect(getDatasetRequestBodies()).toHaveLength(1);
+      await focusBar();
+      await pickColumnAndOperator("Category", "is not");
       await userEvent.click(
-        within(screen.getByTestId("qb-header")).getByRole("button", {
-          name: /Filter/,
-        }),
+        await screen.findByRole("option", { name: "Gadget" }),
       );
-      await userEvent.click(await screen.findByText("Product"));
-      await userEvent.click(await screen.findByText("Category"));
-      await userEvent.click(await screen.findByLabelText("Filter operator"));
-      await userEvent.click(
-        await screen.findByRole("menuitem", { name: "Is not" }),
-      );
-      await userEvent.click(
-        await screen.findByRole("checkbox", { name: "Gadget" }),
-      );
-      await userEvent.click(
-        screen.getByRole("button", { name: "Apply filter" }),
-      );
+      await userEvent.keyboard("{Enter}");
       await waitFor(() =>
         expect(getDraggableItemNames()).toEqual(["Doohickey", "Widget"]),
       );
@@ -515,7 +511,7 @@ describe("QueryBuilder > bar, row and combo charts", () => {
       // remove the filter
       await userEvent.click(
         within(screen.getByTestId("qb-filters-panel")).getByRole("button", {
-          name: "Remove",
+          name: "Remove filter",
         }),
       );
       await waitFor(() =>
@@ -546,11 +542,9 @@ describe("QueryBuilder > bar, row and combo charts", () => {
         within(checkNotNull(gadgetLegendItem)).getByText("Gadget"),
       );
       await userEvent.click(await screen.findByText("See these Orders"));
-      expect(
-        await within(screen.getByTestId("qb-filters-panel")).findByText(
-          "Product → Category is Gadget",
-        ),
-      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(getPillTexts()).toEqual(["Product → CategoryisGadget"]),
+      );
       await waitFor(() => {
         const drillBody = getDatasetRequestBodies().at(-1);
         const [filter] = getFilters(drillBody);
@@ -672,12 +666,13 @@ describe("QueryBuilder > bar, row and combo charts", () => {
     );
     expect(getDraggableItems()).toHaveLength(100);
 
-    await userEvent.click(screen.getByText("ID is less than 101"));
-    const input = await screen.findByDisplayValue("101");
-    await userEvent.type(input, "{backspace}2");
+    expect(getPillTexts()).toEqual(["ID<101"]);
     await userEvent.click(
-      screen.getByRole("button", { name: "Update filter" }),
+      within(screen.getByTestId("filter-pill")).getByText("101"),
     );
+    selectTextBeforeCaret(1);
+    await typeText("2");
+    await userEvent.keyboard("{Enter}");
 
     expect(
       await screen.findByText(

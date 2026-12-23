@@ -78,7 +78,7 @@ export function NewMetricPage({
   );
 
   const handleCreate = (card: CardApiType) => {
-    navigate(urls.about(card.id));
+    navigate(urls.about(card));
   };
 
   const handleChangeQuery = (query: Lib.Query) => {

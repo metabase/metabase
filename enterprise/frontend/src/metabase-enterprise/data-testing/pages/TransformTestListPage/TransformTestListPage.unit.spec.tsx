@@ -83,7 +83,7 @@ function setup({
   });
   setupEnterpriseOnlyPlugin("data-testing");
 
-  const initialRoute = Urls.transformTestList(transform.id);
+  const initialRoute = Urls.transformTestList({ id: transform.id });
   const path = initialRoute.replace(`/${transform.id}/`, "/:transformId/");
 
   const { router } = renderWithProviders(
@@ -229,7 +229,7 @@ describe("TransformTestListPage", () => {
 
     await userEvent.click(await screen.findByText("Refunds"));
 
-    expect(router?.location.pathname).toBe(Urls.transformTest(1, 5));
+    expect(router?.location.pathname).toBe(Urls.transformTest({ id: 1 }, 5));
   });
 
   it("links to the runs of a test from the row menu", async () => {
@@ -244,7 +244,7 @@ describe("TransformTestListPage", () => {
 
     expect(
       await screen.findByRole("menuitem", { name: /View runs/ }),
-    ).toHaveAttribute("href", Urls.transformTestRuns(1, 5));
+    ).toHaveAttribute("href", Urls.transformTestRuns({ id: 1 }, 5));
   });
 
   it('offers "View runs" and not "Run test" when the user can run none of the tests', async () => {

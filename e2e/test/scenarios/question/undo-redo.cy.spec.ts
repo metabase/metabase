@@ -7,7 +7,7 @@ const { PRODUCTS, PRODUCTS_ID } = SAMPLE_DATABASE;
 const NATIVE_QUERY =
   "SELECT CATEGORY, COUNT(*) AS C FROM PRODUCTS WHERE 1=1 [[AND CATEGORY = {{cat}}]] GROUP BY CATEGORY";
 
-const DRILL_FILTER_TEXT = "Subtotal is equal to 37.648145389078365";
+const DRILL_FILTER_TEXT = "Subtotal = 37.648145389078365";
 
 const undo = () => cy.realPress([H.metaKey, "z"]);
 const redo = () => cy.realPress([H.metaKey, "Shift", "z"]);
@@ -79,13 +79,13 @@ describe("scenarios > question > undo and redo", () => {
 
     H.tableInteractiveBody().findAllByText("37.65").first().click();
     H.popover().findByText("=").click();
-    cy.findByTestId("filter-pill").should("have.text", DRILL_FILTER_TEXT);
+    H.filterPill(DRILL_FILTER_TEXT).should("be.visible");
 
     undo();
     cy.findByTestId("filter-pill").should("not.exist");
 
     redo();
-    cy.findByTestId("filter-pill").should("have.text", DRILL_FILTER_TEXT);
+    H.filterPill(DRILL_FILTER_TEXT).should("be.visible");
   });
 
   it("undoes and redoes a change of the visualization type", () => {
