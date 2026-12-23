@@ -88,8 +88,8 @@
   io.github.eerohele/pp                     {#_#_:git/tag "2024-11-13.77"       ; super fast pretty-printing library
                                              :git/sha "ffc4edc482c057cd9412c62f018a41e9140c618b"
                                              :git/url "https://github.com/eerohele/pp"}
-  io.github.galdre/recognitum               {:git/tag "v0.1.0"                  ; types whose values carry proof that their checks passed
-                                             :git/sha "38b6f9cccb238109bd0ed00fee2988e569bf62a3"}
+  io.github.galdre/recognitum               {:git/tag "v0.4.0"                  ; types whose values carry proof that their checks passed
+                                             :git/sha "c34633fa08caf5c65388c81e6b6db8d677966c25"}
   io.github.metabase/macaw                  {:mvn/version "0.2.36"}             ; Parse native SQL queries
   ;; OpenTelemetry: every artifact pinned to ONE version. clj-otel 0.2.10 pulls 1.54.1, while drivers pull
   ;; newer SDKs (Snowflake via google-cloud-storage), and a mixed SDK/exporter set fails with
