@@ -78,7 +78,10 @@
   Throws the same 401 whichever check fails. Never records the `jti` as used, so the client can send the same `jwt`
   again after a wrong code."
   [jwt purpose]
-  (let [{:keys [user-id provider jti]} (unsign jwt)]
+  (let [{:keys [user-id provider jti] :as claims} (unsign jwt)]
+    ;; `unsign` has logged the cause; without claims, the checks below would blame the missing `jti`
+    (when-not claims
+      (throw (expired-exception)))
     (try
       (->LoginToken jwt purpose user-id provider jti)
       (catch ExceptionInfo e
