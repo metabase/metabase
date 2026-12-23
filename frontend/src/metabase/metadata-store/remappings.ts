@@ -70,13 +70,13 @@ export const fetchRemapping = createThunkAction(
           cardApi.endpoints.getRemappedCardParameterValue,
           { forceRefetch: false },
         );
-      } else if (field != null) {
-        // Field-based remapping (e.g. FK display fields). Static-list sources
-        // carry their [value, label] pairs inline and need no network call.
+      } else {
+        // Field-based remapping (e.g. FK display fields), or a static-list or
+        // card source of a question that hasn't been saved yet.
         remapping = await runRtkEndpoint(
           {
             parameter: normalizeParameter(parameter),
-            field_ids: [field.id],
+            field_ids: field ? [field.id] : [],
             value,
           },
           dispatch,
