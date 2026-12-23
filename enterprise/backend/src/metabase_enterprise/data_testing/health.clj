@@ -320,8 +320,9 @@
   parse, or the parser fails or times out), when, before any edit, a test fails on the SQL as the mutants render it or
   cannot run on it, or when two mutants reach their time limit. A subject without mutants is measured without a control
   run.
-  `privilege-verdicts` is the atom of the request's runs. No run starts after `deadline`, and a run in flight when it
-  passes finishes: a subject not measured by then gets no catch rate either. An interrupt stops the runs."
+  `privilege-verdicts` is the atom of the request's runs, which only the run of an action test would read. No run starts
+  after `deadline`, and a run in flight when it passes finishes: a subject not measured by then gets no catch rate
+  either. An interrupt stops the runs."
   [subject            :- ::data-testing.schema/adhoc-run.health-subject
    transform          :- ::data-testing.subject/transform
    tests              :- [:sequential ::test]

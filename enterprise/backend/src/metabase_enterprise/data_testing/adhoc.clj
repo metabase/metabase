@@ -469,9 +469,9 @@
   `tests` are archive tests, sorted by file, and `results` are the results of their runs, in the same order.
   `subject-by-eid` holds the subject of each transform entity id. `archived` holds the archive's transforms by entity
   id, for the name and `file` of an archive transform's entry. `fixtures` holds the fixtures that the tests' inputs
-  name, by entity id. `privilege-verdicts` is the atom of the request's runs. No run starts after `deadline`. An
-  archive transform that has no subject to run gets the `:error` of its subject as its reason. Card, segment and
-  measure tests get no health."
+  name, by entity id. `privilege-verdicts` is the atom of the request's runs, which only the run of an action test would
+  read. No run starts after `deadline`. An archive transform that has no subject to run gets the `:error` of its subject
+  as its reason. Card, segment and measure tests get no health."
   [tests              :- [:sequential ::entity]
    results            :- [:sequential :map]
    subject-by-eid     :- [:map-of :string ::subject]

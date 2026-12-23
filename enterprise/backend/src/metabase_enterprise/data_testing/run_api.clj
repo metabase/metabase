@@ -220,21 +220,24 @@
     or a value that is not a JSON array of strings, is a 400.
   - `health`: `true` to also plant bugs (optional). It needs the `data-test-quality` feature besides the
     `transforms-testing` feature that this endpoint needs. Without it, the request is a 402 and no test runs. For each
-    transform the transform tests ran against, up to 30 one-edit mutants of its SQL each run against those tests, in
-    memory, and `health` reports which the tests caught, with a diff per mutant and the catch rate. A transform whose
-    tests did not all pass, or whose query is not SQL, gets the reason instead. Cards, segments and measures get no
-    health entry. No bug is planted inside a recursive `WITH`. The database stops a mutant's run of a test after ten
-    times the longest run on the unchanged SQL, at least 5 and at most 30 seconds, and the mutant is `invalid`, unless
-    a test caught it. After two mutants with a run that reached the limit and caught nothing itself, no more are
-    planted, unless none was left, and the transform gets the reason `time-budget`. The run on the unchanged SQL, as
-    Metabase's parser writes it, is stopped after 30 seconds, and the transform then gets the reason
-    `control-not-green`. A run executes the SQL twice, so a query that takes half the limit can reach it. On a database
-    whose driver takes no statement timeout, which is ClickHouse, no bug is planted, and the reason is
-    `mutants-failed`. Health starts no run after the first 240 seconds of the request; a transform not measured by then
-    gets the reason `time-budget` too. A run in flight then finishes, and nothing limits the tests' own runs but the
-    query timeout of each statement, so the response can still come after a client's 290-second deadline, and that
-    client gets no result. With `health=true`, a 200 response without `health` comes from a server that does not know
-    the parameter."
+    transform the transform tests ran against, up to 30 one-edit mutants of its SQL, none of them saved, each run
+    against those tests on the database, and `health` reports which the tests caught, with a diff per mutant and the
+    catch rate. That is up to 31 more runs of each test, one of them on the unchanged SQL. Each run is rolled back where
+    the database has transactions, but what a rollback does not undo stays, such as the values of a sequence, or what a
+    function writes through another connection; an edited query can call such a function for rows for which the original
+    does not. An `sql` input that commits its changes commits them each time. A transform whose tests did not all pass,
+    or whose query is not SQL, gets the reason instead. Cards, segments and measures get no health entry. No bug is
+    planted inside a recursive `WITH`. The database stops a mutant's run of a test after ten times the longest run on
+    the unchanged SQL, at least 5 and at most 30 seconds, and the mutant is `invalid`, unless a test caught it. After
+    two mutants with a run that reached the limit and caught nothing itself, no more are planted, unless none was left,
+    and the transform gets the reason `time-budget`. The run on the unchanged SQL, as Metabase's parser writes it, is
+    stopped after 30 seconds, and the transform then gets the reason `control-not-green`. A run executes the SQL twice,
+    so a query that takes half the limit can reach it. On a database whose driver takes no statement timeout, which is
+    ClickHouse, no bug is planted, and the reason is `mutants-failed`. Health starts no run after the first 240 seconds
+    of the request; a transform not measured by then gets the reason `time-budget` too. A run in flight then finishes,
+    and nothing limits the tests' own runs but the query timeout of each statement, so the response can still come after
+    a client's 290-second deadline, and that client gets no result. With `health=true`, a 200 response without `health`
+    comes from a server that does not know the parameter."
   {:multipart true}
   [_route-params
    _query-params
