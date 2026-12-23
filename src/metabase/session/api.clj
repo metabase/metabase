@@ -592,6 +592,30 @@
   ;; if we pass the [[ms/ValidPassword]] test we're g2g
   {:valid true})
 
+(defn- finish-mfa-login!
+  "Runs `attempt!`, the second-factor step for the user of `token`, and creates their session. Returns the result of
+  `attempt!` and the response that sets the session cookies. `identity-id-key` is the key of the second factor's
+  AuthIdentity id in that result. If the result is nil, publishes `failure-event` and throws a 401."
+  [token attempt! identity-id-key failure-event request]
+  (let [user-id      (::session.challenge/user-id token)
+        first-factor (auth-identity/provider-string->keyword (::session.challenge/provider token))
+        ;; Throttle only failed attempts — counting successes would lock out a legitimately busy user.
+        ;; The inner fn throws on failure so call-with-failure-throttling records the attempt.
+        result       (call-with-failure-throttling
+                      [[(verify-throttlers :ip-address) (request/ip-address request)]
+                       [(verify-throttlers :user-id) user-id]]
+                      (fn []
+                        (or (attempt!)
+                            (do (events/publish-event! failure-event {:object (session.db/user user-id)})
+                                (throw (ex-info (tru "Invalid authentication code.") {:status-code 401}))))))
+        user         (session.db/user-login-status user-id)]
+    ;; the account can be deactivated (or deleted) after the attempt. Same 401 as a bad token — no oracle.
+    (when-not (:is_active user)
+      (throw (session.challenge/expired-exception)))
+    [result (session-response (auth-identity/create-session-with-auth-tracking!
+                               user (request/device-info request) first-factor (identity-id-key result))
+                              request)]))
+
 ;; No response schema: the success path returns a full ring response (session cookies must be set),
 ;; which the response-schema machinery would validate as the body. Same constraint as
 ;; `POST /api/session`. Body shape: `{:id <session-key>}`.
@@ -611,28 +635,9 @@
                                                       [:remember        {:optional true} :boolean]]
    request]
   (let [token        (session.challenge/verify-token challenge-token "mfa-challenge")
-        user-id      (::session.challenge/user-id token)
-        first-factor (auth-identity/provider-string->keyword (::session.challenge/provider token))
-        ;; Throttle only failed attempts — counting successes would lock out a legitimately busy user.
-        ;; The inner fn throws on failure so call-with-failure-throttling records the attempt.
-        mfa-auth-identity (call-with-failure-throttling
-                           [[(verify-throttlers :ip-address) (request/ip-address request)]
-                            [(verify-throttlers :user-id) user-id]]
-                           (fn []
-                             (or
-                              (verify-second-factor! token code)
-                              (do
-                                (events/publish-event! :event/mfa-verification-failed
-                                                       {:object (session.db/user user-id)})
-                                (throw (ex-info (tru "Invalid authentication code.") {:status-code 401}))))))
-        user (session.db/user-login-status user-id)]
-    ;; the account can be deactivated (or deleted) between the password step and here; a
-    ;; challenge token must not outlive the account. Same 401 as a bad token — no oracle.
-    (when-not (:is_active user)
-      (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                      {:status-code 401})))
-    (session-response (auth-identity/create-session-with-auth-tracking! user (request/device-info request) first-factor (:id mfa-auth-identity))
-                      request)))
+        [_ response] (finish-mfa-login! token #(verify-second-factor! token code) :id
+                                        :event/mfa-verification-failed request)]
+    response))
 
 ;; The response here is a combo of a plain login (with two cookies and the `:id` in the body) and successful MFA
 ;; enrollment, which sends a seq of 10 `:recovery_codes` for display to the user.
@@ -678,30 +683,11 @@
                                 [:code             ms/NonBlankString]
                                 [:remember         {:optional true} :boolean]]
    request]
-  (let [token          (session.challenge/verify-token enrollment-token "mfa-enrollment")
-        user-id        (::session.challenge/user-id token)
-        first-factor   (auth-identity/provider-string->keyword (::session.challenge/provider token))
-        ;; Throttle only failed attempts — counting successes would lock out a legitimately busy user.
-        ;; The inner fn throws on failure so call-with-failure-throttling records the attempt.
-        {:keys [recovery-codes
-                mfa-auth-identity-id]} (call-with-failure-throttling
-                                        [[(verify-throttlers :ip-address) (request/ip-address request)]
-                                         [(verify-throttlers :user-id) user-id]]
-                                        (fn []
-                                          (or
-                                           (confirm-enrollment! token code)
-                                           (do (events/publish-event! :event/mfa-required-enrollment-failed
-                                                                      {:object (session.db/user user-id)})
-                                               (throw (ex-info (tru "Invalid authentication code.") {:status-code 401}))))))
-        user           (session.db/user-login-status user-id)]
-    ;; the account can be deactivated (or deleted) between the password step and here; an
-    ;; enrollment token must not outlive the account. Same 401 as a bad token — no oracle.
-    (when-not (:is_active user)
-      (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                      {:status-code 401})))
-    (-> (auth-identity/create-session-with-auth-tracking! user (request/device-info request) first-factor mfa-auth-identity-id)
-        (session-response request)
-        (assoc-in [:body :recovery_codes] recovery-codes))))
+  (let [token (session.challenge/verify-token enrollment-token "mfa-enrollment")
+        [{:keys [recovery-codes]} response]
+        (finish-mfa-login! token #(confirm-enrollment! token code) :mfa-auth-identity-id
+                           :event/mfa-required-enrollment-failed request)]
+    (assoc-in response [:body :recovery_codes] recovery-codes)))
 
 (api.macros/defendpoint :post "/mfa/send-email-otp" :- [:map [:success [:= true]]]
   "Email a one-time code as a fallback second factor (for a user who lost their authenticator but

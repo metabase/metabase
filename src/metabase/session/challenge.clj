@@ -47,6 +47,11 @@
   [user-id provider]
   (create-token user-id provider "mfa-enrollment" challenge-ttl-seconds))
 
+(defn expired-exception
+  "The 401 for a login that cannot continue. It does not say why."
+  []
+  (ex-info (tru "Authentication session expired. Please log in again.") {:status-code 401}))
+
 (defn- unsign
   "The claims that this instance signed as `jwt`, or nil if it is invalid, expired or tampered with, or if the
   signing key cannot be read."
@@ -80,7 +85,7 @@
         (when-not (= :recognitum/check-failed (:error (ex-data e)))
           (throw e))
         (log/debugf "Refused MFA token: %s" (ex-message e))
-        (throw (ex-info (tru "Authentication session expired. Please log in again.") {:status-code 401}))))))
+        (throw (expired-exception))))))
 
 (defn check-token
   "Returns `token` if it is a proven [[LoginToken]] for `purpose`, otherwise throws. Call it first in any function that
