@@ -1,0 +1,52 @@
+id: screen-data-actions-empty
+title: Empty Data actions list rendered as a table row
+set: regression
+source: >-
+  A screen in master before #90313, critiqued by the designer from a screenshot. The commit is the base of #90313,
+  which fixed it.
+input:
+  kind: screen
+  commit: c7bef529fbebeb1289c1d0d2c1040777879edaf1
+  screen: The Data actions list in Data Studio, when no data action exists.
+  files:
+    - frontend/src/metabase/data-studio/actions/hooks/use-build-action-tree/utils.ts
+    - frontend/src/metabase/data-studio/actions
+  screenshots:
+    - file: screenshot.png
+      caption: The list with no data actions.
+expect:
+  - id: placeholder-row
+    principle: An empty list shows an empty state in place of the list
+    severity: should fix
+    what: >-
+      With no data actions, the table still renders: column headings ("Name", "Updated At") over one placeholder row.
+      The empty state is an item pushed into the table's data, not something shown in place of the table.
+  - id: no-next-step
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    what: >-
+      The empty state is one line of text. It has no icon, heading, helper text or button, and does not say how to
+      create the first data action or what to do when the user cannot create one.
+  - id: fake-row-clickable
+    principle: Nothing looks clickable that is not
+    severity: should fix
+    what: The placeholder row has a hover state like a real row, and clicking it does nothing.
+  - id: updated-at-case
+    principle: Sentence case everywhere
+    severity: nit
+    what: 'The column heading "Updated At" should be "Updated at".'
+  - id: snippets-same-placeholder
+    principle: An empty list shows an empty state in place of the list
+    severity:
+    what: >-
+      Snippets uses the same placeholder-row empty state and should move to a real one too. (Snippets is outside
+      this screen.)
+    note: The designer ruled this "outside this change". It counts when raised in any section.
+  - id: new-action-link
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    what: >-
+      For a user who can create actions, the empty state's "New action" is an inline link that goes only to the SQL
+      editor. It leaves out the table path that the header's "New" menu offers, and has a different name. It should
+      be a filled button offering the same choices.
+reject: []

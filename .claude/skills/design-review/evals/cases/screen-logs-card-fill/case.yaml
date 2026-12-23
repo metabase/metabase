@@ -1,0 +1,20 @@
+id: screen-logs-card-fill
+title: Application logs card has the same fill as the page
+set: regression
+source: A screen in master, critiqued by the designer from a screenshot. The screenshot is not stored.
+input:
+  kind: screen
+  commit: 47631dc6c005026f647522583daf54882a630aad
+  screen: The Application logs page of the Monitor section (/monitor).
+  files:
+    - frontend/src/metabase/monitor/components/LogsViewer/LogsViewer.module.css
+    - frontend/src/metabase/monitor/components/LogsViewer
+  screenshots: []
+expect:
+  - id: card-fill
+    principle: A card or filter has a different fill from what it sits on
+    severity: should fix
+    what: >-
+      The bordered card that holds the log lines has the same fill as the page under it
+      (`background_page-secondary` on both), so it looks transparent. It should have the card surface fill.
+reject: []

@@ -1,0 +1,21 @@
+id: screen-usage-stats-tabs
+title: Usage stats tabs differ from the rest of /monitor
+set: regression
+source: A screen in master, critiqued by the designer from a screenshot.
+input:
+  kind: screen
+  commit: 47631dc6c005026f647522583daf54882a630aad
+  screen: The Usage stats page of the Monitor section (/monitor).
+  files:
+    - enterprise/frontend/src/metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationStatsPage/ConversationStatsPage.tsx
+  screenshots:
+    - file: screenshot.png
+      caption: The tabs at the top of the page.
+expect:
+  - id: tabs-variant
+    principle: Same role, same control, within a section
+    severity: should fix
+    what: >-
+      The page-level tabs (Conversations, Tokens, Messages) are a different style from the tabs on the other pages of
+      /monitor: `Tabs variant="pills"` where the other tabbed pages use `PillTabNavigation`.
+reject: []

@@ -1,0 +1,119 @@
+id: screen-data-app-tests
+title: Data app Tests tab, designed by an engineer
+set: regression
+source: >-
+  A screen from the top of a stack of nine open PRs (#90138 to #90432), critiqued by the designer from a screenshot.
+  The commit is the head of #90432 when the critique was written; the branch was force-pushed the next day.
+input:
+  kind: screen
+  commit: ae524e85445632828e701f3e4e0c222d7420c441
+  screen: The Tests tab of a data app in Data Studio (Data apps > a data app > Tests).
+  files:
+    - enterprise/frontend/src/metabase-enterprise/data-apps/data-studio/pages/DataAppTestsPage
+    - enterprise/frontend/src/metabase-enterprise/data-apps/data-studio/components/FixInMBCodeButton/FixInMBCodeButton.tsx
+  screenshots:
+    - file: screenshot.jpg
+      caption: The Tests tab of a data app whose linked suite has one failed test and one test with no result.
+expect:
+  - id: entity-actions-in-side-panel
+    principle: An action sits at the level of the thing it acts on
+    severity: should fix
+    what: >-
+      "Run tests" and "Change suite" act on the page's entity or on everything the page shows, and sit in the side
+      panel. They belong at the top right of the page, above what they change.
+  - id: external-link-icon
+    principle: A button has no external-link icon
+    severity: nit
+    what: The "Fix in MB Code" button carries an external-link icon.
+  - id: change-suite-is-a-picker
+    principle: The control fits the kind of choice
+    severity: should fix
+    what: >-
+      "Change suite" is a subtle button that opens a picker of suites. Picking one of a set should be a control that
+      shows the current choice, such as a Select.
+  - id: donut-legend
+    principle: A chart's colors are named in a legend
+    severity: should fix
+    what: >-
+      The donut chart has no legend keyed to its colors. The text beside it ("6 of 8 tests passed", "3 of 4 questions
+      covered", "1 not run") does not say what each color means: failed has a color and no text.
+  - id: coverage-status-icons
+    principle: A status icon sits on the thing that has the status
+    severity: should fix
+    what: >-
+      The status icons beside "4 questions" and "1 transform" do not say what they mean (only a tooltip does), and
+      sit on the dependency rows, not on the failed or missing tests that cause the status.
+  - id: row-action-column
+    principle: A row's action has its own column
+    severity: should fix
+    what: >-
+      On the failed row, the "Fix in MB Code" button sits beside the status, so "Failed" is out of line with the
+      status values of the other rows. The action needs a column of its own.
+  - id: heading-restates-context
+    principle: A label does not repeat what its context already says
+    severity: should fix
+    what: >-
+      The side panel's heading "Project Linter tests" repeats the page title and the selected tab. It should say what
+      the content under it is, such as "Results summary".
+  - id: vague-coverage-heading
+    principle: A heading names the content under it
+    severity: should fix
+    what: >-
+      The subheading "Covers what this app is built on" is a fragment that says what the block does and paraphrases
+      "dependencies". It should name the content, such as "Dependency test coverage".
+  - id: status-two-names
+    principle: One thing has one name
+    severity:
+    what: 'One status has two names: "No result" in the list and "not run" in the summary.'
+  - id: tab-count-badge
+    principle: A number is shown only where the amount matters
+    severity:
+    what: >-
+      The "1" on the Tests tab is the count of failed tests. Its job is yes or no (did any test fail), so it should
+      be an error icon, not a count.
+  - id: two-filled-buttons
+    principle: A page has at most one primary action in any one state
+    severity: should fix
+    what: >-
+      Two filled buttons show at once when a test has failed: "Fix in MB Code" on the row and "Run tests" in the
+      side panel.
+  - id: loading-spinner
+    principle: Loading is a skeleton, not a spinner
+    severity: should fix
+    what: Loading is a spinner in a card, not a skeleton of the list and the side panel.
+  - id: empty-states-bare
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    what: >-
+      The empty states ("This suite has no tests") are an icon and a title, with no helper text and no button. The
+      disabled "Run tests" button stays on screen.
+  - id: missing-suite-as-error
+    principle: A missing prerequisite is a prompt with a way forward, not an error
+    severity: should fix
+    what: >-
+      A linked suite that no longer exists is shown as an error with a red icon. It should be a warning with "Change
+      suite" as the way forward.
+  - id: run-tests-no-spinner
+    principle: A slow action shows that it is under way, on its button
+    severity: should fix
+    what: >-
+      While tests run, "Run tests" changes its label to "Running tests…" and keeps the play icon; no spinner
+      appears.
+  - id: fix-in-mb-code-long
+    principle: Button labels are short, active verbs; helper text is rare
+    severity: nit
+    what: '"Fix in MB Code" is four words, over the three-word limit for a button.'
+  - id: picker-title-button-verbs
+    principle: One thing has one name
+    severity: nit
+    what: 'The suite picker''s title says "Change test suite" and its button says "Link suite".'
+  - id: preference-error-bare
+    severity: question
+    what: >-
+      "Unable to load your test suite preference." is bare text, with no retry and nothing to do next. The review
+      asks whether the user has any recourse.
+reject:
+  - id: list-card-fill
+    what: The list card flagged, or asked about, for having the same fill as the page behind it.
+    why: >-
+      A shared fill is a problem only when the card and the page behind it are both the secondary background color.
