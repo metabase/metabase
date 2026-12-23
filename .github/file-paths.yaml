@@ -147,7 +147,6 @@ ci_scripts:
   - ".storybook/story-files.cjs"
   - "e2e/runner/read-spec-paths.js"
   - "e2e/support/cypress.config.js"
-  - "frontend/build/build-cljs-release.js"
   - "frontend/lint/module-boundaries.mjs"
   - "frontend/lint/shared-tiers.mjs"
   - "frontend/test/jest-test-paths-filter.ts"
