@@ -14,7 +14,6 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.timeline.models.timeline :as timeline]
    [metabase.util :as u]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db :test-users))
@@ -209,9 +208,7 @@
   `collection-id`."
   [collection-id]
   (doseq [model [:model/Card :model/Dashboard :model/Document :model/Timeline :model/Pulse :model/Exploration]]
-    (u.rec/with-unproven-write [:model/Pulse]
-      "test setup: one item of each kind in the Collection"
-      (t2/insert! model (assoc (mt/with-temp-defaults model) :collection_id collection-id)))))
+    (t2/insert! model (assoc (mt/with-temp-defaults model) :collection_id collection-id))))
 
 (defn- subtree-statement-counts!
   "The number of statements that archiving, restoring, moving and deleting a Collection with `n` Collections under it

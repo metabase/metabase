@@ -401,10 +401,8 @@
 
 (defn subscription-row
   "The projection row for `pulse-row`, a Pulse already hydrated and redacted. Both `get_content`
-   and `subscription_write` return this shape. Throws a 500 when `pulse-row` holds a recipient that the redaction did
-   not filter."
+   and `subscription_write` return this shape."
   [pulse-row]
-  (notification.recipients/check-filtered! pulse-row)
   (u/remove-nils
    (-> (select-keys pulse-row [:id :name :dashboard_id :skip_if_empty :parameters :collection_id
                                :entity_id :creator_id :archived :created_at :updated_at])

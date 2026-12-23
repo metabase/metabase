@@ -22,8 +22,7 @@
    :schedule_type "daily"
    :schedule_hour 12
    :enabled       true
-   ;; an email destination needs a recipient
-   :recipients    [{:email "subscriber@example.com"}]})
+   :recipients    []})
 
 (defn- rows-since [before]
   (t2/select [:model/AuditLog :topic :model :model_id :user_id :details] :id [:> before] {:order-by [[:id :asc]]}))
@@ -43,7 +42,7 @@
           (testing "creating a subscription stores subscription-create only"
             (is (=? [{:topic :subscription-create :model "Pulse" :model_id pulse-id :user_id rasta
                       :details {:archived false :name "Subscription" :dashboard_id dashboard-id :parameters []
-                                :channel ["email"] :schedule ["daily"] :recipients [[{:email "subscriber@example.com"}]]}}]
+                                :channel ["email"] :schedule ["daily"] :recipients [[]]}}]
                     (rows-since before))))
           (testing "changing the name and the recipients stores one row with both"
             (let [before (max-id)]

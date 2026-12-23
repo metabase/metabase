@@ -60,6 +60,16 @@
                                   :database_is_nullable true)
                       field-ids))
 
+(mu/defn active-user-ids
+  "The ids among `user-ids` of active Users."
+  [user-ids :- [:or [:set :int] [:sequential :int]]]
+  (mdb/select-batched-set #(t2/select-pks-set :model/User :id [:in %] :is_active true) user-ids))
+
+(mu/defn dashboard-parameters
+  "The `parameters` of the Dashboard with `dashboard-id`, or nil."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (t2/select-one-fn :parameters :model/Dashboard :id dashboard-id))
+
 (mu/defn browsable-database
   "The Database with `database-id` restricted by the HoneySQL `browsable-where` clause, or nil.
 

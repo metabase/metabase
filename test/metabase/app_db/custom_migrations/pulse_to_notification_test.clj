@@ -9,7 +9,6 @@
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (defn- sort-handlers
@@ -53,9 +52,7 @@
   (let [pulse-id (t2/insert-returning-pk! :pulse (assoc (add-timestamp pulse) :entity_id (u/generate-nano-id)))]
     (t2/insert! :pulse_card (map #(assoc % :pulse_id pulse-id :entity_id (u/generate-nano-id)) pulse-cards))
     (doseq [pcr pcs+recipients]
-      (let [pc-id (u.rec/with-unproven-write [:model/PulseChannel]
-                    "test setup: a legacy alert's channel for the migration to read"
-                    (t2/insert-returning-pk! :model/PulseChannel (-> pcr (assoc :pulse_id pulse-id) (dissoc :recipients) add-timestamp)))
+      (let [pc-id (t2/insert-returning-pk! :model/PulseChannel (-> pcr (assoc :pulse_id pulse-id) (dissoc :recipients) add-timestamp))
             _     (task.send-pulses-trigger/update-send-pulse-trigger-if-needed!
                    pulse-id (t2/select-one :model/PulseChannel :id pc-id) :add-pc-ids #{pc-id})]
         (when (seq (:recipients pcr))

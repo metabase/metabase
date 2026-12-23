@@ -15,7 +15,6 @@
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
-   [metabase.pulse.write :as pulse.write]
    [metabase.queries.models.parameter-card :as parameter-card]
    [metabase.serialization.core :as serialization]
    [metabase.stale-test :as stale-test]
@@ -25,7 +24,6 @@
    [metabase.test.util :as tu]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.recognitum :as u.rec]
    [metabase.xrays.automagic-dashboards.core :as magic]
    [toucan2.core :as t2]
    [toucan2.tools.with-temp :as t2.with-temp]))
@@ -124,13 +122,11 @@
                    :model/Pulse         {pulse-id :id} {:dashboard_id  dash-id
                                                         :collection_id coll-id}]
       (mt/with-model-cleanup [:model/PulseChannel]
-        (let [pc-id (:id (first (u.rec/with-unproven-write [:model/PulseChannel]
-                                  "test setup: the subscription's channel with its send trigger"
-                                  (pulse-channel/create-pulse-channels! [{:pulse_id      pulse-id
-                                                                          :channel_type  :email
-                                                                          :enabled       true
-                                                                          :schedule_type :daily
-                                                                          :schedule_hour 15}]))))]
+        (let [pc-id (:id (first (pulse-channel/create-pulse-channels! [{:pulse_id      pulse-id
+                                                                        :channel_type  :email
+                                                                        :enabled       true
+                                                                        :schedule_type :daily
+                                                                        :schedule_hour 15}])))]
           (mt/with-temp [:model/PulseCard _ {:pulse_id          pulse-id
                                              :card_id           card-id
                                              :dashboard_card_id dc-id}]
@@ -162,7 +158,7 @@
   (do-with-dashboard-subscription!
    (fn [{:keys [dash-id pulse-id]}]
      (testing "a subscription the user deleted before the Dashboard was trashed stays deleted after restore"
-       (models.pulse/update-pulses! (pulse.write/status-changes [{:id pulse-id :archived true}] nil))
+       (models.pulse/update-pulses! [{:id pulse-id :archived true}])
        (t2/update! :model/Dashboard :id dash-id {:archived true})
        (t2/update! :model/Dashboard :id dash-id {:archived false})
        (is (=? {:archived true} (t2/select-one :model/Pulse :id pulse-id)))
@@ -190,7 +186,7 @@
   (do-with-dashboard-subscription!
    (fn [{:keys [coll-id pulse-id pc-id]}]
      (testing "a subscription the user deleted before its Collection was trashed stays deleted after restore"
-       (models.pulse/update-pulses! (pulse.write/status-changes [{:id pulse-id :archived true}] nil))
+       (models.pulse/update-pulses! [{:id pulse-id :archived true}])
        (mt/with-current-user (mt/user->id :crowberto)
          (collection/update-collections! [{:id coll-id :archived true}] nil)
          (collection/update-collections! [{:id coll-id :archived false}] nil))

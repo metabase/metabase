@@ -6,23 +6,11 @@
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.models.pulse-card :as pulse-card]
    [metabase.pulse.schema :as pulse.schema]
-   [metabase.pulse.test-util :as pulse.tu]
    [metabase.test :as mt]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
-
-(defn- insert-pulse-cards!
-  "Insert the PulseCard `rows` with the write function of PulseCards: appended, each after the last of its Pulse when
-  it has no position, when `append?`."
-  [append? rows]
-  (u.rec/with-unproven-write [:model/PulseCard]
-    "test of the write functions of PulseCards, beneath the sealed types"
-    (if append?
-      (pulse-card/append-pulse-cards! (vec rows))
-      (pulse-card/create-pulse-cards! (vec rows)))))
 
 (deftest append-pulse-cards-position-test
   (testing "No existing cards"
@@ -31,7 +19,7 @@
                    :model/Dashboard     {dashboard-id :id} {}
                    :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id}]
       (mt/with-model-cleanup [:model/PulseCard]
-        (is (= [0] (map :position (insert-pulse-cards! true [{:card_id card-id :pulse_id pulse-id :dashboard_card_id dashcard-id}])))))))
+        (is (= [0] (map :position (pulse-card/append-pulse-cards! [{:card_id card-id :pulse_id pulse-id :dashboard_card_id dashcard-id}])))))))
   (testing "With cards"
     (mt/with-temp [:model/Pulse         {pulse-id :id}     {}
                    :model/Card          {card-id :id}      {}
@@ -43,23 +31,23 @@
                                                             :dashboard_card_id dashcard-id
                                                             :position          2}]
       (mt/with-model-cleanup [:model/PulseCard]
-        (is (= [3] (map :position (insert-pulse-cards! true [{:card_id card-id :pulse_id pulse-id :dashboard_card_id other-id}]))))))))
+        (is (= [3] (map :position (pulse-card/append-pulse-cards! [{:card_id card-id :pulse_id pulse-id :dashboard_card_id other-id}]))))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (mt/with-temp [:model/Card      {card-id :id}  {}
                  :model/Dashboard {dashboard :id} {}]
     (mt/with-model-cleanup [:model/Pulse :model/PulseCard :model/DashboardCard]
-      (let [pulses!  (fn [n] (mapv :id (pulse.tu/create-pulses!
+      (let [pulses!  (fn [n] (mapv :id (models.pulse/create-pulses!
                                         (vec (repeat n {:name (mt/random-name) :creator_id (mt/user->id :rasta) :cards [] :channels []})))))
             rows     (fn [ids] (vec (map-indexed (fn [i id] {:pulse_id id :card_id card-id :position i}) ids)))]
         (testing "creating PulseCards"
-          (let [counted (fn [n] (let [ids (pulses! n)] (events.tu/statement-count! #(insert-pulse-cards! false (rows ids)))))]
+          (let [counted (fn [n] (let [ids (pulses! n)] (events.tu/statement-count! #(pulse-card/create-pulse-cards! (rows ids)))))]
             (counted 2)
             (is (= (counted 2) (counted 6)))))
         (testing "deleting the PulseCards of Pulses"
           (let [counted (fn [n]
                           (let [ids (pulses! n)]
-                            (insert-pulse-cards! false (rows ids))
+                            (pulse-card/create-pulse-cards! (rows ids))
                             (events.tu/statement-count! #(pulse-card/delete-pulse-cards! (pulse.db/pulse-card-ids-for-pulses ids)))))]
             (counted 2)
             (is (= (counted 2) (counted 6)))))
@@ -68,7 +56,7 @@
                           (let [dashcards (t2/insert-returning-pks! :model/DashboardCard
                                                                     (vec (repeat n {:dashboard_id dashboard :card_id card-id :size_x 1 :size_y 1 :row 0 :col 0})))
                                 ids       (pulses! n)]
-                            (insert-pulse-cards! false (vec (map (fn [id dashcard] {:pulse_id id :card_id card-id :position 0 :dashboard_card_id dashcard}) ids dashcards)))
+                            (pulse-card/create-pulse-cards! (vec (map (fn [id dashcard] {:pulse_id id :card_id card-id :position 0 :dashboard_card_id dashcard}) ids dashcards)))
                             (events.tu/statement-count! #(pulse-card/delete-pulse-cards! (pulse.db/pulse-card-ids-for-dashcards dashcards)))))]
             (counted 2)
             (is (= (counted 2) (counted 6)))))))))

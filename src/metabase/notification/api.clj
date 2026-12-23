@@ -22,7 +22,7 @@
 
 (defn- respond-unless-unfiltered
   "Pass `response` to `respond`, or [[notification.recipients/unfiltered-recipient-error]] to `raise` when the
-  response's body holds a recipient of an alert or a subscription that was not filtered for the reader."
+  response's body holds a recipient of an alert that was not filtered for the reader."
   [respond raise response]
   (if-let [error (notification.recipients/unfiltered-recipient-error (:body response))]
     (raise error)
@@ -34,9 +34,9 @@
     (handler request (partial respond-unless-unfiltered respond raise) raise)))
 
 (def ^{:arglists '([handler])} +recipients-filtered
-  "Wrap `handler` so that a response whose body holds a recipient of an alert or a subscription that was not filtered
-  for the reader is a 500 with the guard's message. The check runs before the body is encoded, so the error replaces
-  the response's status."
+  "Wrap `handler` so that a response whose body holds a recipient of an alert that was not filtered for the reader is a
+  500 with the guard's message. The check runs before the body is encoded, so the error replaces the response's
+  status."
   (routes.common/wrap-middleware-for-open-api-spec-generation recipients-filtered))
 
 (def ^{:arglists '([request respond raise])} notification-routes

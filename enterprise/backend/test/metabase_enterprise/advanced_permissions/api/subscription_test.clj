@@ -40,7 +40,7 @@
                                            :channel_type  "email"
                                            :schedule_type "daily"
                                            :schedule_hour 12
-                                           :recipients    [{:email "nobody@metabase.com"}]}]}
+                                           :recipients    []}]}
                 create-pulse (fn [status]
                                (testing "create pulse"
                                  (mt/user-http-request user :post status "pulse"

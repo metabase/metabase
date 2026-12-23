@@ -13,6 +13,7 @@
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.util :as perms-util]
+   [metabase.pulse.api.pulse :as api.pulse]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.send :as pulse.send]
    [metabase.query-processor.test :as qp]
@@ -41,15 +42,6 @@
     (mt/with-temporary-setting-values [email-from-address "metamailman@metabase.com"]
       (let [pulse (models.pulse/retrieve-pulse pulse)]
         (-> (notification.payload.execute/execute-card (:creator_id pulse) (-> pulse :cards first :id)) :result)))))
-
-(defn- email-recipient-ids
-  "The sorted ids of the users among the recipients of the email channel of the Pulse `pulse-id`."
-  [pulse-id]
-  (->> (:channels (models.pulse/retrieve-notification pulse-id))
-       (u/seek (comp #{:email} keyword :channel_type))
-       :recipients
-       (map :id)
-       sort))
 
 (defn- latest-run-id
   [dashboard-id]
@@ -322,7 +314,7 @@
                                                                      :pulse_channel_id pc-id}]
             (mt/with-fake-inbox
               (mt/with-test-user nil
-                (pulse.send/send-pulse! (models.pulse/retrieve-notification pulse-id)))
+                (pulse.send/send-pulse! (models.pulse/retrieve-alert pulse-id)))
               (let [email-results                           @mt/inbox
                     [{html :content} {_icon :attachment} {attachment :content}] (get-in email-results ["rasta@metabase.com" 0 :body])]
                 (testing "email"
@@ -378,45 +370,11 @@
                                 {:channels [(assoc pc :recipients [{:id (mt/user->id :rasta)}])]}))
         ;; Check that both Rasta and Crowberto are still recipients
         (is (= (sort [(mt/user->id :rasta) (mt/user->id :crowberto)])
-               (email-recipient-ids pulse-id)))
+               (->> (#'api.pulse/email-channel (models.pulse/retrieve-alert pulse-id)) :recipients (map :id) sort)))
         (mt/with-dynamic-fn-redefs [perms-util/sandboxed-or-impersonated-user? (constantly false)]
           ;; Rasta, a non-sandboxed user, updates the pulse, but does not include Crowberto in the recipients list
           (mt/user-http-request :rasta :put 200 (format "pulse/%d" pulse-id)
                                 {:channels [(assoc pc :recipients [{:id (mt/user->id :rasta)}])]})
           ;; Crowberto should now be removed as a recipient
           (is (= [(mt/user->id :rasta)]
-                 (email-recipient-ids pulse-id))))))))
-
-(defn- named-recipients
-  "The user ids and raw addresses among the recipients of `pulse`'s channels."
-  [pulse]
-  (into #{} (comp (mapcat :recipients) (map #(or (:id %) (:email %)))) (:channels pulse)))
-
-(deftest create-response-holds-the-named-recipients-test
-  (testing "POST /api/pulse by a sandboxed user answers with exactly the recipients the request named, as the creator's
-            GET shows them"
-    (met/with-gtaps! {:gtaps {:venues {}}}
-      (mt/with-model-cleanup [:model/Pulse]
-        (let [coll-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :rasta))]
-          (mt/with-temp [:model/Card          {card-id :id}     {:collection_id coll-id}
-                         :model/Dashboard     {dash-id :id}     {:collection_id coll-id}
-                         :model/DashboardCard {dashcard-id :id} {:dashboard_id dash-id :card_id card-id}]
-            (testing "premise: rasta is sandboxed"
-              (is (true? (perms-util/sandboxed-or-impersonated-user?))))
-            (let [named    #{(mt/user->id :rasta) "vendor@vendor.example"}
-                  response (mt/user-http-request :rasta :post 200 "pulse"
-                                                 {:name         "Sandboxed create"
-                                                  :dashboard_id dash-id
-                                                  :cards        [{:id card-id :include_csv false :include_xls false
-                                                                  :dashboard_card_id dashcard-id}]
-                                                  :channels     [{:channel_type  "email"
-                                                                  :enabled       true
-                                                                  :schedule_type "daily"
-                                                                  :schedule_hour 9
-                                                                  :recipients    [{:id (mt/user->id :rasta)}
-                                                                                  {:email "vendor@vendor.example"}]}]})]
-              (testing "the response holds the named recipients"
-                (is (= named (named-recipients response))))
-              (testing "the creator's GET shows the same recipients"
-                (is (= (named-recipients response)
-                       (named-recipients (mt/user-http-request :rasta :get 200 (str "pulse/" (:id response))))))))))))))
+                 (->> (#'api.pulse/email-channel (models.pulse/retrieve-alert pulse-id)) :recipients (map :id) sort))))))))

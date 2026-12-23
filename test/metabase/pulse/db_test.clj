@@ -4,7 +4,6 @@
    [metabase.pulse.db :as pulse.db]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
@@ -33,9 +32,6 @@
                  :model/Pulse {p2 :id} {:dashboard_id d2}
                  :model/Pulse {p3 :id} {:dashboard_id d3}]
     (let [changes {d1 {:name "one"}, d2 {:name "two"}, d3 {:name "three"}}]
-      (is (= 3 (mt/with-partition-size 2
-                 (u.rec/with-unproven-write [:model/Pulse]
-                   "test of the statement of update-pulses-for-dashboards!, beneath the sealed types"
-                   (pulse.db/update-pulses-for-dashboards! changes)))))
+      (is (= 3 (mt/with-partition-size 2 (pulse.db/update-pulses-for-dashboards! changes))))
       (is (= {p1 "one", p2 "two", p3 "three"}
              (update-vals (mt/with-partition-size 2 (pulse.db/pulses-by-ids [p1 p2 p3])) :name))))))

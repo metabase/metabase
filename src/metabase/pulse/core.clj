@@ -22,8 +22,12 @@
   card->ref
   maybe-filter-pulse-recipients
   maybe-strip-sensitive-metadata
+  retrieve-alert
+  retrieve-alerts-for-cards
   retrieve-pulse
-  retrieve-pulses]
+  retrieve-pulses
+  update-pulse!
+  update-pulses!]
  [metabase.pulse.schema
   pulse-channel-cron-string]
  [metabase.pulse.update-alerts

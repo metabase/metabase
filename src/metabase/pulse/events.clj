@@ -7,10 +7,7 @@
    [metabase.events.core :as events]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse :as models.pulse]
-   [metabase.pulse.stored :as stored]
    [metabase.util.events :as u.events]
-   [metabase.util.log :as log]
-   [metabase.util.recognitum :as u.rec]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -40,35 +37,6 @@
      :dashboard_card_id dashcard-id
      :position          position}))
 
-(defn- failed-check?
-  [e]
-  (some? (:failures (ex-data e))))
-
-(defn- sync-dashboards!
-  "Copy to the subscriptions of each dashboard of `changes`, a map from dashboard id to `{:name .. :collection_id ..}`,
-  that name and collection. A value that fails a check is logged and not copied: a failed sync must not fail the
-  dashboard save."
-  [changes]
-  (when (seq changes)
-    (try
-      (models.pulse/update-pulses-for-dashboards! (u.rec/seal! (stored/dashboard-sync-draft changes) stored/messages))
-      (catch clojure.lang.ExceptionInfo e
-        (if (failed-check? e)
-          (log/warnf "Not copying the name and collection of dashboards %s to their subscriptions: %s"
-                     (vec (keys changes)) (ex-message e))
-          (throw e))))))
-
-(defn- add-cards!
-  "Add `cards` to their subscriptions. When a card fails a check, log it and add none of `cards`."
-  [cards]
-  (when (seq cards)
-    (try
-      (models.pulse/append-pulse-cards! (u.rec/seal! (stored/synced-cards-draft cards) stored/messages))
-      (catch clojure.lang.ExceptionInfo e
-        (if (failed-check? e)
-          (log/warnf "Not adding cards to subscriptions %s: %s" (vec (distinct (map :pulse_id cards))) (ex-message e))
-          (throw e))))))
-
 (defn- sync-subscriptions!
   "Update the names and Collection ids of the Pulses of the Dashboards that the lifecycle `event` updates, and sync their
   PulseCards with the dashcards those Dashboards have, with a number of reads that does not grow with the Dashboards."
@@ -95,14 +63,14 @@
         (when (or (seq stale) (seq new-cards))
           (t2/with-transaction [_conn]
             (binding [api/*current-user-id* nil]
-              (sync-dashboards!
+              (models.pulse/update-pulses-for-dashboards!
                (into {}
                      (map (fn [dashboard-id]
                             (let [dashboard (get dashboards dashboard-id)]
                               [dashboard-id {:name          (:name dashboard)
                                              :collection_id (:collection_id dashboard)}])))
                      stale))
-              (add-cards! new-cards))))))))
+              (models.pulse/append-pulse-cards! new-cards))))))))
 
 (events/derive! :event/dashboard-update ::dashboard-subscriptions)
 

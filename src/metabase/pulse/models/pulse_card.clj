@@ -8,7 +8,6 @@
    [metabase.pulse.schema :as pulse.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.recognitum.toucan :as u.rec.toucan]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -20,8 +19,6 @@
   (derive :metabase/model)
   (derive :hook/worktree-id)
   (derive :hook/entity-id))
-
-(u.rec.toucan/proven-model! :model/PulseCard)
 
 ;;; ------------------------------------------------------- Hooks --------------------------------------------------------
 

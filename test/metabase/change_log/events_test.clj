@@ -24,14 +24,13 @@
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.permissions.settings :as permissions.settings]
    [metabase.pulse.db :as pulse.db]
-   [metabase.pulse.test-util :as pulse.tu]
+   [metabase.pulse.models.pulse :as models.pulse]
    [metabase.queries.models.card :as card]
    [metabase.sync.analyze.data-sensitivity :as sync.data-sensitivity]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
-   [metabase.util.recognitum :as u.rec]
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.table :as table]
    [toucan2.core :as t2])
@@ -82,9 +81,9 @@
                    (set (logged-by #(table/update-tables! (for [id (vec (table/ids-of-database (:id db)))] {:id id :active true}))))))))
         (testing "an update that changes nothing logs nothing, on a model with a no-op before-update"
           (mt/with-temp [:model/Pulse pulse {:name "Before"}]
-            (is (= [] (logged-by #(pulse.tu/update-pulse! {:id (:id pulse) :name "Before"}))))
+            (is (= [] (logged-by #(models.pulse/update-pulses! [{:id (:id pulse) :name "Before"}]))))
             (is (= [["pulse" (:id pulse) "update"]]
-                   (logged-by #(pulse.tu/update-pulse! {:id (:id pulse) :name "After"}))))))
+                   (logged-by #(models.pulse/update-pulses! [{:id (:id pulse) :name "After"}]))))))
         (testing "an update that sets only ignored columns logs nothing"
           (is (= [] (logged-by #(table/update-tables! [{:id (:id t) :estimated_row_count 5}]))))
           (mt/with-temp [:model/Field f {:table_id (:id t)}]
@@ -109,10 +108,8 @@
             (is (every? #(= ["metabase_field" "insert"] [(first %) (last %)]) rows))))
         (testing "an insert that does not return the key throws in dev and test"
           (mt/with-model-cleanup [:model/Pulse]
-            (let [insert! #(let [row (u.rec/with-unproven-write [:model/Pulse]
-                                       "test setup: a Pulse row read back without its key, for the event below"
-                                       (t2/insert-returning-instance! [:model/Pulse :name]
-                                                                      (assoc (mt/with-temp-defaults :model/Pulse) :name "keyless")))]
+            (let [insert! #(let [row (t2/insert-returning-instance! [:model/Pulse :name]
+                                                                    (assoc (mt/with-temp-defaults :model/Pulse) :name "keyless"))]
                              (events/publish-event! :event/pulse-create (events/create-event [row])))]
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"row key missing" (insert!)))
               (testing "and in production it still inserts, and warns instead of logging"

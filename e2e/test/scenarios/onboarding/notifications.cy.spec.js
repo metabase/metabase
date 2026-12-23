@@ -1,6 +1,5 @@
 const { H } = cy;
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
-import { NORMAL_USER_ID } from "e2e/support/cypress_sample_instance_data";
 
 const { ORDERS_ID } = SAMPLE_DATABASE;
 
@@ -24,9 +23,8 @@ const getPulseDetails = ({ card_id, dashboard_id }) => ({
   channels: [
     {
       enabled: true,
-      channel_type: "email",
+      channel_type: "slack",
       schedule_type: "hourly",
-      recipients: [{ id: NORMAL_USER_ID }],
     },
   ],
 });
@@ -222,7 +220,7 @@ describe("scenarios > account > notifications", () => {
 
       cy.findByTestId("notifications-list")
         .should("contain", "Subscription")
-        .and("contain", "Emailed hourly")
+        .and("contain", "Slack’d hourly")
         .and("contain", "Created by you");
       cy.intercept("PUT", "/api/pulse/*").as("archivePulse");
       clickUnsubscribe();

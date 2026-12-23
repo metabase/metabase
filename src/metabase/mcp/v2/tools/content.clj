@@ -37,7 +37,6 @@
    [metabase.metabot.scope :as metabot.scope]
    [metabase.metrics.core :as metrics]
    [metabase.models.interface :as mi]
-   [metabase.notification.models :as models.notification]
    [metabase.pulse.core :as pulse]
    [metabase.queries.core :as queries]
    [metabase.util :as u]
@@ -443,7 +442,7 @@
     (if (and pulse-id (mcp.db/subscription-pulse-exists? pulse-id))
       (let [pulse-row (pulse/retrieve-pulse pulse-id)]
         (if (and pulse-row (mi/can-read? (t2/hydrate pulse-row :can_read)))
-          (projections/subscription-row (redaction/redact-pulse (models.notification/current-viewer) pulse-row))
+          (projections/subscription-row (redaction/redact-pulse pulse-row))
           (common/throw-not-found :subscription id-or-eid)))
       (or (when (int? id-or-eid)
             (let [notification (mcp.db/notification-by-payload-type id-or-eid :notification/dashboard)]

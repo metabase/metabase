@@ -14,10 +14,7 @@
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.models.interface :as mi]
-   [metabase.notification.models :as models.notification]
-   [metabase.premium-features.core :as premium-features]
    [metabase.pulse.api :as pulse.api]
-   [metabase.pulse.write :as pulse.write]
    [metabase.util.i18n :refer [tru]]
    [toucan2.core :as t2]))
 
@@ -49,17 +46,14 @@
   (tools.create-alert/do-with-refusal
    ::no-subscription-permission
    (tru "You don''t have permission to create a subscription for this dashboard.")
-   #(-> {:name          (:name dashboard)
-         ;; without the feature a send ignores parameters, so storing them would only promise a filter
-         :parameters    (when (premium-features/enable-dashboard-subscription-filters?) (:parameters dashboard))
-         :dashboard_id  dashboard-id
-         :creator_id    api/*current-user-id*
-         :skip_if_empty false
-         :cards         (map (partial pulse-card dashboard-id) dashcards)
-         :channels      [(make-slack-channel schedule channel)]}
-        (pulse.api/create-draft (models.notification/current-viewer))
-        pulse.write/seal!
-        pulse.api/create-pulse!)))
+   #(pulse.api/create-pulse-with-perm-checks!
+     (map (partial pulse-card dashboard-id) dashcards)
+     [(make-slack-channel schedule channel)]
+     (-> dashboard
+         (select-keys [:name :parameters])
+         (assoc :dashboard_id  dashboard-id
+                :creator_id    api/*current-user-id*
+                :skip_if_empty false)))))
 
 (defn- dashboard-for-subscription [dashboard-id]
   (let [dashboard (tools/with-entity {:kind :dashboard :id dashboard-id}

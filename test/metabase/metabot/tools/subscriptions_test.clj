@@ -127,7 +127,7 @@
                                            "every question on it.")}
                        (:error (subscribe (daily dash-id channel)))))))))
         (testing "a 403 prevents the subscription"
-          (mt/with-dynamic-fn-redefs [pulse.api/create-pulse!
+          (mt/with-dynamic-fn-redefs [pulse.api/create-pulse-with-perm-checks!
                                       (fn [& _] (throw (ex-info "You don't have permissions to do that."
                                                                 {:status-code 403})))]
             (mt/with-current-user (mt/user->id :crowberto)

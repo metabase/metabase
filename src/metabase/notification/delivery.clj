@@ -1,7 +1,7 @@
 (ns metabase.notification.delivery
   "The checks shared by the types that deliver content or name its recipients: the alert write
-  ([[metabase.notification.write]]), the dashboard-subscription write and test send ([[metabase.pulse.write]]), and the
-  view of a reader ([[metabase.notification.recipients]]). [[delivery]], [[emails]] and [[acting]] are the bundles.
+  ([[metabase.notification.write]]) and the view of a reader ([[metabase.notification.recipients]]). [[delivery]],
+  [[emails]] and [[acting]] are the bundles.
 
   [[delivery]] reads two lists of destinations: those of the new value, and those of the existing value (nil on create).
   A destination is a map:
@@ -47,9 +47,9 @@
 
 (defn- visible-recipient?
   "Whether `viewer`, a value of [[metabase.notification.models/current-viewer]] with the user row `viewer-row`, may see
-  the user row `recipient` among the recipients of an alert or a subscription. Superusers see every user. Sandboxed
-  and impersonated users see only themselves. Other users see the users of their own tenant; a user with no tenant
-  sees the users with no tenant."
+  the user row `recipient` among the recipients of an alert. Superusers see every user. Sandboxed and impersonated
+  users see only themselves. Other users see the users of their own tenant; a user with no tenant sees the users with
+  no tenant."
   [viewer viewer-row recipient]
   (cond
     (:is_superuser viewer)               true
@@ -124,7 +124,7 @@
           destinations)))
 
 (rek/defchecks delivery
-  "Checks of the destinations of an alert or a subscription, and of their recipients, against the existing ones."
+  "Checks of the destinations of an alert, and of their recipients, against the existing ones."
   [actor destinations existing-destinations named-users]
   rek/checks
   ^::u.rec/permission
@@ -144,11 +144,7 @@
     (let [target (juxt :id :channel_type :channel-id)
           named  (remove (comp (into #{} (map target) existing-destinations) target) (filter :channel-id destinations))
           types  (rek/fetch-each notification.db/channel-types (vec (distinct (map :channel-id named))))]
-      ;; an id with no channel gets here only from a subscription's email or Slack channel; the foreign key refuses it
-      ;; when the subscription is stored
-      (every? #(let [found (get types (:channel-id %))]
-                 (or (nil? found) (= (name found) (name (:channel_type %)))))
-              named)))
+      (every? #(= (name (get types (:channel-id %))) (name (:channel_type %))) named)))
 
   ^::u.rec/permission
   (slack-allowed []

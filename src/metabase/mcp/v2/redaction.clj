@@ -169,9 +169,9 @@
 ;;; --------------------------------------------------- pulse ------------------------------------------------------
 
 (defn redact-pulse
-  "`pulse-row` with recipients and sensitive metadata redacted for the current user, whose
-   [[models.notification/current-viewer]] is `viewer`, exactly as `/api/pulse` redacts them."
-  [viewer pulse-row]
-  (->> pulse-row
-       (pulse/maybe-filter-pulse-recipients viewer)
-       pulse/maybe-strip-sensitive-metadata))
+  "`pulse-row` with recipients and sensitive metadata redacted for the current user exactly as
+   `/api/pulse` redacts them."
+  [pulse-row]
+  (-> pulse-row
+      pulse/maybe-filter-pulse-recipients
+      pulse/maybe-strip-sensitive-metadata))

@@ -6,16 +6,13 @@
    [metabase.permissions.core :as perms]
    [metabase.queries-rest.db :as queries-rest.db]
    [metabase.test :as mt]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (def ^:private models [:model/Card :model/Dashboard :model/Pulse :model/Document])
 
 (defn- insert-row! [coll-id [kind nm pos]]
   (let [m (case kind :c :model/Card :d :model/Dashboard :p :model/Pulse :o :model/Document)]
-    [nm (u.rec/with-unproven-write [:model/Pulse]
-          "test setup: a pinned row of the Collection"
-          (t2/insert-returning-pk! m (merge (mt/with-temp-defaults m) {:name nm :collection_id coll-id :collection_position pos})))]))
+    [nm (t2/insert-returning-pk! m (merge (mt/with-temp-defaults m) {:name nm :collection_id coll-id :collection_position pos}))]))
 
 (defn- snapshot [coll-id]
   (vec (sort-by (juxt #(or (second %) -1) first)

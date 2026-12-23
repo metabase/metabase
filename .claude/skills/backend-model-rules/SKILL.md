@@ -22,12 +22,10 @@ A rule goes to the first of these layers that can hold it:
 Where the checks of a write are depends on whether the model has a write type: a recognitum type whose sealed values are
 all that the model's create and update functions take. To seal a value is to run all of its checks. A model has write
 types when its file calls `u.rec.toucan/proven-model!`. Those are the models of alerts (`:model/Notification` and its
-parts) and of dashboard subscriptions (`:model/Pulse` and its parts); a part is written by its parent's functions. Their
-types are in four namespaces:
+parts); a part is written by its parent's functions. Their types are in two namespaces:
 
-- `metabase.notification.write` and `metabase.pulse.write`: who may make a write, and what the write adds or changes.
-- `metabase.notification.stored` and `metabase.pulse.stored`: what a stored alert or subscription must be, whoever
-  writes it.
+- `metabase.notification.write`: who may make a write, and what the write adds or changes.
+- `metabase.notification.stored`: what a stored alert must be, whoever writes it.
 
 Put a rule where the model keeps its rules. A new rule is no reason to give a model a write type.
 
@@ -132,9 +130,10 @@ In a model with a write type, a check is a clause of the type, `(name [checks it
 
 ```clojure
 ^::u.rec/permission
-(may-edit [may-subscribe]
-          "the actor may edit the existing subscription"
-          (or (nil? existing) (may-edit? existing)))
+(email-domains-allowed [emails-are-addresses]
+                       "each raw email address the write adds is in a domain the instance allows"
+                       (or (empty? added-emails)
+                           (disallowed-email-problem (vec (sort added-emails)))))
 ```
 
 - It passes when the body returns exactly `true`; any other result is the failure data, which the check's entry in the
@@ -145,8 +144,6 @@ In a model with a write type, a check is a clause of the type, `(name [checks it
 - A rule that a later event can break (Slack is connected, a recipient is active) is a check in `write`, and judges only
   what the write adds, so that a rename never fails because of an old recipient. A check in `stored` judges the whole
   value whenever it is written as a whole.
-- A rule that all write types of a model would repeat may be a `check-<what>` function of the model file instead, as is
-  the rule that a Collection can hold a Pulse (`check-collection`).
 
 ## Write functions
 
@@ -159,7 +156,7 @@ The `Writes` section of the model file, directly before `Specs`, holds the only 
   - `delete-<model>s! [ids opts]` returns nil.
 - In a model with a write type, a create or update function takes sealed values in place of `rows` or `updates`, and
   its body is in `u.rec/with-proven-write`, which throws a 500 for any other value, in production too. The caller builds
-  a draft and seals it with the functions of `metabase.notification.write` or `metabase.pulse.write`. A delete takes ids.
+  a draft and seals it with the functions of `metabase.notification.write`. A delete takes ids.
 - A caller calls the function once with everything it has, never in a loop: a loop publishes one event per row.
 - Each is one call of a helper in `metabase.app-db.core`, which opens the transaction, partitions the input and writes:
 
@@ -348,8 +345,8 @@ checked before the call of the write function, and a write function never reads 
 The permissions of a write are checked before the write function is called, once for all rows of a bulk call:
 
 - In a model without a write type, every user-facing caller checks them, with the functions below.
-- In a model with write types, sealing checks them when the type has an `actor` field (`NotificationWrite`,
-  `SubscriptionWrite`). A type without one, such as `NotificationStatusChanges`, checks no permission, so its caller does.
+- In a model with write types, sealing checks them when the type has an `actor` field (`NotificationWrite`). A type
+  without one, such as `NotificationStatusChanges`, checks no permission, so its caller does.
 
 The permissions of a read are checked with the functions below for every model.
 

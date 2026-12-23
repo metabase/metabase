@@ -1,21 +1,13 @@
 (ns metabase.pulse.broken-subscriptions-test
   (:require
-   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.channel.email.messages :as messages]
    [metabase.events.test-util :as events.tu]
-   [metabase.mcp.v2.registry :as registry]
-   [metabase.mcp.v2.test-util :as v2.tu]
-   [metabase.mcp.v2.tools.dashboard :as tools.dashboard]
    [metabase.permissions.util :as perms-util]
    [metabase.pulse.broken-subscriptions :as pulse.broken-subscriptions]
    [metabase.pulse.models.pulse :as models.pulse]
-   [metabase.pulse.write :as pulse.write]
    [metabase.test :as mt]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
-
-(comment tools.dashboard/keep-me)
 
 (deftest broken-subscription-data-logic-test
   (testing "Ensure underlying logic of fixing broken pulses works (#30100)"
@@ -45,7 +37,6 @@
                                :dashboard_card_id dash-card-id}
            :model/PulseChannel {pulse-channel-id :id} {:channel_type :email
                                                        :pulse_id     bad-pulse-id
-                                                       :details      {:emails ["outside@example.com"]}
                                                        :enabled      true}
            :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
                                            :user_id          (mt/user->id :rasta)}
@@ -98,7 +89,9 @@
                     ;; `broken-pulses` doesn't order its results, so sort them for a stable comparison
                     (sort-by :id (#'pulse.broken-subscriptions/broken-pulses dash-id {param-id param})))))
           (testing "We can gather all needed data regarding broken params"
-            (let [bad-pulses    (sort-by :pulse-id (#'pulse.broken-subscriptions/broken-subscription-data dash-id {param-id param}))
+            (let [bad-pulses    (mapv
+                                 #(update % :affected-users (partial sort-by :email))
+                                 (sort-by :pulse-id (#'pulse.broken-subscriptions/broken-subscription-data dash-id {param-id param})))
                   bad-pulse-ids (set (map :pulse-id bad-pulses))]
               (testing "We only detect the bad pulse and not the good one"
                 (is (true? (contains? bad-pulse-ids bad-pulse-id)))
@@ -110,10 +103,12 @@
                         :dashboard-id      dash-id
                         :bad-parameters    [{:name "Source" :value ["Twitter" "Facebook"]}]
                         :dashboard-name    "My Awesome Dashboard"
-                        :destinations      [{:notification-type :email
-                                             :subscriber-count  3}]}
+                        :affected-users    [{:notification-type :email
+                                             :recipient         "Crowberto Corv"}
+                                            {:notification-type :email
+                                             :recipient         "Rasta Toucan"}]}
                        {:pulse-creator     {:email "trashbird@metabase.com"}
-                        :destinations      [{:notification-type :slack
+                        :affected-users    [{:notification-type :slack
                                              :recipient         "#my-channel"}]
                         :dashboard-creator {:email "rasta@metabase.com"}
                         :pulse-id          bad-slack-pulse-id
@@ -130,66 +125,8 @@
             (testing "Pulse starts as unarchived"
               (is (false? (:archived bad-pulse))))
             (testing "Pulse is now archived"
-              (models.pulse/update-pulses! (pulse.write/status-changes [{:id bad-pulse-id :archived true}] nil))
+              (models.pulse/update-pulses! [{:id bad-pulse-id :archived true}])
               (is (true? (:archived (models.pulse/retrieve-pulse bad-pulse-id)))))))))))
-
-(defn- removal-email-body
-  "The body of the email \"Subscription to `dashboard-name` removed\" that reached `email`, or nil."
-  [email dashboard-name]
-  (some (fn [message]
-          (when (= (format "Subscription to %s removed" dashboard-name) (:subject message))
-            (get-in message [:body 0 :content])))
-        (get @mt/inbox email)))
-
-(deftest removal-email-gives-the-number-of-subscribers-test
-  (testing "The email about a removed subscription gives the number of subscribers and names none of them"
-    (let [param {:name "Source" :slug "source" :id "_SOURCE_PARAM_ID_" :type :string/=}]
-      (doseq [[trigger remove-filter!]
-              {"PUT /api/dashboard/:id"
-               (fn [dash-id]
-                 (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id) {:parameters []}))
-
-               "MCP dashboard_write update"
-               (fn [dash-id]
-                 (let [response (mt/with-current-user (mt/user->id :crowberto)
-                                  (registry/call-tool v2.tu/all-scopes nil "dashboard_write"
-                                                      {:method "update"
-                                                       :id     dash-id
-                                                       :ops    [{:op "remove_parameter" :parameter_id (:id param)}]}))]
-                   (is (not (or (:error response) (get-in response [:result :isError]))))))}]
-        (testing trigger
-          ;; The email goes out on a background thread after the save commits, so send it at once, outside
-          ;; with-temp's transaction, which never commits.
-          (mt/test-helpers-set-global-values!
-            (mt/with-dynamic-fn-redefs [pulse.broken-subscriptions/send-in-background! (fn [f] (f))]
-              (mt/with-temp [:model/Dashboard           {dash-id :id}    {:name       "Removal Dashboard"
-                                                                          :creator_id (mt/user->id :crowberto)
-                                                                          :parameters [param]}
-                             :model/Pulse               {pulse-id :id}   {:name         "Removal Subscription"
-                                                                          :dashboard_id dash-id
-                                                                          :creator_id   (mt/user->id :rasta)
-                                                                          :parameters   [(assoc param :value ["Twitter"])]}
-                             :model/PulseChannel        {channel-id :id} {:channel_type :email
-                                                                          :pulse_id     pulse-id
-                                                                          :details      {:emails ["outside@example.com"]}
-                                                                          :enabled      true}
-                             :model/PulseChannelRecipient _ {:pulse_channel_id channel-id :user_id (mt/user->id :rasta)}
-                             :model/PulseChannelRecipient _ {:pulse_channel_id channel-id :user_id (mt/user->id :lucky)}]
-                (mt/with-fake-inbox
-                  (remove-filter! dash-id)
-                  (testing "premise: the subscription is archived"
-                    (is (true? (t2/select-one-fn :archived :model/Pulse :id pulse-id))))
-                  (doseq [email ["rasta@metabase.com" "crowberto@metabase.com"]
-                          :let  [body (str (removal-email-body email "Removal Dashboard"))]]
-                    (testing (str "the email to " email)
-                      (testing "control: names the creators"
-                        (is (str/includes? body "Rasta Toucan"))
-                        (is (str/includes? body "Crowberto Corv")))
-                      (testing "gives the number of subscribers: two users and one raw address"
-                        (is (str/includes? body "3 subscribers")))
-                      (testing "names no subscriber"
-                        (is (not (str/includes? body "Lucky Pigeon")))
-                        (is (not (str/includes? body "outside@example.com")))))))))))))))
 
 (deftest handle-broken-subscriptions-returns-what-it-archived-test
   (testing "returns what it archived, counting active destinations of enabled channels, and less of unreadable ones"
@@ -315,33 +252,31 @@
   "Insert `n` subscriptions of the Dashboard `dashboard-id` created by `creator-id`, each with the filter `gone`, an
   email channel for the Users `user-ids` and a Slack channel, and return their ids."
   [n creator-id dashboard-id user-ids]
-  (u.rec/with-unproven-write [:model/Pulse :model/PulseChannel :model/PulseChannelRecipient]
-    "test setup: broken subscriptions written as rows"
-    (let [pulse-ids   (t2/insert-returning-pks! :model/Pulse
-                                                (for [_ (range n)]
-                                                  (merge (mt/with-temp-defaults :model/Pulse)
-                                                         {:creator_id   creator-id
-                                                          :dashboard_id dashboard-id
-                                                          :parameters   [{:id "gone", :name "Gone", :value ["x"]}]})))
-          channel-ids (t2/insert-returning-pks! :model/PulseChannel
-                                                (for [pulse-id pulse-ids]
-                                                  (merge (mt/with-temp-defaults :model/PulseChannel)
-                                                         {:pulse_id     pulse-id
-                                                          :channel_type :email
-                                                          :details      {:emails ["outside@example.com"]}
-                                                          :enabled      true})))]
-      (t2/insert! :model/PulseChannel
-                  (for [pulse-id pulse-ids]
-                    (merge (mt/with-temp-defaults :model/PulseChannel)
-                           {:pulse_id     pulse-id
-                            :channel_type :slack
-                            :details      {:channel "#sales"}
-                            :enabled      true})))
-      (t2/insert! :model/PulseChannelRecipient
-                  (for [channel-id channel-ids
-                        user-id    user-ids]
-                    {:pulse_channel_id channel-id :user_id user-id}))
-      pulse-ids)))
+  (let [pulse-ids   (t2/insert-returning-pks! :model/Pulse
+                                              (for [_ (range n)]
+                                                (merge (mt/with-temp-defaults :model/Pulse)
+                                                       {:creator_id   creator-id
+                                                        :dashboard_id dashboard-id
+                                                        :parameters   [{:id "gone", :name "Gone", :value ["x"]}]})))
+        channel-ids (t2/insert-returning-pks! :model/PulseChannel
+                                              (for [pulse-id pulse-ids]
+                                                (merge (mt/with-temp-defaults :model/PulseChannel)
+                                                       {:pulse_id     pulse-id
+                                                        :channel_type :email
+                                                        :details      {:emails ["outside@example.com"]}
+                                                        :enabled      true})))]
+    (t2/insert! :model/PulseChannel
+                (for [pulse-id pulse-ids]
+                  (merge (mt/with-temp-defaults :model/PulseChannel)
+                         {:pulse_id     pulse-id
+                          :channel_type :slack
+                          :details      {:channel "#sales"}
+                          :enabled      true})))
+    (t2/insert! :model/PulseChannelRecipient
+                (for [channel-id channel-ids
+                      user-id    user-ids]
+                  {:pulse_channel_id channel-id :user_id user-id}))
+    pulse-ids))
 
 (deftest handle-broken-subscriptions-statement-count-test
   (testing "handling broken subscriptions runs as many statements for 10 subscriptions as for 40, and reports each of them"

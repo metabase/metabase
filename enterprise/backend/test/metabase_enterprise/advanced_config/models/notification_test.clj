@@ -10,7 +10,6 @@
    [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.notification.write :as notification.write]
-   [metabase.pulse.write :as pulse.write]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -33,8 +32,8 @@
         (is (nil? (models.notification/subscription-allowed-domains-set)))))))
 
 (deftest validate-email-domains-test
-  (testing "A change of the address list of a subscription is judged on the addresses it adds"
-    (doseq [operation       [:add :remove]
+  (mt/with-temp [:model/Pulse {pulse-id :id}]
+    (doseq [operation       [:create :update]
             allowed-domains [nil
                              #{"metabase.com"}
                              #{"metabase.com" "toucan.farm"}]
@@ -42,18 +41,25 @@
                              ["cam@metabase.com"]
                              ["cam@metabase.com" "cam@toucan.farm"]
                              ["cam@metabase.com" "cam@disallowed-domain.com"]]
-            :let            [fail? (and (= :add operation)
-                                        allowed-domains
+            :let            [fail? (and allowed-domains
                                         (not (every? (fn [email]
                                                        (contains? allowed-domains (u/email->domain email)))
                                                      emails)))]]
       (mt/with-premium-features #{:email-allow-list}
         (mt/with-temporary-setting-values [subscription-allowed-domains (str/join "," allowed-domains)]
+          ;; `with-premium-features` and `with-temporary-setting-values` will add `testing` context for the other
+          ;; stuff.
           (testing (str (format "\nOperation = %s" operation)
                         (format "\nEmails = %s" (pr-str emails)))
-            (let [thunk #(case operation
-                           :add    (pulse.write/email-change 1 [] emails)
-                           :remove (pulse.write/email-change 1 emails []))]
+            (let [thunk (case operation
+                          :create
+                          #(first (t2/insert-returning-instances! :model/PulseChannel
+                                                                  (merge (mt/with-temp-defaults :model/PulseChannel)
+                                                                         {:pulse_id pulse-id, :details {:emails emails}})))
+
+                          :update
+                          #(mt/with-temp [:model/PulseChannel {pulse-channel-id :id} {:pulse_id pulse-id}]
+                             (t2/update! :model/PulseChannel :id pulse-channel-id {:details {:emails emails}})))]
               (if fail?
                 (testing "should fail"
                   (is (thrown-with-msg?

@@ -88,8 +88,9 @@
                     :schedule_type "daily"
                     :schedule_hour 12
                     :schedule_day  nil
-                    :recipients    [{:id (mt/user->id :rasta)}]}]
-   :skip_if_empty false})
+                    :recipients    []}]
+   :skip_if_empty false
+   :parameters    [{:id "abc123" :name "test" :type "date"}]})
 
 (defn- stored-collection-id [pulse-id]
   (t2/select-one-fn :collection_id :model/Pulse :id pulse-id))

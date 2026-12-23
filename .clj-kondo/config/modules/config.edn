@@ -2325,8 +2325,7 @@
            metabase.pulse.broken-subscriptions
            metabase.pulse.core
            metabase.pulse.init
-           metabase.pulse.models.pulse
-           metabase.pulse.write}
+           metabase.pulse.models.pulse}
    :uses #{api
            api.eid-translation
            app-db

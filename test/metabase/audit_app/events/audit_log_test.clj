@@ -27,7 +27,6 @@
    [metabase.transforms.models.transform :as transform]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
-   [metabase.util.recognitum :as u.rec]
    [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
    [toucan2.core :as t2]))
 
@@ -897,9 +896,7 @@
       (mt/with-current-user (mt/user->id :rasta)
         (let [before (or (:id (t2/query-one {:select [[[:max :id] :id]] :from [(t2/table-name :model/AuditLog)]})) 0)]
           (t2/update! :model/User :id user-id {:last_login (java.time.OffsetDateTime/now)})
-          (u.rec/with-unproven-write [:model/Pulse]
-            "test of the audit log, beneath the sealed types: a pin shift writes only collection_position"
-            (t2/update! :model/Pulse :id pulse-id {:collection_position 1}))
+          (t2/update! :model/Pulse :id pulse-id {:collection_position 1})
           (t2/update! :model/Card :id (t2/select-one-pk :model/Card) {:view_count 3})
           (t2/update! :model/ApiKey :id key-id {:last_used_at (java.time.OffsetDateTime/now)})
           (is (= [] (t2/select :model/AuditLog :id [:> before] :model [:in ["User" "Pulse" "Card" "ApiKey"]]))))))))
@@ -958,34 +955,23 @@
                      :topic [:in ["create-permission-failure" "update-permission-failure" "write-permission-failure"]]
                      {:order-by [[:id :asc]]}))))
 
-(deftest refused-alert-and-subscription-writes-are-recorded-test
+(deftest refused-alert-writes-are-recorded-test
   (testing "the audit log records the topic, the person and the model of a refused create or update"
     (mt/with-fake-inbox
-      (mt/with-model-cleanup [:model/Notification :model/Pulse :model/Dashboard]
-        (mt/with-temp [:model/Collection    {coll-id :id} {}
-                       :model/Card          {card-id :id} {:collection_id coll-id
-                                                           :dataset_query (let [mp (mt/metadata-provider)]
-                                                                            (lib/query mp (lib.metadata/table mp (mt/id :venues))))}
-                       :model/Dashboard     {dash-id :id} {:collection_id coll-id}
-                       :model/DashboardCard _             {:dashboard_id dash-id :card_id card-id}]
+      (mt/with-model-cleanup [:model/Notification :model/Dashboard]
+        (mt/with-temp [:model/Collection {coll-id :id} {}
+                       :model/Card       {card-id :id} {:collection_id coll-id
+                                                        :dataset_query (let [mp (mt/metadata-provider)]
+                                                                         (lib/query mp (lib.metadata/table mp (mt/id :venues))))}]
           (perms/revoke-collection-permissions! (perms/all-users-group) coll-id)
-          (let [rasta        (mt/user->id :rasta)
-                alert        {:payload_type  "notification/card"
-                              :active        true
-                              :payload       {:card_id card-id :send_condition "has_result" :send_once false}
-                              :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 9 * * ? *"}]
-                              :handlers      [{:channel_type "channel/email"
-                                               :recipients   [{:type "notification-recipient/user" :user_id rasta}]}]}
-                subscription {:name         "A subscription"
-                              :dashboard_id dash-id
-                              :cards        [{:id card-id :include_csv false :include_xls false :dashboard_card_id nil}]
-                              :channels     [{:enabled       true
-                                              :channel_type  "email"
-                                              :schedule_type "daily"
-                                              :schedule_hour 9
-                                              :recipients    [{:id rasta}]}]}
-                pulse-id     (:id (mt/user-http-request :crowberto :post 200 "pulse" subscription))
-                alert-id     (atom nil)]
+          (let [rasta    (mt/user->id :rasta)
+                alert    {:payload_type  "notification/card"
+                          :active        true
+                          :payload       {:card_id card-id :send_condition "has_result" :send_once false}
+                          :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 9 * * ? *"}]
+                          :handlers      [{:channel_type "channel/email"
+                                           :recipients   [{:type "notification-recipient/user" :user_id rasta}]}]}
+                alert-id (atom nil)]
             (testing "an accepted create of an alert records no failure"
               (is (= []
                      (permission-failures!
@@ -1009,11 +995,4 @@
                                                  (assoc-in stored [:payload :card_id] Integer/MAX_VALUE))))))))
             (testing "send of an unsaved alert"
               (is (= [[:create-permission-failure rasta "Notification" nil]]
-                     (permission-failures! #(mt/user-http-request :rasta :post 403 "notification/send" alert)))))
-            (testing "create of a subscription"
-              (is (= [[:create-permission-failure rasta "Pulse" nil]]
-                     (permission-failures! #(mt/user-http-request :rasta :post 403 "pulse" subscription)))))
-            (testing "update of another person's subscription"
-              (is (= [[:update-permission-failure rasta "Pulse" pulse-id]]
-                     (permission-failures! #(mt/user-http-request :rasta :put 403 (str "pulse/" pulse-id)
-                                                                  {:name "Renamed"})))))))))))
+                     (permission-failures! #(mt/user-http-request :rasta :post 403 "notification/send" alert)))))))))))
