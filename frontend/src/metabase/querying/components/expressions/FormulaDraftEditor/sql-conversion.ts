@@ -28,7 +28,9 @@ const SQL_SIGNALS = [
   /\bCOUNT\s*\(\s*\*\s*\)/i,
   /\bCURRENT_(DATE|TIMESTAMP)\b/i,
   /\bINTERVAL\s+'/i,
-  /\bIN\s*\(/,
+  // not `AND in(…)`, which is the in() function
+  /(?:[\])'"]|\b(?!(?:and|or|not)\b)[\w.]+)\s+(NOT\s+)?IN\s*\(/i,
+  /\bBETWEEN\b[^,()]*\bAND\b/i,
   /<>/,
   /\|\|/,
   /::/,
@@ -88,7 +90,7 @@ const LARGE_CHANGE_LENGTH = 20;
 /** Keeps the positions of the source, so matches in the masked text map back to it. */
 function maskLiterals(source: string) {
   return source.replace(
-    /\[(?:[^\]\\]|\\.)*\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g,
+    /\[(?:[^\]\\]|\\.)*\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.|'')*'/g,
     (match) =>
       match[0] + "x".repeat(match.length - 2) + match[match.length - 1],
   );
@@ -115,8 +117,13 @@ function splitOutsideLiterals(
   return parts;
 }
 
+const unescapeSqlText = (content: string) => content.replace(/''/g, "'");
+
+/** Rewrites only a text that is one whole SQL literal, not a part like `'a' || b || 'c'`. */
 const toDoubleQuotes = (text: string) =>
-  text.replace(/^'(.*)'$/s, (_, content: string) => JSON.stringify(content));
+  text.replace(/^'((?:[^']|'')*)'$/s, (_, content: string) =>
+    JSON.stringify(unescapeSqlText(content)),
+  );
 
 function getLikeFunctionName(pattern: string) {
   const isContains =
@@ -134,17 +141,19 @@ function getLikeFunctionName(pattern: string) {
 }
 
 function convertLike([operand, not, like, quotedPattern]: string[]) {
-  const pattern = quotedPattern.slice(1, -1);
+  const pattern = unescapeSqlText(quotedPattern.slice(1, -1));
   const text = pattern.replace(/^%/, "").replace(/%$/, "");
   if (/[%_]/.test(text)) {
     return null;
   }
   const value = JSON.stringify(text);
   const name = getLikeFunctionName(pattern);
+  const isCaseInsensitive = /^ilike$/i.test(like);
   if (name === null) {
-    return `${operand} ${not ? "!=" : "="} ${value}`;
+    // = and != are case-sensitive, so an ILIKE without a wildcard has no equivalent
+    return isCaseInsensitive ? null : `${operand} ${not ? "!=" : "="} ${value}`;
   }
-  const options = /^ilike$/i.test(like) ? `, "case-insensitive"` : "";
+  const options = isCaseInsensitive ? `, "case-insensitive"` : "";
   if (!not) {
     return `${name}(${operand}, ${value}${options})`;
   }
@@ -249,6 +258,9 @@ const NULL_COMPARISON = new RegExp(
 
 const BARE_WORD = /\b[A-Za-z_][\w.]*\b(?!\s*\()/g;
 
+/** Column names by their SQL form, or null for a SQL form that two columns share. */
+type ColumnIndex = Map<string, string | null>;
+
 /** `customer_id` for "Customer ID". */
 function toSqlName(name: string) {
   return name
@@ -277,9 +289,18 @@ function getSourceGroups(
   return groups;
 }
 
+function getColumnIndex(columnNames: readonly string[]): ColumnIndex {
+  const index: ColumnIndex = new Map();
+  for (const name of columnNames) {
+    const sqlName = toSqlName(name);
+    index.set(sqlName, index.has(sqlName) ? null : name);
+  }
+  return index;
+}
+
 function getSqlFixes(
   source: string,
-  columnNames: readonly string[],
+  columnIndex: ColumnIndex,
   depth: number,
 ): SqlFix[] {
   const masked = maskLiterals(source);
@@ -297,7 +318,7 @@ function getSqlFixes(
   // the parts of a conversion, like the bare column names in a CASE condition, convert too
   const convertParts = (text: string | null) =>
     text !== null && depth < MAX_NESTING_DEPTH
-      ? convertSqlToExpression(text, columnNames, depth + 1)
+      ? convertWithColumnIndex(text, columnIndex, depth + 1)
       : text;
 
   for (const match of masked.matchAll(NULL_COMPARISON)) {
@@ -320,21 +341,20 @@ function getSqlFixes(
     }
   }
 
-  const columnsBySqlName = new Map(
-    columnNames.map((name) => [toSqlName(name), name]),
-  );
   for (const match of masked.matchAll(BARE_WORD)) {
     const word = match[0];
     const before = masked[match.index - 1];
     const isLiteralOrKeyword =
-      KEYWORDS.has(word.toLowerCase()) || before === "[" || before === '"';
+      KEYWORDS.has(word.toLowerCase()) ||
+      before === "[" ||
+      before === '"' ||
+      before === "'";
     if (isLiteralOrKeyword) {
       continue;
     }
-    const columnName =
-      columnsBySqlName.get(toSqlName(word.replace(/\./g, "_"))) ??
-      columnsBySqlName.get(toSqlName(word.split(".").pop() ?? word));
-    if (columnName !== undefined) {
+    // `products.id` matches only "Products → ID", never the ID of the base table
+    const columnName = columnIndex.get(toSqlName(word.replace(/\./g, "_")));
+    if (typeof columnName === "string") {
       addFix(match.index, match.index + word.length, `[${columnName}]`);
     }
   }
@@ -360,11 +380,18 @@ function applySqlFixes(source: string, fixes: SqlFix[]) {
 export function convertSqlToExpression(
   source: string,
   columnNames: readonly string[],
-  depth = 0,
+) {
+  return convertWithColumnIndex(source, getColumnIndex(columnNames), 0);
+}
+
+function convertWithColumnIndex(
+  source: string,
+  columnIndex: ColumnIndex,
+  depth: number,
 ) {
   let result = source;
   for (let round = 0; round < MAX_CONVERSION_ROUNDS; round++) {
-    const fixes = getSqlFixes(result, columnNames, depth);
+    const fixes = getSqlFixes(result, columnIndex, depth);
     if (fixes.length === 0) {
       break;
     }

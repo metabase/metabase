@@ -17,6 +17,9 @@ describe("looksLikeSql", () => {
     "[Product → Category] LIKE 'Gadget%'",
     "[Total] <> 0",
     "CAST([Total] AS integer)",
+    "discount in (1, 2)",
+    "[Discount] NOT IN (1, 2)",
+    "discount BETWEEN 1 AND 5",
   ])("detects SQL in %s", (source) => {
     expect(looksLikeSql(source)).toBe(true);
   });
@@ -26,6 +29,9 @@ describe("looksLikeSql", () => {
     'case(isNull([Discount]), "No discount", "Discount")',
     '[Product → Category] = "Case when it ends"',
     "[Select from] + 1",
+    "in([Discount], 1, 2)",
+    "[Total] > 1 AND in([Discount], 1, 2)",
+    "between([Discount], 1, 5)",
   ])("finds no SQL in %s", (source) => {
     expect(looksLikeSql(source)).toBe(false);
   });
@@ -88,6 +94,65 @@ describe("convertSqlToExpression", () => {
         COLUMN_NAMES,
       ),
     ).toBe('concat([Product → Category], " || ", [Total])');
+  });
+
+  it("converts a CASE branch that concatenates texts and columns", () => {
+    expect(
+      convertSqlToExpression(
+        "CASE WHEN discount IS NULL THEN 'USD ' || total || ' due' ELSE 'none' END",
+        COLUMN_NAMES,
+      ),
+    ).toBe('case(isNull([Discount]), concat("USD ", [Total], " due"), "none")');
+  });
+
+  it("unescapes doubled apostrophes in texts", () => {
+    expect(
+      convertSqlToExpression(
+        "CASE WHEN [Total] > 10 THEN 'O''Reilly' ELSE 'Other' END",
+        COLUMN_NAMES,
+      ),
+    ).toBe('case([Total] > 10, "O\'Reilly", "Other")');
+    expect(
+      convertSqlToExpression(
+        "[Product → Category] IN ('O''Reilly', 'Widget')",
+        COLUMN_NAMES,
+      ),
+    ).toBe('in([Product → Category], "O\'Reilly", "Widget")');
+  });
+
+  it("keeps an ILIKE without a wildcard, since = is case-sensitive", () => {
+    const source = "[Product → Category] ILIKE 'gAdGeT'";
+
+    expect(convertSqlToExpression(source, COLUMN_NAMES)).toBe(source);
+  });
+
+  it("matches a qualified name only to the column of that table", () => {
+    const columnNames = ["ID", "Discount", "Products → ID"];
+
+    expect(convertSqlToExpression("products.id IS NULL", columnNames)).toBe(
+      "isNull([Products → ID])",
+    );
+    expect(
+      convertSqlToExpression("products.id IS NULL", ["ID", "Discount"]),
+    ).toBe("isNull(products.id)");
+  });
+
+  it("keeps a bare name that two columns share", () => {
+    expect(
+      convertSqlToExpression("product_id IS NULL", [
+        "Product ID",
+        "Product_ID",
+      ]),
+    ).toBe("isNull(product_id)");
+  });
+
+  it("doesn't match the content of a short text to a column", () => {
+    expect(
+      convertSqlToExpression("discount IS NULL OR 'x' = 'y'", [
+        "Discount",
+        "X",
+      ]),
+    ).toBe("isNull([Discount]) OR 'x' = 'y'");
   });
 
   it("keeps a LIKE pattern that has no matching function", () => {

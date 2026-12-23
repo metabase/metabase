@@ -63,9 +63,11 @@ function setup({ source = JOIN_CASE } = {}) {
     getColumnNames(initialQuery),
   );
   const formatting = defer<string | null>();
-  const formatIfValid = jest.fn(() => formatting.promise);
-  const onSourceChange = jest.fn();
-  const onChoose = jest.fn();
+  const formatIfValid = jest.fn<Promise<string | null>, [string]>(
+    () => formatting.promise,
+  );
+  const onSourceChange = jest.fn<void, [string]>();
+  const onChoose = jest.fn<void, []>();
   const initialProps: HookProps = { source, query: initialQuery };
 
   const { result, rerender } = renderHook(
@@ -115,21 +117,23 @@ function setup({ source = JOIN_CASE } = {}) {
 }
 
 describe("useSqlConversion", () => {
-  it("drops a conversion that finishes formatting after the draft has changed", async () => {
-    const { result, rerender, initialQuery, converted, formatting } = setup();
+  it("doesn't insert a small conversion that finishes formatting after the draft has changed", async () => {
+    const source = "discount IS NULL";
+    const { result, rerender, initialQuery, formatting, onSourceChange } =
+      setup({ source });
     expect(result.current.hint).toEqual({ canConvert: true });
 
     let conversion: Promise<void> | undefined;
     act(() => {
       conversion = result.current.convert();
     });
-    rerender({ source: `${JOIN_CASE} -- edited`, query: initialQuery });
+    rerender({ source: `${source} OR`, query: initialQuery });
     await act(async () => {
-      formatting.resolve(converted);
+      formatting.resolve("isNull([Discount])");
       await conversion;
     });
 
-    expect(result.current.review).toBeNull();
+    expect(onSourceChange).not.toHaveBeenCalled();
   });
 
   it("doesn't insert a small conversion that finishes formatting after its column is gone", async () => {
@@ -160,6 +164,7 @@ describe("useSqlConversion", () => {
       original: JOIN_CASE,
       converted,
       proposed: converted,
+      acceptError: null,
     });
 
     rerender({ source: "", query: initialQuery });
@@ -213,5 +218,46 @@ describe("useSqlConversion", () => {
     act(() => result.current.accept());
 
     expect(onSourceChange).toHaveBeenCalledWith('"Edited"');
+  });
+
+  it.each(["bogus(", ""])(
+    "keeps the review with an error when Accept finds that the proposal %p doesn't compile, until the next edit",
+    async (proposal) => {
+      const { result, openReview, onSourceChange } = setup();
+
+      await openReview();
+      act(() => result.current.changeProposed(proposal));
+      act(() => result.current.accept());
+
+      expect(onSourceChange).not.toHaveBeenCalled();
+      expect(result.current.review?.proposed).toBe(proposal);
+      expect(result.current.review?.acceptError).toEqual(expect.any(String));
+
+      act(() => result.current.changeProposed('"Fixed"'));
+      expect(result.current.review?.acceptError).toBeNull();
+      act(() => result.current.accept());
+
+      expect(onSourceChange).toHaveBeenCalledWith('"Fixed"');
+      expect(result.current.review).toBeNull();
+    },
+  );
+
+  it("doesn't accept an edited proposal that uses a removed join, and keeps the original on Reject", async () => {
+    const { result, rerender, converted, openReview, onSourceChange } = setup();
+
+    await openReview();
+    act(() => result.current.changeProposed(`${converted}  `));
+    rerender({
+      source: JOIN_CASE,
+      query: createOrdersQuery({ withProducts: false }),
+    });
+    act(() => result.current.accept());
+
+    expect(result.current.review?.acceptError).toMatch(/Products/);
+    expect(onSourceChange).not.toHaveBeenCalled();
+
+    act(() => result.current.reject());
+    expect(result.current.review).toBeNull();
+    expect(onSourceChange).not.toHaveBeenCalled();
   });
 });

@@ -133,6 +133,15 @@ function pressDiffShortcut(key: "y" | "x") {
   });
 }
 
+async function replaceProposal(text: string) {
+  await act(async () => {
+    const view = getEditorView();
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+    });
+  });
+}
+
 function getOriginalChunk() {
   return getEditor().querySelector(".cm-deletedChunk");
 }
@@ -151,7 +160,6 @@ describe("Notebook > custom expression editor > SQL conversion", () => {
     expect(screen.queryByText(HINT)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
 
-    await pressKey("Enter", { modKey: true });
     pressDiffShortcut("y");
 
     await waitFor(() => expect(queryDiffControls()).not.toBeInTheDocument());
@@ -182,6 +190,34 @@ describe("Notebook > custom expression editor > SQL conversion", () => {
     expect(getEditor()).toBeInTheDocument();
   });
 
+  it("keeps an edited proposal that doesn't compile in the review with its error, and accepts it once it is fixed", async () => {
+    await setup();
+    await runFormula(DISCOUNT_CASE);
+    await userEvent.click(getConvertButton());
+    await waitFor(() => expect(queryDiffControls()).toBeInTheDocument());
+
+    await replaceProposal("bogus(");
+    pressDiffShortcut("y");
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(queryDiffControls()).toBeInTheDocument();
+    expect(getEditorValue()).toBe("bogus(");
+
+    await replaceProposal("");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Accept/ }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(queryDiffControls()).toBeInTheDocument();
+
+    await replaceProposal("[Discount] * 2");
+    await userEvent.click(screen.getByRole("button", { name: /Accept/ }));
+
+    await waitFor(() => expect(queryDiffControls()).not.toBeInTheDocument());
+    expect(getEditorValue()).toBe("[Discount] * 2");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(getDatasetRequestCount()).toBe(0);
+  });
+
   it("rejects the review with the keyboard shortcut", async () => {
     await setup();
     await runFormula(DISCOUNT_CASE);
@@ -207,7 +243,10 @@ describe("Notebook > custom expression editor > SQL conversion", () => {
   });
 
   it("offers the local conversion without sending the formula to AI when AI is available", async () => {
-    const generate = jest.fn();
+    const generate = jest.fn<
+      ReturnType<AiFormulaGenerator["generate"]>,
+      Parameters<AiFormulaGenerator["generate"]>
+    >();
     await setup({ generator: { access: "available", generate } });
     await runFormula(DISCOUNT_CASE);
 

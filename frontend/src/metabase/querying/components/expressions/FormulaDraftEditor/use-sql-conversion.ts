@@ -23,6 +23,7 @@ type ConversionReview = {
   original: string;
   converted: string;
   proposed: string;
+  acceptError: string | null;
 };
 
 type UseSqlConversionOptions = {
@@ -39,7 +40,7 @@ type UseSqlConversionOptions = {
 
 /**
  * After a Run fails on SQL, offers the conversion when it compiles in this step. A large
- * conversion waits in a review, and the draft changes only on Accept.
+ * conversion waits in a review, and only Accept of a proposal that compiles changes the draft.
  *
  * A review is dropped when the draft changes, when the editor leaves code mode, or when
  * the query changes so that the conversion, still unedited, no longer compiles.
@@ -83,24 +84,19 @@ export function useSqlConversion({
     compileRef.current = compile;
   }, [source, compile]);
 
-  const columnNames = useMemo(
-    () =>
-      availableColumns.map(
-        (column) => Lib.displayInfo(query, stageIndex, column).longDisplayName,
-      ),
-    [query, stageIndex, availableColumns],
-  );
-
   const hasHint =
     isEnabled && error !== null && review === null && looksLikeSql(source);
   const conversion = useMemo(() => {
     if (!hasHint) {
       return null;
     }
+    const columnNames = availableColumns.map(
+      (column) => Lib.displayInfo(query, stageIndex, column).longDisplayName,
+    );
     const converted = convertSqlToExpression(source, columnNames);
     const isValid = converted !== source && compile(converted).error === null;
     return isValid ? converted : null;
-  }, [hasHint, source, columnNames, compile]);
+  }, [hasHint, source, query, stageIndex, availableColumns, compile]);
 
   const convert = useCallback(async () => {
     if (conversion === null) {
@@ -116,7 +112,12 @@ export function useSqlConversion({
       return;
     }
     if (isLargeChange(original, proposed)) {
-      setStoredReview({ original, converted: proposed, proposed });
+      setStoredReview({
+        original,
+        converted: proposed,
+        proposed,
+        acceptError: null,
+      });
     } else {
       onSourceChange(proposed);
     }
@@ -127,10 +128,15 @@ export function useSqlConversion({
     if (review === null) {
       return;
     }
+    const { error } = compile(review.proposed);
+    if (error !== null) {
+      setStoredReview({ ...review, acceptError: error.message });
+      return;
+    }
     setStoredReview(null);
     onSourceChange(review.proposed);
     onChoose();
-  }, [review, onSourceChange, onChoose]);
+  }, [review, compile, onSourceChange, onChoose]);
 
   const reject = useCallback(() => {
     setStoredReview(null);
@@ -138,7 +144,9 @@ export function useSqlConversion({
   }, [onChoose]);
 
   const changeProposed = useCallback((proposed: string) => {
-    setStoredReview((review) => review && { ...review, proposed });
+    setStoredReview(
+      (review) => review && { ...review, proposed, acceptError: null },
+    );
   }, []);
 
   const diffControls = useDiffControls({

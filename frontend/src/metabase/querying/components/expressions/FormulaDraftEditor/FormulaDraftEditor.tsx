@@ -2,6 +2,7 @@ import { closeCompletion } from "@codemirror/autocomplete";
 import cx from "classnames";
 import {
   type KeyboardEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useRef,
@@ -105,7 +106,10 @@ export function FormulaDraftEditor({
     requestAnimationFrame(() => {
       const view = editorRef.current?.view;
       view?.focus();
-      view?.dispatch({ selection: { anchor: view.state.doc.length } });
+      view?.dispatch({
+        selection: { anchor: view.state.doc.length },
+        scrollIntoView: true,
+      });
     });
   }, []);
 
@@ -286,7 +290,17 @@ export function FormulaDraftEditor({
   };
   const errorMessage = isAiMode ? ai.error : draft.error?.message;
   const sqlHint = sqlConversion.hint;
-  const hasErrorBar = isNotNull(errorMessage) && !isReviewing;
+  let errorBarContent: ReactNode = errorMessage;
+  if (isReviewing) {
+    errorBarContent = conversionReview.acceptError;
+  } else if (sqlHint !== null) {
+    errorBarContent = (
+      <SqlConversionHint
+        canConvert={sqlHint.canConvert}
+        onConvert={sqlConversion.convert}
+      />
+    );
+  }
   const hasExpressionListButton = hasExpressionList && !isAiMode;
 
   return (
@@ -387,18 +401,7 @@ export function FormulaDraftEditor({
           onRejectProposed={sqlConversion.reject}
         />
       )}
-      {hasErrorBar && (
-        <ErrorBar>
-          {sqlHint !== null ? (
-            <SqlConversionHint
-              canConvert={sqlHint.canConvert}
-              onConvert={sqlConversion.convert}
-            />
-          ) : (
-            errorMessage
-          )}
-        </ErrorBar>
-      )}
+      {isNotNull(errorBarContent) && <ErrorBar>{errorBarContent}</ErrorBar>}
       {!isAiMode && portal}
       {!isAiMode && functionHoverPortal}
       {expressionListContainer !== null &&
