@@ -4,7 +4,12 @@ import {
   setupFieldEndpoints,
   setupFieldValuesEndpoint,
 } from "__support__/server-mocks";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import {
+  renderWithProviders,
+  screen,
+  waitFor,
+  waitForLoaderToBeRemoved,
+} from "__support__/ui";
 import type { FieldId } from "metabase-types/api";
 import {
   PEOPLE,
@@ -53,7 +58,8 @@ describe("GlobalFingerprint", () => {
           `path:/api/field/${PRODUCTS.CATEGORY}/values`,
         ),
       ).toBe(true);
-      expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+      // The count comes from the field; its values may still be loading
+      await waitForLoaderToBeRemoved();
     });
   });
 
