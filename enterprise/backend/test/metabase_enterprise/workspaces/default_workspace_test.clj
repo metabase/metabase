@@ -93,14 +93,38 @@
        (is (= #{db} (transforms-base.workspace-hooks/writable-database-ids))))
      (testing "what makes workspaces uses the Database's own login"
        (is (= "owner" (driver.conn/with-admin-connection (login-user db)))))
-     (testing "a side worktree has neither the workspace nor its remappings"
-       (ws.remapping/insert-mapping! db {:schema "public" :table "orders"}
-                                     {:schema "mb__isolation_main" :table "public__orders"})
-       (is (ws.remapping/enabled-for-db? db))
+     (testing "a side worktree does not have the workspace"
        (mt/with-temp [:model/RemoteSyncWorktree {side :id} {:branch "side"}]
          (mdb/with-worktree-scope side
            (is (= "owner" (login-user db)))
-           (is (not (ws.remapping/enabled-for-db? db)))))))))
+           (is (= #{} (transforms-base.workspace-hooks/writable-database-ids)))))))))
+
+(deftest side-worktree-follows-the-remappings-of-the-default-one-test
+  (do-with-default-workspace!
+   (fn [db]
+     (let [orders      {:schema "public" :table "orders"}
+           people      {:schema "public" :table "people"}
+           main-orders {:schema "mb__isolation_main" :table "public__orders"}
+           main-people {:schema "mb__isolation_main" :table "public__people"}
+           side-orders {:schema "mb__isolation_side" :table "public__orders"}
+           lookups     (fn []
+                         {:enabled?   (ws.remapping/enabled-for-db? db)
+                          :remappings (ws.remapping/remappings-for-db db)
+                          :orders     (ws.remapping/get-mapping db orders)})]
+       (ws.remapping/insert-mapping! db orders main-orders)
+       (ws.remapping/insert-mapping! db people main-people)
+       (mt/with-temp [:model/RemoteSyncWorktree {side :id} {:branch "side"}]
+         (mdb/with-worktree-scope side
+           (is (= {:enabled? true :remappings {orders main-orders, people main-people} :orders main-orders} (lookups)))
+           (testing "its own come first"
+             (ws.remapping/insert-mapping! db orders side-orders)
+             (is (= {:enabled? true :remappings {orders side-orders, people main-people} :orders side-orders} (lookups))))
+           (testing "without its own, it follows those of the default one again, which it cannot delete"
+             (is (= 1 (ws.remapping/remove-mapping! db orders)))
+             (is (= 0 (ws.remapping/remove-mapping! db orders)))
+             (is (= main-orders (:orders (lookups)))))))
+       (testing "the default one does not follow those of a side worktree"
+         (is (= {orders main-orders, people main-people} (ws.remapping/remappings-for-db db))))))))
 
 (deftest cached-results-are-kept-apart-from-those-of-a-real-table-test
   (let [mp    (mt/metadata-provider)
@@ -137,9 +161,43 @@
      (testing "a table that only the copy has: listed under its own id, with the columns of the copy"
        (is (= [true [:type/Text]] (shown main)))
        (is (nil? (first (shown copy))) "the copy itself is not listed"))
-     (testing "a side worktree shows none of it"
+     (testing "a side worktree without a copy of its own shows it too"
        (mt/with-temp [:model/RemoteSyncWorktree {side :id} {:branch "side"}]
-         (is (= [false []] (mdb/with-worktree-scope side (shown main)))))))))
+         (mdb/with-worktree-scope side
+           (is (= [true [:type/Text]] (shown main)))
+           (is (nil? (first (shown copy))))))))))
+
+(deftest side-worktree-shows-its-own-copy-first-test
+  (do-with-linked-copy!
+   (fn [{:keys [db main]}]
+     (mdb/with-warehouse-tables
+       (mt/with-temp [:model/RemoteSyncWorktree {side :id} {:branch "side"}
+                      :model/Table {own :id} {:db_id db :schema "mb__isolation_side" :name "public__orders"}
+                      :model/Field _ {:table_id own :name "id" :base_type :type/Float}]
+         (mdb/with-default-worktree-scope
+           (mdb/with-worktree-scope side
+             (t2/insert! :model/TableRemapping
+                         {:database_id db
+                          :from_schema "public" :from_table_name "orders" :from_table_id main
+                          :to_schema   "mb__isolation_side" :to_table_name "public__orders" :to_table_id own})
+             (is (= [true [:type/Float]] (shown main)))
+             (ws.remapping/remove-mapping! db {:schema "public" :table "orders"})
+             (is (= [true [:type/Text]] (shown main)) "and that of the default one without it"))
+           (is (= [true [:type/Text]] (shown main)) "the default one keeps to its own")))))))
+
+(deftest field-values-of-a-copy-of-the-default-worktree-test
+  (testing "a side worktree reads and stores the values of the copy that it shows, once"
+    (do-with-linked-copy!
+     (fn [{:keys [main copy]}]
+       (let [field-of (fn [table-id]
+                        (mdb/with-warehouse-tables
+                          (t2/select-one-pk :model/Field :table_id table-id)))
+             shown    (field-of main)]
+         (mt/with-temp [:model/FieldValues _ {:field_id (field-of copy) :values ["copy"]}
+                        :model/RemoteSyncWorktree {side :id} {:branch "side"}]
+           (doseq [worktree [mdb/default-worktree-id side]]
+             (mdb/with-worktree-scope worktree
+               (is (= [["copy"]] (t2/select-fn-vec :values :model/FieldValues :field_id shown)))))))))))
 
 (deftest sync-works-with-the-tables-as-stored-test
   (do-with-linked-copy!

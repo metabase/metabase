@@ -580,7 +580,21 @@
                                          (jdbc/query spec [(format "SELECT count(*) AS n FROM %s"
                                                                    (qualified-table-sql :postgres details home source))]))
                                     (rows)))
-                             (sync/sync-database! db-id)))))))))
+                             (sync/sync-database! db-id))
+                           (testing "a side worktree without a copy of its own reads that of the main app"
+                             (mt/with-temp [:model/RemoteSyncWorktree {side :id} {:branch (mt/random-name)}]
+                               (mt/with-additional-premium-features #{:remote-sync}
+                                 (is (= [["n" "type/BigInteger"]]
+                                        (map (juxt :name :base_type)
+                                             (:fields (mt/user-http-request :crowberto :get 200
+                                                                            (format "table/%d/query_metadata" table-id)
+                                                                            (worktree.tu/worktree-request-options side)))))))
+                               (is (= (rows)
+                                      (mdb/with-worktree-scope side
+                                        (mt/with-current-user (mt/user->id :crowberto)
+                                          (mt/rows (qp/process-query
+                                                    (lib/native-query mp (format "SELECT n FROM %s"
+                                                                                 (qualified-table-sql :postgres details home target))))))))))))))))))
               (finally
                 (drop-canonical-schema! :postgres spec details home)))))))))
 
