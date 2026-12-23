@@ -24,7 +24,7 @@
   (when api/*current-user-id*
     (sandbox.api.util/sandboxed-user-for-db? (u/id database-or-id))))
 
-(defn- enforce-impersonations?
+(defn enforce-impersonations?
   "Given a list of Connection Impersonation policies and a list of permission group IDs that the current user is in,
   returns a Boolean indicating whether the policies should be enforced. They are not enforced if any of the *other*
   groups the user is in provide unrestricted data access to the DB."
@@ -88,7 +88,10 @@
 (defn connection-impersonation-role
   "Fetches the database role that should be used for the current user, if connection impersonation is in effect.
   Returns `nil` if connection impersonation should not be used for the current user. Throws an exception if multiple
-  conflicting connection impersonation policies are found, or the role is not a single string."
+  conflicting connection impersonation policies are found, or the role is not a single string.
+
+  Each error about the role has `:conn-impersonations` in its data, and its message does not hold the value of the user
+  attribute: the permission check shows that message to an admin and to an LLM."
   [database-or-id]
   (when (and database-or-id (not api/*is-superuser?*))
     (let [conn-impersonations  (enforced-impersonations-for-db database-or-id)

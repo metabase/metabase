@@ -56,7 +56,7 @@ mb auth login --url https://metabase.example.com
 
 The CLI offers to open Metabase in your browser. Sign in with your password or SSO and approve the CLI. The CLI stores a token that refreshes itself, so you never paste a secret. If you'd rather use an API key, pick **With an API key** at the prompt. If the `MB_API_KEY` environment variable is set, the CLI uses that key and skips the browser. This `MB_API_KEY` is read from the machine running the CLI. It's unrelated to the [`MB_API_KEY` environment variable](../configuring-metabase/environment-variables.md#mb_api_key) you can set on your Metabase server, which only guards the `/api/notify` endpoints.
 
-On versions before Metabase 62.3.3, the CLI skips the browser and asks for an [API key](../people-and-groups/api-keys.md#create-an-api-key).
+On versions before Metabase 62.3.3, the CLI skips the browser and asks for an [API key](../authentication/api-keys.md#create-an-api-key).
 
 ### Log in without a prompt
 
@@ -76,7 +76,7 @@ mb auth login --url https://metabase.example.com --profile default < api-key.txt
 
 In both cases, include `--profile` (or set `MB_PROFILE`), naming the profile whatever you like. Without it, the CLI still asks for a profile name when run from a terminal, even though it already has the key.
 
-The key must be a Metabase [API key](../people-and-groups/api-keys.md#create-an-api-key). If stdin isn't a terminal and no key arrives from the flag, stdin, or the environment variable, the CLI stops with "interactive login requires a TTY" rather than prompting.
+The key must be a Metabase [API key](../authentication/api-keys.md#create-an-api-key). If stdin isn't a terminal and no key arrives from the flag, stdin, or the environment variable, the CLI stops with "interactive login requires a TTY" rather than prompting.
 
 ### Check your login status or log out
 

@@ -36,7 +36,7 @@ You can set the following types of permissions on a database, schema, or table:
 - [Manage database](#manage-database-permissions)
 - [Transforms](#transform-permissions)
 
-If you need to change the target database based on who is logged in, check out [Database routing](./database-routing.md). Database routing is particularly useful when each of your customers has their own database.
+If you need to change the target database based on who is logged in, check out [Database routing](../databases/database-routing.md). Database routing is particularly useful when each of your customers has their own database.
 
 ## Before you apply specific permissions, block the All Users group
 

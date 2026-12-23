@@ -222,11 +222,26 @@
         engine-name (if (str/blank? stripped) raw stripped)]
     (keyword "search.engine" (get legacy-engine-names engine-name engine-name))))
 
+(defn- unconfigured-default-engine
+  "The engine that would serve search with no engine configured, or appdb when none is registered yet."
+  []
+  (or (first (filter supported-engine? (filter known-engine? default-engine-precedence)))
+      :search.engine/appdb))
+
 (defn warn-in-place-configured!
-  "Warn when the search-engine setting names the deprecated in-place engine, in any spelling."
+  "Warn when the search-engine setting names the deprecated in-place engine, in any spelling, with how to stop using
+  it. The value can come from `MB_SEARCH_ENGINE`, or from an app DB row stored before the setting became read-only,
+  which nothing can now change, but which the environment variable overrides.
+  When both say in-place, unsetting the variable would leave the stored row in effect, so the advice is the app DB's."
   []
   (when (= :search.engine/in-place (some-> (settings/configured-search-engine) canonical-engine))
-    (log/warn (str in-place-deprecation " Unset MB_SEARCH_ENGINE to use the default engine."))))
+    (log/warn (str in-place-deprecation
+                   (if (and (= :env (settings/configured-search-engine-source))
+                            (not= :search.engine/in-place (some-> (settings/stored-search-engine) canonical-engine)))
+                     " Unset MB_SEARCH_ENGINE to use the default engine."
+                     (str " It is configured in the app database, where it can no longer be changed. Set"
+                          " MB_SEARCH_ENGINE to " (name (unconfigured-default-engine)) ", which overrides it,"
+                          " to use the default engine."))))))
 
 (defn- validated-engine
   "Coerce a configured engine name to a known engine keyword.
