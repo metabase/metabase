@@ -328,7 +328,7 @@
 
 (def ^:private features-by-kind
   {:habit   [:nested-queries :expressions :window-functions]
-   :cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime :now]})
+   :cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime]})
 
 (defn required-features
   "The database features an analysis of `kind` needs. A database that lacks one of them can't run it."
@@ -502,12 +502,10 @@
     (lib/fresh-uuids bound)))
 
 (defn- observed-until
-  "The last moment of the date range with the bounds `range-bounds`, from [[date-range-bounds]], but not one after
-  now: the last moment a Cohorts analysis observes, unless its data ends earlier. A period that hasn't begun can't
-  be observed yet."
+  "The last moment of the date range with the bounds `range-bounds`, from [[date-range-bounds]]: the last moment a
+  Cohorts analysis observes, unless its data ends earlier. It can be after now, like in a simulation's data."
   [{:keys [end]}]
-  (let [last-moment #(lib/+ (range-moment end) (lib/interval -1 :second))]
-    (lib/case [[(lib/> (last-moment) (lib/now)) (lib/now)]] (last-moment))))
+  (lib/+ (range-moment end) (lib/interval -1 :second)))
 
 (def ^:private max-offsets
   "How many periods of each granularity after it a Cohorts analysis can observe a cohort: 100 years of them."
@@ -696,9 +694,9 @@
   `cohort_size` and `date`, in that order. `date` is the period, and `offset` how many periods of `granularity` it is
   after the cohort."
   [activity sizes granularity]
-  (let [periods                         (lib/append-stage (lib/breakout activity (:period (activity-columns activity))))
-        [period]                        (lib/returned-columns periods)
-        [cohort cohort-size max-offset] (joined-columns sizes "cohorts")]
+  (let [periods              (lib/append-stage (lib/breakout activity (:period (activity-columns activity))))
+        [period]             (lib/returned-columns periods)
+        [cohort cohort-size] (joined-columns sizes "cohorts")]
     ;; The periods come first, not the offsets: the planner can't add an offset to a cohort to get a date, because
     ;; `:datetime-add` only takes a literal amount.
     (-> periods
@@ -707,8 +705,6 @@
         (lib/expression "cohort" cohort)
         (lib/expression "cohort_size" cohort-size)
         (lib/expression "date" period)
-        ;; An event dated after now has a period the cohort can't be observed in yet, as in [[cohort-grid]].
-        (as-> query (lib/filter query (lib/<= (lib/expression-ref query "offset") max-offset)))
         (as-> query (lib/with-fields query (map #(lib/expression-ref query %)
                                                 ["offset" "cohort" "cohort_size" "date"])))
         lib/append-stage)))

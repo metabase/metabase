@@ -7014,7 +7014,7 @@
 
 (deftest product-analysis-cohorts-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime :now)
+                                                   :expressions/datetime)
     (mt/with-full-data-perms-for-all-users!
       (mt/with-model-cleanup [:model/Card]
         (let [base-query (:base_query (orders-cohorts-analysis))
@@ -7063,17 +7063,16 @@
                     (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
                    (cells-of (assoc (orders-cohorts-analysis)
                                     :date_range (lib/between created-at "2016-01-01" "2100-12-31")))))
-            (testing "or up to the current period, with the empty periods shown"
-              (is (= (comparable-cohort-cells
-                      (expected-cohort-cells orders {:start?      any?
-                                                     :return?     any?
-                                                     :return-rule :exactly
-                                                     :last-period (month-number
-                                                                   (str (java.time.LocalDate/now
-                                                                         java.time.ZoneOffset/UTC)))}))
-                     (cells-of (assoc (orders-cohorts-analysis)
-                                      :date_range                 (lib/between created-at "2016-01-01" "2100-12-31")
-                                      :cohorts.show_empty_periods true))))))
+            (testing "or up to the range's end, with the empty periods shown"
+              (let [end (.plusYears (java.time.LocalDate/now java.time.ZoneOffset/UTC) 1)]
+                (is (= (comparable-cohort-cells
+                        (expected-cohort-cells orders {:start?      any?
+                                                       :return?     any?
+                                                       :return-rule :exactly
+                                                       :last-period (month-number (str end))}))
+                       (cells-of (assoc (orders-cohorts-analysis)
+                                        :date_range                 (lib/between created-at "2016-01-01" (str end))
+                                        :cohorts.show_empty_periods true)))))))
           (testing "a range open at its end observes them up to the last event"
             (is (= (comparable-cohort-cells
                     (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
@@ -7157,7 +7156,7 @@
 
 (deftest product-analysis-cohorts-row-limit-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime :now)
+                                                   :expressions/datetime)
     (mt/with-full-data-perms-for-all-users!
       (mt/with-model-cleanup [:model/Card]
         (let [card-id     (create-analysis-card! (orders-cohorts-analysis))
@@ -7215,7 +7214,7 @@
 
 (deftest product-analysis-cohorts-table-id-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime :now)
+                                                   :expressions/datetime)
     (mt/with-model-cleanup [:model/Card]
       (let [card-id (create-analysis-card! (orders-cohorts-analysis))]
         (testing "a saved Cohorts analysis is on its events table, though its query starts at a row generator"
@@ -7264,9 +7263,46 @@
             :cohorts.return-rule :exactly}
            settings)))
 
+(deftest product-analysis-cohorts-future-events-test
+  (testing "events in the future, like a simulation's, are analyzed like those in the past"
+    (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
+                                                     :expressions/datetime)
+      (let [orders-query (:base_query (orders-cohorts-analysis))
+            column       (fn [column-name] (returned-column orders-query column-name))
+            orders       (mt/rows (qp/process-query
+                                   (lib/with-fields orders-query (map column ["USER_ID" "CREATED_AT" "QUANTITY"]))))
+            base-query   (-> orders-query
+                             (lib/expression "future" (lib/datetime-add (column "CREATED_AT") 100 :year))
+                             lib/append-stage)
+            future-at    (returned-column base-query "future")
+            bounded      (lib/between future-at "2116-01-01" "2121-06-30")
+            expected     (fn [last-period]
+                           (for [[cohort & cell] (comparable-cohort-cells
+                                                  (expected-cohort-cells orders {:start?      any?
+                                                                                 :return?     any?
+                                                                                 :return-rule :exactly
+                                                                                 :last-period last-period}))]
+                             (into [(+ cohort (* 12 100))] cell)))
+            cells        (fn [settings]
+                           (comparable-cohort-cells
+                            (mt/rows (qp/process-query
+                                      (lib.analysis/->mbql
+                                       (orders-cohorts-state (merge {:base-query        base-query
+                                                                     :columns.person    (column-key base-query "USER_ID")
+                                                                     :columns.timestamp (column-key base-query "future")}
+                                                                    settings)))))))]
+        (doseq [[description date-range] {"with bounds"     bounded
+                                          "open at its end" (lib/> future-at "2116-01-01")}]
+          (testing (str "in a range " description ", up to the last event")
+            (is (= (expected nil)
+                   (cells {:date-range date-range})))))
+        (testing "up to the range's end, with the empty periods shown"
+          (is (= (expected (month-number "2021-06"))
+                 (cells {:date-range bounded, :cohorts.show-empty-periods true}))))))))
+
 (deftest product-analysis-cohorts-drill-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime :now)
+                                                   :expressions/datetime)
     (let [base-query (:base_query (orders-cohorts-analysis))
           state      (fn [return-rule date-range drill]
                        (orders-cohorts-state {:cohorts.return-rule return-rule
@@ -7361,7 +7397,7 @@
 
 (deftest product-analysis-cohorts-breakout-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime :now)
+                                                   :expressions/datetime)
     (let [base-query  (:base_query (orders-cohorts-analysis))
           column      (fn [column-name] (returned-column base-query column-name))
           state       (fn [return-rule breakout drill]
