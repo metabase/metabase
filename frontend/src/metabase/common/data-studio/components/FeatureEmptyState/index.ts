@@ -1,1 +1,1 @@
-export { FeatureEmptyState } from "./FeatureEmptyState";
+export * from "./FeatureEmptyState";
