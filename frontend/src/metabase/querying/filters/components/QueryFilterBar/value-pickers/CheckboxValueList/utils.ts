@@ -4,12 +4,24 @@ export type CheckboxValueItem = CheckboxValueOption & {
   isChecked: boolean;
 };
 
+export const VALUES_LIMIT = 100;
+
 type CheckboxValueListState = {
   items: CheckboxValueItem[];
+  visibleItems: CheckboxValueItem[];
   hasItems: boolean;
   isSearching: boolean;
   isSelectedAll: boolean;
   isSelectedAllIndeterminate: boolean;
+};
+
+const getVisibleItems = (items: CheckboxValueItem[]): CheckboxValueItem[] => {
+  const firstUncheckedItems = new Set(
+    items.filter(({ isChecked }) => !isChecked).slice(0, VALUES_LIMIT),
+  );
+  return items.filter(
+    (item) => item.isChecked || firstUncheckedItems.has(item),
+  );
 };
 
 export const getListState = (
@@ -42,6 +54,7 @@ export const getListState = (
 
   return {
     items,
+    visibleItems: getVisibleItems(items),
     hasItems: items.length > 0,
     isSearching: search !== "",
     isSelectedAll,

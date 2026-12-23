@@ -25,7 +25,7 @@ import { StatsLayout } from "../../stats/StatsLayout";
 
 import S from "./CheckboxValueList.module.css";
 import type { CheckboxValueOption } from "./types";
-import { getListState, toggleValue } from "./utils";
+import { VALUES_LIMIT, getListState, toggleValue } from "./utils";
 
 type CheckboxValueListProps = {
   options: readonly CheckboxValueOption[];
@@ -147,6 +147,7 @@ export const CheckboxValueList = ({
   const [initialValues] = useState(selectedValues);
   const {
     items,
+    visibleItems,
     hasItems,
     isSearching,
     isSelectedAll,
@@ -191,6 +192,9 @@ export const CheckboxValueList = ({
     ? Math.max(0, ...items.map(({ value }) => counts.get(value) ?? 0))
     : 0;
 
+  const canSelectAll =
+    allowSelectAll && !isSearching && options.length <= VALUES_LIMIT;
+
   const wantsBars = counts ? options.length <= MAX_BAR_VALUES : false;
 
   return (
@@ -211,7 +215,7 @@ export const CheckboxValueList = ({
                 // clear keyboard-managed highlight when selecting by clicking
                 onMouseDown={resetSelectedOption}
               >
-                {allowSelectAll && !isSearching && (
+                {canSelectAll && (
                   <Row
                     label={t`Select all`}
                     isChecked={isSelectedAll}
@@ -225,7 +229,7 @@ export const CheckboxValueList = ({
                     }
                   />
                 )}
-                {items.map(({ value, label, isChecked }) => (
+                {visibleItems.map(({ value, label, isChecked }) => (
                   <Row
                     key={value}
                     label={label}
