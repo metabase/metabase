@@ -267,8 +267,8 @@ jobs:
     secrets: inherit
     with:
       runner-map: ${{ needs.runners.outputs.map }}
-      # No artifact means the suite runs in full.
-      test-plan-artifact-id: ${{ needs.e2e-matrix-builder.result == 'success' && needs.e2e-matrix-builder.outputs.test-plan-artifact-id || needs.create-test-plan.outputs.artifact-id }}
+      # No artifact means the suite runs in full. Keep empty output when e2e-matrix-builder cleared it.
+      test-plan-artifact-id: ${{ needs.e2e-matrix-builder.result != 'success' && needs.create-test-plan.outputs.artifact-id || needs.e2e-matrix-builder.outputs.test-plan-artifact-id }}
       prebuilt-matrix: ${{ needs.e2e-matrix-builder.result == 'success' && needs.e2e-matrix-builder.outputs.matrix || '' }}
       prebuilt-regular-chunks: ${{ needs.e2e-matrix-builder.result == 'success' && needs.e2e-matrix-builder.outputs.regularChunks || '' }}
       prebuilt-has-tests: ${{ needs.e2e-matrix-builder.result == 'success' && needs.e2e-matrix-builder.outputs.hasTests || '' }}

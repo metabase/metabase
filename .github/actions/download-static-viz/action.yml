@@ -10,7 +10,7 @@ inputs:
     description: Edition to download (ee or oss).
   wait-seconds:
     required: false
-    default: "480"
+    default: "900"
     description: Maximum seconds to wait for the static-viz artifact to be uploaded in this workflow run.
 
 runs:
@@ -48,7 +48,7 @@ runs:
               core.warning(`Artifact lookup failed: ${err.message}`);
             }
 
-            if (attempt === 1 && polls > 0 && polls % 3 === 0) {
+            if (polls > 0 && polls % 3 === 0) {
               try {
                 const jobs = await github.paginate(
                   github.rest.actions.listJobsForWorkflowRunAttempt,
@@ -56,7 +56,7 @@ runs:
                     owner: context.repo.owner,
                     repo: context.repo.repo,
                     run_id: context.runId,
-                    attempt_number: 1,
+                    attempt_number: attempt,
                     per_page: 100,
                   },
                 );

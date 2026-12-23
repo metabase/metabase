@@ -243,12 +243,14 @@ jobs:
           - name: Enterprise Tests
             edition: ee
             test-group-name: ee
+            test-suite: ee
             build-static-viz: false
             test-args: >-
               :only '"enterprise/backend/test"'
           - name: EE App DB Tests (Part 1)
             edition: ee
             test-group-name: ee-app-db-1
+            test-suite: ee-app-db
             build-static-viz: true
             test-args: >-
               :only '["test" ".clj-kondo/test"]'
@@ -258,6 +260,7 @@ jobs:
           - name: EE App DB Tests (Part 2)
             edition: ee
             test-group-name: ee-app-db-2
+            test-suite: ee-app-db
             build-static-viz: true
             test-args: >-
               :only '["test" ".clj-kondo/test"]'
@@ -267,6 +270,7 @@ jobs:
           - name: EE App DB Tests (Part 3)
             edition: ee
             test-group-name: ee-app-db-3
+            test-suite: ee-app-db
             build-static-viz: true
             test-args: >-
               :only '["test" ".clj-kondo/test"]'
@@ -276,6 +280,7 @@ jobs:
           - name: OSS App DB Tests (Part 1)
             edition: oss
             test-group-name: oss-app-db-1
+            test-suite: oss-app-db
             build-static-viz: true
             test-args: >-
               :only '["test" ".clj-kondo/test"]'
@@ -285,6 +290,7 @@ jobs:
           - name: OSS App DB Tests (Part 2)
             edition: oss
             test-group-name: oss-app-db-2
+            test-suite: oss-app-db
             build-static-viz: true
             test-args: >-
               :only '["test" ".clj-kondo/test"]'
@@ -294,6 +300,7 @@ jobs:
           - name: OSS App DB Tests (Part 3)
             edition: oss
             test-group-name: oss-app-db-3
+            test-suite: oss-app-db
             build-static-viz: true
             test-args: >-
               :only '["test" ".clj-kondo/test"]'
@@ -412,7 +419,7 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/report-failures-to-ci-conductor
         with:
-          test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
+          test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-suite }}
           adapter: backend
 
       # Rerun the full partition after an incomplete run so tests that never started run too.
@@ -443,7 +450,7 @@ jobs:
         uses: ./.github/actions/quarantine-gate
         with:
           adapter: backend
-          test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
+          test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-suite }}
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
           incomplete-run: ${{ steps.run-java-tests.outputs.incomplete }}
 

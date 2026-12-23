@@ -95,7 +95,7 @@ jobs:
           edition: ee
           extract-path: "target/uberjar"
           output-name: "metabase.jar"
-          wait-seconds: "600"
+          wait-seconds: "1200"
 
       - name: Resolve previous attempt
         if: ${{ github.run_attempt != '1' }}

@@ -177,7 +177,7 @@ jobs:
           edition: ee
           extract-path: "target/uberjar"
           output-name: "metabase.jar"
-          wait-seconds: "600"
+          wait-seconds: "1200"
 
       - name: Prepare and launch Sample Apps
         if: ${{ steps.check-sample-app-branch.outputs.sample_app_branch_exists == 'true' }}
@@ -440,7 +440,7 @@ jobs:
           edition: ee
           extract-path: "target/uberjar"
           output-name: "metabase.jar"
-          wait-seconds: "600"
+          wait-seconds: "1200"
 
       # The data-app suite publishes copies of real actions, and Metabase only permits
       # those against a writable warehouse, which comes from the `qa-db`

@@ -1,7 +1,9 @@
 (ns metabase.test.test-runner-test
   (:require
    [clojure.java.io :as io]
+   [clojure.set :as set]
    [clojure.test :refer :all]
+   [metabase.linters.eastwood :as eastwood]
    [metabase.test-runner :as test-runner]))
 
 (set! *warn-on-reflection* true)
@@ -47,8 +49,13 @@
                  (mapv #(into #{} (map namespace) %) parts)))
           (is (= parts (partitioned-parts candidate 3)))
           (is (= (frequencies selected) (frequencies (mapcat identity parts))))
-          (testing "explicit test var selection bypasses strategy"
-            (let [test-id 'metabase.util.queue-test/take-batch-test]
+          (testing "explicit test var selection bypasses strategy even when partition options are present"
+            (let [test-id 'metabase.util.queue-test/take-batch-test
+                  parsed  (test-runner/parse-options (assoc candidate
+                                                            :only [test-id]
+                                                            :partition/total 3
+                                                            :partition/index 0))]
+              (is (= [test-id] (:only parsed)))
               (is (= [test-id] (mapv symbol (test-runner/find-tests (assoc candidate :only [test-id])))))))
           (testing "skip-tests-file removes passed tests without shifting ownership"
             (let [passed    'metabase.util.cond-test/cond-test
@@ -65,7 +72,25 @@
       (testing ":strided-vars splits tests within namespaces and conserves all tests"
         (let [parts (partitioned-parts (assoc sample-options :partition/strategy :strided-vars) 3)]
           (is (= (frequencies selected) (frequencies (mapcat identity parts))))
-          (is (<= (- (apply max (map count parts)) (apply min (map count parts))) 1)))))))
+          (is (<= (- (apply max (map count parts)) (apply min (map count parts))) 1))))
+      (testing ":only-tags with :strided-vars narrows via tagged-namespaces and conserves exact tagged tests"
+        (let [tagged-opts {:only "test"
+                           :namespace-pattern #"metabase\.util\.(cond|queue|retry|yaml)-test"
+                           :only-tags [:synchronized]}
+              expected    (map symbol (test-runner/find-tests tagged-opts))
+              parts       (partitioned-parts (assoc tagged-opts :partition/strategy :strided-vars) 2)]
+          (is (seq expected))
+          (is (= (frequencies expected) (frequencies (mapcat identity parts)))))))))
+
+(deftest ^:parallel eastwood-partition-namespaces-test
+  (let [paths ["test/metabase/linters"]
+        p0    (:namespaces (#'eastwood/partition-namespaces paths {:partition/total 2 :partition/index 0}))
+        p1    (:namespaces (#'eastwood/partition-namespaces paths {:partition/total 2 :partition/index 1}))
+        full  (distinct (concat p0 p1))]
+    (is (seq full))
+    (is (empty? (set/intersection (set p0) (set p1))))
+    (is (<= (Math/abs (- (count p0) (count p1))) 1))
+    (is (not (contains? (#'eastwood/partition-namespaces paths {:partition/total 2 :partition/index 0}) :partition/total)))))
 
 (deftest weighted-ns-fallback-test
   (let [file      (doto (java.io.File/createTempFile "bad-weights" ".edn") .deleteOnExit)

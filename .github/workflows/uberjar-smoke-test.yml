@@ -49,18 +49,20 @@ jobs:
           java-version: ${{ inputs.java-version || '25' }}
           distribution: "temurin"
       - name: Download the uberjar
+        id: download-jar
         uses: actions/download-artifact@v8
         with:
           name: ${{ env.ARTIFACT_NAME }}
-          path: target/uberjar
+          path: .
       - name: Launch uberjar
-        run: >-
+        run: |
+          test -s ./target/uberjar/metabase.jar
           java --add-opens java.base/java.nio=ALL-UNNAMED -jar ./target/uberjar/metabase.jar &
       - name: Wait for Metabase to start
         timeout-minutes: 5
         run: while ! curl -s 'http://localhost:3000/api/health' | grep '{"status":"ok"}'; do sleep 1; done
       - name: Delete the JAR artifact if Metabase did not start
-        if: ${{ failure() || cancelled() }}
+        if: ${{ (failure() || cancelled()) && steps.download-jar.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: | # bash
