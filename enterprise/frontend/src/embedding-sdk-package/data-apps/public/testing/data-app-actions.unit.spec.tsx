@@ -2,11 +2,15 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
-import { REQUEST_DISCOUNT } from "embedding-sdk-bundle/test/mocks/http-action";
+import {
+  LINEAR_PROJECTS,
+  REQUEST_DISCOUNT,
+} from "embedding-sdk-bundle/test/mocks/http-action";
 import {
   type ActionExecuteError,
   useDataAppAction,
 } from "embedding-sdk-package/hooks/public/use-action";
+import { useActionQuery } from "embedding-sdk-package/hooks/public/use-action-query";
 import { defineAction } from "embedding-sdk-package/hooks/public/use-action/define-action";
 import type { ActionParametersFromDefinition } from "embedding-sdk-package/hooks/public/use-action/types";
 import {
@@ -91,6 +95,35 @@ function UncheckedDiscountButton() {
         <p>
           {error.status} {error.data.errorCode}
         </p>
+      )}
+    </div>
+  );
+}
+
+function ProjectsReader({
+  parameters,
+}: {
+  parameters: { first: number; after?: string };
+}) {
+  const { data, error, fetchedAt, isLoading } = useActionQuery(
+    LINEAR_PROJECTS,
+    parameters,
+  );
+
+  return (
+    <div>
+      {isLoading && <p>Loading</p>}
+      {data && <p>Cursor {data.end_cursor}</p>}
+      {fetchedAt !== null && <p>Fetched</p>}
+      {error && (
+        <>
+          <p>
+            {error.data.message}
+            {error.data.errorCode &&
+              ` (${error.data.errorCode}, upstream ${error.data.upstreamStatus}, retry after ${error.retryAfter} s)`}
+          </p>
+          <FieldErrors errors={error.data.errors} />
+        </>
       )}
     </div>
   );
@@ -295,6 +328,23 @@ describe("mockDataAppAction with an HTTP action", () => {
     expect(await screen.findByText("Discount pending")).toBeInTheDocument();
     expect(requestDiscount.calls()).toEqual([{ parameters: { deal_id: 7 } }]);
   });
+
+  it("answers useActionQuery with the result for its parameters", async () => {
+    const linearProjects = mockDataAppAction(LINEAR_PROJECTS, ({ after }) => ({
+      end_cursor: after === undefined ? "c-1" : `${after}-next`,
+    }));
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsReader parameters={{ first: 50, after: "c-4" }} />
+      </MetabaseTestProvider>,
+    );
+
+    expect(await screen.findByText("Cursor c-4-next")).toBeInTheDocument();
+    expect(screen.getByText("Fetched")).toBeInTheDocument();
+    expect(linearProjects.lastCall()).toEqual({
+      parameters: { first: 50, after: "c-4" },
+    });
+  });
 });
 
 describe("mockDataAppActionNoAccess", () => {
@@ -326,6 +376,46 @@ describe("mockDataAppActionNoAccess", () => {
 
     expect(await screen.findByText("403 no-access")).toBeInTheDocument();
     expect(requestDiscount.calls()).toEqual([{ parameters: { deal_id: 7 } }]);
+  });
+
+  it("lets useActionQuery read nothing", async () => {
+    const linearProjects = mockDataAppActionNoAccess(LINEAR_PROJECTS);
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsReader parameters={{ first: 50 }} />
+        <p>Rendered</p>
+      </MetabaseTestProvider>,
+    );
+    expect(await screen.findByText("Rendered")).toBeInTheDocument();
+
+    expect(screen.queryByText("Loading")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Cursor/)).not.toBeInTheDocument();
+    expect(linearProjects.calls()).toEqual([]);
+  });
+});
+
+describe("mockDataAppActionError with an HTTP action", () => {
+  it("rejects useActionQuery with the error code, upstream status and Retry-After, and no field errors", async () => {
+    const linearProjects = mockDataAppActionError(LINEAR_PROJECTS, {
+      status: 429,
+      message: "Too many requests",
+      errorCode: "too-many-requests",
+      upstreamStatus: 429,
+      retryAfter: 540,
+    });
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsReader parameters={{ first: 50 }} />
+      </MetabaseTestProvider>,
+    );
+
+    expect(
+      await screen.findByText(
+        "Too many requests (too-many-requests, upstream 429, retry after 540 s)",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("No field errors")).toBeInTheDocument();
+    expect(linearProjects.lastCall()).toEqual({ parameters: { first: 50 } });
   });
 });
 
