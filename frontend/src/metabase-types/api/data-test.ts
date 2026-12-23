@@ -214,6 +214,7 @@ export type SegmentTest = {
   id: SegmentTestId;
   entity_id: string;
   segment_id: SegmentId;
+  table: DataTestSubjectTable | null;
   creator_id: UserId;
   name: string;
   description: string | null;
@@ -241,6 +242,7 @@ export type MeasureTest = {
   id: MeasureTestId;
   entity_id: string;
   measure_id: MeasureId;
+  table: DataTestSubjectTable | null;
   creator_id: UserId;
   name: string;
   description: string | null;
