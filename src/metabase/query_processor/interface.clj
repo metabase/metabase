@@ -24,8 +24,9 @@
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *skip-required-filter-check*
   "True while Metabase runs a query that the user did not write: one it builds itself to read the values of a Table,
-  or a measure that a dynamic goal runs as saved. Such a query is not checked for the Table's required filter. It is a
-  binding and not a key of the query, because `POST /api/dataset` takes `:middleware` from the client."
+  a measure that a dynamic goal runs as saved, or a measure created before the rule was set. Such a query is not
+  checked for the Table's required filter. It is a binding and not a key of the query, because `POST /api/dataset`
+  takes `:middleware` from the client."
   false)
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}

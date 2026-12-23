@@ -1,12 +1,15 @@
 (ns metabase.metrics.api
   "/api/metric endpoints."
   (:require
+   [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.app-db.core :as mdb]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib-metric.core :as lib-metric]
    [metabase.lib-metric.schema :as lib-metric.schema]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -16,6 +19,7 @@
    [metabase.metrics.dimension :as metrics.dimension]
    [metabase.metrics.permissions :as metrics.perms]
    [metabase.query-processor.core :as qp]
+   [metabase.query-processor.interface :as qp.i]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.streaming :as qp.streaming]
@@ -166,8 +170,14 @@
                 [:rows [:sequential :any]]]]
    [:row_count ms/IntGreaterThanOrEqualToZero]])
 
+(mu/defn- measure-pre-existing? :- :boolean
+  "Whether `measure` was created before the required filter of its Table was set."
+  [{:keys [definition], table-id :table_id, created-at :created_at} :- (ms/InstanceOf :model/Measure)]
+  (lib-be/pre-existing-question? (lib.metadata/table definition table-id) created-at definition))
+
 (defn- check-expression-permissions
-  "Verify permissions for each expression leaf and return metric card IDs keyed by UUID."
+  "Verify permissions for each expression leaf and return how its query runs, keyed by UUID: `{:card-id id}` for a
+  metric, `{:skip-required-filter-check? boolean}` for a measure."
   [expression]
   (let [leaves         (lib-metric/expression-leaves expression)
         leaf-ids       (fn [leaf-type]
@@ -180,16 +190,16 @@
         id->measure    (into {} (map (juxt :id identity))
                              (t2/hydrate (metrics.db/measures-by-ids (leaf-ids :measure)) :can_query))]
     (into {}
-          (keep (fn [leaf]
-                  (let [source-type (lib-metric/expression-leaf-type leaf)
-                        source-id   (lib-metric/expression-leaf-id leaf)]
+          (map (fn [leaf]
+                 (let [source-type (lib-metric/expression-leaf-type leaf)
+                       source-id   (lib-metric/expression-leaf-id leaf)]
+                   [(lib-metric/expression-leaf-uuid leaf)
                     (case source-type
                       :metric  (do
                                  (api/read-check (get id->metric source-id))
-                                 [(lib-metric/expression-leaf-uuid leaf) source-id])
-                      :measure (do
-                                 (api/query-check (get id->measure source-id))
-                                 nil)))))
+                                 {:card-id source-id})
+                      :measure (let [measure (api/query-check (get id->measure source-id))]
+                                 {:skip-required-filter-check? (measure-pre-existing? measure)}))])))
           leaves)))
 
 (mu/defn- definition-metadata-provider :- ::lib.schema.metadata/metadata-provider
@@ -223,20 +233,22 @@
                              :context     :metric}))
 
 (defn- process-leaf-query
-  ([query metric-card-id]
-   (binding [qp.perms/*card-id* metric-card-id]
+  ([query {:keys [card-id skip-required-filter-check?]}]
+   (binding [qp.perms/*card-id*                card-id
+             qp.i/*skip-required-filter-check* skip-required-filter-check?]
      (qp/process-query (qp/userland-query (with-metric-exec-info query)))))
-  ([query metric-card-id rff]
-   (binding [qp.perms/*card-id* metric-card-id]
+  ([query {:keys [card-id skip-required-filter-check?]} rff]
+   (binding [qp.perms/*card-id*                card-id
+             qp.i/*skip-required-filter-check* skip-required-filter-check?]
      (qp/process-query (qp/userland-query (with-metric-exec-info query)) rff))))
 
 (defn- execute-leaf-queries
   "Execute all leaf queries in parallel, collecting results eagerly.
    Must be called OUTSIDE streaming context to avoid JSON writer conflicts.
   Returns {uuid -> qp-result}."
-  [leaves metric-card-ids]
+  [leaves uuid->run-info]
   (letfn [(run-leaf [[uuid leaf-plan]]
-            (process-leaf-query (:leaf/mbql leaf-plan) (get metric-card-ids uuid)))]
+            (process-leaf-query (:leaf/mbql leaf-plan) (get uuid->run-info uuid)))]
     (if (mdb/in-transaction?)
       ;; A transaction owns one connection, and `future` conveys that binding to each thread. Parallel leaves
       ;; would therefore interleave app DB writes and savepoints on the same session; one thread's rollback can
@@ -249,6 +261,14 @@
         (into {}
               (map (fn [[uuid f]] [uuid @f]))
               uuid->future)))))
+
+(mu/defn- first-rejected-result :- [:maybe :map]
+  "The first of the results of `uuids`, in their order, that failed with a 400, or nil."
+  [uuids        :- [:sequential :string]
+   uuid->result :- [:map-of :string :map]]
+  (m/find-first #(and (= :failed (:status %))
+                      (= 400 (get-in % [:ex-data :status-code])))
+                (map uuid->result uuids)))
 
 (defn- stream-arithmetic-results
   "Join leaf results and stream the computed output through the QP reduce pipeline.
@@ -272,16 +292,18 @@
   [_route-params
    _query-params
    {:keys [definition]} :- ::DatasetRequest]
-  (let [metric-card-ids (check-expression-permissions (:expression definition))
-        definition      (from-api-definition (definition-metadata-provider definition) definition)
-        plan            (lib-metric/->query-plan definition {:limit 10000})]
+  (let [uuid->run-info (check-expression-permissions (:expression definition))
+        definition     (from-api-definition (definition-metadata-provider definition) definition)
+        plan           (lib-metric/->query-plan definition {:limit 10000})]
     (if (= :leaf (:plan/type plan))
       (qp.streaming/streaming-response [rff :api]
-        (process-leaf-query (:plan/mbql plan) (some-> metric-card-ids vals first) rff))
+        (process-leaf-query (:plan/mbql plan) (some-> uuid->run-info vals first) rff))
       ;; Arithmetic: execute leaf queries BEFORE streaming to avoid JSON writer conflicts
-      (let [uuid->result (execute-leaf-queries (:plan/leaves plan) metric-card-ids)]
+      (let [uuid->result (execute-leaf-queries (:plan/leaves plan) uuid->run-info)]
         (qp.streaming/streaming-response [rff :api]
-          (stream-arithmetic-results plan uuid->result rff))))))
+          ;; a returned failed result is written with its status code
+          (or (first-rejected-result (collect-expression-uuids (:expression definition)) uuid->result)
+              (stream-arithmetic-results plan uuid->result rff)))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                       Dimension Value Endpoints                                                |
@@ -299,10 +321,10 @@
   [_route-params
    _query-params
    {:keys [definition]} :- ::DatasetRequest]
-  (let [metric-card-ids (check-expression-permissions (:expression definition))
-        definition      (from-api-definition (definition-metadata-provider definition) definition)
-        plan            (lib-metric/->query-plan definition {:limit 100 :values-only true})
-        result          (process-leaf-query (:plan/mbql plan) (some-> metric-card-ids vals first))
+  (let [uuid->run-info (check-expression-permissions (:expression definition))
+        definition     (from-api-definition (definition-metadata-provider definition) definition)
+        plan           (lib-metric/->query-plan definition {:limit 100 :values-only true})
+        result         (process-leaf-query (:plan/mbql plan) (some-> uuid->run-info vals first))
         col        (first (get-in result [:data :cols]))
         values     (mapv first (get-in result [:data :rows]))]
     {:values values

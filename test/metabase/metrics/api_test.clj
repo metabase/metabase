@@ -2,6 +2,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.metrics.api-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -549,3 +550,105 @@
           (let [after (t2/select-one :model/Card :id metric-id)]
             (is (= (dec (count (:dimensions before))) (count (:curated_dimensions after))))
             (is (not= (:updated_at before) (:updated_at after)))))))))
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                        Measures and required filters                                           |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defn- do-with-orders-required-filter!
+  "Runs `thunk` while `orders` has a required filter on `created_at`, set a minute ago."
+  [thunk]
+  (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_field_id (mt/id :orders :created_at)
+                                                         :required_filter_set_at   (t/minus (t/offset-date-time)
+                                                                                            (t/minutes 1))}
+    (thunk)))
+
+(defn- count-orders-query []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/aggregate (lib/count)))))
+
+(defn- a-day-ago []
+  (t/minus (t/offset-date-time) (t/days 1)))
+
+(defn- created-at-dimension-id [measure-id]
+  (let [{:keys [dimensions dimension_mappings]} (mt/user-http-request :crowberto :get 200 (str "measure/" measure-id))
+        own (into #{}
+                  (keep (fn [{:keys [dimension_id target]}]
+                          (when (and (= (mt/id :orders :created_at) (last target))
+                                     (not (:source-field (second target))))
+                            dimension_id)))
+                  dimension_mappings)]
+    (some #(own (:id %)) dimensions)))
+
+(defn- measure-leaf [uuid measure-id]
+  [:measure {:lib/uuid uuid} measure-id])
+
+(defn- created-at-filter [uuid measure-id]
+  {:lib/uuid uuid
+   :filter   [:> {} [:dimension {} (created-at-dimension-id measure-id)] "2010-01-01"]})
+
+(defn- post-definition [endpoint definition]
+  (mt/user-http-request-full-response :crowberto :post (str "metric/" endpoint) {:definition definition}))
+
+(def ^:private completed-count
+  {:status 202, :body {:status "completed", :row_count 1}})
+
+(def ^:private missing-filter-rejection
+  {:status 400, :body {:status "failed", :error "Queries on Orders need a filter on Created At."}})
+
+(defn- breakout-definition [measure-id]
+  {:expression  (measure-leaf "a" measure-id)
+   :projections [{:type     :measure
+                  :id       measure-id
+                  :lib/uuid "a"
+                  :projection [[:dimension {} (created-at-dimension-id measure-id)]]}]})
+
+(deftest required-filter-measure-test
+  (mt/with-temp [:model/Measure {old :id} {:name "old", :definition (count-orders-query), :created_at (a-day-ago)}
+                 :model/Measure {new :id} {:name "new", :definition (count-orders-query)}]
+    (do-with-orders-required-filter!
+     (fn []
+       (testing "a Measure created before the rule runs with no filter"
+         (is (=? completed-count
+                 (post-definition "dataset" {:expression (measure-leaf "a" old)})))
+         (is (=? {:status 200, :body {:values seq}}
+                 (post-definition "breakout-values" (breakout-definition old)))))
+       (testing "a Measure created after the rule needs the filter"
+         (is (=? missing-filter-rejection
+                 (post-definition "dataset" {:expression (measure-leaf "a" new)})))
+         (is (=? {:status 200, :body {:values [], :col {}}}
+                 (post-definition "breakout-values" (breakout-definition new))))
+         (is (=? completed-count
+                 (post-definition "dataset" {:expression (measure-leaf "a" new)
+                                             :filters    [(created-at-filter "a" new)]}))))))))
+
+(deftest required-filter-measure-arithmetic-test
+  (mt/with-temp [:model/Measure {old :id} {:name "old", :definition (count-orders-query), :created_at (a-day-ago)}
+                 :model/Measure {new :id} {:name "new", :definition (count-orders-query)}]
+    (do-with-orders-required-filter!
+     (fn []
+       (testing "Measures created before the rule run with no filter"
+         (is (=? completed-count
+                 (post-definition "dataset" {:expression [:+ {} (measure-leaf "a" old) (measure-leaf "b" old)]}))))
+       (testing "one Measure without the filter it needs rejects the whole expression, in either order"
+         (doseq [expression [[:+ {} (measure-leaf "a" old) (measure-leaf "b" new)]
+                             [:+ {} (measure-leaf "b" new) (measure-leaf "a" old)]]]
+           (is (=? missing-filter-rejection
+                   (post-definition "dataset" {:expression expression})))))
+       (testing "a filter on the Measure that needs it is enough"
+         (is (=? completed-count
+                 (post-definition "dataset" {:expression [:+ {} (measure-leaf "a" old) (measure-leaf "b" new)]
+                                             :filters    [(created-at-filter "b" new)]}))))))))
+
+(deftest required-filter-measure-referring-to-older-measure-test
+  (mt/with-temp [:model/Measure {old :id} {:name "old", :definition (count-orders-query), :created_at (a-day-ago)}]
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Measure {new :id} {:name       "new"
+                                               :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                               (lib/aggregate (lib.metadata/measure mp old)))}]
+        (do-with-orders-required-filter!
+         (fn []
+           (testing "a new Measure that refers to an older one gets no exemption from it"
+             (is (=? missing-filter-rejection
+                     (post-definition "dataset" {:expression (measure-leaf "a" new)}))))))))))
