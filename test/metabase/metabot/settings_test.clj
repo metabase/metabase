@@ -287,6 +287,8 @@
                "google/google/gemini-3.8-flash"             true
                ;; off-catalog: no thinking directive — see google/models.clj
                "google/google/gemini-2.5-flash"             false
+               "mistral/mistral-5-flash"                    true
+               "mistral/mistral-large-4-0"                  true
                "mistral/mistral-medium-3-5"                 true
                ;; catalog aliases are not resolved — see mistral/reasoning-model?
                "mistral/mistral-medium-latest"              false

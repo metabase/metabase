@@ -136,6 +136,8 @@ Supported models:
 
 | Model              | Model ID             | Context window (tokens) |
 | ------------------ | -------------------- | ----------------------- |
+| Mistral 5 Flash    | `mistral-5-flash`    | 1,048,576               |
+| Mistral Large 4    | `mistral-large-4-0`  | 1,048,576               |
 | Mistral Medium 3.5 | `mistral-medium-3-5` | 262,144                 |
 
 Credentials:

@@ -1756,6 +1756,8 @@
       "openrouter/z-ai/glm-5.3"              1048576 ; OpenRouter serving limit
       "deepseek/deepseek-v4-pro"             1048576 ; DeepSeek direct, probed overflow message
       "deepseek/deepseek-flash"              1048576 ; DeepSeek direct, probed overflow message
+      "mistral/mistral-5-flash"              1048576 ; Mistral direct
+      "mistral/mistral-large-4-0"            1048576 ; Mistral direct
       "zai/glm-5.3-flash"                    1048576 ; Z.AI direct
       "openrouter/z-ai/glm-5.3-flash"        1048575 ; lower of context_length and top_provider.context_length
       "openrouter/google/gemini-3.8-flash"   1048576 ; OpenRouter serving limit
