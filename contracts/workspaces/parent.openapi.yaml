@@ -369,10 +369,9 @@ paths:
       summary: Tear down every database's warehouse objects, then delete the workspace. Blocks. Safe to retry.
       description: |
         Each database is either fully torn down (its row deleted) or kept. If any teardown fails, the workspace
-        stays with the failed databases and the combined error is returned. Whenever the warehouse teardown of a
-        database is attempted, also when it fails, the parent deletes the remap rows in its own app DB that point
-        into that database's output namespace. A teardown that fails before the warehouse call (60 s lock timeout,
-        identifier computation) leaves them. The remap rows in a sidecar's app DB are not touched.
+        stays with the failed databases and the combined error is returned. No remap row is deleted: remap rows
+        belong to the worktree that uses the workspace. Take the workspace away from that worktree with
+        `takeWorktreeWorkspace` (see `sidecar.openapi.yaml`), which deletes them.
 
         DELETE works on a workspace in any status, except while a create or another delete of it is running
         (#86789, #86788; decisions 0008, 0017, 0018, 0019, 0033). Then it answers 409 `workspace_busy` and
@@ -591,9 +590,8 @@ paths:
       summary: Tear down one database's warehouse objects, then delete it from the workspace. Blocks. Safe to retry.
       description: |
         Drops the output namespace and the workspace user of one database, as deleteWorkspace does for each
-        database, and deletes the remap rows in the parent's app DB that point into that output namespace. The
-        workspace's other databases keep their output namespaces and their workspace users; no warehouse statement
-        runs for them. Fetch `/{id}/config` again afterwards: it no longer lists the database.
+        database. No remap row is deleted. The workspace's other databases keep their output namespaces and their
+        workspace users; no warehouse statement runs for them. Fetch `/{id}/config` again afterwards: it no longer lists the database.
 
         Works on a database in any status, except while other work runs on the workspace (see the 409):
         - Before its first warehouse call, the parent sets the database `deprovisioning`. Until the remove ends,
@@ -650,7 +648,7 @@ paths:
       - { $ref: "#/components/parameters/WorkspaceId" }
     get:
       operationId: getWorkspaceConfig
-      summary: The sidecar's config.yml. The only response that carries a warehouse password.
+      summary: The config.yml that a sidecar boots from. It carries warehouse passwords.
       description: |
         Besides the workspace user's password, the file carries parent secrets that pass through the Database's
         `details`: an enabled SSH tunnel's credential and `additional-options`. Treat the file as a parent secret.
@@ -675,7 +673,7 @@ paths:
         is refused too.
       x-status: master
       x-pr: [86584, 86791]
-      x-source: EE/api/workspace_manager.clj:176, EE/config.clj:387
+      x-source: EE/api/workspace_manager.clj:176, EE/config.clj:385
       responses:
         "200":
           x-pr: [86585, 87214]
@@ -707,7 +705,7 @@ paths:
             #86788). DELETE answers 409 `workspace_busy` for it until 15 minutes pass without an update to the
             workspace's databases, and tears it down after that.
           x-pr: [86788, 86789]
-          x-source: EE/config.clj:421
+          x-source: EE/config.clj:413
           content:
             text/plain: { schema: { type: string } }
         "422":
@@ -732,6 +730,35 @@ paths:
               tunnel. The message names the first such database. Here no admin has to change the database:
               download the config with an unscoped admin credential.
           x-pr: [86584, 86585, 86787, 86791, 87214]
+          content:
+            text/plain: { schema: { type: string } }
+
+  /{id}/worktree-workspace:
+    parameters:
+      - { $ref: "#/components/parameters/WorkspaceId" }
+    get:
+      operationId: getWorktreeWorkspaceToGive
+      summary: What gives the workspace to a remote sync worktree. It carries the workspace users' passwords.
+      description: |
+        Send the response as it is to `giveWorktreeWorkspace` (see `sidecar.openapi.yaml`) on the instance that has the
+        worktree. The instance uses its own connection details for the rest, so the response has none of the parent's:
+        no tunnel credential and no `additional-options`. A scoped credential gets it for each workspace.
+      x-status: hardening
+      x-pr: [90911]
+      responses:
+        "200":
+          description: The body of `giveWorktreeWorkspace`.
+          content: { application/json: { schema: { $ref: "#/components/schemas/WorktreeWorkspaceToGive" } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/FeatureMissing" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: At least one database is not `provisioned`, as for `getWorkspaceConfig`. Plain-text body.
+          content:
+            text/plain: { schema: { type: string } }
+        "422":
+          description: The workspace has no databases, as for `getWorkspaceConfig`. Plain-text body.
           content:
             text/plain: { schema: { type: string } }
 
@@ -1004,6 +1031,24 @@ components:
         application/json: { schema: { $ref: "#/components/schemas/ValidationError" } }
 
   schemas:
+    WorktreeWorkspaceToGive:
+      type: object
+      required: [databases]
+      additionalProperties: false
+      properties:
+        databases:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [name, engine, output_namespace, input_schemas, details]
+            additionalProperties: false
+            properties:
+              name: { type: string, description: The database's name. The receiving instance finds its own database by the name and the engine. }
+              engine: { type: string }
+              output_namespace: { type: string, description: The schema that the workspace's transforms write to. }
+              input_schemas: { type: array, items: { type: string }, description: The schemas that the workspace user can read. }
+              details: { type: object, description: "The workspace user's login only, such as user and password." }
     CreateWorkspaceRequest:
       type: object
       additionalProperties: false

@@ -159,6 +159,14 @@
                          "would need the parent's tunnel secrets. Download it with an unscoped admin credential, or "
                          "remove the database from the workspace.")
                     (download-config 422 ws-id request-options)))))
+         (testing "the scoped key gets what a worktree needs, which has nothing of the tunnel"
+           (is (= {:databases [{:name             "Tunnel DW"
+                                :engine           "postgres"
+                                :output_namespace "ws_tunnel"
+                                :input_schemas    ["public"]
+                                :details          {:user "ws_user" :password "ws-pass"}}]}
+                  (client/client :get 200 (str "ee/workspace-manager/" ws-id "/worktree-workspace")
+                                 {:request-options scoped-key}))))
          (testing "an unscoped admin key's config download carries the tunnel password"
            (let [body (str (download-config 200 ws-id full-key))]
              (is (str/includes? body "bastion.example"))

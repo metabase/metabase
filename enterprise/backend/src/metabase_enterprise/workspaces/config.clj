@@ -1,6 +1,7 @@
 (ns metabase-enterprise.workspaces.config
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.workspace :as workspace]
    [metabase-enterprise.workspaces.models.workspace-database]
@@ -368,6 +369,44 @@
                      :locations    (vec locations)})))
   config)
 
+(defn- check-provisioned
+  "`workspace`, or a 422 when it has no databases and a 409 when one of them is not `:provisioned`. Retry while a
+  database is `:provisioning` or `:deprovisioning`. In any other status, waiting does not clear the 409; remove that
+  database or delete the workspace."
+  [{:keys [id databases] :as workspace}]
+  (when (empty? databases)
+    (throw (ex-info (format (str "Workspace %s has no databases, so it has no config to download. Delete the "
+                                 "workspace and create a new one.")
+                            (pr-str (:name workspace)))
+                    {:status-code  422
+                     :workspace_id id})))
+  (when (some #(not= :provisioned (:status %)) databases)
+    (throw (ex-info "Cannot build config while workspace has databases that are not :provisioned"
+                    {:status-code  409
+                     :workspace_id id})))
+  workspace)
+
+(defn- databases-by-id
+  "The Databases of `workspace` by id."
+  [workspace]
+  (m/index-by :id (ws.db/databases (map :database_id (:databases workspace)))))
+
+(defn worktree-workspace
+  "What gives the workspace with `workspace-id` to a remote sync worktree, the body of
+  `PUT /api/ee/remote-sync/worktree/:id/workspace`: for each of its databases, where the worktree writes and the login
+  it uses. Nil when the workspace does not exist. Throws as [[check-provisioned]] does."
+  [workspace-id]
+  (when-let [ws (some-> (workspace/get-workspace workspace-id) check-provisioned)]
+    (let [dbs-by-id (databases-by-id ws)]
+      {:databases (mapv (fn [{:keys [database_id output_namespace input_schemas database_details]}]
+                          (let [db (get dbs-by-id database_id)]
+                            {:name             (:name db)
+                             :engine           (:engine db)
+                             :output_namespace output_namespace
+                             :input_schemas    (vec input_schemas)
+                             :details          database_details}))
+                        (:databases ws))})))
+
 (defn build-workspace-config
   "Return a downloadable config.yml-shaped map for `workspace-id`:
 
@@ -378,39 +417,22 @@
   (`parent-login-keys`), with the WorkspaceDatabase's override credentials, drops SSH-tunnel secrets the tunnel does
   not use (`drop-unused-tunnel-secrets`), replaces every Secret id with the value of the inlined secrets in use
   (`inline-secrets`), and adds `schema-filters-*` keys derived from `:input_schemas`.
-  Returns nil when the workspace does not exist. Throws a 409 `ex-info` when a workspace
-  database is not `:provisioned`. Retry while a database is `:provisioning` or `:deprovisioning`. In any other status,
-  waiting does not clear the 409; remove that database or delete the workspace. Throws a 422 when only an admin can
-  clear the cause: its `:additional-options` set a login (`check-additional-options!`), it uses SSL client-certificate
-  auth, an inlined secret in use can't ship (`inlined-secret-entries`), an emitted string contains a template form
-  (`{{` or `[[`), or the workspace has no databases."
+  Returns nil when the workspace does not exist. Throws as [[check-provisioned]] does. Throws a 422 when only an admin
+  can clear the cause: its `:additional-options` set a login (`check-additional-options!`), it uses SSL
+  client-certificate auth, an inlined secret in use can't ship (`inlined-secret-entries`), or an emitted string
+  contains a template form (`{{` or `[[`)."
   [workspace-id]
-  (when-let [ws (workspace/get-workspace workspace-id)]
-    (let [wsds (:databases ws)]
-      (when (empty? wsds)
-        (throw (ex-info (format (str "Workspace %s has no databases, so it has no config to download. Delete the "
-                                     "workspace and create a new one.")
-                                (pr-str (:name ws)))
-                        {:status-code  422
-                         :workspace_id workspace-id})))
-      (when (some #(not= :provisioned (:status %)) wsds)
-        (throw (ex-info "Cannot build config while workspace has databases that are not :provisioned"
-                        {:status-code  409
-                         :workspace_id workspace-id})))
-      (let [workspace-db-ids (mapv :database_id wsds)
-            dbs-by-id        (if-let [ids (seq workspace-db-ids)]
-                               (into {} (map (juxt :id identity))
-                                     (ws.db/databases ids))
-                               {})
-            ws-entries       (mapv #(database-entry % (get dbs-by-id (:database_id %))) wsds)
-            stub-entries     (mapv stub-database-entry (stub-databases workspace-db-ids))
-            sample-entries   (sample-database-entries)]
-        (check-no-template-forms
-         workspace-id
-         {:version 1
-          :config  {:databases (-> ws-entries
-                                   (into stub-entries)
-                                   (into sample-entries))}})))))
+  (when-let [{wsds :databases :as ws} (some-> (workspace/get-workspace workspace-id) check-provisioned)]
+    (let [dbs-by-id      (databases-by-id ws)
+          ws-entries     (mapv #(database-entry % (get dbs-by-id (:database_id %))) wsds)
+          stub-entries   (mapv stub-database-entry (stub-databases (mapv :database_id wsds)))
+          sample-entries (sample-database-entries)]
+      (check-no-template-forms
+       workspace-id
+       {:version 1
+        :config  {:databases (-> ws-entries
+                                 (into stub-entries)
+                                 (into sample-entries))}}))))
 
 (defn check-no-tunnelled-databases
   "Throw a 422 naming the first database of workspace `workspace-id` whose SSH tunnel is on. A config download by a

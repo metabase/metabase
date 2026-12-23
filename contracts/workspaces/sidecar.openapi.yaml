@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
-  title: Workspace instance API (sidecar Metabase)
+  title: Workspace instance API (the Metabase that uses a workspace)
   version: 2026-12-08
   description: |
-    The API that shows the table remappings of a sidecar. The terms and the `x-status` and `x-source` conventions are
-    those of `parent.openapi.yaml`. "Decision NNNN" names a record in the Workspaces decision log
+    The API that gives a workspace to a remote sync worktree. Call it on the instance that has the worktree. The terms and the `x-status` and `x-source`
+    conventions are those of `parent.openapi.yaml`. "Decision NNNN" names a record in the Workspaces decision log
     (https://linear.app/metabase/document/decision-log-6af7826ea1e4).
 
     Terms added here:
@@ -12,14 +12,14 @@ info:
     - Remap row: a `TableRemapping` row. It sends reads of one production table to its workspace copy. The transform
       hook writes remap rows, not this API.
 
-    Every route needs a session or API key (401 otherwise), the `:workspaces` premium feature (402 otherwise), and a
+    Every route needs a session or API key (401 otherwise), the `:remote-sync` and `:workspaces` premium features (402 otherwise), and a
     superuser (403 otherwise).
 
     Release version. Detect what a sidecar supports by its Metabase release, in the `X-Metabase-Version` header,
     as "Release version" in `parent.openapi.yaml` describes. Every response of these routes carries it: a 2xx, the
     401, the 402, every error that an endpoint throws, and the 404 of a path that no route matches.
 servers:
-  - url: "{sidecar}/api/ee/workspace-instance"
+  - url: "{sidecar}/api/ee/remote-sync/worktree"
     variables:
       sidecar:
         default: http://localhost:3000
@@ -29,21 +29,68 @@ security:
   - apiKey: []
 
 paths:
-  /table-remappings:
+  /{worktreeId}/workspace:
+    parameters:
+      - { name: worktreeId, in: path, required: true, schema: { type: integer, minimum: 1 } }
     get:
-      operationId: listTableRemappings
-      summary: Every remap row, ordered by id.
-      x-status: master
-      x-source: EE/api/workspace_instance.clj:83
+      operationId: getWorktreeWorkspace
+      summary: The workspace of a remote sync worktree, without the login.
+      x-status: hardening
+      x-pr: [90911]
       responses:
         "200":
-          content:
-            application/json:
-              schema: { type: array, items: { $ref: "#/components/schemas/TableRemapping" } }
-          description: Remap rows.
+          description: The workspace.
+          content: { application/json: { schema: { $ref: "#/components/schemas/WorktreeWorkspace" } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "402": { $ref: "#/components/responses/FeatureMissing" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: The worktree has no workspace. Plain-text body. }
+    put:
+      operationId: giveWorktreeWorkspace
+      summary: Give a worktree a workspace, in place of the one it has.
+      description: |
+        The body is the response of `getWorktreeWorkspaceToGive` (see `parent.openapi.yaml`), as it is. No call to a
+        warehouse checks the login or the schemas.
+
+        A repeat with the same `output_namespace` for a database keeps the worktree's remap rows of that database, so
+        a new login changes nothing else. For any other database, the rows are deleted, and the next run of an
+        incremental transform starts from the beginning.
+      x-status: hardening
+      x-pr: [90911]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "parent.openapi.yaml#/components/schemas/WorktreeWorkspaceToGive" }
+      responses:
+        "200":
+          description: The workspace, without the login.
+          content: { application/json: { schema: { $ref: "#/components/schemas/WorktreeWorkspace" } } }
+        "400":
+          description: |
+            The worktree is the default one, the body is malformed, or this instance has no database, or several, with
+            the name and engine of an entry. Nothing was changed.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/FeatureMissing" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: There is no such worktree. Plain-text body. }
+    delete:
+      operationId: takeWorktreeWorkspace
+      summary: Take the workspace of a worktree away.
+      description: |
+        Deletes the worktree's remap rows too. The schemas and the login stay in the warehouse: delete the workspace on
+        the instance that made it. A delete of the worktree does the same.
+      x-status: hardening
+      x-pr: [90911]
+      responses:
+        "204": { description: The worktree has no workspace, also when it had none before. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/FeatureMissing" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /{worktreeId}/workspace/table-remappings:
+    parameters:
+      - { name: worktreeId, in: path, required: true, schema: { type: integer, minimum: 1 } }
     post:
       operationId: shadowTable
       summary: PROPOSED. Shadow a table so the agent's reads and writes of it go to the output namespace.
@@ -68,12 +115,13 @@ paths:
             application/json: { schema: { $ref: "#/components/schemas/TableRemapping" } }
           description: The new remap row.
 
-  /table-remappings/{id}:
+  /{worktreeId}/workspace/table-remappings/{id}:
     delete:
       operationId: unshadowTable
       summary: PROPOSED. Stop shadowing a table; reads go back to production.
       x-status: proposed
       parameters:
+        - { name: worktreeId, in: path, required: true, schema: { type: integer, minimum: 1 } }
         - { name: id, in: path, required: true, schema: { type: integer } }
       responses:
         "204": { description: Remap row gone. }
@@ -92,7 +140,7 @@ components:
         text/plain: { schema: { type: string } }
     FeatureMissing:
       description: |
-        The instance's token lacks the `:workspaces` feature. Body has `message` and
+        The instance's token lacks the `:remote-sync` or the `:workspaces` feature. Body has `message` and
         `status: "error-premium-feature-not-available"`, or only `{"message": "Something went wrong"}` when the
         instance hides stack traces.
       x-source: enterprise/backend/src/metabase_enterprise/api_routes/routes.clj:173, src/metabase/premium_features/token_check.clj:817
@@ -104,11 +152,27 @@ components:
               message: { type: string }
               status: { type: string }
     Forbidden:
-      description: Not a superuser on the sidecar. Plain-text body.
+      description: Not a superuser on this instance. Plain-text body.
       content:
         text/plain: { schema: { type: string } }
 
   schemas:
+    WorktreeWorkspace:
+      type: object
+      required: [worktree_id, databases]
+      properties:
+        worktree_id: { type: integer }
+        databases:
+          type: array
+          items:
+            type: object
+            required: [database_id, name, engine, output_namespace, input_schemas]
+            properties:
+              database_id: { type: integer }
+              name: { type: string }
+              engine: { type: string }
+              output_namespace: { type: string }
+              input_schemas: { type: array, items: { type: string } }
     TableRemapping:
       description: |
         A row does not mean that a run succeeded. Check the run's own status in the transform API.

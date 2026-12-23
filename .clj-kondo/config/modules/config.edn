@@ -4928,7 +4928,7 @@
                     :model/Timeline
                     :model/Transform
                     :model/User}
-   :model-exports #{:model/RemoteSyncTask}}
+   :model-exports #{:model/RemoteSyncTask :model/RemoteSyncWorktree}}
 
   enterprise/search
   {:team "Metabot"
@@ -5291,11 +5291,13 @@
            sample-data
            settings
            sql-tools
+           transforms
            util
            warehouses
            warehouses.secrets}
    :model-exports #{:model/Workspace :model/WorkspaceDatabase}
    :model-imports #{:model/Database
+                    :model/RemoteSyncWorktree
                     :model/Table
                     :model/User}}}
 

@@ -1195,38 +1195,25 @@
              db1-name  (database-name db1-id)
              db2-name  (database-name db2-id)
              row1      (workspace-database-row ws-id db1-id)
-             row2      (workspace-database-row ws-id db2-id)
              config    (downloaded-config ws-id)
-             remapping (fn [db-id output-namespace]
-                         {:database_id db-id
-                          :from_schema "public"         :from_table_name "birds"
-                          :to_schema   output-namespace :to_table_name   "birds"})
              calls     (atom [])]
-         (t2/insert! :model/TableRemapping [(remapping db1-id (:output_namespace row1))
-                                            (remapping db2-id (:output_namespace row2))])
-         (try
-           (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {})]
-             (is (nil? (remove-database! 204 ws-id db2-id))))
-           (is (= [[:destroy db2-id]] @calls) "only the removed database reached the warehouse")
-           (is (=? {:databases [{:database_id db1-id :status "provisioned"}]}
-                   (mt/user-http-request :crowberto :get 200 (str "ee/workspace-manager/" ws-id))))
-           (testing "the other database keeps its row: output namespace, credentials and updated_at"
-             (is (= row1 (workspace-database-row ws-id db1-id))))
-           (testing "the config no longer lists the removed database, and the other one's entries are unchanged"
-             (let [config-after (downloaded-config ws-id)]
-               (is (= #{db1-name} (workspace-database-names config-after)))
-               (is (= (get config db1-name) (get config-after db1-name)))
-               (is (=? {:is_stub true} (get config-after db2-name)))))
-           (testing "only the removed database's table remappings are deleted"
-             (is (= [db1-id] (t2/select-fn-vec :database_id :model/TableRemapping
-                                               :database_id [:in [db1-id db2-id]]))))
-           (testing "a repeated remove is a 404, and so is a database the workspace never had"
-             (is (= "This database is not attached to the workspace." (remove-database! 404 ws-id db2-id)))
-             (remove-database! 404 ws-id Integer/MAX_VALUE)
-             (remove-database! 404 Integer/MAX_VALUE db1-id))
-           (is (= [[:destroy db2-id]] @calls))
-           (finally
-             (t2/delete! :model/TableRemapping :database_id [:in [db1-id db2-id]]))))))))
+         (with-redefs [provisioning/dispatching-provisioner (per-database-provisioner calls {})]
+           (is (nil? (remove-database! 204 ws-id db2-id))))
+         (is (= [[:destroy db2-id]] @calls) "only the removed database reached the warehouse")
+         (is (=? {:databases [{:database_id db1-id :status "provisioned"}]}
+                 (mt/user-http-request :crowberto :get 200 (str "ee/workspace-manager/" ws-id))))
+         (testing "the other database keeps its row: output namespace, credentials and updated_at"
+           (is (= row1 (workspace-database-row ws-id db1-id))))
+         (testing "the config no longer lists the removed database, and the other one's entries are unchanged"
+           (let [config-after (downloaded-config ws-id)]
+             (is (= #{db1-name} (workspace-database-names config-after)))
+             (is (= (get config db1-name) (get config-after db1-name)))
+             (is (=? {:is_stub true} (get config-after db2-name)))))
+         (testing "a repeated remove is a 404, and so is a database the workspace never had"
+           (is (= "This database is not attached to the workspace." (remove-database! 404 ws-id db2-id)))
+           (remove-database! 404 ws-id Integer/MAX_VALUE)
+           (remove-database! 404 Integer/MAX_VALUE db1-id))
+         (is (= [[:destroy db2-id]] @calls)))))))
 
 (deftest remove-last-database-test
   (testing "DELETE /:id/database/:database-id refuses the only database of a workspace"

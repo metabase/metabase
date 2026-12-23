@@ -1,0 +1,8 @@
+# Give a workspace to a worktree
+// Create a workspace in the parent, give it to a remote sync worktree of another instance, and take it away again.
+// The response of getWorktreeWorkspaceToGive is the request body of giveWorktreeWorkspace, as it is.
+mbcode -> parent: createWorkspace {id}
+mbcode -> parent: getWorktreeWorkspaceToGive {databases.name, databases.engine, databases.output_namespace, databases.input_schemas, databases.details}
+mbcode -> sidecar: giveWorktreeWorkspace {worktree_id} <- {databases.name, databases.engine, databases.output_namespace, databases.input_schemas, databases.details}
+mbcode -> sidecar: takeWorktreeWorkspace
+mbcode -> parent: deleteWorkspace

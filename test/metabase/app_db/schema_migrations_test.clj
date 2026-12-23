@@ -6722,3 +6722,28 @@
           (is (= [main-id] (t2/select-pks-vec :table_remapping :database_id db-id)))
           (is (not (contains? (t2/select-one :table_remapping :id main-id) :worktree_id)))
           (is (thrown? Exception (t2/insert! :table_remapping row))))))))
+
+(deftest workspace-worktree-test
+  (impl/test-migrations ["k7pw3d" "m5gc9t"] [migrate!]
+    (let [workspace (fn [workspace-name & {:as columns}]
+                      (merge {:name workspace-name :created_at [:now] :updated_at [:now]} columns))
+          made-id   (t2/insert-returning-pk! :workspace (workspace "made here"))
+          boundary  (with-open [conn (.getConnection (mdb/data-source))]
+                      (liquibase/with-liquibase [liquibase conn]
+                        (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+      (migrate!)
+      (let [worktree (t2/insert-returning-pk! :remote_sync_worktree {:branch "given-branch"})
+            given-id (t2/insert-returning-pk! :workspace (workspace "given" :worktree_id worktree))]
+        (testing "a workspace belongs to no worktree unless it names one, which has one workspace at most"
+          (is (= {made-id nil, given-id worktree} (t2/select-pk->fn :worktree_id :workspace)))
+          (is (thrown? Exception (t2/insert! :workspace (workspace "second" :worktree_id worktree)))))
+        (testing "deleting a worktree deletes its workspace"
+          (t2/delete! :remote_sync_worktree :id worktree)
+          (is (= [made-id] (t2/select-pks-vec :workspace)))))
+      (let [worktree (t2/insert-returning-pk! :remote_sync_worktree {:branch "given-again"})]
+        (t2/insert! :workspace (workspace "given" :worktree_id worktree))
+        (testing "rolling back deletes the workspaces of worktrees"
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (is (= [made-id] (t2/select-pks-vec :workspace))))))))
