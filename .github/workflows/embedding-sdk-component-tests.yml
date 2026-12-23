@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: ""
+      suite:
+        description: Which suite to run ('all', 'react', or 'backward-compatibility').
+        required: false
+        type: string
+        default: "all"
 
 env:
   DISPLAY: "" # https://github.com/cypress-io/cypress/issues/4034
@@ -33,6 +38,7 @@ jobs:
   sdk-component-tests:
     name: "SDK component tests (React ${{ matrix.react-version }})"
     needs: runners
+    if: ${{ inputs.suite != 'backward-compatibility' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests'] }}
     timeout-minutes: 45
     strategy:
@@ -69,6 +75,14 @@ jobs:
           mysql: false
           mongo: false
 
+      - name: Retrieve uberjar artifact for ee
+        uses: ./.github/actions/fetch-artifact
+        with:
+          commit: ${{ github.event.pull_request.head.sha || github.sha }}
+          edition: ee
+          extract-path: "target/uberjar"
+          output-name: "metabase.jar"
+
       - name: Retrieve Embedding SDK dist artifact
         uses: actions/download-artifact@v8
         with:
@@ -83,16 +97,6 @@ jobs:
       - name: Prepare Cypress environment
         id: cypress-prep
         uses: ./.github/actions/prepare-cypress
-
-      # Overlap all container/toolchain/Cypress setup above with uberjar.yml, then wait for commit N's JAR.
-      - name: Retrieve uberjar artifact for ee
-        uses: ./.github/actions/fetch-artifact
-        with:
-          commit: ${{ github.event.pull_request.head.sha || github.sha }}
-          edition: ee
-          extract-path: "target/uberjar"
-          output-name: "metabase.jar"
-          wait-seconds: "1200"
 
       - name: Resolve previous attempt
         if: ${{ github.run_attempt != '1' }}
@@ -227,6 +231,7 @@ jobs:
              await core.summary.addRaw(summary).write();
 
   decide-target-ref:
+    if: ${{ inputs.suite != 'react' }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
@@ -251,6 +256,7 @@ jobs:
   sdk-component-tests-backward-compatibility:
     name: "SDK component tests (Backward compatibility)"
     needs: [decide-target-ref, runners]
+    if: ${{ inputs.suite != 'react' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests-backward-compatibility'] }}
     timeout-minutes: 45
     env:

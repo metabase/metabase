@@ -282,8 +282,7 @@ jobs:
     secrets: inherit
 
   # Start SDK tests as soon as embedding-sdk-package finishes (+1:44) instead of waiting ~9m for commit N's uberjar.
-  # Backward compatibility tests commit N's SDK against commit N-1's uberjar and never needs commit N's JAR.
-  # React 19 and host/sample apps overlap their ~3m setup with uberjar and wait inside fetch-artifact.
+  # Backward compatibility and type/docs checks run immediately while commit-N suites wait on a single slim gate job.
   sdk-tests:
     needs: [gate, embedding-sdk-package, runners]
     if: |
@@ -295,6 +294,7 @@ jobs:
     uses: ./.github/workflows/embedding-sdk.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
+      wait-for-uberjar: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_uberjar') }}
     secrets: inherit
 
   build-scripts-tests:
