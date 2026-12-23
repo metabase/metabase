@@ -34,7 +34,7 @@ For detailed guidance on writing and reviewing code and documentation, see the s
 
 ### Application database
 
-- **[app-db-migrations](.claude/skills/app-db-migrations/SKILL.md)** - Add, test, run and roll back application-database (Liquibase) migrations: version-less changesets, lint rules, dev rollback by deployment
+- **[app-db-migrations](.claude/skills/app-db-migrations/SKILL.md)** - Add, rewrite, test, run and roll back application-database (Liquibase) migrations: version-less changesets, lint rules, dev rollback by deployment
 
 ## TypeScript
 
