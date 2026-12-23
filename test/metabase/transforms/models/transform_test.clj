@@ -478,37 +478,36 @@
     ;; transform row; delete capture purges the search-index row only after the delete commits.
     ;; The redef pauses the run between its two writes while the delete starts and waits on the transform row.
     (search.tu/with-temp-index-table
-      (let [transform-id   (t2/insert-returning-pk! :model/Transform
-                                                    {:name   "Deleted while running"
-                                                     :source {:type :python :source-tables [] :body "pass"}
-                                                     :target {:type "table" :schema "public" :name "deadlock_target"}})
+      (let [row                    (t2/insert-returning-instance! :model/Transform
+                                                                  {:name   "Deleted while running"
+                                                                   :source {:type :python :source-tables [] :body "pass"}
+                                                                   :target {:type "table" :schema "public" :name "deadlock_target"}})
+            transform-id           (:id row)
             run-updated            (promise)
             search-update-changed! (mt/original-fn #'search/update-changed!)]
         (try
+          ;; Seed the index row so an early delete has a row to lock.
+          (search/bulk-update! [row])
           (mt/with-dynamic-fn-redefs [search/update-changed!
                                       (fn [instances]
                                         (when (some #(= :model/Transform (t2/model %)) instances)
                                           (deliver run-updated true)
-                                          ;; Postgres checks a lock wait for a deadlock once,
-                                          ;; `deadlock_timeout` (1 s by default) after the wait starts.
-                                          ;; A longer pause gives the delete's wait that check before
-                                          ;; the run writes the search-index row.
-                                          (Thread/sleep 1500))
+                                          ;; Let the delete wait first, then resume the run before Postgres's default
+                                          ;; 1 s deadlock_timeout. With reversed lock order, the delete propagates the
+                                          ;; deadlock instead of the run's search update catching it.
+                                          (Thread/sleep 500))
                                         (search-update-changed! instances))]
-            (let [run     (future
-                            (transform/update-transforms! [{:id transform-id :target_table_id (mt/id :venues)}]))
-                  delete  (future
-                            (deref run-updated 30000 nil)
-                            (t2/delete! :model/Transform :id transform-id))
-                  outcome (fn [fut]
-                            (try (deref fut 90000 ::timed-out)
-                                 (catch Exception e (ex-message (or (ex-cause e) e)))))]
-              (is (= 1 (outcome delete)))
+            (let [run    (future
+                           ;; Changing target_table_id alone does not trigger search indexing.
+                           (transform/update-transforms! [{:id              transform-id
+                                                           :target_table_id (mt/id :venues)
+                                                           :description     "Updated while running"}]))
+                  delete (future
+                           (deref run-updated 30000 nil)
+                           (transform/delete-transforms! [transform-id]))]
+              (is (nil? (deref delete 90000 ::timed-out)) "The delete completes normally")
               (is (realized? run-updated))
-              (testing "the run ends without a deadlock"
-                (let [run-outcome (outcome run)]
-                  (is (not= ::timed-out run-outcome))
-                  (is (not (re-find #"(?i)deadlock" (str run-outcome))))))
+              (is (nil? (deref run 90000 ::timed-out)) "The run completes normally")
               (is (not (t2/exists? :model/Transform :id transform-id)))))
           (finally
             (t2/delete! :model/Transform :id transform-id)))))))

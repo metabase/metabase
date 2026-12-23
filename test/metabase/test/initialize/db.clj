@@ -55,7 +55,9 @@
                                  (snapshot/flavor conn db-type) snapshot/snapshot-version
                                  (snapshot/through-changeset-id)))
        (snapshot/load-snapshot! conn db-type)
-       (create-catch-all-partition! conn db-type)))))
+       ;; Partition queries use the bound app DB's SQL dialect, which may differ from the target's.
+       (mdb/with-application-db (mdb/application-db db-type data-source)
+         (create-catch-all-partition! conn db-type))))))
 
 ;; The initialized marker is global, so setting up a temporarily bound DB (e.g. inside `with-temp-empty-app-db`) would
 ;; leave the shared one empty for every later test.
