@@ -3264,6 +3264,14 @@
    :update!             #(do (update-collections! % {:writer :import}) %)
    :delete!             delete-collections!})
 
+(defn- repository-entity
+  "`entity`, a Collection read from a repository, flagged as synced, unless remote sync syncs its namespace as a whole."
+  [entity]
+  (let [synced-namespaces (remote-synced-namespaces {:library-synced? true, :transforms-synced? true})]
+    (cond-> entity
+      (not (contains? synced-namespaces (some-> (:namespace entity) keyword)))
+      (assoc :is_remote_synced true))))
+
 (defmethod remote-sync/spec :model/Collection
   [_model]
   {:synced-items           collections.db/synced-collection-items
@@ -3273,6 +3281,7 @@
                                                                        alias
                                                                        opts))
    :ensure-built-ins       ensure-trash-collection!
+   :repository-entity      repository-entity
    :after-pull-synced-opts (fn [entity-ids]
                              (when (some #{library-entity-id} entity-ids)
                                {:library-synced? true}))})
