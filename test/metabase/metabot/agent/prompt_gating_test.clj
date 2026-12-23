@@ -325,6 +325,7 @@
 (deftest ^:parallel prompt-gates-query-results-grounding-test
   (testing "without run_query the model is told it cannot see query results"
     (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query"])]
+      (is (re-find #"build the visualization directly" rendered))
       (is (re-find #"# Hard constraint: you cannot see query results" rendered))
       (is (not (re-find #"run_query" rendered)))))
   (testing "with only the dashboard card runner, results stay hidden apart from the dashboard's cards"
@@ -336,7 +337,7 @@
       (is (re-find #"# You can see results only by running a query" rendered))
       (is (re-find #"To read a saved question or model, run it with `run_query`" rendered))
       (is (re-find #"Every call to `construct_notebook_query` takes `show_chart`" rendered))
-      (is (re-find #"Choose the tool for a new notebook query by who needs its data" rendered))
+      (is (re-find #"Choose the tool for a new notebook query by whether your answer states values of it" rendered))
       (is (not (re-find #"you cannot see query results" rendered)))
       (is (not (re-find #"run_dashboard_card" rendered)))))
   (testing "with run_query and the dashboard card runner, the model is told which one applies dashboard filters"
@@ -351,7 +352,9 @@
       (is (re-find #"pass it to `run_query` as `query`" rendered))
       (testing "a query that the user sees too goes to run_query with `chart`, and one that only they see to the builder"
         (is (re-find #"pass it to `run_query` as `query` with `chart`" rendered))
-        (is (re-find #"call `construct_notebook_query` with `show_chart: true`" rendered))
+        (is (re-find #"call `construct_notebook_query` with `show_chart: true`" rendered)))
+      (testing "and the natural-language section sends a question that asks for values to run_query"
+        (is (re-find #"Natural-language querying is your default[^\n]*`run_query`" rendered))
         (is (not (re-find #"When you build a query only to read its values" rendered)))
         (is (not (re-find #"after you have explored with hidden ones" rendered))))))
   (testing "without create_chart, no text tells the model to call it"
