@@ -108,7 +108,7 @@
   (or (some-> search.lease/*lease-context* :claim :version)
       (search.spec/effective-index-version)))
 
-(mu/defn index-coordinate :- ::search.schema/index-coordinate
+(mu/defn- index-coordinate :- ::search.schema/index-coordinate
   "The engine, locale and version of the index this node serves."
   []
   {:engine    :appdb
