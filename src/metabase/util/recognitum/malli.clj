@@ -41,17 +41,19 @@
 
 (defn- merge-shape-clause
   "The shape-check clause `clause` of a field with `schema`: the schema runs first, and the clause's body runs only
-  when it passes."
-  [[field waits & body] schema]
+  when it passes. It keeps the metadata of `clause`, which can name its concerns."
+  [[field waits & body :as clause] schema]
   (let [[doc body] (if (and (string? (first body)) (next body))
                      [(first body) (rest body)]
                      [nil body])
         result     (gensym "schema-result")]
-    `(~field ~waits ~@(when doc [doc])
-             (let [~result (schema-check ~schema ~field)]
-               (if (true? ~result)
-                 (do ~@body)
-                 ~result)))))
+    (with-meta
+     `(~field ~waits ~@(when doc [doc])
+              (let [~result (schema-check ~schema ~field)]
+                (if (true? ~result)
+                  (do ~@body)
+                  ~result)))
+     (meta clause))))
 
 (defn- clause-sections
   "`[section x]` for each element `x` of `clauses`, where `section` is the last symbol before `x`, or nil."

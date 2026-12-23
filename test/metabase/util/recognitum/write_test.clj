@@ -62,6 +62,12 @@
       (is (= [false false]
              (u.rec/with-proven-write [::note-model ::other-model] Note values
                (mapv u.rec/open? [::note-model ::other-model]))))))
+  (testing "no values close the models that a with-proven-write around it opened, and those of a named exception stay open"
+    (is (= [false true true]
+           (u.rec/with-unproven-write [::other-model] "a test of the closing"
+             (u.rec/with-proven-write [::note-model ::third-model] #{Note} [(sealed Note)]
+               (u.rec/with-proven-write [::note-model ::other-model] Note []
+                 (mapv u.rec/open? [::note-model ::other-model ::third-model])))))))
   (testing "an opening opens its models for its body only"
     (is (= [true true]
            (u.rec/with-unproven-write [::other-model] "a test of the opening"
