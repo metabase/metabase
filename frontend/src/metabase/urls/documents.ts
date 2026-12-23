@@ -1,8 +1,15 @@
 import MetabaseSettings from "metabase/utils/settings";
-import type { Document } from "metabase-types/api";
+import type { CollectionId, Document } from "metabase-types/api";
 
-export function newDocument() {
-  return `/document/new`;
+export function newDocument(
+  params: { collectionId?: CollectionId } = {},
+): string {
+  const searchParams = new URLSearchParams();
+  if (params.collectionId !== undefined) {
+    searchParams.set("collectionId", String(params.collectionId));
+  }
+  const queryString = searchParams.toString();
+  return `/document/new${queryString ? `?${queryString}` : ""}`;
 }
 
 export function document(document: Pick<Document, "id">) {

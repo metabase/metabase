@@ -207,7 +207,7 @@ export const useCommandPaletteBasicActions = ({
       icon: "document",
       perform: () => {
         dispatch(closeNavbar());
-        navigate(Urls.newDocument());
+        navigate(Urls.newDocument({ collectionId }));
       },
     });
 

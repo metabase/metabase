@@ -477,6 +477,39 @@ describe("PaletteResults", () => {
     await waitFor(() =>
       expect(router?.location.pathname).toBe("/document/new"),
     );
+    expect(router?.location.search).toBe("");
+  });
+
+  it("should start a new document in the current collection", async () => {
+    const { router } = setup({
+      query: "new document",
+      collections: [createMockCollection({ id: 5, can_write: true })],
+      initialRoute: "/collection/5-marketing",
+      routePath: "/collection/:slug",
+    });
+
+    await userEvent.click(await screen.findByText("New document"));
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe("/document/new"),
+    );
+    expect(router?.location.search).toBe("?collectionId=5");
+  });
+
+  it("should not start a new document in a collection the user cannot write to", async () => {
+    const { router } = setup({
+      query: "new document",
+      collections: [createMockCollection({ id: 5, can_write: false })],
+      initialRoute: "/collection/5-marketing",
+      routePath: "/collection/:slug",
+    });
+
+    await userEvent.click(await screen.findByText("New document"));
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe("/document/new"),
+    );
+    expect(router?.location.search).toBe("");
   });
 
   it("should not report a keyboard shortcut when an action is clicked", async () => {
