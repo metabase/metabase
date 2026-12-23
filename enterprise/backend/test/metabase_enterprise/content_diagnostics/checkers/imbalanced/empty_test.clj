@@ -281,6 +281,18 @@
            :model/Document {whitespace-doc :id} {:collection_id coll
                                                  :document (doc-ast {:type "paragraph"
                                                                      :content [{:type "text" :text "   \n  "}]})}
+           ;; block wrappers and the generated table of contents hold no content of their own
+           :model/Document {wrappers-doc :id} {:collection_id coll
+                                               :document (doc-ast {:type "tableOfContents"}
+                                                                  {:type    "callout"
+                                                                   :content [{:type "paragraph"}]}
+                                                                  {:type    "collapsibleSection"
+                                                                   :content [{:type "collapsibleSummary"}
+                                                                             {:type "paragraph"}]})}
+           :model/Document {callout-doc :id} {:collection_id coll
+                                              :document (doc-ast {:type    "callout"
+                                                                  :content [{:type    "paragraph"
+                                                                             :content [{:type "text" :text "Note"}]}]})}
            ;; an unknown node type (no image node exists today) must read as content, not silently as empty
            :model/Document {image-doc :id} {:collection_id coll
                                             :document (doc-ast {:type "image" :attrs {:src "x.png"}})}
@@ -297,6 +309,10 @@
                 (is (= {:threshold 0 :unit "cards"} (:details f)))))
             (testing "whitespace-only text is not content"
               (is (some? (by-entity [:document whitespace-doc]))))
+            (testing "a callout, a collapsible section and a table of contents with no text are not content"
+              (is (some? (by-entity [:document wrappers-doc]))))
+            (testing "text in a callout is content"
+              (is (nil? (by-entity [:document callout-doc]))))
             (testing "an image-only document is NOT empty (fail closed)"
               (is (nil? (by-entity [:document image-doc]))))
             (testing "a reference label is content"

@@ -52,7 +52,8 @@
   its `:text`, checked separately. The list is intentionally not exhaustive: an unknown node type (e.g.
   an image) counts as content, so the check never wrongly calls a document empty."
   #{"doc" "paragraph" "heading" "text" "bulletList" "orderedList" "listItem" "blockquote"
-    "codeBlock" "flexContainer" "resizeNode" "hardBreak"})
+    "codeBlock" "flexContainer" "resizeNode" "hardBreak" "callout" "collapsibleSection"
+    "collapsibleSummary" "tableOfContents"})
 
 (defn- document-empty?
   "True when a prose-mirror document has **no content of any kind**: no non-blank text, no non-blank

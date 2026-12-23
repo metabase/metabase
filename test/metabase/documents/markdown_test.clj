@@ -1175,3 +1175,153 @@
       "        "
       "\t"
       "\t\t")))
+
+;;; ------------------------------------------------ Callout, toggle, table of contents ----------------------------
+
+(def ^:private block-wrappers-ast
+  {:type "doc"
+   :content
+   [{:type "tableOfContents" :attrs {:_id "toc"}}
+    {:type "heading" :attrs {:level 1 :_id "h1"} :content [{:type "text" :text "Report"}]}
+    {:type "callout" :attrs {:variant "warning" :_id "co1"}
+     :content [(para "Numbers are provisional.")
+               {:type "bulletList" :attrs {:_id "col"}
+                :content [{:type "listItem" :content [(para "first")]}]}]}
+    {:type "collapsibleSection" :attrs {:_id "cs1"}
+     :content [{:type    "collapsibleSummary"
+                :content [{:type "text" :text "Method "}
+                          {:type "text" :text "details" :marks [{:type "bold"}]}]}
+               (para "How the numbers were made.")
+               {:type "resizeNode" :attrs {:height 442 :minHeight 280}
+                :content [{:type "cardEmbed" :attrs {:id 118 :name nil :_id "c1"}}]}
+               {:type "callout" :attrs {:variant "info" :_id "co2"} :content [(para "Nested note.")]}
+               {:type "collapsibleSection" :attrs {:_id "cs2"}
+                :content [{:type "collapsibleSummary" :content [{:type "text" :text "Inner"}]}
+                          (para "Inner content.")]}]}
+    {:type "paragraph" :attrs {:_id "pz"}}]})
+
+(deftest ^:parallel block-wrappers-round-trip-test
+  (testing "serialize∘parse is a fixed point over callouts, collapsible sections and a table of contents"
+    (let [markdown (reserialize block-wrappers-ast)
+          reparsed (md/parse markdown)]
+      (is (= (strip-ids block-wrappers-ast) (strip-ids reparsed)))
+      (is (= markdown (reserialize reparsed)))))
+  (testing "the Markdown uses the documented tokens"
+    (is (= (str "{% toc %}\n\n"
+                "::: callout {type=success}\nDone.\n:::\n\n"
+                "::: toggle\nSummary\n\nContent.\n:::")
+           (reserialize
+            {:type "doc"
+             :content [{:type "tableOfContents" :attrs {:_id "toc"}}
+                       {:type "callout" :attrs {:variant "success" :_id "co"} :content [(para "Done.")]}
+                       {:type "collapsibleSection" :attrs {:_id "cs"}
+                        :content [{:type "collapsibleSummary" :content [{:type "text" :text "Summary"}]}
+                                  (para "Content.")]}]})))))
+
+(deftest ^:parallel block-wrappers-parse-in-editor-normal-form-test
+  (testing "every attribute the editor's schema declares is present"
+    (is (=? [{:type "tableOfContents" :attrs {:_id string?}}
+             {:type "callout" :attrs {:variant "info" :_id string?}}
+             {:type    "collapsibleSection"
+              :attrs   {:_id string?}
+              :content [{:type "collapsibleSummary" :content [{:type "text" :text "Summary"}]}
+                        {:type "paragraph"}]}
+             {:type "paragraph"}]
+            (:content (md/parse "{% toc %}\n\n::: callout\nNote.\n:::\n\n::: toggle\nSummary\n\nContent.\n:::")))))
+  (testing "a summary is a node with no attrs, the way ProseMirror's own toJSON writes it"
+    (is (= [{:type "collapsibleSummary" :content [{:type "text" :text "Summary"}]}]
+           (collect-type (md/parse "::: toggle\nSummary\n\nContent.\n:::") "collapsibleSummary")))))
+
+(deftest ^:parallel empty-block-wrappers-stay-loadable-test
+  (testing "a callout or a section the author has not filled in yet keeps the block its content model needs"
+    (doseq [[label ast] {"callout"
+                         {:type "callout" :attrs {:variant "error" :_id "co"}
+                          :content [{:type "paragraph" :attrs {:_id "p"}}]}
+                         "section with a summary only"
+                         {:type "collapsibleSection" :attrs {:_id "cs"}
+                          :content [{:type "collapsibleSummary" :content [{:type "text" :text "Summary"}]}
+                                    {:type "paragraph" :attrs {:_id "p"}}]}
+                         "section with nothing in it"
+                         {:type "collapsibleSection" :attrs {:_id "cs"}
+                          :content [{:type "collapsibleSummary"}
+                                    {:type "paragraph" :attrs {:_id "p"}}]}}]
+      (testing label
+        (let [doc {:type "doc" :content [ast {:type "paragraph" :attrs {:_id "pz"}}]}]
+          (is (= (strip-ids doc) (strip-ids (md/parse (reserialize doc))))))))))
+
+(deftest ^:parallel untitled-section-keeps-its-content-test
+  (testing "a section whose summary has no text does not turn its first content block into the summary"
+    (let [doc      {:type "doc"
+                    :content [{:type "collapsibleSection" :attrs {:_id "cs"}
+                               :content [{:type "collapsibleSummary"}
+                                         (para "First content block.")
+                                         (para "Second content block.")]}
+                              {:type "paragraph" :attrs {:_id "pz"}}]}
+          markdown (reserialize doc)]
+      (is (str/includes? markdown "::: toggle {untitled=true}"))
+      (is (= (strip-ids doc) (strip-ids (md/parse markdown)))))))
+
+(deftest ^:parallel section-content-embeds-get-a-resize-wrapper-test
+  (testing "a bare card token in a section gets the resize wrapper that carries its height"
+    (is (=? [{:type "collapsibleSummary"}
+             {:type "resizeNode" :content [{:type "cardEmbed" :attrs {:id 118}}]}]
+            (-> (md/parse "::: toggle\nChart\n\n{% card id=118 %}\n:::") :content first :content)))))
+
+(deftest ^:parallel unknown-callout-variant-serializes-as-the-default-test
+  (testing "a stored variant is an arbitrary string, and only a known one may reach the fence line"
+    (is (= "::: callout {type=info}\nNote.\n:::"
+           (reserialize {:type "doc"
+                         :content [{:type "callout" :attrs {:variant "x}\n{% card id=1 %}" :_id "co"}
+                                    :content [(para "Note.")]}]})))))
+
+(deftest ^:parallel block-wrapper-grammar-violations-are-teaching-errors-test
+  (testing "an unknown callout type"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"callout type must be one of"
+                          (md/parse "::: callout {type=shiny}\nNote.\n:::"))))
+  (testing "a callout holding a card embed"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"callout block must hold"
+                          (md/parse "::: callout\n{% card id=1 %}\n:::"))))
+  (testing "a toggle that does not start with a paragraph"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"toggle block starts with its summary"
+                          (md/parse "::: toggle\n# Heading first\n\nContent.\n:::"))))
+  (testing "a toggle holding a supporting block"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"content of a ::: toggle block"
+                          (md/parse "::: toggle\nSummary\n\n::: supporting\nprose\n:::\n:::"))))
+  (testing "a toggle attribute that is not a boolean"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"toggle untitled must be true or false"
+                          (md/parse "::: toggle {untitled=maybe}\nSummary\n:::"))))
+  (testing "a toggle attribute that the grammar does not have"
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (md/parse "::: toggle {open=false}\nSummary\n:::")))))
+
+(deftest ^:parallel prose-never-manufactures-a-table-of-contents-test
+  (testing "a paragraph whose text is the toc token stays a paragraph"
+    (let [doc {:type "doc" :content [(para "{% toc %}")]}]
+      (is (= (strip-ids doc) (strip-ids (md/parse (reserialize doc)))))))
+  (testing "the token inside a code block is content"
+    (is (empty? (collect-type (md/parse "```\n{% toc %}\n```") "tableOfContents")))))
+
+(deftest ^:parallel splice-inside-block-wrappers-keeps-ids-test
+  (let [ids-of (fn [ast] (set (match/match-all ast {:_id (id :guard some?)} id)))]
+    (testing "an edit inside a callout re-parses only the touched block"
+      (let [ser (md/serialize block-wrappers-ast)
+            s   (str/index-of (:markdown ser) "provisional")
+            out (md/splice block-wrappers-ast ser s (+ s (count "provisional")) "final")]
+        (is (= (ids-of block-wrappers-ast) (ids-of out)))
+        (is (identical? (get-in block-wrappers-ast [:content 2 :content 1])
+                        (get-in out [:content 2 :content 1])))
+        (is (= "Numbers are final." (get-in out [:content 2 :content 0 :content 0 :text])))))
+    (testing "an edit inside a collapsible section keeps the section's shape and every id in it"
+      (let [ser (md/serialize block-wrappers-ast)
+            s   (str/index-of (:markdown ser) "How the numbers")
+            out (md/splice block-wrappers-ast ser s (+ s (count "How")) "Where")]
+        (is (= (ids-of block-wrappers-ast) (ids-of out)))
+        (is (= (strip-ids (assoc-in block-wrappers-ast [:content 3 :content 1 :content 0 :text]
+                                    "Where the numbers were made."))
+               (strip-ids out)))))
+    (testing "an edit of the summary changes the summary and nothing else"
+      (let [ser (md/serialize block-wrappers-ast)
+            s   (str/index-of (:markdown ser) "Method")
+            out (md/splice block-wrappers-ast ser s (+ s (count "Method")) "Approach")]
+        (is (= (ids-of block-wrappers-ast) (ids-of out)))
+        (is (= "Approach " (get-in out [:content 3 :content 0 :content 0 :text])))))))

@@ -1,0 +1,56 @@
+.section {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.5rem;
+
+  /* The height of one line of body text, so that the button aligns with the summary. */
+  height: 1.5rem;
+  border-radius: var(--mantine-radius-xs);
+  color: var(--mb-color-text-secondary);
+  cursor: pointer;
+  user-select: none;
+
+  &:hover {
+    background-color: var(--mb-color-background_page-secondary);
+    color: var(--mb-color-text-primary);
+  }
+}
+
+.content {
+  flex: 1;
+  min-width: 0;
+}
+
+.summary {
+  margin: 0 0 0.5rem;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+:global(.ProseMirror[contenteditable="true"])
+  .summary:has(> br:only-child)::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--mb-color-text-disabled);
+  font-weight: 400;
+  pointer-events: none;
+}
+
+.closed > .content > [data-node-view-content-react] > .summary {
+  margin-bottom: 1rem;
+}
+
+@media not print {
+  .closed > .content > [data-node-view-content-react] > :not(.summary) {
+    display: none;
+  }
+}

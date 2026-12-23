@@ -10,9 +10,10 @@
 
     {% card id=118 name=\"Revenue by region\" %}   ; block-level cardEmbed (name optional)
     {% entity id=\"42\" model=\"dashboard\" %}      ; inline smartLink (id quoted, per the editor)
+    {% toc %}                                      ; block-level tableOfContents
 
-  Container tokens — Pandoc-fenced-div-style fences for the layout wrappers, which have no
-  client-side text form. `::: <name> {attr=val ...}` on its own line opens a container, a bare
+  Container tokens — Pandoc-fenced-div-style fences for the layout wrappers and the block
+  wrappers, which have no client-side text form. `::: <name> {attr=val ...}` on its own line opens a container, a bare
   `:::` line closes the innermost open one:
 
     ::: resize {height=442 minHeight=280}
@@ -24,9 +25,21 @@
     :::
     :::
 
+    ::: callout {type=warning}
+    Prose blocks that stand out. `type` is info, success, warning or error.
+    :::
+
+    ::: toggle
+    The first paragraph is the summary line.
+
+    Every block after it is the content that the reader can show or hide.
+    :::
+
+  A toggle whose summary has no text carries `untitled=true`, and then all its blocks are content.
+
   This grammar is jointly versioned with the Tiptap node specs under
   `frontend/src/metabase/rich_text_editing/tiptap/extensions/` — a frontend change to
-  `flexContainer`/`resizeNode`/`supportingText` attrs or content models must update this
+  `flexContainer`/`resizeNode`/`supportingText`/`callout`/`collapsibleSection` attrs or content models must update this
   namespace in lockstep; nothing enforces the correspondence automatically.
 
   `parse` emits the AST in the editor's own normal form: every attribute the schema declares
@@ -83,7 +96,8 @@
 ;;; ------------------------------------------------ Vocabulary ----------------------------------------------------
 
 ;; The node types that carry a `:_id` attr — paragraph, heading, codeBlock, bulletList,
-;; orderedList, blockquote, supportingText, cardEmbed — are the ones whose Tiptap extension
+;; orderedList, blockquote, supportingText, cardEmbed, callout, collapsibleSection,
+;; tableOfContents — are the ones whose Tiptap extension
 ;; spreads `createIdAttribute`. Comments anchor to these ids, so they are the units of the
 ;; source map; `parse` mints one wherever it builds such a node.
 
@@ -93,7 +107,21 @@
   #{"metabot" "metabot-mention"})
 
 (def ^:private container-types
-  #{"resizeNode" "flexContainer" "supportingText"})
+  "Node types that serialize as a `:::` fence around their children, each child a block that
+  [[parse-content]] gives back as it is. [[splice]] can descend into these. A `collapsibleSection`
+  is a fence too, but its first child is the summary, which is written as a paragraph, so it is
+  not in this set and a splice parses it again as a whole."
+  #{"resizeNode" "flexContainer" "supportingText" "callout"})
+
+(def ^:private collapsible-section-type "collapsibleSection")
+(def ^:private collapsible-summary-type "collapsibleSummary")
+(def ^:private table-of-contents-type "tableOfContents")
+
+(def ^:private callout-variants
+  "The values of a callout's `variant` attr, as `CALLOUT_VARIANTS` in the frontend lists them."
+  #{"info" "success" "warning" "error"})
+
+(def ^:private callout-default-variant "info")
 
 (def ^:private resize-node-default-height 442)
 (def ^:private resize-node-default-min-height 280)
@@ -144,7 +172,7 @@
 ;;; ------------------------------------------------ Token grammar -------------------------------------------------
 
 (def ^:private fence-open-re
-  #"[ \t]{0,3}:::[ \t]*(resize|flex|supporting)[ \t]*(?:\{([^}]*)\})?[ \t]*")
+  #"[ \t]{0,3}:::[ \t]*(resize|flex|supporting|callout|toggle)[ \t]*(?:\{([^}]*)\})?[ \t]*")
 
 (def ^:private fence-close-re
   #"[ \t]{0,3}:::[ \t]*")
@@ -157,6 +185,9 @@
 
 (def ^:private card-token-line-re
   #"[ \t]{0,3}\{%\s*card\s+(.*)%\}[ \t]*")
+
+(def ^:private toc-token-line-re
+  #"[ \t]{0,3}\{%\s*toc\s*%\}[ \t]*")
 
 (def ^:private entity-token-re
   #"\{%\s*entity\s+([^%{}]{0,500})%\}")
@@ -205,6 +236,7 @@
 ;; everything between them accumulates into chunks handed to flexmark.
 ;;   {:kind :markdown :text "..."}
 ;;   {:kind :card :attrs {...}}
+;;   {:kind :toc}
 ;;   {:kind :container :name "flex" :attrs {...} :children [segment ...]}
 
 (defn- flush-markdown
@@ -336,6 +368,12 @@
                  []
                  (conj (flush-markdown segments md-lines)
                        {:kind :card :attrs (card-attrs (card-token-line-body line))})
+                 nil)
+
+          (re-matches toc-token-line-re line)
+          (recur (inc i)
+                 []
+                 (conj (flush-markdown segments md-lines) {:kind :toc})
                  nil)
 
           :else
@@ -676,19 +714,34 @@
    (case container-type
      "resizeNode"     "A ::: resize container must wrap exactly one ::: flex container or {% card %} embed."
      "flexContainer"  "A ::: flex container must hold 1-3 columns, each a ::: supporting block or a {% card %} embed."
-     "supportingText" "A ::: supporting block can only hold prose blocks (paragraphs, headings, lists, blockquotes, code blocks).")))
+     "supportingText" "A ::: supporting block can only hold prose blocks (paragraphs, headings, lists, blockquotes, code blocks)."
+     "callout"        "A ::: callout block must hold one or more prose blocks (paragraphs, headings, lists, blockquotes, code blocks)."
+     "collapsibleSection" "The content of a ::: toggle block can hold prose blocks, {% card %} embeds, ::: resize and ::: flex containers, ::: callout and ::: toggle blocks, and {% toc %}.")))
+
+(def ^:private prose-block-types
+  #{"paragraph" "heading" "bulletList" "orderedList" "blockquote" "codeBlock"})
+
+(def ^:private collapsible-section-body-types
+  "What the content of a collapsible section can hold, after [[wrap-loose-embeds]] gave each embed
+  its `resizeNode`. The editor's schema takes any block; a `supportingText` is left out because it
+  only has a layout inside a `flexContainer`."
+  (into prose-block-types
+        #{"horizontalRule" "resizeNode" "callout" collapsible-section-type table-of-contents-type}))
 
 (defn- validate-container-content!
   [container-type children]
   (let [types (map :type children)
         ok?   (case container-type
+                "callout"        (and (seq children)
+                                      (every? prose-block-types types))
+                "collapsibleSection" (and (seq children)
+                                          (every? collapsible-section-body-types types))
                 "resizeNode"     (and (= 1 (count children))
                                       (contains? #{"flexContainer" "cardEmbed"} (first types)))
                 "flexContainer"  (and (<= 1 (count children) 3)
                                       (every? #{"supportingText" "cardEmbed"} types))
                 "supportingText" (and (seq children)
-                                      (every? #{"paragraph" "heading" "bulletList" "orderedList" "blockquote" "codeBlock"}
-                                              types)))]
+                                      (every? prose-block-types types)))]
     (when-not ok?
       (throw (content-model-error container-type)))))
 
@@ -700,12 +753,63 @@
                                    (str/join ", " (map name unknown))
                                    (str/join ", " (map name (sort allowed))))))))
 
-(declare segment->nodes)
+(declare segment->nodes wrap-loose-embeds)
+
+(defn- empty-paragraph
+  []
+  {:type "paragraph" :attrs {:_id (mint-id)}})
+
+(defn- boolean-attr
+  "The value of the boolean fence attribute `k`, or `default` when the fence does not have it."
+  [fence-name attrs k default]
+  (case (get attrs k)
+    nil     default
+    "true"  true
+    "false" false
+    (throw (teaching-error (format "::: %s %s must be true or false." fence-name (clojure.core/name k))))))
+
+(defn- callout-node
+  "The callout for a `::: callout` fence. A callout with nothing in it gets an empty paragraph, as
+  the editor gives a new one: its content model needs a block, and an empty paragraph serializes
+  to nothing, so a callout the author has not filled in yet comes back without children."
+  [attrs child-nodes]
+  (check-known-attrs! "callout" attrs #{:type})
+  (let [variant (get attrs :type callout-default-variant)
+        content (if (seq child-nodes) child-nodes [(empty-paragraph)])]
+    (when-not (callout-variants variant)
+      (throw (teaching-error (format "::: callout type must be one of: %s."
+                                     (str/join ", " (sort callout-variants))))))
+    (validate-container-content! "callout" content)
+    {:type "callout" :attrs {:variant variant :_id (mint-id)} :content content}))
+
+(defn- collapsible-section-node
+  "The collapsible section for a `::: toggle` fence. Its first paragraph is the summary, unless
+  the fence says `untitled=true`. A section with no content gets an empty paragraph, for the
+  reason [[callout-node]] gives."
+  [attrs child-nodes]
+  (check-known-attrs! "toggle" attrs #{:untitled})
+  (let [untitled? (boolean-attr "toggle" attrs :untitled false)
+        summary   (when-not untitled? (first child-nodes))
+        body      (wrap-loose-embeds (if untitled? child-nodes (vec (rest child-nodes))))
+        body      (if (seq body) body [(empty-paragraph)])]
+    (when-not (or untitled? (= "paragraph" (:type summary)))
+      (throw (teaching-error (str "A ::: toggle block starts with its summary: one paragraph of text. "
+                                  "Put the content after a blank line, or add {untitled=true} for a toggle with no summary."))))
+    (validate-container-content! collapsible-section-type body)
+    {:type    collapsible-section-type
+     :attrs   {:_id (mint-id)}
+     :content (into [(with-content {:type collapsible-summary-type} (:content summary))] body)}))
 
 (defn- container-node
   [{:keys [name attrs children]}]
   (let [child-nodes (into [] (mapcat segment->nodes) children)]
     (case name
+      "callout"
+      (callout-node attrs child-nodes)
+
+      "toggle"
+      (collapsible-section-node attrs child-nodes)
+
       "supporting"
       (do (check-known-attrs! name attrs #{})
           (validate-container-content! "supportingText" child-nodes)
@@ -741,6 +845,7 @@
                  :attrs {:id   (get-in segment [:attrs :id])
                          :name (get-in segment [:attrs :name])
                          :_id  (mint-id)}}]
+    :toc       [{:type table-of-contents-type :attrs {:_id (mint-id)}}]
     :container [(container-node segment)]))
 
 (defn- parse-content
@@ -811,7 +916,7 @@
 (defn- escape-line-start
   "Escape a leading character that would otherwise start a block construct — a CommonMark one
   (heading, list, blockquote, fence, thematic break, HTML block), a `:::` container fence, or a
-  `{% card %}` block token — when this paragraph line is re-parsed. Prose is the one place an arbitrary
+  `{% card %}` or `{% toc %}` block token — when this paragraph line is re-parsed. Prose is the one place an arbitrary
   stored string reaches the output verbatim, so this is what keeps a text node that merely
   *looks* like markup from becoming markup on the next parse. Leading indentation of four or
   more columns (or any tab) would read as an indented code block, so it collapses to three
@@ -827,7 +932,8 @@
       ;; `card-token-line-body` is the same predicate the scanner uses, so a line is escaped
       ;; exactly when it would otherwise be read as a card embed — never more, never less.
       (or (re-find #"^(#{1,6}([ \t]|$)|>|<|[-+]([ \t]|$)|:::|~~~|=+[ \t]*$|-+[ \t]*$)" body)
-          (card-token-line-body body))
+          (card-token-line-body body)
+          (re-matches toc-token-line-re body))
       (str ws "\\" body)
 
       (re-find #"^\d{1,9}[.)]([ \t]|$)" body)
@@ -1120,6 +1226,10 @@
                             (str/join "\n")))
     "horizontalRule" "---"
     "cardEmbed"      (card-token attrs)
+    "tableOfContents" "{% toc %}"
+    ;; A summary is written as the paragraph that opens its `::: toggle` fence. It has no form
+    ;; outside one; this branch is here for [[node-key]], which renders each child of a section.
+    "collapsibleSummary" (escape-block-starts (inlines->markdown content))
     nil))
 
 (defn- record-span!
@@ -1128,21 +1238,56 @@
     (when-let [id (get-in node [:attrs :_id])]
       (vswap! spans conj {:node-id id :start start :end end}))))
 
+(defn- callout-fence
+  "The opening fence of a callout. A stored variant can be any string, and only a known one is
+  safe on the fence line; an unknown one becomes the default, which is how the editor shows it."
+  ^String [{:keys [variant]}]
+  (str "::: callout {type=" (or (callout-variants variant) callout-default-variant) "}"))
+
+(defn- emit-collapsible-section!
+  "Append a collapsible section: its fence, its summary as a paragraph, then its content. A
+  summary with no text is not written, because a blank paragraph does not come back from the
+  parser and the first block of the content would then be read as the summary; the fence carries
+  `untitled=true` in its place."
+  [{:keys [^StringBuilder sb] :as ctx} {:keys [content]}]
+  (let [[summary & body] content
+        summary-markdown (block-body summary)
+        untitled?        (str/blank? summary-markdown)]
+    (.append sb (str "::: toggle" (when untitled? " {untitled=true}") "\n"))
+    (when-not untitled?
+      (.append sb ^String summary-markdown))
+    (let [summary-end (.length sb)]
+      (when-not untitled?
+        (.append sb "\n\n"))
+      (emit-blocks! ctx body)
+      ;; Content that renders to nothing, as one empty paragraph does, needs no separator.
+      (when (and (not untitled?) (= (.length sb) (+ summary-end 2)))
+        (.setLength sb summary-end)))
+    (.append sb "\n:::")))
+
 (defn- emit-block!
   "Append `node`'s Markdown to the buffer; returns its extent."
   [{:keys [^StringBuilder sb] :as ctx} {:keys [type attrs content] :as node}]
   (let [start (.length sb)
         child-extents
-        (if (container-types type)
+        (cond
+          (container-types type)
           (let [^String fence (case type
                                 "resizeNode"     (resize-fence attrs)
                                 "flexContainer"  (flex-fence attrs)
-                                "supportingText" "::: supporting")]
+                                "supportingText" "::: supporting"
+                                "callout"        (callout-fence attrs))]
             (.append sb fence)
             (.append sb "\n")
             (let [extents (emit-blocks! ctx content)]
               (.append sb "\n:::")
               extents))
+
+          ;; No child extents: [[splice]] must not descend into a section, see [[container-types]].
+          (= collapsible-section-type type)
+          (do (emit-collapsible-section! ctx node) nil)
+
+          :else
           (if-let [body (block-body node)]
             (do (.append sb ^String body) nil)
             (throw (ex-info (format "Cannot serialize unknown block node type %s to Markdown." (pr-str type))
@@ -1215,7 +1360,8 @@
   "Node types whose `:content` holds block nodes rather than inline content. Reconciliation
   recurses through these to reach nested ids: a paragraph inside a blockquote or a list item is
   an anchor target in its own right."
-  #{"blockquote" "listItem" "bulletList" "orderedList" "supportingText" "flexContainer" "resizeNode"})
+  #{"blockquote" "listItem" "bulletList" "orderedList" "supportingText" "flexContainer" "resizeNode"
+    "callout" "collapsibleSection"})
 
 (defn- node-key
   "Content-identity key for a block: its type plus its canonical Markdown. Equal keys mean the
@@ -1310,7 +1456,10 @@
   [new-node old-node]
   (if (= (:type new-node) (:type old-node))
     (-> new-node
-        (update :attrs #(merge (:attrs old-node) %))
+        ;; A node type with no attrs, as a list item or a section summary, must stay without the
+        ;; key: ProseMirror's own `toJSON` does not write one.
+        (cond-> (or (:attrs new-node) (:attrs old-node))
+          (update :attrs #(merge (:attrs old-node) %)))
         (carry-id old-node))
     (carry-id new-node old-node)))
 

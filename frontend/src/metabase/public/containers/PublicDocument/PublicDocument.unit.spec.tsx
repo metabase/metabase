@@ -16,6 +16,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   act,
+  getScrollIntoViewMock,
   mockGetBoundingClientRect,
   queryIcon,
   renderWithProviders,
@@ -24,6 +25,7 @@ import {
   within,
 } from "__support__/ui";
 import * as embeddingConfig from "metabase/embedding/config";
+import { resetExpandedSections } from "metabase/rich_text_editing/tiptap/extensions/CollapsibleSection/expanded-sections";
 import { Route } from "metabase/router";
 import { defer } from "metabase/utils/promise";
 import { registerVisualizations } from "metabase/visualizations/register";
@@ -82,6 +84,56 @@ const CARD_CONTENT = createMockDocumentContent({
           attrs: { id: CARD.id, name: null, _id: "2" },
         },
       ],
+    },
+  ],
+});
+
+const HIDDEN_HEADING_TEXT = "Hidden heading";
+
+const NEW_BLOCKS_CONTENT = createMockDocumentContent({
+  content: [
+    { type: "tableOfContents", attrs: { _id: "toc" } },
+    {
+      type: "heading",
+      attrs: { level: 1, _id: "heading-1" },
+      content: [{ type: "text", text: "First heading" }],
+    },
+    {
+      type: "callout",
+      attrs: { variant: "warning", _id: "callout" },
+      content: [
+        {
+          type: "paragraph",
+          attrs: { _id: "callout-text" },
+          content: [{ type: "text", text: "Callout text" }],
+        },
+      ],
+    },
+    {
+      type: "collapsibleSection",
+      attrs: { _id: "section" },
+      content: [
+        {
+          type: "collapsibleSummary",
+          content: [{ type: "text", text: "Section summary" }],
+        },
+        {
+          type: "heading",
+          attrs: { level: 2, _id: "heading-2" },
+          content: [{ type: "text", text: HIDDEN_HEADING_TEXT }],
+        },
+      ],
+    },
+  ],
+});
+
+const NO_HEADINGS_CONTENT = createMockDocumentContent({
+  content: [
+    { type: "tableOfContents", attrs: { _id: "toc" } },
+    {
+      type: "paragraph",
+      attrs: { _id: "1" },
+      content: [{ type: "text", text: PARAGRAPH_TEXT }],
     },
   ],
 });
@@ -330,6 +382,95 @@ describe("PublicDocument", () => {
     expect(
       screen.queryByRole("link", { name: "Powered by Metabase" }),
     ).not.toBeInTheDocument();
+  });
+
+  describe("callout, collapsible section and table of contents", () => {
+    beforeEach(() => {
+      localStorage.clear();
+      resetExpandedSections();
+    });
+
+    it("shows a callout with its type and no control to change it", async () => {
+      setup({ content: NEW_BLOCKS_CONTENT });
+
+      const callout = await within(await getDocumentContent()).findByTestId(
+        "document-callout",
+      );
+      expect(within(callout).getByText("Callout text")).toBeInTheDocument();
+      expect(callout).toHaveAttribute("data-variant", "warning");
+      expect(within(callout).getByLabelText("Warning")).toBeInTheDocument();
+      expect(
+        within(callout).queryByRole("button", { name: "Change callout type" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("lets the reader expand and collapse a section", async () => {
+      setup({ content: NEW_BLOCKS_CONTENT });
+      const section = await within(await getDocumentContent()).findByTestId(
+        "document-collapsible-section",
+      );
+
+      expect(within(section).getByText("Section summary")).toBeInTheDocument();
+      expect(section).toHaveAttribute("data-open", "false");
+
+      await userEvent.click(
+        within(section).getByRole("button", { name: "Expand section" }),
+      );
+      expect(section).toHaveAttribute("data-open", "true");
+
+      await userEvent.click(
+        within(section).getByRole("button", { name: "Collapse section" }),
+      );
+      expect(section).toHaveAttribute("data-open", "false");
+    });
+
+    it("lists the headings in the table of contents and goes to a heading in a collapsed section", async () => {
+      setup({ content: NEW_BLOCKS_CONTENT });
+      const documentContent = await getDocumentContent();
+      const tableOfContents = await within(documentContent).findByRole(
+        "navigation",
+        { name: "Table of contents" },
+      );
+
+      expect(
+        within(tableOfContents)
+          .getAllByRole("link")
+          .map((link) => link.textContent),
+      ).toEqual(["First heading", HIDDEN_HEADING_TEXT]);
+      expect(
+        within(tableOfContents).getByRole("link", { name: "First heading" }),
+      ).toHaveAttribute("href", "#heading-1");
+
+      const scrollIntoView = jest.mocked(getScrollIntoViewMock());
+      scrollIntoView.mockClear();
+      await userEvent.click(
+        within(tableOfContents).getByRole("link", {
+          name: HIDDEN_HEADING_TEXT,
+        }),
+      );
+
+      expect(
+        within(documentContent).getByTestId("document-collapsible-section"),
+      ).toHaveAttribute("data-open", "true");
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+      expect(scrollIntoView.mock.contexts[0]).toHaveTextContent(
+        HIDDEN_HEADING_TEXT,
+      );
+    });
+
+    it("shows a placeholder in the table of contents of a document with no headings", async () => {
+      setup({ content: NO_HEADINGS_CONTENT });
+
+      const tableOfContents = await within(
+        await getDocumentContent(),
+      ).findByRole("navigation", { name: "Table of contents" });
+      expect(
+        within(tableOfContents).getByText("This document has no headings."),
+      ).toBeInTheDocument();
+      expect(
+        within(tableOfContents).queryByRole("link"),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it.each([404, 400])(

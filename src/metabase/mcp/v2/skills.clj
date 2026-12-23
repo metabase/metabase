@@ -61,7 +61,7 @@
    {:name        "documents"
     :description (message/raw
                   (str "document_write's Markdown grammar: the CommonMark subset, {% card %} embeds, "
-                       "{% entity %} links, ::: layout containers, how `edits` behave."))
+                       "{% entity %} links, ::: containers (layout, callout, toggle), how `edits` behave."))
     :references  []}
    {:name        "visualization-settings"
     :description (message/raw

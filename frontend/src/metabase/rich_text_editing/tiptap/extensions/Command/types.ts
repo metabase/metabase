@@ -7,6 +7,8 @@ export interface CommandOption {
   icon?: IconName;
   text?: string;
   label: string;
+  /** More words that find this option in a search. They are not shown. */
+  keywords?: string[];
   command: string;
   isAllowedAtPosition?: (editor: Editor) => boolean;
 }

@@ -18,11 +18,17 @@ import { EmbedFrame } from "metabase/public/components/EmbedFrame";
 import { useEmbedFrameOptions } from "metabase/public/hooks";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setErrorPage } from "metabase/redux/app";
+import { Callout } from "metabase/rich_text_editing/tiptap/extensions/Callout/Callout";
+import {
+  CollapsibleSection,
+  CollapsibleSummary,
+} from "metabase/rich_text_editing/tiptap/extensions/CollapsibleSection/CollapsibleSection";
 import { CustomStarterKit } from "metabase/rich_text_editing/tiptap/extensions/CustomStarterKit/CustomStarterKit";
 import { FlexContainer } from "metabase/rich_text_editing/tiptap/extensions/FlexContainer/FlexContainer";
 import { ResizeNode } from "metabase/rich_text_editing/tiptap/extensions/ResizeNode/ResizeNode";
 import { SmartLink } from "metabase/rich_text_editing/tiptap/extensions/SmartLink/SmartLinkNode";
 import { SupportingText } from "metabase/rich_text_editing/tiptap/extensions/SupportingText/SupportingText";
+import { TableOfContents } from "metabase/rich_text_editing/tiptap/extensions/TableOfContents/TableOfContents";
 import { DROP_ZONE_COLOR } from "metabase/rich_text_editing/tiptap/extensions/shared/constants";
 import { useLocation, useParams } from "metabase/router";
 import { getSetting } from "metabase/settings";
@@ -92,6 +98,10 @@ export const PublicDocument = () => {
       FlexContainer,
       ResizeNode,
       SupportingText,
+      Callout,
+      CollapsibleSummary,
+      CollapsibleSection,
+      TableOfContents,
       MetabotNode,
     ],
     [siteUrl],

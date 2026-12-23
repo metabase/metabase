@@ -1,9 +1,15 @@
-import { type Editor, Extension, type Range } from "@tiptap/core";
-import { PluginKey } from "@tiptap/pm/state";
+import {
+  type Editor,
+  Extension,
+  type Range,
+  findParentNode,
+} from "@tiptap/core";
+import { PluginKey, TextSelection } from "@tiptap/pm/state";
 import Suggestion, { type SuggestionOptions } from "@tiptap/suggestion";
 
 import type { Document } from "metabase-types/api";
 
+import { setSectionExpanded } from "../CollapsibleSection/expanded-sections";
 import { wrapCardEmbed } from "../shared/layout";
 
 export interface CommandOptions {
@@ -159,6 +165,60 @@ export const CommandExtension = Extension.create<CommandOptions>({
               break;
             case "codeBlock":
               editor.chain().focus().deleteRange(range).toggleCodeBlock().run();
+              break;
+            case "callout":
+              editor
+                .chain()
+                .focus()
+                .deleteRange(range)
+                .insertContent({
+                  type: "callout",
+                  content: [{ type: "paragraph" }],
+                })
+                .run();
+              break;
+            case "collapsibleSection":
+              editor
+                .chain()
+                .focus()
+                .deleteRange(range)
+                .insertContent({
+                  type: "collapsibleSection",
+                  content: [
+                    { type: "collapsibleSummary" },
+                    { type: "paragraph" },
+                  ],
+                })
+                // The cursor is in the content after the insertion. The user writes the summary first.
+                .command(({ tr }) => {
+                  const section = findParentNode(
+                    (node) => node.type.name === "collapsibleSection",
+                  )(tr.selection);
+                  if (section) {
+                    const sectionId: unknown = section.node.attrs._id;
+                    if (typeof sectionId === "string") {
+                      // The user who adds a section fills it in next.
+                      setSectionExpanded(sectionId, true);
+                    }
+                    tr.setSelection(
+                      TextSelection.create(tr.doc, section.pos + 2),
+                    );
+                  }
+                  return true;
+                })
+                .run();
+              break;
+            case "tableOfContents":
+              editor
+                .chain()
+                .focus()
+                .deleteRange(range)
+                // The paragraph gives the cursor a place after the block, which has no text.
+                .insertContent([
+                  { type: "tableOfContents" },
+                  { type: "paragraph" },
+                ])
+                .run();
               break;
           }
         },

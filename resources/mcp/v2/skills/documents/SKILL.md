@@ -1,6 +1,6 @@
 ---
 name: documents
-description: The Metabase-flavored Markdown grammar for document_write — the CommonMark subset, {% card %} embeds, {% entity %} links, ::: layout containers (flex / supporting / resize) and nesting rules, surgical `edits` and their limits, card clones, comments. Triggers — "create a document / report", "put prose beside a chart", "embed a question in a document", "edit a document", "document comments".
+description: The Metabase-flavored Markdown grammar for document_write — the CommonMark subset, {% card %} embeds, {% entity %} links, {% toc %}, ::: layout containers (flex / supporting / resize), ::: callout and ::: toggle blocks and nesting rules, surgical `edits` and their limits, card clones, comments. Triggers — "create a document / report", "put prose beside a chart", "embed a question in a document", "edit a document", "document comments".
 ---
 
 # Documents
@@ -18,6 +18,7 @@ document_write {"method": "create", "name": "Weekly report",
 
 - **Card embed** (block, own line): `{% card id=118 %}` or `{% card id=118 name="Revenue by region" %}` (`name` overrides the title). The id must be a saved question you can read; an unresolvable id fails the write. Height is assigned for you.
 - **Entity link** (inline chip): `{% entity id="42" model="dashboard" %}` — id quoted; `model` ∈ `card`, `dataset`, `metric`, `dashboard`, `collection`, `table`, `database`, `document` (`user` parses but renders without a working link).
+- **Table of contents** (block, own line): `{% toc %}` — lists the document's headings as links and stays in sync with them. Takes no attributes.
 
 ## Layout containers (`:::` fences)
 
@@ -40,6 +41,25 @@ Revenue climbed through the quarter, led by the Gadget category.
 ```
 
 (First `:::` closes `supporting`, last closes `flex`.) To pin the row's height, wrap it in `::: resize {height=400}` … `:::`.
+
+## Callouts and collapsible sections (`:::` fences)
+
+- `::: callout {type=warning}` — a highlighted box. `type` ∈ `info` (default), `success`, `warning`, `error`. Holds prose only (paragraphs, headings, lists, blockquotes, code blocks); no card embeds.
+- `::: toggle` — a collapsible section. Its **first paragraph is the summary line**; every block after the blank line is the content the reader shows or hides. A section starts collapsed for each reader, and the document does not store whether it is expanded. The content can hold prose, card embeds, `flex` rows, callouts, nested toggles and `{% toc %}`. A toggle with no summary text carries `untitled=true`, and then every block is content.
+
+```markdown
+::: callout {type=info}
+Figures are **provisional** until the books close.
+:::
+
+::: toggle
+How we count active users
+
+A user is active when they ran a query in the last 30 days.
+
+{% card id=118 %}
+:::
+```
 
 ## Card clones
 

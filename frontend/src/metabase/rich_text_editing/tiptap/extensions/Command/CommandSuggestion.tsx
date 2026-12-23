@@ -49,7 +49,12 @@ import type {
   NewQuestionModals,
   NewQuestionOption,
 } from "./types";
-import { type MetabotCommandConfig, getAllCommandSections } from "./utils";
+import {
+  type MetabotCommandConfig,
+  canInsertBlockAtSelection,
+  getAllCommandSections,
+  matchesCommandQuery,
+} from "./utils";
 
 export interface CommandSuggestionProps {
   items: SearchResult[];
@@ -156,9 +161,8 @@ export const CommandSuggestion = forwardRef<
       return allowedCommandOptions;
     }
 
-    const lowerQuery = query.toLowerCase();
     return allowedCommandOptions.filter((option) =>
-      option.label.toLowerCase().includes(lowerQuery),
+      matchesCommandQuery(option, query),
     );
   }, [viewMode, query, allowedCommandOptions]);
 
@@ -172,7 +176,7 @@ export const CommandSuggestion = forwardRef<
   );
 
   const areChartsAllowed =
-    !editor.isActive("supportingText") && capabilities.canEmbedCharts;
+    canInsertBlockAtSelection(editor) && capabilities.canEmbedCharts;
   const canBrowseAll = areChartsAllowed || viewMode === "linkTo";
 
   const canCreateNewQuestion =
