@@ -1,6 +1,7 @@
 (ns metabase-enterprise.mfa.enrollment-flow-test
   "End-to-end enrollment lifecycle over the HTTP API."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.mfa.management :as mfa.management]
    [metabase-enterprise.mfa.totp :as totp]
@@ -8,7 +9,11 @@
    [metabase.sso.core :as sso]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.net URLEncoder)))
+
+(set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db :web-server :test-users))
 
@@ -42,6 +47,8 @@
                   (mt/client session-key :post 400 "ee/mfa/enroll" {:password "not-the-password"}))))
         (let [{:keys [secret otpauth_uri]} (mt/client session-key :post 200 "ee/mfa/enroll" {:password password})]
           (is (re-find #"^otpauth://totp/" otpauth_uri))
+          (testing "the authenticator app labels the account with the user's email"
+            (is (str/includes? otpauth_uri (str ":" (URLEncoder/encode ^String email "UTF-8") "?"))))
           (testing "a wrong code does not confirm"
             (mt/client session-key :post 400 "ee/mfa/enroll/confirm" {:code (wrong-code secret)}))
           (let [{:keys [recovery_codes]} (mt/client session-key :post 200 "ee/mfa/enroll/confirm"
