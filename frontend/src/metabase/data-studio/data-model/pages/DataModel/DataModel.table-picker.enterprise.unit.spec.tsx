@@ -1292,7 +1292,10 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
       within(getTableSection()).getByRole("link", {
         name: /Test transform for animals/,
       }),
-    ).toHaveAttribute("href", "/data-studio/transforms/77");
+    ).toHaveAttribute(
+      "href",
+      "/data-studio/transforms/77-test-transform-for-animals",
+    );
     expect(
       within(getTableSection()).getByPlaceholderText("Select a data source"),
     ).toBeDisabled();
@@ -1302,7 +1305,7 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
       await findTableNameInput("Orphan Transform Table"),
     ).toBeInTheDocument();
     expect(
-      within(getTableSection()).getByText("Transform does not exist anymore"),
+      within(getTableSection()).getByText("Transform not available"),
     ).toBeInTheDocument();
     expect(
       within(getTableSection()).getByPlaceholderText("Select a data source"),
@@ -1320,7 +1323,7 @@ describe("DataModel (data studio, enterprise) > single table editing", () => {
       }),
     ).not.toBeInTheDocument();
     expect(
-      within(getTableSection()).queryByText("Transform does not exist anymore"),
+      within(getTableSection()).queryByText("Transform not available"),
     ).not.toBeInTheDocument();
   });
 

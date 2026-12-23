@@ -1,9 +1,14 @@
+import fetchMock, { type CallLog } from "fetch-mock";
+
+import { getMainStore } from "__support__/entities-store";
 import { createMockMetadata } from "__support__/metadata";
+import { setupAdhocQueryEndpoint } from "__support__/server-mocks";
 import {
   createMockQueryBuilderState,
   createMockState,
 } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
+import { waitFor } from "__support__/ui";
 import { ADD_METABOT_CARD_BASELINE } from "metabase/redux/query-builder";
 import type { MetabotCardBaseline, State } from "metabase/redux/store";
 import { checkNotNull } from "metabase/utils/types";
@@ -33,9 +38,14 @@ import {
 
 import { QUERY_COMPLETED } from "../store/actions";
 import { queryBuilderReducer } from "../store/reducer";
-import { getQuestion, toMetabotCardBaseline } from "../store/selectors";
+import {
+  getFirstQueryResult,
+  getIsRunning,
+  getQuestion,
+  toMetabotCardBaseline,
+} from "../store/selectors";
 
-import { queryCompleted } from "./querying";
+import { cancelQuery, queryCompleted, runQuestionQuery } from "./querying";
 
 registerVisualizations();
 
@@ -437,5 +447,101 @@ describe("queryCompleted on a question Metabot opened", () => {
         ([action]) => action?.type === ADD_METABOT_CARD_BASELINE,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("runQuestionQuery", () => {
+  const PREVIOUS_QUERY = "select 'previous'";
+  const LATEST_QUERY = "select 'latest'";
+
+  interface RunQuestionQuerySetupOpts {
+    previousDelay: number;
+    latestDelay: number;
+  }
+
+  const setup = ({ previousDelay, latestDelay }: RunQuestionQuerySetupOpts) => {
+    const isQueryRequest = (query: string) => (call: CallLog) =>
+      String(call.options.body).includes(query);
+    setupAdhocQueryEndpoint(getDataset(["PREVIOUS"]), {
+      delay: previousDelay,
+      matcherFunction: isQueryRequest(PREVIOUS_QUERY),
+    });
+    setupAdhocQueryEndpoint(getDataset(["LATEST"]), {
+      delay: latestDelay,
+      matcherFunction: isQueryRequest(LATEST_QUERY),
+    });
+    const metadata = createMockMetadata({ databases: [DATABASE] });
+    const store = getMainStore(
+      createMockState({
+        entities: createMockEntitiesState({ databases: [DATABASE] }),
+        qb: createMockQueryBuilderState({ card: CARD }),
+      }),
+    );
+    const run = (query: string) =>
+      store.dispatch(
+        runQuestionQuery({
+          shouldUpdateUrl: false,
+          overrideWithQuestion: new Question(
+            createMockCard({
+              dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+                query,
+              }),
+            }),
+            metadata,
+          ),
+        }),
+      );
+    const getPreviousCall = () =>
+      fetchMock.callHistory
+        .calls("path:/api/dataset")
+        .find(isQueryRequest(PREVIOUS_QUERY));
+    const getResultColumnNames = () =>
+      getFirstQueryResult(store.getState())?.data.cols.map(({ name }) => name);
+
+    return { store, run, getPreviousCall, getResultColumnNames };
+  };
+
+  it("aborts the previous run when a new one starts and only the latest result lands", async () => {
+    const { run, getPreviousCall, getResultColumnNames } = setup({
+      previousDelay: 200,
+      latestDelay: 10,
+    });
+
+    run(PREVIOUS_QUERY);
+    await waitFor(() => expect(getPreviousCall()).toBeDefined());
+    run(LATEST_QUERY);
+
+    await waitFor(() => expect(getResultColumnNames()).toEqual(["LATEST"]));
+    expect(getPreviousCall()?.signal?.aborted).toBe(true);
+  });
+
+  it("never surfaces the abort error", async () => {
+    const { store, run, getPreviousCall, getResultColumnNames } = setup({
+      previousDelay: 300,
+      latestDelay: 300,
+    });
+
+    run(PREVIOUS_QUERY);
+    await waitFor(() => expect(getPreviousCall()).toBeDefined());
+    run(LATEST_QUERY);
+
+    await waitFor(() => expect(getPreviousCall()?.signal?.aborted).toBe(true));
+    expect(getIsRunning(store.getState())).toBe(true);
+
+    await waitFor(() => expect(getResultColumnNames()).toEqual(["LATEST"]));
+  });
+
+  it("stops running when the user cancels the query", async () => {
+    const { store, run, getPreviousCall } = setup({
+      previousDelay: 300,
+      latestDelay: 10,
+    });
+
+    run(PREVIOUS_QUERY);
+    await waitFor(() => expect(getPreviousCall()).toBeDefined());
+    store.dispatch(cancelQuery());
+
+    await waitFor(() => expect(getIsRunning(store.getState())).toBe(false));
+    expect(getPreviousCall()?.signal?.aborted).toBe(true);
   });
 });

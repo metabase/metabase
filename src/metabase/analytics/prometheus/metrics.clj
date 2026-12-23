@@ -114,7 +114,7 @@
                       :labels [:driver :healthy :reason :connection-type]})
    (prometheus/counter :metabase-query-processor/query
                        {:description "Did a query run by a specific driver succeed or fail"
-                        :labels [:driver :status]})
+                        :labels [:driver :status :is-stats]})
    (prometheus/counter :metabase-query-processor/cache-lookups
                        {:description "Results-cache lookups of cacheable queries, by outcome (fresh, stale, miss, ignored, canceled)."
                         :labels [:outcome]})
@@ -123,6 +123,17 @@
                         :labels [:outcome]})
    (prometheus/counter :metabase-query-processor/cache-bytes-written
                        {:description "Serialized bytes of query results written to the results cache."})
+   (prometheus/histogram :metabase-app-db/cluster-lock-body-ms
+                         {:description (str "Duration in milliseconds that the body of a cluster lock ran. "
+                                            "The lock can be held for longer, until an enclosing transaction ends. "
+                                            "Each attempt of a retried body counts, and so does each nested lock.")
+                          :buckets     [100       ; above this, a quick body is creeping towards the target
+                                        1000      ; the target, and how long one attempt to take a lock waits by default
+                                        10000     ; the limit: a waiter with the default retries has given up
+                                        60000     ; one attempt to take a workspace lock has timed out
+                                        300000    ; about when a waiter for a workspace lock gives up
+                                        ;; by default, about when the connection pool closes a detached lock's connection
+                                        3600000]})
    (prometheus/histogram :metabase-remote-sync/export-duration-ms
                          {:description "Duration in milliseconds that remote-sync exports took."
                           ;; 1ms -> 10minutes
@@ -186,6 +197,17 @@
                          {:description "Duration in milliseconds that index reindex jobs took."
                           ;; 1ms -> 10minutes
                           :buckets [1 500 1000 5000 10000 30000 60000 120000 300000 600000]})
+   (prometheus/counter :metabase-search/reindex-lease-events
+                       {:description "Search reindex lease outcomes and failures by engine."
+                        :labels      [:engine :event]})
+   (prometheus/histogram :metabase-search/reindex-lease-held-duration-ms
+                         {:description "Duration in milliseconds that a search reindex lease was held."
+                          :labels      [:engine]
+                          ;; Few edges, to keep the series count down. A process that finds the lease busy gives up
+                          ;; after 5 s. `index-reindex-duration-ms` covers successful rebuilds up to 10 min in more
+                          ;; detail. Rebuilds are scheduled hourly, so a hold of over 1 h can make the next one get
+                          ;; skipped, and one of over 30 min warns of that.
+                          :buckets     [5000 600000 1800000 3600000]})
    (prometheus/gauge :metabase-search/appdb-index-size
                      {:description "Estimated number of rows in this instance's active appdb search index table."})
    (prometheus/gauge :metabase-search/semantic-index-size
@@ -257,6 +279,8 @@
                                             "request, before pagination and capped at 1000.")
                           ;; `:total` is capped at *db-max-results* (1000).
                           :buckets [0 1 2 5 10 25 50 100 250 500 1000]})
+   (prometheus/gauge :metabase-search/engine-configuration-mismatch
+                     {:description "Whether the configured search engine is unknown or unsupported."})
    (prometheus/gauge :metabase-search/engine-default
                      {:description "Whether a given engine is being used as the default. User can override via cookie."
                       :labels [:engine]})
@@ -851,6 +875,13 @@
    (prometheus/counter :metabase-metaplow/errors
                        {:description "Metaplow event pipeline errors by stage."
                         :labels [:stage]})
+   (prometheus/counter :metabase-metaplow/events-sent
+                       {:description "Total Metaplow events successfully delivered to the collector."})
+   ;; Refreshed at scrape time by the `pull-collector` in `metabase.analytics.metaplow`.
+   (prometheus/gauge :metabase-metaplow/queue-depth
+                     {:description "Number of Metaplow events currently waiting in the send queue."})
+   (prometheus/gauge :metabase-metaplow/active-workers
+                     {:description "Number of Metaplow events currently being sent."})
    ;; Not labelled by source address: the relays are anonymous and public, so the caller would pick the label value.
    (prometheus/counter :metabase-analytics-relay/rejected
                        {:description "Public telemetry relay requests rejected without forwarding, by relay and reason."

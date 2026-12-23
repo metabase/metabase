@@ -691,7 +691,7 @@
 
       (= (count models) 1)
       (merge (search-query-for-model (first models) search-ctx)
-             {:limit search.config/*db-max-results*})
+             {:limit (search.config/db-fetch-limit)})
 
       :else
       (let [model-queries (vec (for [model models
@@ -703,7 +703,7 @@
         (cond-> {:select   [:*]
                  :from     [[^:allow-subquery {:union-all queries} :alias_is_required_by_sql_but_not_needed_here]]
                  :order-by order-clause
-                 :limit    search.config/*db-max-results*}
+                 :limit    (search.config/db-fetch-limit)}
           (seq ctes) (assoc :with ctes))))))
 
 (defmethod search.engine/score :search.engine/in-place [search-ctx result]

@@ -554,7 +554,9 @@ describe("QueryBuilder > timeline events", () => {
     expect(await getSavedSettings()).toEqual(
       expect.objectContaining(savedVisibility),
     );
-    expect(trackSimpleEvent).not.toHaveBeenCalled();
+    expect(trackSimpleEvent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: "question_timeline_events_saved" }),
+    );
   });
 
   it("saving unrelated changes does not record collection-default events or track an event change", async () => {
@@ -568,7 +570,9 @@ describe("QueryBuilder > timeline events", () => {
     expect(settings).not.toHaveProperty([
       "timeline.excluded_timeline_event_ids",
     ]);
-    expect(trackSimpleEvent).not.toHaveBeenCalled();
+    expect(trackSimpleEvent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: "question_timeline_events_saved" }),
+    );
   });
 
   it("turning a saved table into a time-series chart and replacing it keeps the collection events it shows", async () => {

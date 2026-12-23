@@ -25,7 +25,8 @@
    [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util.json :as json])
+   [metabase.util.json :as json]
+   [toucan2.core :as t2])
   (:import
    (com.github.erosb.jsonsKema FormatValidationPolicy JsonParser SchemaLoader Validator ValidatorConfig)
    (java.io File)))
@@ -235,6 +236,34 @@
                             (import-files! earlier)
                             (import-files! files)
                             (export-files)))))))
+
+(defn- insert-named!
+  "Inserts a Database, a Table and a Channel with each of `names`, all described by their name."
+  [names]
+  (let [db-ids (mapv #(t2/insert-returning-pk! :model/Database {:name % :description (pr-str %) :engine :postgres :details {}})
+                     names)]
+    (doseq [entity-name names]
+      (t2/insert! :model/Table {:name entity-name :description (pr-str entity-name) :db_id (first db-ids) :active true})
+      (t2/insert! :model/Channel {:name        entity-name
+                                  :description (pr-str entity-name)
+                                  :type        :channel/http
+                                  :details     {:url "https://example.com" :method "post" :auth-method "none"}}))))
+
+(deftest names-with-surrounding-whitespace-test
+  (testing "names that hold or differ only by surrounding whitespace import as they were exported"
+    (doseq [names [["orders "] ["orders" "orders " " orders"]]]
+      (testing (pr-str names)
+        (let [files (do-in-empty-app-db (insert-named! names) (export-files))]
+          (do-in-empty-app-db
+           (doseq [message ["into an empty app DB" "over the same entities"]]
+             (testing message
+               (import-files! files)
+               (doseq [model [:model/Database :model/Table :model/Channel]]
+                 (testing model
+                   (is (= (set (map (juxt identity pr-str) names))
+                          (t2/select-fn-set (juxt :name :description) model)))
+                   (is (= (count names) (t2/count model)))))
+               (check-files files (export-files))))))))))
 
 (deftest import-with-broken-files-test
   (testing "an import with `continue_on_error` leaves out the files that it refuses, and takes the rest"

@@ -11,11 +11,14 @@
    [metabase.metabot.settings :as metabot.settings]
    [metabase.permissions.core :as perms]
    [metabase.settings.core :as setting]
+   [metabase.settings.db :as settings.db]
    [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
-   [metabase.util.log.capture :as log.capture]))
+   [metabase.util.log.capture :as log.capture])
+  (:import
+   (java.util.concurrent.locks ReentrantLock)))
 
 (set! *warn-on-reflection* true)
 
@@ -156,9 +159,11 @@
                   {:id "google/gemini-3.8-flash" :display_name "Gemini 3.8 Flash"}
                   {:id "anthropic/claude-fable-5-1" :display_name "Claude Fable 5.1"}
                   {:id "anthropic/claude-fable-5" :display_name "Claude Fable 5"}
+                  {:id "anthropic/claude-opus-5-6" :display_name "Claude Opus 5.6"}
                   {:id "anthropic/claude-opus-5-5" :display_name "Claude Opus 5.5"}
                   {:id "anthropic/claude-opus-5" :display_name "Claude Opus 5"}
                   {:id "anthropic/claude-opus-4-6" :display_name "Claude Opus 4.6"}
+                  {:id "anthropic/claude-sonnet-5-6" :display_name "Claude Sonnet 5.6"}
                   {:id "anthropic/claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}
                   {:id "anthropic/claude-sonnet-5" :display_name "Claude Sonnet 5"}
                   {:id "anthropic/claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}
@@ -1476,20 +1481,7 @@
             (is (= [{:key    "gemini-catalog"
                      :name   "gemini-catalog"
                      :type   "google"
-                     :models [{:id "google/gemini-3.5-flash" :display_name "Gemini 3.5 Flash"}
-                              {:id "google/gemini-3.6-flash" :display_name "Gemini 3.6 Flash"}
-                              {:id "google/gemini-3.7-flash" :display_name "Gemini 3.7 Flash"}
-                              {:id "google/gemini-3.8-flash" :display_name "Gemini 3.8 Flash"}
-                              {:id "anthropic/claude-fable-5-1" :display_name "Claude Fable 5.1"}
-                              {:id "anthropic/claude-fable-5" :display_name "Claude Fable 5"}
-                              {:id "anthropic/claude-opus-5-5" :display_name "Claude Opus 5.5"}
-                              {:id "anthropic/claude-opus-5" :display_name "Claude Opus 5"}
-                              {:id "anthropic/claude-opus-4-6" :display_name "Claude Opus 4.6"}
-                              {:id "anthropic/claude-sonnet-5-5" :display_name "Claude Sonnet 5.5"}
-                              {:id "anthropic/claude-sonnet-5" :display_name "Claude Sonnet 5"}
-                              {:id "anthropic/claude-sonnet-4-6" :display_name "Claude Sonnet 4.6"}
-                              {:id "anthropic/claude-haiku-5-5" :display_name "Claude Haiku 5.5"}
-                              {:id "anthropic/claude-haiku-4-5" :display_name "Claude Haiku 4.5"}]}]
+                     :models (llm.provider/fixed-models "google")}]
                    (mt/user-http-request :crowberto :get 200 "llm/models")))
             (is (= "google/gemini-3.5-flash" @probed))))))))
 
@@ -1711,6 +1703,41 @@
                  (mt/user-http-request :crowberto :get 200 "llm/models"))))))))
 
 ;;; ------------------------------------- Reading another instance's changes ----------------------------------------
+
+(deftest ^:synchronized provider-requests-fail-when-settings-cannot-be-checked-test
+  (mt/with-temporary-setting-values [llm-providers [(connection "busy-anthropic" "anthropic" {:api-key "sk-ant-old"})
+                                                    (connection "metabase" "metabase")]]
+    (mt/with-temporary-raw-setting-values [llm-metabot-provider "metabase/anthropic/claude-sonnet-4-6"
+                                           llm-mini-model "metabase/anthropic/claude-sonnet-4-6"]
+      (let [^ReentrantLock restore-lock (:restore-lock (setting.cache/current-state))
+            stored-settings #(mapv settings.db/setting-value ["llm-providers" "llm-metabot-provider" "llm-mini-model"])
+            before          (stored-settings)
+            calls           (atom [])
+            validate-config (mt/original-fn #'llm.provider/validate-config!)]
+        (mt/with-dynamic-fn-redefs [llm.provider/validate-config! (fn [& args]
+                                                                    (swap! calls conj :validate)
+                                                                    (apply validate-config args))
+                                    metabot.self/list-models (fn [& _]
+                                                               (swap! calls conj :list-models)
+                                                               {:models []})
+                                    llm.api.provider/cancel-managed-ai-subscription! (fn [] (swap! calls conj :cancel))]
+          (.lock restore-lock)
+          (try
+            (with-redefs [setting.cache/force-restore-lock-timeout-ms 25]
+              (let [requests (future
+                               (mt/user-http-request :crowberto :get 503 "llm/providers")
+                               (mt/user-http-request :crowberto :get 503 "llm/models")
+                               (mt/user-http-request :crowberto :post 503 "llm/providers"
+                                                     {:type "openai" :config {:api-key "sk-new"}})
+                               (mt/user-http-request :crowberto :put 503 "llm/providers/busy-anthropic"
+                                                     {:config {:api-key "sk-ant-new"}})
+                               (mt/user-http-request :crowberto :delete 503 "llm/providers/metabase")
+                               :done)]
+                (is (= :done (deref requests 20000 ::timed-out)))))
+            (finally
+              (.unlock restore-lock))))
+        (is (empty? @calls) "no credential checks, model listings, or subscription cancellations")
+        (is (= before (stored-settings)) "provider and model settings are unchanged in the database")))))
 
 (deftest list-providers-sees-another-instances-connection-test
   (testing "the list an admin is shown is not the one this instance happened to cache a minute ago"

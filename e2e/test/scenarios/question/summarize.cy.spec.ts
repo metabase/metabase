@@ -118,7 +118,7 @@ describe("scenarios > question > offset", () => {
 
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       cy.findAllByTestId("action-buttons").last().icon("filter").click();
-      H.popover().findByText("Custom Expression").click();
+      H.popover().findByText("Custom expression").click();
 
       H.enterCustomColumnDetails({
         formula: `[${OFFSET_SUM_TOTAL_AGGREGATION_NAME}] > 1000`,
@@ -345,12 +345,11 @@ describe("scenarios > question > nested", () => {
     cy.log(
       "Should be able to use integer filter on a nested query based on a saved native question (metabase#15808)",
     );
-    H.filter();
-    H.popover().findByText("RATING").click();
-    H.selectFilterOperator("Equal to");
-    H.popover().within(() => {
-      cy.findByLabelText("Filter value").type("4");
-      cy.button("Apply filter").click();
+    H.focusFilterBar();
+    H.addFilterBarFilter({
+      column: "RATING",
+      operator: "equal to",
+      values: ["4"],
     });
 
     cy.findAllByTestId("cell-data")
@@ -510,7 +509,10 @@ describe("scenarios > question > null", () => {
 
     H.popover().contains("=").click();
     cy.wait("@dataset");
-    cy.findByTestId("filter-pill").should("contain.text", "Discount is empty");
+    H.filterPill("Discount empty").should("be.visible");
+    H.queryBuilderFiltersPanel()
+      .findAllByTestId("filter-pill")
+      .should("have.length", 1);
 
     findGridcell("39.72").should("be.visible");
     // This row ([id] 3) had the `discount` column value and should be filtered out now

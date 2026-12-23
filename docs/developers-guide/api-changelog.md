@@ -1,11 +1,29 @@
 ---
 title: API changelog
 summary: Breaking changes to the Metabase API, listed by release.
+nav: false
 ---
 
 # Breaking changes to the API interface
 
 ## Metabase 0.67.0
+
+- Card, transform, segment and measure tests are no longer refused because of how a database's connections are set up.
+  `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/revision/revert` and
+  `POST /api/ee/<type>-test/:id/run`, where `<type>` is `transform`, `card`, `segment` or `measure`, no longer answer
+  `422` with `<type>-test.shared-write-login`, `<type>-test.writable-default-login` or
+  `<type>-test.privilege-check-failed`, and no longer query the warehouse for the default login's table privileges.
+  `database_refusal` on `GET /api/ee/<type>-test` and `GET /api/ee/<type>-test/:id` is no longer set for a database
+  with no writable connection of its own, so `can_run` is no longer `false` for that reason. Neither key ever reported
+  the other two refusals. `POST /api/ee/test-suite/:id/run` no longer reports a member of these types as `refused` with
+  these codes. The refusal of a database that uses database routing stays. Action tests keep all of these refusals.
+  The same endpoints refuse a card or transform test whose tested SQL holds a top-level statement that changes the
+  database, such as `CREATE`, `DROP`, `INSERT`, `UPDATE`, `DELETE`, `ALTER` or `TRUNCATE`, with `400` and
+  `<type>-test.modifying-statement`; the response names the statements under `statements`. Such a test was accepted
+  before. On a database where any group has a connection impersonation policy, they also refuse a test by a user who is
+  not an admin when the SQL of an input or an expectation is not one `SELECT` that Metabase can check, as that user's
+  native queries there must be, with `403` and `<type>-test.impersonation-statement`; `<type>` here includes `action`.
+  This change is backported to 0.66; see the 0.66.4 entry below.
 
 - Users with Settings access who are not admins can no longer read or write the following settings through the
   settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
@@ -52,7 +70,9 @@ summary: Breaking changes to the Metabase API, listed by release.
   Eleven of the Agent API scopes are no longer registered scopes: `agent:query`, `agent:query:construct`,
   `agent:query:execute`, `agent:sql:construct`, `agent:sql:execute`, `agent:question:update`,
   `agent:question:execute`, `agent:metric:create`, `agent:metric:update`, `agent:dashboard:update` and
-  `agent:collection:create`. The OAuth server treats them as any other scope that is not registered:
+  `agent:collection:create`. The same goes for three MCP v1 scopes that no surface accepted any more:
+  `agent:viz:mcp-ui:query`, `agent:viz:mcp-ui:drill-through` and `agent:viz:navigate`. The OAuth server treats them
+  as any other scope that is not registered:
 
   - `POST /oauth/register` now drops a scope that is not registered from `scope`, registers the client with the other
     scopes, and returns the stored `scope` in the response. Before, it returned `invalid_client_metadata` for the
@@ -81,6 +101,10 @@ summary: Breaking changes to the Metabase API, listed by release.
   falls back to in-place. Unless in-place is selected, by `search_engine=in-place`, the engine override cookie that
   parameter sets, or `MB_SEARCH_ENGINE=in-place`, it uses the worktree's index, and returns `503 Service Unavailable`
   while that index is still being built.
+
+- `POST /api/search/re-init` returns `409 Conflict`, with `error-code` `search-index-busy` and the busy `engine`, while
+  another rebuild of that engine's index is running. Retry after it finishes. The app-DB index is reset first, so a
+  `409` for `semantic` comes after the app-DB index was reset.
 
 - Search endpoints ignore `model_ancestors` and no longer add `collection.effective_ancestors` to model results.
   To get a collection's ancestors, use `GET /api/collection/:id`.
@@ -197,6 +221,16 @@ summary: Breaking changes to the Metabase API, listed by release.
     fields it leaves out of the parameters and whose defaults make a parameter optional, as a run of the action does.
     It returns the text of `src/metabase.actions.ts` as `text/plain`. It no longer takes `collection` or
     `defineAction` definitions, and no longer returns the actions' YAML files.
+
+## Metabase 0.66.4
+
+- `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/ee/<type>-test/:id/run`,
+  `POST /api/revision/revert` and `POST /api/ee/test-suite/:id/run`: card, transform, segment and measure tests are no
+  longer refused because of how a database's connections are set up; action tests still are. A card or transform test
+  whose tested SQL holds a statement that changes the database is refused with `400` and
+  `<type>-test.modifying-statement`. On a database with a connection impersonation policy, a test by a user who is not
+  an admin is refused with `403` and `<type>-test.impersonation-statement` when the SQL of an input or an expectation is
+  not one `SELECT`. See the 0.67.0 entry.
 
 ## Metabase 0.66.2
 
@@ -400,10 +434,11 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `GET /api/ee/remote-sync/has-remote-changes` ignores `force-refresh` and no longer returns `cached`, and the
   `remote-sync-check-changes-cache-ttl-seconds` setting has been removed.
 
-- The items of `GET /api/ee/remote-sync/dirty` are closed maps with `id`, `name`, `model` and `sync_status`, and, when
-  they apply, `collection` (the collection the change is in, with its `effective_ancestors`) and `parent` (the entity the
-  change shows within, such as the table of a segment). They no longer have `collection_id`, `created_at`, `updated_at`,
-  `authority_level`, `display`, `query_type`, `description`, `table_id`, `table_name` or `card_id`.
+- The items of `GET /api/ee/remote-sync/dirty` are closed maps with `id`, `name`, `model`, `sync_status` and `data`.
+  `data` holds the fields of the changed item that the list shows, such as a card's `collection` with its
+  `effective_ancestors`, or a segment's `table`. When the item no longer exists, `id` is `0` and `data` is `null`.
+  The items no longer have `collection_id`, `created_at`, `updated_at`, `authority_level`, `display`, `query_type`,
+  `description`, `table_id`, `table_name` or `card_id` at the top level.
 
 - `POST /api/revision/revert` with `entity` `transform-test` needs the Transforms Testing premium feature, as the
   `/api/ee/transform-test` endpoints do. Without it, it returns `402 Payment Required`. The revision history endpoints

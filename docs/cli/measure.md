@@ -1,12 +1,13 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb measure"
-summary: "Manage Metabase measures."
+summary: "Manage measures."
 ---
 
 # mb measure
 
-Manage Metabase measures.
+Manage measures.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 

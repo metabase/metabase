@@ -12,6 +12,7 @@ export const APP_ALLOWLIST: Record<string, string> = {
   "metabase/utils/resize-observer": `${src}/metabase/utils/resize-observer.ts`,
   "metabase/utils/measure-container": `${src}/metabase/utils/measure-container.ts`,
   "metabase/utils/csp": `${src}/metabase/utils/csp.ts`,
+  "metabase/utils/csv": `${src}/metabase/utils/csv.ts`,
   "metabase/utils/focus-visible": `${src}/metabase/utils/focus-visible.ts`,
   "metabase/utils/key-labels": `${src}/metabase/utils/key-labels.ts`,
   "metabase/utils/deep-merge": `${src}/metabase/utils/deep-merge.ts`,

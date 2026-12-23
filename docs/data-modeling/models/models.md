@@ -73,7 +73,7 @@ To view a model's details, visit the model and click the **info** button in the 
 At the top of the info panel, you'll also find:
 
 - **Actions** icon: Goes to the list of actions created based on the model.
-- **Insights** icon: Goes to info about the model's usage. See [who can view usage insights](../../usage-and-performance-tools/usage-analytics.md#viewing-usage-insights-for-a-question-dashboard-or-model).
+- **Insights** icon: Goes to info about the model's usage. See [who can view usage insights](../../monitor/usage-analytics.md#viewing-usage-insights-for-a-question-dashboard-or-model).
 
 On Pro and Enterprise plans, click **Entity ID info** at the bottom of the info panel to see the model's [Entity ID](../../installation-and-operation/serialization.md#metabase-uses-entity-ids-to-identify-metabase-items).
 

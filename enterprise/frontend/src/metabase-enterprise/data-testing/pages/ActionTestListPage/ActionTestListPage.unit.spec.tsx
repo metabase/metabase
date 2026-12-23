@@ -96,7 +96,7 @@ function setup({
     {
       withRouter: true,
       withUndos: true,
-      initialRoute: Urls.dataStudioActionTestList(ACTION_ID),
+      initialRoute: Urls.dataStudioActionTestList({ id: ACTION_ID }),
       storeInitialState,
     },
   );

@@ -117,11 +117,15 @@ export const TABLE_ITEM_FIXTURES: TableItemFixture[] = [
       ),
     getPublishedListUrl: () => Urls.dataStudioTableSegments(TABLE_ID),
     getPublishedItemUrl: (tableId = TABLE_ID, itemId = ITEM_ID) =>
-      Urls.dataStudioPublishedTableSegment(tableId, itemId),
+      Urls.dataStudioPublishedTableSegment(tableId, {
+        id: itemId,
+        name: "Paid orders",
+      }),
     getDataModelItemUrl: () =>
       Urls.dataStudioDataModelSegment({
         ...DATA_MODEL_TABLE_PARAMS,
         segmentId: ITEM_ID,
+        segmentName: "Paid orders",
       }),
   },
   {
@@ -161,11 +165,15 @@ export const TABLE_ITEM_FIXTURES: TableItemFixture[] = [
       ),
     getPublishedListUrl: () => Urls.dataStudioTableMeasures(TABLE_ID),
     getPublishedItemUrl: (tableId = TABLE_ID, itemId = ITEM_ID) =>
-      Urls.dataStudioPublishedTableMeasure(tableId, itemId),
+      Urls.dataStudioPublishedTableMeasure(tableId, {
+        id: itemId,
+        name: "Total revenue",
+      }),
     getDataModelItemUrl: () =>
       Urls.dataStudioDataModelMeasure({
         ...DATA_MODEL_TABLE_PARAMS,
         measureId: ITEM_ID,
+        measureName: "Total revenue",
       }),
   },
 ];
