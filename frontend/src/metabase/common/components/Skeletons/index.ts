@@ -6,5 +6,4 @@ export * from "./LoadingSkeleton";
 export * from "./MeasuredSkeleton";
 export * from "./SkeletonSwap";
 export * from "./TextSkeleton";
-export type * from "./types";
 export * from "./utils";

@@ -5,9 +5,11 @@ import { getUserId } from "metabase/current-user";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { useSelector } from "metabase/redux";
 import { useMaybeLocation } from "metabase/router";
-
-import type { SkeletonMemoryStore } from "./types";
-import { readSkeletonMemory, writeSkeletonMemory } from "./utils";
+import {
+  type SkeletonMemoryStore,
+  readSkeletonMemory,
+  writeSkeletonMemory,
+} from "metabase/utils/skeleton-memory";
 
 type UseSkeletonMemoryResult<T> = {
   /** What was remembered when the caller mounted, if anything. */
