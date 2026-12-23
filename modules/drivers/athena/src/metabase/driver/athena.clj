@@ -740,25 +740,39 @@
                                                (map inc (range (.getColumnCount table-types-meta))))))))]
           [columns rows])))))
 
+(defn- table-sync-metadata
+  [table schema dbname]
+  (let [remarks (:remarks table)]
+    {:name        (:table_name table)
+     :schema      (when-not dbname schema)
+     :description (when-not (str/blank? remarks)
+                    remarks)}))
+
+(defn- tables-in-schema
+  [metadata schema catalog dbname]
+  (into #{}
+        (map #(table-sync-metadata % schema dbname))
+        (get-tables metadata schema catalog)))
+
 (defn- fast-active-tables
   "Required because we're calling our own custom private get-tables method to support Athena."
   [driver ^DatabaseMetaData metadata {:keys [catalog dbname]}]
   ;; TODO: Catch errors here so a single exception doesn't fail the entire schema
   ;; Also we're creating a set here, so even if we set "ProxyAPI", we'll miss dupe database names
-  (with-open [rs (if catalog (.getSchemas metadata catalog "%") (.getSchemas metadata))]
-    ;; it seems like `table_catalog` is ALWAYS `AwsDataCatalog`. `table_schem` seems to correspond to the Database name,
-    ;; at least for stuff we create with the test data extensions?? :thinking_face:
-    (let [all-schemas (set (cond->> (jdbc/metadata-result rs)
-                             catalog (filter #(= (:table_catalog %) catalog))
-                             dbname  (filter #(= (:table_schem %) dbname))))
-          schemas     (set/difference all-schemas (sql-jdbc.sync/excluded-schemas driver))]
-      (set (for [schema schemas
-                 table  (get-tables metadata (:table_schem schema) (:table_catalog schema))]
-             (let [remarks (:remarks table)]
-               {:name        (:table_name table)
-                :schema      (when-not dbname (:table_schem schema))
-                :description (when-not (str/blank? remarks)
-                               remarks)}))))))
+  (if (seq dbname)
+    ;; The connection already names the Glue database. Listing schemas would scan the whole catalog.
+    (if (contains? (sql-jdbc.sync/excluded-schemas driver) dbname)
+      #{}
+      (tables-in-schema metadata dbname catalog dbname))
+    (with-open [rs (if catalog (.getSchemas metadata catalog "%") (.getSchemas metadata))]
+      ;; it seems like `table_catalog` is ALWAYS `AwsDataCatalog`. `table_schem` seems to correspond to the Database name,
+      ;; at least for stuff we create with the test data extensions?? :thinking_face:
+      (let [all-schemas (set (cond->> (jdbc/metadata-result rs)
+                               catalog (filter #(= (:table_catalog %) catalog))))
+            schemas     (set/difference all-schemas (sql-jdbc.sync/excluded-schemas driver))]
+        (into #{}
+              (mapcat #(tables-in-schema metadata (:table_schem %) (:table_catalog %) dbname))
+              schemas)))))
 
 (defmethod driver/describe-database* :athena
   [driver database]
@@ -767,8 +781,13 @@
    database
    nil
    (fn [^Connection conn]
-     (let [metadata (.getMetaData conn)]
-       {:tables (fast-active-tables driver metadata (driver.conn/effective-details database))}))))
+     (let [metadata (.getMetaData conn)
+           details  (driver.conn/effective-details database)
+           details  (cond-> details
+                      (and (not (str/blank? (:dbname details)))
+                           (str/blank? (:catalog details)))
+                      (assoc :catalog (.getCatalog conn)))]
+       {:tables (fast-active-tables driver metadata details)}))))
 
 (defmethod sql.qp/format-honeysql :athena
   [driver honeysql-form]

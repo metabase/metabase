@@ -82,6 +82,68 @@
   [_driver {:keys [connection]} _options f]
   (f connection))
 
+(deftest ^:parallel fast-active-tables-uses-configured-database-test
+  (testing "when dbname is set, table discovery reads that database and does not list schemas"
+    (let [schemas-called (atom false)
+          tables-called  (atom nil)
+          metadata       (reify DatabaseMetaData
+                           (getSchemas [_ _catalog _pattern]
+                             (reset! schemas-called true)
+                             (empty-metadata-result-set))
+                           (getSchemas [_]
+                             (reset! schemas-called true)
+                             (empty-metadata-result-set)))]
+      (mt/with-dynamic-fn-redefs [athena/get-tables
+                                  (fn [_metadata schema catalog]
+                                    (reset! tables-called [schema catalog])
+                                    [{:table_name "orders" :remarks "Order table"}
+                                     {:table_name "users" :remarks ""}])]
+        (is (= #{{:name "orders" :schema nil :description "Order table"}
+                 {:name "users" :schema nil :description nil}}
+               (#'athena/fast-active-tables :athena metadata {:catalog "AwsDataCatalog"
+                                                              :dbname  "database_name"})))
+        (is (false? @schemas-called))
+        (is (= ["database_name" "AwsDataCatalog"] @tables-called)))))
+  (testing "when dbname is blank, schema listing still runs"
+    (doseq [[catalog expected]
+            [["AwsDataCatalog" [:catalog "AwsDataCatalog" "%"]]
+             [nil [:all]]
+             ["" [:catalog "" "%"]]]]
+      (let [called   (atom nil)
+            metadata (reify DatabaseMetaData
+                       (getSchemas [_ catalog-arg pattern]
+                         (reset! called [:catalog catalog-arg pattern])
+                         (empty-metadata-result-set))
+                       (getSchemas [_]
+                         (reset! called [:all])
+                         (empty-metadata-result-set)))]
+        (is (= #{} (#'athena/fast-active-tables :athena metadata {:catalog catalog})))
+        (is (= expected @called))))))
+
+(deftest ^:parallel describe-database-catalog-test
+  (doseq [[catalog dbname connection-catalog expected-catalog]
+          [[nil "database_name" "AwsDataCatalog" "AwsDataCatalog"]
+           ["" "database_name" "AwsDataCatalog" "AwsDataCatalog"]
+           [" " "database_name" "CustomCatalog" "CustomCatalog"]
+           ["ConfiguredCatalog" "database_name" "AwsDataCatalog" "ConfiguredCatalog"]
+           [nil nil "AwsDataCatalog" nil]
+           ["AwsDataCatalog" nil "CustomCatalog" "AwsDataCatalog"]]]
+    (testing (str "catalog=" (pr-str catalog) ", dbname=" (pr-str dbname))
+      (let [called (atom nil)
+            conn   (reify Connection
+                     (getMetaData [_] nil)
+                     (getCatalog [_] connection-catalog))]
+        (mt/with-dynamic-fn-redefs [driver.conn/effective-details
+                                    (constantly {:catalog catalog :dbname dbname})
+                                    athena/fast-active-tables
+                                    (fn [_driver _metadata details]
+                                      (reset! called details)
+                                      #{})]
+          (is (= {:tables #{}}
+                 (driver/describe-database* ::metadata-test {:connection conn})))
+          (is (= expected-catalog (:catalog @called)))
+          (is (= dbname (:dbname @called))))))))
+
 (deftest ^:parallel describe-table-catalog-test
   (doseq [[catalog dbname connection-catalog expected]
           [[nil "database_name" "AwsDataCatalog" "AwsDataCatalog"]
