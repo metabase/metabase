@@ -9,6 +9,7 @@
    [metabase.mcp.core :as mcp]
    [metabase.mcp.permissions :as mcp.perms]
    [metabase.oauth-server.core :as oauth-server]
+   [metabase.oauth-server.schema :as oauth-server.schema]
    [metabase.oauth-server.settings :as oauth-settings]
    [metabase.request.core :as request]
    [metabase.util :as u]
@@ -22,8 +23,6 @@
 (def grant-type
   "The RFC 7523 `grant_type` of a JWT bearer grant request."
   "urn:ietf:params:oauth:grant-type:jwt-bearer")
-
-(def ^:private client-id "metabase-jwt-bearer")
 
 (defn available?
   "Return whether the token endpoint accepts the JWT bearer grant.
@@ -146,8 +145,8 @@
         ttl     (oauth-settings/oauth-server-access-token-ttl)
         granted (str/join " " scopes)
         bound   [(oauth-server/mcp-resource-url)]]
-    (oidc.store/save-access-token (:token-store provider) token (str user-id) client-id scopes
-                                  (u/wallclock-ms-in (* 1000 ttl)) bound)
+    (oidc.store/save-access-token (:token-store provider) token (str user-id) oauth-server.schema/jwt-bearer-client-id
+                                  scopes (u/wallclock-ms-in (* 1000 ttl)) bound)
     (events/publish-event! :event/mcp-jwt-token-issued {:user-id user-id, :details {:scope granted}})
     {:access_token token
      :token_type   "Bearer"

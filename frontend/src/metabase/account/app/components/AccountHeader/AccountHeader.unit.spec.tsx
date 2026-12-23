@@ -1,8 +1,21 @@
+import fetchMock from "fetch-mock";
+
+import {
+  LIST_OAUTH_GRANTS_ROUTE,
+  setupListOAuthGrantsEndpoint,
+} from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { fireEvent, renderWithProviders, screen } from "__support__/ui";
-import type { User } from "metabase-types/api";
-import { createMockUser } from "metabase-types/api/mocks";
+import {
+  act,
+  fireEvent,
+  renderWithProviders,
+  screen,
+  waitFor,
+} from "__support__/ui";
+import * as Urls from "metabase/urls";
+import type { OAuthGrant, User } from "metabase-types/api";
+import { createMockOAuthGrant, createMockUser } from "metabase-types/api/mocks";
 
 import { AccountHeader } from "./AccountHeader";
 
@@ -18,14 +31,19 @@ const getUser = (opts?: Partial<User>) =>
 type SetupOpts = {
   user?: User;
   isMfaEnabled?: boolean;
+  isMcpEnabled?: boolean;
+  grants?: OAuthGrant[];
   path?: string;
 };
 
 function setup({
   user = getUser(),
   isMfaEnabled = false,
+  isMcpEnabled = true,
+  grants = [],
   path,
 }: SetupOpts = {}) {
+  setupListOAuthGrantsEndpoint(grants);
   const onChangeLocation = jest.fn<void, [string]>();
 
   renderWithProviders(
@@ -38,6 +56,7 @@ function setup({
       storeInitialState: createMockState({
         settings: mockSettings({
           "mfa-enforcement": isMfaEnabled ? "optional" : "off",
+          "mcp-enabled?": isMcpEnabled,
         }),
       }),
     },
@@ -56,6 +75,9 @@ describe("AccountHeader", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole("tab", { name: "Login History" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Connected apps" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("tab", { name: "Notifications" }),
@@ -167,6 +189,52 @@ describe("AccountHeader", () => {
       expect(
         screen.queryByRole("tab", { name: "Authentication" }),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("connected apps tab", () => {
+    afterEach(() => {
+      delete window.overrideIsWithinIframe;
+    });
+
+    it("should hide the tab when MCP is off and no app is connected", async () => {
+      setup({ isMcpEnabled: false });
+
+      await waitFor(() => {
+        expect(fetchMock.callHistory.called(LIST_OAUTH_GRANTS_ROUTE)).toBe(
+          true,
+        );
+      });
+      await act(() => fetchMock.callHistory.flush(true));
+      expect(
+        screen.queryByRole("tab", { name: "Connected apps" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should show the tab when MCP is off but an app is still connected, so it can be revoked", async () => {
+      setup({ isMcpEnabled: false, grants: [createMockOAuthGrant()] });
+
+      expect(
+        await screen.findByRole("tab", { name: "Connected apps" }),
+      ).toBeInTheDocument();
+    });
+
+    it("should hide the tab inside an embedding iframe", () => {
+      window.overrideIsWithinIframe = true;
+      setup();
+
+      expect(
+        screen.queryByRole("tab", { name: "Connected apps" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should show the tab on the connected apps page even when it would be hidden", () => {
+      window.overrideIsWithinIframe = true;
+      setup({ path: Urls.accountConnectedApps() });
+
+      expect(
+        screen.getByRole("tab", { name: "Connected apps" }),
+      ).toHaveAttribute("aria-selected", "true");
     });
   });
 });

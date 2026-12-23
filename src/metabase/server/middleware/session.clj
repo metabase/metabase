@@ -242,13 +242,14 @@
    request                                                           :- ::request.schema/request]
   (when (and extract-token (init-status/complete?))
     (when-let [token (extract-token request)]
-      (when-let [{:keys [user-id scopes]} (resolve-token token)]
+      (when-let [{:keys [user-id scopes access-token-id]} (resolve-token token)]
         ;; Downstream, nil `:token-scopes` passes as scope-unaware auth, so a scope-less token is refused here.
         (when (seq scopes)
           (some-> (server.db/oauth-user-info user-id (premium-features/enable-advanced-permissions?))
                   (m/update-existing :is-group-manager? boolean)
                   (assoc :token-scopes             (oauth-token->token-scopes full-access-scope mcp-scopes scopes)
                          :authenticated-via-oauth? true
+                         :metabase/authed-oauth-access-token-id access-token-id
                          :embedding/auth-method "oauth")))))))
 
 (defn- current-user-info-for-mcp-ui-credential
@@ -339,7 +340,8 @@
   Elsewhere, an `X-Metabase-Preview-Token` header is the only credential read, even when its token is refused.
 
   `:metabase/authed-session-key-hash` is set only when it was the session that authenticated the request, and carries
-  the `key_hashed` value of the one that did."
+  the `key_hashed` value of the one that did. `:metabase/authed-oauth-access-token-id` is set only when an OAuth bearer
+  token authenticated the request, and carries the id of its OAuthAccessToken; an MCP UI credential does not set it."
   ([handler]
    (wrap-current-user-info handler nil))
   ([handler options]

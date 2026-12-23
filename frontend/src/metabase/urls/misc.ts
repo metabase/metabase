@@ -18,6 +18,10 @@ export function accountNotifications() {
   return "/account/notifications";
 }
 
+export function accountConnectedApps() {
+  return "/account/connected-apps";
+}
+
 export function gettingStarted() {
   return "/getting-started";
 }

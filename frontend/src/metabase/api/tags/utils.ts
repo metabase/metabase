@@ -39,6 +39,7 @@ import type {
   NativeQuerySnippet,
   NotificationChannel,
   OAuthAuthorization,
+  OAuthGrant,
   ParameterId,
   PopularItem,
   RecentItem,
@@ -511,6 +512,18 @@ export function provideOAuthAuthorizationTags(
   authorization: OAuthAuthorization,
 ): TagDescription<TagType>[] {
   return [idTag("oauth-authorization", authorization.id)];
+}
+
+export function provideOAuthGrantListTags(
+  grants: OAuthGrant[],
+): TagDescription<TagType>[] {
+  return [listTag("oauth-grant"), ...grants.flatMap(provideOAuthGrantTags)];
+}
+
+export function provideOAuthGrantTags(
+  grant: OAuthGrant,
+): TagDescription<TagType>[] {
+  return [idTag("oauth-grant", grant.client_id)];
 }
 
 export function providePermissionsGroupListTags(

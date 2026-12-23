@@ -50,6 +50,7 @@ const EVENT_COLORS: Record<OAuthClientEventType, BadgeColor> = {
   registered: "neutral",
   approved: "positive",
   denied: "negative",
+  grant_revoked: "warning",
 };
 
 type UrlState = {
@@ -100,7 +101,7 @@ export const OAuthAuthorizationsPage = () => {
   return (
     <SettingsPageWrapper
       title={t`Authorization logs`}
-      description={t`An audit log of MCP and Agent API client registrations and the authorization decisions users have approved or denied.`}
+      description={t`An audit log of MCP and Agent API client registrations, the authorization decisions users have approved or denied, and the access they have revoked.`}
       h="100%"
       mih={0}
       w="100%"

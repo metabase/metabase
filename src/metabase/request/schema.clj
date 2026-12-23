@@ -23,7 +23,8 @@
    ;; and `:api-key-creator-id` is the real human who created the key (distinct from `:metabase-user-id`, the key's
    ;; own synthetic service-account user) — both read off the same auth query rather than looked up again later.
    [:api-key-id         {:optional true} pos-int?]
-   [:api-key-creator-id {:optional true} [:maybe pos-int?]]])
+   [:api-key-creator-id {:optional true} [:maybe pos-int?]]
+   [:metabase/authed-oauth-access-token-id {:optional true} [:maybe pos-int?]]])
 
 (mr/def ::multipart-file
   "One `:multipart-params` entry for an uploaded file, as `ring.middleware.multipart-params` builds it."
@@ -104,6 +105,7 @@
    ;; only API-key auth resolves these two — see `::current-user-info`.
    [:api-key-id              {:optional true} [:maybe :int]]
    [:api-key-creator-id      {:optional true} [:maybe :int]]
+   [:metabase/authed-oauth-access-token-id {:optional true} [:maybe :int]]
    [:token-exchange?         {:optional true} :boolean]
    [:metabase.server.middleware.offset-paging/limit  {:optional true} [:maybe :int]]
    [:metabase.server.middleware.offset-paging/offset {:optional true} [:maybe :int]]
@@ -131,6 +133,7 @@
                                                 [:v            :int]
                                                 [:uid          :int]
                                                 [:sid          :string]
+                                                [:tid          :int]
                                                 [:exp          :int]
                                                 [:scp          {:optional true} [:sequential :string]]
                                                 [:unr          {:optional true} :boolean]

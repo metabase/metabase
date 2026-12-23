@@ -41,6 +41,7 @@ export const TAG_TYPES = [
   "model-index",
   "notification",
   "oauth-authorization",
+  "oauth-grant",
   "parameter-values",
   "permissions-group",
   "persisted-info",

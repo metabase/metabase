@@ -69,6 +69,7 @@
   host-names
   https-state
   internal-data-app?
+  login-session?
   public?
   referer])
 
