@@ -1,0 +1,57 @@
+## A sandbox and its top sandbox question reference each other, and H2 refuses a delete that cascades into a row the
+## deleted row references. So fk_report_card_sandbox_id sets sandbox_id to null instead of cascading.
+
+databaseChangeLog:
+  - changeSet:
+      id: c7qmdr
+      author: johnswanson
+      comment: Add report_card.sandbox_id, the sandbox that uses a sandbox question
+      changes:
+        - addColumn:
+            tableName: report_card
+            columns:
+              - column:
+                  name: sandbox_id
+                  type: int
+                  remarks: The sandbox that uses this sandbox question; null for every other card, and for a copy no saved sandbox uses yet
+                  constraints:
+                    nullable: true
+
+  - changeSet:
+      id: sqh4xa
+      author: johnswanson
+      comment: Index report_card.sandbox_id
+      changes:
+        - createIndex:
+            tableName: report_card
+            indexName: idx_report_card_sandbox_id
+            columns:
+              - column:
+                  name: sandbox_id
+
+  - changeSet:
+      id: sqk9fb
+      author: johnswanson
+      comment: Reference the sandbox from report_card.sandbox_id, set to null when the sandbox is deleted
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: report_card
+            baseColumnNames: sandbox_id
+            referencedTableName: sandboxes
+            referencedColumnNames: id
+            constraintName: fk_report_card_sandbox_id
+            onDelete: SET NULL
+
+  - changeSet:
+      id: sqn2we
+      author: johnswanson
+      comment: Create the Collection of sandbox questions
+      changes:
+        - sql:
+            sql: >-
+              INSERT INTO collection (name, slug, entity_id, namespace)
+              VALUES ('Sandbox questions', 'sandbox_questions', 'sandboxquestionscolln', 'sandbox-questions')
+      rollback:
+        - sql:
+            sql: >-
+              DELETE FROM collection WHERE namespace = 'sandbox-questions'

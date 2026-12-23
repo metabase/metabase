@@ -4,6 +4,7 @@
   (:require
    [java-time.api :as t]
    [metabase.app-db.core :as app-db]
+   [metabase.collections.models.collection :as collection]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.util :as u]
@@ -182,9 +183,10 @@
   (t2/count :model/Segment))
 
 (mu/defn unarchived-metric-card-count
-  "The number of unarchived metric Cards."
+  "The number of unarchived metric Cards that are not sandbox questions."
   []
-  (t2/count :model/Card :type :metric :archived false))
+  (t2/count :model/Card {:where [:and [:= :type "metric"] [:= :archived false]
+                                 (collection/not-sandbox-question-clause :collection_id)]}))
 
 (defn- count-where
   "The number of rows matching `condition`, zero over no rows."
@@ -268,9 +270,10 @@
   (t2/count :model/TransformRun :start_time [:>= since]))
 
 (mu/defn unarchived-model-count
-  "The number of unarchived model Cards."
+  "The number of unarchived model Cards that are not sandbox questions."
   []
-  (t2/count :model/Card :type :model :archived false))
+  (t2/count :model/Card {:where [:and [:= :type "model"] [:= :archived false]
+                                 (collection/not-sandbox-question-clause :collection_id)]}))
 
 (mu/defn new-embedded-dashboard-count-since
   "The number of unarchived Dashboards with embedding enabled created at or after `since`."

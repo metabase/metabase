@@ -2,6 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.audit-app.pages.queries :as queries]
+   [metabase.collections.core :as collections]
+   [metabase.permissions.core :as perms]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.util :as qp.util]
    [metabase.test :as mt]
@@ -196,3 +198,27 @@
           (is (= 2 (bad-table-total "paging-tie-marker-fg" "last_run_at" "desc")))
           (is (= #{card-a card-b}
                  (set (concat (map first (page 0)) (map first (page 1)))))))))))
+
+(deftest bad-table-omits-sandbox-questions-test
+  (testing "neither an admin nor another user with monitoring permission is shown a failing sandbox question"
+    (mt/test-helpers-set-global-values!
+      (mt/with-premium-features #{:audit-app :advanced-permissions}
+        (mt/with-user-in-groups [monitor-group {:name (mt/random-name)}
+                                 monitor-user  [monitor-group]]
+          (perms/grant-application-permissions! monitor-group :monitoring)
+          (let [failed (fn [card-id]
+                         (merge query-execution-defaults
+                                {:card_id     card-id
+                                 :executor_id (mt/user->id :crowberto)
+                                 :error       "sandbox-question-marker-xyz"}))]
+            (mt/with-temp [:model/Card {sandbox-question :id} {:collection_id (collections/sandbox-questions-collection-id)}
+                           :model/Card {control :id}          {}
+                           :model/QueryExecution _ (failed sandbox-question)
+                           :model/QueryExecution _ (failed control)]
+              (doseq [user [monitor-user :crowberto]]
+                (is (= [control]
+                       (map first (mt/rows (mt/user-http-request
+                                            user :post 202 "dataset"
+                                            {:type :internal
+                                             :fn   (u/qualified-name ::queries/bad-table)
+                                             :args ["sandbox-question-marker-xyz" nil nil]})))))))))))))

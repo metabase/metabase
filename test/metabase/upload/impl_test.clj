@@ -10,6 +10,7 @@
    [flatland.ordered.map :as ordered-map]
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.collections.core :as collections]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.ddl.interface :as ddl.i]
@@ -2514,6 +2515,18 @@
             (is (= [false] (mapv :active (t2/select :model/Table :id (:id table)))))
             (testing "We do not clean up any of the child resources synchronously (yet?)"
               (is (seq (t2/select :model/Field :table_id (:id table)))))))))))
+
+(deftest delete-upload!-leaves-sandbox-questions-test
+  (testing "Deleting an upload and archiving its cards leaves the sandbox questions on it as they are"
+    (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+      (with-upload-table! [table (create-upload-table!)]
+        (mt/with-temp [:model/Card {card-id :id} {:table_id (:id table)}
+                       :model/Card {copy-id :id} {:table_id      (:id table)
+                                                  :collection_id (collections/sandbox-questions-collection-id)}]
+          (upload/delete-upload! table :archive-cards? true)
+          (is (= {card-id true, copy-id false}
+                 (t2/select-pk->fn :archived :model/Card :id [:in [card-id copy-id]])))
+          (is (= [false] (mapv :active (t2/select :model/Table :id (:id table))))))))))
 
 (deftest create-csv-from-really-long-names-test
   (testing "Upload a CSV file with unique column names that get sanitized to the same string"
