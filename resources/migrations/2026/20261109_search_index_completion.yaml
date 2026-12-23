@@ -9,5 +9,5 @@ databaseChangeLog:
             columns:
               - column:
                   name: completed_at
-                  type: ${timestamp_type}
+                  type: ${utc_timestamp_type}
                   remarks: Database time of the last successful population of this index; null if unknown.
