@@ -1,4 +1,4 @@
-(ns metabase-enterprise.workspaces.api.workspace-manager-test
+(ns metabase-enterprise.workspaces.manager.api-test
   "HTTP smoke tests for the workspace-manager API. Permission rules are exercised at the
    model level — see workspace_test.clj and workspace_database_test.clj. These tests just
    verify routing, request/response shape, and that the model-level permission predicates
@@ -6,11 +6,11 @@
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [java-time.api :as t]
-   [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
+   [metabase-enterprise.workspaces.manager.core :as ws]
+   [metabase-enterprise.workspaces.manager.provisioning :as provisioning]
    [metabase-enterprise.workspaces.models.workspace :as workspace]
    [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
-   [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase.config.core :as config]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.test :as mt]
@@ -233,7 +233,7 @@
                 (mt/user-http-request :crowberto :delete 500 (str "ee/workspace-manager/" ws-id))
                 (is (= 2 @destroys)))
               (testing "with force, the workspace is deleted without calling destroy!, and the leftovers are logged"
-                (mt/with-log-messages-for-level [messages [metabase-enterprise.workspaces.provisioning :warn]]
+                (mt/with-log-messages-for-level [messages [metabase-enterprise.workspaces.manager.provisioning :warn]]
                   (mt/user-http-request :crowberto :delete 204 (str "ee/workspace-manager/" ws-id) :force true)
                   (is (= 2 @destroys))
                   (is (some #(re-find #"mb_iso_stub.*stub_user" (:message %)) (messages)))))

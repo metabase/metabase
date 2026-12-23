@@ -31,7 +31,7 @@
   (derive :hook/timestamped?))
 
 ;; a schema change is not progress of a create or delete, so it leaves `updated_at`, the clock of
-;; [[metabase-enterprise.workspaces.core/in-flight-stale-after]], alone
+;; [[metabase-enterprise.workspaces.manager.core/in-flight-stale-after]], alone
 (defmethod mi/non-timestamped-fields :model/WorkspaceDatabase
   [_instance]
   #{:input_schemas})

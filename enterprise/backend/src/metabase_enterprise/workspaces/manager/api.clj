@@ -1,18 +1,19 @@
-(ns metabase-enterprise.workspaces.api.workspace-manager
+(ns metabase-enterprise.workspaces.manager.api
   "EE API endpoints for managing workspaces, served under `/api/ee/workspace-manager`.
    Validation and presentation only — domain logic lives in
-   [[metabase-enterprise.workspaces.core]] and permission predicates live on
+   [[metabase-enterprise.workspaces.manager.core]] and permission predicates live on
    `:model/Workspace` and `:model/WorkspaceDatabase` (see `mi/can-read?`/`can-write?`/`can-create?`)."
   (:require
    [clojure.string :as str]
    [medley.core :as m]
-   [metabase-enterprise.workspaces.config :as ws.config]
-   [metabase-enterprise.workspaces.core :as ws]
+   [metabase-enterprise.workspaces.manager.config :as ws.config]
+   [metabase-enterprise.workspaces.manager.core :as ws]
    [metabase-enterprise.workspaces.models.workspace :as workspace]
    [metabase.api-scope.workspace-manager :as api-scope.workspace-manager]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.macros.scope :as scope]
+   [metabase.api.routes.common :refer [+auth]]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.request.core :as request]
@@ -429,3 +430,7 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
   (api/write-check :model/Workspace id)
   (api/check-404 (ws.config/worktree-workspace id)))
+
+(def ^{:arglists '([request respond raise])} routes
+  "`/api/ee/workspace-manager` routes. Authenticated."
+  (api.macros/ns-handler *ns* +auth))

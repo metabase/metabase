@@ -1,4 +1,4 @@
-(ns metabase-enterprise.workspaces.provisioning
+(ns metabase-enterprise.workspaces.manager.provisioning
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
@@ -68,7 +68,7 @@
 (defn- wsd-lock-key
   "Per-row cluster-lock keyword."
   [workspace-database-id]
-  (keyword "metabase-enterprise.workspaces.provisioning"
+  (keyword "metabase-enterprise.workspaces.manager.provisioning"
            (str "wsd-" workspace-database-id)))
 
 (defn do-with-workspace-database-lock
