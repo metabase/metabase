@@ -1,5 +1,5 @@
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
-import type { CardId } from "metabase-types/api";
+import type { CardId, DashboardId } from "metabase-types/api";
 
 const { H } = cy;
 const { ORDERS_ID } = SAMPLE_DATABASE;
@@ -87,6 +87,79 @@ describe(
           // The count question renders with its sensible default (a scalar)
           // when the custom viz is not allowlisted.
           cy.findByTestId("scalar-container").should("be.visible");
+          cy.findByText("Custom viz rendered successfully").should("not.exist");
+        });
+      });
+    });
+  },
+);
+
+describe(
+  "scenarios > embedding > sdk iframe embedding > custom visualizations in guest embeds",
+  { tags: "@EE" },
+  () => {
+    beforeEach(() => {
+      H.prepareGuestEmbedSdkIframeEmbedTest({
+        onPrepare: () => {
+          cy.request("PUT", "/api/setting", {
+            "csp-img-enabled": true, // csp-img is required to enable custom-viz
+            "custom-viz-enabled": true,
+          });
+          H.addCustomVizPlugin(H.CUSTOM_VIZ_FIXTURE_TGZ);
+
+          // demo-viz expects exactly one row with one numeric column.
+          H.createQuestionAndDashboard({
+            questionDetails: {
+              name: "Custom Viz Guest Question",
+              query: {
+                "source-table": ORDERS_ID,
+                aggregation: [["count"]],
+              },
+              display: H.CUSTOM_VIZ_DISPLAY,
+              enable_embedding: true,
+              embedding_type: "guest-embed",
+            },
+            dashboardDetails: {
+              name: "Custom Viz Guest Dashboard",
+              enable_embedding: true,
+              embedding_type: "guest-embed",
+            },
+          }).then(({ body: { dashboard_id } }) => {
+            cy.wrap(dashboard_id).as("dashboardId");
+          });
+        },
+      });
+    });
+
+    it("renders the custom visualization of a dashboard card signed in the token when the page allows it, and the default visualization when it doesn't", () => {
+      cy.get<DashboardId>("@dashboardId").then(async (dashboardId) => {
+        const token = await H.getSignedJwtForResource({
+          resourceId: dashboardId,
+          resourceType: "dashboard",
+        });
+        const elements = [
+          { component: "metabase-dashboard" as const, attributes: { token } },
+        ];
+
+        H.loadSdkIframeEmbedTestPage({
+          elements,
+          metabaseConfig: {
+            isGuest: true,
+            allowedCustomVisualizations: [H.CUSTOM_VIZ_DISPLAY],
+          },
+        }).within(() => {
+          cy.findByText("Custom viz rendered successfully").should(
+            "be.visible",
+          );
+        });
+
+        cy.log("On a page that doesn't allow it, the default shows");
+        H.loadSdkIframeEmbedTestPage({
+          elements,
+          metabaseConfig: { isGuest: true },
+        }).within(() => {
+          // A dashboard card falls back to a table, not a scalar.
+          cy.findByTestId("table-root").should("be.visible");
           cy.findByText("Custom viz rendered successfully").should("not.exist");
         });
       });

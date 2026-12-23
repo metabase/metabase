@@ -1,4 +1,8 @@
-import { InteractiveQuestion } from "@metabase/embedding-sdk-react";
+import {
+  InteractiveQuestion,
+  StaticDashboard,
+  StaticQuestion,
+} from "@metabase/embedding-sdk-react";
 
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import {
@@ -7,12 +11,17 @@ import {
   CUSTOM_VIZ_IDENTIFIER,
   addCustomVizPlugin,
   createQuestion,
+  createQuestionAndDashboard,
+  getSignedJwtForResource,
 } from "e2e/support/helpers";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import {
+  signInAsAdminAndEnableEmbeddingSdk,
+  signInAsAdminAndSetupGuestEmbedding,
+} from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
-import type { CardId } from "metabase-types/api";
+import type { CardId, DashboardId } from "metabase-types/api";
 
 const { ORDERS_ID } = SAMPLE_DATABASE;
 
@@ -312,6 +321,86 @@ describe("scenarios > embedding-sdk > custom visualizations", () => {
         cy.findByText("Custom viz rendered successfully").should("not.exist");
         cy.findByText("18,760").should("be.visible");
       });
+    });
+  });
+});
+
+describe("scenarios > embedding-sdk > custom visualizations in guest embeds", () => {
+  beforeEach(() => {
+    signInAsAdminAndSetupGuestEmbedding({ token: "bleeding-edge" });
+
+    cy.request("PUT", "/api/setting", {
+      "csp-img-enabled": true, // csp-img is required to enable custom-viz
+      "custom-viz-enabled": true,
+    });
+    addCustomVizPlugin(CUSTOM_VIZ_FIXTURE_TGZ);
+
+    // demo-viz expects exactly one row with one numeric column.
+    createQuestionAndDashboard({
+      questionDetails: {
+        name: "Custom Viz Guest Question",
+        query: {
+          "source-table": ORDERS_ID,
+          aggregation: [["count"]],
+        },
+        display: CUSTOM_VIZ_DISPLAY,
+        enable_embedding: true,
+        embedding_type: "guest-embed",
+      },
+      dashboardDetails: {
+        name: "Custom Viz Guest Dashboard",
+        enable_embedding: true,
+        embedding_type: "guest-embed",
+      },
+    }).then(({ body: { dashboard_id }, questionId }) => {
+      cy.wrap(dashboard_id).as("dashboardId");
+      cy.wrap(questionId).as("questionId");
+    });
+
+    cy.signOut();
+  });
+
+  it("renders the custom visualization in a guest question and a guest dashboard on one page, each with its own token, and the visualization can't read the provider props store", () => {
+    cy.get<CardId>("@questionId").then((questionId) => {
+      cy.get<DashboardId>("@dashboardId").then(async (dashboardId) => {
+        const questionToken = await getSignedJwtForResource({
+          resourceId: questionId,
+          resourceType: "question",
+        });
+        const dashboardToken = await getSignedJwtForResource({
+          resourceId: dashboardId,
+          resourceType: "dashboard",
+        });
+
+        mountSdkContent(
+          <>
+            <StaticQuestion token={questionToken} />
+            <StaticDashboard token={dashboardToken} />
+          </>,
+          {
+            sdkProviderProps: {
+              authConfig: { isGuest: true },
+              allowedCustomVisualizations: [CUSTOM_VIZ_DISPLAY],
+            },
+          },
+        );
+      });
+    });
+
+    getSdkRoot().within(() => {
+      cy.findAllByText("Custom viz rendered successfully").should(
+        "have.length",
+        2,
+      );
+
+      cy.log(
+        "The visualization can't read the provider props store of the page",
+      );
+      cy.findAllByTestId("demo-viz-provider-props-store")
+        .should("have.length", 2)
+        .each(($el) => {
+          expect($el.text()).to.equal("Provider props store: undefined");
+        });
     });
   });
 });
