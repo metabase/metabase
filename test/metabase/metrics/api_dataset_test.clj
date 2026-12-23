@@ -500,19 +500,20 @@
               "(price=1 OR price=2) AND NOT price=1 = price=2 = 59"))))))
 
 (deftest dataset-multiple-filters-test
-  (testing "POST /api/metric/dataset with multiple filters (implicit AND)"
-    (mt/with-temp [:model/Card metric {:name          "Test Metric"
-                                       :type          :metric
-                                       :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-      (let [hydrated  (hydrate-metric (:id metric))
-            price-dim (find-dimension-by-name hydrated "PRICE")]
-        (is (some? price-dim))
-        (let [response (dataset-request {:expression [:metric {:lib/uuid "a"} (:id metric)]
-                                         :filters    [{:lib/uuid "a" :filter [:and {}
-                                                                              [:>= {} [:dimension {} (:id price-dim)] 2]
-                                                                              [:<= {} [:dimension {} (:id price-dim)] 3]]}]})]
-          (is (= "completed" (:status response)))
-          (is (= 72 (first-result response))))))))
+  (testing "POST /api/metric/dataset ANDs separate filter entries for the same metric instance"
+    (mt/with-temp [:model/Card {metric-id :id} {:name          "Test Metric"
+                                                :type          :metric
+                                                :dataset_query (let [mp (mt/metadata-provider)]
+                                                                 (lib/aggregate
+                                                                  (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                                  (lib/count)))}]
+      (let [price-dim (find-dimension-by-name (hydrate-metric metric-id) "PRICE")
+            price     [:dimension {} (:id price-dim)]
+            response  (dataset-request {:expression [:metric {:lib/uuid "a"} metric-id]
+                                        :filters    [{:lib/uuid "a" :filter [:>= {} price 2]}
+                                                     {:lib/uuid "a" :filter [:<= {} price 3]}]})]
+        (is (= "completed" (:status response)))
+        (is (= 72 (first-result response)))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                       Category 6: Projections/Breakouts                                         |
@@ -951,26 +952,43 @@
 (deftest dataset-metric-with-filters-respects-permissions-test
   (testing "POST /api/metric/dataset with filters respects collection permissions"
     (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-temp [:model/Collection collection {}
-                     :model/Card metric {:name          "Protected Metric"
-                                         :type          :metric
-                                         :collection_id (:id collection)
-                                         :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-        ;; Even with filters, permissions should be checked first
-        (is (= "You don't have permissions to do that."
-               (dataset-request-error 403 {:expression [:metric {:lib/uuid "a"} (:id metric)]})))))))
+      (mt/with-temp [:model/Collection {collection-id :id} {}
+                     :model/Card {metric-id :id} {:name          "Protected Metric"
+                                                  :type          :metric
+                                                  :collection_id collection-id
+                                                  :dataset_query (let [mp    (mt/metadata-provider)
+                                                                       table (lib.metadata/table mp (mt/id :venues))]
+                                                                   (lib/aggregate (lib/query mp table) (lib/count)))}]
+        (let [metric     (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
+              price-dim  (find-dimension-by-name metric "PRICE")
+              definition {:expression [:metric {:lib/uuid "a"} metric-id]
+                          :filters    [{:lib/uuid "a" :filter [:= {} [:dimension {} (:id price-dim)] 2]}]}]
+          (is (= 59
+                 (first-result (mt/user-http-request :crowberto :post 202 "metric/dataset" {:definition definition}))))
+          (is (= "You don't have permissions to do that."
+                 (dataset-request-error 403 definition))))))))
 
 (deftest dataset-metric-with-projections-respects-permissions-test
   (testing "POST /api/metric/dataset with projections respects collection permissions"
     (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-temp [:model/Collection collection {}
-                     :model/Card metric {:name          "Protected Metric"
-                                         :type          :metric
-                                         :collection_id (:id collection)
-                                         :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-        ;; Even with projections, permissions should be checked first
-        (is (= "You don't have permissions to do that."
-               (dataset-request-error 403 {:expression [:metric {:lib/uuid "a"} (:id metric)]})))))))
+      (mt/with-temp [:model/Collection {collection-id :id} {}
+                     :model/Card {metric-id :id} {:name          "Protected Metric"
+                                                  :type          :metric
+                                                  :collection_id collection-id
+                                                  :dataset_query (let [mp    (mt/metadata-provider)
+                                                                       table (lib.metadata/table mp (mt/id :venues))]
+                                                                   (lib/aggregate (lib/query mp table) (lib/count)))}]
+        (let [metric     (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
+              price-dim  (find-dimension-by-name metric "PRICE")
+              definition {:expression  [:metric {:lib/uuid "a"} metric-id]
+                          :projections [{:type       :metric
+                                         :id         metric-id
+                                         :lib/uuid   "a"
+                                         :projection [[:dimension {} (:id price-dim)]]}]}]
+          (is (= [[1 22] [2 59] [3 13] [4 6]]
+                 (result-rows (mt/user-http-request :crowberto :post 202 "metric/dataset" {:definition definition}))))
+          (is (= "You don't have permissions to do that."
+                 (dataset-request-error 403 definition))))))))
 
 (deftest dataset-requires-definition-test
   (testing "POST /api/metric/dataset requires definition"

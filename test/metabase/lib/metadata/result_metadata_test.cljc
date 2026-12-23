@@ -566,20 +566,16 @@
                 (infer [:coalesce "bar" [:field (meta/id :venues :name) nil]])))))))
 
 (deftest ^:parallel computed-columns-inference-2
-  (testing "Case"
-    (testing "Uses first available type information"
-      (testing "From a field"
-        (is (=? {:name                       "expr"
-                 ::result-metadata/source    :fields
-                 ::result-metadata/field-ref [:expression "expr"]
-                 :effective-type             :type/Text
-                 :display-name               "expr"
-                 :base-type                  :type/Text}
-                (infer [:coalesce [:field (meta/id :venues :name) nil] "bar"])))
-        (testing "does not contain a field id in its analysis (#17512)"
-          (is (false?
-               (contains? (infer [:coalesce [:field (meta/id :venues :name) nil] "bar"])
-                          :id))))))))
+  (testing "CASE infers its result type from the field branch without leaking its ID (#17512)"
+    (is (=? {:name                       "expr"
+             ::result-metadata/source    :fields
+             ::result-metadata/field-ref [:expression "expr"]
+             :effective-type             :type/Text
+             :display-name               "expr"
+             :base-type                  :type/Text
+             :id                         (symbol "nil #_\"key is not present.\"")}
+            (infer [:case [[[:> [:field (meta/id :venues :price) nil] 2]
+                            [:field (meta/id :venues :name) nil]]]])))))
 
 (deftest ^:parallel computed-columns-inference-2b
   (testing "Case"

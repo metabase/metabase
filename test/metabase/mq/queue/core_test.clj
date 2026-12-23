@@ -29,12 +29,6 @@
         (mq.tu/flush! test-mq)
         (is (= ["test message 1" "test message 2"] @heard-messages))))))
 
-(deftest publish-to-unlistened-queue-test
-  (mq.tu/with-test-mq [_test-mq]
-    (testing "with-queue on a queue with no listener still succeeds"
-      (mq/with-queue :queue/nonexistent [q]
-        (mq/put q "msg")))))
-
 (deftest with-queue-success-test
   (let [heard (atom [])]
     (mq.tu/with-test-mq [test-mq]
@@ -62,9 +56,11 @@
 
 (deftest with-queue-no-listener-test
   (mq.tu/with-test-mq [_test-mq]
-    (testing "with-queue on queue with no listener still succeeds"
-      (mq/with-queue :queue/nonexistent [q]
-        (mq/put q "msg")))))
+    (testing "with-queue on a queue with no listener still succeeds"
+      (is (= :done
+             (mq/with-queue :queue/nonexistent [q]
+               (mq/put q "msg")
+               :done))))))
 
 (deftest double-listen-throws-test
   (mq.tu/with-test-mq [_test-mq]

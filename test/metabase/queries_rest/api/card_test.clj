@@ -4947,53 +4947,50 @@
                  :values_source_config {:values ["BBQ" "Bakery" "Bar"]}}]
                (:parameters card)))))))
 
+(defn- run-pivot-from-model! [column-split]
+  (let [mp          (mt/metadata-provider)
+        orders      (lib.metadata/table mp (mt/id :orders))
+        order-id    (lib.metadata/field mp (mt/id :orders :id))
+        model-query (-> (lib/query mp orders)
+                        (lib/filter (lib/<= order-id 100)))]
+    (mt/with-temp [:model/Card model {:dataset_query model-query
+                                      :type          :model}]
+      (let [mp      (mt/metadata-provider)
+            query   (lib/query mp (lib.metadata/card mp (u/the-id model)))
+            columns (into {} (map (juxt :name identity)) (lib/returned-columns query))
+            query   (-> query
+                        (lib/breakout (columns (mt/format-name "user_id")))
+                        (lib/breakout (columns (mt/format-name "product_id")))
+                        (lib/aggregate (lib/sum (columns (mt/format-name "total")))))]
+        (mt/with-temp [:model/Card card {:dataset_query          query
+                                         :visualization_settings {:pivot_table.column_split column-split
+                                                                  :table.cell_column        "sum"}}]
+          (with-cards-in-readable-collection! [model card]
+            (mt/user-http-request :rasta :post 202 (format "card/pivot/%d/query" (u/the-id card)))))))))
+
 (deftest ^:mb/driver-tests pivot-from-model-test
-  (testing "Pivot options should match fields through models (#35319)"
+  (testing "Pivot row fields match through a model by legacy numeric field reference (#35319)"
     (mt/test-drivers #{:h2 :postgres}
-      (let [user-id (mt/format-name "user_id")
-            total   (mt/format-name "total")]
-        (mt/dataset test-data
-          (testing "visualization_settings references field by id"
-            (mt/with-temp [:model/Card model {:dataset_query (mt/mbql-query orders)
-                                              :type :model}
-                           :model/Card card {:dataset_query
-                                             (mt/mbql-query nil
-                                               {:source-table (str "card__" (u/the-id model))
-                                                :breakout [[:field user-id {:base-type :type/Integer}]]
-                                                :aggregation [[:sum [:field total {:base-type :type/Float}]]]})
-                                             ;; The FE sometimes used a field id instead of field by name - we need
-                                             ;; to handle this
-                                             :visualization_settings {:pivot_table.column_split {:rows    [user-id],
-                                                                                                 :columns [],
-                                                                                                 :values  ["sum"]},
-                                                                      :table.cell_column "sum"}}]
-              (with-cards-in-readable-collection! [model card]
-                (is (=?
-                     {:data {:cols [{:name user-id} {:name "pivot-grouping"} {:name "sum"}]}}
-                     (mt/user-http-request :rasta :post 202 (format "card/pivot/%d/query" (u/the-id card)))))))))))))
+      (mt/dataset test-data
+        (let [result (run-pivot-from-model! {:rows    [[:field (mt/id :orders :user_id) nil]
+                                                       [:field (mt/id :orders :product_id) nil]]
+                                             :columns []
+                                             :values  [[:aggregation 0]]})]
+          (is (= [(mt/format-name "user_id") (mt/format-name "product_id") "pivot-grouping" "sum"]
+                 (mapv :name (mt/cols result))))
+          ;; Detail, user subtotal and grand total, but no product-only subtotal.
+          (is (= #{0 2 3} (into #{} (map #(nth % 2)) (mt/rows result)))))))))
 
 (deftest ^:mb/driver-tests pivot-from-model-test-2
-  (testing "Pivot options should match fields through models (#35319)"
+  (testing "Pivot row fields match through a model by name (#35319)"
     (mt/test-drivers #{:h2 :postgres}
-      (let [user-id (mt/format-name "user_id")
-            total   (mt/format-name "total")]
-        (mt/dataset test-data
-          (testing "visualization_settings references field by name"
-            (mt/with-temp [:model/Card model {:dataset_query (mt/mbql-query orders)
-                                              :type :model}
-                           :model/Card card {:dataset_query
-                                             (mt/mbql-query nil
-                                               {:source-table (str "card__" (u/the-id model))
-                                                :breakout [[:field user-id {:base-type :type/Integer}]]
-                                                :aggregation [[:sum [:field total {:base-type :type/Float}]]]})
-                                             :visualization_settings {:pivot_table.column_split {:rows    [user-id],
-                                                                                                 :columns [],
-                                                                                                 :values  ["sum"]},
-                                                                      :table.cell_column "sum"}}]
-              (with-cards-in-readable-collection! [model card]
-                (is (=?
-                     {:data {:cols [{:name user-id} {:name "pivot-grouping"} {:name "sum"}]}}
-                     (mt/user-http-request :rasta :post 202 (format "card/pivot/%d/query" (u/the-id card)))))))))))))
+      (mt/dataset test-data
+        (let [user-id    (mt/format-name "user_id")
+              product-id (mt/format-name "product_id")
+              result     (run-pivot-from-model! {:rows [user-id product-id], :columns [], :values ["sum"]})]
+          (is (= [user-id product-id "pivot-grouping" "sum"]
+                 (mapv :name (mt/cols result))))
+          (is (= #{0 2 3} (into #{} (map #(nth % 2)) (mt/rows result)))))))))
 
 (defn run-based-on-upload-test!
   "Runs tests for based-on-upload `request` is a function that takes a card and returns a map which may have {:based_on_upload <table-id>}]

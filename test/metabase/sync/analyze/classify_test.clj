@@ -41,31 +41,17 @@
                (:name field)))))))
 
 (deftest ^:parallel fields-to-classify-test-2
-  (testing "Finds previously marked :type/category fields for state"
-    (mt/with-temp [:model/Table table {}
-                   :model/Field _ {:table_id            (u/the-id table)
-                                   :name                "expected"
-                                   :description         "Current fingerprint, not analyzed"
-                                   :fingerprint_version sync.interface/*latest-fingerprint-version*
-                                   :last_analyzed       nil}
-                   :model/Field _ {:table_id            (u/the-id table)
-                                   :name                "not expected 1"
-                                   :description         "Current fingerprint, already analzed"
-                                   :fingerprint_version sync.interface/*latest-fingerprint-version*
-                                   :last_analyzed       #t "2017-08-09"}
-                   :model/Field _ {:table_id            (u/the-id table)
-                                   :name                "not expected 2"
-                                   :description         "Old fingerprint, not analyzed"
-                                   :fingerprint_version (dec sync.interface/*latest-fingerprint-version*)
-                                   :last_analyzed       nil}
-                   :model/Field _ {:table_id            (u/the-id table)
-                                   :name                "not expected 3"
-                                   :description         "Old fingerprint, already analzed"
-                                   :fingerprint_version (dec sync.interface/*latest-fingerprint-version*)
-                                   :last_analyzed       #t "2017-08-09"}]
-      (is (= ["expected"]
-             (for [field (analyze/incomplete-analysis-fields [(u/the-id table)] sync.interface/*latest-fingerprint-version* 0 10)]
-               (:name field)))))))
+  (testing "An existing Category semantic type does not exclude a state field from analysis"
+    (let [version sync.interface/*latest-fingerprint-version*]
+      (mt/with-temp [:model/Table {table-id :id} {}
+                     :model/Field {state-id :id} {:table_id            table-id
+                                                  :name                "state"
+                                                  :base_type           :type/Text
+                                                  :semantic_type       :type/Category
+                                                  :fingerprint_version version
+                                                  :last_analyzed       nil}]
+        (is (=? [{:id state-id :semantic_type :type/Category}]
+                (analyze/incomplete-analysis-fields [table-id] version 0 10)))))))
 
 (deftest classify-fields-for-db!-test
   (testing "We classify decimal fields that have specially handled NaN values"
