@@ -178,12 +178,14 @@
   - A card whose query is the MBQL 4 of an older export over another card, with the database `database/__virtual`,
     does not import, since its Database is not resolved. The test is an `error` when the card is its subject or a
     subject from the archive names it, and `refused` when another query reads it.
-  - SQL can read a column of this instance that is sensitive, retired or inactive. An MBQL query from the archive that
-    itself names archive content cannot name one: the test is an `error` when the query is its subject's, and `refused`
-    when it is that of a card, segment or measure that the subject uses. An MBQL query that names none can name a
-    sensitive or a retired column of its own source table. With one of a joined table, or an inactive one, the test can
-    be `refused`, or the output can lack the column. A card that the subject uses makes the test `refused` too when its
-    result metadata names such a column and also a table that an archive transform writes.
+  - SQL can read a column of this instance that is sensitive, retired or inactive, except through a field filter in SQL
+    from the archive that itself names archive content. An MBQL query from the archive that itself names archive
+    content, or a table that the archive serves, cannot name one either. In both cases the test is an `error` when the
+    query is its subject's, and `refused` when it is that of a card, segment or measure that the subject uses. An MBQL
+    query that names neither can name a sensitive or a retired column of its own source table. With one of a joined
+    table, or an inactive one, the test can be `refused`, or the output can lack the column. A card that the subject
+    uses makes the test `refused` too when its result metadata names such a column and also a table that an archive
+    transform writes.
   - Archive content that a subject uses but that does not import makes its test `refused`, with the import's
     message. Archive content that no subject uses does not affect the results.
   - A segment or measure on a table that neither this instance nor an archive transform has makes the test of a
@@ -195,7 +197,8 @@
   reason that has an `error_code` or for a missing permission, or when ad hoc runs do not run tests of that type. It is
   `missing` when neither the archive nor this instance has the test's subject, or when the archive has no test with an
   entity id of `tests`. It is `error` when the archive's subject does not import, or when the run failed for any other
-  reason. A result that is not `passed` or `failed` has `error`, with a `message`, and for most refusals an
+  reason; but a segment or measure whose definition an import refuses, or a model in SQL with a variable, makes its test
+  `refused`. A result that is not `passed` or `failed` has `error`, with a `message`, and for most refusals an
   `error_code`. The response's top-level `status` is `passed` iff every result is `passed`, so an archive with no tests
   gives `passed`.
 
@@ -216,11 +219,16 @@
     transform the transform tests ran against, up to 30 one-edit mutants of its SQL each run against those tests, in
     memory, and `health` reports which the tests caught, with a diff per mutant and the catch rate. A transform whose
     tests did not all pass, or whose query is not SQL, gets the reason instead. Cards, segments and measures get no
-    health entry. Health starts no run after the first 240 seconds of the request; a transform not measured by then
-    gets the reason `time-budget`. A run in flight then finishes, and nothing limits the tests' own runs but the query
-    timeout of each statement, so the response can still come after a client's 290-second deadline, and that client
-    gets no result. With `health=true`, a 200 response without `health` comes from a server that does not know
-    the parameter."
+    health entry. No bug is planted inside a recursive `WITH`. The database stops a mutant's run of a test after ten
+    times the longest run on the unchanged SQL, at least 5 and at most 30 seconds, and the mutant is `invalid`. After
+    two such mutants no more are planted, unless none was left, and the transform gets the reason `time-budget`. The
+    run on the unchanged SQL, as Metabase's parser writes it, is stopped after 30 seconds, and the transform then gets
+    the reason `control-not-green`. On a database whose driver takes no statement timeout, which is ClickHouse, no bug
+    is planted, and the reason is `mutants-failed`. Health starts no run after the first 240 seconds of the request; a
+    transform not measured by then gets the reason `time-budget` too. A run in flight then finishes, and nothing limits
+    the tests' own runs but the query timeout of each statement, so the response can still come after a client's
+    290-second deadline, and that client gets no result. With `health=true`, a 200 response without `health` comes from
+    a server that does not know the parameter."
   {:multipart true}
   [_route-params
    _query-params

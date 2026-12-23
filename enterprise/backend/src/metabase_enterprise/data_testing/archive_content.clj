@@ -25,6 +25,8 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.measures.schema :as measures.schema]
+   [metabase.segments.schema :as segments.schema]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.protocol :as serialization.protocol]
    [metabase.serialization.protocol.mp :as serialization.mp]
@@ -84,7 +86,10 @@
    db-ids           :- [:map-of :string ::lib.schema.id/database]]
   (let [ids        (iterate dec (long Integer/MAX_VALUE))
         entity-ks  (sort (keys entities))
-        targets    (into [] (comp (filter #(string? (:database %))) (distinct)) targets)
+        ;; Two transforms can write one table with targets that differ otherwise, as one of them is incremental.
+        targets    (into []
+                         (comp (filter #(string? (:database %))) (m/distinct-by (juxt :database :schema :name)))
+                         targets)
         table-ids  (drop (count entity-ks) ids)
         column-ids (drop (count targets) table-ids)
         columns    (mapv #(get columns-by-table [(:schema %) (:name %)] []) targets)]
@@ -216,6 +221,35 @@
   (serialization/check-entity model (serialization/external-entity model (first (serialization/loaded-entities
                                                                                  model [entity])))))
 
+(defn- importable?
+  "Whether an import takes `query`, its references resolved, as that of the archive's `entity`, of `model`: a segment's
+  or measure's definition fits its schema, and a model written in SQL has no variable."
+  [model entity query]
+  (case model
+    :model/Measure (mr/validate ::measures.schema/measure.definition (lib-be/normalize-query query))
+    :model/Segment (mr/validate ::segments.schema/segment.definition (lib-be/normalize-query query))
+    :model/Card    (let [tags (:template-tags (lib-be/query-first-stage query))]
+                     (or (not= :model (card-type entity))
+                         (every? #(#{:card :snippet} (keyword (:type %))) (if (map? tags) (vals tags) tags))))))
+
+(defn- check-importable
+  "Throw a typed refusal unless `query` is [[importable?]]: one that is not can still compile, and a test of it pass."
+  [model entity query]
+  (when-not (importable? model entity query)
+    (throw (data-testing.errors/ex
+            ::data-testing.errors/uncompilable-subject
+            (case model
+              :model/Measure
+              (tru "The archive''s measure {0} cannot be imported. The definition of a measure has one stage, on a table, with exactly one aggregation, which uses no metric, and nothing else."
+                   (pr-str (:name entity)))
+              :model/Segment
+              (tru "The archive''s segment {0} cannot be imported. The definition of a segment has one stage, on a table, with at least one filter, and no joins, expressions, breakouts, aggregations, sorting or limit."
+                   (pr-str (:name entity)))
+              :model/Card
+              (tru "The archive''s model {0} cannot be imported. A model made from a SQL question cannot have a variable or field filter."
+                   (pr-str (:name entity))))
+            {}))))
+
 (defn- imported
   "The lib metadata of the archive's `entity` of `model`, with `id`, its references imported with `store`, but for those
   of a card's `:result_metadata`, imported with `metadata-store`."
@@ -225,6 +259,7 @@
     (case model
       :model/Card
       (let [query (column :dataset_query)]
+        (check-importable model entity query)
         (cond-> {:lib/type      :metadata/card
                  :id            id
                  :entity-id     (:entity_id entity)
@@ -238,6 +273,7 @@
 
       (:model/Measure :model/Segment)
       (let [definition (column :definition)]
+        (check-importable model entity definition)
         {:lib/type   (if (= model :model/Measure) :metadata/measure :metadata/segment)
          :id         id
          :name       (:name entity)
@@ -329,6 +365,21 @@
       (transact [_ opts f]
         (serialization.protocol/transact app-db opts f)))))
 
+(defn- remembering
+  "`store` for one request, which looks up the same references of a model once: many cards of an archive can name one
+  table or segment, and each is imported by itself."
+  [store]
+  (let [look-up (memoize (partial serialization.protocol/select-by-refs store))]
+    (reify serialization.protocol/Store
+      (select-by-refs [_ model refs columns]
+        (look-up model refs columns))
+      (select-by-pks [_ model pks columns]
+        (serialization.protocol/select-by-pks store model pks columns))
+      (select-by-parent-pks [_ model parent-pks columns]
+        (serialization.protocol/select-by-parent-pks store model parent-pks columns))
+      (transact [_ opts f]
+        (serialization.protocol/transact store opts f)))))
+
 (defn- content-provider
   "A metadata provider of the archive's content in `content` for queries of the Database `database`, each imported when
   first read. Its query is imported with `store` when it names archive content, and so is its result metadata when that
@@ -395,7 +446,7 @@
   (let [instance (lib-be/application-database-metadata-provider (:id database))
         tables   (lib/composed-metadata-provider (targets-provider content database) instance)
         table-id #(first (serialization/column-ids (serialization.mp/import-store tables) :model/Table [%] {}))
-        store    (serialization.mp/import-store tables (content-store content table-id))
+        store    (remembering (serialization.mp/import-store tables (content-store content table-id)))
         on-inst  (instance-store content (:name database))]
     {:provider    (lib/composed-metadata-provider (content-provider content database store on-inst)
                                                   (without-query-providers tables))
@@ -442,6 +493,7 @@
          :or   {on-instance serialization/app-db-store}} (some-> database provider-and-store-of)
         store       (if (and store (uses-content? content (get entity query-key))) store on-instance)
         query       (first (import-column store model query-key [read-entity]))
+        _           (check-importable model read-entity query)
         query       (cond->> query provider (lib/query provider))]
     {:subject       (cond-> {:id        (get-in content [:entities [model (:entity_id entity)] :id])
                              :name      (:name read-entity)

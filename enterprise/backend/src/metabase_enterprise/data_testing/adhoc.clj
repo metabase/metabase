@@ -195,6 +195,11 @@
                         :else          {:from nil})]))
           eids)))
 
+(defn- subject-refusal
+  "The refusal that `e` is for a test of `test-model`, or nil when it is no typed refusal."
+  [test-model e]
+  (data-testing.errors/refusal-error (:test-type (data-testing.models/saved-test-spec test-model)) e))
+
 (mu/defn- checked-query-subject :- ::query-subject
   "`subject`, from `from`, of a test of `test-model`; or why its test is refused, when its `check-testable` refuses it
   as it refuses a saved test of it. `active-table?` says whether a table its query may read is active."
@@ -209,15 +214,14 @@
       (catch InterruptedException e
         (throw e))
       (catch Exception e
-        (if-let [refusal (data-testing.errors/refusal-error
-                          (:test-type (data-testing.models/saved-test-spec test-model)) e)]
+        (if-let [refusal (subject-refusal test-model e)]
           {:from from :refusal refusal}
           (throw e))))))
 
 (mu/defn- archive-query-subject :- ::query-subject
   "The subject of a test of `test-model` that names the archive's card, segment or measure `entity`, or why it has
   none: it names a Database by a name that two or more Databases on this instance share, of the names in `shared`, or
-  it does not import. Its query resolves against the archive `content` first (see
+  it does not import, which refuses its test when its definition is why. Its query resolves against the archive `content` first (see
   [[data-testing.archive-content/query-subject]])."
   [test-model         :- :keyword
    entity             :- :map
@@ -238,7 +242,9 @@
         (catch InterruptedException e
           (throw e))
         (catch Exception e
-          {:from :archive :error (or (ex-message e) (str e))})))))
+          (if-let [refusal (subject-refusal test-model e)]
+            {:from :archive :refusal refusal}
+            {:from :archive :error (or (ex-message e) (str e))}))))))
 
 (mu/defn- query-subjects :- [:map-of :string ::query-subject]
   "The subject of each of the entity ids `eids` that tests of `test-model` name: the archive's card, segment or measure
@@ -289,7 +295,7 @@
    privilege-verdicts :- (ms/InstanceOfClass clojure.lang.Atom)]
   (try
     (let [result (data-testing.runner/run-adhoc-test! test-type subject (test-definition entity fixtures)
-                                                      privilege-verdicts)]
+                                                      privilege-verdicts {})]
       {:status (:status result) :result result})
     (catch InterruptedException e
       (throw e))

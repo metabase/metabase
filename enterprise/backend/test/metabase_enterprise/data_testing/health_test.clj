@@ -1,7 +1,8 @@
 (ns metabase-enterprise.data-testing.health-test
   (:require
+   [clojure.core.async :as a]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing use-fixtures]]
+   [clojure.test :refer [are deftest is testing use-fixtures]]
    [java-time.api :as t]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.executor :as data-testing.executor]
@@ -9,14 +10,19 @@
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
+   [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
+   [metabase.util :as u]
    [metabase.util.compress :as u.compress]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.yaml :as yaml]))
+   [metabase.util.yaml :as yaml])
+  (:import
+   (java.sql Connection)))
 
 (set! *warn-on-reflection* true)
 
@@ -72,26 +78,38 @@
 
 ;;; ------------------------------------------- Health against a warehouse -------------------------------------------
 
+(defn- people-transform
+  "A transform with the SQL `sql`."
+  [sql]
+  {:name   "People"
+   :source {:type :query :query (lib/native-query (mt/metadata-provider) sql)}
+   :target {:type     "table"
+            :database (mt/id)
+            :schema   (:schema (data-testing.test-util/table-ref :people))
+            :name     "health_people"}})
+
+(defn- people-test
+  "The definition of a test that gives `people` the rows `rows` and has `expectations`."
+  [rows expectations]
+  {:inputs       [{:table   (data-testing.test-util/table-ref :people)
+                   :format  :rows
+                   :columns (data-testing.test-util/id+name)
+                   :rows    rows}]
+   :expectations expectations})
+
 (defn- subject-health!
-  "The health of a transform with the SQL `sql`, whose one test gives `people` the rows `rows` and has `expectations`."
+  "The health of a transform with the SQL `sql`, whose one test is a [[people-test]] of `rows` and `expectations`."
   [sql rows expectations]
-  (let [table (data-testing.test-util/table-ref :people)]
-    (mt/with-test-user :crowberto
-      (data-testing.health/measure!
-       {:entity_id "healthPeople000000001" :name "People" :from :instance}
-       {:name   "People"
-        :source {:type :query :query (lib/native-query (mt/metadata-provider) sql)}
-        :target {:type "table" :database (mt/id) :schema (:schema table) :name "health_people"}}
-       [{:entity_id  "healthTest00000000001"
-         :name       "a test"
-         :passed?    true
-         :definition {:inputs       [{:table   table
-                                      :format  :rows
-                                      :columns (data-testing.test-util/id+name)
-                                      :rows    rows}]
-                      :expectations expectations}}]
-       (atom {})
-       (t/plus (t/instant) (t/hours 1))))))
+  (mt/with-test-user :crowberto
+    (data-testing.health/measure!
+     {:entity_id "healthPeople000000001" :name "People" :from :instance}
+     (people-transform sql)
+     [{:entity_id  "healthTest00000000001"
+       :name       "a test"
+       :passed?    true
+       :definition (people-test rows expectations)}]
+     (atom {})
+     (t/plus (t/instant) (t/hours 1)))))
 
 (defn- named-people-sql
   "SQL that keeps the people with an id over 1 and a name. It has 7 mutants."
@@ -125,14 +143,91 @@
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (let [run-adhoc-test! (dynamic-redefs/original-fn #'data-testing.runner/run-adhoc-test!)]
           (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test!
-                                      (fn [subject-type subject definition verdicts]
+                                      (fn [subject-type subject definition verdicts options]
                                         ;; Only the `drop-where` mutant has no WHERE.
                                         (let [sql (lib/raw-native-query (get-in subject [:source :query]))]
                                           (when-not (str/includes? sql "WHERE")
                                             (throw (ex-info "refused" {}))))
-                                        (run-adhoc-test! subject-type subject definition verdicts))]
+                                        (run-adhoc-test! subject-type subject definition verdicts options))]
             (is (=? {:mutants 7 :killed 4 :survived 2 :invalid 1 :catch_rate (double 2/3)}
                     (named-people-health!)))))))))
+
+(deftest run-time-limit-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+      (with-redefs [data-testing.health/run-limit-seconds {:min 1, :max 1}]
+        (let [;; As a product instead of a quotient, a series has a billion rows.
+              series  " AND (SELECT COUNT(*) FROM generate_series(1, 100000 / 10000) AS g) > 5"
+              sleeps  (str (named-people-sql) " AND (SELECT COUNT(*) FROM (SELECT pg_sleep(1.5)) AS s) = 1")
+              rows    [{"id" 2 "name" "Bob"} {"id" 3 "name" nil}]
+              health! (fn [sql] (subject-health! sql rows [(only-bob)]))]
+          (testing "the database stops a mutant that hardly ends, which is invalid and says why"
+            (let [{:keys [status results]} (health! (str (named-people-sql) series))
+                  slow                     (filter #(re-find #"time limit of 1 second" (get-in % [:error :message] ""))
+                                                   results)]
+              (is (= :measured status))
+              (is (=? [{:operator "arithmetic-swap" :verdict :invalid}] slow))))
+          (testing "after two of them no more mutants run, and the subject is not measured"
+            (is (=? {:status :not_measured
+                     :reason {:code "time-budget" :message #"With 2 of the planted bugs, .* time limit of 1 second.*"}}
+                    (health! (str (named-people-sql) series series)))))
+          (testing "the limit is one for the run: a statement after the one that it stops does not start"
+            (let [sleeps (fn [n]
+                           {:type :empty
+                            :name n
+                            :sql  "SELECT 1 WHERE (SELECT COUNT(*) FROM (SELECT pg_sleep(4)) AS s) = 0"})
+                  timer  (u/start-timer)]
+              (is (=? {:status :not_measured
+                       :reason {:code "control-not-green" :message #"(?s).*reached the time limit of 1 second.*"}}
+                      (subject-health! (named-people-sql) rows [(sleeps "first") (sleeps "second")])))
+              (is (< (u/since-ms timer) 3500))))
+          (testing "SQL that is slow without an edit is not measured, for that reason"
+            (is (=? {:status :not_measured
+                     :reason {:code "control-not-green" :message #"(?s).*reached the time limit of 1 second.*"}}
+                    (health! sleeps))))
+          (testing "a test's own run, on the same pool of connections, has no such limit"
+            (is (=? {:status :passed}
+                    (mt/with-test-user :crowberto
+                      (data-testing.runner/run-adhoc-test! :transform
+                                                           (people-transform sleeps)
+                                                           (people-test rows [(only-bob)])
+                                                           (atom {})
+                                                           {}))))))))))
+
+(deftest database-that-cannot-stop-a-run-is-not-measured-test
+  (testing "no run of health starts on a database whose driver takes no statement timeout, as ClickHouse's"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [supports? (dynamic-redefs/original-fn #'driver.u/supports?)]
+          (mt/with-dynamic-fn-redefs [driver.u/supports? (fn [driver feature database]
+                                                           (and (not= :jdbc/set-query-timeout feature)
+                                                                (supports? driver feature database)))
+                                      data-testing.runner/run-adhoc-test! (fn [& _] (throw (AssertionError. "a run")))]
+            (is (=? {:status :not_measured
+                     :reason {:code "mutants-failed" :message #".* cannot be sure to stop a query .*"}}
+                    (named-people-health!)))))))))
+
+(deftest no-statement-starts-after-a-cancel-test
+  (testing (str "once a run is canceled, no statement but a drop reaches the connection: a cancel misses one that has "
+                "not begun")
+    (let [canceled (doto (a/promise-chan) (a/put! ::stop))
+          ;; Throws an UnsupportedOperationException for any use.
+          conn     (proxy [Connection] [])
+          query    {:query "SELECT 1" :params []}]
+      (binding [qp.pipeline/*canceled-chan* canceled]
+        (are [run] (thrown-with-msg? Exception #"stopped before this statement" run)
+          (data-testing.executor/create-temp-table! :postgres conn "t" query)
+          (data-testing.executor/execute! :postgres conn query)
+          (data-testing.executor/table-columns :postgres conn "t")
+          (data-testing.executor/run-query :postgres conn ["SELECT 1" []] 1))))))
+
+(deftest ^:parallel mutant-time-limit-follows-the-control-run-test
+  (testing "a mutant's run gets ten times the longest control run, at least 5 and at most 30 seconds"
+    (are [durations seconds] (= seconds (#'data-testing.health/mutant-limit-seconds
+                                         (for [ms durations] [(test-named "a") {:status :passed :duration-ms ms}])))
+      [40.5]         5
+      [100 1210 300] 13
+      [9000]         30)))
 
 (deftest enumerated-counts-edits-over-the-cap-test
   (testing "`:enumerated` counts every edit of the SQL, also those over the cap"
@@ -251,7 +346,7 @@
                                                   {:name "share named" :status :error :error {:message "division by zero"}}
                                                   {:name "no nulls" :status :passed}]})]
       (is (= {:status :failed :expectations ["only Bob"]}
-             (#'data-testing.health/outcome! {} {} (atom {})))))))
+             (dissoc (#'data-testing.health/outcome! {} {} (atom {}) 30) :duration-ms))))))
 
 (deftest refused-control-run-reason-test
   (testing "the reason of a control run that is not green says whether a test failed or ended in an error"

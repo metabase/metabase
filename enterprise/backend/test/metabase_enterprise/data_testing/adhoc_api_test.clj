@@ -25,6 +25,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
+   [metabase.util :as u]
    [metabase.util.compress :as u.compress]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
@@ -1183,7 +1184,7 @@
             (testing "by an ad hoc run"
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"check-readable reached"
                                     (data-testing.runner/run-adhoc-test! :transform transform definition
-                                                                         (atom {})))))))))))
+                                                                         (atom {}) {}))))))))))
 
 ;;; ------------------------------- content that only the archive holds -------------------------------
 
@@ -1653,6 +1654,113 @@
         (testing "saves nothing, and leaves the metadata as it was"
           (is (= before (counts)))
           (is (= meta (metadata-rows))))))))
+
+(deftest adhoc-run-unimportable-definition-test
+  (testing (str "a segment or measure of the archive whose definition an import refuses makes its own test refused, and "
+                "that of a transform that reads it")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl  (:name (data-testing.test-util/table-ref :people))
+              id          (people-ref people-tbl "id")
+              named       ["not-null" {} (people-ref people-tbl "name")]
+              on-people   (fn [stage] (mbql-stage (assoc stage :source-table (people-ref))))
+              two-stages  (fn [stage] (update (on-people stage) :stages conj {:lib/type "mbql.stage/mbql"}))
+              measure     #"The archive's measure \"adhocUnimportable0001\" cannot be imported\. .* exactly one aggregation, .*"
+              segment     #"The archive's segment \"adhocUnimportable0001\" cannot be imported\. .* at least one filter, .*"
+              eid         "adhocUnimportable0001"
+              any-output  {:type "empty" :name "any output" :sql "SELECT 1 WHERE 1 = 0"}
+              run         (fn [model definition]
+                            (let [{:keys [results]}
+                                  (post-archive
+                                   :crowberto 200
+                                   {"databases/d/content.yaml" (definition-entity model eid definition)
+                                    "collections/transforms/reader.yaml"
+                                    (query-transform "adhocUnimportReader01" "adhoc_unimportable"
+                                                     (on-people (if (= "Measure" model)
+                                                                  {:aggregation [["measure" {} eid]]}
+                                                                  {:fields [id] :filters [["segment" {} eid]]})))
+                                    "collections/tests/reader.yaml"
+                                    (test-entity "adhocUnimportReadTst1" "adhocUnimportReader01"
+                                                 [(people-with-a-nameless)] [any-output])
+                                    "collections/tests/subject.yaml"
+                                    (subject-test (str model "Test") (keyword (str (u/lower-case-en model) "_id"))
+                                                  "adhocUnimportSubjTst1" eid [(people-with-a-nameless)] [any-output])})]
+                              (mapv #(result-for results (str "collections/tests/" % ".yaml")) ["subject" "reader"])))]
+          (testing "control: a definition that an import takes"
+            (is (=? [{:status "passed"} {:status "passed"}]
+                    (run "Measure" (on-people {:aggregation [["count" {}]]}))))
+            (is (=? [{:status "passed"} {:status "passed"}]
+                    (run "Segment" (on-people {:filters [named]})))))
+          (doseq [[case-name model definition message]
+                  [["a measure with a filter"            "Measure" (on-people {:aggregation [["count" {}]] :filters [named]}) measure]
+                   ["a measure with two aggregations"    "Measure" (on-people {:aggregation [["count" {}] ["max" {} id]]}) measure]
+                   ["a measure with a breakout"          "Measure" (on-people {:aggregation [["count" {}]] :breakout [id]}) measure]
+                   ["a segment with an aggregation"      "Segment" (on-people {:filters [named] :aggregation [["count" {}]]}) segment]
+                   ["a segment with two stages"          "Segment" (two-stages {:filters [named]}) segment]
+                   ["a segment without a filter"         "Segment" (on-people {}) segment]]]
+            (testing case-name
+              (is (=? [{:status "refused"
+                        :error  {:error_code (str (u/lower-case-en model) "-test.uncompilable-subject") :message message}}
+                       {:status "refused"
+                        :error  {:error_code "transform-test.uncompilable-subject" :message message}}]
+                      (run model definition))))))))))
+
+(deftest adhoc-run-unimportable-model-test
+  (testing (str "a model of the archive written in SQL with a variable, which an import refuses, makes its own test "
+                "refused, and that of a transform that reads it; the same SQL as a question does not")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [eid     "adhocVariableModel001"
+              query   {:lib/type "mbql/query"
+                       :database (:name (mt/db))
+                       :stages   [{:lib/type      "mbql.stage/native"
+                                   :native        (str "SELECT id, name FROM "
+                                                       (data-testing.test-util/qualified :people)
+                                                       " WHERE name = {{n}}")
+                                   :template-tags {"n" {:type         "text"
+                                                        :id           "3c5b5a5e-0000-4000-8000-000000000001"
+                                                        :name         "n"
+                                                        :display-name "N"
+                                                        :default      "Ann"}}}]}
+              run     (fn [card-type]
+                        (let [{:keys [results]}
+                              (post-archive
+                               :crowberto 200
+                               {"collections/c/card.yaml" (card-entity eid card-type query)
+                                "collections/transforms/reader.yaml"
+                                (query-transform "adhocVariableReader01" "adhoc_variable" (mbql-stage {:source-card eid}))
+                                "collections/tests/reader.yaml"
+                                (test-entity "adhocVariableReadTst1" "adhocVariableReader01"
+                                             [(people-with-a-nameless)] [(only-ann)])
+                                "collections/tests/card.yaml"
+                                (subject-test "CardTest" :card_id "adhocVariableCardTst1" eid
+                                              [(people-with-a-nameless)] [(only-ann)])})]
+                          (mapv #(result-for results (str "collections/tests/" % ".yaml")) ["card" "reader"])))
+              refused {:status "refused"
+                       :error  {:message #"The archive's model \"adhocVariableModel001\" cannot be imported\. .* variable .*"}}]
+          (is (=? [{:status "passed"} {:status "passed"}] (run "question")))
+          (is (=? [refused refused] (run "model"))))))))
+
+(deftest adhoc-run-two-transforms-write-one-table-test
+  (testing "a table that two archive transforms write, with targets that differ in more than its name, is served once"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [writer  (fn [eid] (query-transform eid "adhoc_named" (:query (:source (transform-entity)))))
+              archive (assoc (archive-content-archive
+                              {"reader" {:files {}
+                                         :query (mbql-stage (named-people-stage "adhoc_named"))
+                                         :test  [[(people-with-a-nameless "adhoc_named")] [(only-ann)]]}})
+                             "collections/transforms/full.yaml"
+                             (writer "adhocWritesFull000001")
+                             "collections/transforms/incremental.yaml"
+                             (-> (writer "adhocWritesIncrement1")
+                                 (assoc-in [:source :source-incremental-strategy]
+                                           {:type "checkpoint" :checkpoint-filter-field-id (conj (people-ref) "id")})
+                                 (update :target assoc
+                                         :type "table-incremental"
+                                         :target-incremental-strategy {:type "append"})))]
+          (is (=? {:results [{:status "passed"}]}
+                  (post-archive :crowberto 200 archive))))))))
 
 (deftest adhoc-run-now-is-the-current-time-test
   (testing "a transform's relative date filter is relative to the `now` of the archive test"
@@ -2700,7 +2808,8 @@
           (range n))))
 
 (deftest adhoc-run-statements-do-not-grow-with-archive-cards-test
-  (testing "the imports of a run send as many app-DB statements for 60 tests over 60 archive cards as for 5 over 5"
+  (testing (str "the imports of a run send as many app-DB statements for 60 tests over 60 archive cards as for 14 over "
+                "14, which name the same columns")
     (mt/test-driver :postgres
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
         (let [import-column (dynamic-redefs/original-fn #'data-testing.archive-content/import-column)
@@ -2711,21 +2820,33 @@
                                 (let [imported (apply import-column args)]
                                   (swap! statements + (call-count))
                                   imported)))
-              run           (fn [n subject]
+              ;; The questions then name archive content themselves.
+              with-segment  (fn [files]
+                              (assoc (update-vals files #(cond-> %
+                                                           (= "question" (:type %))
+                                                           (assoc-in [:dataset_query :stages 0 :filters]
+                                                                     [["segment" {} "adhocCountedSegment01"]])))
+                                     "databases/d/segment.yaml"
+                                     (definition-entity "Segment" "adhocCountedSegment01"
+                                       (mbql-stage {:source-table (people-ref)
+                                                    :filters      [["not-null" {} ["field" {} (conj (people-ref) "name")]]]}))))
+              run           (fn [n subject edit-files]
                               (reset! statements 0)
                               (let [response (mt/with-dynamic-fn-redefs
                                                [data-testing.archive-content/import-column counted]
-                                               (post-archive :crowberto 200 (cards-with-tests n subject)))]
+                                               (post-archive :crowberto 200 (edit-files (cards-with-tests n subject))))]
                                 {:statuses   (frequencies (map :status (:results response)))
                                  :statements @statements}))]
-          (doseq [subject [:card :transform]]
-            (testing (str "a test of a " (name subject))
-              (run 1 subject)
-              (let [five (run 5 subject)]
+          (doseq [[case-name subject edit-files] [["a card" :card identity]
+                                                  ["a transform" :transform identity]
+                                                  ["a card that uses an archive segment" :card with-segment]]]
+            (testing (str "a test of " case-name)
+              (run 1 subject edit-files)
+              (let [few (run 14 subject edit-files)]
                 (testing "premise: the tests ran, and the imports sent statements"
-                  (is (=? {:statuses {"passed" 5} :statements pos?} five)))
-                (is (= (assoc five :statuses {"passed" 60})
-                       (run 60 subject)))))))))))
+                  (is (=? {:statuses {"passed" 14} :statements pos?} few)))
+                (is (= (assoc few :statuses {"passed" 60})
+                       (run 60 subject edit-files)))))))))))
 
 (deftest instance-store-answers-as-the-app-db-store-test
   (testing (str "the store that looks up at once what the archive names in a Database answers as the app DB store, also for "

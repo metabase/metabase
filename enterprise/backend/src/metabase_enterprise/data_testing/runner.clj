@@ -57,6 +57,7 @@
    [metabase.database-routing.core :as database-routing]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.metadata :as lib.metadata]
@@ -66,6 +67,7 @@
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-permissions.core :as query-perms]
+   [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.sql-parsing.core :as sql-parsing]
    [metabase.sql-tools.core :as sql-tools]
@@ -74,7 +76,9 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli.schema :as ms])
+  (:import
+   (clojure.core.async.impl.channels ManyToManyChannel)))
 
 (set! *warn-on-reflection* true)
 
@@ -92,6 +96,12 @@
 (mr/def ::labels
   "The table the author wrote for each temp table of the run."
   [:map-of :string :string])
+
+(mr/def ::run-limit
+  "What stops a run in the database: a value on the promise channel `:canceled-chan`, which comes after `:seconds`."
+  [:map {:closed true}
+   [:canceled-chan (ms/InstanceOfClass ManyToManyChannel)]
+   [:seconds       ms/PositiveInt]])
 
 (mr/def ::plan
   "What [[validated-plan]] hands the run that follows it."
@@ -658,25 +668,33 @@
 
 (mu/defn- execute-plan! :- ::data-testing.schema/run-result
   "Run the subject of `plan` on one connection: create the input temp tables, run the subject into its output temp
-  table or run its write statement, check `expectations`, and drop the temp tables on exit."
+  table or run its write statement, check `expectations`, and drop the temp tables on exit. With `limit`, a value on its
+  `:canceled-chan`, a promise channel, stops the statement that runs, and no other but the drops starts. The database
+  also stops each statement after its `:seconds`."
   [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
    :- ::plan
-   expectations :- ::data-testing.schema/expectations]
+   expectations                    :- ::data-testing.schema/expectations
+   {:keys [canceled-chan seconds]} :- [:maybe ::run-limit]]
   (driver/do-with-test-connection
    driver database
    (fn [conn]
      (try
-       (create-inputs! driver conn input->table input->query labels)
-       (if writes?
-         (run-subject! labels #(data-testing.executor/execute! driver conn compiled))
-         (create-output! driver conn output-table compiled labels))
-       (let [results (check-expectations driver conn
-                                         {:driver       driver
-                                          :output-table output-table}
-                                         expectations expectation->query labels)]
-         {:status       (if (every? #(= :passed (:status %)) results) :passed :failed)
-          :expectations results
-          :tables       labels})
+       ;; The driver cancels a running statement when the channel gets a value. The timeout is for a statement that
+       ;; starts at that very moment, which a cancel can miss. It is bound here, on a connection at hand, since a
+       ;; connection pool made inside the binding would keep it.
+       (binding [qp.pipeline/*canceled-chan*        (or canceled-chan qp.pipeline/*canceled-chan*)
+                 driver.settings/*query-timeout-ms* (if seconds (* 1000 seconds) driver.settings/*query-timeout-ms*)]
+         (create-inputs! driver conn input->table input->query labels)
+         (if writes?
+           (run-subject! labels #(data-testing.executor/execute! driver conn compiled))
+           (create-output! driver conn output-table compiled labels))
+         (let [results (check-expectations driver conn
+                                           {:driver       driver
+                                            :output-table output-table}
+                                           expectations expectation->query labels)]
+           {:status       (if (every? #(= :passed (:status %)) results) :passed :failed)
+            :expectations results
+            :tables       labels}))
        (finally
          (doseq [table (cond->> (vals input->table) output-table (cons output-table))]
            (data-testing.executor/drop-temp-table! driver conn table)))))))
@@ -685,16 +703,19 @@
   "Run a test with `definition` against `subject`, a `subject-type`, as [[run-test!]] runs a saved test, and return
   each expectation's result. Records nothing and sends no event. `privilege-verdicts` caches each Database's
   table-privilege verdict: pass one atom to all the runs of a batch, so that each Database's privileges are read once.
+  With `:limit`, the database stops the run as [[execute-plan!]] says.
 
   Throws as [[run-test!]] does."
   [subject-type       :- ::data-testing.subject/subject-type
    subject            :- ::data-testing.subject/subject
    definition         :- ::definition
-   privilege-verdicts :- (ms/InstanceOfClass clojure.lang.Atom)]
+   privilege-verdicts :- (ms/InstanceOfClass clojure.lang.Atom)
+   {:keys [limit]}    :- [:map {:closed true} [:limit {:optional true} ::run-limit]]]
   (execute-plan! (validated-plan subject-type subject definition run-checks
                                  {:check-setup?       true
                                   :privilege-verdicts privilege-verdicts})
-                 (:expectations definition)))
+                 (:expectations definition)
+                 limit))
 
 (mu/defn run-test! :- ::data-testing.schema/run-result
   "Run `saved-test` against `subject`, a `subject-type`, and return each expectation's result. Records the run and
@@ -741,7 +762,7 @@
      (try
        (when on-start
          (on-start run-id))
-       (let [result (execute-plan! plan expectations)]
+       (let [result (execute-plan! plan expectations nil)]
          (reset! final-status (:status result))
          (reset! stored result)
          result)
