@@ -162,7 +162,8 @@
 
 (defn do-with-run
   "Run `thunk` synchronously with a deadline and return its result.
-  Return `{:acquired? false}` if this process is already running a rebuild for the same application database and engine.
+  Return `{:acquired? false}` if this process is already running a rebuild with the same `identity`.
+  That is a map with at least an `:engine`.
   The local slot stays occupied until `thunk` returns or throws, including any cleanup it performs."
   [identity thunk]
   (if (mc/with-slot-lock active-runs
