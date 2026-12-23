@@ -150,7 +150,7 @@ function getAggregationKey(
   return isComparable ? key : null;
 }
 
-function getOptionsKey(options: object) {
+function getOptionsKey(options: Readonly<Record<string, unknown>>) {
   return Object.entries(options)
     .filter(([key]) => key !== "base-type" && key !== "effective-type")
     .sort(([a], [b]) => a.localeCompare(b));

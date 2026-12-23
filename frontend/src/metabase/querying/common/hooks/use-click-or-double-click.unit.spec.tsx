@@ -19,7 +19,7 @@ describe("useClickOrDoubleClick", () => {
   afterEach(() => jest.useRealTimers());
 
   it("calls back after the double-click delay for a mouse click, and at once for a keyboard click", () => {
-    const onClick = jest.fn();
+    const onClick = jest.fn<void, []>();
     render(<Chip onClick={onClick} />);
 
     fireEvent.click(screen.getByText("Name"), { detail: 1 });
@@ -33,7 +33,7 @@ describe("useClickOrDoubleClick", () => {
   });
 
   it("doesn't call back for a double-click or a click from a portal", () => {
-    const onClick = jest.fn();
+    const onClick = jest.fn<void, []>();
     render(<Chip onClick={onClick} />);
 
     fireEvent.click(screen.getByText("Name"), { detail: 1 });
@@ -59,7 +59,7 @@ describe("useClickOrDoubleClick", () => {
       (view: ReturnType<typeof render>) => view.unmount(),
     ],
   ])("cancels a pending call when %s", (_, cancel) => {
-    const onClick = jest.fn();
+    const onClick = jest.fn<void, []>();
     const view = render(<Chip onClick={onClick} />);
 
     fireEvent.click(screen.getByText("Name"), { detail: 1 });

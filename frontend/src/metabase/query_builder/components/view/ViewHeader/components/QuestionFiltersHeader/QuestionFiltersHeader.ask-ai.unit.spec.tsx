@@ -14,10 +14,7 @@ import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
-import type {
-  GenerateCustomExpressionRequest,
-  GenerateCustomExpressionResponse,
-} from "metabase-types/api";
+import type { GenerateCustomExpressionResponse } from "metabase-types/api";
 import { createMockUserMetabotPermissions } from "metabase-types/api/mocks";
 import {
   ORDERS_ID,
@@ -125,7 +122,7 @@ function setup({
       : [];
   }
 
-  async function getGenerateRequest(): Promise<GenerateCustomExpressionRequest> {
+  async function getGenerateRequest(): Promise<unknown> {
     const call = fetchMock.callHistory.lastCall(
       "path:/api/custom-expression/generate",
     );

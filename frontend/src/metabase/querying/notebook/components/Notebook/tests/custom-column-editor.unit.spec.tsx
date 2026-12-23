@@ -544,7 +544,7 @@ describe("Notebook > custom column editor", () => {
   });
 
   it("should wait for discard confirmation before visualizing with a changed draft", async () => {
-    const onVisualize = jest.fn();
+    const onVisualize = jest.fn<void, [string]>();
     setup({ onVisualize });
     const input = await openNewColumn();
     await typeFormula(input, "[Tax] + 1");
@@ -561,7 +561,7 @@ describe("Notebook > custom column editor", () => {
   });
 
   it("should ask before removing the step of a changed draft, and remove it once after Discard", async () => {
-    const onVisualize = jest.fn();
+    const onVisualize = jest.fn<void, [string]>();
     const { onUpdateQuestion, getExpressionNames } = setup({
       query: createOrdersQuery({ withExpressions: true }),
       onVisualize,
@@ -996,7 +996,7 @@ describe("Notebook > custom column editor > preview", () => {
 
 describe("Notebook > custom column editor > in a modal", () => {
   function setupInModal() {
-    const onClose = jest.fn();
+    const onClose = jest.fn<void, []>();
     const result = setup({
       renderHost: (notebook) => (
         <Modal.Root opened onClose={onClose}>
