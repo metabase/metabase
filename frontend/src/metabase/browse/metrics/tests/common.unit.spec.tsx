@@ -206,16 +206,16 @@ describe("BrowseMetrics (OSS)", () => {
     });
     expect(
       within(table).getByRole("link", { name: /Metric 1/ }),
-    ).toHaveAttribute("href", "/metric/1");
+    ).toHaveAttribute("href", "/metric/1-metric-1");
     expect(
       within(table).getByRole("link", { name: /Metric 2/ }),
-    ).toHaveAttribute("href", "/metric/2");
+    ).toHaveAttribute("href", "/metric/2-metric-2");
 
     expect(screen.queryByTestId("metric-detail-page")).not.toBeInTheDocument();
     await userEvent.click(within(table).getByText("Metric 1"));
     expect(screen.getByTestId("metric-detail-page")).toBeInTheDocument();
     const location = router?.location;
-    expect(location?.pathname).toBe("/metric/1");
+    expect(location?.pathname).toBe("/metric/1-metric-1");
   });
 
   it("opens a metric in a new tab on meta-click without navigating", async () => {
@@ -229,7 +229,7 @@ describe("BrowseMetrics (OSS)", () => {
     await user.keyboard("{/Meta}");
 
     expect(openSpy).toHaveBeenCalledTimes(1);
-    expect(openSpy).toHaveBeenCalledWith("/metric/2", "_blank");
+    expect(openSpy).toHaveBeenCalledWith("/metric/2-count-of-orders", "_blank");
     expect(router?.location.pathname).toBe("/");
     expect(screen.queryByTestId("metric-detail-page")).not.toBeInTheDocument();
   });

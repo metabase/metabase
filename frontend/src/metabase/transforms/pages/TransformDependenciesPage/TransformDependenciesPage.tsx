@@ -34,7 +34,7 @@ export function TransformDependenciesPage() {
       <TransformHeader transform={transform} />
       <PLUGIN_DEPENDENCIES.DependencyGraphPageContext.Provider
         value={{
-          baseUrl: Urls.transformDependencies(transform.id),
+          baseUrl: Urls.transformDependencies(transform),
           defaultEntry: { id: transform.id, type: "transform" },
         }}
       >

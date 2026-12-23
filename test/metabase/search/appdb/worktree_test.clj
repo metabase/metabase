@@ -6,7 +6,6 @@
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.query :as mdb.query]
-   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.global-system.mutable-component :as mc]
@@ -23,6 +22,7 @@
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.lease :as search.lease]
    [metabase.search.spec :as search.spec]
    [metabase.search.test-util :as search.tu]
    [metabase.search.worktree :as search.worktree]
@@ -117,16 +117,23 @@
 
 (deftest ^:synchronized late-initialization-runs-in-the-default-worktree-test
   (testing "a late initialization from a thread working in every worktree builds main's index, and the call still throws"
-    (let [init-scope (promise)]
-      (with-redefs [config/is-prod?    true
-                    search.engine/init! (fn [_engine _opts] (deliver init-scope (mdb/worktree-scope)))]
-        (is (=? {:search/index-not-found? true}
-                (mdb/with-all-worktrees-scope
-                  (try
-                    (#'search.index/index-not-found! nil nil)
-                    (catch clojure.lang.ExceptionInfo e
-                      (ex-data e))))))
-        (is (= mdb/default-worktree-scope (deref init-scope 10000 ::timed-out)))))))
+    (doseq [[description call] {"outside a transaction" (fn [thunk] (thunk))
+                                "inside a transaction"  (fn [thunk] (t2/with-transaction [_conn] (thunk)))}]
+      (testing description
+        (let [init (promise)]
+          ;; A version of its own, so the lease that the other case may still be releasing does not refuse this one.
+          (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
+            (with-redefs [config/is-prod?     true
+                          search.engine/init! (fn [_engine _opts]
+                                                (deliver init {:scope (mdb/worktree-scope), :leased? (search.lease/leased?)}))]
+              (is (=? {:search/index-not-found? true}
+                      (mdb/with-all-worktrees-scope
+                        (call #(try
+                                 (#'search.index/index-not-found! nil nil)
+                                 (catch clojure.lang.ExceptionInfo e
+                                   (ex-data e)))))))
+              (is (= {:scope mdb/default-worktree-scope, :leased? true}
+                     (deref init 10000 ::timed-out))))))))))
 
 (deftest ^:synchronized worktree-index-not-found-reports-whether-a-build-started-test
   (when config/ee-available?
@@ -172,7 +179,10 @@
             (t2/update! :model/SearchIndexMetadata {:index_name (name worktree-pending)}
                         {:created_at (t/minus (t/offset-date-time) (t/days 3))}))
           (mdb/with-default-worktree-scope
-            (search.db/delete-expired-pending-index-metadata! lang_code (t/minus (t/offset-date-time) (t/days 2))))
+            (search.db/delete-expired-pending-index-metadata!
+             nil
+             {:engine :appdb, :version version, :lang-code lang_code}
+             (t/minus (t/offset-date-time) (t/days 2))))
           (is (= {} (metadata-worktree-ids [worktree-pending]))))
         (finally
           (t2/delete! :model/RemoteSyncWorktree :id worktree-id))))))
@@ -238,10 +248,7 @@
        (fn [_]
          (let [active (search.index/active-table)]
            (mt/with-temp [:model/Card _ {:name "Failed worktree batch"}]
-             ;; The batch is skipped, and writing its documents one at a time then loses the connection.
-             (mt/with-dynamic-fn-redefs [search.index/safe-batch-upsert! (fn [_ _ _ & {:keys [rethrow?]}]
-                                                                           (when rethrow?
-                                                                             (throw (sql-error "08006"))))]
+             (mt/with-dynamic-fn-redefs [search.index/batch-update! (fn [& _] (throw (sql-error "08006")))]
                (is (thrown? Exception (search/build-worktree-index!))))
              (is (= active (search.index/active-table)))
              (search/build-worktree-index!)
@@ -1097,7 +1104,7 @@
        (let [active (search.index/active-table)]
          ;; as a crash between inserting a pending index's metadata and creating its table leaves it
          (t2/insert! :model/SearchIndexMetadata {:engine     :appdb
-                                                 :version    (search.spec/index-version-hash)
+                                                 :version    (search.spec/effective-index-version)
                                                  :lang_code  (i18n/site-locale-string)
                                                  :status     :pending
                                                  :index_name (str "search_index__no_table_" (u/generate-nano-id))})
@@ -1184,45 +1191,41 @@
                   :queued? false}
                  (held true))))))))
 
-(deftest worktree-batch-row-by-row-test
-  (let [row-by-row! #'search.index/worktree-batch-row-by-row!
-        documents   [{:model "card", :id 1} {:model "card", :id 2} {:model "dashboard", :id 3}]
-        failing-on  (fn [id e]
-                      (fn [_table [doc] & _]
-                        (if (= id (:id doc))
-                          (throw e)
-                          {(:model doc) 1})))]
-    (testing "a batch that a worktree build could not write is written document by document, skipping those rejected"
-      (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "23505"))]
-        (let [logs (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :error]]
-                     (is (= {"card" 1, "dashboard" 1}
-                            (row-by-row! "search_index__test" documents)))
-                     (messages))]
-          (is (=? [{:level :error, :message #"Left 1 documents.*\[\[\"card\" 2\]\]"}]
-                  logs)))))
-    (testing "a batch of only a rejected document, such as the last batch of a build, is skipped and the build goes on"
-      (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "22001"))]
-        (is (nil? (row-by-row! "search_index__test" [{:model "card", :id 2}])))))
-    (testing "a document over a fixed limit of the app DB, such as an oversized tsvector, is skipped too"
-      (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "54000"))]
-        (is (= {"card" 1, "dashboard" 1}
-               (row-by-row! "search_index__test" documents)))))
-    (testing "an error that is not about the document, such as a deadlock, fails the build"
-      (mt/with-dynamic-fn-redefs [search.index/batch-update! (failing-on 2 (sql-error "40001"))]
-        (is (thrown? java.sql.SQLException
-                     (row-by-row! "search_index__test" documents)))))))
-
-(deftest batch-update-rethrow-test
-  (let [documents [{:model "card", :id 1, :name "Card"}]]
-    (with-redefs [specialization/batch-upsert! (fn [& _] (throw (sql-error "23505")))]
-      (testing "a reindex write that fails skips the batch"
-        (is (nil? (#'search.index/batch-update! "search_index__test" documents))))
-      (testing "or throws, when asked to, with the app DB's error in the cause chain"
-        (let [e (try (#'search.index/batch-update! "search_index__test" documents :rethrow? true)
-                     nil
-                     (catch Exception e e))]
-          (is (some? e))
-          (is (sql-errors/row-rejected? e)))))))
+(deftest ^:synchronized worktree-build-leaves-out-rejected-documents-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (do-with-worktree-index!
+       (fn [_]
+         (mt/with-temp [:model/Card {rejected-id :id} {:name "Rejected worktree card"}
+                        :model/Card {kept-id :id}     {:name "Kept worktree card"}]
+           (let [upsert!     specialization/batch-upsert!
+                 failing-on  (fn [rejected? state]
+                               (fn [conn table entries]
+                                 (if (some rejected? entries)
+                                   (throw (sql-error state))
+                                   (upsert! conn table entries))))
+                 card?       (fn [id] #(= ["card" (str id)] [(:model %) (str (:model_id %))]))
+                 ;; The specialization is a multimethod, which with-dynamic-fn-redefs cannot proxy.
+                 build!      (fn [rejected? state]
+                               (with-redefs [specialization/batch-upsert! (failing-on rejected? state)]
+                                 (search/build-worktree-index!)))
+                 indexed     #(indexed-ids (search.index/active-table) "card")]
+             (doseq [state ["23505" "22001" "54000"]]
+               (testing (str "a document rejected with SQLSTATE " state " is left out, and the rest of its batch is kept")
+                 (build! (card? rejected-id) state)
+                 (is (contains? (indexed) (str kept-id)))
+                 (is (not (contains? (indexed) (str rejected-id))))))
+             (testing "a build goes on however many documents the app DB rejects"
+               (let [active (search.index/active-table)]
+                 (build! #(= "card" (:model %)) "22001")
+                 (is (not= active (search.index/active-table)))
+                 (is (empty? (indexed)))))
+             (testing "an error that is not about the document, such as a deadlock, fails the build"
+               (let [active (search.index/active-table)]
+                 (is (thrown-with-msg? Exception #"Simulated app DB error"
+                                       (build! (card? rejected-id) "40001")))
+                 (is (= active (search.index/active-table))))))))))))
 
 (deftest ^:synchronized builds-do-not-wait-behind-quick-tasks-test
   (when config/ee-available?

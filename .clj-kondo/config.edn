@@ -206,6 +206,7 @@
      metabase.core.modules-consistency-test/warm-babashka-classpath!
      metabase.ai-tracing.core/record!
      metabase.api.macros.defendpoint.tools-manifest/assert-optional-fields-nullable!
+     metabase.app-db.schema-migrations-test.impl/with-reusable-migration-start!
      ;; MCP v2 tool tests: call-tool! dispatches a tool with no shared mutable state across tests
      metabase.mcp.v2.tools.alert-test/call-tool!
      metabase.mcp.v2.tools.definitions-test/call-tool!
