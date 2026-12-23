@@ -61,20 +61,36 @@ function Split() {
   return <span data-testid="split">split</span>;
 }
 
-function renderRoutesWithFallback(routes: RouteObject[], initialRoute: string) {
+function renderRoutesWithFallback(
+  routes: RouteObject[],
+  initialRoute: string,
+  onLoadingMount?: (node: HTMLSpanElement | null) => void,
+) {
   return render(
     <RouterProviderMemory
       routes={routes}
       initialRoute={initialRoute}
       chunkErrorFallback={Fallback}
-      loadingFallback={<span data-testid="loading">loading</span>}
+      loadingFallback={
+        <span ref={onLoadingMount} data-testid="loading">
+          loading
+        </span>
+      }
     />,
   );
 }
 
 beforeEach(() => {
+  jest.useFakeTimers({
+    doNotFake: ["queueMicrotask", "nextTick", "setImmediate"],
+  });
   jest.clearAllMocks();
   window.sessionStorage.clear();
+});
+
+afterEach(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
 });
 
 describe("isChunkLoadError", () => {
@@ -117,6 +133,7 @@ describe("a route whose chunk fails to load", () => {
     act(() => {
       navigate("/split");
     });
+    await act(() => jest.advanceTimersByTimeAsync(5000));
 
     expect(await screen.findByTestId("split")).toBeInTheDocument();
     expect(load).toHaveBeenCalledTimes(2);
@@ -135,10 +152,9 @@ describe("a route whose chunk fails to load", () => {
     act(() => {
       navigate("/split");
     });
+    await act(() => jest.advanceTimersByTimeAsync(5000));
 
-    await waitFor(() => expect(redirect).toHaveBeenCalledWith("/split"), {
-      timeout: 5000,
-    });
+    expect(redirect).toHaveBeenCalledWith("/split");
     expect(load).toHaveBeenCalledTimes(5);
   });
 
@@ -173,14 +189,12 @@ describe("a route whose chunk fails to load", () => {
 
     // The wait runs out first: the page being left is gone and the loading
     // fallback stands in its place.
-    expect(
-      await screen.findByTestId("loading", undefined, { timeout: 5000 }),
-    ).toBeInTheDocument();
+    await act(() => jest.advanceTimersByTimeAsync(CHUNK_WAIT_MS));
+    expect(screen.getByTestId("loading")).toBeInTheDocument();
     expect(screen.queryByTestId("home")).not.toBeInTheDocument();
 
-    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1), {
-      timeout: 5000,
-    });
+    await act(() => jest.advanceTimersByTimeAsync(5000));
+    expect(reload).toHaveBeenCalledTimes(1);
     expect(redirect).not.toHaveBeenCalled();
   });
 
@@ -199,10 +213,9 @@ describe("a route whose chunk fails to load", () => {
     act(() => {
       navigate("/split");
     });
+    await act(() => jest.advanceTimersByTimeAsync(5000));
 
-    expect(
-      await screen.findByTestId("chunk-error", undefined, { timeout: 5000 }),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId("chunk-error")).toBeInTheDocument();
     expect(redirect).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
 
@@ -214,8 +227,9 @@ describe("a route whose chunk fails to load", () => {
   // never render.
   it("keeps the page being left on screen while the page load runs", async () => {
     const load = jest.fn().mockRejectedValue(chunkLoadTimeout());
+    const onLoadingMount = jest.fn();
 
-    renderRoutesWithFallback(homeAndSplit(load), "/");
+    renderRoutesWithFallback(homeAndSplit(load), "/", onLoadingMount);
     expect(await screen.findByTestId("home")).toBeInTheDocument();
 
     act(() => {
@@ -225,11 +239,8 @@ describe("a route whose chunk fails to load", () => {
     await waitFor(() => expect(redirect).toHaveBeenCalledWith("/split"));
 
     // Past the point where the wait would otherwise have run out.
-    await expect(
-      screen.findByTestId("loading", undefined, {
-        timeout: CHUNK_WAIT_MS + 500,
-      }),
-    ).rejects.toThrow();
+    await act(() => jest.advanceTimersByTimeAsync(CHUNK_WAIT_MS + 500));
+    expect(onLoadingMount).not.toHaveBeenCalled();
     expect(screen.getByTestId("home")).toBeInTheDocument();
   });
 
@@ -249,9 +260,8 @@ describe("a route whose chunk fails to load", () => {
     // `redirect` is mocked, so this document stays, which is what a cancelled
     // load leaves behind.
     await waitFor(() => expect(redirect).toHaveBeenCalledWith("/split"));
-    expect(
-      await screen.findByTestId("chunk-error", undefined, { timeout: 5000 }),
-    ).toBeInTheDocument();
+    await act(() => jest.advanceTimersByTimeAsync(5000));
+    expect(screen.getByTestId("chunk-error")).toBeInTheDocument();
   });
 
   it("shows the error page instead of loading again within the interval", async () => {
@@ -261,9 +271,8 @@ describe("a route whose chunk fails to load", () => {
     act(() => {
       navigate("/split");
     });
-    await waitFor(() => expect(redirect).toHaveBeenCalledTimes(1), {
-      timeout: 5000,
-    });
+    await act(() => jest.advanceTimersByTimeAsync(5000));
+    expect(redirect).toHaveBeenCalledTimes(1);
     view.unmount();
 
     renderRoutesWithFallback(homeAndSplit(load), "/");
@@ -271,10 +280,9 @@ describe("a route whose chunk fails to load", () => {
     act(() => {
       navigate("/split");
     });
+    await act(() => jest.advanceTimersByTimeAsync(5000));
 
-    expect(
-      await screen.findByTestId("chunk-error", undefined, { timeout: 5000 }),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId("chunk-error")).toBeInTheDocument();
     expect(redirect).toHaveBeenCalledTimes(1);
   });
 });
@@ -353,10 +361,9 @@ describe("a chunk that fails while the page holds unsaved work", () => {
     act(() => {
       navigate("/doc/comments");
     });
+    await act(() => jest.advanceTimersByTimeAsync(5000));
 
-    expect(
-      await screen.findByTestId("chunk-error", undefined, { timeout: 5000 }),
-    ).toHaveTextContent("dirty");
+    expect(screen.getByTestId("chunk-error")).toHaveTextContent("dirty");
     expect(screen.getByTestId("editor")).toBeInTheDocument();
     expect(redirect).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
@@ -400,10 +407,9 @@ describe("a chunk that fails while the page holds unsaved work", () => {
     act(() => {
       navigate("/doc/comments");
     });
+    await act(() => jest.advanceTimersByTimeAsync(5000));
 
-    expect(
-      await screen.findByTestId("chunk-error", undefined, { timeout: 5000 }),
-    ).toHaveTextContent("dirty");
+    expect(screen.getByTestId("chunk-error")).toHaveTextContent("dirty");
     expect(reload).not.toHaveBeenCalled();
   });
 
@@ -422,10 +428,9 @@ describe("a chunk that fails while the page holds unsaved work", () => {
     act(() => {
       navigate("/doc/comments");
     });
+    await act(() => jest.advanceTimersByTimeAsync(5000));
 
-    expect(
-      await screen.findByTestId("chunk-error", undefined, { timeout: 5000 }),
-    ).toHaveTextContent("dirty");
+    expect(screen.getByTestId("chunk-error")).toHaveTextContent("dirty");
     expect(load).toHaveBeenCalledTimes(1);
 
     act(() => {
@@ -450,10 +455,9 @@ describe("a chunk that fails while the page holds unsaved work", () => {
     act(() => {
       navigate("/doc/comments");
     });
+    await act(() => jest.advanceTimersByTimeAsync(5000));
 
-    expect(
-      await screen.findByTestId("chunk-error", undefined, { timeout: 5000 }),
-    ).toHaveTextContent("dirty");
+    expect(screen.getByTestId("chunk-error")).toHaveTextContent("dirty");
     expect(screen.getByTestId("editor")).toBeInTheDocument();
     expect(redirect).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
