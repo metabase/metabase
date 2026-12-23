@@ -127,7 +127,7 @@
 (mu/defn check-target-table-free :- :nil
   "Throws a 409 when the table `definition` would write to already exists in the target database."
   [definition :- ::transforms.schema/transform.definition]
-  (api/check (not (transforms-base.u/planned-target-table-exists? definition))
+  (api/check (not (transforms-base.u/target-table-exists? definition))
              409
              (deferred-tru "A table with that name already exists."))
   nil)
@@ -226,7 +226,7 @@
                       (transform.model/update-transform! id (cond-> (dissoc body :tag_ids)
                                                               (contains? body :tag_ids) (assoc :tag_ids (:tag_ids body))))
                       (api/check (not (and (not= (target-fields old) (target-fields new))
-                                           (transforms-base.u/planned-target-table-exists? new)))
+                                           (transforms-base.u/target-table-exists? new)))
                                  409
                                  (deferred-tru "A table with that name already exists.")))
                     (t2/hydrate (transforms.db/transform id)

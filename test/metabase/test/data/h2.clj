@@ -36,8 +36,6 @@
 (defmethod tx/dbdef->connection-details :h2
   [_driver _context dbdef]
   {:db (str "mem:" (tx/escaped-database-name dbdef)
-            ;; TODO (Ngoc 2025-12-05) -- we want admins user because workspaces tests need to be able to create
-            ;; user and grant privileges and stuffs. is it safe???
             #_(when (= context :db)
                 ;; Return details with the GUEST user added so SQL queries are
                 ;; allowed.

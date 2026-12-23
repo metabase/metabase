@@ -74,11 +74,8 @@ const setup = ({
   );
   setupUserAttributesEndpoint([]);
   setupListTransformsEndpoint([]);
-  // The backend leaves a setting out when the token lacks its feature.
   fetchMock.get(`path:/api/database/${database.id}/settings-available`, {
-    settings: tokenFeatures.workspaces
-      ? { "database-enable-workspaces": { enabled: true } }
-      : {},
+    settings: {},
   });
 
   const settings = mockSettings({
@@ -86,7 +83,6 @@ const setup = ({
   });
   if (hasEnterprisePlugins) {
     setupEnterpriseOnlyPlugin("database_routing");
-    setupEnterpriseOnlyPlugin("workspaces");
   }
 
   renderDatabaseEditApp(database.id, settings, isAdmin);
@@ -180,45 +176,6 @@ describe("DatabaseEditApp", () => {
     expect(
       screen.getByTestId("database-danger-zone-section"),
     ).toBeInTheDocument();
-  });
-
-  describe("workspaces", () => {
-    it("shows the Workspaces section when the token has the workspaces feature", async () => {
-      setup({
-        database: createMockDatabase(),
-        hasEnterprisePlugins: true,
-        tokenFeatures: { workspaces: true },
-      });
-
-      expect(
-        await screen.findByTestId("workspace-database-section"),
-      ).toBeInTheDocument();
-    });
-
-    it("hides the Workspaces section when the token lacks the workspaces feature", async () => {
-      setup({ database: createMockDatabase(), hasEnterprisePlugins: true });
-
-      expect(
-        await screen.findByTestId("database-connection-info-section"),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByTestId("workspace-database-section"),
-      ).not.toBeInTheDocument();
-    });
-
-    it("hides the Workspaces section without the enterprise plugin", async () => {
-      setup({
-        database: createMockDatabase(),
-        tokenFeatures: { workspaces: true },
-      });
-
-      expect(
-        await screen.findByTestId("database-connection-info-section"),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByTestId("workspace-database-section"),
-      ).not.toBeInTheDocument();
-    });
   });
 
   describe("database routing", () => {

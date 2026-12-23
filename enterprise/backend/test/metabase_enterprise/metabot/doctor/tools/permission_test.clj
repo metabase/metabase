@@ -245,20 +245,20 @@
 (deftest scoped-api-key-test
   (testing "an Administrators API key with a scope is refused outside its endpoints: no full access"
     (mt/with-temp [:model/User {user-id :id} {:type         :api-key
-                                              :first_name   "Workspaces"
+                                              :first_name   "SCIM key"
                                               :last_name    ""
-                                              :email        "workspaces-key@api-key.invalid"
+                                              :email        "scim-key@api-key.invalid"
                                               :is_superuser true}
                    :model/ApiKey _ {:metabase.api-keys.core/unhashed-key (str "mb_" (mt/random-name))
-                                    :name                                "Workspaces"
-                                    :scope                          :workspace-manager
+                                    :name                                "SCIM key"
+                                    :scope                          :scim
                                     :user_id                        user-id
                                     :creator_id                     (mt/user->id :crowberto)
                                     :updated_by_id                  (mt/user->id :crowberto)}]
       (doseq [target [{:database_id (mt/id)} {:collection_id "root"}]]
         (let [out (run-tool (assoc target :user_id user-id))]
-          (is (str/starts-with? out (str "API key: \"Workspaces\" (user id " user-id ")")))
-          (is (line-with out "Scope: workspace-manager. Metabase accepts this API key only on the endpoints of that scope"))
+          (is (str/starts-with? out (str "API key: \"SCIM key\" (user id " user-id ")")))
+          (is (line-with out "Scope: scim. Metabase accepts this API key only on the endpoints of that scope"))
           (is (not (line-with out "Admin: full access"))))))))
 
 (deftest collection-test

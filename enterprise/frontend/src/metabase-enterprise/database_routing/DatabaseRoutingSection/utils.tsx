@@ -5,7 +5,6 @@ import { Link } from "metabase/common/components/Link";
 import {
   hasActionsEnabled,
   hasTableEditingEnabled,
-  hasWorkspacesEnabled,
   hasWritableConnectionDetails,
 } from "metabase/common/utils/database";
 import { hasFeature } from "metabase/databases";
@@ -24,7 +23,6 @@ export const getDisabledFeatureMessage = (
     supportsRouting: !!database.features?.includes("database-routing"),
     hasWritableConnection: hasWritableConnectionDetails(database),
     hasTransforms,
-    hasWorkspacesEnabled: hasWorkspacesEnabled(database),
   })
     .with(
       { supportsRouting: false },
@@ -38,10 +36,6 @@ export const getDisabledFeatureMessage = (
     .with(
       { hasActionsEnabled: true },
       () => t`Database routing can't be enabled if data actions are enabled.`,
-    )
-    .with(
-      { hasWorkspacesEnabled: true },
-      () => t`Database routing can't be enabled if workspaces are enabled.`,
     )
     .with(
       { isPersisted: true },

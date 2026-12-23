@@ -8,6 +8,12 @@ nav: false
 
 ## Metabase 0.67.0
 
+- Removed the multimethods `metabase.driver/workspace-isolation-details`, `metabase.driver/init-workspace-isolation!`,
+  `metabase.driver/destroy-workspace-isolation!`, `metabase.driver/grant-workspace-read-access!` and
+  `metabase.driver/revoke-workspace-read-access!`.
+
+- Removed the driver feature `:workspace`.
+
 - `metabase.driver/current-user-table-privileges`: data tests now read a database's default-login privileges only for
   action tests. A method that takes no options, which gets an arity error, now gets only the action tests on its
   databases refused.

@@ -168,7 +168,8 @@
     is not so on a warehouse with a search path, or with a second schema to look in, such as `dbo` on SQL Server.
   - The connection uses `default-schema`. The stored value can be older than `details`.
 
-  Workspaces refuse SQL with a name that may be a table of another schema. The default, false, keeps that refusal."
+  The SQL rewriter that points a query at copies of its tables refuses SQL with a name that may be a table of another
+  schema. The default, false, keeps that refusal."
   {:added "0.67.0" :arglists '([driver details default-schema])}
   (fn [driver _details _default-schema] (driver/dispatch-on-initialized-driver driver))
   :hierarchy #'driver/hierarchy)

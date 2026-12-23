@@ -5,7 +5,6 @@
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
-   [metabase-enterprise.workspaces.core :as ws]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.database-routing.core :as database-routing]
@@ -161,11 +160,6 @@
                                      :measure (tru "The measure is archived. Restore it to test it.")
                                      (tru "The subject of this test is archived. Restore it to test it."))
                                    {}))))
-
-(mu/defn workspace-database? :- :boolean
-  "Whether the Database with `db-id` has a workspace schema, which keeps its writes away from its real tables."
-  [db-id :- ::lib.schema.id/database]
-  (some? (ws/db-workspace-namespace db-id)))
 
 (mu/defn check-not-impersonated :- :nil
   "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is

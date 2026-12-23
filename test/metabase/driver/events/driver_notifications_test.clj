@@ -4,8 +4,7 @@
    [metabase.driver :as driver]
    [metabase.driver.events.driver-notifications]
    [metabase.test :as mt]
-   [metabase.warehouses.models.database :as database]
-   [toucan2.core :as t2]))
+   [metabase.warehouses.models.database :as database]))
 
 (deftest database-writes-notify-driver-test
   (mt/with-temp [:model/Database {id :id} {:engine :h2 :details {:db "mem:hooks-test"}}]
@@ -17,8 +16,4 @@
         (testing "a write that changes what the driver does not depend on does not"
           (reset! notified [])
           (database/update-databases! [{:id id :name "renamed"}])
-          (is (empty? @notified)))
-        (testing "a write of the schema that a workspace writes to does not"
-          (database/update-databases! [{:id id :settings (assoc (t2/select-one-fn :settings :model/Database :id id)
-                                                                :database-workspace-schema "ws_schema")}])
           (is (empty? @notified)))))))
