@@ -39,9 +39,11 @@
                         (lib/returned-columns query (lib.metadata/table query source-table-id))
 
                         source-cte-uuid
-                        (for [col (lib/returned-columns
-                                   (lib.cte/query-for-cte-body query (lib.cte/find-cte query source-cte-uuid)))]
-                          (lib/update-keys-for-col-from-previous-stage col))
+                        ;; the CTE, or one that it reads, may be declared in a join and not on `query`
+                        (let [{scoped-query :query} (lib.walk/query-for-path query path)
+                              cte                   (lib.cte/find-cte scoped-query source-cte-uuid)]
+                          (for [col (lib/returned-columns (lib.cte/query-for-cte-body scoped-query cte))]
+                            (lib/update-keys-for-col-from-previous-stage col)))
 
                         source-sequence
                         (lib/sequence-columns source-sequence)

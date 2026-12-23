@@ -558,13 +558,8 @@
    [:query    [:ref ::query.map]]])
 
 (mr/def ::ctes
-  [:and
-   [:sequential [:ref ::cte-definition]]
-   [:fn
-    {:error/message "`:cte-name` must be unique within one `:ctes` vector"}
-    (fn [ctes]
-      (or (empty? ctes)
-          (apply distinct? (map :cte-name ctes))))]])
+  "CTEs that can have the same `:cte-name`: a stage refers to one by its `:lib/uuid`."
+  [:sequential [:ref ::cte-definition]])
 
 (mr/def ::set-operation.op
   "SQL set operation."
@@ -576,7 +571,7 @@
   [:map
    {:decode/normalize common/normalize-map :closed true}
    [:op       [:ref ::set-operation.op]]
-   [:branches [:sequential {:min 1} [:ref ::query]]]])
+   [:branches [:sequential {:min 1} [:ref ::set-operation.branch]]]])
 
 (defn- normalize-query [query]
   (when-let [query (common/normalize-map query)]
@@ -831,7 +826,8 @@
    [:update-row {:optional true} [:ref ::actions/row]]])
 
 (defn- unresolvable-source-ctes
-  "The `:source-cte`s in `query` that point at none of the CTEs declared in it, at any depth."
+  "The `:source-cte`s in `query` that point at none of the CTEs declared in it, at any depth. A CTE declared in a
+  set-operation branch counts only for that branch."
   [query]
   (let [declared   (volatile! (transient #{}))
         referenced (volatile! (transient #{}))
@@ -844,7 +840,8 @@
                          (when-some [cte-uuid (:source-cte stage)]
                            (vswap! referenced conj! cte-uuid))
                          (run! walk (:joins stage)))
-                       (run! walk (-> q :set-operation :branches))))]
+                       (doseq [branch (-> q :set-operation :branches)]
+                         (vswap! referenced #(reduce conj! % (unresolvable-source-ctes branch))))))]
     (walk query)
     (set/difference (persistent! @referenced) (persistent! @declared))))
 
@@ -859,16 +856,11 @@
 (mr/def ::query.map
   query-map)
 
-(mr/def ::query
-  [:and
-   query-map
-   ;;
-   ;; CONSTRAINTS
-   [:fn
+(def ^:private query-constraints
+  "What has to be true of every query, also of one that is part of another query."
+  [[:fn
     {:error/message "A query must have exactly one of :stages or :set-operation"}
     (fn [q] (= 1 (count (filter #(contains? q %) [:stages :set-operation]))))]
-   [:ref ::lib.schema.util/unique-uuids]
-   [:ref ::source-ctes-resolvable]
    [:ref ::pivot-only-on-last-stage]
    (common/disallowed-keys
     {:expressions  ":expressions is not allowed in the top level of a query, only in MBQL stages"
@@ -881,6 +873,19 @@
      :source-query ":source-query is not allowed in MBQL 5, and it's not allowed in the top-level of a stage in any MBQL version"
      :source-table ":source-table is not allowed in the top level of a query, only in MBQL stages"
      :type         ":type is not allowed in MBQL 5, use :lib/type instead."})])
+
+(mr/def ::set-operation.branch
+  "A query that is a branch of a set-operation. A branch can read the CTEs of the query that holds it, so only
+  [[::query]] can check that each `:source-cte` points at a CTE. It also checks the `:lib/uuid`s of the whole query, so
+  checking them for each branch would be redundant."
+  (into [:and query-map] query-constraints))
+
+(mr/def ::query
+  (into [:and
+         query-map
+         [:ref ::lib.schema.util/unique-uuids]
+         [:ref ::source-ctes-resolvable]]
+        query-constraints))
 
 (def external-registry
   "[[id/external-registry]], plus the clauses that change shape when their ids do, for a local registry that describes a

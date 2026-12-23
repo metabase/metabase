@@ -418,9 +418,10 @@
    join        :- [:merge
                    [:ref ::lib.schema.join/join]
                    [:map [:alias {:optional true} [:ref ::lib.schema.join/alias]]]]]
-  (let [join-cte-names (into #{} (map :cte-name) (:ctes join))
-        visible-outer-ctes (filterv (complement (comp join-cte-names :cte-name)) (:ctes outer-query))
-        all-ctes (into visible-outer-ctes (:ctes join))]
+  (let [all-ctes (into []
+                       ;; `join` may not be part of `outer-query`, and then both can have the same CTE.
+                       (m/distinct-by :lib/uuid)
+                       (concat (:ctes outer-query) (:ctes join)))]
     (-> outer-query
         (assoc :stages (:stages join))
         (dissoc :ctes)
@@ -539,7 +540,8 @@
   ([x register-fn]
    (cond
      (sequential? x)
-     (into (empty x) (map #(fresh-uuids % register-fn)) x)
+     ;; not `(into (empty x) ...)`, which reverses a list or a lazy seq, like the `:stages` of [[drop-later-stages]]
+     (mapv #(fresh-uuids % register-fn) x)
 
      (map? x)
      (into

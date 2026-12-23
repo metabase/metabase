@@ -1539,8 +1539,6 @@
   lib-metadata-column->legacy-metadata-column
   lib-metadata-column-key->legacy-metadata-column-key]
  [lib.cte
-  cte-by-name
-  cte-metadata
   ctes
   source-cte-uuids
   with-source-cte

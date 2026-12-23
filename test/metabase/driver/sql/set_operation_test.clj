@@ -229,6 +229,61 @@
                (mt/formatted-rows [int int]
                                   (qp/process-query (lib/wrap-as-cte (lib/union-all [counts native]) "both")))))))))
 
+(defn- count-matches [re s]
+  (count (re-seq re s)))
+
+(deftest ^:parallel branches-read-ctes-run-test
+  (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :set-operations/union-all :set-operations/union
+                                                         :left-join]
+                                             :+parent   :sql})
+    (let [mp       (mt/metadata-provider)
+          a        (lib/wrap-as-cte (venue-ids-query mp 4) "a")
+          other-a  (lib/wrap-as-cte (venue-ids-query mp 3) "a")
+          upper-a  (lib/wrap-as-cte (venue-ids-query mp 3) "A")
+          b        (lib/wrap-as-cte a "b")
+          c        (lib/wrap-as-cte b "c")
+          ids-with (fn [joined]
+                     ;; the first IDs that are in `joined` too
+                     (let [ids (venue-ids-query mp 6)]
+                       (lib/join ids (-> (lib/join-clause joined
+                                                          [(lib/= (first (lib/returned-columns ids))
+                                                                  (first (lib/returned-columns joined)))]
+                                                          :inner-join)
+                                         (lib/with-join-alias "j")
+                                         (lib/with-join-fields :none)))))]
+      (doseq [[label union expected-ids cte-count]
+              [["a shared CTE"                  (lib/union-all [a a])                       [1 1 2 2 3 3] 2]
+               ["different CTEs with one name"  (lib/union-all [a other-a])                 [1 1 2 2 3]   3]
+               ["names that differ in case"     (lib/union-all [a upper-a])                 [1 1 2 2 3]   3]
+               ["a CTE that reads another"      (lib/union-all [b a])                       [1 1 2 2 3 3] 3]
+               ["a chain of CTEs"               (lib/union-all [c c])                       [1 1 2 2 3 3] 4]
+               ["a CTE in a join"               (lib/union-all [(ids-with a) (ids-with a)]) [1 1 2 2 3 3] 2]
+               ["a chain of CTEs in a join"     (lib/union-all [(ids-with c) other-a])      [1 1 2 2 3]   5]
+               ["a nested set-operation"        (lib/union-all [(lib/union [a other-a]) a]) [1 1 2 2 3 3] 3]
+               ["a CTE made of a set-operation" (lib/union-all [(lib/wrap-as-cte (lib/union [a other-a]) "a") a])
+                [1 1 2 2 3 3] 4]]]
+        (testing label
+          (is (= expected-ids (sorted-union-ids union)))
+          (testing "each CTE is in the SQL once"
+            (is (= cte-count
+                   (count-matches #"(?i)__mb_cte_\w+[\"`\]]?\s+AS\s*\("
+                                  (:query (qp.compile/compile (lib/wrap-as-cte union "both"))))))))))))
+
+(deftest ^:parallel chained-ctes-in-join-run-test
+  (testing "a join can read a chain of CTEs that it declares"
+    (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :left-join], :+parent :sql})
+      (let [mp     (mt/metadata-provider)
+            ids    (venue-ids-query mp 6)
+            chain  (reduce lib/wrap-as-cte (venue-ids-query mp 4) ["a" "b" "c"])
+            joined (lib/join ids (-> (lib/join-clause chain
+                                                      [(lib/= (first (lib/returned-columns ids))
+                                                              (first (lib/returned-columns chain)))]
+                                                      :inner-join)
+                                     (lib/with-join-alias "j")
+                                     (lib/with-join-fields :none)))]
+        (is (= [1 2 3]
+               (sort (map first (mt/formatted-rows [int] (qp/process-query joined))))))))))
+
 (deftest ^:parallel compile-set-operation-cte-body-test
   (testing "a CTE whose body is a set-operation compiles — outer pipeline reads the CTE"
     ;; Requires a driver that supports :stage-ctes for the user-CTE compile path.

@@ -24,7 +24,7 @@
    ;; the `:group-type/main` group includes all the columns from the source Table/Card/previous stage as well as ones
    ;; added in this stage.
    :group-type/main
-   ;; CTE columns a caller fetched via `(lib/returned-columns query cte-metadata)` grouped by CTE name.
+   ;; CTE columns a caller fetched via `(lib/returned-columns query cte)` grouped by CTE name.
    :group-type/cte
    ;; the other two group types are for various types of joins.
    :group-type/join.explicit

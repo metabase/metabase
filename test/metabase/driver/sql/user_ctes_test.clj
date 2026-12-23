@@ -268,6 +268,7 @@
             ;; Build up through two wrap-as-cte calls, then switch source back to events_base and join scope_actors.
             with-sa    (-> (lib/query mp checkins)
                            (lib/wrap-as-cte "events_base"))
+            events     (last (lib/ctes with-sa))
             user-id    (nb/find-col-with-spec with-sa (lib/breakoutable-columns with-sa)
                                               "events_base" "User ID")
             with-sa    (-> with-sa
@@ -279,15 +280,15 @@
                                               "Summaries" "Count")
             with-sa    (-> with-sa
                            (lib/filter (lib/>= count-col 70))
-                           (lib/wrap-as-cte "scope_actors")
-                           ;; Main stage: reads events_base, joined to scope_actors by user_id.
-                           (lib/with-source-cte "events_base"))
-            sa-meta    (lib/cte-metadata with-sa "scope_actors")
-            sa-user-id (nb/find-col-with-spec with-sa (lib/returned-columns with-sa sa-meta)
+                           (lib/wrap-as-cte "scope_actors"))
+            actors     (last (lib/ctes with-sa))
+            ;; Main stage: reads events_base, joined to scope_actors by user_id.
+            with-sa    (lib/with-source-cte with-sa events)
+            sa-user-id (nb/find-col-with-spec with-sa (lib/returned-columns with-sa actors)
                                               "scope_actors" "User ID")
             eb-user-id (nb/find-col-with-spec with-sa (lib/filterable-columns with-sa)
                                               "events_base" "User ID")
-            main       (lib/join with-sa (-> (lib/join-clause sa-meta [(lib/= eb-user-id sa-user-id)])
+            main       (lib/join with-sa (-> (lib/join-clause actors [(lib/= eb-user-id sa-user-id)])
                                              (lib/with-join-strategy :inner-join)))]
         (mt/with-native-query-testing-context main
           (let [native (-> main qp/process-query :data :native_form :query)]

@@ -256,6 +256,12 @@
               "United States"]
              "Country")))))
 
+(deftest ^:parallel fresh-uuids-keeps-order-test
+  (testing "fresh-uuids keeps the order of a list or a lazy sequence"
+    (is (= [1 2 3]
+           (lib.util/fresh-uuids '(1 2 3))
+           (lib.util/fresh-uuids (map inc [0 1 2]))))))
+
 (deftest ^:parallel fresh-uuids-test
   (is (=? [:=
            {:lib/uuid (partial not= "8044c5a1-10ab-4122-8663-aa544074c082")}
