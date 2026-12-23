@@ -319,7 +319,7 @@ function HeaderEntityActions({ run }: { run: TransformGraphRun }) {
         <ActionIcon
           variant="subtle"
           component={ForwardRefLink}
-          to={Urls.transform(entity_id)}
+          to={Urls.transform({ id: entity_id, name: run.name ?? undefined })}
           target="_blank"
           aria-label={t`View this transform`}
         >

@@ -13,7 +13,7 @@ Note: This setting is not an idle/inactivity timeout. If you set this to 15 minu
 
 Use [MB_SESSION_COOKIES](#mb_session_cookies) to also expire sessions, when browser is closed.
 
-Also see the [Changing session expiration](../people-and-groups/changing-session-expiration.md) documentation page.
+Also see the [Changing session expiration](../authentication/session-expiration.md) documentation page.
 
 ### `MB_APPLICATION_DB_IDLE_CONNECTION_TEST_PERIOD_SECONDS`
 
@@ -500,7 +500,7 @@ Default: `null`
 
 Port to serve Prometheus metrics from. If set, Prometheus collectors are registered and served from `localhost:<port>/metrics`.
 
-See [Observability with Prometheus](../installation-and-operation/observability-with-prometheus.md).
+See [Observability with Prometheus](../monitor/observability-with-prometheus.md).
 
 ### `MB_QP_CACHE_BACKEND`
 

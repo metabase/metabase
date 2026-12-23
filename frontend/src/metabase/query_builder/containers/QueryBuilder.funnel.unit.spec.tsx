@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock, { type CallLog } from "fetch-mock";
 
+import { focusBar, pickColumnAndOperator } from "__support__/filter-bar";
 import {
   setupFieldValuesEndpoint,
   setupNativeQuerySnippetEndpoints,
@@ -357,6 +358,15 @@ async function toggleRow(
 
 async function addExcludeFilter(column: string, value: string) {
   const callCount = getDatasetCalls().length;
+  await focusBar();
+  await pickColumnAndOperator(column, "is not");
+  await userEvent.click(await screen.findByRole("option", { name: value }));
+  await userEvent.keyboard("{Enter}");
+  await waitForRun(callCount);
+}
+
+const addLegacyExcludeFilter = async (column: string, value: string) => {
+  const callCount = getDatasetCalls().length;
   await userEvent.click(
     within(screen.getByTestId("qb-header")).getByRole("button", {
       name: /Filter/,
@@ -375,7 +385,7 @@ async function addExcludeFilter(column: string, value: string) {
     within(popover).getByRole("button", { name: "Apply filter" }),
   );
   await waitForRun(callCount);
-}
+};
 
 async function waitForRun(callCount: number) {
   await waitFor(() =>
@@ -386,6 +396,8 @@ async function waitForRun(callCount: number) {
 
 describe("QueryBuilder > funnel chart", () => {
   afterEach(() => {
+    delete window.overrideIsWithinIframe;
+    window.history.replaceState(null, "", "/");
     jest.restoreAllMocks();
   });
 
@@ -484,7 +496,9 @@ describe("QueryBuilder > funnel chart", () => {
     // remove the filter
     const callCount = getDatasetCalls().length;
     await userEvent.click(
-      within(screen.getByTestId("qb-filters-panel")).getByLabelText("Remove"),
+      within(screen.getByTestId("qb-filters-panel")).getByLabelText(
+        "Remove filter",
+      ),
     );
     await waitForRun(callCount);
     expect(getExcludedValue(getLastRequestBody(), PEOPLE.SOURCE)).toBeNull();
@@ -508,65 +522,84 @@ describe("QueryBuilder > funnel chart", () => {
     ]);
   });
 
-  it("should not alter visualization type when applying filter on a QB question (metabase#17524-2)", async () => {
-    setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
-    const card = createMockCard({
-      id: 2,
-      name: "Products funnel",
-      display: "funnel",
-      visualization_settings: {
-        "funnel.metric": "count",
-        "funnel.dimension": "CATEGORY",
+  it.each([
+    {
+      name: "filter bar",
+      isEmbedding: false,
+      addFilter: async () => {
+        await userEvent.click(screen.getByTestId("filters-visibility-control"));
+        await addExcludeFilter("Category", "Gadget");
       },
-      dataset_query: Lib.toJsQuery(
-        Lib.createTestQuery(SAMPLE_PROVIDER, {
-          stages: [
-            {
-              source: { type: "table", id: PRODUCTS_ID },
-              aggregations: [
-                { type: "operator", operator: "count", args: [] },
-                {
-                  type: "operator",
-                  operator: "sum",
-                  args: [{ type: "column", name: "PRICE" }],
-                },
-              ],
-              breakouts: [{ type: "column", name: "CATEGORY" }],
-            },
-          ],
-        }),
-      ),
-    });
-    await setup({
-      card,
-      dataset: createDataset(
-        [CATEGORY_COLUMN, COUNT_COLUMN, SUM_OF_PRICE_COLUMN],
-        CATEGORY_ROWS,
-      ),
-      database: createSampleDatabase({ auto_run_queries: true }),
-    });
-    fetchMock.modifyRoute("dataset-post", {
-      response: (call: CallLog) =>
-        respondToProductsByCategory(getRequestBody(call)),
-    });
-    await waitFor(() =>
-      expect(getFunnelHeaders()).toEqual([
-        "Doohickey",
+    },
+    {
+      name: "legacy filter picker in embedding",
+      isEmbedding: true,
+      addFilter: () => addLegacyExcludeFilter("Category", "Gadget"),
+    },
+  ])(
+    "should not alter visualization type when applying filter on a QB question with the $name (metabase#17524-2)",
+    async ({ isEmbedding, addFilter }) => {
+      window.overrideIsWithinIframe = isEmbedding;
+      setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
+      const card = createMockCard({
+        id: 2,
+        name: "Products funnel",
+        display: "funnel",
+        visualization_settings: {
+          "funnel.metric": "count",
+          "funnel.dimension": "CATEGORY",
+        },
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestQuery(SAMPLE_PROVIDER, {
+            stages: [
+              {
+                source: { type: "table", id: PRODUCTS_ID },
+                aggregations: [
+                  { type: "operator", operator: "count", args: [] },
+                  {
+                    type: "operator",
+                    operator: "sum",
+                    args: [{ type: "column", name: "PRICE" }],
+                  },
+                ],
+                breakouts: [{ type: "column", name: "CATEGORY" }],
+              },
+            ],
+          }),
+        ),
+      });
+      await setup({
+        card,
+        dataset: createDataset(
+          [CATEGORY_COLUMN, COUNT_COLUMN, SUM_OF_PRICE_COLUMN],
+          CATEGORY_ROWS,
+        ),
+        database: createSampleDatabase({ auto_run_queries: true }),
+        syncWindowLocation: isEmbedding,
+      });
+      fetchMock.modifyRoute("dataset-post", {
+        response: (call: CallLog) =>
+          respondToProductsByCategory(getRequestBody(call)),
+      });
+      await waitFor(() =>
+        expect(getFunnelHeaders()).toEqual([
+          "Doohickey",
+          "Gadget",
+          "Gizmo",
+          "Widget",
+        ]),
+      );
+
+      await addFilter();
+      expect(getExcludedValue(getLastRequestBody(), PRODUCTS.CATEGORY)).toBe(
         "Gadget",
-        "Gizmo",
-        "Widget",
-      ]),
-    );
+      );
 
-    await addExcludeFilter("Category", "Gadget");
-    expect(getExcludedValue(getLastRequestBody(), PRODUCTS.CATEGORY)).toBe(
-      "Gadget",
-    );
-
-    await waitFor(() =>
-      expect(getFunnelHeaders()).toEqual(["Doohickey", "Gizmo", "Widget"]),
-    );
-  });
+      await waitFor(() =>
+        expect(getFunnelHeaders()).toEqual(["Doohickey", "Gizmo", "Widget"]),
+      );
+    },
+  );
 
   it("should work on native queries with null dimension values (metabase#45255)", async () => {
     const query =

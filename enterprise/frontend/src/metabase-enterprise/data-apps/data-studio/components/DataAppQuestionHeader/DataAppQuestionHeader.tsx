@@ -19,13 +19,13 @@ export function DataAppQuestionHeader({
   const tabs: PillTab[] = [
     {
       label: t`Overview`,
-      to: Urls.dataStudioDataAppQuestion(app.slug, card.id),
+      to: Urls.dataStudioDataAppQuestion(app.slug, card),
     },
     ...(PLUGIN_DEPENDENCIES.isEnabled
       ? [
           {
             label: t`Dependencies`,
-            to: Urls.dataStudioDataAppQuestionDependencies(app.slug, card.id),
+            to: Urls.dataStudioDataAppQuestionDependencies(app.slug, card),
           },
         ]
       : []),

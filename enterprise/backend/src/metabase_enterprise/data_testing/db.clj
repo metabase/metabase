@@ -29,6 +29,18 @@
   [k]
   (u/qualified-key (t2/table-name :model/DataTestRun) k))
 
+(mu/defn- suite-run-col :- :keyword
+  [k :- :keyword]
+  (u/qualified-key (t2/table-name :model/TestSuiteRun) k))
+
+(mu/defn- started-later-clause :- vector?
+  [col :- ifn?]
+  [:or
+   [:> :newer.start_time (col :start_time)]
+   [:and
+    [:= :newer.start_time (col :start_time)]
+    [:> :newer.id (col :id)]]])
+
 (mu/defn synced-transform-tests-clause :- [:fn vector?]
   "The clause over the TransformTest table aliased `alias` selecting the tests of the transforms remote sync syncs."
   [alias :- :keyword
@@ -372,6 +384,33 @@
   [suite-id :- ms/PositiveInt]
   (t2/count :model/TestSuiteRun :suite_id suite-id))
 
+(mu/defn suite-run :- [:maybe ::data-testing.schema/test-suite-run]
+  "The TestSuiteRun `run-id` of the suite `suite-id`, or nil."
+  [suite-id :- ms/PositiveInt
+   run-id   :- ms/PositiveInt]
+  (t2/select-one :model/TestSuiteRun :id run-id :suite_id suite-id))
+
+(mu/defn- newer-suite-run-exists-clause :- vector?
+  []
+  [:exists ^:allow-subquery {:select [1]
+                             :from   [[(t2/table-name :model/TestSuiteRun) :newer]]
+                             :where  [:and
+                                      [:= :newer.suite_id (suite-run-col :suite_id)]
+                                      (started-later-clause suite-run-col)]}])
+
+(mu/defn latest-suite-runs :- [:sequential [:merge
+                                            ::data-testing.schema/test-suite.last-run
+                                            [:map {:closed true}
+                                             [:suite_id ms/PositiveInt]]]]
+  "For each suite in `suite-ids` that has a run, its newest TestSuiteRun by start time and then id."
+  [suite-ids :- [:sequential ms/PositiveInt]]
+  (app-db/select-batched
+   #(t2/select [:model/TestSuiteRun :id :suite_id :status :start_time :end_time]
+               {:where [:and
+                        [:in :suite_id %]
+                        [:not (newer-suite-run-exists-clause)]]})
+   suite-ids))
+
 (mu/defn transform-test :- [:maybe ::data-testing.schema/transform-test]
   "The TransformTest with `id`, or nil."
   [id :- ms/PositiveInt]
@@ -573,11 +612,7 @@
                              :where  [:and
                                       [:= :newer.test_type (run-col :test_type)]
                                       [:= :newer.test_id (run-col :test_id)]
-                                      [:or
-                                       [:> :newer.start_time (run-col :start_time)]
-                                       [:and
-                                        [:= :newer.start_time (run-col :start_time)]
-                                        [:> :newer.id (run-col :id)]]]]}])
+                                      (started-later-clause run-col)]}])
 
 (mu/defn latest-test-runs :- [:sequential ::data-testing.schema/data-test-run]
   "The newest DataTestRun, by start time and then id, of each of the `test-type` tests with `test-ids`, among the runs
@@ -819,14 +854,6 @@
   [transform-ids :- [:sequential ::lib.schema.id/transform]]
   (app-db/select-batched #(t2/select :model/Transform :id [:in %]) transform-ids))
 
-(mu/defn table-locations :- [:sequential [:map {:closed true}
-                                          [:id     ::lib.schema.id/table]
-                                          [:db_id  ::lib.schema.id/database]
-                                          [:schema [:maybe :string]]]]
-  "The id, Database id and schema of each Table with `table-ids`."
-  [table-ids :- [:sequential ::lib.schema.id/table]]
-  (app-db/select-batched #(t2/select [:model/Table :id :db_id :schema] :id [:in %]) table-ids))
-
 (mu/defn subjects-by-entity-ids :- [:sequential [:or
                                                  ::queries.schema/card
                                                  ::segments.schema/segment
@@ -860,7 +887,7 @@
   [entity-id :- :string]
   (t2/select-one :model/TransformTest :entity_id entity-id))
 
-(mu/defn synced-transform-test-items :- [:sequential ::data-testing.schema/transform-test]
+(mu/defn synced-transform-test-items :- [:sequential ::data-testing.schema/transform-test.synced-item]
   "The TransformTests with `ids`, with their Transform and its Collection and ancestors, as remote sync lists them."
   [ids :- [:sequential pos-int?]]
   (let [root (collection.root/hydrated-root-collection :transforms)]
@@ -873,7 +900,7 @@
   [ids :- [:sequential pos-int?]]
   (app-db/select-batched #(t2/select [:model/TestSuite :id :name] :id [:in %]) ids))
 
-(mu/defn synced-card-test-items :- [:sequential ::data-testing.schema/card-test]
+(mu/defn synced-card-test-items :- [:sequential ::data-testing.schema/card-test.synced-item]
   "The CardTests with `ids`, with their Card and its Collection and ancestors, as remote sync lists them."
   [ids :- [:sequential pos-int?]]
   (let [root (collection.root/hydrated-root-collection)]
@@ -881,7 +908,9 @@
         (t2/hydrate [:card [:collection :effective_ancestors]])
         (->> (mapv (fn [row] (update row :card #(some-> % (update :collection (fn [collection] (or collection root)))))))))))
 
-(mu/defn- synced-table-subject-test-items :- [:sequential ::data-testing.schema/saved-test]
+(mu/defn- synced-table-subject-test-items :- [:sequential [:or
+                                                           ::data-testing.schema/segment-test.synced-item
+                                                           ::data-testing.schema/measure-test.synced-item]]
   "The saved tests of `model` with `ids`, each with, under `hydration-key`, the row that its `subject-key` column
   names, with that row's Table and the Table's Collection and ancestors, as remote sync lists them."
   [model         :- :keyword
@@ -897,13 +926,13 @@
                                (some-> subject
                                        (update :table #(some-> % (update :collection (fn [collection] (or collection root))))))))))))))
 
-(mu/defn synced-segment-test-items :- [:sequential ::data-testing.schema/segment-test]
+(mu/defn synced-segment-test-items :- [:sequential ::data-testing.schema/segment-test.synced-item]
   "The SegmentTests with `ids`, with their Segment, its Table, and the Table's Collection and ancestors, as remote sync
   lists them."
   [ids :- [:sequential pos-int?]]
   (synced-table-subject-test-items :model/SegmentTest :segment_id :segment ids))
 
-(mu/defn synced-measure-test-items :- [:sequential ::data-testing.schema/measure-test]
+(mu/defn synced-measure-test-items :- [:sequential ::data-testing.schema/measure-test.synced-item]
   "The MeasureTests with `ids`, with their Measure, its Table, and the Table's Collection and ancestors, as remote sync
   lists them."
   [ids :- [:sequential pos-int?]]

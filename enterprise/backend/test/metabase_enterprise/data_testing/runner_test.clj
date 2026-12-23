@@ -743,11 +743,8 @@
                                {:card_id      card-id
                                 :inputs       [{:table {:schema "public" :name "people"} :format :sql :sql hidden-call}]
                                 :expectations [{:type :empty :name "none" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]}]
-                  ;; The run needs the read-only default login on this Database too, beside the test database's.
-                  (is (= :passed (:status (data-testing.test-util/do-with-writable-connection!
-                                           db-id
-                                           #(data-testing.test-util/run-as-admin!
-                                             :card (t2/select-one :model/Card :id card-id) card-test)))))
+                  (is (= :passed (:status (data-testing.test-util/run-as-admin!
+                                           :card (t2/select-one :model/Card :id card-id) card-test))))
                   (is (= 7 (last-value)))))
               (finally
                 (execute-on-test-data! (str "DROP SEQUENCE " sequence-name))))))))))
@@ -823,19 +820,23 @@
                   :driver     :h2}
                  refusal))
           (is (= 422 (data-testing.errors/status-code (:error-type refusal))))))))
-  (testing "without a writable connection, the refusal is still the unsupported driver's"
+  (testing "an action test on a database with no writable connection gets the unsupported driver's refusal first"
     (mt/test-driver :h2
-      (mt/with-temp [:model/Card card {:dataset_query (let [mp (mt/metadata-provider)]
-                                                        (lib/query mp (lib.metadata/table mp (mt/id :people))))}]
-        (testing "premise: the database has no writable connection"
-          (is (nil? (t2/select-one-fn :write_data_details :model/Database :id (mt/id)))))
-        (is (=? {:error-type ::data-testing.errors/unsupported-driver}
-                (data-testing.test-util/refusal
-                 #(mt/with-test-user :crowberto
-                    (data-testing.runner/validate-test
-                     :card card
-                     {:inputs       [(data-testing.test-util/people-rows-input "ID")]
-                      :expectations [{:type :empty :name "none" :sql "SELECT * FROM PEOPLE WHERE 1 = 0"}]})))))))))
+      (mt/with-premium-features #{:transforms-testing :writable-connection}
+        (mt/with-actions-test-data-and-actions-enabled
+          (mt/with-actions [_                   {:type          :model
+                                                 :dataset_query (data-testing.test-util/table-query :categories)}
+                            {:keys [action-id]} {}]
+            (testing "premise: the database has no writable connection"
+              (is (nil? (t2/select-one-fn :write_data_details :model/Database :id (mt/id)))))
+            (is (=? {:error-code "action-test.unsupported-driver"}
+                    (mt/user-http-request :crowberto :post 422 "ee/action-test"
+                                          {:action_id    action-id
+                                           :name         "My test"
+                                           :parameters   {"id" 1 "name" "Wood"}
+                                           :inputs       [(data-testing.test-util/categories-input)]
+                                           :expectations [(data-testing.test-util/categories-named "Wood Shop"
+                                                                                                   "Food")]})))))))))
 
 (deftest cancel-stops-a-statement-in-the-database-test
   (testing "a value on the cancel channel stops the statement of a data test, and the next one has no limit"

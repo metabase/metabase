@@ -38,6 +38,7 @@
    ::errors/duplicate-input-table      400
    ::errors/unparseable-source         400
    ::errors/ambiguous-comment          400
+   ::errors/modifying-statement        400
    ::errors/unreadable-statement       400
    ::errors/ambiguous-catalog          400
    ::errors/unremapped-reference       400
@@ -51,6 +52,7 @@
    ::errors/invalid-parameters         400
    ::errors/parameters-not-taken       400
    ::errors/duplicate-name             400
+   ::errors/impersonation-statement    403
    ::errors/impersonated-user          403
    ::errors/unreadable-fixture         403
    ::errors/unsupported-transform      422
@@ -92,6 +94,7 @@
              ::errors/duplicate-input-table
              ::errors/unparseable-source
              ::errors/ambiguous-comment
+             ::errors/modifying-statement
              ::errors/unreadable-statement
              ::errors/ambiguous-catalog
              ::errors/unremapped-reference
@@ -107,7 +110,8 @@
              ::errors/duplicate-name}
            (types-with-status 400))))
   (testing "permission refusals — the current user may not save or run the test, or read what it reads — are 403"
-    (is (= #{::errors/impersonated-user
+    (is (= #{::errors/impersonation-statement
+             ::errors/impersonated-user
              ::errors/unreadable-fixture}
            (types-with-status 403))))
   (testing "environment errors — the subject or its database prevents a run here — are 422"
@@ -153,6 +157,7 @@
    ::errors/duplicate-input-table      "transform-test.duplicate-input-table"
    ::errors/unparseable-source         "transform-test.unparseable-source"
    ::errors/ambiguous-comment          "transform-test.ambiguous-comment"
+   ::errors/modifying-statement        "transform-test.modifying-statement"
    ::errors/unreadable-statement       "transform-test.unreadable-statement"
    ::errors/ambiguous-catalog          "transform-test.ambiguous-catalog"
    ::errors/unremapped-reference       "transform-test.unremapped-reference"
@@ -173,6 +178,7 @@
    ::errors/writable-default-login     "transform-test.writable-default-login"
    ::errors/privilege-check-failed     "transform-test.privilege-check-failed"
    ::errors/routing-database           "transform-test.routing-database"
+   ::errors/impersonation-statement    "transform-test.impersonation-statement"
    ::errors/impersonated-user          "transform-test.impersonated-user"
    ::errors/archived-subject           "transform-test.archived-subject"
    ::errors/unsupported-transform      "transform-test.unsupported-transform"

@@ -15,22 +15,23 @@
     subject-plan (app-db)     : the database, the subject's SQL, the names of its output; refuse a database that
                                 uses database routing
       → user (app-db)           : refuse a user whose connection to the database is impersonated
-      → write login (app-db)    : refuse a database with no writable connection of its own, unless it has a
-                                  workspace schema
+      → write login (app-db)    : for an action test, refuse a database with no writable connection of its own,
+                                  unless it has a workspace schema
       → comments (pure)         : refuse SQL with a comment form that the database reads differently
       → referenced tables (pure): the tables the SQL reads or writes
-      → statements (pure)       : refuse SQL that holds a statement the parser keeps as text
+      → statements (pure)       : refuse SQL that holds a statement the parser keeps as text, and, unless the
+                                  subject modifies tables, SQL that holds a statement that changes the database
       → catalogs (pure)         : refuse SQL that names one table under two catalogs
       → name + rewrite (pure)   : a temp table per input, and the source reading them
       → validate (pure)         : reject a test that is incomplete, or whose queries would still
                                   read a real table
-      → default login (warehouse): refuse a database whose default login may change a table, unless it has a
-                                  workspace schema
+      → default login (warehouse): for an action test, refuse a database whose default login may change a table,
+                                  unless it has a workspace schema
       → run (executor)          : one connection — create the temp tables, run the subject into its
                                   output table or, when it modifies tables, run its write statement; check; drop on exit
 
-  Before the run, the warehouse sees only the query of the default login's table privileges; a bad test is rejected
-  before any temp table exists."
+  Before the run, the warehouse sees nothing, except that an action test sends the query of the default login's table
+  privileges. A bad test is rejected before any temp table exists."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
@@ -410,13 +411,13 @@
       (and (empty? write-details) (not (premium-features/enable-writable-connection?)))
       (throw (data-testing.errors/ex
               ::data-testing.errors/shared-write-login
-              (tru "Data tests require a writable connection, which your plan does not include.")
+              (tru "Action tests require a writable connection, which your plan does not include.")
               {}))
 
       (empty? write-details)
       (throw (data-testing.errors/ex
               ::data-testing.errors/shared-write-login
-              (tru "Data tests on this database require a writable connection.")
+              (tru "Action tests on this database require a writable connection.")
               {}))
 
       ;; A writable connection's details are merged over the default connection's. Every stored writable connection
@@ -424,7 +425,7 @@
       (= details (merge details (dissoc write-details :write-data-connection)))
       (throw (data-testing.errors/ex
               ::data-testing.errors/shared-write-login
-              (tru "Data tests on this database require a writable connection that differs from its default connection.")
+              (tru "Action tests on this database require a writable connection that differs from its default connection.")
               {})))))
 
 (def ^:private writable-tables-named
@@ -479,9 +480,9 @@
         (throw (data-testing.errors/ex
                 ::data-testing.errors/writable-default-login
                 (if (= 1 (count writable))
-                  (tru "Data tests on this database require a read-only default connection, apart from temporary tables. Its login may change {0}."
+                  (tru "Action tests on this database require a read-only default connection, apart from temporary tables. Its login may change {0}."
                        named)
-                  (tru "Data tests on this database require a read-only default connection, apart from temporary tables. Its login may change {0} tables or views, such as {1}."
+                  (tru "Action tests on this database require a read-only default connection, apart from temporary tables. Its login may change {0} tables or views, such as {1}."
                        (count writable)
                        named))
                 {}))))))
@@ -506,25 +507,59 @@
         (throw verdict)))
     (check-read-only-default-login* driver database)))
 
+(def ^:private connection-checked-subject-types
+  "The subject types whose tests need a writable connection and a default login that may change no table. Only an
+  action modifies tables."
+  #{:action})
+
 (mu/defn- check-database-connections :- :boolean
-  "Throw the refusal of `database`'s connections unless it has a workspace schema; return whether it has one."
-  [database :- ::lib.schema.metadata/database]
-  (let [workspace? (data-testing.subject/workspace-database? (:id database))]
-    (when-not workspace?
+  "For a `subject-type` in [[connection-checked-subject-types]] and a `database` without a workspace schema, throw as
+  [[check-own-write-connection]] does. Return whether both hold: the caller must then also check the default login's
+  table privileges."
+  [subject-type :- ::data-testing.subject/subject-type
+   database     :- ::lib.schema.metadata/database]
+  (let [checked? (and (contains? connection-checked-subject-types subject-type)
+                      (not (data-testing.subject/workspace-database? (:id database))))]
+    (when checked?
       (check-own-write-connection database))
-    workspace?))
+    checked?))
 
 (mr/def ::checks
   "The checks of the current user that [[validated-plan]] makes: `:check-user`, called with the id of a Database or
-  nil, and `:check-fixtures`, called with the test's inputs. Each throws when the current user may not go on."
+  nil; `:check-fixtures`, called with the test's inputs; and `:check-sql`, called with the driver, the Database, the
+  resolved inputs and the SQL that a run executes for each expectation, by name. Each throws when the current user may
+  not go on."
   [:map {:closed true}
    [:check-user     ifn?]
-   [:check-fixtures ifn?]])
+   [:check-fixtures ifn?]
+   [:check-sql      ifn?]])
 
 (def ^:private no-user-checks
   "The [[::checks]] of a validation that no user asked for: none."
   {:check-user     (constantly nil)
-   :check-fixtures (constantly nil)})
+   :check-fixtures (constantly nil)
+   :check-sql      (constantly nil)})
+
+(mu/defn- check-impersonation-policy-sql :- :nil
+  "On a `database` where any group has a connection impersonation policy, refuse a current user who is not an admin
+  unless the SQL of each input given as SQL, and `expectation->query`, the SQL that a run executes for each
+  expectation, pass [[data-testing.validator/check-single-select]], as that user's native queries there must."
+  [driver             :- :keyword
+   database           :- ::lib.schema.metadata/database
+   inputs             :- ::data-testing.schema/inputs
+   expectation->query :- [:map-of :string :string]]
+  (when (and (not api/*is-superuser?*) (perms/impersonation-enabled-for-db? database))
+    (doseq [{:keys [table format sql]} inputs
+            :when (= :sql (keyword format))]
+      (data-testing.validator/check-single-select driver [:input table] sql))
+    (doseq [[expectation-name sql] expectation->query]
+      (data-testing.validator/check-single-select driver [:expectation expectation-name] sql))))
+
+(def ^:private user-checks
+  "The [[::checks]] of a save, an edit or a revert by the current user. Vars, so that a redefinition takes effect."
+  {:check-user     #'data-testing.subject/check-not-impersonated
+   :check-fixtures #'data-testing.fixture/check-readable
+   :check-sql      #'check-impersonation-policy-sql})
 
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
@@ -532,10 +567,11 @@
   read them, and the labels a message renders them as. `check-fixtures` runs on the inputs before their fixtures are
   read. `check-user` runs on the Database that [[data-testing.subject/database-checked-before-compile]] names, before
   the subject's query is compiled, and on the compiled plan's Database, unless that is the same one, before its SQL
-  is parsed or checked. With `check-setup?`, the plan also checks how the Database is set up to run tests:
-  [[data-testing.subject/check-database]] and the Database's connections after the subject's query is compiled, and,
-  last, unless the Database has a workspace schema, the default login's table privileges, the one check that queries
-  the warehouse, keeping its results in `privilege-verdicts`, nil or an atom.
+  is parsed or checked. `check-sql` runs once the test is validated, before the warehouse is queried. With
+  `check-setup?`, the plan also checks how the Database is set up to run tests:
+  [[data-testing.subject/check-database]] and [[check-database-connections]] after the subject's query is compiled,
+  and, last, where the connections were checked, the default login's table privileges, the one check that queries the
+  warehouse, keeping its results in `privilege-verdicts`, nil or an atom.
 
   Throws a typed refusal of [[metabase-enterprise.data-testing.errors]] for every reason a run would refuse the test,
   so a caller that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it.
@@ -546,7 +582,7 @@
   [subject-type                          :- ::data-testing.subject/subject-type
    subject                               :- ::data-testing.subject/subject
    {:keys [expectations] :as definition} :- ::definition
-   {:keys [check-user check-fixtures]}   :- ::checks
+   {:keys [check-user check-fixtures check-sql]} :- ::checks
    {:keys [check-setup? privilege-verdicts]} :- [:map {:closed true}
                                                  [:check-setup? :boolean]
                                                  [:privilege-verdicts {:optional true}
@@ -562,12 +598,14 @@
                          (check-user (:id database)))
         writes?        (boolean writes?)
         driver         (keyword (:engine database))
-        workspace?     (when check-setup?
+        connections?   (when check-setup?
                          (data-testing.subject/check-database subject-type (:id database))
-                         (check-database-connections database))
+                         (check-database-connections subject-type database))
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
         _              (data-testing.validator/check-statements driver nil (:query compiled))
+        _              (when-not writes?
+                         (data-testing.validator/check-modifying-statements driver (:query compiled)))
         input->table   (into {} (map (fn [input] [input (driver/temp-table-name driver)])) inputs)
         output-table   (when-not writes? (driver/temp-table-name driver))
         default-schema (:default-schema database)
@@ -590,8 +628,9 @@
           :columns-read        (columns-read driver (lib-be/application-database-metadata-provider (:id database))
                                              (:query compiled))
           :ignore-case?        (data-testing.u/column-names-ignore-case? driver)})]
+    (check-sql driver database inputs expectation->query)
     ;; Last, since it is the one check that queries the warehouse.
-    (when (and check-setup? (not workspace?))
+    (when connections?
       (check-read-only-default-login driver database privilege-verdicts))
     {:driver             driver
      :database           database
@@ -605,24 +644,21 @@
 
 (mu/defn validate-test :- :nil
   "Refuse a test of `subject`, a `subject-type`, with `definition` unless it could run: the same checks a run makes
-  before it creates any temp table, including the query of the default login's table privileges.
+  before it creates any temp table, including, for an action test, the query of the default login's table privileges.
 
   Returns nil when there is nothing to refuse, and otherwise throws the refusal the run would have thrown, so a test
   is turned away as it is authored rather than only when somebody runs it."
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
    definition   :- ::definition]
-  (validated-plan subject-type subject definition
-                  {:check-user     data-testing.subject/check-not-impersonated
-                   :check-fixtures data-testing.fixture/check-readable}
-                  {:check-setup? true})
+  (validated-plan subject-type subject definition user-checks {:check-setup? true})
   nil)
 
 (mu/defn validate-test-for-no-user :- :nil
   "Refuse a test of `subject`, a `subject-type`, with `definition` unless it could run, as [[validate-test]] does, but
   without the checks of the current user (whether the user may read the fixtures it names, whether the user's
-  connection to the database is impersonated, and the user's sandboxes, which `validate-test` applies when it compiles
-  the subject) and without the checks of how the Database is set up to run tests, so that a refusal for the setup
+  connection to the database is impersonated, the user's sandboxes, which `validate-test` applies when it compiles
+  the subject, and the SQL that a database with an impersonation policy allows the user) and without the checks of how the Database is set up to run tests, so that a refusal for the setup
   hides no other refusal."
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
@@ -641,13 +677,13 @@
 (mu/defn- check-database :- :nil
   "Throw the refusal that every run of a test of `subject-type` on the Database with `db-id` gets from the app-DB
   checks of the Database: a driver that runs tests, no database routing, [[data-testing.subject/check-database]] of
-  `subject-type`, and a writable connection of its own or a workspace schema. 404 when there is no such Database. The
-  default login's table privileges are not read."
+  `subject-type`, and [[check-database-connections]]. 404 when there is no such Database. The default login's table
+  privileges are not read."
   [subject-type :- ::data-testing.subject/subject-type
    db-id        :- ::lib.schema.id/database]
   (let [database (data-testing.subject/testable-database db-id)]
     (data-testing.subject/check-database subject-type db-id)
-    (check-database-connections database)
+    (check-database-connections subject-type database)
     nil))
 
 (mu/defn database-refusal :- [:maybe ::data-testing.schema/database-refusal]
@@ -662,9 +698,8 @@
         (throw e)))))
 
 (def ^:private run-checks
-  "The [[::checks]] of the current user that a run makes. Vars, so that each run calls the checks as they are now."
-  {:check-user     #'check-runnable
-   :check-fixtures #'data-testing.fixture/check-readable})
+  "The [[::checks]] of the current user that a run makes, of a saved test or ad hoc."
+  (assoc user-checks :check-user #'check-runnable))
 
 (mu/defn- execute-plan! :- ::data-testing.schema/run-result
   "Run the subject of `plan` on one connection: create the input temp tables, run the subject into its output temp

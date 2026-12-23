@@ -17,7 +17,8 @@ import {
 import { URL_UPDATE_DEBOUNCE_DELAY } from "metabase/common/hooks/use-url-state";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { ListTaskRunsResponse } from "metabase-types/api";
+import { defer } from "metabase/utils/promise";
+import type { ListTaskRunsResponse, RunEntity } from "metabase-types/api";
 import { createMockTaskRun } from "metabase-types/api/mocks";
 
 import { TaskRunsPage } from "./TaskRunsPage";
@@ -497,23 +498,22 @@ describe("TaskRunsPage filters and the entity picker", () => {
     entity_id: 1,
     entity_name: "Sample Database",
   } as const;
-  const ENTITIES_DELAY = 300;
 
-  const setupFilters = () => {
+  interface SetupOpts {
+    syncEntitiesResponse: Promise<RunEntity[]>;
+  }
+
+  const setupFilters = ({ syncEntitiesResponse }: SetupOpts) => {
     setupTaskCountsEndpoint({ tasks: 0, runs: 0 });
     fetchMock.get("path:/api/task/runs", createMockTaskRunsResponse());
     // only sync runs in the previous 30 days have an entity to pick
-    fetchMock.get(
-      "path:/api/task/runs/entities",
-      ({ url }) => {
-        const params = new URL(url).searchParams;
-        return params.get("run-type") === "sync" &&
-          params.get("started-at") === "past30days"
-          ? [SAMPLE_DATABASE]
-          : [];
-      },
-      { delay: ENTITIES_DELAY },
-    );
+    fetchMock.get("path:/api/task/runs/entities", ({ url }) => {
+      const params = new URL(url).searchParams;
+      return params.get("run-type") === "sync" &&
+        params.get("started-at") === "past30days"
+        ? syncEntitiesResponse
+        : [];
+    });
     mockGetBoundingClientRect({ width: 100, height: 100 });
 
     return renderWithProviders(
@@ -562,7 +562,10 @@ describe("TaskRunsPage filters and the entity picker", () => {
     fetchMock.callHistory.calls("path:/api/task/runs/entities");
 
   it("filters by run type, start time, entity and status, and resets the entity", async () => {
-    const { router } = setupFilters();
+    const syncEntities = defer<RunEntity[]>();
+    const { router } = setupFilters({
+      syncEntitiesResponse: syncEntities.promise,
+    });
     await screen.findByText("No results");
 
     // disabled without a run type
@@ -597,6 +600,7 @@ describe("TaskRunsPage filters and the entity picker", () => {
     expect(getLastRunsParams().get("started-at")).toBe("past30days");
 
     // enabled once the entities are loaded
+    await act(async () => syncEntities.resolve([SAMPLE_DATABASE]));
     await waitFor(() => expect(getEntityPicker()).toBeEnabled());
     await pickOption(getEntityPicker(), "Sample Database");
     expect(getEntityPicker()).toHaveValue("Sample Database");

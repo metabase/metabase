@@ -27,6 +27,7 @@
    ::duplicate-input-table      400  ; Two inputs stand in for the same table.
    ::unparseable-source         400  ; The SQL of the query under test, of an input or of an expectation could not be parsed.
    ::ambiguous-comment          400  ; The SQL of the query under test or of an expectation holds a comment form that the parser and some database read differently.
+   ::modifying-statement        400  ; The SQL of the query under test of a subject that modifies no table holds a statement that changes the database.
    ::unreadable-statement       400  ; The SQL of the query under test, of an input or of an expectation holds a statement that the parser keeps as text, so the test cannot find the tables it names.
    ::ambiguous-catalog          400  ; The SQL of the query under test or of an expectation names one table under two catalogs.
    ::unremapped-reference       400  ; A real table survived the rewrite into the test's SQL.
@@ -42,6 +43,7 @@
    ::duplicate-name             400  ; A saved test would have the same name as another test of its subject.
 
    ;; 403 — the current user
+   ::impersonation-statement    403  ; On a database with an impersonation policy, input or expectation SQL of a user who is not an admin is not one SELECT.
    ::impersonated-user          403  ; The user's connection to the subject's database is impersonated.
    ::unreadable-fixture         403  ; An input names a test fixture, and the user may not read test fixtures.
 
@@ -57,9 +59,9 @@
    ::unsupported-action         422  ; Not a query action (an implicit action, say).
    ::actions-disabled           422  ; The action's database does not support actions, or has them turned off.
    ::routing-database           422  ; The subject's database is a router or a destination of database routing.
-   ::shared-write-login         422  ; The subject's database has no writable connection, or a copy of its default one.
-   ::writable-default-login     422  ; The database's default login may insert, update or delete on a table.
-   ::privilege-check-failed     422  ; The default login's table privileges could not be read.
+   ::shared-write-login         422  ; An action's database has no writable connection, or a copy of its default one.
+   ::writable-default-login     422  ; The default login of an action's database may insert, update or delete on a table.
+   ::privilege-check-failed     422  ; The table privileges of the default login of an action's database could not be read.
 
    ;; 501 — not built yet
    ::unsupported-format         501  ; The expectation is of a type the schema knows and no `build` method handles.

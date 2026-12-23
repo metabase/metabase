@@ -21,7 +21,7 @@ type DataTestRunBreadcrumbsOpts = {
   testName: string;
   testUrl: string;
   runsUrl: string;
-  run: DataTestRun;
+  run: Pick<DataTestRun, "start_time">;
 };
 
 export function getDataTestRunBreadcrumbs({

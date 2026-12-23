@@ -780,6 +780,13 @@
                                              :schema      schema
                                              :active      true
                                              :serdes/meta [{:model "Table"}]}
+                                            ;; Another table than the one above: names are not trimmed.
+                                            (str table-dir name "_.yaml")
+                                            {:name        (str name " ")
+                                             :db_id       db-name
+                                             :schema      schema
+                                             :active      true
+                                             :serdes/meta [{:model "Table"}]}
                                             (str table-dir "fields/name.yaml")
                                             {:name          "name"
                                              :table_id      [db-name schema name]
@@ -821,17 +828,35 @@
               (is (re-find #"z_fails.yaml"
                            (str (post-archive :crowberto 422 (with-transform {"z_fails.yaml" content}))))))))))))
 
-(deftest adhoc-run-duplicate-entity-id-test
-  (testing "two test files with one entity id are a 422 that names both, so neither is left out of the results"
+(deftest adhoc-run-duplicate-entity-test
+  (testing "two files of one entity are a 422 that names the entity and a file, and no test runs"
     (mt/test-driver :postgres
       (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
-        (testing "control: with its own entity id, the failing copy makes the run fail"
-          (is (=? {:status "failed"}
-                  (post-archive :crowberto 200 (with-transform {"z_copy.yaml" (failing-test)})))))
-        (is (re-find #"a_good.yaml, .*z_copy.yaml"
-                     (str (post-archive :crowberto 422
-                                        (with-transform {"z_copy.yaml" (assoc (failing-test)
-                                                                              :entity_id "adhocTestPasses000001")})))))))))
+        (let [run-adhoc-test! (dynamic-redefs/original-fn #'data-testing.runner/run-adhoc-test!)
+              runs            (atom 0)
+              collection      {:name        "People"
+                               :entity_id   "adhocCollection000001"
+                               :serdes/meta [{:model "Collection"}]}]
+          (mt/with-dynamic-fn-redefs [data-testing.runner/run-adhoc-test! (fn [& args]
+                                                                            (swap! runs inc)
+                                                                            (apply run-adhoc-test! args))]
+            (testing "control: with its own entity id, the failing copy makes the run fail"
+              (is (=? {:status "failed"}
+                      (post-archive :crowberto 200 (with-transform {"z_copy.yaml" (failing-test)}))))
+              (is (= 2 @runs)))
+            (doseq [[description [archive message]]
+                    {"two test files"
+                     [(with-transform {"z_copy.yaml" (assoc (failing-test) :entity_id "adhocTestPasses000001")})
+                      #"More than one file holds TransformTest \"adhocTestPasses000001\": .*a_good\.yaml"]
+                     "two files of an entity that no test uses"
+                     [(assoc (with-transform {})
+                             "collections/main/people.yaml" collection
+                             "collections/main/z_copy.yaml" (assoc collection :name "Copy"))
+                      #"More than one file holds Collection \"adhocCollection000001\": .*people\.yaml"]}]
+              (testing description
+                (reset! runs 0)
+                (is (re-find message (str (post-archive :crowberto 422 archive))))
+                (is (= 0 @runs))))))))))
 
 (deftest adhoc-run-two-export-directories-test
   (testing "an archive with two export directories is a 400 that names both, so neither's tests are left out"
@@ -1118,6 +1143,24 @@
               (is (=? {:results [{:status :refused :error {:error_code "transform-test.unreadable-fixture"}}]}
                       (mt/with-test-user :rasta (run-below-endpoint! archive {})))))))))))
 
+(deftest adhoc-run-modifying-statement-test
+  (testing "a test of an archive transform whose SQL holds a statement that changes the database is refused"
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people     (data-testing.test-util/qualified :people)
+              select-sql (str "SELECT id, name FROM " people " WHERE name IS NOT NULL")]
+          ;; Statements that would change nothing if they ran.
+          (doseq [[sql word] {(str select-sql "; DROP TABLE IF EXISTS adhoc_no_such_table")  "DROP"
+                              (str "DELETE FROM " people " WHERE 1 = 0; " select-sql)        "DELETE"}]
+            (testing sql
+              (is (=? {:results [{:status "refused"
+                                  :error  {:error_code "transform-test.modifying-statement"
+                                           :message    (re-pattern (str ".*change the database: " word "\\. .*"))}}]}
+                      (post-archive :crowberto 200 (assoc (with-transform {})
+                                                          "collections/transforms/people_summary.yaml"
+                                                          (assoc-in (transform-entity)
+                                                                    [:source :query :stages 0 :native] sql))))))))))))
+
 (deftest adhoc-run-ambiguous-database-name-test
   (testing "an archive transform naming a Database by a name two Databases share is `error`, and runs on neither"
     (mt/test-driver :postgres
@@ -1312,6 +1355,12 @@
                  :test  [[(assoc people :table {:schema (:schema (data-testing.test-util/table-ref :people))
                                                 :name   "adhoc_named"})]
                          [(only-ann)]]}
+     ;; Another table than the people table that this instance has: names are exact, as an import reads them.
+     "spaced-target"  (let [spaced (str people-tbl " ")]
+                        {:files {"collections/transforms/writes_spaced.yaml"
+                                 (query-transform "adhocArchiveWriter003" spaced (:query (:source (transform-entity))))}
+                         :query (mbql-stage (named-people-stage spaced))
+                         :test  [[(assoc-in people [:table :name] spaced)] [(only-ann)]]})
      "card-on-target" {:files {"collections/transforms/writes_named.yaml"
                                (query-transform "adhocArchiveWriter001" "adhoc_named"
                                                 (:query (:source (transform-entity))))
@@ -1365,7 +1414,7 @@
                                [(only-ann)]]}
      ;; The target of the transform that writes the table names another database than its query, whose database wins.
      "target-other-db" {:files {"collections/transforms/writes_named_3.yaml"
-                                (assoc-in (query-transform "adhocArchiveWriter003" "adhoc_named_3"
+                                (assoc-in (query-transform "adhocArchiveWriter004" "adhoc_named_3"
                                                            (:query (:source (transform-entity))))
                                           [:target :database] "no such database")}
                         :query (mbql-stage (named-people-stage "adhoc_named_3"))
@@ -1596,6 +1645,15 @@
                                                                    (mbql-stage {:source-card "adhocSubjModel0000001"}))
                         "collections/c/archived.yaml" (assoc (card-entity "adhocSubjArchived0001" "question" named)
                                                              :archived true)
+                        ;; SQL whose second statement would change nothing if it ran.
+                        "collections/c/drops.yaml"    (card-entity
+                                                       "adhocSubjDrops0000001" "question"
+                                                       {:lib/type "mbql/query"
+                                                        :database (:name (mt/db))
+                                                        :stages   [{:lib/type "mbql.stage/native"
+                                                                    :native   (str "SELECT id, name FROM "
+                                                                                   (data-testing.test-util/qualified :people)
+                                                                                   "; DROP TABLE IF EXISTS adhoc_no_such_table")}]})
                         "databases/d/segment.yaml"    (definition-entity "Segment" "adhocSubjSegment00001" has-name)
                         "databases/d/measure.yaml"    (definition-entity "Measure" "adhocSubjMeasure00001" counted)
                         "databases/d/two_aggs.yaml"   (definition-entity "Measure" "adhocSubjTwoAggs00001"
@@ -1627,6 +1685,8 @@
                                   [(people-with-a-nameless "adhoc_named")] [(only-ann)])
                         "collections/tests/archived.yaml"
                         (card-test "adhocTestArchived0001" "adhocSubjArchived0001" nameless [(only-ann)])
+                        "collections/tests/drops.yaml"
+                        (card-test "adhocTestDrops0000001" "adhocSubjDrops0000001" nameless [(only-ann)])
                         "collections/tests/two_aggs.yaml"
                         (meas-test "adhocTestTwoAggs00001" "adhocSubjTwoAggs00001" nameless [(result-expectation 2)])
                         "collections/tests/action.yaml"
@@ -1647,6 +1707,8 @@
         (testing "a subject is refused as a saved test of it would be"
           (is (=? {:status "refused" :error {:error_code "card-test.archived-subject"}}
                   (result "collections/tests/archived.yaml")))
+          (is (=? {:status "refused" :error {:error_code "card-test.modifying-statement"}}
+                  (result "collections/tests/drops.yaml")))
           (is (=? {:status "refused" :error {:error_code "measure-test.uncompilable-subject"}}
                   (result "collections/tests/two_aggs.yaml"))))
         (testing "an action test is still refused"

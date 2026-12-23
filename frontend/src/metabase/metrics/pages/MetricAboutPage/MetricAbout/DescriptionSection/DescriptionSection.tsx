@@ -37,7 +37,7 @@ export function DescriptionSection({ card, urls }: DescriptionSectionProps) {
       { excludedGroupTypes: DEPENDENCY_TEST_GROUP_TYPES },
     );
 
-  const dependenciesUrl = urls.dependencies(card.id);
+  const dependenciesUrl = urls.dependencies(card);
 
   return (
     <AboutSidebar data-testid="metric-description-sidebar">

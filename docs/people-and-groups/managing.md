@@ -33,7 +33,7 @@ If you’ve already [configured Metabase to use email](../configuring-metabase/e
 
 Admins can also create an account for someone and point them to a specific dashboard or question. On a dashboard or question, click the **Sharing** icon and select **Invite someone to view this**. Enter the person's email, choose their groups, and click **Send invitation**. Once they sign up, Metabase directs them to that dashboard or question.
 
-To create accounts with SSO, check out [authentication options](./start.md#authentication).
+To create accounts with SSO, check out [authentication options](../authentication/start.md).
 
 ## Editing an account
 
@@ -56,7 +56,7 @@ To add a user attribute manually:
 7. Optional: [create a group](#creating-a-group) to organize people who will get row and column security.
 8. Add the person to the group.
 
-You can also sync user attributes from your identity provider [via SSO](./start.md#authentication).
+You can also sync user attributes from your identity provider [via SSO](../authentication/start.md).
 
 User attributes are required for [row and column security](../permissions/row-and-column-security.md) permissions.
 
@@ -95,7 +95,7 @@ The type of user is set when the account is first created: if you create a user 
 
 ## Signing in via SSO keeps your password login
 
-If someone who had originally set up a Metabase account with an email and password signs in via SSO, Metabase links their account to the SSO provider and keeps their password. They can sign in with either their password or SSO, unless an admin [turns off password logins](./changing-password-complexity.md#disable-password-logins). If they've signed in with their password at least once, they can also change and reset their password.
+If someone who had originally set up a Metabase account with an email and password signs in via SSO, Metabase links their account to the SSO provider and keeps their password. They can sign in with either their password or SSO, unless an admin [turns off password logins](../authentication/passwords.md#disable-password-logins). If they've signed in with their password at least once, they can also change and reset their password.
 
 Accounts first created via SSO don't have passwords. People with these accounts sign in via SSO. While that SSO method is turned on, they can't reset their password, and admins can't set a password or create a reset link for them.
 
@@ -153,7 +153,7 @@ Metabase includes default user accounts to handle various tasks. We're documenti
 - Last name: User
 - Email: null
 
-Metabase uses this anonymous user account to identify anonymous views, for example views of a [public question or dashboard](../embedding/public-links.md). This account is a virtual user: the account doesn't exist in the application database. You'll see this account show up in [usage analytics](../usage-and-performance-tools/usage-analytics.md).
+Metabase uses this anonymous user account to identify anonymous views, for example views of a [public question or dashboard](../embedding/public-links.md). This account is a virtual user: the account doesn't exist in the application database. You'll see this account show up in [usage analytics](../monitor/usage-analytics.md).
 
 ### Metabase internal account
 
@@ -162,7 +162,7 @@ Metabase uses this anonymous user account to identify anonymous views, for examp
 - Last name: Metabase
 - Email: internal@metabase.com
 
-Metabase uses this account to load content into Metabase (like the [Usage analytics](../usage-and-performance-tools/usage-analytics.md) collection). You may see this `internal@metabase.com` account in the logs.
+Metabase uses this account to load content into Metabase (like the [Usage analytics](../monitor/usage-analytics.md) collection). You may see this `internal@metabase.com` account in the logs.
 
 ## Groups
 
@@ -187,7 +187,7 @@ To make someone an admin of Metabase, you just need to add them to the Administr
 
 #### All users
 
-The **All Users** group is another special one. Every Metabase user is always a member of this group, though they can also be a member of as many other groups as you want. We recommend using the All Users group as a way to set default access levels for new Metabase users. If you have [Google single sign-on](./google-sign-in.md) enabled, new users who join that way will be automatically added to the All Users group.
+The **All Users** group is another special one. Every Metabase user is always a member of this group, though they can also be a member of as many other groups as you want. We recommend using the All Users group as a way to set default access levels for new Metabase users. If you have [Google single sign-on](../authentication/google-sign-in.md) enabled, new users who join that way will be automatically added to the All Users group.
 
 It's important that your All Users group should never have _greater_ access for an item than a group for which you're trying to restrict access — otherwise the more permissive setting will win out. See [Setting permissions](../permissions/start.md).
 
@@ -252,6 +252,6 @@ To promote someone to become a group manager:
 
 ## Further reading
 
-- [Configure Single Sign-On (SSO)](./start.md#authentication).
+- [Configure Single Sign-On (SSO)](../authentication/start.md).
 - [Permissions strategies](https://www.metabase.com/learn/metabase-basics/administration/permissions/strategy).
 - [Embedding permissions](../permissions/embedding.md).
