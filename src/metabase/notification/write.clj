@@ -1,7 +1,7 @@
 (ns metabase.notification.write
   "A user's write of a notification. [[NotificationWrite]] holds the actor, the stored notification, and the existing
   notification (nil on create). Its checks are the actor's rights, and rules on what the write adds that later events
-  can make false (a Slack channel exists, a handler has a recipient, the card has a goal line). [[CreatorChange]] is
+  can make false (Slack is configured, a handler has a recipient, the card has a goal line). [[CreatorChange]] is
   a change of a notification's creator, which only an admin may make. [[SystemNotification]] is a notification that
   Metabase seeds. [[NotificationStatusChanges]] is a change of whether notifications are active, and nothing else."
   (:require

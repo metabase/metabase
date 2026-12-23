@@ -1018,6 +1018,7 @@ describe("issue 54603", () => {
   beforeEach(() => {
     H.restore();
     cy.signInAsAdmin();
+    H.activateToken("pro-self-hosted");
 
     H.createDashboard({
       name: "Dashboard 54603",

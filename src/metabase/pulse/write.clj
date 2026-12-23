@@ -1,9 +1,9 @@
 (ns metabase.pulse.write
   "A user's write of a dashboard subscription. [[SubscriptionWrite]] holds the actor, the stored subscription, and
   the existing subscription (nil on create). Its checks are the actor's rights, and rules on what the write adds that
-  later events can make false (Metabase knows a Slack target, a channel has a recipient, the dashboard has a
-  parameter). [[TestSend]] is a send of an unsaved subscription: it has the checks of a write that concern delivery,
-  none of a stored subscription's, and the check that the actor can read the dashboard it names.
+  later events can make false (Slack is configured, a channel has a recipient, the dashboard has a parameter).
+  [[TestSend]] is a send of an unsaved subscription: it has the checks of a write that concern delivery, none of a
+  stored subscription's, and the check that the actor can read the dashboard it names.
   [[ChannelEmailChange]] is a change of the address list of one email channel, which a person makes by unsubscribing
   or by undoing an unsubscribe."
   (:require

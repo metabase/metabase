@@ -12,6 +12,7 @@
    [metabase.channel.impl.http-test :as channel.http-test]
    [metabase.channel.settings :as channel.settings]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
@@ -318,7 +319,7 @@
                :model/Dashboard  {permitted-dashboard-id :id} {:name "Birdcage KPIs" :collection_id (u/the-id collection)
                                                                :parameters [{:id "abc123" :name "test" :slug "test" :type "date/single"}]}
                :model/Dashboard  {blocked-dashboard-id :id}   {:name "[redacted]"}]
-              (let [filter-params [{:id "abc123" :name "test" :type "date"}]
+              (let [filter-params (if config/ee-available? [{:id "abc123" :name "test" :type "date"}] [])
                     payload       {:name          "A Pulse"
                                    :collection_id (u/the-id collection)
                                    :cards         [{:id                (u/the-id card-1)
@@ -815,7 +816,7 @@
                        :model/PulseChannel          pc    {:pulse_id (u/the-id pulse)}
                        :model/PulseChannelRecipient _     {:pulse_channel_id (u/the-id pc) :user_id (mt/user->id :rasta)}
                        :model/Card                  card  {}]
-          (let [filter-params [{:id "123abc", :name "species", :type "string/="}]]
+          (let [filter-params (if config/ee-available? [{:id "123abc", :name "species", :type "string/="}] [])]
             (with-pulses-in-writeable-collection! [pulse]
               (api.card-test/with-cards-in-readable-collection! [card]
                 (is (= (merge
