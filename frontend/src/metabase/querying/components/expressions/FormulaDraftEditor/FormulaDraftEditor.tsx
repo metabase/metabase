@@ -196,6 +196,7 @@ export function FormulaDraftEditor({
   });
   const getColumnValues = useGetColumnValues(query);
   const inlineExtensions = useInlineEditorExtensions({
+    accessibleName: t`Expression`,
     placeholderText: t`Write an expression`,
   });
   const extensions = useExtensions({

@@ -191,6 +191,16 @@ describe("ExpressionWidget > entry points > focus (metabase#54722)", () => {
     expect(await findFocusedEditor()).toHaveAttribute("role", "textbox");
   });
 
+  it("should name the editor of a new custom column", async () => {
+    setupExpressionStep();
+
+    await userEvent.click(screen.getByRole("img", { name: "add icon" }));
+
+    expect(
+      await screen.findByRole("textbox", { name: "Expression" }),
+    ).toBeInTheDocument();
+  });
+
   it("should focus the editor when opening a custom aggregation", async () => {
     setupAggregationPicker();
 
