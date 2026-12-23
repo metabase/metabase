@@ -72,7 +72,7 @@
   then. Throws a 401 if the account is not active."
   [user-id]
   (when-not (:is_active (mfa.db/lock-user user-id))
-    (throw (ex-info (tru "Authentication session expired. Please log in again.") {:status-code 401}))))
+    (throw (session.challenge/expired-exception))))
 
 (defenterprise confirm-enrollment!
   "Complete enrollment of a new authenticator for a currently pending enrollment. Requires the `code` and
@@ -105,14 +105,12 @@
   (let [{::session.challenge/keys [user-id jti]} (session.challenge/check-token token "mfa-challenge")]
     ;; a token that already minted a session must not keep sending codes for its remaining TTL
     (when (verification/jti-consumed? user-id jti)
-      (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                      {:status-code 401})))
+      (throw (session.challenge/expired-exception)))
     (let [code       (or (t2/with-transaction [_conn]
                            (lock-active-user! user-id)
                            (verification/set-email-otp! user-id))
                          ;; nil = no confirmed enrollment — same message, no oracle semantics
-                         (throw (ex-info (tru "Authentication session expired. Please log in again.")
-                                         {:status-code 401})))
+                         (throw (session.challenge/expired-exception)))
           user-email (mfa.db/user-email user-id)]
       (try
         (messages/send-mfa-login-code-email! user-email code)
