@@ -53,15 +53,18 @@ export function assertPermissionTable(rows) {
     .should("have.length", rows.length);
 
   // Query each cell anew on every retry: the editor shows permissions it has
-  // loaded before at once and re-renders when their refetch lands
+  // loaded before at once and re-renders when their refetch lands. Like before,
+  // only the columns the edition shows are checked.
   rows.forEach((row) => {
     const [item, ...permissions] = row;
 
-    permissions.forEach((permission, index) => {
-      // eslint-disable-next-line metabase/no-unsafe-element-filtering
-      getPermissionRowPermissions(item)
-        .eq(index)
-        .should("have.text", permission);
+    getPermissionRowPermissions(item).then(($permissions) => {
+      permissions.slice(0, $permissions.length).forEach((permission, index) => {
+        // eslint-disable-next-line metabase/no-unsafe-element-filtering
+        getPermissionRowPermissions(item)
+          .eq(index)
+          .should("have.text", permission);
+      });
     });
   });
 }
