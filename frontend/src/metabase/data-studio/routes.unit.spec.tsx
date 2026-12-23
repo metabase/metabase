@@ -217,7 +217,7 @@ describe("Data Studio service routes", () => {
 
   it("has no service pages without the feature", async () => {
     setupDataStudioRoute({
-      initialRoute: "/data-studio/services",
+      initialRoute: "/data-studio/services/1/secrets/1",
       hasDataAppsPlugin: true,
     });
 
@@ -225,7 +225,7 @@ describe("Data Studio service routes", () => {
       await screen.findByText("The page you asked for couldn't be found."),
     ).toBeInTheDocument();
     expect(
-      screen.queryByTestId("http-service-list-page"),
+      screen.queryByTestId("http-request-value-page"),
     ).not.toBeInTheDocument();
   });
 });

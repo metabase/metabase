@@ -46,13 +46,29 @@ function ServicesSectionLayout() {
   return <Outlet />;
 }
 
-/** The routes under `services`: the list, and a service's page and its tabs; each needs an admin. */
+/** The routes under `services`: the list, a service's page and its tabs, and its secrets and variables; each needs an admin. */
 export function getServiceRoutes(IsAdmin: ComponentType) {
   return (
     <Route element={<IsAdmin />}>
       <Route element={<ServicesSectionLayout />}>
         <Route index lazy={page("HttpServiceListPage")} />
         <Route path=":serviceId/:tab?" lazy={page("HttpServicePage")} />
+        <Route
+          path=":serviceId/secrets/new"
+          lazy={page("NewHttpRequestSecretPage")}
+        />
+        <Route
+          path=":serviceId/secrets/:id/:tab?"
+          lazy={page("HttpRequestSecretPage")}
+        />
+        <Route
+          path=":serviceId/variables/new"
+          lazy={page("NewHttpRequestVariablePage")}
+        />
+        <Route
+          path=":serviceId/variables/:id/:tab?"
+          lazy={page("HttpRequestVariablePage")}
+        />
       </Route>
     </Route>
   );
