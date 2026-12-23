@@ -4,15 +4,15 @@ import "@testing-library/jest-dom";
 import * as testingLibrary from "@testing-library/react";
 import fetchMockModule from "fetch-mock";
 
-import * as skeletonUtils from "metabase/common/components/Skeletons/utils";
 import { resetRouterForTests } from "metabase/router/navigator";
+import * as skeletonMemory from "metabase/utils/skeleton-memory";
 
 // Imports compile to lazy requires (see jest.base.conf.js). Resolve these at
 // the top level, so a spec that calls jest.resetModules() cannot make the
 // hooks below load a fresh copy once the run has started.
 const { cleanup, configure } = testingLibrary;
 const fetchMock = fetchMockModule;
-const { forgetSkeletonMemory } = skeletonUtils;
+const { forgetSkeletonMemory } = skeletonMemory;
 
 // The first render of a heavy component in a worker loads its modules inside
 // the waitFor window: 1.5s to 2.5s on a cold worker here, more on a CI runner.
