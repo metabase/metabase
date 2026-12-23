@@ -1,6 +1,6 @@
 import { t } from "ttag";
 
-import { useGetNativeDatasetQuery } from "metabase/api";
+import { skipToken, useGetNativeDatasetQuery } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { CodeEditor } from "metabase/common/components/CodeEditor";
 import { CopyButton } from "metabase/common/components/CopyButton";
@@ -17,6 +17,7 @@ import type {
 } from "metabase-types/api";
 
 import { language } from "../../../components/CodeMirrorEditor/language";
+import { useTransformedRunQuery } from "../../run-query-transform";
 
 import S from "./NativeQueryPreview.module.css";
 
@@ -27,10 +28,18 @@ export function NativeQueryPreview({
   query: Lib.Query;
   parameters?: NormalizedQueryParameter[];
 }) {
-  const { data, error, isFetching } = useGetNativeDatasetQuery({
-    ...Lib.toJsQuery(query),
-    parameters,
-  });
+  const { query: queryToCompile, error: transformError } =
+    useTransformedRunQuery(Lib.toJsQuery(query));
+  const {
+    data,
+    error: compileError,
+    isFetching: isCompiling,
+  } = useGetNativeDatasetQuery(
+    queryToCompile != null ? { ...queryToCompile, parameters } : skipToken,
+  );
+  const error = transformError ?? compileError;
+  const isFetching =
+    isCompiling || (queryToCompile == null && transformError == null);
 
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);
   const learnUrl = getLearnUrl(

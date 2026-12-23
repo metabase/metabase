@@ -17,6 +17,7 @@ export function DefaultRequiredValueControl({
   parameter,
   isEmbeddedDisabled,
   parametersAreUserVisible = true,
+  parametersCanBeRequired = true,
   onChangeDefaultValue,
   onChangeRequired,
 }: {
@@ -24,6 +25,7 @@ export function DefaultRequiredValueControl({
   parameter: Parameter;
   isEmbeddedDisabled: boolean;
   parametersAreUserVisible?: boolean;
+  parametersCanBeRequired?: boolean;
   onChangeDefaultValue: (value: any) => void;
   onChangeRequired: (value: boolean) => void;
 }) {
@@ -57,31 +59,33 @@ export function DefaultRequiredValueControl({
           />
         </div>
 
-        <RequiredParamToggle
-          uniqueId={tag.id}
-          disabled={isEmbeddedDisabled}
-          value={tag.required ?? false}
-          onChange={onChangeRequired}
-          disabledTooltip={
-            <>
-              <Text lh={1.4}>
-                {t`This filter is set to disabled in an embedded question.`}
-              </Text>
-              <Text lh={1.4}>
-                {t`To always require a value, first visit embedding settings,
+        {parametersCanBeRequired && (
+          <RequiredParamToggle
+            uniqueId={tag.id}
+            disabled={isEmbeddedDisabled}
+            value={tag.required ?? false}
+            onChange={onChangeRequired}
+            disabledTooltip={
+              <>
+                <Text lh={1.4}>
+                  {t`This filter is set to disabled in an embedded question.`}
+                </Text>
+                <Text lh={1.4}>
+                  {t`To always require a value, first visit embedding settings,
             make this filter editable or locked, re-publish the
             question, then return to this page.`}
-              </Text>
-              <Text size="sm">
-                {t`Note`}:{" "}
-                {t`making it locked, will require updating the
+                </Text>
+                <Text size="sm">
+                  {t`Note`}:{" "}
+                  {t`making it locked, will require updating the
             embedding code before proceeding, otherwise the embed will
             break.`}
-              </Text>
-            </>
-          }
-          parametersAreUserVisible={parametersAreUserVisible}
-        />
+                </Text>
+              </>
+            }
+            parametersAreUserVisible={parametersAreUserVisible}
+          />
+        )}
       </Flex>
     </div>
   );
