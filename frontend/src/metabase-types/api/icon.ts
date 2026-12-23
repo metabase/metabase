@@ -218,6 +218,7 @@ export type IconName =
   | "smile"
   | "split"
   | "sql"
+  | "sub_input"
   | "subscription"
   | "straight"
   | "stepped"

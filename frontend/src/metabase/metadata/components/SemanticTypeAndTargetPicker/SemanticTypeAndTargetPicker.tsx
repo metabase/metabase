@@ -1,14 +1,13 @@
 import type { ReactNode } from "react";
 
 import { getFieldCurrency } from "metabase/metadata/utils/field";
-import { Flex, type SelectProps, Stack, rem } from "metabase/ui";
+import { Flex, Icon, type SelectProps, Stack, rem } from "metabase/ui";
 import { isCurrency, isFK } from "metabase-lib/v1/types/utils/isa";
 import type { Field, FieldId } from "metabase-types/api";
 
 import { CurrencyPicker } from "../CurrencyPicker";
 import { FkTargetPicker } from "../FkTargetPicker";
 import { SemanticTypePicker } from "../SemanticTypePicker";
-import SubInputIllustration from "../illustrations/sub-input.svg?component";
 
 interface SemanticTypeAndTargetPickerProps {
   description?: string;
@@ -79,7 +78,13 @@ export const SemanticTypeAndTargetPicker = ({
       {showCurrencyTypeSelect && (
         <>
           <Flex ml={rem(12)}>
-            <SubInputIllustration />
+            <Icon
+              name="sub_input"
+              width={2}
+              height={16}
+              color="border-neutral"
+              aria-hidden
+            />
           </Flex>
 
           <CurrencyPicker
@@ -93,7 +98,13 @@ export const SemanticTypeAndTargetPicker = ({
       {showFKTargetSelect && (
         <>
           <Flex ml={rem(12)}>
-            <SubInputIllustration />
+            <Icon
+              name="sub_input"
+              width={2}
+              height={16}
+              color="border-neutral"
+              aria-hidden
+            />
           </Flex>
 
           <FkTargetPicker

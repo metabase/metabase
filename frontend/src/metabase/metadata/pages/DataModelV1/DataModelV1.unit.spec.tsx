@@ -45,6 +45,7 @@ import type {
   Database,
   Field,
   GetFieldValuesResponse,
+  TableId,
   User,
 } from "metabase-types/api";
 import {
@@ -1100,7 +1101,7 @@ const FULL_SAMPLE_DB = createSampleDatabase({
 
 const WRITABLE_DB_ID = 2000;
 
-const createWritableNameField = (tableId: number) =>
+const createWritableNameField = (tableId: TableId) =>
   createMockField({
     id: tableId * 10,
     table_id: tableId,

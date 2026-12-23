@@ -7,7 +7,7 @@ import { getUserCanWriteSegments } from "metabase/common/data-studio/selectors";
 import { useSelector } from "metabase/redux";
 import { Button, Group, Icon, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import type { Table } from "metabase-types/api";
+import type { SegmentId, Table } from "metabase-types/api";
 
 import S from "../TableSection.module.css";
 
@@ -19,7 +19,7 @@ type SegmentListProps = {
 
 export function SegmentList({ table }: SegmentListProps) {
   const segments = table.segments ?? [];
-  const getSegmentHref = (segmentId: number) =>
+  const getSegmentHref = (segmentId: SegmentId) =>
     Urls.dataStudioDataModelSegment({
       databaseId: table.db_id,
       schemaName: table.schema,

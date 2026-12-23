@@ -4,7 +4,6 @@ import type { Database, DatabaseId, InitialSyncStatus } from "./database";
 import type { DatasetData } from "./dataset";
 import type { Field, FieldId } from "./field";
 import type { Measure } from "./measure";
-import { dateTimeAbsoluteUnits } from "./query";
 import type { Segment, SegmentId } from "./segment";
 import type { Transform } from "./transform";
 import type { UserId, UserInfo } from "./user";
@@ -71,15 +70,6 @@ export type Table = {
   required_filter_set_at?: string | null;
   default_segment_id?: SegmentId | null;
 };
-
-export const TABLE_REQUIRED_FILTER_DEFAULT_UNITS = [
-  "millisecond",
-  "second",
-  ...dateTimeAbsoluteUnits,
-] as const;
-
-export type TableRequiredFilterDefaultUnit =
-  (typeof TABLE_REQUIRED_FILTER_DEFAULT_UNITS)[number];
 
 export const TABLE_REQUIRED_FILTER_DEFAULT_OPERATORS = [
   "=",
