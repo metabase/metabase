@@ -1,11 +1,13 @@
 (ns metabase.search.deadline-test
   (:require
    [clojure.test :refer :all]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.search.deadline :as deadline]
    [metabase.search.settings :as search.settings]
    [metabase.test :as mt]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
+   [metabase.util.log.capture :as log.capture]
    [toucan2.jdbc.options :as jdbc.options])
   (:import
    (java.util.concurrent CountDownLatch TimeUnit)))
@@ -78,6 +80,17 @@
                                            (deadline/check!)))
                    (catch Exception e e))))))
         (is (= [:timeout] @events))))))
+
+(deftest report-logs-what-to-do-and-counts-the-event-test
+  (doseq [[event advice] [[:timeout      #".* raise MB_SEARCH_REINDEX_TIMEOUT_MINUTES\."]
+                          [:worker-stuck #".* restart this process\."]]]
+    (testing event
+      (let [counted (atom [])]
+        (mt/with-dynamic-fn-redefs [analytics/inc! (fn [metric labels] (swap! counted conj [metric labels]))]
+          (log.capture/with-log-messages-for-level [messages [metabase.search.deadline :error]]
+            (#'deadline/report! {:identity {:app-db-id 1, :engine "appdb"}, :run-id "run-1"} event)
+            (is (=? [{:message advice}] (messages)))))
+        (is (= [[:metabase-search/reindex-lease-events {:engine "appdb", :event event}]] @counted))))))
 
 (deftest ^:parallel ignored-interrupt-is-reported-without-replacement-test
   (let [identity (identity-key)
