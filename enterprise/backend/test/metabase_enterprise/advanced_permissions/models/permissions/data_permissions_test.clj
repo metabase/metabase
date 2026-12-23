@@ -197,11 +197,11 @@
                                                                                [(merge (mt/with-temp-defaults :model/Dashboard)
                                                                                        {:collection_id coll-id})]))
                                  pulse-id     (first (u.rec/with-unproven-write [:model/Pulse]
-                                                        "test setup: a subscription written as a row"
-                                                        (t2/insert-returning-pks! :model/Pulse
-                                                                                  [(merge (mt/with-temp-defaults :model/Pulse)
-                                                                                          {:creator_id    (mt/user->id :rasta)
-                                                                                           :collection_id coll-id})])))]
+                                                       "test setup: a subscription written as a row"
+                                                       (t2/insert-returning-pks! :model/Pulse
+                                                                                 [(merge (mt/with-temp-defaults :model/Pulse)
+                                                                                         {:creator_id    (mt/user->id :rasta)
+                                                                                          :collection_id coll-id})])))]
                              (t2/insert! :model/DashboardCard (map-indexed (fn [i card-id]
                                                                              (merge (mt/with-temp-defaults :model/DashboardCard)
                                                                                     {:dashboard_id dashboard-id :card_id card-id

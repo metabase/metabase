@@ -86,9 +86,9 @@
     [:fn
      {:error/fn (fn [{:keys [value]} _]
                   (if (string? value)
-                  (try
-                    (CronExpression/validateExpression value)
-                    (catch Throwable e
+                    (try
+                      (CronExpression/validateExpression value)
+                      (catch Throwable e
                         (str "Invalid cron schedule string: " (.getMessage e))))
                     "should be a string"))}
      (fn [^String s]

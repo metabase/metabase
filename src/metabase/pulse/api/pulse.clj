@@ -270,7 +270,7 @@
       ;; If the collection or position changed with this update, we might need to fixup the old and/or new collection,
       ;; depending on what changed.
       (collection/maybe-reconcile-collection-position! (select-keys existing [:collection_id :collection_position])
-                                                (select-keys (stored/stored->map stored) [:collection_id :collection_position]))
+                                                       (select-keys (stored/stored->map stored) [:collection_id :collection_position]))
       (models.pulse/update-pulse! write))
     (models.pulse/retrieve-pulse id)))
 

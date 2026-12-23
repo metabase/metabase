@@ -179,9 +179,9 @@
   [{:keys [id cards channels] :as updates}]
   (let [existing (models.pulse/retrieve-pulse id)]
     (write-without-actor! (-> (merge (into {} existing) (dissoc updates :cards :channels))
-                             (assoc :cards (or cards (:cards existing))
-                                    :channels (or channels (:channels existing))))
-                         existing)))
+                              (assoc :cards (or cards (:cards existing))
+                                     :channels (or channels (:channels existing))))
+                          existing)))
 
 (defn create-pulses!
   "Create the subscriptions `pulses`, each in the API's shape, in one write with no actor, and return them in order. The

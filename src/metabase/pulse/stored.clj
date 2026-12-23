@@ -77,9 +77,9 @@
 ;;; ----------------------------------------------- Dashboard sync -----------------------------------------------
 
 (mrec/defproven DashboardSync [changes :- [:map-of ::lib.schema.id/dashboard
-                                          [:map {:closed true}
-                                           [:name          ms/NonBlankString]
-                                           [:collection_id [:maybe ::lib.schema.id/collection]]]]])
+                                           [:map {:closed true}
+                                            [:name          ms/NonBlankString]
+                                            [:collection_id [:maybe ::lib.schema.id/collection]]]]])
 
 (mrec/defproven SyncedCards [cards :- [:sequential [:map {:closed true}
                                                     [:pulse_id          ::lib.schema.id/pulse]

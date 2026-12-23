@@ -310,54 +310,54 @@
                            (update :channels remove-extra-channels-fields))))))))))
     (testing "dashboard subscriptions"
       (mt/with-premium-features #{:dashboard-subscription-filters}
-       (mt/with-model-cleanup [:model/Collection]
-        (let [[collection] (collection/create-collections! [{:name (mt/random-name)}])]
-          (mt/with-temp
-            [:model/Card       card-1                       {}
-             :model/Card       card-2                       {}
-             :model/Dashboard  {permitted-dashboard-id :id} {:name "Birdcage KPIs" :collection_id (u/the-id collection)
-                                                            :parameters [{:id "abc123" :name "test" :slug "test" :type "date/single"}]}
-             :model/Dashboard  {blocked-dashboard-id :id}   {:name "[redacted]"}]
-            (let [filter-params [{:id "abc123" :name "test" :type "date"}]
-                  payload       {:name          "A Pulse"
-                                 :collection_id (u/the-id collection)
-                                 :cards         [{:id                (u/the-id card-1)
-                                                  :include_csv       false
-                                                  :include_xls       false
-                                                  :dashboard_card_id nil}
-                                                 {:id                (u/the-id card-2)
-                                                  :include_csv       false
-                                                  :include_xls       false
-                                                  :dashboard_card_id nil}]
-                                 :channels      [daily-email-channel]
-                                 :dashboard_id  permitted-dashboard-id
-                                 :skip_if_empty false
-                                 :parameters filter-params}]
-              (api.card-test/with-cards-in-readable-collection! [card-1 card-2]
-                (mt/with-model-cleanup [:model/Pulse]
-                  (testing "successful creation"
-                    (is (= (merge
-                            pulse-defaults
-                            {:name          "A Pulse"
-                             :creator_id    (mt/user->id :rasta)
-                             :creator       (user-details (mt/fetch-user :rasta))
-                             :cards         (for [card [card-1 card-2]]
-                                              (assoc (pulse-card-details card)
-                                                     :collection_id true))
-                             :channels      [(merge pulse-channel-defaults
-                                                    {:channel_type  "email"
-                                                     :schedule_type "daily"
-                                                     :schedule_hour 12
-                                                     :recipients    [{:email "nobody@metabase.com"}]})]
-                             :collection_id true
-                             :dashboard_id  permitted-dashboard-id
-                             :parameters  filter-params})
-                           (-> (mt/user-http-request :rasta :post 200 "pulse" payload)
-                               pulse-response
-                               (update :channels remove-extra-channels-fields)))))
-                  (testing "authorization"
-                    (is (= "You don't have permissions to do that."
-                           (mt/user-http-request :rasta :post 403 "pulse" (assoc payload :dashboard_id blocked-dashboard-id)))))))))))))))
+        (mt/with-model-cleanup [:model/Collection]
+          (let [[collection] (collection/create-collections! [{:name (mt/random-name)}])]
+            (mt/with-temp
+              [:model/Card       card-1                       {}
+               :model/Card       card-2                       {}
+               :model/Dashboard  {permitted-dashboard-id :id} {:name "Birdcage KPIs" :collection_id (u/the-id collection)
+                                                               :parameters [{:id "abc123" :name "test" :slug "test" :type "date/single"}]}
+               :model/Dashboard  {blocked-dashboard-id :id}   {:name "[redacted]"}]
+              (let [filter-params [{:id "abc123" :name "test" :type "date"}]
+                    payload       {:name          "A Pulse"
+                                   :collection_id (u/the-id collection)
+                                   :cards         [{:id                (u/the-id card-1)
+                                                    :include_csv       false
+                                                    :include_xls       false
+                                                    :dashboard_card_id nil}
+                                                   {:id                (u/the-id card-2)
+                                                    :include_csv       false
+                                                    :include_xls       false
+                                                    :dashboard_card_id nil}]
+                                   :channels      [daily-email-channel]
+                                   :dashboard_id  permitted-dashboard-id
+                                   :skip_if_empty false
+                                   :parameters filter-params}]
+                (api.card-test/with-cards-in-readable-collection! [card-1 card-2]
+                  (mt/with-model-cleanup [:model/Pulse]
+                    (testing "successful creation"
+                      (is (= (merge
+                              pulse-defaults
+                              {:name          "A Pulse"
+                               :creator_id    (mt/user->id :rasta)
+                               :creator       (user-details (mt/fetch-user :rasta))
+                               :cards         (for [card [card-1 card-2]]
+                                                (assoc (pulse-card-details card)
+                                                       :collection_id true))
+                               :channels      [(merge pulse-channel-defaults
+                                                      {:channel_type  "email"
+                                                       :schedule_type "daily"
+                                                       :schedule_hour 12
+                                                       :recipients    [{:email "nobody@metabase.com"}]})]
+                               :collection_id true
+                               :dashboard_id  permitted-dashboard-id
+                               :parameters  filter-params})
+                             (-> (mt/user-http-request :rasta :post 200 "pulse" payload)
+                                 pulse-response
+                                 (update :channels remove-extra-channels-fields)))))
+                    (testing "authorization"
+                      (is (= "You don't have permissions to do that."
+                             (mt/user-http-request :rasta :post 403 "pulse" (assoc payload :dashboard_id blocked-dashboard-id)))))))))))))))
 
 (deftest create-answers-with-what-the-write-read-back-test
   (testing "POST /api/pulse answers with the subscription the write read back, and reads it no second time"

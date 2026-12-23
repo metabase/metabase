@@ -1007,7 +1007,7 @@
       ;; `with-temp` puts a User in no group, where `user/create-users!` puts it in All Users, through which it reads
       ;; the alert's card; the new creator must be able to read it
       (perms/allow-changing-all-users-group-members
-       (perms-group-membership/add-users-to-groups! [{:user new-owner :group (:id (perms/all-users-group))}]))
+        (perms-group-membership/add-users-to-groups! [{:user new-owner :group (:id (perms/all-users-group))}]))
       (mt/user-http-request :crowberto :post 200 "notification/admin/bulk"
                             {:notification_ids [(:id n1)]
                              :action           "change-creator"

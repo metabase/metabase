@@ -117,18 +117,18 @@
                    :model/Channel chn-2 (assoc notification.tu/default-can-connect-channel :name (mt/random-name))]
       (notification.tu/with-temporary-event-topics! #{:event/testing}
         (let [notification-ids (into #{} (mapcat (fn [_] (map :id (notification.tu/create-notifications! [{:payload_type :notification/testing
-                                                                                                               :subscriptions [{:type :notification-subscription/system-event
-                                                                                                                                :event_name :event/testing}]
-                                                                                                               :handlers [{:channel_type notification.tu/test-channel-type
-                                                                                                                           :channel_id   (:id chn-1)
-                                                                                                                           :template_id  nil
-                                                                                                                           :recipients   [{:type :notification-recipient/user
-                                                                                                                                           :user_id (mt/user->id :crowberto)}]}
-                                                                                                                          {:channel_type notification.tu/test-channel-type
-                                                                                                                           :channel_id   (:id chn-2)
-                                                                                                                           :template_id  nil
-                                                                                                                           :recipients   [{:type :notification-recipient/user
-                                                                                                                                           :user_id (mt/user->id :rasta)}]}]}]))))
+                                                                                                           :subscriptions [{:type :notification-subscription/system-event
+                                                                                                                            :event_name :event/testing}]
+                                                                                                           :handlers [{:channel_type notification.tu/test-channel-type
+                                                                                                                       :channel_id   (:id chn-1)
+                                                                                                                       :template_id  nil
+                                                                                                                       :recipients   [{:type :notification-recipient/user
+                                                                                                                                       :user_id (mt/user->id :crowberto)}]}
+                                                                                                                      {:channel_type notification.tu/test-channel-type
+                                                                                                                       :channel_id   (:id chn-2)
+                                                                                                                       :template_id  nil
+                                                                                                                       :recipients   [{:type :notification-recipient/user
+                                                                                                                                       :user_id (mt/user->id :rasta)}]}]}]))))
                                      (range 2))
               channel-ids      #{(:id chn-1) (:id chn-2)}
               own?             (fn [{:keys [task task_details]}]

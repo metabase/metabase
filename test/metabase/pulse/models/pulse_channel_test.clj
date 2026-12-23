@@ -55,7 +55,6 @@
         (is (= expected
                (pulse.schema/schedule-fits-type? (zipmap [:schedule_type :schedule_hour :schedule_day :schedule_frame] args))))))))
 
-
 ;; helper functions
 
 ;; format user details like they would come back for a channel recipient
@@ -344,9 +343,9 @@
     (mt/with-temp [:model/Pulse {pulse-id :id} {}]
       (mt/with-model-cleanup [:model/PulseChannel]
         (let [pc-id (:id (first (create-pulse-channels! [(merge {:pulse_id     pulse-id
-                                                                               :channel_type :email
-                                                                               :enabled      true}
-                                                                              daily-at-6pm)])))]
+                                                                 :channel_type :email
+                                                                 :enabled      true}
+                                                                daily-at-6pm)])))]
           (testing "Creating a PulseChannel will creates a trigger"
             (is (= #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id])}
                    (send-pulse-triggers pulse-id))))
@@ -370,17 +369,17 @@
     (mt/with-temp [:model/Pulse {pulse-id :id} {}]
       (mt/with-model-cleanup [:model/PulseChannel]
         (let [pc-id-1 (:id (first (create-pulse-channels! [(merge {:pulse_id     pulse-id
-                                                                                 :channel_type :email
-                                                                                 :enabled      true}
-                                                                                daily-at-6pm)])))]
+                                                                   :channel_type :email
+                                                                   :enabled      true}
+                                                                  daily-at-6pm)])))]
           (testing "pc 1 will have its own channel to start with"
             (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1])}
                     (send-pulse-triggers pulse-id))))
           (testing "add a new pc with the same time will update the existing trigger"
             (let [pc-id-2 (:id (first (create-pulse-channels! [(merge {:pulse_id     pulse-id
-                                                                                     :channel_type :slack
-                                                                                     :enabled      true}
-                                                                                    daily-at-6pm)])))]
+                                                                       :channel_type :slack
+                                                                       :enabled      true}
+                                                                      daily-at-6pm)])))]
               (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1 pc-id-2])}
                       (send-pulse-triggers pulse-id)))
               (pulse-channel/delete-pulse-channels! [pc-id-2])
@@ -389,9 +388,9 @@
                         (send-pulse-triggers pulse-id))))))
           (testing "add a new pc then change its schedule"
             (let [pc-id-2 (:id (first (create-pulse-channels! [(merge {:pulse_id     pulse-id
-                                                                                     :channel_type :slack
-                                                                                     :enabled      true}
-                                                                                    daily-at-6pm)])))]
+                                                                       :channel_type :slack
+                                                                       :enabled      true}
+                                                                      daily-at-6pm)])))]
               (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1 pc-id-2])}
                       (send-pulse-triggers pulse-id)))
               (testing "change schedule of a trigger will remove it from the existing trigger and create a new one"
@@ -462,7 +461,7 @@
         (testing "creating PulseChannels, one for each Pulse"
           (let [counted (fn [n]
                           (let [ids  (mapv :id (pulse.tu/create-pulses! (for [_ (range n)]
-                                                                           {:name (mt/random-name) :cards [] :channels []})))
+                                                                          {:name (mt/random-name) :cards [] :channels []})))
                                 rows (vec (map-indexed (fn [i id] (assoc (row i) :pulse_id id)) ids))]
                             (events.tu/statement-count!
                              #(pulse.tu/without-proof (pulse-channel/create-pulse-channels! rows)))))]

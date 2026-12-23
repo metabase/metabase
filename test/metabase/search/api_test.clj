@@ -757,9 +757,9 @@
                      :model/Dashboard  {dash :id}      {:collection_id parent-id, :name (named "dashboard")}]
         (mt/with-model-cleanup [:model/Card]
           (let [card-row                 {:creator_id             (mt/user->id :rasta)
-                                                               :database_id (mt/id)
-                                                               :display :table
-                                                               :visualization_settings {}
+                                          :database_id (mt/id)
+                                          :display :table
+                                          :visualization_settings {}
                                           :collection_id          parent-id
                                           :dataset_query          (lib/native-query (mt/metadata-provider) "select 1")}
                 [{card :id} {model :id}] (card/create-cards! [(assoc card-row :name (named "card"))
@@ -3053,24 +3053,24 @@
           (search/build-worktree-index!))
         (try
           (search.tu/with-sync-search-indexing
-      (mt/with-model-cleanup [:model/Card]
-        (let [search-term "Worktree search endpoint card"
-              opts        (worktree.tu/worktree-request-options worktree-id)
-              mp          (mt/metadata-provider)
-              card        {:name                   search-term
-                           :display                "table"
-                           :visualization_settings {}
-                           :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
-              main-id     (:id (mt/user-http-request :crowberto :post 200 "card" card))
-              wt-card-id  (:id (mt/user-http-request :crowberto :post 200 "card" opts card))
-              found       (fn [& args]
-                            (->> (apply mt/user-http-request :crowberto :get 200 "search" args)
-                                 :data
-                                 (filter (comp #{search-term} :name))
-                                 (into #{} (map :id))))]
-          (testing "search in worktree finds its content and not main app's"
-            (is (= #{wt-card-id} (found opts :q search-term :models "card" :search_engine "appdb"))))
-          (testing "search in main app finds its content and not worktree's"
+            (mt/with-model-cleanup [:model/Card]
+              (let [search-term "Worktree search endpoint card"
+                    opts        (worktree.tu/worktree-request-options worktree-id)
+                    mp          (mt/metadata-provider)
+                    card        {:name                   search-term
+                                 :display                "table"
+                                 :visualization_settings {}
+                                 :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
+                    main-id     (:id (mt/user-http-request :crowberto :post 200 "card" card))
+                    wt-card-id  (:id (mt/user-http-request :crowberto :post 200 "card" opts card))
+                    found       (fn [& args]
+                                  (->> (apply mt/user-http-request :crowberto :get 200 "search" args)
+                                       :data
+                                       (filter (comp #{search-term} :name))
+                                       (into #{} (map :id))))]
+                (testing "search in worktree finds its content and not main app's"
+                  (is (= #{wt-card-id} (found opts :q search-term :models "card" :search_engine "appdb"))))
+                (testing "search in main app finds its content and not worktree's"
                   (is (= #{main-id} (found :q search-term :models "card")))))))
           (finally
             ;; The fixture's temporary index tables have no metadata, so no sweep finds the worktree's.
