@@ -123,7 +123,22 @@
                   (is (contains? ids grandchild-id))
                   (is (= 3 (count ids)))))
               (testing "regular user gets empty vector"
-                (is (= [] (tenants.model/user->tenant-collection-and-descendant-ids regular-user-id)))))))))))
+                (is (= [] (tenants.model/user->tenant-collection-and-descendant-ids regular-user-id))))
+              (testing "the current user's tenant comes from the request's user"
+                (mt/with-current-user tenant-user-id
+                  (is (= 3 (count (tenants.model/user->tenant-collection-and-descendant-ids tenant-user-id)))))
+                (mt/with-current-user regular-user-id
+                  @api/*current-user*
+                  (t2/with-call-count [calls]
+                    (is (= [] (tenants.model/user->tenant-collection-and-descendant-ids regular-user-id)))
+                    (is (zero? (calls))))))
+              (testing "another user's tenant is read from the app DB"
+                (mt/with-current-user regular-user-id
+                  (is (= 3 (count (tenants.model/user->tenant-collection-and-descendant-ids tenant-user-id))))))
+              (testing "a rebound user id is not answered from the request's user"
+                (mt/with-current-user regular-user-id
+                  (binding [api/*current-user-id* tenant-user-id]
+                    (is (= 3 (count (tenants.model/user->tenant-collection-and-descendant-ids tenant-user-id))))))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          Tenant Collection Constraints                                         |

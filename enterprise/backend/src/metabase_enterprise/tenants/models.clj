@@ -73,13 +73,24 @@
 
 ;;; --------------------------------------------------- Helper Fns ---------------------------------------------------
 
+(defn- user-tenant-id
+  "The Tenant ID of the User with `user-id`.
+  Read from the request's current User when that is the User, since a collection permission check asks for it once per
+  check and a search makes many."
+  [user-id]
+  (let [current (when (= user-id api/*current-user-id*) @api/*current-user*)]
+    ;; `api/*current-user-id*` can be rebound without `api/*current-user*`, as search does for the user it searches as.
+    (if (and (= user-id (:id current)) (contains? current :tenant_id))
+      (:tenant_id current)
+      (tenants.db/user-tenant-id user-id))))
+
 (defenterprise user->tenant-collection-and-descendant-ids
   "EE version of user->tenant-collection-and-descendant-ids. Returns a vector of the tenant collection ID and all
   descendant collection IDs for the user's tenant, or an empty vector if the user has no tenant."
   :feature :tenants
   [user-or-id]
   (into []
-        (when-let [tenant-id (tenants.db/user-tenant-id (u/the-id user-or-id))]
+        (when-let [tenant-id (user-tenant-id (u/the-id user-or-id))]
           (when-let [tenant-collection-id (tenants.db/tenant-collection-id tenant-id)]
             (let [descendant-ids (tenants.db/descendant-collection-ids tenant-collection-id)]
               (conj descendant-ids tenant-collection-id))))))
