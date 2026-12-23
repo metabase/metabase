@@ -40,6 +40,12 @@
 (defn- stop-scheduler! [^ScheduledThreadPoolExecutor executor]
   (.shutdownNow executor))
 
+(defn- count-event! [identity event]
+  (try
+    (analytics/inc! :metabase-search/reindex-lease-events {:engine (:engine identity), :event event})
+    (catch Exception e
+      (log/warnf "Failed to publish search deadline event: %s" (ex-message e)))))
+
 (defn- report! [{:keys [identity run-id]} event]
   (log/errorf "Search rebuild %s: %s (%s). %s"
               run-id (name event) identity
@@ -47,10 +53,7 @@
                 :timeout      (str "It reached its time limit. If rebuilds need longer on this instance, raise"
                                    " MB_SEARCH_REINDEX_TIMEOUT_MINUTES.")
                 :worker-stuck "It has not stopped. If it remains stuck, restart this process."))
-  (try
-    (analytics/inc! :metabase-search/reindex-lease-events {:engine (:engine identity), :event event})
-    (catch Exception e
-      (log/warnf "Failed to publish search deadline event: %s" (ex-message e)))))
+  (count-event! identity event))
 
 (defn- interrupt-worker?
   "Whether to interrupt a worker at its deadline.
@@ -174,4 +177,7 @@
       (run-with-deadline identity thunk)
       (finally
         (mc/swap! active-runs disj identity)))
-    {:acquired? false}))
+    (do
+      ;; The run is refused before it tries the lease, which counts contention with other processes.
+      (count-event! identity :busy)
+      {:acquired? false})))

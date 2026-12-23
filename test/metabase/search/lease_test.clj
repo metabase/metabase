@@ -1433,6 +1433,7 @@
         french  (assoc english :lang_code "fr")
         entered (promise)
         release (promise)
+        counted (atom [])
         worker  (future
                   (lease/do-with-lease english (fn []
                                                  (deliver entered true)
@@ -1443,8 +1444,12 @@
         (is (= {:acquired? true, :result :done}
                (lease/do-with-lease french (constantly :done)))))
       (testing "a second rebuild for the same locale does not"
-        (is (= {:acquired? false}
-               (lease/do-with-lease english (constantly :must-not-start)))))
+        (mt/with-dynamic-fn-redefs [analytics/inc! (fn [metric labels] (swap! counted conj [metric labels]))]
+          (is (= {:acquired? false}
+                 (lease/do-with-lease english (constantly :must-not-start)))))
+        (testing "and is counted as busy once"
+          (is (= [[:metabase-search/reindex-lease-events {:engine (:engine english), :event :busy}]]
+                 @counted))))
       (finally
         (deliver release true)
         (deref worker 10000 nil)
