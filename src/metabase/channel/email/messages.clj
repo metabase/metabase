@@ -526,3 +526,15 @@
                                                                                subscriber-count))))))
                        :dashboardUrl             (format "%s/dashboard/%s" siteUrl dashboard-id)
                        :disable_links            disable_links})))))
+
+(defn send-unreadable-dashboard-subscription-email!
+  "Email `email`, the address of a user, that the user is subscribed to a dashboard they cannot read, with a link to
+  unsubscribe from the subscription `pulse-id` unless `disable-links?`."
+  [email pulse-id disable-links?]
+  (send-email-with-logo!
+   {:subject      (trs "You are subscribed to a dashboard you cannot read")
+    :recipients   [email]
+    :message-type :html
+    :message      (channel.template/render "unreadable_dashboard_subscription"
+                                           (cond-> (assoc (common-context) :logoHeader true)
+                                             (not disable-links?) (assoc :unsubscribeUrl (urls/subscription-unsubscribe-url pulse-id))))}))

@@ -1,19 +1,24 @@
 (ns metabase.pulse.task.send-pulses-test
   (:require
    [clojure.set :as set]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [clojurewerkz.quartzite.triggers :as triggers]
    [java-time.api :as t]
    [metabase.channel.core :as channel]
    [metabase.driver :as driver]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
+   [metabase.permissions.core :as perms]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
    [metabase.pulse.send :as pulse.send]
    [metabase.pulse.task.send-pulses :as task.send-pulses]
    [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
+   [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.util :as mt.util]
@@ -226,6 +231,121 @@
           (is (= :failed (:status run)))
           (is (some? (:ended_at run)))
           (is (= [:failed] (t2/select-fn-vec :status :model/TaskHistory :run_id (:id run) :task "send-pulse"))))))))
+
+(defn- scheduled-send-after-lost-access!
+  "Rasta creates a subscription with `channels` to a dashboard with one card, and `change!` runs with the ids of the
+  dashboard's collection and of the subscription. Then its send runs as the job runs it, each channel send on this
+  thread. Returns the `:notices`, the recipient, subject, and body of each system email; the `:sent` channel types; the
+  `:queried` cards, true for the card of the dashboard; the `:skipped-reason` that the task history holds; the `:run` status; whether the subscription
+  is still `:active?`; and whether Rasta, when active, archives it by unsubscribing afterwards, `:unsubscribe-archives?`."
+  [channels change!]
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-model-cleanup [:model/Pulse :model/TaskRun :model/TaskHistory]
+        (mt/with-temp [:model/Collection    coll          {}
+                       :model/Dashboard     {dash-id :id} {:collection_id (:id coll) :name "Quokka dashboard"}
+                       :model/Card          {card-id :id} {:collection_id (:id coll) :dataset_query (let [mp (mt/metadata-provider)]
+                                                                                                      (lib/query mp (lib.metadata/table mp (mt/id :venues))))}
+                       :model/DashboardCard {dc-id :id}   {:dashboard_id dash-id :card_id card-id}]
+          (perms/grant-collection-read-permissions! (perms/all-users-group) coll)
+          (let [pulse-id (:id (mt/user-http-request :rasta :post 200 "pulse"
+                                                    {:name         "Quokka subscription"
+                                                     :dashboard_id dash-id
+                                                     :cards        [{:id card-id :include_csv false :include_xls false
+                                                                     :dashboard_card_id dc-id}]
+                                                     :channels     (for [channel channels]
+                                                                     (merge {:enabled true :schedule_type "daily" :schedule_hour 9}
+                                                                            channel))}))
+                queried  (atom [])]
+            (change! coll pulse-id)
+            (mt/with-fake-inbox
+              (let [sent    (notification.tu/with-captured-channel-send!
+                              (mt/with-dynamic-fn-redefs [notification.send/send-notification-async!  (mt/original-fn #'notification.send/send-notification-sync!)
+                                                          qp.dashboard/process-query-for-dashcard (let [original (mt/original-fn #'qp.dashboard/process-query-for-dashcard)]
+                                                                                                    (fn [& {:keys [card] :as args}]
+                                                                                                      (swap! queried conj (:id card))
+                                                                                                      (original args)))]
+                                (#'task.send-pulses/send-pulse!* pulse-id (t2/select-pks-set :model/PulseChannel :pulse_id pulse-id))))
+                    run     (t2/select-one :model/TaskRun :entity_type :dashboard :entity_id dash-id)
+                    active? #(false? (t2/select-one-fn :archived :model/Pulse :id pulse-id))]
+                {:notices        (vec (for [[recipient emails] @mt/inbox, {:keys [subject body]} emails]
+                                        {:recipient recipient :subject subject :body (:content (first body))}))
+                 :sent           (set (keys sent))
+                 :queried        (mapv #(= card-id %) @queried)
+                 :skipped-reason (:skipped-reason (t2/select-one-fn :task_details :model/TaskHistory :run_id (:id run) :task "send-pulse"))
+                 :run            (:status run)
+                 :active?        (active?)
+                 :pulse-id       pulse-id
+                 :unsubscribe-archives?
+                 (when (t2/exists? :model/User :id (mt/user->id :rasta) :is_active true)
+                   (mt/user-http-request :rasta :delete (format "pulse/%d/subscription" pulse-id))
+                   (not (active?)))}))))))))
+
+(defn- revoke-access! [coll _pulse-id]
+  (perms/revoke-collection-permissions! (perms/all-users-group) coll))
+
+(defn- email-to [& recipients]
+  {:channel_type "email" :recipients recipients})
+
+(def ^:private slack-channel
+  {:channel_type "slack" :details {:channel "#general"}})
+
+(deftest creator-cannot-read-dashboard-notice-test
+  (testing "the only recipient, a creator who cannot read the dashboard, gets an email that says so, and no card runs"
+    (let [me                                  (email-to {:id (mt/user->id :rasta)})
+          {:keys [notices pulse-id] :as send} (scheduled-send-after-lost-access! [me] revoke-access!)
+          [{:keys [subject body]}]            notices]
+      (is (= {:sent #{} :queried [] :skipped-reason nil :run :success :active? true :unsubscribe-archives? true}
+             (dissoc send :notices :pulse-id)))
+      (is (= ["rasta@metabase.com"] (map :recipient notices)))
+      (is (= "You are subscribed to a dashboard you cannot read" subject))
+      (is (str/includes? (str body) (format "/account/notifications/pulse/%d/unsubscribe" pulse-id)))
+      (testing "and names neither the dashboard nor the subscription"
+        (is (not (str/includes? (str subject body) "Quokka"))))
+      (testing "and has no link when the subscription has none"
+        (let [{[{:keys [body]}] :notices} (scheduled-send-after-lost-access!
+                                           [me]
+                                           (fn [coll pulse-id]
+                                             (revoke-access! coll pulse-id)
+                                             (u.rec/with-unproven-write [:model/Pulse] "test setup: a subscription made in an embedded dashboard"
+                                               (t2/update! :model/Pulse :id pulse-id {:disable_links true}))))]
+          (is (str/includes? (str body) "a dashboard you cannot read"))
+          (is (not (str/includes? (str body) "/account/notifications"))))))))
+
+(deftest creator-cannot-read-dashboard-skip-test
+  (testing "nothing is sent and no card runs when the creator cannot read the dashboard and cannot archive the subscription by unsubscribing"
+    (let [me {:id (mt/user->id :rasta)}]
+      (doseq [[description channels] {"another user is a recipient too" [(email-to me {:id (mt/user->id :lucky)})]
+                                      "an address is a recipient too"   [(email-to me {:email "someone@metabase.com"})]
+                                      "the creator is not a recipient"  [(email-to {:id (mt/user->id :lucky)})]
+                                      "it has a Slack destination too"  [(email-to me) slack-channel]
+                                      "it has only a Slack destination" [slack-channel]}]
+        (testing description
+          (notification.tu/with-slack-channels ["#general"]
+            (is (= {:notices [] :sent #{} :queried [] :skipped-reason "creator-cannot-read-dashboard" :run :success :active? true :unsubscribe-archives? false}
+                   (dissoc (scheduled-send-after-lost-access! channels revoke-access!) :pulse-id)))))))))
+
+(deftest creator-can-read-dashboard-still-sends-test
+  (let [me    (email-to {:id (mt/user->id :rasta)})
+        sends {:notices [] :sent #{:channel/email} :queried [true] :skipped-reason nil :run :success :active? true}
+        send! (fn [channels change!]
+                (dissoc (scheduled-send-after-lost-access! channels change!) :pulse-id :unsubscribe-archives?))]
+    (testing "control: a creator who can read the dashboard"
+      (is (= sends (send! [me] (fn [_coll _pulse-id])))))
+    (testing "access that was taken away and given back"
+      (is (= sends (send! [me] (fn [coll pulse-id]
+                                 (revoke-access! coll pulse-id)
+                                 (perms/grant-collection-read-permissions! (perms/all-users-group) coll))))))
+    (testing "an admin creator, whom no collection permission limits"
+      (is (= sends (mt/with-temp-vals-in-db :model/User (mt/user->id :rasta) {:is_superuser true}
+                     (send! [me] revoke-access!)))))
+    (testing "a deactivated creator, whose access is not judged"
+      (is (= #{:channel/email}
+             (:sent (mt/with-temp-vals-in-db :model/User (mt/user->id :rasta) {:is_active true}
+                      (send! [(email-to {:id (mt/user->id :lucky)})]
+                             (fn [coll pulse-id]
+                               (revoke-access! coll pulse-id)
+                               (t2/update! :model/User :id (mt/user->id :rasta) {:is_active false}))))))))))
 
 (deftest dashboard-archived?-test
   (mt/with-temp [:model/Dashboard {live-id :id}     {}

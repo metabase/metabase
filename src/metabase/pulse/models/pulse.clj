@@ -835,6 +835,17 @@
     (delete-recipients! (pulse.db/pulse-channel-recipients-by-ids recipient-ids) nil))
   nil)
 
+(mu/defn unsubscribing-archives? :- :boolean
+  "Whether the Pulse with `pulse-id` would be archived when the User with `user-id` unsubscribes from it, as
+  [[delete-pulse-channel-recipients!]] archives it; false for a User who is not a recipient."
+  [pulse-id :- ::lib.schema.id/pulse
+   user-id  :- ::lib.schema.id/user]
+  (let [recipient-id (some-> (pulse.db/email-pulse-channel-id pulse-id) (pulse.db/pulse-channel-recipient-id user-id))
+        emptied      (when recipient-id
+                       (emptied-channel-ids (pulse.db/pulse-channel-recipients-by-ids [recipient-id])))]
+    (and (some? (seq emptied))
+         (every? (set emptied) (map :id (pulse.db/pulse-channels-for-pulses [pulse-id]))))))
+
 (mu/defn delete-pulse-channel-recipients-for-users! :- :nil
   "Delete every PulseChannelRecipient of the Users with `user-ids`, and the PulseChannels they were the last recipients
   of, as [[delete-pulse-channel-recipients!]] does."

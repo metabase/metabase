@@ -100,6 +100,11 @@
   [user-ids :- [:sequential ::lib.schema.id/user]]
   (app-db/select-batched-map #(t2/select-pk->fn :email :model/User, :id [:in %]) user-ids))
 
+(mu/defn user-active? :- :boolean
+  "Whether the User with `user-id` is active."
+  [user-id :- ::lib.schema.id/user]
+  (t2/exists? :model/User :id user-id :is_active true))
+
 (mu/defn cards-by-id
   "A map of ID to Card for `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]

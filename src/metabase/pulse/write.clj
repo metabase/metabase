@@ -105,7 +105,7 @@
   [subscription]
   (boolean (some-> subscription (t2/hydrate :can_write) mi/can-write?)))
 
-(defn- may-read-dashboard?
+(defn may-read-dashboard?
   "Whether the current user may read `dashboard`, a dashboard row; false for nil."
   [dashboard]
   (boolean (some-> dashboard (t2/hydrate :can_read) mi/can-read?)))
