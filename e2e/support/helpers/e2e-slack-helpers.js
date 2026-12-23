@@ -35,4 +35,8 @@ export function mockSlackConfigured() {
     // (Cypress will intercept it when we navigate to "Dashboard subscriptions" or a question alert)
     cy.intercept("GET", "/api/pulse/form_input", mockedConfig);
   });
+
+  // The server accepts a Slack destination only when it has a token, which this endpoint stores unvalidated.
+  // Set after the request above, which would ask Slack for its channels.
+  cy.request("PUT", "/api/setting/slack-app-token", { value: "xoxb-e2e" });
 }

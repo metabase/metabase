@@ -98,16 +98,19 @@ export function runTransformAndWaitForFailure(transformId: TransformId) {
 
 export function waitForTransformRuns(
   filter: (runs: TransformRun[]) => boolean,
+  { timeout }: RunWaitOptions = {},
 ) {
   return retryRequest(
     () => cy.request("GET", "/api/transform/run"),
     ({ body }) => filter(body.data),
+    timeout,
   );
 }
 
-export function waitForSucceededTransformRuns() {
-  return waitForTransformRuns((runs) =>
-    runs.some((run) => run.status === "succeeded"),
+export function waitForSucceededTransformRuns(options: RunWaitOptions = {}) {
+  return waitForTransformRuns(
+    (runs) => runs.some((run) => run.status === "succeeded"),
+    options,
   );
 }
 
@@ -154,6 +157,18 @@ export function waitForTransformJobRunStatus(
       status,
     );
   });
+}
+
+export function runTransformJobAndWaitForSuccess(jobId: TransformJobId) {
+  return cy
+    .request<RunTransformJobResponse>("POST", `/api/transform-job/${jobId}/run`)
+    .then(({ body }) => {
+      const jobRunId = body.job_run_id;
+      expect(jobRunId, "accepted job run id").to.be.a("number");
+      if (jobRunId != null) {
+        waitForTransformJobRunStatus(jobId, jobRunId, "succeeded");
+      }
+    });
 }
 
 /**

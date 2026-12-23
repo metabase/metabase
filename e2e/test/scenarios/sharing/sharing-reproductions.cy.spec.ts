@@ -796,7 +796,7 @@ describe("issue 17658", { tags: "@external" }, () => {
   });
 });
 
-describe("issue 17547", () => {
+describe("issue 17547", { tags: "@external" }, () => {
   const questionDetails: StructuredQuestionDetails = {
     query: {
       "source-table": ORDERS_ID,
@@ -812,7 +812,7 @@ describe("issue 17547", () => {
   beforeEach(() => {
     H.restore();
     cy.signInAsAdmin();
-    H.mockSlackConfigured();
+    H.setupSMTP();
 
     H.createQuestion(questionDetails).then(({ body: { id: questionId } }) => {
       H.createQuestionAlert({
@@ -821,19 +821,6 @@ describe("issue 17547", () => {
         send_once: false,
         send_condition: "has_result",
         cron_schedule: "0 0 9 * * ?",
-        handlers: [
-          {
-            channel_type: "channel/slack",
-            recipients: [
-              {
-                type: "notification-recipient/raw-value",
-                details: {
-                  value: "#work",
-                },
-              },
-            ],
-          },
-        ],
       }).then(({ body: { id: alertId } }) => {
         cy.intercept("PUT", `/api/notification/${alertId}`).as("alertQuery");
       });
@@ -1080,8 +1067,9 @@ describe("issue 54603", () => {
         channels: [
           {
             enabled: true,
-            channel_type: "slack",
+            channel_type: "email",
             schedule_type: "hourly",
+            recipients: [{ id: ADMIN_USER_ID }],
           },
         ],
         parameters: [FILTER_PARAMETER],

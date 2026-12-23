@@ -109,9 +109,8 @@ describe("scenarios > admin > databases > writable connection", () => {
 
     H.createTransformTag({ name: "New tag" }).then(({ body: tag }) => {
       createTransform({ tagIds: [tag.id] });
-      H.createTransformJob({
-        schedule: "* * * * * ? *", // every second
-        tag_ids: [tag.id],
+      H.createTransformJob({ tag_ids: [tag.id] }).then(({ body: job }) => {
+        H.runTransformJobAndWaitForSuccess(job.id);
       });
     });
     H.waitForSucceededTransformRuns();

@@ -1743,11 +1743,11 @@ describe("scenarios > admin > transforms > jobs", () => {
         });
         H.createTransformJob({
           name: "New job",
-          schedule: "* * * * * ? *", // every second
+          schedule: "0 * * * * ? *", // every minute, the most often a job may run
           tag_ids: [tag.id],
         });
       });
-      H.waitForSucceededTransformRuns();
+      H.waitForSucceededTransformRuns({ timeout: 75000 });
       visitRunListPage();
       getTransformRunTable().within(() => {
         cy.findAllByText("MBQL transform").should("have.length.gte", 1);
