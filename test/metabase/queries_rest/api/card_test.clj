@@ -7108,7 +7108,9 @@
               (is (contains? periods (month-number "2017-12")))
               (is (not (contains? periods (month-number "2018-02"))))
               (is (= (for [[cohort offset size retained avg-events retention]
-                           (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly})
+                           ;; The curves have the oldest cohort first.
+                           (sort-by (juxt first second)
+                                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
                            :when (contains? periods (+ cohort offset))]
                        [cohort (+ cohort offset) offset size retained (rounded avg-events) (rounded retention)])
                      (for [[cohort date offset size retained avg-events retention]

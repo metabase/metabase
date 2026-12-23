@@ -46,6 +46,7 @@
    [:columns.person :string]
    [:columns.timestamp :string]
    [:counting [:enum {:decode/normalize keyword} :person]]
+   [:breakout {:optional true} [:maybe ::lib.schema/breakout]]
    [:drill {:optional true} [:maybe [:ref ::drill]]] ; never saved
    ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
    ;; analysis's color slot.
@@ -70,8 +71,7 @@
                [:kind [:= {:decode/normalize keyword} :habit]]
                [:granularity [:enum {:decode/normalize keyword} :day :week]]
                [:habit.active {:optional true} [:maybe [:ref ::event]]]
-               [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
-               [:breakout {:optional true} [:maybe ::lib.schema/breakout]]]]]
+               [:habit.values [:enum {:decode/normalize keyword} :count :percent]]]]]
    [:cohorts [:merge
               ::analysis.common
               [:map {:closed true}
@@ -84,11 +84,11 @@
                [:cohorts.view [:enum {:decode/normalize keyword} :table :curves]]
                [:cohorts.lines [:enum {:decode/normalize keyword} :each :average]]
                [:cohorts.x-axis [:enum {:decode/normalize keyword} :since-start :date]]
-               [:cohorts.values [:enum {:decode/normalize keyword} :percent :count]]
-               [:breakout {:optional true} [:maybe ::lib.schema/breakout]]]]]])
+               [:cohorts.values [:enum {:decode/normalize keyword} :percent :count]]]]]])
 
 (def ^:private common-defaults
   {:counting         :person
+   :breakout         nil
    :drill            nil
    :display.settings {}
    :display.colors   {}})
@@ -96,8 +96,7 @@
 (def ^:private defaults-by-kind
   {:habit   {:granularity  :day
              :habit.active nil
-             :habit.values :count
-             :breakout     nil}
+             :habit.values :count}
    :cohorts {:granularity                :week
              :cohorts.start              nil
              :cohorts.return             nil
@@ -106,8 +105,7 @@
              :cohorts.view               :table
              :cohorts.lines              :each
              :cohorts.x-axis             :since-start
-             :cohorts.values             :percent
-             :breakout                   nil}})
+             :cohorts.values             :percent}})
 
 (defn defaults
   "The settings a new analysis of `kind` starts with, apart from the ones that depend on its event table."
@@ -750,8 +748,10 @@
   With `by-date?`, `grid` is from [[cohort-date-grid]], and a row is a cohort and a `date`, which comes after `cohort`
   in place of `offset`, with `offset` after it.
 
+  With `newest-first?`, the newest cohort's rows come first. Without it, the oldest's do.
+
   Each table here has a row per cohort, not per person."
-  [grid returns {:keys [average? by-date? granularity]}]
+  [grid returns {:keys [average? by-date? newest-first? granularity]}]
   (let [[offset cohort] (lib/returned-columns grid)
         [returns-cohort returns-offset returns-returners returns-events last-returners]
         (joined-columns returns "returns")
@@ -788,11 +788,10 @@
                     (lib/breakout (if by-date?
                                     (lib/with-temporal-bucket date granularity)
                                     offset)))
-        [along-breakout cohort-breakout] (reverse (lib/breakouts-metadata summary))]
-    ;; The newest cohort first, so that a row limit leaves out the oldest cohorts, not the newest.
-    (-> summary
-        (cond-> cohort-breakout (lib/order-by cohort-breakout :desc))
-        (lib/order-by along-breakout :asc))))
+        [cohort-breakout offset-breakout] (lib/breakouts-metadata summary)]
+    (cond-> summary
+      newest-first? (-> (lib/order-by cohort-breakout :desc)
+                        (lib/order-by offset-breakout :asc)))))
 
 (defn- group-cells
   "A row per group and offset of `actors`, from [[cohort-actors]] of people with groups, with the columns of
@@ -822,21 +821,24 @@
         ;; It is 1 in every row that is left.
         (lib/remove-field -1 returned))))
 
-(defn- cohorts-average?
-  "Whether a Cohorts `analysis` shows its cohorts as one pool of people. Only the curves have the average, and only
-  without a breakout, so the table and the groups keep their rows whatever `:cohorts.lines` is."
+(defn cohorts-lines
+  "The `:cohorts.lines` of a Cohorts `analysis`, or nil when they don't apply. Only the curves have lines to pick, and
+  only without a breakout, so the table and the groups keep their rows whatever the setting is."
   [{view :cohorts.view, lines :cohorts.lines, :keys [breakout]}]
-  (and (= :curves view) (= :average lines) (not breakout)))
+  (when (and (= :curves view) (not breakout))
+    lines))
 
-(defn- cohorts-by-date?
-  "Whether a Cohorts `analysis` shows its cohorts along the dates. Only the curves of each cohort can, and only when a
-  person comes back in one period: \"or later\" counts them in periods they did nothing in."
-  [{view :cohorts.view, lines :cohorts.lines, x-axis :cohorts.x-axis, return-rule :cohorts.return-rule
-    :keys [breakout]}]
-  (and (= :curves view) (= :each lines) (= :date x-axis) (= :exactly return-rule) (not breakout)))
+(defn cohorts-x-axis
+  "The `:cohorts.x-axis` of a Cohorts `analysis`, or nil when it doesn't apply. Only the curves of each cohort have an
+  x-axis to pick, and only when a person comes back in one period: \"or later\" counts them in periods they did nothing
+  in."
+  [{x-axis :cohorts.x-axis, return-rule :cohorts.return-rule, :as analysis}]
+  (when (and (= :each (cohorts-lines analysis)) (= :exactly return-rule))
+    x-axis))
 
 (defmethod ->mbql :cohorts
   [{:keys [base-query granularity drill breakout]
+    view                :cohorts.view
     start               :cohorts.start
     return              :cohorts.return
     return-rule         :cohorts.return-rule
@@ -866,7 +868,7 @@
                            (cohort-offsets (cohort-bounds activity) granularity))
         groups          (when breakout
                           (cohort-groups base-query person-column timestamp-column start breakout))
-        by-date?        (cohorts-by-date? analysis)
+        by-date?        (= :date (cohorts-x-axis analysis))
         people          (cohort-people activity range-bounds granularity groups)
         offset-activity (activity-offsets activity {:by-date? by-date?, :granularity granularity})
         actors          #(cohort-actors (offsets) people offset-activity)
@@ -880,9 +882,12 @@
                             (cohort-date-grid activity (sizes) granularity)
                             (cohort-grid (offsets) (sizes)))
                           (cohort-returns offset-activity)
-                          {:average?    (cohorts-average? analysis)
-                           :by-date?    by-date?
-                           :granularity granularity}))
+                          {:average?      (= :average (cohorts-lines analysis))
+                           :by-date?      by-date?
+                           ;; So that a row limit leaves out the table's oldest cohorts, not the newest. The curves
+                           ;; draw their lines, and stack their areas, in the order of the rows: the oldest first.
+                           :newest-first? (not= :curves view)
+                           :granularity   granularity}))
           (analysis-result :cohorts)))))
 
 (defn validate!

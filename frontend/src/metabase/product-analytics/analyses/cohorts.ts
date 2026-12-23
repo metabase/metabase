@@ -18,7 +18,6 @@ import {
   getOffsetTitle,
 } from "../components/CohortsSetupSettings";
 
-import { type CohortsLayout, getCohortsLayout } from "./cohorts-layout";
 import { getSeriesColorSlot, getSeriesSettings } from "./series-settings";
 import type { AnalysisConfig, ToolbarOptions } from "./types";
 
@@ -37,11 +36,25 @@ const COHORTS_OPTIONS: ToolbarOptions = {
   granularity: ["day", "week", "month"],
 };
 
+const isCurves = (info: CohortsAnalysisDisplayInfo) =>
+  info["cohorts.view"] === "curves";
+
+const isPercent = (info: CohortsAnalysisDisplayInfo) =>
+  info["cohorts.values"] === "percent";
+
+const isAverage = (info: CohortsAnalysisDisplayInfo) =>
+  info["cohorts.lines"] === "average";
+
+const isByDate = (info: CohortsAnalysisDisplayInfo) =>
+  info["cohorts.x_axis"] === "date";
+
+// Counts by date add up to the people who came back in each period.
+const isStackedArea = (info: CohortsAnalysisDisplayInfo) =>
+  isByDate(info) && !isPercent(info);
+
 const getTableSettings = (
   info: CohortsAnalysisDisplayInfo,
-  { isPercent }: CohortsLayout,
 ): VisualizationSettings => ({
-  "cohort.value_format": isPercent ? "percent" : "counts",
   // A breakout's cohort column has the breakout's unit, or none.
   "cohort.period_unit": info.granularity,
   "cohort.tooltip_columns": [AVG_EVENTS_COLUMN],
@@ -52,34 +65,29 @@ const getTableSettings = (
   },
 });
 
-const getCurvesDimensions = ({ isAverage, isByDate }: CohortsLayout) => {
-  if (isAverage) {
+const getCurvesDimensions = (info: CohortsAnalysisDisplayInfo) => {
+  if (isAverage(info)) {
     return [OFFSET_COLUMN];
   }
-  return [isByDate ? DATE_COLUMN : OFFSET_COLUMN, COHORT_COLUMN];
+  return [isByDate(info) ? DATE_COLUMN : OFFSET_COLUMN, COHORT_COLUMN];
 };
 
 const getCurvesSettings = (
   info: CohortsAnalysisDisplayInfo,
-  layout: CohortsLayout,
 ): VisualizationSettings => {
-  const { isPercent, isAverage, isByDate, isStackedArea } = layout;
-  const metric = isPercent ? RETENTION_COLUMN : RETAINED_COLUMN;
-  const otherValue = isPercent ? RETAINED_COLUMN : RETENTION_COLUMN;
+  const metric = isPercent(info) ? RETENTION_COLUMN : RETAINED_COLUMN;
   return {
-    "graph.dimensions": getCurvesDimensions(layout),
+    "graph.dimensions": getCurvesDimensions(info),
     "graph.metrics": [metric],
-    "graph.x_axis.scale": isByDate ? "timeseries" : "ordinal",
-    "graph.y_axis.title_text": isPercent ? t`Retained` : t`Retained people`,
+    "graph.x_axis.scale": isByDate(info) ? "timeseries" : "ordinal",
+    "graph.y_axis.title_text": isPercent(info)
+      ? t`Retained`
+      : t`Retained people`,
     // Dates need no title.
-    ...(isByDate
+    ...(isByDate(info)
       ? { "graph.x_axis.labels_enabled": false }
       : { "graph.x_axis.title_text": getOffsetTitle(info.granularity) }),
-    "graph.tooltip_columns": [COHORT_SIZE_COLUMN, otherValue].map((name) =>
-      getColumnKey({ name }),
-    ),
-    ...(isStackedArea && { "stackable.stack_type": "stacked" }),
-    ...(isAverage &&
+    ...(isAverage(info) &&
       getSeriesSettings(metric, t`All cohorts`, info["display.colors"])),
     // Titles for the tooltip's rows. A chart reads no other column's title.
     column_settings: {
@@ -269,26 +277,30 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
   AdvancedSettings: CohortsAdvancedSettings,
   getTitle: () => t`Do people keep coming back?`,
   getDisplay: (info) => {
-    const { isCurves, isStackedArea } = getCohortsLayout(info);
-    if (!isCurves) {
+    if (!isCurves(info)) {
       return "cohort";
     }
-    return isStackedArea ? "area" : "line";
+    return isStackedArea(info) ? "area" : "line";
   },
-  getVizSettings: (info) => {
-    const layout = getCohortsLayout(info);
-    return layout.isCurves
-      ? getCurvesSettings(info, layout)
-      : getTableSettings(info, layout);
+  getVizSettings: (info) =>
+    isCurves(info) ? getCurvesSettings(info) : getTableSettings(info),
+  getDefaultDisplaySettings: (info) => {
+    if (!isCurves(info)) {
+      return { "cohort.value_format": isPercent(info) ? "percent" : "counts" };
+    }
+    const otherValue = isPercent(info) ? RETAINED_COLUMN : RETENTION_COLUMN;
+    return {
+      "graph.tooltip_columns": [COHORT_SIZE_COLUMN, otherValue].map((name) =>
+        getColumnKey({ name }),
+      ),
+      ...(isStackedArea(info) && { "stackable.stack_type": "stacked" }),
+    };
   },
-  getDefaultDisplaySettings: () => ({}),
   // Only the average is a single series. The palette colors the cohorts'
   // lines, and the cohort table has its own base color among its display
   // settings.
   getColorSlots: (info) =>
-    getCohortsLayout(info).isAverage
-      ? [getSeriesColorSlot(info["display.colors"])]
-      : [],
+    isAverage(info) ? [getSeriesColorSlot(info["display.colors"])] : [],
   getDrillVizSettings: (info, { breakoutQuery, eventQuery }) => {
     const person = findColumnByUniqueKey(eventQuery, info["columns.person"]);
     const personInfo =
@@ -334,7 +346,7 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
     const returnRule = info["cohorts.return_rule"];
     if (cohort === undefined) {
       // Only a point of the average has no cohort.
-      return getCohortsLayout(info).isAverage
+      return isAverage(info)
         ? describeAverageReturn(info.granularity, returnRule, offset)
         : null;
     }

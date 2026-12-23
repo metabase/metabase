@@ -127,13 +127,11 @@ export const AnalysisToolbar = ({
       {analysisInfo !== undefined && (
         <Button.Group>
           <CountingMenu value={analysisInfo.counting} />
-          {"breakout" in analysisInfo && (
-            <BreakoutButton
-              query={breakoutQuery}
-              value={analysisInfo.breakout}
-              onChange={(breakout) => onChangeAnalysis({ breakout })}
-            />
-          )}
+          <BreakoutButton
+            query={breakoutQuery}
+            value={analysisInfo.breakout}
+            onChange={(breakout) => onChangeAnalysis({ breakout })}
+          />
         </Button.Group>
       )}
       <SetupButton

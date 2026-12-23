@@ -57,6 +57,7 @@ type CommonAnalysisDisplayInfo = {
   granularity: ProductAnalysisGranularity;
   "columns.person": ColumnUniqueKey;
   "columns.timestamp": ColumnUniqueKey;
+  breakout: BreakoutClause | null;
   drill: AnalysisDrill | null;
   /**
    * The chart settings the user changed. The ones the analysis derives
@@ -72,7 +73,6 @@ export type HabitAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
   /** The event that counts as showing up. `null` when every event counts. */
   "habit.active": AnalysisEvent | null;
   "habit.values": HabitAnalysisValues;
-  breakout: BreakoutClause | null;
 };
 
 export type CohortsAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
@@ -84,10 +84,11 @@ export type CohortsAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
   "cohorts.return_rule": CohortsReturnRule;
   "cohorts.show_empty_periods": boolean;
   "cohorts.view": CohortsView;
-  "cohorts.lines": CohortsLines;
-  "cohorts.x_axis": CohortsXAxis;
+  /** `null` when the analysis has no lines to pick, like the table. */
+  "cohorts.lines": CohortsLines | null;
+  /** `null` when the analysis has no x-axis to pick, like the average. */
+  "cohorts.x_axis": CohortsXAxis | null;
   "cohorts.values": CohortsValues;
-  breakout: BreakoutClause | null;
 };
 
 type AnalysisDisplayInfoByKind = {
@@ -104,8 +105,19 @@ export type AnalysisDisplayInfo<
   K extends ProductAnalyticsKind = ProductAnalyticsKind,
 > = AnalysisDisplayInfoByKind[K];
 
+/** Settings that are `null` only while they don't apply, which isn't a value to set. */
+type ConditionalSetting = "cohorts.lines" | "cohorts.x_axis";
+
+type SettingValues<Info> = {
+  [S in keyof Info]: S extends ConditionalSetting
+    ? NonNullable<Info[S]>
+    : Info[S];
+};
+
 type AnalysisChangesByKind = {
-  [K in ProductAnalyticsKind]: Partial<Omit<AnalysisDisplayInfo<K>, "kind">> & {
+  [K in ProductAnalyticsKind]: Partial<
+    SettingValues<Omit<AnalysisDisplayInfo<K>, "kind">>
+  > & {
     /** Replaces every filter. */
     filters?: FilterClause[];
   };

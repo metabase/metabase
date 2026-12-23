@@ -164,13 +164,10 @@ describe("CohortsAdvancedSettings", () => {
       ).not.toBeInTheDocument();
     },
   );
-});
 
-describe("CohortsSetupSettings", () => {
-  it("shows the table by default, with its values, and no lines or x-axis to pick", () => {
-    setup({ Settings: CohortsSetupSettings });
+  it("shows the table's percentages by default, with no lines or x-axis to pick", () => {
+    setup({ Settings: CohortsAdvancedSettings });
 
-    expect(screen.getByRole("radio", { name: "Table" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "Percentages" })).toBeChecked();
     expect(
       screen.queryByRole("radiogroup", {
@@ -182,21 +179,18 @@ describe("CohortsSetupSettings", () => {
     ).not.toBeInTheDocument();
   });
 
-  it.each<[string, string, LibAnalysis.AnalysisChanges<"cohorts">]>([
-    ["the view", "Retention curves", { "cohorts.view": "curves" }],
-    ["the values", "Counts", { "cohorts.values": "count" }],
-  ])("changes %s", async (_name, label, change) => {
-    const { onChange } = setup({ Settings: CohortsSetupSettings });
+  it("changes the values", async () => {
+    const { onChange } = setup({ Settings: CohortsAdvancedSettings });
 
-    await userEvent.click(screen.getByRole("radio", { name: label }));
+    await userEvent.click(screen.getByRole("radio", { name: "Counts" }));
 
     expect(onChange).toHaveBeenCalledTimes(1);
-    expect(onChange).toHaveBeenCalledWith(change);
+    expect(onChange).toHaveBeenCalledWith({ "cohorts.values": "count" });
   });
 
   it("lets the curves pick their lines and, for each cohort, the x-axis", async () => {
     const { onChange } = setup({
-      Settings: CohortsSetupSettings,
+      Settings: CohortsAdvancedSettings,
       changes: { "cohorts.view": "curves" },
     });
 
@@ -217,7 +211,7 @@ describe("CohortsSetupSettings", () => {
     "names the x-axis by the granularity: %s",
     (granularity) => {
       setup({
-        Settings: CohortsSetupSettings,
+        Settings: CohortsAdvancedSettings,
         granularity,
         changes: { "cohorts.view": "curves" },
       });
@@ -236,7 +230,7 @@ describe("CohortsSetupSettings", () => {
     ['the "or later" rule', { "cohorts.return_rule": "or-later" }],
   ])("has no x-axis to pick for %s", (_name, changes) => {
     setup({
-      Settings: CohortsSetupSettings,
+      Settings: CohortsAdvancedSettings,
       changes: {
         ...changes,
         "cohorts.view": "curves",
@@ -256,7 +250,7 @@ describe("CohortsSetupSettings", () => {
 
   it("has no lines or x-axis to pick with a breakout", () => {
     setup({
-      Settings: CohortsSetupSettings,
+      Settings: CohortsAdvancedSettings,
       changes: {
         "cohorts.view": "curves",
         breakout: getBreakoutClause(
@@ -269,8 +263,10 @@ describe("CohortsSetupSettings", () => {
     });
 
     expect(
-      screen.getByRole("radio", { name: "Retention curves" }),
-    ).toBeChecked();
+      screen.getByRole("radiogroup", {
+        name: "What value do you want to see?",
+      }),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("radiogroup", {
         name: "Which lines do you want to see?",
@@ -278,6 +274,48 @@ describe("CohortsSetupSettings", () => {
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("radiogroup", { name: "X-axis" }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("CohortsSetupSettings", () => {
+  it("shows the table by default", () => {
+    setup({ Settings: CohortsSetupSettings });
+
+    expect(screen.getByRole("radio", { name: "Table" })).toBeChecked();
+    expect(
+      screen.getByRole("radio", { name: "Retention curves" }),
+    ).not.toBeChecked();
+  });
+
+  it("changes the view", async () => {
+    const { onChange } = setup({ Settings: CohortsSetupSettings });
+
+    await userEvent.click(
+      screen.getByRole("radio", { name: "Retention curves" }),
+    );
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith({ "cohorts.view": "curves" });
+  });
+
+  it("leaves the values, the lines and the x-axis to the Advanced tab", () => {
+    setup({
+      Settings: CohortsSetupSettings,
+      changes: { "cohorts.view": "curves" },
+    });
+
+    expect(
+      screen.getByRole("radiogroup", { name: "How to display the cohorts" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("radio", { name: "Percentages" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("radio", { name: "Each cohort" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("radio", { name: "Weeks since start" }),
     ).not.toBeInTheDocument();
   });
 });

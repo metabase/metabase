@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
-import _ from "underscore";
 
 import { Flex, Text } from "metabase/ui";
 import {
@@ -117,14 +116,9 @@ const DisplaySettings = ({
     );
     return [
       ...colorWidgets,
-      // The user can't change a setting the analysis derives.
-      ...widgets.filter(
-        (widget) =>
-          widget.section === displaySection &&
-          !_.has(analysisSettings.derivedSettings, widget.id),
-      ),
+      ...widgets.filter((widget) => widget.section === displaySection),
     ];
-  }, [analysisSettings, colorSlots, onChangeColor, widgets]);
+  }, [colorSlots, onChangeColor, widgets]);
 
   if (displayWidgets.every((widget) => widget.hidden)) {
     return (

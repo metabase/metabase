@@ -32,6 +32,7 @@ import type {
   AnalysisDateRange,
   AnalysisDrill,
   AnalysisEvent,
+  CohortsAnalysisDisplayInfo,
   HabitAnalysisDisplayInfo,
 } from "./types";
 
@@ -277,8 +278,8 @@ describe("fromTableMetadata", () => {
       "cohorts.return_rule": "exactly",
       "cohorts.show_empty_periods": false,
       "cohorts.view": "table",
-      "cohorts.lines": "each",
-      "cohorts.x_axis": "since-start",
+      "cohorts.lines": null,
+      "cohorts.x_axis": null,
       "cohorts.values": "percent",
       breakout: null,
     });
@@ -658,20 +659,77 @@ describe("updateAnalysis", () => {
 });
 
 describe("updateAnalysis for Cohorts", () => {
+  type CurvesSettings = Pick<
+    CohortsAnalysisDisplayInfo,
+    "cohorts.lines" | "cohorts.x_axis"
+  >;
+
   it("changes how the cohorts are shown", () => {
     const analysis = LibAnalysis.updateAnalysis(setup({ kind: "cohorts" }), {
       "cohorts.view": "curves",
-      "cohorts.lines": "average",
       "cohorts.x_axis": "date",
       "cohorts.values": "count",
     });
 
     expect(LibAnalysis.displayInfo(analysis)).toMatchObject({
       "cohorts.view": "curves",
-      "cohorts.lines": "average",
+      "cohorts.lines": "each",
       "cohorts.x_axis": "date",
       "cohorts.values": "count",
     });
+  });
+
+  it.each<[string, AnalysisChanges<"cohorts">, CurvesSettings]>([
+    [
+      "the table",
+      { "cohorts.view": "table" },
+      { "cohorts.lines": null, "cohorts.x_axis": null },
+    ],
+    [
+      "the average",
+      { "cohorts.lines": "average" },
+      { "cohorts.lines": "average", "cohorts.x_axis": null },
+    ],
+    [
+      'the "or later" rule',
+      { "cohorts.return_rule": "or-later" },
+      { "cohorts.lines": "each", "cohorts.x_axis": null },
+    ],
+    [
+      "a breakout",
+      { breakout: getBreakout("Product → Category") },
+      { "cohorts.lines": null, "cohorts.x_axis": null },
+    ],
+  ])(
+    "gives no lines or x-axis that don't apply to %s",
+    (_name, changes, curvesSettings) => {
+      const analysis = setup({
+        kind: "cohorts",
+        changes: { "cohorts.view": "curves", ...changes },
+      });
+
+      expect(LibAnalysis.displayInfo(analysis)).toMatchObject(curvesSettings);
+    },
+  );
+
+  it("keeps the lines and the x-axis while they don't apply", () => {
+    const table = setup({
+      kind: "cohorts",
+      changes: { "cohorts.lines": "average", "cohorts.x_axis": "date" },
+    });
+    const curves = LibAnalysis.updateAnalysis(table, {
+      "cohorts.view": "curves",
+    });
+
+    expect(LibAnalysis.displayInfo(curves)).toMatchObject({
+      "cohorts.lines": "average",
+      "cohorts.x_axis": null,
+    });
+    expect(
+      LibAnalysis.displayInfo(
+        LibAnalysis.updateAnalysis(curves, { "cohorts.lines": "each" }),
+      ),
+    ).toMatchObject({ "cohorts.lines": "each", "cohorts.x_axis": "date" });
   });
 
   it.each<[string, AnalysisChanges, AnalysisChanges]>([

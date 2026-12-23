@@ -420,6 +420,15 @@
         (is (=? {:order-by [[:desc {} [:field {:temporal-unit :week} "cohort"]]
                             [:asc {} [:field {} "offset"]]]}
                 cells)))
+      (testing "the curves keep the order of their breakouts, the oldest cohort first, which is the order of their lines"
+        (doseq [x-axis [:since-start :date]]
+          (is (=? {:order-by absent}
+                  (-> (analysis/->mbql (assoc (make-cohorts-analysis)
+                                              :cohorts.view   :curves
+                                              :cohorts.lines  :each
+                                              :cohorts.x-axis x-axis))
+                      :stages
+                      last)))))
       (is (= ["cohort" "offset" "cohort_size" "retained" "avg_events" "retention"]
              (map :name (lib/returned-columns query)))))))
 
@@ -807,6 +816,22 @@
                 (last (:stages drill))))
         (is (= ["USER_ID" "cohort" "offset" "events" "date"]
                (take 5 (map :name (lib/returned-columns drill)))))))))
+
+(deftest ^:parallel cohorts-lines-and-x-axis-test
+  (let [curves (assoc (make-cohorts-analysis) :cohorts.view :curves, :cohorts.lines :each, :cohorts.x-axis :date)]
+    (testing "the curves of each cohort have their lines and their x-axis"
+      (is (= :each (analysis/cohorts-lines curves)))
+      (is (= :date (analysis/cohorts-x-axis curves))))
+    (testing "the average and \"or later\" have their lines, and no x-axis"
+      (doseq [[lines analysis] {:average (assoc curves :cohorts.lines :average)
+                                :each    (assoc curves :cohorts.return-rule :or-later)}]
+        (is (= lines (analysis/cohorts-lines analysis)))
+        (is (nil? (analysis/cohorts-x-axis analysis)))))
+    (testing "the table and a breakout have neither"
+      (doseq [analysis [(assoc curves :cohorts.view :table)
+                        (assoc curves :breakout (lib/ref (meta/field-metadata :orders :discount)))]]
+        (is (nil? (analysis/cohorts-lines analysis)))
+        (is (nil? (analysis/cohorts-x-axis analysis)))))))
 
 (deftest ^:parallel cohorts-drill-test
   (let [analysis    (make-cohorts-analysis)
