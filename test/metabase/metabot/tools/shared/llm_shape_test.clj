@@ -736,6 +736,22 @@
         (is (not (str/includes? xml "base_table_fully_qualified_name")))
         (is (not (str/includes? xml "source_card_portable_entity_id")))))))
 
+(deftest ^:parallel search-result->xml-metric-columns-test
+  (let [metric {:id 100 :type :metric :name "Spend" :description "Total spend"}]
+    (testing "a metric hit with column names lists them on one line after the description"
+      (let [xml (llm-shape/search-result->xml (assoc metric :column_names ["ID" "SPEND_TIER" "<B&C>"]))]
+        (is (str/includes? xml "\nColumns: ID, SPEND_TIER, &lt;B&amp;C&gt;\n"))
+        (is (< (str/index-of xml "Total spend") (str/index-of xml "Columns:") (str/index-of xml "</metric>")))))
+    (testing "a cut list says how many columns it leaves out"
+      (is (str/includes? (llm-shape/search-result->xml (assoc metric
+                                                              :column_names ["ID" "NAME"]
+                                                              :column_names_more 12))
+                         "Columns: ID, NAME, and 12 more\n")))
+    (testing "without column names there is no line"
+      (doseq [m [metric (assoc metric :column_names [])]]
+        (is (not (str/includes? (llm-shape/search-result->xml m) "Columns:")))
+        (is (= (llm-shape/search-result->xml metric) (llm-shape/search-result->xml m)))))))
+
 (deftest ^:parallel search-result->xml-test-2
   (testing "table search result includes database_id, database_engine, and fully_qualified_name"
     (let [result {:id 133
