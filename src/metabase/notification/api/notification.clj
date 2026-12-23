@@ -296,6 +296,17 @@
     (cond-> handler
       (seq missing) (assoc :recipients (into (vec (:recipients handler)) missing)))))
 
+(defn- with-omitted-recipients
+  "`body` with the recipients of `existing-notification` in each handler of `body` that has the id of an existing
+  handler and no `:recipients`."
+  [body existing-notification]
+  (let [recipients-by-handler (into {} (map (juxt :id :recipients)) (:handlers existing-notification))]
+    (assoc body :handlers
+           (for [{:keys [id] :as handler} (:handlers body)]
+             (cond-> handler
+               (and (contains? recipients-by-handler id) (not (contains? handler :recipients)))
+               (assoc :recipients (recipients-by-handler id)))))))
+
 (defn- with-hidden-recipients
   "`body` with the user recipients of `existing-notification` that a read hides from `viewer`
   ([[notification.recipients/hidden-user-ids]]) added back to the handler of `body` with the same id. The update
@@ -313,12 +324,14 @@
 (mu/defn update-draft
   "A draft of `actor`'s update of `existing-notification`, as [[get-notification]] gives it, to `body`. `body` is a
   whole notification, not a patch: the update deletes the subscription and handler rows it doesn't find there, but
-  keeps the user recipients `actor` may not see. Throws an HTTP error when a check of the stored notification fails."
+  keeps the recipients of a handler that has no `:recipients` there, and the user recipients `actor` may not see.
+  Throws an HTTP error when a check of the stored notification fails."
   [body                  :- ::NotificationApiUpdateInput
    existing-notification :- ::models.notification/FullyHydratedNotification
    actor                 :- ::models.notification/Viewer]
   (notification.write/write-draft actor
                                   (-> body
+                                      (with-omitted-recipients existing-notification)
                                       (with-hidden-recipients actor existing-notification)
                                       (body-with-authoritative-ids existing-notification))
                                   existing-notification))
@@ -347,10 +360,13 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query
    body :- ::NotificationApiUpdateInput]
-  (let [actor (models.notification/current-viewer)]
+  (let [actor    (models.notification/current-viewer)
+        existing (get-notification id)]
+    ;; before the draft, whose other errors would tell a user who may not edit the notification what it holds
+    (api/check-403 (notification.write/actor-may-edit? actor existing))
     (first (notification.recipients/visible-notifications
             actor
-            [(-> (update-draft body (get-notification id) actor)
+            [(-> (update-draft body existing actor)
                  notification.write/seal!
                  update-notification!)]))))
 

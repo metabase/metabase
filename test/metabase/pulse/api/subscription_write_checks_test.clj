@@ -8,6 +8,8 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.channel.settings :as channel.settings]
+   [metabase.events.core :as events]
+   [metabase.events.hierarchy :as events.hierarchy]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.models :as models.notification]
@@ -24,6 +26,7 @@
    [metabase.test :as mt]
    [metabase.util.malli :as mu]
    [metabase.util.recognitum :as u.rec]
+   [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -117,32 +120,38 @@
 
 ;;; ---------------------------------------------- unknown Slack channel --------------------------------------------
 
-(deftest unknown-slack-channel-is-refused-test
-  (testing "A Slack channel that is not in Metabase's Slack cache is refused with a 400, as MCP
-            `subscription_write` and Metabot `create_dashboard_subscription` refuse it."
+(defn- slack-channel
+  [details]
+  {:enabled true :channel_type "slack" :schedule_type "hourly" :details details :recipients []})
+
+(deftest slack-channel-missing-from-the-cache-is-accepted-test
+  (testing "A Slack channel that is not in Metabase's cache, such as a private one, is accepted"
     (with-slack-configured
       (with-dashboard [dash-id card-id pulse-id]
-        (let [slack-channel (fn [channel-name] {:enabled true :channel_type "slack" :schedule_type "hourly"
-                                                :details {:channel channel-name} :recipients []})]
-          (testing "control: a cached channel is accepted"
-            (is (= 200 (:status (request :rasta :post "pulse"
-                                         (subscription-body dash-id card-id [(slack-channel "#general")]))))))
-          (testing "POST /api/pulse"
-            (let [body (subscription-body dash-id card-id [(slack-channel "#no-such-channel")])
-                  resp (request :rasta :post "pulse" body)]
-              (is (= 400 (:status resp)))
-              (is (zero? (stored-pulse-count (:name body))))))
-          (testing "PUT /api/pulse/:id"
-            (let [resp (request :rasta :put (str "pulse/" pulse-id)
-                                {:channels [(slack-channel "#no-such-channel")]})]
-              (is (= 400 (:status resp)))
-              (is (= #{:email} (channel-types pulse-id)))))
-          (testing "POST /api/pulse/test"
-            (let [sent (pulse.test-util/with-captured-channel-send-messages!
-                         (is (= 400 (:status (request :rasta :post "pulse/test"
-                                                      (subscription-body dash-id card-id
-                                                                         [(slack-channel "#no-such-channel")]))))))]
-              (is (empty? (:channel/slack sent))))))))))
+        (let [channels [(slack-channel {:channel "#a-private-channel"})]
+              body     (subscription-body dash-id card-id channels)]
+          (is (= 200 (:status (request :rasta :post "pulse" body))))
+          (is (= 200 (:status (request :rasta :put (str "pulse/" pulse-id) {:channels channels}))))
+          (is (= #{:slack} (channel-types pulse-id)))
+          (let [sent (pulse.test-util/with-captured-channel-send-messages!
+                       (is (= 200 (:status (request :rasta :post "pulse/test" body)))))]
+            (is (= 1 (count (:channel/slack sent))))))))))
+
+(deftest restricted-user-cannot-redirect-a-slack-channel-by-its-channel-id-test
+  (testing "A send prefers a Slack channel's channel_id to its name, so a new channel_id is a new Slack target"
+    (with-slack-configured
+      (with-dashboard [_dash-id _card-id pulse-id]
+        (let [put!   (fn [channel-id]
+                       (:status (request :rasta :put (str "pulse/" pulse-id)
+                                         {:channels [(assoc (slack-channel {:channel "#general" :channel_id channel-id})
+                                                            :id (t2/select-one-pk :model/PulseChannel :pulse_id pulse-id :channel_type :slack))]})))
+              stored #(t2/select-one-fn (comp :channel_id :details) :model/PulseChannel :pulse_id pulse-id)]
+          (is (= 200 (put! "C3MJRZ9EUVA")))
+          (mt/with-dynamic-fn-redefs [perms/sandboxed-or-impersonated-user? (constantly true)]
+            (testing "control: an update that keeps the target"
+              (is (= 200 (put! "C3MJRZ9EUVA"))))
+            (is (= 403 (put! "C999")))
+            (is (= "C3MJRZ9EUVA" (stored)))))))))
 
 ;;; ------------------------------------------------ invalid schedule -----------------------------------------------
 
@@ -359,6 +368,19 @@
             (is (= 200 (:status (request :rasta :post "pulse/test"
                                          (subscription-body dash-id card-id [(daily-email-channel [{:id rasta :email "rasta@metabase.com"}])])))))))))))
 
+(deftest test-send-checks-every-address-of-a-user-test
+  (testing "POST /api/pulse/test checks each address the request gives for a user, also when it names the user twice"
+    (with-dashboard [dash-id card-id _]
+      (let [rasta (mt/user->id :rasta)
+            wrong {:id rasta :email "someone-else@example.com"}
+            own   {:id rasta :email "rasta@metabase.com"}]
+        (doseq [recipients [[wrong own] [own wrong]]]
+          (let [sent (pulse.test-util/with-captured-channel-send-messages!
+                       (is (= {:status 403 :body (str "Wrong email address for User " rasta ".")}
+                              (request :rasta :post "pulse/test"
+                                       (subscription-body dash-id card-id [(daily-email-channel recipients)])))))]
+            (is (empty? (:channel/email sent)))))))))
+
 ;;; ------------------------------------------- the dashboard of a test send -------------------------------------------
 
 (deftest test-send-refuses-a-dashboard-the-sender-cannot-read-test
@@ -491,13 +513,13 @@
                              :creator_id (mt/user->id :rasta))
               create  (pulse.write/seal! (pulse.api/create-draft body actor))
               stored  #(t2/count :model/Pulse :name (:name body))]
-          (is (= [500 "Expected a metabase.pulse.write.SubscriptionWrite, not a clojure.lang.PersistentArrayMap"]
+          (is (= [500 "Expected a sealed metabase.pulse.write.SubscriptionWrite, not a clojure.lang.PersistentArrayMap"]
                  (refusal #(pulse.api/create-pulse! {}))))
-          (is (= [500 "Expected a metabase.pulse.write.SubscriptionWrite, not a clojure.lang.PersistentArrayMap"]
+          (is (= [500 "Expected a sealed metabase.pulse.write.SubscriptionWrite, not a clojure.lang.PersistentArrayMap"]
                  (refusal #(pulse.api/update-pulse! {}))))
           (is (= [500 "Expected a write of an existing subscription, not of a new one"]
                  (refusal #(pulse.api/update-pulse! create))))
-          (is (= [500 "Expected a metabase.pulse.write.TestSend, not a metabase.pulse.write.SubscriptionWrite"]
+          (is (= [500 "Expected a sealed metabase.pulse.write.TestSend, not a metabase.pulse.write.SubscriptionWrite"]
                  (refusal #(api.pulse/send-test-pulse! create))))
           (is (zero? (stored)))
           (testing "control: the sealed write of a new subscription is created"
@@ -546,6 +568,55 @@
                 (is (= {:name "Moved" :collection_id collection-id :archived true :skip_if_empty true} (columns)))
                 (pulse.api/update-pulse! (pulse.write/seal! update))
                 (is (= {:name "Moved" :collection_id collection-id :archived true :skip_if_empty false} (columns)))))))))))
+
+(deftest update-that-names-no-channels-leaves-them-test
+  (testing "An update that names no channels writes none: a person who unsubscribed after the update read the subscription stays unsubscribed"
+    (doseq [updates [{:name "Renamed"} {:archived true}]]
+      (testing (pr-str updates)
+        (with-dashboard [_dash-id _card-id pulse-id]
+          (mt/with-current-user (mt/user->id :crowberto)
+            (let [actor      (models.notification/current-viewer)
+                  update!    #(pulse.api/update-pulse! (pulse.write/seal! %))
+                  draft      #(pulse.api/update-draft (models.pulse/retrieve-pulse pulse-id) % actor)
+                  recipients #(t2/select-fn-set :user_id :model/PulseChannelRecipient
+                                                :pulse_channel_id (t2/select-one-pk :model/PulseChannel :pulse_id pulse-id))]
+              (update! (draft {:channels [(daily-email-channel [{:id (mt/user->id :rasta)} {:id (mt/user->id :lucky)}])]}))
+              (let [stale (draft updates)]
+                (mt/user-http-request :lucky :delete 204 (format "pulse/%d/subscription" pulse-id))
+                (is (= #{(mt/user->id :rasta)} (recipients)))
+                (update! stale)
+                (is (= #{(mt/user->id :rasta)} (recipients)))
+                (is (=? updates (t2/select-one :model/Pulse :id pulse-id)))
+                (is (= (not (:archived updates))
+                       (t2/select-one-fn :enabled :model/PulseChannel :pulse_id pulse-id)))))))))))
+
+(deftest update-by-a-user-who-may-not-edit-says-nothing-else-test
+  (testing "PUT /api/pulse/:id answers every update by a user who may not edit the subscription alike"
+    (with-dashboard [_dash-id _card-id pulse-id]
+      (doseq [updates [{:name "Renamed"}
+                       {:cards [{:id Integer/MAX_VALUE :include_csv false :include_xls false :dashboard_card_id nil}]}
+                       {:channels [(daily-email-channel [{:id (mt/user->id :rasta) :email "someone-else@example.com"}])]}]]
+        (testing (pr-str updates)
+          (is (= {:status 403 :body "You don't have permissions to do that."}
+                 (request :lucky :put (str "pulse/" pulse-id) updates))))))))
+
+(def ^:private open-in-subscriber
+  "Whether `:model/Pulse` was open in each call of the subscriber below, by topic."
+  (atom {}))
+
+(events.hierarchy/derive! ::pulse-written :metabase/event)
+(run! #(events.hierarchy/derive! % ::pulse-written) [:event/pulse-create :event/pulse-update])
+
+(methodical/defmethod events/publish-event! ::pulse-written
+  [topic _event]
+  (swap! open-in-subscriber update topic (fnil conj #{}) (u.rec/open? :model/Pulse)))
+
+(deftest subscribers-of-a-write-find-the-models-closed-test
+  (testing "The events of a write run their subscribers with the models closed, which only the sealed value opened"
+    (reset! open-in-subscriber {})
+    (with-dashboard [_dash-id _card-id pulse-id]
+      (is (= 200 (:status (request :rasta :put (str "pulse/" pulse-id) {:name "Renamed"}))))
+      (is (= {:event/pulse-create #{false} :event/pulse-update #{false}} @open-in-subscriber)))))
 
 ;;; ------------------------------------------ the actor is the current user ------------------------------------------
 

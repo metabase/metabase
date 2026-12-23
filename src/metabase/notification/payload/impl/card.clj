@@ -81,11 +81,13 @@
    notification-payload
    skipped?
    delivery-status]
-  (when (and (-> notification-info :payload :send_once)
+  ;; an unsaved notification has no id, and nothing to archive
+  (when (and id
+             (-> notification-info :payload :send_once)
              (not skipped?))
     (log/info "Archiving due to send_once")
     (models.notification/update-notifications!
-     (notification.write/status-changes [{:id (:id notification-info) :active false}])))
+     (notification.write/status-changes [{:id id :active false}])))
   (try
     (when-let [rows (-> notification-payload :payload :card_part :result :data :rows)]
       (notification.payload/cleanup! rows))

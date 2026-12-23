@@ -165,12 +165,7 @@
   (slack-configured []
     "Slack is configured, when the write adds a Slack target"
     (or (empty? (added-slack destinations existing-destinations))
-        (boolean (channel.settings/slack-configured?))))
-
-  (slack-channels-known [slack-configured]
-    "each Slack target the write adds is a channel or user Metabase knows"
-    (u.rec/every-or-failing :unknown #(some? (channel.settings/find-cached-slack-channel-or-username %))
-                            (added-slack destinations existing-destinations))))
+        (boolean (channel.settings/slack-configured?)))))
 
 (rec/defchecks emails
   "Checks of the raw email addresses that a write adds."
@@ -195,6 +190,5 @@
    ::recipients-active          (fn [_] (tru "A recipient is not an active user."))
    ::destinations-have-recipients (fn [_] (tru "An email or Slack destination needs at least one recipient."))
    ::slack-configured           (fn [_] (tru "Slack is not configured."))
-   ::slack-channels-known       (fn [{:keys [unknown]}] (tru "Unknown Slack channel: {0}" (str/join ", " unknown)))
    ::emails-are-addresses       (fn [{:keys [not-addresses]}] (tru "Not an email address: {0}" (str/join ", " not-addresses)))
    ::email-domains-allowed      (fn [{:keys [message]}] message)})

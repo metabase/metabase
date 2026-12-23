@@ -114,10 +114,10 @@
               draft  (api.notification/create-draft body actor)
               create (u.rec/seal! draft notification.write/messages)]
           (testing "a draft of a write, or a sealed value of another write type, is refused with a 500"
-            (is (= [500 "Expected a metabase.notification.write.NotificationWrite, not a draft: seal it with rec/seal"]
+            (is (= [500 "Expected a sealed metabase.notification.write.NotificationWrite, not a draft: seal it with rec/seal"]
                    (refusal #(api.notification/create-notification! draft))
                    (refusal #(api.notification/send-unsaved-notification! draft))))
-            (is (= [500 "Expected a metabase.notification.write.NotificationWrite, not a metabase.notification.write.CreatorChanges"]
+            (is (= [500 "Expected a sealed metabase.notification.write.NotificationWrite, not a metabase.notification.write.CreatorChanges"]
                    (refusal #(api.notification/create-notification!
                               (rec/seal (assoc (rec/draft CreatorChanges) ::notification.write/changes []))))))
             (is (not (t2/exists? :model/NotificationCard :card_id card-id))))

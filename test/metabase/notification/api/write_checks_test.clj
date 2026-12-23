@@ -147,29 +147,81 @@
 
 ;;; ------------------------------------------------- Slack channel ------------------------------------------------
 
-(deftest rest-refuses-unknown-slack-channel-test
-  (testing "REST refuses a Slack channel that is not in Metabase's Slack channel cache, as Metabot and MCP do"
+(deftest slack-channel-missing-from-the-cache-is-accepted-test
+  (testing "REST accepts a Slack channel that is not in Metabase's cache, such as a private one, which the alert form lets a person type"
     (mt/with-model-cleanup [:model/Notification]
       (with-slack
         (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id :rasta)}]
-          (testing "POST /api/notification"
-            (testing "control: a known channel is accepted"
-              (mt/user-http-request :rasta :post 200 "notification" (alert-body card-id {:handlers [(slack-handler "#data-team")]})))
-            (let [before (alert-count card-id)]
-              (mt/user-http-request :rasta :post 400 "notification" (alert-body card-id {:handlers [(slack-handler "#no-such-channel")]}))
-              (is (= before (alert-count card-id)))))
-          (testing "PUT /api/notification/:id"
-            (let [{id :id} (mt/user-http-request :rasta :post 200 "notification"
-                                                 (alert-body card-id {:handlers [(slack-handler "#data-team")]}))]
-              (mt/user-http-request :rasta :put 400 (format "notification/%d" id)
-                                    (put-body :rasta id (constantly [(slack-handler "#no-such-channel")])))
-              (is (= ["#data-team"]
-                     (t2/select-fn-vec (comp :value :details) :model/NotificationRecipient
-                                       :notification_handler_id [:in (t2/select-pks-set :model/NotificationHandler :notification_id id)])))))
-          (testing "POST /api/notification/send"
+          (let [body   (alert-body card-id {:handlers [(slack-handler "#a-private-channel")]})
+                {id :id} (mt/user-http-request :rasta :post 200 "notification" body)]
+            (mt/user-http-request :rasta :put 200 (format "notification/%d" id)
+                                  (put-body :rasta id (constantly [(slack-handler "#another-private-channel")])))
+            (is (= ["#another-private-channel"]
+                   (t2/select-fn-vec (comp :value :details) :model/NotificationRecipient
+                                     :notification_handler_id [:in (t2/select-pks-set :model/NotificationHandler :notification_id id)])))
             (with-no-delivery [sends]
-              (mt/user-http-request :rasta :post 400 "notification/send" (alert-body card-id {:handlers [(slack-handler "#no-such-channel")]}))
-              (is (= 0 @sends)))))))))
+              (mt/user-http-request :rasta :post 200 "notification/send" body)
+              (is (= 1 @sends)))))))))
+
+(deftest restricted-user-cannot-redirect-a-slack-handler-by-its-channel-id-test
+  (testing "A send prefers a Slack recipient's channel_id to its name, so a new channel_id is a new Slack target"
+    (mt/with-model-cleanup [:model/Notification]
+      (with-slack
+        (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id :rasta)}]
+          (let [handler  (assoc-in (slack-handler "#data-team") [:recipients 0 :details :channel_id] "C123")
+                {id :id} (mt/user-http-request :rasta :post 200 "notification" (alert-body card-id {:handlers [handler]}))
+                put!     (fn [status f]
+                           (mt/user-http-request :rasta :put status (format "notification/%d" id) (put-body :rasta id f)))]
+            (mt/with-dynamic-fn-redefs [perms/sandboxed-or-impersonated-user? (constantly true)]
+              (testing "control: an update that keeps the target"
+                (put! 200 identity))
+              (put! 403 (partial mapv (fn [handler] (update handler :recipients (partial mapv #(assoc-in % [:details :channel_id] "C999"))))))
+              (is (= ["C123"]
+                     (t2/select-fn-vec (comp :channel_id :details) :model/NotificationRecipient
+                                       :notification_handler_id [:in (t2/select-pks-set :model/NotificationHandler :notification_id id)]))))))))))
+
+(deftest update-without-recipients-keeps-them-test
+  (testing "PUT /api/notification/:id keeps the recipients of a stored handler whose entry has no `recipients`"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id :rasta)}]
+        (let [{id :id} (mt/user-http-request :rasta :post 200 "notification"
+                                             (alert-body card-id {:handlers [(email-handler (user-recipient (mt/user->id :rasta))
+                                                                                            (raw-recipient "someone@example.com"))]}))
+              stored   #(t2/select-fn-set (juxt :id :user_id (comp :value :details)) :model/NotificationRecipient
+                                          :notification_handler_id [:in (t2/select-pks-set :model/NotificationHandler :notification_id id)])
+              before   (stored)]
+          (is (= 2 (count before)))
+          (mt/user-http-request :rasta :put 200 (format "notification/%d" id)
+                                (put-body :rasta id (partial mapv #(dissoc % :recipients))))
+          (is (= before (stored))))))))
+
+(deftest send-of-an-unsaved-send-once-alert-test
+  (testing "POST /api/notification/send of an alert to send only once sends it, and answers that it did"
+    (notification.tu/with-card-notification
+      [{{card-id :card_id} :payload} {}]
+      (let [sent (notification.tu/with-captured-channel-send!
+                   (is (= {:status "sent"}
+                          (mt/user-http-request :crowberto :post 200 "notification/send"
+                                                (assoc-in (alert-body card-id {:handlers [(email-handler (user-recipient (mt/user->id :crowberto)))]})
+                                                          [:payload :send_once] true)))))]
+        (is (= 1 (count (:channel/email sent))))))))
+
+(deftest update-by-a-user-who-may-not-edit-says-nothing-else-test
+  (testing "PUT /api/notification/:id answers every update by a user who may not edit the alert alike"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id :rasta)}]
+        (let [{id :id} (mt/user-http-request :rasta :post 200 "notification"
+                                             (alert-body card-id {:handlers [(email-handler (user-recipient (mt/user->id :rasta)))]}))
+              body     (put-body :rasta id identity)
+              changes  {"the creator's own id" #(assoc % :creator_id (mt/user->id :rasta))
+                        "another creator"      #(assoc % :creator_id (mt/user->id :lucky))
+                        "a missing card"       #(assoc-in % [:payload :card_id] Integer/MAX_VALUE)
+                        "a missing template"   (fn [body] (update body :handlers (partial mapv #(assoc % :template_id Integer/MAX_VALUE))))}]
+          (doseq [[change f] changes]
+            (testing change
+              (is (= {:status 403 :body "You don't have permissions to do that."}
+                     (select-keys (mt/user-http-request-full-response :lucky :put (format "notification/%d" id) (f body))
+                                  [:status :body]))))))))))
 
 ;;; ----------------------------------------------------- cron -----------------------------------------------------
 
@@ -240,7 +292,15 @@
               (mt/user-http-request :rasta :put 400 (format "notification/%d" id)
                                     (assoc-in (put-body :rasta id identity) [:payload :send_condition] "goal_below"))
               (is (= :has_result (t2/select-one-fn :send_condition :model/NotificationCard
-                                                   :id (t2/select-one-fn :payload_id :model/Notification :id id))))))
+                                                   :id (t2/select-one-fn :payload_id :model/Notification :id id)))))
+            (testing "a goal alert does not move to a card with no goal line"
+              (let [{id :id} (mt/user-http-request :rasta :post 200 "notification"
+                                                   (alert-body goal-card-id {:handlers handlers :send-condition "goal_above"}))]
+                (is (= "A goal alert needs a goal line on the question's chart."
+                       (mt/user-http-request :rasta :put 400 (format "notification/%d" id)
+                                             (assoc-in (put-body :rasta id identity) [:payload :card_id] card-id))))
+                (is (= goal-card-id (t2/select-one-fn :card_id :model/NotificationCard
+                                                      :id (t2/select-one-fn :payload_id :model/Notification :id id)))))))
           (testing "POST /api/notification/send"
             (with-no-delivery [sends]
               (mt/user-http-request :rasta :post 400 "notification/send"

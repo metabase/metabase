@@ -35,14 +35,16 @@
   (for [{:keys [id channel_type channel_id channel recipients]} (:handlers notification)
         :let [kind    (keyword (name (keyword channel_type)))
               by-type (group-by (comp keyword :type) recipients)
-              value   (comp :value :details)]]
+              value   (comp :value :details)
+              ;; a send prefers the id of a Slack channel to its name
+              slack   (comp (some-fn :channel_id :value) :details)]]
     {:id           id
      :channel_type kind
      :channel-id   channel_id
      :channel-ref  (or channel_id channel)
      :users        (keep :user_id (by-type :notification-recipient/user))
      :emails       (when (= :email kind) (keep value (by-type :notification-recipient/raw-value)))
-     :slack        (when (= :slack kind) (keep value recipients))
+     :slack        (when (= :slack kind) (keep slack recipients))
      :targets      (set (map recipient-key recipients))}))
 
 (defn- group-ids
@@ -171,7 +173,7 @@
 (defn actor-may-edit?
   "Whether `actor` may edit `existing`, a stored notification. An edit also needs the new payload readable."
   [actor existing]
-  (let [id (card-id existing)]
+  (let [id (when-not (:is_superuser actor) (card-id existing))]
     (may-edit? actor existing (when id (get (notification.db/cards-by-id [id]) id)))))
 
 (defn- new-creator
@@ -261,12 +263,12 @@
                           (delivery/new-row-writable? :model/ChannelTemplate)))
 
   (goal-line [card-on-file]
-    "a goal condition the write sets is on a card whose chart has one goal line"
+    "a goal condition or a card that the write sets makes a goal alert of a card whose chart has one goal line"
     (let [new       (stored/stored-notification->map stored)
           condition (some-> new :payload :send_condition keyword)
           old       (some-> existing :payload :send_condition keyword)]
       (or (not (#{:goal_above :goal_below} condition))
-          (= condition old)
+          (and (= condition old) (= (card-id new) (card-id existing)))
           (let [card (rec/fetch notification.db/cards-by-id (card-id new))]
             (if-let [problem (goal-line-problem card)]
               {:problem problem :card-id (:id card) :display (:display card)}

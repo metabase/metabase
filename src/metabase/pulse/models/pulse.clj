@@ -653,21 +653,21 @@
 
 (defn- with-archive-enabling
   "`row`, the changes of a subscription over `existing`: when it archives or restores the subscription, every channel
-  enabled exactly when the subscription is not archived. [[update-pulse!]] enables or disables the channels for the
+  that it writes enabled exactly when the subscription is not archived. [[update-pulse!]] enables or disables the channels for the
   change of `archived`, and then writes the channels of `row`, which would otherwise undo that."
   [row existing]
-  (if (= (boolean (:archived row)) (boolean (:archived existing)))
+  (if (or (not (contains? row :archived)) (= (boolean (:archived row)) (boolean (:archived existing))))
     row
-    (update row :channels (fn [channels] (mapv #(assoc % :enabled (not (:archived row))) channels)))))
+    (m/update-existing row :channels (fn [channels] (mapv #(assoc % :enabled (not (:archived row))) channels)))))
 
 (defn- without-unchanged
-  "`row`, the changes of a subscription over `existing`, without the columns whose value `existing` holds and without
-  the `:cards` when `existing` has the same ones in the same order. Its `:channels` stay."
+  "`row`, the changes of a subscription over `existing`, without the columns whose value `existing` holds, and without
+  the `:cards` or the `:channels` when `existing` has the same ones in the same order."
   [row existing]
   (into {}
         (remove (fn [[k v]]
                   (case k
-                    :channels false
+                    :channels (= v (pulse.stored/stored-channels (:channels existing)))
                     :cards    (= v (mapv card->ref (:cards existing)))
                     (= v (get existing k)))))
         row))
@@ -680,8 +680,8 @@
   (pulse.write/check-existing! write true)
   (let [existing (pulse.write/existing write)]
     (-> (subscription-row (pulse.write/stored write) update-columns)
-        (with-archive-enabling existing)
-        (without-unchanged existing))))
+        (without-unchanged existing)
+        (with-archive-enabling existing))))
 
 (mu/defn update-pulse! :- :nil
   "Apply `write`, a sealed [[metabase.pulse.write/SubscriptionWrite]] of an existing subscription, to its Pulse when it

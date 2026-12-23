@@ -35,7 +35,8 @@
   (for [{:keys [id channel_type channel_id recipients details]} (:channels pulse)
         :let [channel_type (keyword channel_type)
               email?       (= :email channel_type)
-              slack        (when (= :slack channel_type) (:channel details))]]
+              ;; a send prefers the id of a Slack channel to its name
+              slack        (when (= :slack channel_type) (or (:channel_id details) (:channel details)))]]
     {:id           id
      :channel_type channel_type
      :channel-id   channel_id
@@ -73,13 +74,13 @@
     (:dashboard_id (stored/stored->map stored))))
 
 (defn- claimed-emails
-  "A map from user id to the email address that `channels`, channels in the API's shape, give for that user."
+  "A map from user id to the set of the email addresses that `channels`, channels in the API's shape, give for that
+  user."
   [channels]
-  (into {}
-        (for [channel channels
-              {:keys [id email]} (:recipients channel)
-              :when (and id email)]
-          [id email])))
+  (reduce (fn [emails {:keys [id email]}]
+            (cond-> emails (and id email) (update id (fnil conj #{}) email)))
+          {}
+          (mapcat :recipients channels)))
 
 (defn- card-download-level
   "The download permission level of the user `user-id` for the results of `card`, a card or a card reference."
@@ -125,11 +126,11 @@
 
   ^::u.rec/permission
   (claimed-emails-match []
-                        "the address the request gives for a user is that user's address"
+                        "each address the request gives for a user is that user's address"
                         (let [ids (vec (keys claimed-emails))]
                           (or (empty? ids)
                               (let [emails (rec/fetch-each pulse.db/user-emails-by-id ids)]
-                                (u.rec/every-or-failing :mismatched #(= (get claimed-emails %) (get emails %)) ids)))))
+                                (u.rec/every-or-failing :mismatched #(= (get claimed-emails %) #{(get emails %)}) ids)))))
 
   ^::u.rec/permission
   (cards-readable [cards-on-file]
