@@ -158,3 +158,10 @@ On a dashboard, you can replace drill-through with a different click action:
 - **[Cross-filtering](../../dashboards/interactive.md#use-a-chart-to-filter-a-dashboard):** Update a filter on cards across a dashboard
 
 Setting one of these alternatives on a card replaces the drill-through menu for that card.
+
+## Further reading
+
+- [Dashboard interactivity](../../dashboards/interactive.md)
+- [X-rays](../../exploration-and-organization/x-rays.md)
+- [Query builder](../query-builder/editor.md)
+- [Tables](./table.md)

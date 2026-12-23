@@ -87,6 +87,10 @@ Take a look at our [list of expressions](./expressions-list.md).
 
 ## Further reading
 
+- [Query builder](./editor.md)
+- [Referencing models and saved questions](../native-editor/referencing-saved-questions-in-queries.md)
+- [Models](../../data-modeling/models/models.md)
+- [Table metadata editing](../../data-modeling/metadata/metadata-editing.md)
 - [Joins in Metabase][join]
 - [Types of joins][join-types]
 

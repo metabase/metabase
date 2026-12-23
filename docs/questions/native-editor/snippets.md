@@ -196,7 +196,10 @@ Snippets are good for:
 
   Snippets can level up folks who are new to SQL (or even experienced analysts) by exposing them to your organization’s “canonical SQL,” or to more efficient or more complex queries. Reading, copying, and building upon quality code is one of the best ways to develop skills. It can also save your organization time: people can copy a snippet’s code, modify it to obtain different results, and save that code as a new snippet for others to use.
 
-## Learn more
+## Further reading
 
+- [SQL parameters](./sql-parameters.md)
+- [Referencing models and saved questions](./referencing-saved-questions-in-queries.md)
+- [Snippet folder permissions](../../permissions/snippets.md)
 - [Snippets vs Saved Questions vs Views](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/sql-in-metabase/organizing-sql).
 - If you're having trouble with your SQL query, go to the [SQL troubleshooting guide](../../troubleshooting-guide/sql.md).
