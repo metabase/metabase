@@ -71,8 +71,7 @@
   their real names.
 
   Only query actions can be tested, on a database with actions enabled, a writable connection of its own, a default
-  login that may not change tables where the driver lists table privileges, and no database routing. A database with a
-  workspace schema is exempt from the writable-connection and default-login requirements. A run sends the action's SQL
+  login that may not change tables where the driver lists table privileges, and no database routing. A run sends the action's SQL
   to the database as written, with the test's tables in place of the tables it names. An `equals` expectation is
   refused: an action has no output to compare. A test is refused when the action's SQL, or the SQL of an input or of an
   expectation, is or holds a statement that the SQL parser keeps as text and lists no table for, such as `CALL` or
@@ -122,8 +121,7 @@
   "Run an action test. Needs read access to the test, to its action and to every card that the action's SQL includes,
   and native query access to the action's database, with no connection impersonation there. A run is refused on a
   database with actions turned off, with no writable connection of its own, with a default login that may change tables
-  where the driver lists table privileges, or with database routing. A database with a workspace schema is exempt from
-  the writable-connection and default-login requirements. The action's SQL runs as written on the database's default
+  where the driver lists table privileges, or with database routing. The action's SQL runs as written on the database's default
   connection, with temp tables in place of the tables it names, in a transaction that rolls back. A rollback does not
   undo every change that SQL can make: where the default connection's login can write to the database's own tables, a
   run can change real data. A persisted model that the action's SQL includes runs as its query, not from its cache

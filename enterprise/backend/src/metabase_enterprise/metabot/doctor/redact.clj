@@ -8,7 +8,6 @@
 
   - The sensitive connection details of each database, such as its password, and each password Secret that a database
     refers to.
-  - The password of the isolated database user of each workspace database.
   - The value of each setting that is a secret, and the secrets inside the JSON settings of [[json-setting-secrets]].
   - The URL of each webhook, its user info, and the values of its auth info.
   - The embedding token or the UUID of a public link in the path of a request log line ([[token-patterns]]).
@@ -50,7 +49,6 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.tools.setting-disclosure :as disclosure]
-   [metabase-enterprise.workspaces.core :as workspaces]
    [metabase.channel.core :as channel]
    [metabase.llm.provider :as llm.provider]
    [metabase.settings.core :as setting]
@@ -334,11 +332,9 @@
 
 (mu/defn secret-values :- [:vector :string]
   "Each secret that this instance stores and that an output can quote: the sensitive connection details of each
-  database, the password of the isolated user of each workspace database, the values of the settings that are
-  secrets, and the URL, user info and auth info of each webhook."
+  database, the values of the settings that are secrets, and the URL, user info and auth info of each webhook."
   []
   (vec (concat (warehouses/sensitive-detail-values)
-               (workspaces/isolation-passwords)
                (setting-secrets)
                (webhook-secrets))))
 

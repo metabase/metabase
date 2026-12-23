@@ -1025,7 +1025,7 @@
 
 (def ^:private stub-refusing-models
   "The models that implement [[check-stub-for-databases]], which only an EE build has."
-  (if config/ee-available? [:model/WorkspaceDatabase :model/DatabaseRouter] []))
+  (if config/ee-available? [:model/DatabaseRouter] []))
 
 (defn- check-stubbable
   "Throw unless every one of `databases` satisfies these rules, the routers read in one query:
@@ -1096,13 +1096,8 @@
   {:arglists '([model databases])}
   (fn [model _databases] model))
 
-(def ^:private refusing-follower-models
-  "The models that implement [[delete-for-databases!]] and may refuse the delete, so they go before the sync triggers
-  are unscheduled, as a WorkspaceDatabase in use refuses it, which only an EE build has."
-  (if config/ee-available? [:model/WorkspaceDatabase] []))
-
 (def ^:private follower-models
-  "The other models that implement [[delete-for-databases!]], in the order their rows are deleted."
+  "The models that implement [[delete-for-databases!]], in the order their rows are deleted."
   [:model/Measure :model/Segment :model/Field :model/Action :model/Transform :model/CacheConfig :model/Card])
 
 (defn- delete-followers!
@@ -1127,11 +1122,10 @@
 
 (defn- delete-database-content-and-publish!
   "Lock the Database rows `databases`, then delete their Secrets and what else belongs to them, with their sync triggers
-  unscheduled once the followers that may refuse the delete have accepted it, then publish their delete event and tell
+  unscheduled, then publish their delete event and tell
   their drivers."
   [databases]
   (warehouses.db/lock-databases! (mapv :id databases))
-  (delete-followers! refusing-follower-models databases)
   (run! unschedule-tasks! databases)
   (models.secret/delete-secrets-for-databases! databases)
   (delete-followers! follower-models databases)

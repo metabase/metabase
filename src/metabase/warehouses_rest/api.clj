@@ -45,7 +45,6 @@
    [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.schema :as warehouses.schema]
-   [metabase.workspaces.core :as workspaces]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -1049,8 +1048,6 @@
         (when (some #(and (setting/registered? %) (setting/admin-write-only? %))
                     (keys settings))
           (api/check-superuser))
-        (workspaces/check-database-workspace-schema-write! (:database-workspace-schema existing-settings)
-                                                           (:database-workspace-schema pending-settings))
         (doseq [setting-kw (database/changed-settings settings existing-settings)]
           (try
             (setting/validate-settable setting-kw)

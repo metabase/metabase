@@ -4,7 +4,6 @@
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.premium-features.core :as premium-features]
-   [metabase.warehouses.db :as warehouses.db]
    [metabase.warehouses.schema :as warehouses.schema]))
 
 (set! *warn-on-reflection* true)
@@ -26,33 +25,23 @@
   [_store _entities values _opts]
   (mapv (constantly false) values))
 
-(def ^:private instance-local-settings
-  "Database-local settings that hold names in this instance's warehouse, not content: an export leaves them out, and an
-  import keeps the values of the database it updates. A copied workspace schema would point the target's transforms
-  at another schema while its remap rows still point at the old one."
-  [:database-workspace-schema])
-
 (defn- export-settings
-  "Exports the `:settings` of Databases without [[instance-local-settings]]."
+  "Exports the `:settings` of Databases, leaving out empty ones. A transform without an `:export` leaves its column out."
   [_store _rows values _opts]
-  (mapv #(if (map? %) (not-empty (apply dissoc % instance-local-settings)) %) values))
+  (mapv #(if (map? %) (not-empty %) %) values))
 
 (defn- import-settings
-  "Imports the `:settings` of Databases normalized by their schema, keeping the [[instance-local-settings]] of the
-  Databases they update, and the raw ciphertext of settings the model could not decrypt as it is."
-  [_store entities values _opts]
-  (let [name->target (warehouses.db/database-settings-by-name (into [] (keep :name) entities))]
-    (mapv (fn [{db-name :name} settings]
-            (let [settings (lib/normalize [:maybe ::warehouses.schema/database.settings] settings)
-                  target   (name->target db-name)
-                  kept     (when (map? target) (select-keys target instance-local-settings))]
-              (if (map? settings)
-                (not-empty (merge (apply dissoc settings instance-local-settings) kept))
-                settings)))
-          entities values)))
+  "Imports the `:settings` of Databases normalized by their schema, and the raw ciphertext of settings the model could
+  not decrypt as it is."
+  [_store _entities values _opts]
+  (mapv (fn [settings]
+          (let [settings (lib/normalize [:maybe ::warehouses.schema/database.settings] settings)]
+            (cond-> settings
+              (map? settings) not-empty)))
+        values))
 
 (def settings-transform
-  "The serialization transform of the `:settings` of Databases, which leaves out [[instance-local-settings]]."
+  "The serialization transform of the `:settings` of Databases."
   {:export export-settings
    :import import-settings})
 

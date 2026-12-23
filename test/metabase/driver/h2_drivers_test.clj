@@ -8,7 +8,6 @@
    [metabase.config.core :as config]
    [metabase.core.core :as mbc]
    [metabase.driver :as driver]
-   [metabase.driver.connection :as driver.conn]
    [metabase.driver.h2 :as h2]
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
@@ -224,15 +223,3 @@
           (finally
             (t2/delete! :model/Database :is_audit true)
             (when original-audit-db (mbc/ensure-audit-db-installed!))))))))
-
-(deftest ^:parallel workspace-isolation-details-uses-admin-overlay-test
-  (mt/test-driver :h2
-    (mt/when-ee-evailable
-     (mt/with-premium-features #{:workspaces}
-       (testing "a Toucan Database row's admin overlay supplies the connection string the workspace user's is built off"
-         (let [database (assoc (mt/db) :admin_details {:db "mem:ws_admin_overlay;USER=ADMIN;PASSWORD=admin"})]
-           (driver.conn/with-admin-connection
-             (is (str/starts-with? (-> (driver/workspace-isolation-details :h2 database {:id 1 :name "ws"})
-                                       :database_details
-                                       :db)
-                                   "mem:ws_admin_overlay")))))))))

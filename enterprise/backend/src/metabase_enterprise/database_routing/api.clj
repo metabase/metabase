@@ -14,8 +14,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
-   [metabase.warehouses.schema :as warehouses.schema]
-   [metabase.workspaces.core :as workspaces]))
+   [metabase.warehouses.schema :as warehouses.schema]))
 
 (defn- invalid-destination
   "A pair of the name of `destination` and its error, when its details are not valid for `engine` or when, with
@@ -55,7 +54,6 @@
                                                    [:map {:closed true}
                                                     [:name               ms/NonBlankString]
                                                     [:details            ::warehouses.schema/database.connection-details]]]]]]
-  (workspaces/check-not-in-workspace-mode! "Database routing")
   (api/check-400 (database-routing.db/router-exists? router_database_id))
   (api/check-400 (not (database-routing.db/destination-name-exists? router_database_id (map :name destinations)))
                  "A destination database with that name already exists.")
@@ -124,7 +122,6 @@
    :- [:map {:closed true}
        [:user_attribute           {:optional true} [:maybe ::database-routing.schema/database-router.user-attribute]]
        [:anonymous_access_granted {:optional true} :boolean]]]
-  (workspaces/check-not-in-workspace-mode! "Database routing")
   (let [db (database-routing.db/database id)]
     (api/check-404 db)
     (api/check-400 (not (:router_database_id db)) "Cannot make a destination database a router database")
@@ -132,11 +129,9 @@
     (api/check-400 (not (:write_data_details db)) "Cannot enable database routing for a database with a write connection configured")
     (api/check-400 (not (:admin_details db)) "Cannot enable database routing for a database with an admin connection configured")
     (api/check-400 (not (database-routing.db/transform-exists-for-source-database? id)) "Cannot enable database routing for a database with transforms")
-    (api/check-400 (not (workspaces/workspace-database-exists? id)) "Cannot enable database routing for a database used by a workspace")
     (setting/with-database db
       (api/check-400 (not (setting/get :persist-models-enabled)) "Cannot enable database routing for a database with model persistence enabled")
-      (api/check-400 (not (setting/get :database-enable-actions)) "Cannot enable database routing for a database with actions enabled")
-      (api/check-400 (not (setting/get :database-enable-workspaces)) "Cannot enable database routing for a database with workspaces enabled")))
+      (api/check-400 (not (setting/get :database-enable-actions)) "Cannot enable database routing for a database with actions enabled")))
   (cond
     ;; they didn't specify a user attribute at all => set the anonymous access, if specified
     (not (contains? body :user_attribute))

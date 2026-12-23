@@ -146,12 +146,9 @@
     :model/SqlParsingShadowDifference
     :model/SsoRelayState
     :model/SupportAccessGrantLog
-    :model/TableRemapping
     :model/TransformJob
     :model/TransformJobRun
-    :model/UserKeyValue
-    :model/Workspace
-    :model/WorkspaceDatabase})
+    :model/UserKeyValue})
 
 (def ^:private worktree-reference-tables
   "The models of other tables, with `worktree_id` but without the hook, since the column names a worktree rather than

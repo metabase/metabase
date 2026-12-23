@@ -58,7 +58,6 @@ export const ENTERPRISE_PLUGIN_NAME_MAPPING = {
   content_verification: "metabase-enterprise/content-verification",
   multi_factor_auth: "metabase-enterprise/multi_factor_auth",
   tenants: "metabase-enterprise/tenants",
-  workspaces: "metabase-enterprise/workspaces",
   writable_connection: "metabase-enterprise/writable_connection",
 
   // Embedding SDK specific plugins

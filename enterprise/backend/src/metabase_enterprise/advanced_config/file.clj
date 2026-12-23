@@ -100,8 +100,6 @@
    [metabase-enterprise.advanced-config.file.interface :as advanced-config.file.i]
    [metabase-enterprise.advanced-config.file.settings]
    [metabase-enterprise.advanced-config.file.users]
-   [metabase-enterprise.advanced-config.file.workspace :as advanced-config.file.workspace]
-   [metabase-enterprise.workspaces.core :as ws]
    [metabase.lib.core :as lib]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.util :as u]
@@ -120,9 +118,7 @@
   ;; for `users:` section code
   metabase-enterprise.advanced-config.file.users/keep-me
   ;; for `api-keys:` section code
-  metabase-enterprise.advanced-config.file.api-keys/keep-me
-  ;; for `workspace:` section code
-  advanced-config.file.workspace/keep-me)
+  metabase-enterprise.advanced-config.file.api-keys/keep-me)
 
 (set! *warn-on-reflection* true)
 
@@ -288,7 +284,6 @@
    ;; TODO -- this should only do anything if we have an appropriate token (we should get a token for testing this before
    ;; enabling that check tho)
    (when-let [m (config parsed-config opts)]
-     (advanced-config.file.workspace/check-schemas-agree! (:config m))
      (doseq [[section-name section-config] (sort-by-initialization-order (:config m))]
        ;; You can only use the config-from-file stuff with an EE/Pro token with the `:config-text-file` feature.
        ;; The `:settings` section is the lone carve-out — you may need it to *install* the token.
@@ -296,8 +291,6 @@
          (when-not (premium-features/enable-config-text-file?)
            (throw (ex-info (tru "Metabase config files require a Premium token with the :config-text-file feature.")
                            {}))))
-       (when (= section-name :workspace)
-         (premium-features/assert-has-feature :workspaces (tru "Workspaces")))
        (log/info (u/format-color :magenta "Initializing %s from config file..." section-name) (u/emoji "🗄️"))
        (advanced-config.file.i/initialize-section! section-name section-config))
      (log/info (u/colorize :magenta "Done initializing from file.") (u/emoji "🗄️")))
@@ -305,14 +298,7 @@
 
 (defenterprise boot-initialize!
   "Read the config file from disk and run [[initialize!]] on it with `{{env VAR}}` templates expanded.
-  Does nothing when there is no config file, except two startup steps:
-
-  - [[ws/translate-instance-workspace-setting!]], for the removed `instance-workspace` setting, runs before the file is
-    read, so that a `workspace` section naming the schemas the old setting held finds them stored, and keeps their remap
-    rows.
-  - [[ws/name-remapping-source-databases!]] runs after it, so that it reads the connection details that the file sets."
+  Does nothing when there is no config file."
   :feature :none
   []
-  (ws/translate-instance-workspace-setting!)
-  (u/prog1 (initialize! (config-from-disk) {:expand-templates? true})
-    (ws/name-remapping-source-databases!)))
+  (initialize! (config-from-disk) {:expand-templates? true}))

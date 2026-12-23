@@ -346,15 +346,12 @@
            :model/MetabotInstanceLimit
            :model/Sandbox
            :model/SegmentTest
-           :model/TableRemapping
            :model/Tenant
            :model/TestFixture
            :model/TestSuite
            :model/TestSuiteMember
            :model/TestSuiteRun
-           :model/TransformTest
-           :model/Workspace
-           :model/WorkspaceDatabase])))
+           :model/TransformTest])))
 
 (def ^:private read-only-mode-blocked-columns
   "The set of columns explicitly blocked for a model when in read-only-mode.

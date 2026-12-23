@@ -32,7 +32,6 @@
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (com.google.common.cache Cache)
    (com.mchange.v2.c3p0 C3P0ProxyConnection ComboPooledDataSource)
    (java.sql DriverManager)
    (org.apache.sshd.client SshClient)
@@ -538,15 +537,6 @@
              {:closed?     @closed
               :error       (ex-message (sql-jdbc.conn/take-checkout-error!))
               :pools-state @pools})))))
-
-(deftest ^:synchronized restarted-pools-get-a-fresh-swapped-cache-test
-  (testing "the start after a stop makes a new, empty swapped-pool cache"
-    (let [old-cache (#'sql-jdbc.conn/swapped-connection-pools)]
-      (system/stop! @#'sql-jdbc.conn/pools-component)
-      (let [new-cache ^Cache (#'sql-jdbc.conn/swapped-connection-pools)]
-        (is (= {:same-cache? false, :size 0}
-               {:same-cache? (identical? old-cache new-cache)
-                :size        (.size new-cache)}))))))
 
 (deftest halting-closes-pools-test
   (testing "the stop the pools component registers for a halt destroys every open pool"

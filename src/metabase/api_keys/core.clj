@@ -11,7 +11,6 @@
 (p/import-vars
  [metabase.api-keys.models.api-key
   generate-key
-  key-hash-salt
   prefix])
 
 (p/import-vars

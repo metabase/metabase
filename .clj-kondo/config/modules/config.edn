@@ -145,8 +145,7 @@
            settings
            users.schema
            util
-           warehouses
-           workspaces}
+           warehouses}
    :model-exports #{:model/Action :model/ImplicitAction :model/QueryAction}
    :model-imports #{:model/Card
                     :model/Collection
@@ -359,10 +358,7 @@
 
   api-scope
   {:team "Security"
-   :api  #{metabase.api-scope.core
-           metabase.api-scope.data-app
-           metabase.api-scope.init
-           metabase.api-scope.workspace-manager}
+   :api  #{metabase.api-scope.core metabase.api-scope.data-app metabase.api-scope.init}
    :uses #{util}}
 
   api.eid-translation
@@ -1122,8 +1118,7 @@
            util.classloader
            util.config
            warehouses
-           warehouses.schema
-           workspaces}
+           warehouses.schema}
    :model-imports #{:model/Database :model/Field :model/Table}}
 
   dynamic-goals
@@ -1981,8 +1976,7 @@
            task.history
            tracing
            util
-           warehouses
-           workspaces}
+           warehouses}
    :model-exports #{:model/PersistedInfo}
    :model-imports #{:model/Card :model/Collection :model/Database}}
 
@@ -2529,7 +2523,6 @@
               metabase.query-processor.middleware.add-remaps
               metabase.query-processor.middleware.catch-exceptions
               metabase.query-processor.middleware.constraints
-              metabase.query-processor.middleware.enterprise
               metabase.query-processor.middleware.permissions
               metabase.query-processor.parameters.dates
               metabase.query-processor.parameters.operators
@@ -2590,8 +2583,7 @@
            tracing
            users
            util
-           util.config
-           workspaces}
+           util.config}
    :model-imports #{:model/Card
                     :model/DashboardCardSeries
                     :model/Database
@@ -3205,8 +3197,7 @@
            util
            util.config
            warehouses
-           warehouses.schema
-           workspaces}
+           warehouses.schema}
    :model-imports #{:model/Database
                     :model/Field
                     :model/FieldUserSettings
@@ -3453,8 +3444,7 @@
            transforms.indexes
            util
            warehouses
-           warehouses.schema
-           workspaces}}
+           warehouses.schema}}
 
   transforms.feature-gating
   {:team "Gadget"
@@ -3558,8 +3548,7 @@
            sync
            util
            warehouses
-           warehouses.schema
-           workspaces}
+           warehouses.schema}
    :model-imports #{:model/Card
                     :model/Database
                     :model/Field
@@ -3748,8 +3737,7 @@
                     :model/Measure
                     :model/Segment
                     :model/Table
-                    :model/Transform
-                    :model/WorkspaceDatabase}}
+                    :model/Transform}}
 
   warehouses.rest
   {:team "UX West"
@@ -3777,8 +3765,7 @@
            util
            warehouses
            warehouses.schema
-           warehouses.secrets
-           workspaces}
+           warehouses.secrets}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Database
@@ -3902,11 +3889,6 @@
            system
            util}}
 
-  workspaces
-  {:team "Verification"
-   :api #{metabase.workspaces.core metabase.workspaces.table-remapping}
-   :uses #{premium-features}}
-
   xrays
   {:team "UX West"
    :api  #{metabase.xrays.api
@@ -3993,8 +3975,7 @@
            sync
            users
            util
-           warehouses
-           enterprise/workspaces}
+           warehouses}
    :model-imports #{:model/ApiKey
                     :model/Database
                     :model/QueryExecution
@@ -4011,7 +3992,7 @@
            enterprise/search.semantic
            enterprise/sso
            enterprise/sso.scim}
-   :model-imports #{:model/Database :model/Sandbox :model/Workspace}}
+   :model-imports #{:model/Database :model/Sandbox}}
 
   enterprise/analytics.internal-stats
   {:team "UX West"
@@ -4397,8 +4378,7 @@
            transforms.base
            transforms.schema
            util
-           warehouses.schema
-           enterprise/workspaces}
+           warehouses.schema}
    :model-exports #{:model/ActionTest
                     :model/CardTest
                     :model/DataTestRun
@@ -4434,8 +4414,7 @@
            settings
            sync
            util
-           warehouses
-           workspaces}
+           warehouses}
    :model-exports #{:model/DatabaseRouter}
    :model-imports #{:model/Database :model/Transform}}
 
@@ -4715,8 +4694,7 @@
            util.config
            warehouses
            warehouses.schema
-           enterprise/permissions.debug
-           enterprise/workspaces}}
+           enterprise/permissions.debug}}
 
   enterprise/mfa
   {:team "Security"
@@ -4757,7 +4735,6 @@
    :api #{metabase-enterprise.advanced-permissions.api.routes}
    :uses #{api
            app-db
-           audit-app
            lib
            lib.schema
            permissions
@@ -5171,6 +5148,17 @@
            util}
    :model-imports #{:model/AuthIdentity :model/Session :model/User}}
 
+  enterprise/table-remapping
+  {:team "Verification"
+   :api  #{}
+   :uses #{app-db
+           driver
+           lib.schema
+           query-processor
+           sql-tools
+           util}
+   :model-imports #{:model/Table}}
+
   enterprise/tenants
   {:team "Embedding"
    :codeowners true
@@ -5277,39 +5265,7 @@
            models
            util
            warehouses.schema}
-   :model-imports #{:model/Database :model/Field :model/Table}}
-
-  enterprise/workspaces
-  {:team "Verification"
-   :api  #{metabase-enterprise.workspaces.api
-           metabase-enterprise.workspaces.core
-           metabase-enterprise.workspaces.init}
-   :uses #{api
-           api-scope
-           app-db
-           cache
-           database-routing
-           driver
-           events
-           lib.metadata
-           lib.schema
-           models
-           permissions
-           premium-features
-           query-processor
-           request
-           sample-data
-           settings
-           sql-tools
-           transforms
-           util
-           warehouses
-           warehouses.secrets
-           workspaces}
-   :model-exports #{:model/Workspace :model/WorkspaceDatabase}
-   :model-imports #{:model/Database
-                    :model/Table
-                    :model/User}}}
+   :model-imports #{:model/Database :model/Field :model/Table}}}
 
  ;; namespaces matching these patterns (with `re-find`) are excluded from the module linter. Since regex literals
  ;; aren't allowed in EDN just used the `(str <regex>)` version i.e. two slashes instead of one.

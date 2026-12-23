@@ -5136,8 +5136,9 @@
 
 (deftest ^:parallel workspace-idempotency-key-test
   (testing "wk6itt..kbq7xz: workspace.idempotency_key is unique per creator, and the rollback drops it"
-    ;; No end id: kbq7xz is in the changelog on MySQL and MariaDB only, so it cannot end the range on every app DB.
-    (impl/test-migrations ["wk6itt"] [migrate!]
+    ;; Ends at the changeset after kbq7xz, which is in the changelog on MySQL and MariaDB only, so it cannot end the
+    ;; range on every app DB.
+    (impl/test-migrations ["wk6itt" "gx5nc8"] [migrate!]
       (let [new-user! (fn [email]
                         (t2/insert-returning-pk! :core_user {:first_name    "Workspace"
                                                              :last_name     "Creator"
@@ -5173,6 +5174,53 @@
         (testing "rollback drops the column and keeps the workspaces"
           (is (not (contains? (t2/select-one :workspace :id existing) :idempotency_key)))
           (is (= 6 (t2/count :workspace))))))))
+
+(deftest ^:parallel drop-workspace-tables-test
+  (testing "aql95y..z8hw2c drop the workspace tables, and the rollback recreates them with their keys"
+    (impl/test-migrations ["aql95y" "z8hw2c"] [migrate!]
+      (let [user-id  (t2/insert-returning-pk! :core_user {:first_name  "Workspace"
+                                                          :last_name   "Creator"
+                                                          :email       "user@example.com"
+                                                          :password    "password"
+                                                          :date_joined [:now]
+                                                          :entity_id   (u/generate-nano-id)})
+            db-id    (t2/insert-returning-pk! :metabase_database {:name       "Workspace DB"
+                                                                  :engine     "h2"
+                                                                  :details    "{}"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]})
+            insert!  (fn []
+                       (let [ws-id (t2/insert-returning-pk! :workspace {:name            "ws"
+                                                                        :creator_id      user-id
+                                                                        :idempotency_key "key"})]
+                         (t2/insert! :workspace_database {:workspace_id     ws-id
+                                                          :database_id      db-id
+                                                          :database_details "{}"
+                                                          :output_namespace "ns"
+                                                          :input_schemas    "[]"})
+                         (t2/insert! :table_remapping {:database_id     db-id
+                                                       :from_table_name "a"
+                                                       :to_table_name   "b"})))
+            exists?  (fn [table]
+                       (try
+                         (t2/count table)
+                         true
+                         (catch Exception _
+                           false)))
+            tables   [:workspace :workspace_database :table_remapping]
+            boundary (with-open [conn (.getConnection (mdb/data-source))]
+                       (liquibase/with-liquibase [liquibase conn]
+                         (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (insert!)
+        (migrate!)
+        (is (= [false false false] (mapv exists? tables)))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (is (= [0 0 0] (mapv t2/count tables)))
+        (insert!)
+        (testing "a workspace key is unique per creator again"
+          (is (thrown? Exception (insert!))))))))
 
 (deftest ^:parallel data-app-slug-and-name-columns-migration-test
   (impl/test-migrations ["rwnbah"] [migrate!]

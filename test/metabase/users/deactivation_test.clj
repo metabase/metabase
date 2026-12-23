@@ -2,7 +2,6 @@
   "Each path that deactivates Users ends their sessions and revokes their OAuth tokens in the transaction of the write."
   (:require
    [clojure.test :refer :all]
-   [metabase.api-keys.core :as api-keys]
    [metabase.api-keys.models.api-key :as api-key]
    [metabase.session.models.session :as session.models]
    [metabase.test :as mt]
@@ -33,11 +32,10 @@
             (api-key/delete-api-keys! [key-id])
             (is (= access.tu/revoked (access.tu/access-state access)))
             (is (false? (t2/select-one-fn :is_active :model/User :id user-id)))))
-        (testing "deleting every key of a scope"
-          (let [keys     (repeatedly 2 #(api-key/create-api-key-with-new-user! {:key-name (mt/random-name)
-                                                                                :scope    :workspace-manager}))
+        (testing "deleting many keys"
+          (let [keys     (repeatedly 2 #(api-key/create-api-key-with-new-user! {:key-name (mt/random-name)}))
                 accesses (mapv (comp access.tu/give-access! :user_id) keys)]
-            (api-key/delete-api-keys! (api-keys/api-key-ids-with-scope :workspace-manager))
+            (api-key/delete-api-keys! (mapv :id keys))
             (is (not (t2/exists? :model/ApiKey :id [:in (mapv :id keys)])))
             (is (= [access.tu/revoked access.tu/revoked] (mapv access.tu/access-state accesses)))))))))
 
