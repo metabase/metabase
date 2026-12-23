@@ -87,6 +87,7 @@ export function CustomAggregationEditor({
       expressionMode="aggregation"
       expressionIndex={expressionIndex}
       clause={editedAggregation}
+      customName={draftName}
       initialExpressionClause={initialExpressionClause}
       isClauseRemoved={isClauseRemoved}
       availableColumns={availableColumns}

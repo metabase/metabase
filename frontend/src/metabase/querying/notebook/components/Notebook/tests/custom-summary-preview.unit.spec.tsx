@@ -47,6 +47,7 @@ import { Notebook } from "../Notebook";
 import {
   getSummarizeStep,
   openClause,
+  openNewClause,
   run,
   typeFormula,
 } from "./custom-filter-and-summary-setup";
@@ -405,6 +406,59 @@ describe("Notebook > custom summary preview", () => {
         "Sum of Subtotal ÷ Count",
       ]),
     );
+  });
+
+  it("should dim the rows when a new summary is renamed after a Run, show the new name on Refresh, and apply the name with the grouping on Done", async () => {
+    const { updateQuestion } = setup({ query: createOrdersQuery([COUNT]) });
+
+    const input = await openNewClause(getSummarizeStep());
+    await typeFormula(input, "Sum([Subtotal]) / Count()");
+    await run();
+    expect(await getPreviewHeaders()).toContain("Sum of Subtotal ÷ Count");
+
+    const pill = within(getSummarizeStep()).getByRole("group", {
+      name: "New summary",
+    });
+    act(() => pill.focus());
+    await userEvent.keyboard("{F2}");
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Rename New summary" }),
+      "Revenue{Enter}",
+    );
+
+    expect(
+      await screen.findByTestId("custom-column-preview-outdated"),
+    ).toBeInTheDocument();
+    expect(getPreviewQueries()).toHaveLength(1);
+
+    await userEvent.click(
+      within(screen.getByTestId("custom-column-preview")).getByRole("button", {
+        name: "Refresh",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("custom-column-preview-outdated"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(await getPreviewHeaders()).toContain("Revenue");
+    expect(getPreviewQueries()).toHaveLength(2);
+
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(updateQuestion).toHaveBeenCalledTimes(1));
+    const [question] = checkNotNull(updateQuestion.mock.lastCall);
+    const updatedQuery = question.query();
+    expect(
+      Lib.aggregations(updatedQuery, 0).map(
+        (aggregation) =>
+          Lib.displayInfo(updatedQuery, 0, aggregation).displayName,
+      ),
+    ).toEqual(["Count", "Revenue"]);
+    expect(
+      Lib.breakouts(updatedQuery, 0).map(
+        (breakout) => Lib.displayInfo(updatedQuery, 0, breakout).displayName,
+      ),
+    ).toEqual(["Created At: Month"]);
   });
 
   it("should send one request once the formula printer loads, and none after the preview closes while it loads", async () => {
