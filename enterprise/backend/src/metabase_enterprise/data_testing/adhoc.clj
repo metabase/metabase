@@ -331,13 +331,15 @@
   `:selection` that no test of the archive has. Each test of another type is refused. Records nothing. The subjects
   and fixtures of the tests resolve against the whole archive.
 
-  Assumes an archive that serialization lint reports no errors for. Throws the first file that ingestion could not
-  read, and when a TransformTest, or a transform or fixture that one names, does not match its model's schema."
+  Assumes an archive that serialization lint reports no errors for. Throws the first error that ingestion reports, for
+  a file that does not read or that holds the same entity as another file.
+  Throws, too, when a TransformTest, or a transform or fixture that one names, does not match its model's schema."
   [ingestion   :- ::ingestion
    {:keys [selection]} :- [:map {:closed true}
                            [:selection ::data-testing.schema/adhoc-run.selection]]]
   (let [all-keys (ee.serialization/ingest-list ingestion)
-        ;; Ingestion records a file it cannot read here, once it has listed the keys, and leaves it out of them.
+        ;; Ingestion leaves these files out of the keys: one that it cannot read, and each that holds the same entity as
+        ;; another.
         _        (some-> (first (ee.serialization/ingest-errors ingestion)) throw)
         selected (if (= :all selection) (constantly true) (set selection))
         wanted?  (fn [[model eid]] (and (saved-test-model? model) (selected eid)))
