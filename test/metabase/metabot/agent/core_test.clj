@@ -305,7 +305,7 @@
   [conversation-id capabilities metabot profile-id]
   (let [{:keys [tools system-msg]} (init-agent-as-admin conversation-id capabilities metabot profile-id)]
     {:tool?       (contains? tools "run_query")
-     :prompt?     (str/includes? (pr-str system-msg) "You can see results only")
+     :prompt?     (str/includes? (pr-str system-msg) "Run a query when your answer states a value")
      :show-chart? (declares-show-chart? tools "construct_notebook_query")}))
 
 (deftest client-claimed-feature-capability-cannot-override-settings-test
