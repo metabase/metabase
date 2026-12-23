@@ -302,20 +302,21 @@ function verifyNotebookExpressions(
   expressions: string[] | undefined,
 ) {
   if (Array.isArray(expressions)) {
-    getExpressionItems(stageIndex).should(
-      "have.length",
-      expressions.length + 1, // +1 because of add button
-    );
+    getExpressionItems(stageIndex).should("have.length", expressions.length);
 
     for (let index = 0; index < expressions.length; ++index) {
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       getExpressionItems(stageIndex)
         .eq(index)
-        .should("have.text", expressions[index]);
+        .should("have.attr", "aria-label", expressions[index]);
     }
   } else {
     getNotebookStep("expression", { stage: stageIndex }).should("not.exist");
   }
+}
+
+export function getNotebookClauseName(item: HTMLElement) {
+  return item.getAttribute("aria-label") ?? item.textContent ?? "";
 }
 
 function verifyNotebookFilters(
@@ -328,7 +329,7 @@ function verifyNotebookFilters(
       const filterTexts = $items
         .toArray()
         .slice(0, -1)
-        .map((item) => item.textContent ?? "");
+        .map(getNotebookClauseName);
       expect(filterTexts.sort()).to.deep.equal([...filters].sort());
     });
   } else if (Array.isArray(filters)) {
@@ -339,7 +340,11 @@ function verifyNotebookFilters(
 
     for (let index = 0; index < filters.length; ++index) {
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
-      getFilterItems(stageIndex).eq(index).should("have.text", filters[index]);
+      getFilterItems(stageIndex)
+        .eq(index)
+        .should(($item) => {
+          expect(getNotebookClauseName($item[0])).to.equal(filters[index]);
+        });
     }
   } else {
     getNotebookStep("filter", { stage: stageIndex }).should("not.exist");
@@ -362,7 +367,9 @@ function verifyNotebookAggregations(
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       getSummarizeItems(stageIndex, "aggregate")
         .eq(index)
-        .should("have.text", aggregations[index]);
+        .should(($item) => {
+          expect(getNotebookClauseName($item[0])).to.equal(aggregations[index]);
+        });
     }
   } else {
     if (Array.isArray(breakouts)) {
@@ -453,7 +460,7 @@ function getJoinItems(stageIndex: number, index: number) {
 
 function getExpressionItems(stageIndex: number) {
   return getNotebookStep("expression", { stage: stageIndex }).findAllByTestId(
-    "notebook-cell-item",
+    "expression-pill",
   );
 }
 

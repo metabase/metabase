@@ -110,20 +110,18 @@ describe("scenarios > question > offset", () => {
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       cy.findAllByLabelText("Custom column").last().click();
 
-      H.enterCustomColumnDetails({
+      H.applyNotebookExpression({
         formula: `[${OFFSET_SUM_TOTAL_AGGREGATION_NAME}] * 2`,
         name: `${OFFSET_SUM_TOTAL_AGGREGATION_NAME} * 2`,
       });
-      H.popover().findByText("Done").click();
 
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       cy.findAllByTestId("action-buttons").last().icon("filter").click();
       H.popover().findByText("Custom Expression").click();
 
-      H.enterCustomColumnDetails({
+      H.applyNotebookExpression({
         formula: `[${OFFSET_SUM_TOTAL_AGGREGATION_NAME}] > 1000`,
       });
-      H.popover().findByText("Done").click();
 
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       cy.findAllByTestId("action-buttons").last().icon("sort").click();
@@ -540,8 +538,7 @@ function addCustomAggregation({
   }
 
   H.popover().findByText("Custom Expression").click();
-  H.enterCustomColumnDetails({ formula, name });
-  H.popover().button("Done").click();
+  H.applyNotebookExpression({ formula, name });
 }
 
 function addBreakout(name: string) {
