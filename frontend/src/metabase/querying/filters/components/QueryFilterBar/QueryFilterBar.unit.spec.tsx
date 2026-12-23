@@ -714,9 +714,11 @@ describe("QueryFilterBar", () => {
     it("tracks the first OR", async () => {
       const trackSimpleEvent = setupTracking();
       await setup({ query: createQueryWithOpaqueFilters(["Gi"]) });
-      // focusBar() leaves the caret before the pill in jsdom
+      await focusBar();
+      // the click leaves the caret before the pill in jsdom
       act(() => {
-        checkNotNull(getTiptapEditor()).commands.focus("end");
+        const editor = checkNotNull(getTiptapEditor());
+        editor.commands.setTextSelection(editor.state.doc.content.size);
       });
 
       await typeText("or");
