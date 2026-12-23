@@ -1,20 +1,13 @@
-/* Matches the shared Skeleton's bone and shimmer. On the root, so axes drawn
-   as borders in currentColor match the shapes. */
-.image {
+.root {
+  display: flex;
+  min-height: 0;
+
+  /* Axes are borders in currentColor, which makes them the color of a bone */
   color: var(--mb-color-background_surface-disabled);
 }
 
-/* Lets the shapes' coverage, not their color, decide where the shimmer shows */
-.mask {
-  mask-type: alpha;
-}
-
-.shimmerEdge {
-  stop-color: var(--mb-color-background_page-primary);
-  stop-opacity: 0;
-}
-
-.shimmerPeak {
-  stop-color: var(--mb-color-background_page-primary);
-  stop-opacity: 0.75;
+.shape {
+  flex: 1 1 0;
+  mask-repeat: no-repeat;
+  mask-position: center;
 }

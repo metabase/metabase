@@ -3,12 +3,12 @@ import * as Yup from "yup";
 
 import {
   LoadingSkeleton,
-  type SkeletonMemoryStore,
   SkeletonSwap,
   useSkeletonMemory,
 } from "metabase/common/components/Skeletons";
 import { useMaybeLocation } from "metabase/router";
 import { Flex, TreeTableSkeleton } from "metabase/ui";
+import type { SkeletonMemoryStore } from "metabase/utils/skeleton-memory";
 
 /** A skeleton never needs more rows than fit on a screen. */
 const MAX_REMEMBERED_ROWS = 20;
