@@ -2,6 +2,7 @@
   "Transforms that run in a remote sync worktree write copies of their targets, which SQL in the worktree reads."
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.table-remapping.db :as table-remapping.db]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
@@ -92,6 +93,46 @@
                (transforms.execute/execute! first-transform {:run-method :manual})
                (is (= before (to-tables)))
                (is (= 16 (count-rows "wt_first")))))))))))
+
+(deftest deleting-worktree-drops-its-schema-test
+  (mt/test-drivers #{:postgres}
+    (mt/dataset transforms-dataset/transforms-test
+      (worktree.tu/with-isolated-worktree [worktree-id]
+        (let [schema    (t2/select-one-fn :isolation_schema :model/RemoteSyncWorktree :id worktree-id)
+              exists?   #(driver/schema-exists? driver/*driver* (mt/id) schema)
+              worktree? #(t2/exists? :model/RemoteSyncWorktree :id worktree-id)]
+          (mdb/with-worktree-scope worktree-id
+            (mt/with-temp [:model/Transform transform (sql-transform "transforms_products"
+                                                                     "SELECT * FROM public.transforms_products")]
+              (transforms.execute/execute! transform {:run-method :manual})
+              (is (exists?))
+              (testing "worktree stays when its schema can't be dropped"
+                (mt/with-dynamic-fn-redefs [driver.conn/do-with-write-connection (fn [& _] (throw (ex-info "No access" {})))]
+                  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No access"
+                                        (remote-sync-worktree/delete-remote-sync-worktrees! [worktree-id] {:drop-schemas? true}))))
+                (is (worktree?)))
+              (testing "schema is dropped with the worktree, also by someone who works in it"
+                (remote-sync-worktree/delete-remote-sync-worktrees! [worktree-id] {:drop-schemas? true})
+                (is (not (exists?)))
+                (is (not (worktree?))))))
+          (testing "main app table is unchanged"
+            (is (= 16 (count-rows "transforms_products")))))))))
+
+(deftest deleting-worktree-without-copies-contacts-no-database-test
+  (worktree.tu/with-isolated-worktree [worktree-id]
+    (mt/with-dynamic-fn-redefs [driver.conn/do-with-write-connection (fn [& _] (throw (ex-info "No access" {})))]
+      (remote-sync-worktree/delete-remote-sync-worktrees! [worktree-id] {:drop-schemas? true})
+      (is (not (t2/exists? :model/RemoteSyncWorktree :id worktree-id))))))
+
+(deftest deleting-worktree-without-dropping-keeps-its-schema-test
+  (mt/test-drivers #{:postgres}
+    (mt/dataset transforms-dataset/transforms-test
+      (do-with-isolated-worktree!
+       (fn [schema]
+         (mt/with-temp [:model/Transform transform (sql-transform "wt_kept" "SELECT 1 AS id")]
+           (transforms.execute/execute! transform {:run-method :manual})
+           (remote-sync-worktree/delete-remote-sync-worktrees! [(mdb/worktree-id)] {:drop-schemas? false})
+           (is (driver/schema-exists? driver/*driver* (mt/id) schema))))))))
 
 (deftest copy-of-existing-table-test
   (mt/test-drivers #{:postgres}

@@ -4908,6 +4908,7 @@
            enterprise/custom-viz-plugin
            enterprise/data-testing
            enterprise/dependencies
+           enterprise/table-remapping
            enterprise/transforms.python}
    :model-imports #{:model/Action
                     :model/Card
@@ -5161,7 +5162,7 @@
 
   enterprise/table-remapping
   {:team "Verification"
-   :api  #{}
+   :api  #{metabase-enterprise.table-remapping.core}
    :uses #{app-db
            driver
            lib.schema

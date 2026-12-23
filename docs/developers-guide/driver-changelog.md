@@ -14,6 +14,11 @@ nav: false
 
 - Removed the driver feature `:workspace`.
 
+- `metabase.driver/drop-schema-if-exists!` `[driver conn-spec schema]` -- new multimethod that drops a schema with
+  everything in it, and throws when that fails. A remote sync worktree whose transforms wrote to the database can't be
+  deleted without it. The `:sql` default runs `DROP SCHEMA IF EXISTS ... CASCADE`; override it when the database has no
+  such statement, as ClickHouse and SQL Server do.
+
 - `metabase.driver/current-user-table-privileges`: data tests now read a database's default-login privileges only for
   action tests. A method that takes no options, which gets an arity error, now gets only the action tests on its
   databases refused.

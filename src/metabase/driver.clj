@@ -1824,6 +1824,13 @@
 
 (defmethod create-schema-if-needed! :default [_driver _conn-spec _schema] nil)
 
+(defmulti drop-schema-if-exists!
+  "Drops `schema` with everything in it, if it exists, and throws when that fails.
+   Used to drop the schemas that the transforms of remote sync worktrees write to."
+  {:added "0.67.0" :arglists '([driver conn-spec schema])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
 (defmulti connection-spec
   "Get connection details for a given driver and db object"
   {:added "0.57.0", :arglists '([driver db])}

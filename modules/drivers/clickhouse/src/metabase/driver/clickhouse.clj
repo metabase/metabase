@@ -726,6 +726,10 @@
   (let [sql [[(format "CREATE DATABASE IF NOT EXISTS %s;" (quote-schema schema))]]]
     (driver/execute-raw-queries! driver conn-spec sql)))
 
+(defmethod driver/drop-schema-if-exists! :clickhouse
+  [driver conn-spec schema]
+  (driver/execute-raw-queries! driver conn-spec [[(format "DROP DATABASE IF EXISTS %s" (quote-schema schema))]]))
+
 (defmethod driver/describe-fks :clickhouse
   [_driver _database & {:as _options}]
   (log/warn "Clickhouse does not support foreign keys. `describe-fks` should not have been called!")
