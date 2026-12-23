@@ -199,7 +199,7 @@
   (let [unfiltered-context (assoc search-ctx :models search.config/all-models)
         applicable-models  (search.filter/search-context->applicable-models unfiltered-context)
         search-ctx         (assoc search-ctx :models (set applicable-models))]
-    (if-let [index-table (search.index/active-table)]
+    (if-let [index-table (search.index/queryable-table)]
       (into #{}
             (map :model)
             (concat (search.db/distinct-model-rows index-table search-ctx nil)
@@ -281,9 +281,7 @@
         (search.engine/reindex! :search.engine/appdb {}))
 
       (search.lease/leased?)
-      (when (or force-reset? re-populate?
-                (not (search.index/exists? (search.index/active-table)))
-                (not (search.index/active-index-complete?)))
+      (when (or force-reset? re-populate? (not (search.index/reusable?)))
         (search.engine/reindex! :search.engine/appdb {}))
 
       :else

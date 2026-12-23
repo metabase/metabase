@@ -2,6 +2,7 @@
   "Application database statements for the search module. Callers handle connections, transactions and business logic."
   (:require
    [honey.sql.helpers :as sql.helpers]
+   [java-time.api :as t]
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.collections.curation :as collections.curation]
@@ -779,33 +780,37 @@
   (t2/select-one-fn :owner :conn conn :search_index_lease
                     :engine engine :version version :lang_code lang_code :owner owner {:for :update}))
 
-(mu/defn complete-rebuild! :- :int
-  "Record successful population only if the named table is still active for its captured coordinate."
-  [conn :- (ms/InstanceOfClass java.sql.Connection)
-   {:keys [coordinate table]} :- ::search.schema/rebuild-context]
+(defn- set-active-completion! [conn {:keys [coordinate table]} completed-at]
   (let [{:keys [engine lang-code version]} coordinate]
-    (with-own-worktree-scope
-      (t2/update! :conn conn :model/SearchIndexMetadata
-                  :engine engine :version version :lang_code lang-code :index_name (name table) :status :active
-                  {:completed_at [:current-timestamp]}))))
-
-(mu/defn active-index-completion :- [:maybe ms/TemporalInstant]
-  "The stored completion time of the active index, or nil when completion is unknown."
-  [{:keys [engine lang-code version]} :- ::search.schema/index-coordinate]
-  (with-own-worktree-scope
-    (t2/select-one-fn :completed_at :model/SearchIndexMetadata
-                      :engine engine :version version :lang_code lang-code :status :active)))
-
-(mu/defn invalidate-active-completion! :- :int
-  "Mark an active destination incomplete before an initial or in-place population mutates it."
-  [conn :- (ms/InstanceOfClass java.sql.Connection)
-   {:keys [coordinate table]} :- ::search.schema/rebuild-context]
-  (let [{:keys [engine lang-code version]} coordinate]
-    ;; The model's unchanged-value optimization would return zero for an already-incomplete active row.
+    ;; Callers check the count. An update through the model skips an unchanged row, and would return 0 for it.
     (with-own-worktree-scope
       (t2/update! :conn conn :search_index_metadata
                   :engine (name engine) :version version :lang_code lang-code :index_name (name table) :status "active"
-                  {:completed_at nil, :updated_at [:current-timestamp]}))))
+                  {:completed_at completed-at, :updated_at [:current-timestamp]}))))
+
+(mu/defn record-active-completion! :- :int
+  "Set the completion time of the table of `rebuild` to now, if it is still active for its captured coordinate.
+  Returns the number of rows updated."
+  [conn    :- (ms/InstanceOfClass java.sql.Connection)
+   rebuild :- ::search.schema/rebuild-context]
+  (set-active-completion! conn rebuild [:clock-timestamp :utc]))
+
+(mu/defn invalidate-active-completion! :- :int
+  "Clear the completion time of the table of `rebuild`, if it is still active for its captured coordinate.
+  Returns the number of rows updated."
+  [conn    :- (ms/InstanceOfClass java.sql.Connection)
+   rebuild :- ::search.schema/rebuild-context]
+  (set-active-completion! conn rebuild nil))
+
+(mu/defn active-index-completion :- [:maybe (ms/InstanceOfClass java.time.Instant)]
+  "When the active index was last fully populated, or nil when that is unknown."
+  [{:keys [engine lang-code version]} :- ::search.schema/index-coordinate]
+  (when-let [completed-at (with-own-worktree-scope
+                            (t2/select-one-fn :completed_at :model/SearchIndexMetadata
+                                              :engine engine :version version :lang_code lang-code :status :active))]
+    ;; MySQL has the UTC time in a column without a time zone.
+    (t/instant (cond-> completed-at
+                 (instance? java.time.LocalDateTime completed-at) (t/offset-date-time (t/zone-offset 0))))))
 
 (mu/defn renew-lease!
   "Extend the unexpired lease at `coordinate` held by `owner` by `duration-millis`, on `conn`.
