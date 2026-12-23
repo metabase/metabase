@@ -2,6 +2,7 @@ import fetchMock from "fetch-mock";
 
 import type {
   CollectionPermissionsGraph,
+  CopySandboxQuestionsResponse,
   Database,
   DatabasePermissions,
   Group,
@@ -9,6 +10,8 @@ import type {
   GroupTableAccessPolicy,
   ListUserMembershipsResponse,
   PermissionsGraph,
+  TranslateSandboxQueryRequest,
+  TranslateSandboxQueryResponse,
 } from "metabase-types/api";
 import { createMockPermissionsGraph } from "metabase-types/api/mocks";
 
@@ -58,6 +61,27 @@ export const setupGroupTableAccessPoliciesEndpoint = (
   policies: GroupTableAccessPolicy[],
 ) => {
   fetchMock.get("path:/api/mt/gtap", policies);
+};
+
+export const setupCopySandboxQuestionsEndpoint = (
+  response: CopySandboxQuestionsResponse,
+) => {
+  fetchMock.post("path:/api/mt/gtap/copy", response);
+};
+
+/** Without `translate`, the query comes back as it was sent, with no cards. */
+export const setupTranslateSandboxQueryEndpoint = (
+  translate: (
+    request: TranslateSandboxQueryRequest,
+  ) => TranslateSandboxQueryResponse = ({ query }) => ({ query, cards: [] }),
+) => {
+  fetchMock.post("path:/api/mt/gtap/translate", (call) =>
+    translate(JSON.parse(String(call.options.body))),
+  );
+};
+
+export const setupValidateSandboxEndpoint = () => {
+  fetchMock.post("path:/api/mt/gtap/validate", 204);
 };
 
 export const setupCollectionPermissionsGraphEndpoint = (

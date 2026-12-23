@@ -5,9 +5,11 @@ import {
   type DatabasePermissions,
   type Group,
   type GroupId,
+  type GroupTableAccessPolicy,
   type GroupsPermissions,
   type Impersonation,
   type PermissionsGraph,
+  type SandboxQuestion,
 } from "metabase-types/api";
 
 export const createMockPermissionsGraph = ({
@@ -59,3 +61,28 @@ export const createMockImpersonation = (
     ...data,
   };
 };
+
+export const createMockSandboxQuestion = (
+  opts?: Partial<SandboxQuestion>,
+): SandboxQuestion => ({
+  id: 1,
+  name: "Sandbox question",
+  type: "question",
+  source_question_id: null,
+  copied_at: "2026-01-01T00:00:00Z",
+  query: null,
+  question_ids: [],
+  ...opts,
+});
+
+export const createMockGroupTableAccessPolicy = (
+  opts?: Partial<GroupTableAccessPolicy>,
+): GroupTableAccessPolicy => ({
+  id: 1,
+  group_id: 1,
+  table_id: 1,
+  attribute_remappings: {},
+  permission_id: null,
+  questions: [],
+  ...opts,
+});

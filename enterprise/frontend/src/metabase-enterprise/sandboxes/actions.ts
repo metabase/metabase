@@ -13,14 +13,13 @@ import {
   createThunkAction,
   handleActions,
 } from "metabase/redux";
-import type { GroupTableAccessPolicy } from "metabase-types/api";
 import {
   DataPermission,
   DataPermissionType,
   DataPermissionValue,
 } from "metabase-types/api";
 
-import type { RawGroupTableAccessPolicyParams } from "./types";
+import type { RawGroupTableAccessPolicyParams, SandboxDraft } from "./types";
 import { getPolicyKey, getPolicyKeyFromParams } from "./utils";
 
 export const UPDATE_TABLE_SANDBOXING_PERMISSION =
@@ -42,17 +41,17 @@ export const updateTableSandboxingPermission = createThunkAction(
 );
 
 const UPDATE_POLICY = "metabase-enterprise/sandboxes/UPDATE_POLICY";
-export const updatePolicy = createAction<GroupTableAccessPolicy>(UPDATE_POLICY);
+export const updatePolicy = createAction<SandboxDraft>(UPDATE_POLICY);
 
 // handleActions types the whole map with one payload generic, so handlers
 // narrow this union structurally
 type SandboxesReducerPayload =
-  | GroupTableAccessPolicy
+  | SandboxDraft
   | UpdateDataPermissionPayload
   | undefined;
 
 const groupTableAccessPolicies = handleActions<
-  Record<string, GroupTableAccessPolicy>,
+  Record<string, SandboxDraft>,
   SandboxesReducerPayload
 >(
   {
@@ -65,11 +64,11 @@ const groupTableAccessPolicies = handleActions<
     [UPDATE_POLICY]: {
       next: (state, { payload }) => {
         // never hit at runtime; narrows the map-wide payload union to this
-        // action's payload, a policy
-        if (!payload || !("table_id" in payload)) {
+        // action's payload, a draft
+        if (!payload || !("write" in payload)) {
           return state;
         }
-        const key = getPolicyKey(payload);
+        const key = getPolicyKey(payload.write);
         return {
           ...state,
           [key]: payload,

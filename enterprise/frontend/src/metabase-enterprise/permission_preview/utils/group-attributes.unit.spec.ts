@@ -1,5 +1,9 @@
 import type { GroupTableAccessPolicy } from "metabase-types/api";
-import { createMockDatabase } from "metabase-types/api/mocks";
+import {
+  createMockDatabase,
+  createMockGroupTableAccessPolicy,
+  createMockSandboxQuestion,
+} from "metabase-types/api/mocks";
 
 import { getGroupAttributes, getUseDescription } from "./group-attributes";
 
@@ -16,19 +20,17 @@ function createPolicy(
   tableId: number,
   ...attributeNames: string[]
 ): GroupTableAccessPolicy {
-  return {
+  return createMockGroupTableAccessPolicy({
     id: tableId,
     group_id: groupId,
     table_id: tableId,
-    permission_id: null,
-    card_id: null,
     attribute_remappings: Object.fromEntries(
       attributeNames.map((name) => [
         name,
         ["dimension", ["template-tag", name]],
       ]),
     ),
-  };
+  });
 }
 
 describe("getGroupAttributes", () => {
@@ -59,11 +61,11 @@ describe("getGroupAttributes", () => {
     ]);
   });
 
-  it("skips a policy that filters by a saved question with no attribute remappings", () => {
+  it("skips a policy that filters by a query with no attribute remappings", () => {
     // the API sends null here, which GroupTableAccessPolicy's type doesn't allow
     const savedQuestionPolicy = {
       ...createPolicy(SALES_GROUP_ID, 12),
-      card_id: 139,
+      questions: [createMockSandboxQuestion({ id: 139 })],
       attribute_remappings: null,
     } as unknown as GroupTableAccessPolicy;
 
