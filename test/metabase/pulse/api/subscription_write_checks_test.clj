@@ -592,6 +592,13 @@
                        :failures    {:metabase.notification.delivery/actor-is-current-user {:current-user-id nil}}}
                       (seal-as! nil (draft)))))))))))
 
+(deftest wrong-address-message-shows-the-user-id-without-separators-test
+  (is (= "Wrong email address for User 1234567."
+         (:body (mt/with-temp [:model/User {user-id :id} {:id 1234567}]
+                  (with-dashboard [dash-id card-id _]
+                    (request :crowberto :post "pulse"
+                             (subscription-body dash-id card-id [(daily-email-channel [{:id user-id :email "someone-else@example.com"}])]))))))))
+
 (deftest write-address-must-match-user-test
   (testing "POST /api/pulse and PUT /api/pulse/:id refuse an address next to a user id that is not that user's address"
     (with-dashboard [dash-id card-id pulse-id]

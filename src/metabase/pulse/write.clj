@@ -261,7 +261,7 @@
          {::cards-on-file                  (fn [_] (tru "A question in the subscription was not found."))
           ::cards-readable                 (fn [_] (tru "You can''t view one of the subscription''s questions."))
           ::recipients-addable             (fn [_] (tru "Non-admin users without subscription permissions are not allowed to add recipients"))
-          ::claimed-emails-match           (fn [{:keys [mismatched]}] (tru "Wrong email address for User {0}." (first mismatched)))
+          ::claimed-emails-match           (fn [{:keys [mismatched]}] (tru "Wrong email address for User {0}." (str (first mismatched))))
           ::parameters-need-feature        (fn [_] (tru "Filtered subscriptions need the dashboard-subscription-filters feature."))
           ::parameters-known               (fn [{:keys [unknown]}] (tru "The dashboard has no parameter {0}." (first unknown)))
           ::dashboard-unchanged            (fn [_] (tru "A dashboard subscription can''t change its dashboard or its collection."))
