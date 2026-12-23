@@ -13,6 +13,7 @@
    [metabase.embedding.util :as embed.util]
    [metabase.models.interface :as mi]
    [metabase.notification.core :as notification]
+   [metabase.notification.delivery :as delivery]
    [metabase.notification.models :as models.notification]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.core :as perms]
@@ -24,6 +25,7 @@
    [metabase.pulse.stored :as stored]
    [metabase.pulse.write :as pulse.write]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
@@ -32,11 +34,6 @@
    (metabase.pulse.write SubscriptionWrite TestSend)))
 
 (set! *warn-on-reflection* true)
-
-(defn email-channel
-  "Get email channel from an alert."
-  [alert]
-  (m/find-first #(= :email (keyword (:channel_type %))) (:channels alert)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -126,9 +123,11 @@
       (first (models.pulse/create-pulses! [write])))))
 
 (def ^:private PulseChannelRecipient
-  [:map {:closed true}
-   [:id    {:optional true} [:maybe ms/PositiveInt]]
-   [:email {:optional true} [:maybe ms/Email]]])
+  [:and
+   [:map {:closed true}
+    [:id    {:optional true} [:maybe ms/PositiveInt]]
+    [:email {:optional true} [:maybe ms/Email]]]
+   [:fn {:error/message "a recipient needs an id or an email"} (some-fn :id :email)]])
 
 (def ^:private PulseChannelDetails
   [:map {:closed true}
@@ -145,7 +144,7 @@
   [:map {:closed true}
    [:id             {:optional true}   [:maybe ms/PositiveInt]]
    [:channel_type                      ::pulse.schema/pulse-channel.channel-type]
-   [:enabled        {:optional true}   [:maybe :boolean]]
+   [:enabled        {:default true}    :boolean]
    [:pulse_id       {:optional true}   [:maybe ms/PositiveInt]]
    [:channel_id     {:optional true}   [:maybe ms/PositiveInt]]
    [:details        {:optional true}   [:maybe PulseChannelDetails]]
@@ -215,35 +214,33 @@
   The `:channels` submitted to an update are authoritative — [[metabase.pulse.models.pulse/update-pulse!]]
   deletes any recipient not present — so every recipient hidden on the read path must be restored on
   the write path, or a caller who reads a pulse and submits it back silently deletes recipients it
-  never saw. The recipients merged back are the user recipients of the email channel that
-  [[metabase.pulse.models.pulse/maybe-filter-pulses-recipients]] removes for `viewer`.
+  never saw. The recipients merged back are the user recipients that
+  [[metabase.pulse.models.pulse/maybe-filter-pulses-recipients]] removes for `viewer`, each in the channel that
+  [[delivery/restore-hidden-recipients]] chooses.
 
   Only Metabase-user recipients are merged back. Raw email addresses stay visible, so they remain the
   caller's to add or remove."
   [pulse-updates pulse-before-update viewer]
-  (let [hidden            (models.pulse/hidden-user-ids viewer pulse-before-update)
-        recipients-to-add (filter (comp hidden :id) (:recipients (email-channel pulse-before-update)))]
-    (if (and (seq recipients-to-add) (seq (:channels pulse-updates)))
-      (assoc pulse-updates :channels
-             (for [channel (:channels pulse-updates)]
-               ;; normalize like [[email-channel]]: :channel_type is a string over REST but a
-               ;; keyword when this is called directly with a hydrated pulse
-               (if (= :email (keyword (:channel_type channel)))
-                 (assoc channel :recipients
-                        (m/distinct-by stored/recipient-key
-                                       (concat (:recipients channel) recipients-to-add)))
-                 channel)))
-      pulse-updates)))
+  (let [hidden (models.pulse/hidden-user-ids viewer pulse-before-update)]
+    (cond-> pulse-updates
+      (and (seq hidden) (seq (:channels pulse-updates)))
+      (update :channels delivery/restore-hidden-recipients
+              (:channels pulse-before-update)
+              #(filter (comp hidden :id) (:recipients %))
+              (fn [channel recipients]
+                (cond-> channel
+                  (seq recipients) (assoc :recipients (m/distinct-by stored/recipient-key
+                                                                     (concat (:recipients channel) recipients)))))))))
 
 (defn- updated-pulse
   "`existing` with `updates` applied: the columns and `:cards` and `:channels` that `updates` holds. A nil `:name`,
-  `:skip_if_empty`, `:parameters`, `:cards` or `:channels` leaves the existing value. The recipients `viewer` may not
-  see stay."
+  `:skip_if_empty`, `:archived`, `:parameters`, `:cards` or `:channels` leaves the existing value. The recipients
+  `viewer` may not see stay."
   [existing updates viewer]
   (let [updates (maybe-add-recipients updates existing viewer)]
     (-> (merge existing
-               (select-keys updates [:collection_id :collection_position :archived])
-               (into {} (filter (comp some? val)) (select-keys updates [:name :skip_if_empty :parameters])))
+               (select-keys updates [:collection_id :collection_position])
+               (into {} (filter (comp some? val)) (select-keys updates [:name :skip_if_empty :archived :parameters])))
         (assoc :cards (mapv models.pulse/card->ref (or (:cards updates) (:cards existing)))
                :channels (or (:channels updates) (:channels existing))))))
 
@@ -257,10 +254,10 @@
   (check-card-refs! (:cards updates))
   (pulse.write/write-draft actor (updated-pulse existing updates actor) existing (:channels updates)))
 
-(defn update-pulse!
+(mu/defn update-pulse! :- [:maybe (ms/InstanceOf :model/Pulse)]
   "Write the update of `write`, a sealed [[SubscriptionWrite]] with an existing subscription, and return the updated
   subscription. Throws a 500 for any other `write`."
-  [write]
+  [write :- (ms/InstanceOfClass SubscriptionWrite)]
   (u.rec/check-instance! SubscriptionWrite write)
   (pulse.write/check-existing! write true)
   (let [existing (pulse.write/existing write)
@@ -295,10 +292,10 @@
                      [:name          {:optional true} [:maybe ms/NonBlankString]]
                      [:cards         {:optional true} [:maybe [:+ models.pulse/CoercibleToCardRef]]]
                      [:channels      {:optional true} [:maybe [:+ PulseChannel]]]
-                     [:skip_if_empty {:default false} [:maybe :boolean]]
+                     [:skip_if_empty {:optional true} [:maybe :boolean]]
                      [:collection_id {:optional true} [:maybe ms/PositiveInt]]
                      [:collection_position {:optional true} [:maybe ms/PositiveInt]]
-                     [:archived      {:default false} [:maybe :boolean]]
+                     [:archived      {:optional true} [:maybe :boolean]]
                      [:parameters    {:optional true} [:maybe [:sequential ::parameters.schema/parameter]]]]]
   (let [actor    (models.notification/current-viewer)
         existing (api/check-404 (models.pulse/retrieve-pulse id))]
@@ -306,9 +303,7 @@
           (try
             (pulse.write/seal! (update-draft existing pulse-updates actor))
             (catch clojure.lang.ExceptionInfo e
-              ;; any other refusal would tell a user who may not edit the subscription what it holds
-              (api/check-403 (pulse.write/current-user-may-edit? existing))
-              (throw e))))
+              (delivery/refuse-update! e existing (pulse.write/current-user-may-edit? existing)))))
          (models.pulse/maybe-filter-pulse-recipients actor))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
@@ -376,7 +371,7 @@
                   (assoc :disable_links
                          (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)))]
     (-> (pulse.write/test-draft (models.notification/current-viewer) pulse)
-        pulse.write/seal!
+        pulse.write/seal-test!
         send-test-pulse!))
   {:ok true})
 

@@ -609,8 +609,8 @@
               [:triggering_subscription {:optional true} [:maybe ::notification.schema/notification-subscription]]]))
 
 (def ^:private NotificationWithRawHandlers
-  "An unsaved Notification as `POST /api/notification/send` hands it to `send-notification!`: no id or timestamps of
-  its own, but the raw (pre-hydration) `:handlers` and `:subscriptions` straight off the request body."
+  "An unsaved Notification as `POST /api/notification/send` hands it to `send-notification!`: the stored notification of
+  a sealed write, with no id or timestamps, and with unhydrated `:handlers` and `:subscriptions`."
   (hydrated-notification-schema
    [:merge
     ::CreateNotificationHandlerParams
@@ -886,7 +886,7 @@
       (nil? existing)                  (notification.db/insert-part-rows! :model/NotificationCard [columns])
       (not= (:id new) (:id existing))  (do (notification.db/delete-part-rows! :model/NotificationCard [(:id existing)])
                                            (notification.db/insert-part-rows! :model/NotificationCard [columns]))
-      (not= (select-keys new [:send_condition :send_once]) (select-keys existing [:send_condition :send_once]))
+      (not= columns (select-keys existing card-update-columns))
       (notification.db/update-part-rows! :model/NotificationCard [(assoc columns :id (:id existing))]))))
 
 (defn- template-write
@@ -979,12 +979,11 @@
                       (map #(assoc % :notification_id notification-id) (:handlers new)))))
 
 (defn- updated-notification
-  "The Notification that `write`, a NotificationWrite of an existing notification, makes of it: each subscription with
-  nil for the one of `:cron_schedule` and `:event_name` that its type has no value for, which a stored notification
-  leaves out, so that an update that changes the type of a subscription clears the other column; and each handler with
-  the id of its inline template, when the template has one, as its `:template_id`, which a stored notification also
-  leaves out, so that a handler that keeps its template compares equal to its row. Throws a 500 for a write of a new
-  notification."
+  "The Notification that `write`, a NotificationWrite of an existing notification, makes of it, with two values that a
+  stored notification leaves out. Each subscription has nil for the one of `:cron_schedule` and `:event_name` that its
+  type does not use: an update that changes the type then clears the other column. Each handler whose inline template
+  has an id has that id as its `:template_id`: a handler that keeps its template then compares equal to its row. Throws
+  a 500 for a write of a new notification."
   [write]
   (notification.write/check-existing! write true)
   (-> (notification.stored/stored-notification->map (notification.write/stored write))
@@ -1064,10 +1063,10 @@
     (::notification.write/updates changes)))
 
 (mu/defn update-notifications! :- :nil
-  "Apply `changes`, a sealed [[metabase.notification.write/CreatorChanges]] or a sealed
-  [[metabase.notification.write/NotificationStatusChanges]], the id of each Notification with its new creator or its new
-  `:active`, in one transaction, publishing their update event, a change of `:active` adding or removing the Quartz
-  triggers of their cron subscriptions."
+  "Apply `changes` in one transaction, and publish the update event of the Notifications. `changes` is a sealed
+  [[metabase.notification.write/CreatorChanges]], which gives each Notification a new creator, or a sealed
+  [[metabase.notification.write/NotificationStatusChanges]], which gives each a new `:active`. A change of `:active`
+  adds or removes the Quartz triggers of the cron subscriptions."
   [changes :- [:or (ms/InstanceOfClass CreatorChanges) (ms/InstanceOfClass NotificationStatusChanges)]]
   (u.rec/with-proven-write [:model/Notification] #{CreatorChanges NotificationStatusChanges} [changes]
     (mdb/update-batched! :model/Notification (column-updates changes)

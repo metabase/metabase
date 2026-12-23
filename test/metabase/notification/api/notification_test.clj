@@ -23,6 +23,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rek]
    [toucan2.core :as t2])
@@ -93,11 +94,13 @@
            (mt/user-http-request :crowberto :get (format "notification/%d" Integer/MAX_VALUE))))))
 
 (defn- refusal
-  "The status code and message of the `ExceptionInfo` that `thunk` throws, or `:no-throw`."
+  "The status code and message of the `ExceptionInfo` that `thunk` throws with no schema enforced on an argument, as in
+  production, or `:no-throw`."
   [thunk]
-  (try (thunk) :no-throw
-       (catch clojure.lang.ExceptionInfo e
-         [(:status-code (ex-data e)) (ex-message e)])))
+  (mu/disable-enforcement
+    (try (thunk) :no-throw
+         (catch clojure.lang.ExceptionInfo e
+           [(:status-code (ex-data e)) (ex-message e)]))))
 
 (deftest write-functions-take-sealed-writes-test
   (mt/with-model-cleanup [:model/Notification]
@@ -343,13 +346,15 @@
                                                                               :payload_type "notification/card"})
                    :creator_id))))
       (testing "a handler whose template has another channel type is a 400"
-        (mt/with-temp [:model/ChannelTemplate {slack-tmpl-id :id} {:channel_type :channel/slack}]
-          (is (= "The template is for a different channel than the destination."
-                 (mt/user-http-request :crowberto :post 400 "notification"
-                                       {:payload      {:card_id card-id}
-                                        :payload_type "notification/card"
-                                        :handlers     [{:channel_type "channel/email"
-                                                        :template_id  slack-tmpl-id}]}))))))))
+        (is (= "The template doesn't exist, or it is for a different channel than the destination."
+               (mt/user-http-request :crowberto :post 400 "notification"
+                                     {:payload      {:card_id card-id}
+                                      :payload_type "notification/card"
+                                      :handlers     [{:channel_type "channel/email"
+                                                      :recipients   [{:type    "notification-recipient/user"
+                                                                      :user_id (mt/user->id :crowberto)}]
+                                                      :template     {:name         "Slack template"
+                                                                     :channel_type "channel/slack"}}]})))))))
 
 (deftest notification-with-custom-template-test
   (mt/with-model-cleanup [:model/Notification]

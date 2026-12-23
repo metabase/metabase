@@ -105,7 +105,8 @@
   [original updated changes]
   (when (some #(contains? changes %) schedule-columns)
     (update-triggers! :remove-pc-ids [original])
-    (update-triggers! :add-pc-ids [updated]))
+    (when (:enabled updated)
+      (update-triggers! :add-pc-ids [updated])))
   (when (contains? changes :enabled)
     (if (:enabled changes)
       (update-triggers! :add-pc-ids [updated])

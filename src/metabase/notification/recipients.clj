@@ -5,9 +5,10 @@
   `metabase.pulse.models.pulse/maybe-filter-pulses-recipients` the one way for a subscription: each returns the
   recipients that pass as plain maps.
 
-  A response may not hold a recipient that neither function made a plain map: a `:model/NotificationRecipient` row,
-  or a `:model/User` row in the `:recipients` of a subscription's channel. The JSON encoder refuses the first, and
-  [[check-filtered!]] and [[unfiltered-recipient-error]] find either in a converter's input or a whole response body."
+  A response must hold only recipients that one of the two functions made plain maps. Two kinds of row show that neither
+  ran: a `:model/NotificationRecipient`, and a `:model/User` in the `:recipients` of a subscription's channel. The JSON
+  encoder refuses the first everywhere. [[check-filtered!]] and [[unfiltered-recipient-error]] find both, in a value or
+  in the body of a response of a route that uses them."
   (:require
    [medley.core :as m]
    [metabase.models.interface :as mi]
@@ -98,14 +99,15 @@
 ;;; ------------------------------------------- The guard -------------------------------------------
 
 (def ^:private unfiltered-alert-message
-  (str "A response held recipients of an alert that were not filtered for the reader. This is a bug in the code that "
-       "built the response, not in the request: that code must get the alert from "
-       "metabase.notification.recipients/visible-notifications."))
+  (str "Recipients of an alert reached the JSON encoder or a response without being filtered for the reader. This is a "
+       "bug in Metabase's code, not in the request. A response must get the alert from "
+       "metabase.notification.recipients/visible-notifications. A log or a task history must leave the recipients out."))
 
 (def ^:private unfiltered-subscription-message
-  (str "A response held recipients of a dashboard subscription that were not filtered for the reader. This is a bug "
-       "in the code that built the response, not in the request: that code must get the subscription from "
-       "metabase.pulse.models.pulse/maybe-filter-pulses-recipients."))
+  (str "Recipients of a dashboard subscription reached the JSON encoder or a response without being filtered for the "
+       "reader. This is a bug in Metabase's code, not in the request. A response must get the subscription from "
+       "metabase.pulse.models.pulse/maybe-filter-pulses-recipients. A log or a task history must leave the recipients "
+       "out."))
 
 (defn- unfiltered-error
   [recipient]
@@ -114,7 +116,8 @@
     (ex-info unfiltered-alert-message {:status-code 500 :recipient-id (:id recipient)})))
 
 (methodical/defmethod mi/to-json :model/NotificationRecipient
-  "A recipient row that reaches the JSON encoder skipped [[visible-notifications]]."
+  "Refuses to encode a recipient row anywhere: in a response, and also in a log or a task history. A response gets plain
+  maps from [[visible-notifications]]."
   [recipient _json-generator]
   (throw (unfiltered-error recipient)))
 

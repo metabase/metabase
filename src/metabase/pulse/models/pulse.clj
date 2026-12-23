@@ -270,8 +270,8 @@
    [:email {:optional true} :string]])
 
 (def ^:private PulseChannelInput
-  "A PulseChannel as [[replace-pulse-channels!]] and [[create-pulses!]] accept it: a subset of `::pulse-channel`
-  columns (`:id`/`:pulse_id` filled in server-side when absent) plus `:recipients`."
+  "A PulseChannel of a subscription that is being written: a subset of `::pulse-channel` columns plus `:recipients`.
+  `:id` and `:pulse_id` are filled in when absent."
   [:map {:closed true}
    [:id             {:optional true} ms/PositiveInt]
    [:channel_type   {:optional true} [:or :keyword :string]]
@@ -416,11 +416,12 @@
   (assoc pulse :channels (mapv (partial shown-channel hidden) (:channels pulse))))
 
 (defn maybe-filter-pulses-recipients
-  "`pulses`, hydrated, with the user recipients removed that `viewer`, a value of
-  [[metabase.notification.models/current-viewer]], may not see, as the write's check `recipients-visible` judges
-  them, on a channel of any type, and every other recipient a plain map. Recipients that are plain email addresses
-  stay. This is the one way to put the recipients of a subscription into a response: a response that holds a user row
-  among a channel's `:recipients` is a 500. Throws when the check cannot decide."
+  "`pulses`, hydrated, without the user recipients that `viewer`, a value of
+  [[metabase.notification.models/current-viewer]], may not see, as the write's check `recipients-visible` judges them,
+  on a channel of any type. Every other recipient is a plain map. Recipients that are plain email addresses stay. Every
+  response that shows the recipients of a subscription must get them from here: the routes under
+  [[metabase.notification.api/+recipients-filtered]] answer a 500 for a user row among them, and other routes do not
+  check. Throws when the check cannot decide."
   [viewer pulses]
   (mapv shown-pulse pulses (hidden-user-id-sets viewer pulses)))
 
@@ -531,7 +532,7 @@
   [changes]
   (u/select-keys-when changes
                       :present [:collection_id :collection_position :archived]
-                      :non-nil [:name :alert_condition :alert_above_goal :alert_first_only :skip_if_empty :parameters]))
+                      :non-nil [:name :skip_if_empty :parameters]))
 
 (defn- id->changes-of
   "A map from id to the changes of the columns of each of `updates`, the id of a Pulse and its changes, that changes a
@@ -595,9 +596,6 @@
   "What [[update-pulse!]] sets on its Pulse: columns, and the `:cards` and `:channels` to replace."
   [:map {:closed true}
    [:name                {:optional true} ms/NonBlankString]
-   [:alert_condition     {:optional true} AlertConditions]
-   [:alert_above_goal    {:optional true} boolean?]
-   [:alert_first_only    {:optional true} boolean?]
    [:skip_if_empty       {:optional true} boolean?]
    [:collection_id       {:optional true} [:maybe ms/PositiveInt]]
    [:collection_position {:optional true} [:maybe ms/PositiveInt]]
@@ -607,9 +605,9 @@
    [:parameters          {:optional true} [:maybe [:sequential ::pulse.schema/pulse.parameter]]]])
 
 (mu/defn update-pulses! :- :nil
-  "Apply the updates of `changes`, a sealed [[metabase.pulse.write/PulseStatusChanges]], each the id of a Pulse that
-  exists with its new `:archived` or its new `:collection_position`, in one transaction, publishing their update event
-  with the options of `changes`, where a change of `:archived` also sets `archived_directly` and enables or disables the
+  "Apply `changes`, a sealed [[metabase.pulse.write/PulseStatusChanges]], in one transaction, and publish the update
+  event with the options of `changes`. Each change names an existing Pulse by id and gives it a new `:archived` or a new
+  `:collection_position`. A change of `:archived` also sets `archived_directly` and enables or disables the
   PulseChannels."
   [{::pulse.write/keys [updates opts] :as changes} :- (ms/InstanceOfClass PulseStatusChanges)]
   (u.rec/with-proven-write [:model/Pulse :model/PulseChannel] PulseStatusChanges [changes]
@@ -712,9 +710,8 @@
 
 (mu/defn update-pulses-for-dashboards! :- :nil
   "Set the name and Collection of the Pulses of each Dashboard of `sync`, a sealed
-  [[metabase.pulse.stored/DashboardSync]] whose changes are a map of Dashboard id to `{:name .. :collection_id ..}`, in
-  one statement for all of them, leaving `updated_at` untouched, as a change to the Dashboard does, publishing the
-  update event."
+  [[metabase.pulse.stored/DashboardSync]] whose changes map a Dashboard id to `{:name .. :collection_id ..}`. Uses one
+  statement for each batch of Dashboards, and publishes the update event of the changed Pulses. Leaves their `updated_at` as it is."
   [{changes-by-dashboard ::pulse.stored/changes :as sync} :- (ms/InstanceOfClass DashboardSync)]
   (u.rec/with-proven-write [:model/Pulse] DashboardSync [sync]
     (when (seq changes-by-dashboard)
@@ -930,7 +927,7 @@
       (into #{} (map :pulse_id) (concat created updated to-delete)))))
 
 (def ^:private PulseCreate
-  "What [[create-pulses!]] takes for one Pulse: its columns and the `:cards` and `:channels` it has."
+  "The row of a new subscription, as [[new-pulse-row]] gives it: its columns and the `:cards` and `:channels` it has."
   [:map {:closed true}
    [:name                                 ms/NonBlankString]
    [:creator_id                           ms/PositiveInt]

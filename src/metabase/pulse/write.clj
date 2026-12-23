@@ -1,12 +1,15 @@
 (ns metabase.pulse.write
   "A user's write of a dashboard subscription. [[SubscriptionWrite]] holds the actor, the stored subscription, and
-  the existing subscription (nil on create). Its checks are the actor's rights, and rules on what the write adds that
-  later events can make false (Slack is configured, a channel has a recipient, the dashboard has a parameter).
-  [[TestSend]] is a send of an unsaved subscription: it has the checks of a write that concern delivery, none of a
-  stored subscription's, and the check that the actor can read the dashboard it names.
-  [[ChannelEmailChange]] is a change of the address list of one email channel, which a person makes by unsubscribing
-  or by undoing an unsubscribe."
+  the existing subscription (nil on create). Its checks are the actor's rights; rules on what the write adds that later
+  events can make false (Slack is configured, a channel has a recipient, the dashboard has a parameter); and rules on
+  what an update may not change (the dashboard, its collection, the type and the webhook of a channel). [[TestSend]] is
+  a send of a subscription with no id. It has the checks of a write on what is delivered and to whom, and the actor's
+  rights to subscribe and to read the dashboard. It has no check of a stored subscription. [[ChannelEmailChange]] is a
+  change of the address list of one email channel, which a person makes by unsubscribing or by undoing an unsubscribe.
+  [[PulseStatusChanges]] is a change of whether subscriptions are archived, or of their collection positions, and
+  nothing else."
   (:require
+   [clojure.string :as str]
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
    [metabase.notification.delivery :as delivery]
@@ -14,6 +17,7 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.stored :as stored]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
@@ -28,15 +32,15 @@
 ;;; ------------------------------------------- What a write adds -------------------------------------------
 
 (defn destinations
-  "The destinations, as [[delivery]] reads them, of the channels of `pulse`. An email channel's recipients are its
-  users and raw addresses, a Slack channel's is its Slack target. Only an HTTP channel names a channel for the
-  actor's right to use it."
+  "The destinations, as [[delivery]] reads them, of the channels of `pulse`. The recipients of an email channel are its
+  users and raw addresses; the recipient of a Slack channel is its Slack target. Only an HTTP channel has a
+  `:channel-ref`, because only a webhook needs the right to write channels."
   [pulse]
   (for [{:keys [id channel_type channel_id recipients details]} (:channels pulse)
         :let [channel_type (keyword channel_type)
               email?       (= :email channel_type)
               ;; a send prefers the id of a Slack channel to its name
-              slack        (when (= :slack channel_type) (or (:channel_id details) (:channel details)))]]
+              slack        (when (= :slack channel_type) (or (u/not-blank (:channel_id details)) (u/not-blank (:channel details))))]]
     {:id           id
      :channel_type channel_type
      :channel-id   channel_id
@@ -82,18 +86,15 @@
           {}
           (mapcat :recipients channels)))
 
-(defn- card-download-level
-  "The download permission level of the user `user-id` for the results of `card`, a card or a card reference."
-  [card user-id]
-  (perms/download-perms-level (or (:dataset_query card) (get (pulse.db/card-queries #{(:id card)}) (:id card))) user-id))
-
-(defn- attachments-readable?
-  "Whether the user `user-id` may download the results of `card` for the attachments that `card-key` asks for."
-  [card {:keys [include_csv include_xls]} user-id]
-  (if (or include_csv include_xls)
-    (let [level (card-download-level card user-id)]
-      (boolean (and level (not= level :no))))
-    true))
+(defn- undownloadable
+  "The set of those of `card-keys` that ask for an attachment whose results the user `user-id` may not download. `cards`
+  maps a card id to its card."
+  [cards card-keys user-id]
+  (let [attached (filterv (some-fn :include_csv :include_xls) card-keys)]
+    (when (seq attached)
+      (into #{}
+            (keep (fn [[card-key level]] (when (contains? #{nil :no} level) card-key)))
+            (map vector attached (perms/download-perms-levels (mapv #(:dataset_query (get cards (:id %))) attached) user-id))))))
 
 (defn- may-subscribe-or-monitor?
   "Whether the current user may subscribe, or holds the monitoring permission."
@@ -137,10 +138,10 @@
                   "the actor can read each card the write adds, and the attachments it asks for"
                   (let [added    (vec added-cards)
                         cards    (rek/fetch-each pulse.db/cards-by-id (vec (distinct (map :id added))))
-                        readable (into #{} (map :id) (mi/readable (vals cards)))]
+                        readable (into #{} (map :id) (mi/readable (vals cards)))
+                        refused? (or (undownloadable cards added (:id actor)) #{})]
                     (u.rec/every-or-failing :unreadable
-                                            #(and (contains? readable (:id %))
-                                                  (attachments-readable? (get cards (:id %)) % (:id actor)))
+                                            #(and (contains? readable (:id %)) (not (refused? %)))
                                             added)))
 
   (parameters-need-feature []
@@ -210,7 +211,7 @@
 
   ^::u.rec/permission
   (collection-writable [dashboard-on-file]
-                       "the actor may write the collection of a new subscription with no dashboard, and the old and the new collection when an update moves one"
+                       "the actor may write the collection of a new subscription with no dashboard, and both collections when an update moves a subscription with no dashboard"
                        (let [{:keys [collection_id dashboard_id] :as pulse} (stored/stored->map stored)]
                          (or (some? dashboard_id)
                              (if existing
@@ -262,16 +263,16 @@
   (merge stored/messages
          delivery/messages
          {::cards-on-file                  (fn [_] (tru "A question in the subscription was not found."))
-          ::cards-readable                 (fn [_] (tru "You can''t view one of the subscription''s questions."))
+          ::cards-readable                 (fn [_] (tru "You can''t view one of the subscription''s questions, or you can''t download the results that its attachment needs."))
           ::recipients-addable             (fn [_] (tru "Non-admin users without subscription permissions are not allowed to add recipients"))
           ::claimed-emails-match           (fn [{:keys [mismatched]}] (tru "Wrong email address for User {0}." (str (first mismatched))))
           ::parameters-need-feature        (fn [_] (tru "Filtered subscriptions need the dashboard-subscription-filters feature."))
-          ::parameters-known               (fn [{:keys [unknown]}] (tru "The dashboard has no parameter {0}." (first unknown)))
-          ::dashboard-unchanged            (fn [_] (tru "A dashboard subscription can''t change its dashboard or its collection."))
+          ::parameters-known               (fn [{:keys [unknown]}] (tru "The dashboard has no parameter {0}." (str/join ", " unknown)))
+          ::dashboard-unchanged            (fn [_] (tru "A dashboard subscription can''t change its dashboard, its collection, or its collection position."))
           ::channels-keep-type-and-webhook (fn [_] (tru "A destination can''t change its type or its webhook: remove it and add a new one."))
           ::in-dashboard-collection        (fn [{:keys [collection-id dashboard-collection-id] :as data}]
                                              (if (contains? data :collection_position)
-                                               (tru "A dashboard subscription cannot have a collection position.")
+                                               (tru "A dashboard subscription can''t have a collection position.")
                                                (tru "Mismatch detected between Dashboard''s `collection_id` ({0}) and `collection_id` ({1})"
                                                     dashboard-collection-id
                                                     collection-id)))}))
@@ -289,10 +290,12 @@
          ::claimed-emails (claimed-emails request-channels)))
 
 (defn seal!
-  "The sealed value of `draft`, a draft of [[SubscriptionWrite]] or [[TestSend]]. Throws an HTTP error when a check
-  fails."
-  [draft]
-  (u.rec/seal! draft messages))
+  "The sealed value of `draft`, a draft of [[SubscriptionWrite]]. When a check fails, throws `(->error report)` for the
+  failure report, by default an HTTP error, and records a refusal for the actor's rights in the audit log."
+  ([draft]
+   (seal! draft #(u.rec/report->ex-info draft % messages)))
+  ([draft ->error]
+   (delivery/seal-write! draft :model/Pulse (::existing draft) ->error)))
 
 (defn report->ex-info
   "The HTTP error for `report`, the failure report of a [[SubscriptionWrite]] draft."
@@ -317,11 +320,7 @@
 (defn check-existing!
   "Throws a 500 unless `write`, a [[SubscriptionWrite]], has an existing subscription iff `existing?`."
   [write existing?]
-  (when-not (= existing? (some? (existing write)))
-    (throw (ex-info (if existing?
-                      "Expected a write of an existing subscription, not of a new one"
-                      "Expected a write of a new subscription, not of an existing one")
-                    {:status-code 500}))))
+  (u.rec/check-existing! (existing write) existing? "subscription"))
 
 ;;; ------------------------------------------------ Test send ------------------------------------------------
 
@@ -361,7 +360,7 @@
   ;; the email renders the whole dashboard: its name, description, text cards, headings and tab names
   ^::u.rec/permission
   (dashboard-readable [may-subscribe]
-                      "the actor can read the dashboard that `:dashboard_id` names; an id that names none fails alike"
+                      "the actor can read the dashboard that `:dashboard_id` names; an id with no dashboard fails like a dashboard the actor cannot read"
                       (let [id (:dashboard_id pulse)]
                         (or (nil? id) (may-read-dashboard? (rek/fetch pulse.db/dashboard-rows-by-id id))))))
 
@@ -372,6 +371,11 @@
   (assoc (rek/draft TestSend)
          ::actor actor
          ::pulse pulse))
+
+(defn seal-test!
+  "The sealed value of `draft`, a draft of [[TestSend]]. Throws an HTTP error when a check fails."
+  [draft]
+  (u.rec/seal! draft messages))
 
 (defn tested-pulse
   "The subscription that the [[TestSend]] `send` sends."

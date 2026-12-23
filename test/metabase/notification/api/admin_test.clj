@@ -1611,7 +1611,7 @@
 ;; ---------------------------------------------------------------------------------------------
 
 (deftest put-creator-id-superuser-only-test
-  (testing "PUT /api/notification/:id: superusers can reassign owner; non-superusers get a 400"
+  (testing "PUT /api/notification/:id: superusers can reassign owner; non-superusers get a 403"
     (mt/with-temp [:model/Card             {card-id :id} {}
                    :model/NotificationCard {nc :id}      {:card_id card-id}
                    :model/Notification     {nid :id}     {:payload_type :notification/card

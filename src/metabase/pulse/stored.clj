@@ -1,9 +1,9 @@
 (ns metabase.pulse.stored
   "The sealed values of a dashboard subscription as it is stored. [[StoredPulse]] holds a whole subscription as nested
   maps in the shape of its tables: the Pulse columns, `:cards` (card rows), and `:channels` (channel rows, each with
-  `:recipients`, recipient rows, when its type owns them). Its checks read only the subscription and reference data,
-  so a subscription that a writer stored before cannot fail them. [[DashboardSync]] and [[SyncedCards]] are what the
-  dashboard-update event writes."
+  `:recipients`, recipient rows, when its type owns them). Its checks read only the subscription and reference data.
+  An update runs them on the whole subscription, so stored rows in a shape that they refuse fail every update.
+  [[DashboardSync]] and [[SyncedCards]] are what the dashboard-update event writes."
   (:require
    [clojure.string :as str]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -188,5 +188,5 @@
   (merge (u.rec/shape-messages [DashboardSync SyncedCards])
          {::pulse                (fn [data] (tru "Invalid subscription: {0}" (u.rec/explanation-text data)))
           ::name-not-blank       (fn [_] (tru "The subscription needs a name."))
-          ::schedule-valid       (fn [_] (tru "The schedule is missing a field its type needs."))
-          ::recipients-where-owned (fn [_] (tru "A destination''s recipients do not fit its type."))}))
+          ::schedule-valid       (fn [_] (tru "The schedule doesn''t fit its type. A daily schedule needs an hour. A weekly schedule needs an hour and a day. A monthly schedule needs an hour and a frame, and takes no day when the frame is \"mid\"."))
+          ::recipients-where-owned (fn [_] (tru "A destination''s recipients don''t fit its type."))}))

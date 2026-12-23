@@ -183,7 +183,7 @@
   (log/info "Updating transform job" job-id)
   (let [existing-job (t2/hydrate (transforms-rest.db/job job-id) :tag_ids)]
     (api/update-check (api/check-404 existing-job) (m/assoc-some nil :tag_ids tag-ids))
-    (when schedule
+    (when (and schedule (not= schedule (:schedule existing-job)))
       (u.cron/check-schedule schedule))
     (when (seq tag-ids)
       (let [existing-tags (transforms-rest.db/existing-tag-ids tag-ids)]

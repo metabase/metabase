@@ -4,15 +4,18 @@
   stored, and nothing is sent. Also the writes that store a subscription: they take only sealed write values, and
   store what the sealed value holds."
   (:require
+   [clj-http.fake :as http-fake]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.channel.settings :as channel.settings]
+   [metabase.channel.slack :as slack]
    [metabase.events.core :as events]
    [metabase.events.hierarchy :as events.hierarchy]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.pulse.api :as pulse.api]
    ;; `send-test-pulse!` is not exported by `metabase.pulse.api`
@@ -24,6 +27,7 @@
    [metabase.pulse.test-util :as pulse.test-util]
    [metabase.pulse.write :as pulse.write]
    [metabase.test :as mt]
+   [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.recognitum :as u.rec]
    [methodical.core :as methodical]
@@ -153,11 +157,78 @@
             (is (= 403 (put! "C999")))
             (is (= "C3MJRZ9EUVA" (stored)))))))))
 
+(deftest slack-destination-needs-slack-configured-test
+  (testing "A subscription to a Slack channel is refused when Slack is no longer configured and Metabase still has its
+            list of channels"
+    (with-slack-configured
+      (with-dashboard [dash-id card-id pulse-id]
+        (let [channels [(slack-channel {:channel "#general"})]
+              body     (subscription-body dash-id card-id channels)
+              requests {"POST /api/pulse"      #(request :rasta :post "pulse" body)
+                        "PUT /api/pulse/:id"   #(request :rasta :put (str "pulse/" pulse-id) {:channels channels})
+                        "POST /api/pulse/test" #(request :rasta :post "pulse/test" body)}
+              sent     (pulse.test-util/with-captured-channel-send-messages!
+                         (mt/with-temporary-setting-values [channel.settings/slack-app-token nil]
+                           (doseq [[path send-request] requests]
+                             (testing path
+                               (is (= {:status 400 :body "Slack is not configured."} (send-request)))))))]
+          (is (empty? (:channel/slack sent)))
+          (is (zero? (stored-pulse-count (:name body))))
+          (is (= #{:email} (channel-types pulse-id)))
+          (testing "control: with Slack configured"
+            (pulse.test-util/with-captured-channel-send-messages!
+              (doseq [[path send-request] requests]
+                (testing path
+                  (is (= 200 (:status (send-request)))))))))))))
+
+;;; ---------------------------------------------- private Slack channel ---------------------------------------------
+
+(defn- refresh-slack-cache-without-private-scope!
+  "Refresh Metabase's Slack cache from a fake Slack that has the public channel `#general` and the private channel
+  `#leadership`, for an app without the `groups:read` scope."
+  []
+  (http-fake/with-fake-routes
+    {#"^https://slack\.com/api/auth\.test.*"
+     (constantly {:status 200 :headers {"x-oauth-scopes" "channels:read,chat:write"} :body (json/encode {:ok true})})
+     #"^https://slack\.com/api/conversations\.list.*"
+     (fn [{:keys [query-string]}]
+       {:status 200
+        :body   (json/encode {:ok       true
+                              :channels (cond-> [{:id "C3MJRZ9EUVA" :name "general"}]
+                                          (str/includes? query-string "private_channel")
+                                          (conj {:id "C0PRIVATE01" :name "leadership" :is_private true}))})})}
+    (slack/refresh-channels-and-usernames!)))
+
+(deftest private-slack-channel-missing-from-the-cache-is-accepted-test
+  (testing "A subscription can name a private Slack channel that Metabase's Slack app may post to but may not list"
+    (with-slack-configured
+      (refresh-slack-cache-without-private-scope!)
+      (with-dashboard [dash-id card-id _]
+        (let [body      (fn [channel-name]
+                          (subscription-body dash-id card-id
+                                             [{:enabled true :channel_type "slack" :schedule_type "hourly"
+                                               :details {:channel channel-name} :recipients []}]))
+              test-send (fn [channel-name]
+                          (let [response (atom nil)
+                                sent     (pulse.test-util/with-captured-channel-send-messages!
+                                           (reset! response (request :rasta :post "pulse/test" (body channel-name))))]
+                            [@response (map :channel (:channel/slack sent))]))]
+          (testing "premise: the cache holds the public channel only"
+            (is (= ["#general"] (map :display-name (:channels (channel.settings/slack-cached-channels-and-usernames))))))
+          (testing "control: the public channel"
+            (is (= 200 (:status (request :rasta :post "pulse" (body "#general")))))
+            (is (= [{:status 200 :body {:ok true}} ["#general"]] (test-send "#general"))))
+          (testing "POST /api/pulse"
+            (let [response (request :rasta :post "pulse" (body "#leadership"))]
+              (is (= [200 "#leadership"]
+                     [(:status response) (-> response :body :channels first :details :channel)]))))
+          (testing "POST /api/pulse/test"
+            (is (= [{:status 200 :body {:ok true}} ["#leadership"]] (test-send "#leadership")))))))))
+
 ;;; ------------------------------------------------ invalid schedule -----------------------------------------------
 
 (deftest invalid-schedule-is-a-400-test
-  (testing "A schedule missing a field its type needs (`daily` without `schedule_hour`) is a 400, as in MCP
-            `subscription_write`, not a 500 from the pulse-channel writer's `:pre` assertion."
+  (testing "A schedule missing a field its type needs (`daily` without `schedule_hour`) is a 400"
     (with-dashboard [dash-id card-id pulse-id]
       (let [bad-channel (dissoc (daily-email-channel [{:id (mt/user->id :rasta)}]) :schedule_hour)]
         (testing "POST /api/pulse"
@@ -242,7 +313,7 @@
       (mt/with-temp [:model/Channel {slack-id :id}   {:type :channel/slack :details {:url "https://example.com"}}
                      :model/Channel {webhook-id :id} {:type :channel/http :details {:url "https://example.com/hook" :auth-method :none}}]
         (let [webhook (fn [channel-id] {:enabled true :channel_type "http" :channel_id channel-id :schedule_type "hourly"})
-              refused {:status 400 :body "The destination's channel type does not match its channel."}]
+              refused {:status 400 :body "The destination's channel type doesn't match its channel."}]
           (testing "control: a webhook channel with a webhook"
             (is (= 200 (:status (request :crowberto :post "pulse" (subscription-body dash-id card-id [(webhook webhook-id)]))))))
           (testing "POST /api/pulse: a webhook channel with a Slack channel"
@@ -257,6 +328,25 @@
                                     {:channels [(daily-email-channel [{:id (mt/user->id :rasta)}]) (webhook slack-id)]})))
             (testing "leaves the stored channels as they were"
               (is (= #{:email} (channel-types pulse-id))))))))))
+
+(deftest references-to-missing-rows-are-404s-test
+  (testing "A subscription that names a question, a dashboard or a webhook that does not exist is a 404"
+    (with-dashboard [dash-id card-id _]
+      (let [missing Integer/MAX_VALUE
+            email   [(daily-email-channel [{:id (mt/user->id :rasta)}])]
+            webhook [{:enabled true :channel_type "http" :channel_id missing :schedule_type "hourly" :recipients []}]
+            status  (fn [url body] (:status (request :crowberto :post url body)))]
+        (testing "control: rows that exist"
+          (is (= 200 (status "pulse" (subscription-body dash-id card-id email)))))
+        (testing "POST /api/pulse"
+          (is (= {:question 404 :dashboard 404 :webhook 404}
+                 {:question  (status "pulse" (subscription-body dash-id missing email))
+                  :dashboard (status "pulse" (subscription-body missing card-id email))
+                  :webhook   (status "pulse" (subscription-body dash-id card-id webhook))})))
+        (testing "POST /api/pulse/test"
+          (is (= {:question 404 :webhook 404}
+                 {:question (status "pulse/test" (subscription-body dash-id missing email))
+                  :webhook  (status "pulse/test" (subscription-body dash-id card-id webhook))})))))))
 
 (defn- channel-state
   "The stored channels of `pulse-id`, each with the user ids of its recipient rows, and the send triggers of `pulse-id`."
@@ -341,7 +431,7 @@
               (is (= 200 (:status (test-send webhook-id))))))
           (testing "a webhook channel with a Slack channel"
             (let [sent (pulse.test-util/with-captured-channel-send-messages!
-                         (is (= {:status 400 :body "The destination's channel type does not match its channel."}
+                         (is (= {:status 400 :body "The destination's channel type doesn't match its channel."}
                                 (test-send slack-id))))]
               (is (empty? (:channel/http sent))))))))))
 
@@ -355,6 +445,23 @@
         (testing "control: an inactive user the actor may see"
           (is (= {:status 400 :body "A recipient is not an active user."}
                  (request :rasta :post "pulse" (subscription-body dash-id card-id [(daily-email-channel [{:id inactive-id}])])))))))))
+
+(deftest test-send-refuses-a-deactivated-recipient-test
+  (testing "POST /api/pulse/test that names a deactivated user is a 400, and sends nothing"
+    (with-dashboard [dash-id card-id _]
+      (mt/with-temp [:model/User active   {}
+                     :model/User inactive {:is_active false}]
+        (mt/with-fake-inbox
+          (let [test-send (fn [user]
+                            (let [response (atom nil)
+                                  sent     (pulse.test-util/with-captured-channel-send-messages!
+                                             (reset! response (request :crowberto :post "pulse/test"
+                                                                       (subscription-body dash-id card-id
+                                                                                          [(daily-email-channel [(select-keys user [:id :email])])]))))]
+                              [@response (count (:channel/email sent))]))]
+            (testing "control: an active user"
+              (is (= [{:status 200 :body {:ok true}} 1] (test-send active))))
+            (is (= [{:status 400 :body "A recipient is not an active user."} 0] (test-send inactive)))))))))
 
 (deftest test-send-address-must-match-user-test
   (testing "POST /api/pulse/test refuses an address next to a user id that is not that user's address"
@@ -380,6 +487,83 @@
                               (request :rasta :post "pulse/test"
                                        (subscription-body dash-id card-id [(daily-email-channel recipients)])))))]
             (is (empty? (:channel/email sent)))))))))
+
+(deftest test-send-checks-each-address-given-for-a-user-test
+  (testing "POST /api/pulse/test checks every address given for a user id, also when the request gives the id twice"
+    (with-dashboard [dash-id card-id _]
+      (let [rasta     (mt/user->id :rasta)
+            own       {:id rasta :email "rasta@metabase.com"}
+            other     {:id rasta :email "someone-else@example.com"}
+            refused   {:status 403 :body (str "Wrong email address for User " rasta ".") :sent-to #{}}
+            test-send (fn [recipients]
+                        (mt/with-fake-inbox
+                          (assoc (request :rasta :post "pulse/test"
+                                          (subscription-body dash-id card-id [(daily-email-channel recipients)]))
+                                 :sent-to (set (keys @mt/inbox)))))]
+        (testing "control: the user's own address"
+          (is (= {:status 200 :body {:ok true} :sent-to #{"rasta@metabase.com"}} (test-send [own]))))
+        (testing "control: the other address last"
+          (is (= refused (test-send [own other]))))
+        (testing "the other address first"
+          (is (= refused (test-send [other own]))))))))
+
+(deftest refused-write-does-not-depend-on-the-values-given-test
+  (testing "PUT /api/pulse/:id by a user who may neither read nor edit the subscription gets the same refusal whatever
+            the request holds"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection    {coll-id :id}    {}
+                     :model/Card          {card-id :id}    {:collection_id coll-id :dataset_query (venues-count-query)}
+                     :model/Card          {other-card :id} {:collection_id coll-id :dataset_query (venues-count-query)}
+                     :model/Dashboard     {dash-id :id}    {:collection_id coll-id}
+                     :model/DashboardCard _                {:dashboard_id dash-id :card_id card-id}]
+        (mt/with-model-cleanup [:model/Pulse]
+          (let [rasta      (mt/user->id :rasta)
+                pulse-url  (str "pulse/" (:id (mt/user-http-request :crowberto :post 200 "pulse"
+                                                                    (subscription-body dash-id card-id
+                                                                                       [(daily-email-channel [{:id rasta}])]))))
+                channel-id (t2/select-one-pk :model/PulseChannel :pulse_id (parse-long (subs pulse-url 6)))
+                refused    {:status 403 :body "You don't have permissions to do that."}
+                with-card  (fn [id] {:cards [{:id id :include_csv false :include_xls false :dashboard_card_id nil}]})
+                with-email (fn [email]
+                             {:channels [(assoc (daily-email-channel [{:id rasta :email email}]) :id channel-id)]})]
+            (testing "premise: Lucky cannot read the subscription"
+              (mt/user-http-request :lucky :get 403 pulse-url))
+            (testing "control: its creator may write it"
+              (is (= 200 (:status (request :crowberto :put pulse-url (with-email "rasta@metabase.com"))))))
+            (testing "control: a rename"
+              (is (= refused (request :lucky :put pulse-url {:name "New name"}))))
+            (testing "a question"
+              (is (= {:on-the-subscription refused :not-on-it refused}
+                     {:on-the-subscription (request :lucky :put pulse-url (with-card card-id))
+                      :not-on-it           (request :lucky :put pulse-url (with-card other-card))})))
+            (testing "a recipient's address"
+              (is (= {:the-recipients-own refused :another refused}
+                     {:the-recipients-own (request :lucky :put pulse-url (with-email "rasta@metabase.com"))
+                      :another            (request :lucky :put pulse-url (with-email "someone-else@example.com"))})))))))))
+
+;;; -------------------------------------- what an update leaves as it is stored -------------------------------------
+
+(deftest rename-leaves-the-stored-recipients-test
+  (testing "PUT /api/pulse/:id with only a name leaves the subscription's stored recipients, active or not"
+    (with-dashboard [dash-id card-id _]
+      (mt/with-temp [:model/User {recipient-id :id} {}]
+        (let [pulse-id   (:id (mt/user-http-request :rasta :post 200 "pulse"
+                                                    (subscription-body dash-id card-id
+                                                                       [(daily-email-channel [{:id (mt/user->id :rasta)}
+                                                                                              {:id recipient-id}])])))
+              channel-id (t2/select-one-pk :model/PulseChannel :pulse_id pulse-id)
+              recipients #(t2/select-fn-set (juxt :id :user_id) :pulse_channel_recipient :pulse_channel_id channel-id)
+              stored     (recipients)
+              rename     #(mt/user-http-request :rasta :put 200 (str "pulse/" pulse-id) {:name %})]
+          (testing "premise: both recipients are stored"
+            (is (= #{(mt/user->id :rasta) recipient-id} (into #{} (map second) stored))))
+          (testing "control: both are active"
+            (rename "First name")
+            (is (= stored (recipients))))
+          (testing "one is inactive"
+            (t2/update! :core_user :id recipient-id {:is_active false})
+            (rename "Second name")
+            (is (= stored (recipients)))))))))
 
 ;;; ------------------------------------------- the dashboard of a test send -------------------------------------------
 
@@ -428,6 +612,33 @@
                   (is (not (str/includes? email word)) word))))
             (testing "an id that names no dashboard"
               (is (= (first (test-send hidden-dash)) (first (test-send missing)))))))))))
+
+(deftest test-send-refuses-a-card-the-sender-cannot-read-test
+  (testing "POST /api/pulse/test with a question the sender cannot read is a 403 and sends nothing, also when the
+            question is on a dashboard that the sender reads"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-fake-inbox
+        (mt/with-temp [:model/Collection    rasta-coll         {}
+                       :model/Collection    admin-coll         {}
+                       :model/Card          {rasta-card :id}   {:collection_id (:id rasta-coll) :dataset_query (venues-count-query)}
+                       :model/Card          {hidden-card :id}  {:collection_id (:id admin-coll) :dataset_query (venues-count-query)}
+                       :model/Dashboard     {dash-id :id}      {:collection_id (:id rasta-coll)}
+                       :model/DashboardCard _                  {:dashboard_id dash-id :card_id hidden-card}]
+          (perms/grant-collection-readwrite-permissions! (perms/all-users-group) rasta-coll)
+          (let [test-send (fn [card-id]
+                            (let [response (atom nil)
+                                  sent     (pulse.test-util/with-captured-channel-send-messages!
+                                             (reset! response (request :rasta :post "pulse/test"
+                                                                       (subscription-body dash-id card-id
+                                                                                          [(daily-email-channel [{:email "outsider@example.com"}])]))))]
+                              [@response (count (:channel/email sent))]))]
+            (testing "premise: Rasta reads the dashboard and not the question"
+              (mt/user-http-request :rasta :get 200 (str "dashboard/" dash-id))
+              (mt/user-http-request :rasta :get 403 (str "card/" hidden-card)))
+            (testing "control: a question the sender reads"
+              (is (= [{:status 200 :body {:ok true}} 1] (test-send rasta-card))))
+            (is (= [{:status 403 :body "You can't view one of the subscription's questions, or you can't download the results that its attachment needs."} 0]
+                   (test-send hidden-card)))))))))
 
 (defn- refusal
   "The status code and message of the `ExceptionInfo` that `thunk` throws, or `:no-throw`."
@@ -504,6 +715,37 @@
             (is (nil? (models.pulse/update-pulses! status)))
             (is (true? (t2/select-one-fn :archived :model/Pulse :id pulse-id)))))))))
 
+(deftest direct-writes-of-the-alert-and-subscription-models-throw-test
+  (testing "An insert or update of an alert or subscription model outside its write functions throws"
+    (with-dashboard [_dash-id _card-id pulse-id]
+      (notification.tu/with-card-notification
+        [{[subscription] :subscriptions [handler] :handlers :as alert}
+         {:subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 9 * * ? *"}]
+          :handlers      [{:channel_type :channel/email
+                           :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]}]}]
+        (let [lucky         (mt/user->id :lucky)
+              pulse-card-id (t2/select-one-pk :model/PulseCard :pulse_id pulse-id)
+              channel-id    (t2/select-one-pk :model/PulseChannel :pulse_id pulse-id)
+              recipient-id  (t2/select-one-pk :model/PulseChannelRecipient :pulse_channel_id channel-id)]
+          (doseq [[model id changes]
+                  [[:model/Notification             (:id alert)                         {:active false}]
+                   [:model/NotificationCard         (:payload_id alert)                 {:send_once true}]
+                   [:model/NotificationSubscription (:id subscription)                  {:cron_schedule "0 0 10 * * ? *"}]
+                   [:model/NotificationHandler      (:id handler)                       {:active false}]
+                   [:model/NotificationRecipient    (:id (first (:recipients handler))) {:user_id lucky}]
+                   [:model/Pulse                    pulse-id                            {:name "New name"}]
+                   [:model/PulseCard                pulse-card-id                       {:position 5}]
+                   [:model/PulseChannel             channel-id                          {:enabled false}]
+                   [:model/PulseChannelRecipient    recipient-id                        {:user_id lucky}]]
+                  :let [row (t2/select-one model :id id)]]
+            (testing model
+              (testing "premise: the row is stored"
+                (is (some? row)))
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"is a proven model"
+                                    (t2/insert! model (dissoc (into {} row) :id :entity_id))))
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"is a proven model"
+                                    (t2/update! model :id id changes))))))))))
+
 (deftest api-functions-take-sealed-write-values-test
   (testing "The API functions refuse with a 500 a value that is not a sealed write of the kind they take"
     (with-dashboard [dash-id card-id _]
@@ -516,7 +758,7 @@
           (is (= [500 "Expected a sealed metabase.pulse.write.SubscriptionWrite, not a clojure.lang.PersistentArrayMap"]
                  (refusal #(pulse.api/create-pulse! {}))))
           (is (= [500 "Expected a sealed metabase.pulse.write.SubscriptionWrite, not a clojure.lang.PersistentArrayMap"]
-                 (refusal #(pulse.api/update-pulse! {}))))
+                 (mu/disable-enforcement (refusal #(pulse.api/update-pulse! {})))))
           (is (= [500 "Expected a write of an existing subscription, not of a new one"]
                  (refusal #(pulse.api/update-pulse! create))))
           (is (= [500 "Expected a sealed metabase.pulse.write.TestSend, not a metabase.pulse.write.SubscriptionWrite"]
@@ -736,5 +978,5 @@
                              {:collection_id coll-id}
                              {:collection_position 1}]]
               (testing (pr-str changes)
-                (is (= [400 "A dashboard subscription can't change its dashboard or its collection."]
+                (is (= [400 "A dashboard subscription can't change its dashboard, its collection, or its collection position."]
                        (refusal changes)))))))))))

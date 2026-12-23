@@ -8,7 +8,8 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private fields-used
-  "The schedule fields each schedule type reads. The writers drop any other field silently."
+  "The schedule fields each schedule type reads. The writers drop any other field silently. Only alerts read
+  `:schedule_minute`."
   {"hourly"  #{:schedule_minute}
    "daily"   #{:schedule_hour}
    "weekly"  #{:schedule_hour :schedule_day}
@@ -61,7 +62,7 @@
                     (when (and (= "mid" schedule_frame) schedule_day)
                       (common/throw-teaching-error
                        (message/msg [(str "A monthly schedule with \"schedule_frame\" \"mid\" sends on the 15th, "
-                                          "so it cannot also take a \"schedule_day\" — drop \"schedule_day\", "
+                                          "so it can't also take a \"schedule_day\" — drop \"schedule_day\", "
                                           "or use \"schedule_frame\" \"first\" or \"last\" "
                                           "to send on a particular weekday.")]))))))
   (check-ignored-fields! schedule))

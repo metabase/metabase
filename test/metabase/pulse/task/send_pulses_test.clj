@@ -242,11 +242,16 @@
           (is (= [:failed] (t2/select-fn-vec :status :model/TaskHistory :run_id (:id run) :task "send-pulse"))))))))
 
 (defn- scheduled-send-after-lost-access!
-  "Rasta creates a subscription with `channels` to a dashboard with one card, and `change!` runs with the ids of the
-  dashboard's collection and of the subscription. Then its send runs as the job runs it, each channel send on this
-  thread. Returns the `:notices`, the recipient, subject, and body of each system email; the `:sent` channel types; the
-  `:queried` cards, true for the card of the dashboard; the `:skipped-reason` that the task history holds; the `:run` status; whether the subscription
-  is still `:active?`; and whether Rasta, when active, archives it by unsubscribing afterwards, `:unsubscribe-archives?`."
+  "Rasta creates a subscription with `channels` to a dashboard with one card. Calls `change!` with the ids of the
+  dashboard's collection and of the subscription, and then runs the send as the job does, each channel send on this
+  thread. Returns:
+  - `:notices`: the recipient, subject and body of each system email
+  - `:sent`: the channel types that were sent to
+  - `:queried`: for each query that ran, whether it was of the dashboard's card
+  - `:skipped-reason`: from the task history
+  - `:run`: the status of the task run
+  - `:active?`: whether the subscription is still active
+  - `:unsubscribe-archives?`: whether Rasta, when active, archives it by unsubscribing afterwards"
   [channels change!]
   (mt/with-non-admin-groups-no-root-collection-perms
     (notification.tu/with-notification-testing-setup!
@@ -307,7 +312,7 @@
       (is (= {:sent #{} :queried [] :skipped-reason nil :run :success :active? true :unsubscribe-archives? true}
              (dissoc send :notices :pulse-id)))
       (is (= ["rasta@metabase.com"] (map :recipient notices)))
-      (is (= "You are subscribed to a dashboard you cannot read" subject))
+      (is (= "You are subscribed to a dashboard you can't read" subject))
       (is (str/includes? (str body) (format "/account/notifications/pulse/%d/unsubscribe" pulse-id)))
       (testing "and names neither the dashboard nor the subscription"
         (is (not (str/includes? (str subject body) "Quokka"))))
@@ -318,7 +323,7 @@
                                              (revoke-access! coll pulse-id)
                                              (u.rec/with-unproven-write [:model/Pulse] "test setup: a subscription made in an embedded dashboard"
                                                (t2/update! :model/Pulse :id pulse-id {:disable_links true}))))]
-          (is (str/includes? (str body) "a dashboard you cannot read"))
+          (is (str/includes? (str body) "a dashboard you can't read"))
           (is (not (str/includes? (str body) "/account/notifications"))))))))
 
 (deftest creator-cannot-read-dashboard-failed-notice-test
@@ -361,6 +366,49 @@
                              (fn [coll pulse-id]
                                (revoke-access! coll pulse-id)
                                (t2/update! :model/User :id (mt/user->id :rasta) {:is_active false}))))))))))
+
+(defn- run-with-mail-server!
+  "The status of the task run of the scheduled send of Rasta's own email subscription to a dashboard that Rasta can read,
+  or not, when `send-email!` sends each email, and the distinct subjects of the emails that it was given."
+  [can-read? send-email!]
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
+        (mt/with-temporary-setting-values [retry-max-retries 0]
+          (mt/with-temp [:model/Collection            {coll-id :id :as coll} {}
+                         :model/Dashboard             {dash-id :id}          {:collection_id coll-id :name "Quokka dashboard"}
+                         :model/Pulse                 {pulse-id :id}         {:dashboard_id  dash-id
+                                                                              :collection_id coll-id
+                                                                              :creator_id    (mt/user->id :rasta)
+                                                                              :name          "Quokka dashboard"}
+                         :model/PulseChannel          {pc-id :id}            (merge {:pulse_id pulse-id :channel_type :email}
+                                                                                    daily-at-1am)
+                         :model/PulseChannelRecipient _                      {:pulse_channel_id pc-id
+                                                                              :user_id          (mt/user->id :rasta)}]
+            (when can-read?
+              (perms/grant-collection-read-permissions! (perms/all-users-group) coll))
+            (let [subjects (atom #{})]
+              (mt/with-fake-inbox
+                (mt/with-dynamic-fn-redefs [notification.send/send-notification-async! (mt/original-fn #'notification.send/send-notification-sync!)
+                                            email/send-message-or-throw!               (fn [message]
+                                                                                         (swap! subjects conj (:subject message))
+                                                                                         (send-email! message))]
+                  (#'task.send-pulses/send-pulse!* pulse-id #{pc-id})))
+              {:run      (t2/select-one-fn :status :model/TaskRun :entity_type :dashboard :entity_id dash-id)
+               :subjects @subjects})))))))
+
+(deftest notice-that-cannot-be-sent-fails-run-test
+  (let [dashboard #{"Quokka dashboard"}
+        notice    #{"You are subscribed to a dashboard you can't read"}
+        works     (constantly nil)
+        fails     (fn [_message] (throw (ex-info "mail server is down" {})))]
+    (testing "control: with a mail server that works, a run that emails the dashboard and one that emails the notice succeed"
+      (is (= {:run :success :subjects dashboard} (run-with-mail-server! true works)))
+      (is (= {:run :success :subjects notice} (run-with-mail-server! false works))))
+    (testing "control: a run whose dashboard email fails is recorded as failed"
+      (is (= {:run :failed :subjects dashboard} (run-with-mail-server! true fails))))
+    (testing "a run whose notice fails is recorded as failed too"
+      (is (= {:run :failed :subjects notice} (run-with-mail-server! false fails))))))
 
 (deftest dashboard-archived?-test
   (mt/with-temp [:model/Dashboard {live-id :id}     {}

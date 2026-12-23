@@ -784,12 +784,12 @@
 (mu/defn users-by-id
   "A map of ID to User (`:id`, `:is_active`, `:is_superuser`, `:tenant_id`) for `user-ids`."
   [user-ids :- [:sequential ::lib.schema.id/user]]
-  (t2/select-fn->fn :id identity [:model/User :id :is_active :is_superuser :tenant_id] :id [:in user-ids]))
+  (mdb/select-batched-map #(t2/select-fn->fn :id identity [:model/User :id :is_active :is_superuser :tenant_id] :id [:in %]) user-ids))
 
 (mu/defn cards-by-id
   "A map of ID to Card for `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (t2/select-fn->fn :id identity :model/Card :id [:in card-ids]))
+  (mdb/select-batched-map #(t2/select-fn->fn :id identity :model/Card :id [:in %]) card-ids))
 
 (mu/defn active-users-by-id
   "A map of ID to active User for `user-ids`."

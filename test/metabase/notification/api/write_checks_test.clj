@@ -1,11 +1,13 @@
 (ns metabase.notification.api.write-checks-test
-  "Checks that every alert write path should make, and that some paths skip today. Each test asserts the
-  check, so it fails until the path makes it."
+  "Tests of the checks that a write of an alert makes, over the REST API, MCP `alert_write`, and Metabot
+  `create_alert`."
   (:require
+   [clj-http.fake :as http-fake]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.api-scope.core :as api-scope]
    [metabase.channel.settings :as channel.settings]
+   [metabase.channel.slack :as slack]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.alert :as tools.alert]
@@ -22,7 +24,9 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [metabase.util.recognitum :as u.rec]
+   [ring.util.codec :as codec]
    [toucan2.core :as t2]))
 
 (comment tools.alert/keep-me)
@@ -93,7 +97,7 @@
 ;;; ------------------------------------------- template write on /send -------------------------------------------
 
 (deftest send-unsaved-requires-template-write-permission-test
-  (testing "POST /api/notification/send needs ChannelTemplate write for a template, as create and update do (SEC-1243 finding 20)"
+  (testing "POST /api/notification/send needs the right to write channel templates when the alert has a template"
     (mt/with-premium-features #{}
       (mt/with-temp [:model/Card            {card-id :id}  {:collection_id (personal-collection-id :rasta)}
                      :model/ChannelTemplate {tmpl-id :id}  notification.tu/channel-template-email-with-handlebars-body]
@@ -162,6 +166,31 @@
             (with-no-delivery [sends]
               (mt/user-http-request :rasta :post 200 "notification/send" body)
               (is (= 1 @sends)))))))))
+
+(deftest slack-destination-needs-slack-configured-test
+  (testing "An alert to a Slack channel is refused when Slack is no longer configured and Metabase still has its list of channels"
+    (mt/with-model-cleanup [:model/Notification]
+      (with-slack
+        (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id :rasta)}]
+          (let [{id :id} (mt/user-http-request :rasta :post 200 "notification"
+                                               (alert-body card-id {:handlers [(email-handler (user-recipient (mt/user->id :rasta)))]}))
+                body     (alert-body card-id {:handlers [(slack-handler "#data-team")]})
+                requests {"POST /api/notification"      #(mt/user-http-request :rasta :post % "notification" body)
+                          "PUT /api/notification/:id"   #(mt/user-http-request :rasta :put % (format "notification/%d" id)
+                                                                               (put-body :rasta id (constantly (:handlers body))))
+                          "POST /api/notification/send" #(mt/user-http-request :rasta :post % "notification/send" body)}]
+            (with-no-delivery [sends]
+              (mt/with-dynamic-fn-redefs [channel.settings/slack-configured? (constantly false)]
+                (doseq [[path send-request] requests]
+                  (testing path
+                    (is (= "Slack is not configured." (send-request 400))))))
+              (is (= 0 @sends))
+              (is (= 1 (alert-count card-id)))
+              (is (= #{:channel/email} (t2/select-fn-set :channel_type :model/NotificationHandler :notification_id id)))
+              (testing "control: with Slack configured"
+                (doseq [[path send-request] requests]
+                  (testing path
+                    (send-request 200)))))))))))
 
 (deftest restricted-user-cannot-redirect-a-slack-handler-by-its-channel-id-test
   (testing "A send prefers a Slack recipient's channel_id to its name, so a new channel_id is a new Slack target"
@@ -252,6 +281,21 @@
                 (put! 400 "* * * * * ? *"))
               (testing "the stored cron is unchanged"
                 (is (= [daily-cron] (t2/select-fn-vec :cron_schedule :model/NotificationSubscription :notification_id id)))))))))))
+
+(deftest alert-schedule-must-fire-test
+  (testing "POST /api/notification refuses a cron that parses and never fires"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id :rasta)}]
+        (let [create! (fn [status cron]
+                        (mt/user-http-request :rasta :post status "notification"
+                                              (alert-body card-id {:handlers [(email-handler (user-recipient (mt/user->id :rasta)))]
+                                                                   :cron     cron})))]
+          (testing "February 31"
+            (is (= "The schedule never fires." (create! 400 "0 0 0 31 2 ? *")))
+            (is (zero? (alert-count card-id))))
+          (testing "control: February 29"
+            (create! 200 "0 0 0 29 2 ? *")
+            (is (= 1 (alert-count card-id)))))))))
 
 ;;; --------------------------------------------------- goal line --------------------------------------------------
 
@@ -394,6 +438,18 @@
               (testing "a mismatched handler is refused, and nothing is sent"
                 (is (= 0 (send! 400 mismatched)))))))))))
 
+(deftest references-to-missing-rows-are-404s-test
+  (testing "An alert that names a webhook that does not exist is a 404"
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (let [body (alert-body card-id {:handlers [{:channel_type "channel/http" :channel_id Integer/MAX_VALUE}]})]
+        (testing "POST /api/notification"
+          (mt/user-http-request :crowberto :post 404 "notification" body)
+          (is (zero? (alert-count card-id))))
+        (testing "POST /api/notification/send"
+          (with-no-delivery [sends]
+            (mt/user-http-request :crowberto :post 404 "notification/send" body)
+            (is (= 0 @sends))))))))
+
 ;;; ---------------------------------------------- admin change-creator ----------------------------------------------
 
 (def ^:private creator-changes
@@ -440,6 +496,23 @@
               (testing "control: an active user who can read the card is accepted"
                 (change! 200 admin-id)
                 (is (= admin-id (creator)))))))))))
+
+(deftest change-of-creator-refuses-an-inactive-admin-test
+  (testing "An inactive admin is refused as an alert's new creator, although an admin reads every question"
+    (doseq [[path change-creator!] creator-changes]
+      (testing path
+        (mt/with-temp [:model/User {inactive-id :id} {:is_active false :is_superuser true}
+                       :model/User {active-id :id}   {:is_superuser true}]
+          (notification.tu/with-card-notification
+            [{id :id} {:handlers [{:channel_type :channel/email
+                                   :recipients   [{:type    :notification-recipient/user
+                                                   :user_id (mt/user->id :crowberto)}]}]}]
+            (let [creator #(t2/select-one-fn :creator_id :model/Notification :id id)]
+              (is (= "The new creator must be an active user." (change-creator! id 400 inactive-id)))
+              (is (= (mt/user->id :crowberto) (creator)))
+              (testing "control: an active admin is accepted"
+                (change-creator! id 200 active-id)
+                (is (= active-id (creator)))))))))))
 
 (deftest bulk-change-of-creator-refuses-every-alert-test
   (testing "POST /api/notification/admin/bulk change-creator over two alerts the new creator cannot read, and one it can"
@@ -854,3 +927,283 @@
                      :failures    {:metabase.notification.delivery/actor-is-current-user {:current-user-id (mt/user->id :rasta)}}}
                     (seal-as! :rasta (notification.api/create-draft (assoc body :creator_id (mt/user->id :rasta))
                                                                     (assoc actor :is_superuser true)))))))))))
+
+;;; ------------------------------------------- the form of a saved alert -------------------------------------------
+
+(defn- answer
+  "The `[status body]` of a request, for a request whose status is not the claim."
+  [user method url body]
+  ((juxt :status :body) (mt/user-http-request-full-response user method url body)))
+
+(deftest send-now-of-an-alert-with-a-deactivated-recipient-test
+  (testing "\"Send now\" of a saved alert sends to its active recipients after another recipient is deactivated"
+    (mt/with-premium-features #{}
+      (mt/with-model-cleanup [:model/Notification]
+        (mt/with-temp [:model/User {other-id :id other-email :email} {}]
+          (notification.tu/with-card-notification
+            [{{card-id :card_id} :payload} {}]
+            (let [url        (->> (alert-body card-id {:handlers [(email-handler (user-recipient (mt/user->id :rasta))
+                                                                                 (user-recipient other-id))]})
+                                  (mt/user-http-request :rasta :post 200 "notification")
+                                  :id
+                                  (format "notification/%d"))
+                  fetch      #(mt/user-http-request :rasta :get 200 url)
+                  emailed    (fn [send!]
+                               (let [status (volatile! nil)
+                                     sent   (notification.tu/with-captured-channel-send! (vreset! status (send!)))]
+                                 [@status (into #{} (mapcat :recipients) (:channel/email sent))]))
+                  ;; the form sends the alert as it was fetched
+                  send-now   #(answer :rasta :post "notification/send" (fetch))
+                  send-saved #(answer :rasta :post (str url "/send") {})]
+              (testing "control: with both recipients active, both get the email"
+                (is (= [[200 {:status "sent"}] #{"rasta@metabase.com" other-email}] (emailed send-now))))
+              (mt/user-http-request :crowberto :delete 200 (format "user/%d" other-id))
+              (testing "premise: the alert still names the deactivated user"
+                (is (= #{(mt/user->id :rasta) other-id}
+                       (into #{} (map :user_id) (:recipients (first (:handlers (fetch))))))))
+              (testing "control: the send of the stored alert sends to the active recipient"
+                (is (= [[200 {:status "sent"}] #{"rasta@metabase.com"}] (emailed send-saved))))
+              (testing "the send from the form sends to the active recipient"
+                (is (= [[200 {:status "sent"}] #{"rasta@metabase.com"}] (emailed send-now)))))))))))
+
+(deftest goal-alert-on-a-chart-with-an-unedited-goal-value-test
+  (testing "A goal alert on a chart that shows a goal line is not answered with the message for a chart that has none"
+    (mt/with-model-cleanup [:model/Notification]
+      (let [settings {:graph.dimensions ["CATEGORY"] :graph.metrics ["count"]}]
+        (mt/with-temp [:model/Card {no-line :id}  {:display :bar :visualization_settings settings}
+                       ;; what the chart settings save when the goal line is switched on and its value, 0, is not edited
+                       :model/Card {unedited :id} {:display                :bar
+                                                   :visualization_settings (assoc settings :graph.show_goal true)}
+                       :model/Card {edited :id}   {:display                :bar
+                                                   :visualization_settings (assoc settings
+                                                                                  :graph.show_goal  true
+                                                                                  :graph.goal_value 10)}]
+          (let [body   (fn [card-id]
+                         {:payload_type  "notification/card"
+                          :payload       {:card_id card-id :send_once false :send_condition "goal_above"}
+                          :handlers      [{:channel_type "channel/email"
+                                           :recipients   [{:type    "notification-recipient/user"
+                                                           :user_id (mt/user->id :crowberto)
+                                                           :details nil}]}]
+                          :subscriptions [{:type            "notification-subscription/cron"
+                                           :cron_schedule   daily-cron
+                                           :ui_display_type "cron/builder"}]})
+                update (fn [card-id]
+                         (let [id (:id (mt/user-http-request :crowberto :post 200 "notification"
+                                                             (assoc-in (body card-id) [:payload :send_condition] "has_result")))]
+                           (answer :crowberto :put (format "notification/%d" id)
+                                   (assoc-in (put-body :crowberto id identity) [:payload :send_condition] "goal_above"))))]
+            (with-no-delivery [_sends]
+              (doseq [[path request] {"POST /api/notification"      #(answer :crowberto :post "notification" (body %))
+                                      "POST /api/notification/send" #(answer :crowberto :post "notification/send" (body %))
+                                      "PUT /api/notification/:id"   update}
+                      :let           [no-line-answer (request no-line)]]
+                (testing path
+                  (testing "control: a chart with a saved goal value is accepted"
+                    (is (= 200 (first (request edited)))))
+                  (testing "control: a chart with no goal line is refused with a message about the goal line"
+                    (is (=? [400 #"(?i).*goal line.*"] no-line-answer)))
+                  (testing "a chart that shows a goal line does not get that message"
+                    (is (not= no-line-answer (request unedited)))))))))))))
+
+;;; --------------------------------------------- change of the question --------------------------------------------
+
+(defn- stored-card-settings
+  "The settings of alert `id` as stored."
+  [id]
+  (t2/select-one [:model/NotificationCard :card_id :send_condition :send_once]
+                 :id (t2/select-one-fn :payload_id :model/Notification :id id)))
+
+(defn- change-payload!
+  "The status of Crowberto's PUT of alert `id` with `changes` to its payload."
+  [id changes]
+  (first (answer :crowberto :put (format "notification/%d" id)
+                 (update (put-body :crowberto id identity) :payload #(-> % (dissoc :card) (merge changes))))))
+
+(deftest update-of-only-the-question-is-stored-test
+  (testing "PUT /api/notification/:id with another card_id stores the new question"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {old-id :id} {}
+                     :model/Card {new-id :id} {}]
+        (let [create! #(create-with! old-id {})]
+          (testing "control: when send_once changes too"
+            (let [id (create!)]
+              (is (= 200 (change-payload! id {:card_id new-id :send_once true})))
+              (is (= {:card_id new-id :send_condition :has_result :send_once true} (stored-card-settings id)))))
+          (testing "when nothing else changes"
+            (let [id (create!)]
+              (is (= 200 (change-payload! id {:card_id new-id})))
+              (is (= {:card_id new-id :send_condition :has_result :send_once false} (stored-card-settings id))))))))))
+
+(deftest update-of-a-goal-alert-to-a-question-without-a-goal-line-test
+  (testing "PUT /api/notification/:id that moves a goal alert to a question with no goal line is refused"
+    (mt/with-model-cleanup [:model/Notification]
+      (let [goal-chart {:display                :line
+                        :visualization_settings {:graph.show_goal true :graph.goal_value 10}}]
+        (mt/with-temp [:model/Card {goal-id :id}  goal-chart
+                       :model/Card {other-id :id} goal-chart
+                       :model/Card {table-id :id} {:display :table}]
+          (let [create! #(:id (mt/user-http-request :crowberto :post 200 "notification"
+                                                    (alert-body goal-id {:handlers       [(my-email-handler {})]
+                                                                         :send-condition "goal_above"})))]
+            (testing "control: a new goal alert on the question with no goal line is refused"
+              (mt/user-http-request :crowberto :post 400 "notification"
+                                    (alert-body table-id {:handlers [(my-email-handler {})] :send-condition "goal_above"})))
+            ;; send_once changes in each case, so that the update writes the settings
+            (testing "control: a move to another question with a goal line is stored"
+              (let [id (create!)]
+                (is (= 200 (change-payload! id {:card_id other-id :send_once true})))
+                (is (= {:card_id other-id :send_condition :goal_above :send_once true} (stored-card-settings id)))))
+            (testing "a move to a question with no goal line is refused, and nothing is stored"
+              (let [id (create!)]
+                (is (= 400 (change-payload! id {:card_id table-id :send_once true})))
+                (is (= {:card_id goal-id :send_condition :goal_above :send_once false} (stored-card-settings id)))))))))))
+
+(deftest update-keeps-the-payload-type-test
+  (testing "PUT /api/notification/:id refuses to change an alert into another type of notification, and keeps its question"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (let [id   (create-with! card-id {})
+              put! (fn [f] (answer :crowberto :put (format "notification/%d" id) (f (put-body :crowberto id identity))))]
+          (is (= [400 "You can't change the type of a notification."]
+                 (put! #(-> % (dissoc :payload :payload_id) (assoc :payload_type "notification/testing")))))
+          (is (= {:card_id card-id :send_condition :has_result :send_once false} (stored-card-settings id)))
+          (testing "control: an update with the stored type"
+            (is (= 200 (first (put! identity))))))))))
+
+;;; ------------------------------------------------ old stored rows -----------------------------------------------
+
+(deftest alert-with-a-stored-mismatched-handler-can-be-turned-off-test
+  (testing "An alert whose stored handler names a channel or a template of another kind takes the update that turns it off"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card            {card-id :id} {}
+                     :model/Channel         {webhook-id :id} {:type    :channel/http
+                                                              :details {:url "https://example.com/webhook" :auth-method "none"}}
+                     :model/ChannelTemplate {template-id :id} notification.tu/channel-template-email-with-handlebars-body]
+        (notification.tu/with-slack-channels ["#data-team"]
+          (doseq [[label handler stored] [["control: a handler in the present shape" (my-email-handler {}) {}]
+                                          ["an email handler that names a webhook" (my-email-handler {}) {:channel_id webhook-id}]
+                                          ["a Slack handler with an email template" (slack-handler "#data-team") {:template_id template-id}]]]
+            (testing label
+              (let [id (:id (mt/user-http-request :crowberto :post 200 "notification" (alert-body card-id {:handlers [handler]})))]
+                (when (seq stored)
+                  (t2/update! :notification_handler {:notification_id id} stored))
+                ;; the app deletes an alert with a PUT of the alert as fetched, with `active` false
+                (is (=? [200 {:active false}]
+                        (answer :crowberto :put (format "notification/%d" id)
+                                (assoc (mt/user-http-request :crowberto :get 200 (format "notification/%d" id))
+                                       :active false))))
+                (is (false? (t2/select-one-fn :active :model/Notification :id id)))))))))))
+
+;;; ---------------------------------------- answers to a person who may not edit ----------------------------------------
+
+(deftest refused-update-does-not-tell-the-creator-test
+  (testing "PUT /api/notification/:id by a person who may not edit the alert answers the same for each creator_id"
+    (mt/with-premium-features #{}
+      (mt/with-model-cleanup [:model/Notification]
+        (mt/with-temp [:model/Card {hidden-id :id} {:collection_id (personal-collection-id :crowberto)}
+                       :model/Card {own-id :id}    {:collection_id (personal-collection-id :rasta)}]
+          (let [url     (format "notification/%d" (create-with! hidden-id {}))
+                body    (alert-body own-id {:handlers [(email-handler (user-recipient (mt/user->id :rasta)))]})
+                request (fn [user creator]
+                          (answer user :put url (assoc body :creator_id (mt/user->id creator))))]
+            (testing "premise: Rasta may not read the alert"
+              (mt/user-http-request :rasta :get 403 url))
+            (testing "control: an update that names no creator is a plain 403"
+              (is (= [403 "You don't have permissions to do that."] (answer :rasta :put url body))))
+            (testing "the user who created the alert"
+              (is (= [403 "You don't have permissions to do that."] (request :rasta :crowberto))))
+            (testing "a user who did not"
+              (is (= [403 "You don't have permissions to do that."] (request :rasta :lucky))))
+            (testing "control: a person who may edit the alert changes its creator"
+              (is (= 200 (first (request :crowberto :rasta)))))))))))
+
+;;; -------------------------------------------- private Slack channels --------------------------------------------
+
+(defn- fake-slack
+  "Routes of a Slack workspace with the public channel #general and the private channel #leadership, whose app is a member
+  of both and has no `groups:read` scope. `posts` is an atom that gets the channel of each post that Slack accepts."
+  [posts]
+  (let [ok #(hash-map :status 200 :headers {"x-oauth-scopes" "chat:write,channels:read"} :body (json/encode %))]
+    {#"^https://slack\.com/api/auth\.test.*"
+     (fn [_] (ok {:ok true}))
+
+     #"^https://slack\.com/api/conversations\.list.*"
+     (fn [{:keys [query-string]}]
+       (ok (if (str/includes? (str query-string) "private_channel")
+             {:ok false :error "missing_scope"}
+             {:ok true :channels [{:id "C1" :name "general"}]})))
+
+     #"^https://slack\.com/api/chat\.postMessage.*"
+     (fn [request]
+       (let [channel (get (codec/form-decode (slurp (:body request))) "channel")]
+         (if (#{"#general" "#leadership"} channel)
+           (do (swap! posts conj channel) (ok {:ok true}))
+           (ok {:ok false :error "channel_not_found"}))))}))
+
+(deftest alert-to-a-private-slack-channel-that-metabase-cannot-list-test
+  (testing "An alert can name a private Slack channel that has the app when the app may not list private channels"
+    (let [posts (atom [])]
+      (mt/with-model-cleanup [:model/Notification]
+        (http-fake/with-fake-routes (fake-slack posts)
+          (mt/with-temporary-setting-values [slack-app-token                           "test-token"
+                                             slack-cached-channels-and-usernames       {:channels []}
+                                             slack-channels-and-usernames-last-updated nil]
+            (slack/refresh-channels-and-usernames!)
+            (notification.tu/with-card-notification
+              [{{card-id :card_id} :payload} {:card {:display :scalar}}]
+              (let [create! (fn [channel]
+                              (answer :rasta :post "notification" (alert-body card-id {:handlers [(slack-handler channel)]})))]
+                (testing "premise: Metabase's list of channels lacks the private channel"
+                  (is (= ["#general"] (map :display-name (:channels (channel.settings/slack-cached-channels-and-usernames))))))
+                (testing "control: an alert to the public channel is created"
+                  (is (=? [200 {:id pos-int?}] (create! "#general"))))
+                (testing "premise: Metabase delivers a stored alert to the private channel"
+                  (let [[_ {:keys [id handlers]}] (create! "#general")]
+                    (t2/update! :notification_recipient {:notification_handler_id (:id (first handlers))}
+                                {:details (json/encode {:value "#leadership"})})
+                    (is (= [200 {:status "sent"}] (answer :rasta :post (format "notification/%d/send" id) {})))
+                    (is (= #{"#leadership"} (set @posts)))))
+                (testing "an alert to the private channel is created"
+                  (is (=? [200 {:id pos-int?}] (create! "#leadership"))))))))))))
+
+;;; ------------------------------------------------ blank and omitted ------------------------------------------------
+
+(deftest blank-slack-channel-is-no-recipient-test
+  (testing "an alert to a blank Slack channel is refused, as one with no recipient"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (notification.tu/with-slack-channels ["#data-team"]
+          (doseq [[channel status] {"#data-team" 200, "" 400, " " 400}]
+            (testing (pr-str channel)
+              (is (= status (first (answer :crowberto :post "notification"
+                                           (alert-body card-id {:handlers [(slack-handler channel)]}))))))))))))
+
+(deftest omitted-recipients-are-kept-only-for-a-stored-handler-test
+  (testing "PUT /api/notification/:id keeps the recipients that a handler omits only when it has the id of a stored one"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (let [id   (create-with! card-id {})
+              put! (fn [f] (first (answer :crowberto :put (format "notification/%d" id) (put-body :crowberto id f))))]
+          (testing "a handler with the stored id"
+            (is (= 200 (put! (partial mapv #(dissoc % :recipients))))))
+          (testing "a handler with no id has no recipient, and is refused"
+            (is (= 400 (put! (partial mapv #(dissoc % :recipients :id))))))
+          (is (= [(mt/user->id :crowberto)]
+                 (t2/select-fn-vec :user_id :model/NotificationRecipient
+                                   :notification_handler_id (t2/select-one-pk :model/NotificationHandler :notification_id id)))))))))
+
+(deftest update-adds-no-template-of-another-type-test
+  (testing "PUT /api/notification/:id refuses to give a destination a template of another channel type"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (let [id   (create-with! card-id {})
+              put! (fn [template]
+                     (answer :crowberto :put (format "notification/%d" id)
+                             (put-body :crowberto id (partial mapv #(assoc % :template template)))))]
+          (testing "control: an email template of an email destination"
+            (is (= 200 (first (put! {:name         "Email"
+                                     :channel_type "channel/email"
+                                     :details      {:type "email/handlebars-text" :subject "Subject" :body "Body"}})))))
+          (is (= [400 "The template doesn't exist, or it is for a different channel than the destination."]
+                 (put! {:name "Slack" :channel_type "channel/slack"}))))))))

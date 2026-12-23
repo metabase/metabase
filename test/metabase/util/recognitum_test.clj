@@ -150,11 +150,6 @@
       (is (not (mr/validate schema {:creator_id "1"})))
       (is (not (mr/validate schema {:creator_id 1 :id "2"}))))))
 
-(deftest ^:parallel insert-columns-test
-  (testing "a row without its id and its nested rows"
-    (is (= {:a 1} (u.rec/insert-columns {:id 1 :a 1 :children []} :children)))
-    (is (= {:a 1 :children []} (u.rec/insert-columns {:id 1 :a 1 :children []})))))
-
 (deftest ^:parallel explanation-text-test
   (testing "a key and its errors"
     (is (= "active: should be a boolean"

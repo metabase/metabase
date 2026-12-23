@@ -163,7 +163,8 @@
    "sat"  7})
 
 (defn- frame->cron [frame day-of-week]
-  (if day-of-week
+  ;; the 15th has no weekday: an old row that holds both fires on the 15th
+  (if (and day-of-week (not= frame "mid"))
     ;; specific days of week like Mon or Fri
     (assoc {:day-of-month "?"}
            :day-of-week (case frame

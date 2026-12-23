@@ -62,6 +62,17 @@
   (check-proof! #{cls} [x])
   x)
 
+(defn check-existing!
+  "Throws a 500 unless `existing`, the stored value that a write replaces, is present iff `existing?`. `noun` names the
+  value in the message."
+  [existing existing? noun]
+  (when-not (= existing? (some? existing))
+    (throw (ex-info (format (if existing?
+                              "Expected a write of an existing %s, not of a new one"
+                              "Expected a write of a new %s, not of an existing one")
+                            noun)
+                    {:status-code 500}))))
+
 (defn do-with-proven-write
   "Call `thunk` as [[with-proven-write]] runs its body."
   [models type values thunk]
@@ -119,6 +130,11 @@
                   (when (some checks failed) [status-code checks])))
               [[::permission 403] [::not-found 404]])
         [400 (constantly true)])))
+
+(defn permission-failure?
+  "Whether `report`, a failure report of `x`, fails a check of the actor's rights."
+  [x report]
+  (boolean (some (rek/checks-of ::permission x) (failed-check-ids report))))
 
 (defn- concern-message
   "Metabase's standard message for a failure with `status-code`, or nil."
@@ -188,14 +204,19 @@
   (let [failing (vec (remove ok? xs))]
     (or (empty? failing) {k failing})))
 
+(defn- label
+  "The key `k` of an explained value as text: a keyword's name, or `k` itself, such as the id of a row."
+  [k]
+  (if (keyword? k) (name k) (str k)))
+
 (defn- labelled-explanations
   "The `[label explanation]` pairs of `v`, the explanation under the key `k`. When `v` is a list of maps, each a failing
   element's explanation or nil for one that passes, one pair for each failing element, labelled with `k` and its
   index; else one pair, labelled `k`."
   [k v]
   (if (and (sequential? v) (some map? v) (every? (some-fn nil? map?) v))
-    (keep-indexed (fn [i x] (when x [(str (name k) " " i) x])) v)
-    [[(name k) v]]))
+    (keep-indexed (fn [i x] (when x [(str (label k) " " i) x])) v)
+    [[(label k) v]]))
 
 (defn explanation-text
   "`data`, a humanized Malli explanation, as text for a user. Under a key, the explanation of a list of maps names each
@@ -252,9 +273,3 @@
           (concat (for [k (:required columns)] [k (get entries k :any)])
                   (for [k (:optional columns)] [k {:optional true} (get entries k :any)])
                   children))))
-
-(defn insert-columns
-  "The columns of `row`, a stored row, for an insert: without its id and without the keys `nested` of the rows it
-  nests."
-  [row & nested]
-  (apply dissoc row :id nested))

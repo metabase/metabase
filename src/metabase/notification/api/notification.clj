@@ -12,6 +12,7 @@
    [metabase.events.core :as events]
    [metabase.notification.core :as notification]
    [metabase.notification.db :as notification.db]
+   [metabase.notification.delivery :as delivery]
    [metabase.notification.models :as models.notification]
    [metabase.notification.recipients :as notification.recipients]
    [metabase.notification.schema :as notification.schema]
@@ -77,12 +78,13 @@
   (= :notification/card (:payload_type notification)))
 
 (defn- named-recipient-visible
-  "A `keep?` of [[notification.recipients/visible-notifications]]: false for a notification matched only through the
-  recipient half of `recipient_id` or `creator_or_recipient_id` when `visible?` hides the user it names."
+  "A predicate for the `keep?` argument of [[notification.recipients/visible-notifications]]. It is false for a
+  notification that matched only because the user whom `recipient_id` or `creator_or_recipient_id` names is a recipient,
+  when `visible?` hides that user."
   [{:keys [recipient_id creator_or_recipient_id]}]
   (fn [visible? {:keys [creator_id]}]
-    ;; every notification matched here has the named user as a recipient unless that user created it, so `visible?`
-    ;; is asked only about one of its recipients, whose tenant it has
+    ;; `visible?` answers only for the recipients of the notification. The named user is one of them, because the query
+    ;; matched the notification through its recipients, or that user created it, and then `visible?` is not asked.
     (and (or (nil? recipient_id) (visible? recipient_id))
          (or (nil? creator_or_recipient_id)
              (= creator_or_recipient_id creator_id)
@@ -114,14 +116,14 @@
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/"
   "List notifications.
-  - `creator_id`: if provided returns only notifications created by this user
-  - `recipient_id`: if provided returns only notification that has recipient_id as a recipient
-  - `creator_or_recipient_id`: if provided returns only notification that has user_id as creator or recipient
-  - `card_id`: if provided returns only notification that has card_id as payload
+  - `creator_id`: only notifications that this user created
+  - `recipient_id`: only notifications that have this user as a recipient
+  - `creator_or_recipient_id`: only notifications that this user created or receives
+  - `card_id`: only notifications about this card
 
-  For a user who is not an admin, `recipient_id` and the recipient half of `creator_or_recipient_id` match no user that
-  user may not see among recipients: `recipient_id` of such a user returns nothing, and `creator_or_recipient_id` of
-  such a user returns what that user created."
+  A caller who is not an admin may not see every user among the recipients. When a parameter names a user whom the
+  caller may not see, `recipient_id` returns nothing, and `creator_or_recipient_id` returns only the notifications that
+  the named user created."
   [_route-params
    {:keys [creator_id creator_or_recipient_id recipient_id card_id include_inactive payload_type]} :-
    [:map {:closed true}
@@ -211,10 +213,10 @@
   (u.rec/check-instance! NotificationWrite write)
   (notification.write/check-existing! write existing?))
 
-(defn create-notification!
+(mu/defn create-notification! :- ::models.notification/FullyHydratedNotification
   "Create the notification of `write`, a sealed [[NotificationWrite]] with no existing notification. Email its added
   recipients, and return the notification hydrated. Throws a 500 for any other `write`."
-  [write]
+  [write :- (ms/InstanceOfClass NotificationWrite)]
   (check-write! write false)
   (let [notification (models.notification/hydrate-notification
                       (first (models.notification/create-notifications! [write])))]
@@ -283,8 +285,7 @@
   "Set the URL notification's `:id` and `:payload_id` on `body`, and its payload's `:id` when the body carries a
   payload."
   [body {:keys [id payload_id]}]
-  ;; without the ids the update below would treat the body as a different row and delete +
-  ;; recreate it, changing primary keys out from under the caller
+  ;; the update matches the payload by its id: without the id it would delete the stored payload row and insert another
   (cond-> (assoc body :id id :payload_id payload_id)
     (and (:payload body) payload_id) (assoc-in [:payload :id] payload_id)))
 
@@ -309,17 +310,15 @@
 
 (defn- with-hidden-recipients
   "`body` with the user recipients of `existing-notification` that a read hides from `viewer`
-  ([[notification.recipients/hidden-user-ids]]) added back to the handler of `body` with the same id. The update
+  ([[notification.recipients/hidden-user-ids]]) added back, as [[delivery/restore-hidden-recipients]] says. The update
   deletes the recipients `body` lacks."
   [body viewer existing-notification]
-  (let [hidden            (first (notification.recipients/hidden-user-ids
-                                  viewer [(notification.write/destinations existing-notification)]))
-        hidden-by-handler (into {}
-                                (for [{:keys [id recipients]} (:handlers existing-notification)]
-                                  [id (filter (comp hidden :user_id) recipients)]))]
-    (assoc body :handlers
-           (for [handler (:handlers body)]
-             (with-recipients-added handler (get hidden-by-handler (:id handler)))))))
+  (let [hidden (first (notification.recipients/hidden-user-ids
+                       viewer [(notification.write/destinations existing-notification)]))]
+    (update body :handlers delivery/restore-hidden-recipients
+            (:handlers existing-notification)
+            #(filter (comp hidden :user_id) (:recipients %))
+            with-recipients-added)))
 
 (mu/defn update-draft
   "A draft of `actor`'s update of `existing-notification`, as [[get-notification]] gives it, to `body`. `body` is a
@@ -336,10 +335,10 @@
                                       (body-with-authoritative-ids existing-notification))
                                   existing-notification))
 
-(defn update-notification!
+(mu/defn update-notification! :- ::models.notification/FullyHydratedNotification
   "Write `write`, a sealed [[NotificationWrite]] of an existing notification, with post-update side effects, and
   return the updated hydrated notification. Throws a 500 for any other `write`."
-  [write]
+  [write :- (ms/InstanceOfClass NotificationWrite)]
   (check-write! write true)
   (let [existing-notification (notification.write/existing write)]
     (models.notification/update-notification! write)
@@ -368,9 +367,7 @@
               (try
                 (notification.write/seal! (update-draft body existing actor))
                 (catch clojure.lang.ExceptionInfo e
-                  ;; any other refusal would tell a user who may not edit the notification what it holds
-                  (api/check-403 (notification.write/actor-may-edit? actor existing))
-                  (throw e))))]))))
+                  (delivery/refuse-update! e existing (notification.write/actor-may-edit? actor existing)))))]))))
 
 (api.macros/defendpoint :post "/:id/send" :- ::SendNotificationResponse
   "Send a notification by id."

@@ -227,24 +227,26 @@ nav: false
   `PUT /api/pulse/:id`, and `POST /api/pulse/test`. An update of an alert is checked only on what it adds or changes.
 
   These requests now return `403 Forbidden`:
-  - A person who can't see a user adds that user as a recipient. People with row and column security or connection
-    impersonation can add only themselves, and other people who aren't admins can add only users of their own tenant.
-    An id that belongs to no user gets the same answer; it was a `500` before.
+  - A person with row and column security or connection impersonation adds a user other than themselves, or another
+    person who isn't an admin adds a user of another tenant. For these people, an id that belongs to no user gets the
+    same answer. For an admin, such an id is a `400`.
   - A person with row and column security or connection impersonation, or a tenant user, adds a Slack destination.
   - A person who can't manage notification channels adds a webhook, or sends an unsaved alert that names or holds an
+  - A person who can't manage notification channels adds a webhook, or sends an unsaved alert that names or holds an
     email template.
-  - A person who isn't an admin adds a permissions group as a recipient of an alert.
+  - A subscription gives a user's `id` with an email address that isn't that user's.
 
   These requests now return `400 Bad Request`:
   - An email or Slack destination has no recipient. A Slack channel counts as one.
+  - A recipient is a deactivated user. `POST /api/notification/send` leaves such a user out instead.
   - A Slack destination is added while Slack isn't connected.
   - A destination names a channel of another type.
   - An alert's schedule fires more than once a minute, or never fires.
   - An alert's typed-in recipient isn't an email address.
-  - A goal alert is on a question whose chart has no goal line.
+  - A goal alert is on a question whose chart has no goal line, no saved goal value, or more than one series.
   - A saved alert's destination names a `template_id` that isn't its own. To reuse a template, send its content in
     `template`.
-  - An alert sets `internal_id`, or a destination's `active` or `id` is `null`.
+  - An alert sets `internal_id`, or a destination's `active` is `null`.
   - A subscription has `parameters` without the `dashboard-subscription-filters` feature, or names a parameter that its
     dashboard doesn't have.
   - `PUT /api/pulse/:id` keeps a destination's `id` but changes its `channel_type` or `channel_id`. Leave out the old

@@ -19,6 +19,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metrics.test-util :as metrics.tu]
    [metabase.notification.test-util :as notification.tu]
+   [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.queries.models.card :as card]
    [metabase.segments.models.segment :as segment]
@@ -944,3 +945,75 @@
   (testing "the publication of 2 or 6 Tables in one batch records their audit rows with the same number of statements"
     (publication-statement-count! 1)
     (is (= (publication-statement-count! 2) (publication-statement-count! 6)))))
+
+(defn- permission-failures!
+  "Calls `thunk` and returns the topic, the user id, the model and the model id of each permission failure that the
+  audit log recorded during the call, in order."
+  [thunk]
+  (let [before (or (:id (t2/query-one {:select [[[:max :id] :id]] :from [(t2/table-name :model/AuditLog)]})) 0)]
+    (thunk)
+    (mapv (juxt :topic :user_id :model :model_id)
+          (t2/select [:model/AuditLog :id :topic :user_id :model :model_id]
+                     :id [:> before]
+                     :topic [:in ["create-permission-failure" "update-permission-failure" "write-permission-failure"]]
+                     {:order-by [[:id :asc]]}))))
+
+(deftest refused-alert-and-subscription-writes-are-recorded-test
+  (testing "the audit log records the topic, the person and the model of a refused create or update"
+    (mt/with-fake-inbox
+      (mt/with-model-cleanup [:model/Notification :model/Pulse :model/Dashboard]
+        (mt/with-temp [:model/Collection    {coll-id :id} {}
+                       :model/Card          {card-id :id} {:collection_id coll-id
+                                                           :dataset_query (let [mp (mt/metadata-provider)]
+                                                                            (lib/query mp (lib.metadata/table mp (mt/id :venues))))}
+                       :model/Dashboard     {dash-id :id} {:collection_id coll-id}
+                       :model/DashboardCard _             {:dashboard_id dash-id :card_id card-id}]
+          (perms/revoke-collection-permissions! (perms/all-users-group) coll-id)
+          (let [rasta        (mt/user->id :rasta)
+                alert        {:payload_type  "notification/card"
+                              :active        true
+                              :payload       {:card_id card-id :send_condition "has_result" :send_once false}
+                              :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 9 * * ? *"}]
+                              :handlers      [{:channel_type "channel/email"
+                                               :recipients   [{:type "notification-recipient/user" :user_id rasta}]}]}
+                subscription {:name         "A subscription"
+                              :dashboard_id dash-id
+                              :cards        [{:id card-id :include_csv false :include_xls false :dashboard_card_id nil}]
+                              :channels     [{:enabled       true
+                                              :channel_type  "email"
+                                              :schedule_type "daily"
+                                              :schedule_hour 9
+                                              :recipients    [{:id rasta}]}]}
+                pulse-id     (:id (mt/user-http-request :crowberto :post 200 "pulse" subscription))
+                alert-id     (atom nil)]
+            (testing "an accepted create of an alert records no failure"
+              (is (= []
+                     (permission-failures!
+                      #(reset! alert-id (:id (mt/user-http-request :crowberto :post 200 "notification" alert)))))))
+            (testing "create of a dashboard"
+              (is (= [[:create-permission-failure rasta "Dashboard" nil]]
+                     (permission-failures!
+                      #(mt/user-http-request :rasta :post 403 "dashboard" {:name "Refused" :collection_id coll-id})))))
+            (testing "create of an alert"
+              (is (= [[:create-permission-failure rasta "Notification" nil]]
+                     (permission-failures! #(mt/user-http-request :rasta :post 403 "notification" alert)))))
+            (testing "update of another person's alert"
+              (let [stored (mt/user-http-request :crowberto :get 200 (str "notification/" @alert-id))]
+                (is (= [[:update-permission-failure rasta "Notification" @alert-id]]
+                       (permission-failures! #(mt/user-http-request :rasta :put 403 (str "notification/" @alert-id)
+                                                                    (assoc stored :active false)))))
+                (testing "that would also fail for another reason is recorded once"
+                  (is (= [[:update-permission-failure rasta "Notification" @alert-id]]
+                         (permission-failures!
+                          #(mt/user-http-request :rasta :put 403 (str "notification/" @alert-id)
+                                                 (assoc-in stored [:payload :card_id] Integer/MAX_VALUE))))))))
+            (testing "send of an unsaved alert"
+              (is (= [[:create-permission-failure rasta "Notification" nil]]
+                     (permission-failures! #(mt/user-http-request :rasta :post 403 "notification/send" alert)))))
+            (testing "create of a subscription"
+              (is (= [[:create-permission-failure rasta "Pulse" nil]]
+                     (permission-failures! #(mt/user-http-request :rasta :post 403 "pulse" subscription)))))
+            (testing "update of another person's subscription"
+              (is (= [[:update-permission-failure rasta "Pulse" pulse-id]]
+                     (permission-failures! #(mt/user-http-request :rasta :put 403 (str "pulse/" pulse-id)
+                                                                  {:name "Renamed"})))))))))))

@@ -36,12 +36,14 @@
 ;;; ------------------------------------------------------ helpers -------------------------------------------------
 
 (defmacro ^:private with-slack
-  "Run `body` with Slack connected and `#general` as the only channel in Metabase's Slack cache."
+  "Run `body` with Slack connected, and `#general` and `#finance` as the channels in Metabase's Slack cache."
   [& body]
   `(mt/with-dynamic-fn-redefs [channel.settings/slack-configured?                  (constantly true)
                                channel.settings/slack-cached-channels-and-usernames
                                (constantly {:channels [{:type "channel" :name "general" :display-name "#general"
-                                                        :id "C3MJRZ9EUVA"}]})]
+                                                        :id "C3MJRZ9EUVA"}
+                                                       {:type "channel" :name "finance" :display-name "#finance"
+                                                        :id "C4FINANCE00"}]})]
      ~@body))
 
 (defn- email-channel [recipients]
@@ -216,11 +218,60 @@
             with a tenant)"
     (do-as-tenant-user! (fn [user coll _] (check-slack-refused-on-every-path! user coll)))))
 
+(defn- put-answer
+  "The answer to `user`'s `PUT` of `body` to subscription `pulse-id`: the status, and the body of a refusal."
+  [user pulse-id body]
+  (let [response (request user :put (str "pulse/" pulse-id) body)]
+    (select-keys response (if (= 200 (:status response)) [:status] [:status :body]))))
+
+(defn- slack-targets-of-next-send!
+  "The Slack channels that the scheduled send of subscription `pulse-id` posts to."
+  [pulse-id]
+  (notification.tu/with-channel-fixtures [:channel/slack]
+    (->> (notification.tu/with-captured-channel-send!
+           (pulse.send/send-pulse! (models.pulse/retrieve-pulse pulse-id)))
+         :channel/slack
+         (map :channel)
+         set)))
+
+(defn- check-stored-slack-target-is-kept!
+  "Assert that `user`, who may add no Slack target, cannot change the one that an admin added to the user's subscription
+  of a dashboard in `collection-id`, by its name or by its id."
+  [user collection-id]
+  (with-slack
+    (do-with-dashboard!
+     user collection-id
+     (fn [{:keys [pulse-id]}]
+       (let [stored      {:channel "#general" :channel_id "C3MJRZ9EUVA"}
+             _           (mt/user-http-request :crowberto :put 200 (str "pulse/" pulse-id)
+                                               {:channels [(assoc slack-channel :details stored)]})
+             channel-id  (t2/select-one-pk :model/PulseChannel :pulse_id pulse-id)
+             put-target! (fn [details]
+                           (:status (put-answer user pulse-id
+                                                {:channels [(assoc slack-channel :id channel-id :details details)]})))]
+         (testing "control: the subscription posts to the stored channel, and an update that keeps the target is accepted"
+           (is (= #{"C3MJRZ9EUVA"} (slack-targets-of-next-send! pulse-id)))
+           (is (= 200 (put-target! stored))))
+         (testing "control: an update to another name is refused"
+           (is (= 403 (put-target! {:channel "#finance" :channel_id "C4FINANCE00"}))))
+         (testing "an update to another channel_id under the stored name is refused"
+           (is (= 403 (put-target! (assoc stored :channel_id "C4FINANCE00")))))
+         (testing "the next send goes to the stored channel"
+           (is (= #{"C3MJRZ9EUVA"} (slack-targets-of-next-send! pulse-id)))))))))
+
+(deftest tenant-user-cannot-change-stored-slack-channel-test
+  (testing "A tenant user cannot point the Slack destination of their subscription at another channel"
+    (do-as-tenant-user! (fn [user coll _] (check-stored-slack-target-is-kept! user coll)))))
+
+(deftest sandboxed-user-cannot-change-stored-slack-channel-test
+  (testing "A sandboxed user cannot point the Slack destination of their subscription at another channel"
+    (do-as-sandboxed! check-stored-slack-target-is-kept!)))
+
 ;;; ---------------------------------------------- invisible recipients --------------------------------------------
 
 (defn- check-invisible-recipient-refused-on-every-path!
   "Assert that `user` cannot add `hidden-id`, a user the read path hides from them, as a recipient of a subscription
-  to a dashboard in `collection-id`. The status class is 4xx: no path enforces this today."
+  to a dashboard in `collection-id`: each path answers with a 4xx."
   [user collection-id hidden-id]
   (let [hidden-email (t2/select-one-fn :email :model/User :id hidden-id)]
     (mt/with-fake-inbox
@@ -281,6 +332,93 @@
 (deftest sandboxed-user-cannot-add-other-user-recipient-test
   (testing "A sandboxed user cannot add another user as a recipient: the read path shows them only themselves"
     (do-as-sandboxed! (fn [user coll] (check-invisible-recipient-refused-on-every-path! user coll (mt/user->id :lucky))))))
+
+(defn- do-with-hidden-recipient-subscription!
+  "Call `f` with a subscription that Alice created and an admin added Bob to. Alice may see neither Bob nor Carol, of
+  another tenant; Carol is not a recipient. `f` gets `{:pulse-id .. :channel-id .. :alice .. :bob .. :carol ..}`, with
+  the users' ids."
+  [f]
+  (do-as-tenant-user!
+   (fn [alice collection-id bob]
+     (mt/with-temp [:model/User {carol :id} {:tenant_id (t2/select-one-fn :tenant_id :model/User :id bob)}]
+       (do-with-dashboard!
+        alice collection-id
+        (fn [{:keys [pulse-id]}]
+          (let [channel-id (t2/select-one-pk :model/PulseChannel :pulse_id pulse-id)]
+            (mt/user-http-request :crowberto :put 200 (str "pulse/" pulse-id)
+                                  {:channels [(assoc (email-channel [{:id alice} {:id bob}]) :id channel-id)]})
+            (testing "premise: Bob is stored as a recipient, and Alice is shown only herself"
+              (is (= #{alice bob} (recipient-user-ids pulse-id)))
+              (is (= [alice] (->> (mt/user-http-request alice :get 200 (str "pulse/" pulse-id))
+                                  :channels
+                                  (mapcat :recipients)
+                                  (map :id)))))
+            (f {:pulse-id pulse-id :channel-id channel-id :alice alice :bob bob :carol carol}))))))))
+
+(defn- user-email [id]
+  (t2/select-one-fn :email :model/User :id id))
+
+(deftest update-by-a-stranger-gets-one-answer-test
+  (testing "PUT /api/pulse/:id by a user who may neither read nor edit the subscription gets the same answer whatever
+            the request says about a user the caller may not see"
+    (do-with-hidden-recipient-subscription!
+     (fn [{:keys [pulse-id channel-id alice bob carol]}]
+       (let [put-recipient! (fn [user recipient]
+                              (put-answer user pulse-id {:channels [(assoc (email-channel [recipient]) :id channel-id)]}))]
+         (testing "premise: Rasta may not read the subscription"
+           (mt/user-http-request :rasta :get 403 (str "pulse/" pulse-id)))
+         (testing "control: the same request succeeds for the subscription's creator"
+           (is (= {:status 200} (put-recipient! alice {:id alice}))))
+         (testing "control: a request that names only Rasta is a plain 403"
+           (is (= {:status 403 :body "You don't have permissions to do that."}
+                  (put-recipient! :rasta {:id (mt/user->id :rasta)}))))
+         (testing "a user who is a recipient, and a user who is not"
+           (is (= (put-recipient! :rasta {:id bob})
+                  (put-recipient! :rasta {:id carol}))))
+         (testing "a recipient's own address, and another address"
+           (is (= (put-recipient! :rasta {:id bob :email (user-email bob)})
+                  (put-recipient! :rasta {:id bob :email "another@example.com"})))))))))
+
+(defn- recipient-ids-by-channel
+  "A map of the id of each channel of subscription `pulse-id` to the set of its recipients' user ids."
+  [pulse-id]
+  (into {}
+        (map (fn [channel-id]
+               [channel-id (t2/select-fn-set :user_id :model/PulseChannelRecipient :pulse_channel_id channel-id)]))
+        (t2/select-pks-set :model/PulseChannel :pulse_id pulse-id)))
+
+(defn- save-as-shown!
+  "Send the channels that `GET /api/pulse/:id` shows `user` back in a `PUT`, unchanged."
+  [user pulse-id]
+  (mt/user-http-request user :put 200 (str "pulse/" pulse-id)
+                        (select-keys (mt/user-http-request user :get 200 (str "pulse/" pulse-id)) [:channels])))
+
+(deftest update-keeps-the-hidden-recipients-of-each-channel-test
+  (testing "PUT /api/pulse/:id by a creator who may not see some recipients leaves each email channel its own"
+    (do-as-tenant-user!
+     (fn [alice collection-id bob]
+       (mt/with-temp [:model/User {carol :id} {:tenant_id (t2/select-one-fn :tenant_id :model/User :id bob)}]
+         (do-with-dashboard!
+          alice collection-id
+          (fn [{:keys [dash-id card-id]}]
+            (let [morning  (email-channel [{:id alice}])
+                  {:keys [id channels]} (mt/user-http-request alice :post 200 "pulse"
+                                                              (subscription-body dash-id card-id
+                                                                                 [morning (assoc morning :schedule_hour 20)]))
+                  [first-id second-id] (map :id (sort-by :schedule_hour channels))
+                  expected {first-id #{alice bob} second-id #{alice carol}}]
+              (mt/user-http-request :crowberto :put 200 (str "pulse/" id)
+                                    {:channels [(assoc (email-channel [{:id alice} {:id bob}]) :id first-id)
+                                                (assoc (email-channel [{:id alice} {:id carol}])
+                                                       :id second-id :schedule_hour 20)]})
+              (testing "premise: each channel stores its own recipients"
+                (is (= expected (recipient-ids-by-channel id))))
+              (testing "control: an admin, who is shown every recipient"
+                (save-as-shown! :crowberto id)
+                (is (= expected (recipient-ids-by-channel id))))
+              (testing "the creator, who is shown only herself"
+                (save-as-shown! alice id)
+                (is (= expected (recipient-ids-by-channel id))))))))))))
 
 ;;; ----------------------------------------------- unknown parameters ---------------------------------------------
 
@@ -347,8 +485,9 @@
                      (let [hidden (answer-for bob-id)]
                        (testing "premise: a tenant user is hidden from Rasta, who has no tenant"
                          (is (refused? hidden) (pr-str hidden)))
-                       (testing "a missing user id"
-                         (is (= hidden (answer-for 2147483000))))))))))))))))
+                       (testing "a missing user id, apart from the id that the request gave"
+                         (is (= (str/replace (pr-str hidden) (str bob-id) "2147483000")
+                                (pr-str (answer-for 2147483000)))))))))))))))))
 
 (deftest stored-address-outside-the-allow-list-is-not-judged-again-test
   (testing "A subscription with a stored address outside the allow-list can still be edited, but an edit that adds

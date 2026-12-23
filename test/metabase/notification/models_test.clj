@@ -137,9 +137,9 @@
                                                     :payload_id   1337
                                                     :creator_id   (mt/user->id :crowberto)}]
     (let [change (mt/with-current-user (mt/user->id :crowberto)
-                   (notification.write/seal! (notification.write/creator-change-draft (models.notification/current-viewer)
-                                                                                      {:id noti-id :payload {:card_id nil}}
-                                                                                      (mt/user->id :rasta))))]
+                   (rek/seal (notification.write/creator-change-draft (models.notification/current-viewer)
+                                                                      {:id noti-id :payload {:card_id nil}}
+                                                                      (mt/user->id :rasta))))]
       (testing "a plain map among the creator changes fails the batch's check"
         (is (thrown-with-msg? Exception #"failed 1 check"
                               (rek/seal (assoc (rek/draft CreatorChanges) ::notification.write/changes [(into {} change)]))))
@@ -318,31 +318,23 @@
           (t2/delete! :model/ChannelTemplate :id (:id tmpl-1))
           (is (=? {:template_id nil} (t2/select-one :model/NotificationHandler :notification_id (:id noti)))))))))
 
-(deftest cross-check-channel-type-and-template-type-test
-  (testing "can't create a handler with a template that has different channel type"
-    (mt/with-temp [:model/Channel         chn-1  {:type    :channel/slack
-                                                  :details {:channel "#general"}}
-                   :model/ChannelTemplate tmpl-1 notification.tu/channel-template-email-with-handlebars-body]
-      (is (= "The template is for a different channel than the destination."
-             (refusal (system-event-notification [] [{:channel_type :channel/slack
-                                                      :channel_id   (:id chn-1)
-                                                      :template_id  (:id tmpl-1)}]))))))
-  (testing "can't update a handler with a template that has different channel type"
-    (mt/with-temp [:model/ChannelTemplate     slack-tmpl {:channel_type :channel/slack}
-                   :model/ChannelTemplate     email-tmpl notification.tu/channel-template-email-with-handlebars-body
-                   :model/Notification        noti       {}
-                   :model/NotificationHandler handler    {:channel_type    :channel/slack
-                                                          :notification_id (:id noti)
-                                                          :template_id     (:id slack-tmpl)}]
-      (let [update-to (fn [template-id]
-                        (refusal (assoc (system-event-notification [] [{:id           (:id handler)
-                                                                        :channel_type :channel/slack
-                                                                        :template_id  template-id}])
-                                        :id (:id noti))))]
-        (testing "control: the handler's own template"
-          (is (nil? (update-to (:id slack-tmpl)))))
-        (is (= "The template is for a different channel than the destination."
-               (update-to (:id email-tmpl))))))))
+(deftest system-notification-template-type-test
+  (testing "each template of a system notification is for its handler's channel type"
+    (let [seal (fn [channel-type]
+                 (own-refusal
+                  #(notification.write/system-notification
+                    (system-event-notification [] [{:channel_type channel-type
+                                                    :recipients   [{:type    :notification-recipient/user
+                                                                    :user_id (mt/user->id :rasta)}]
+                                                    :template     {:name         "Internal template"
+                                                                   :channel_type :channel/email
+                                                                   :details      {:type           "email/handlebars-resource"
+                                                                                  :subject        "Subject"
+                                                                                  :path           "new_user_invite"
+                                                                                  :recipient-type "cc"}}}]))))]
+      (testing "control: an email template of an email handler"
+        (is (= :no-throw (seal :channel/email))))
+      (is (= 400 (first (seal :channel/slack)))))))
 
 (deftest notification-recipient-types-test
   (mt/with-model-cleanup [:model/Notification]

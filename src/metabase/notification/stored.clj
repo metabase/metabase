@@ -5,7 +5,6 @@
   (:require
    ;; registers the dashboard schema that the card schema refers to, which [[StoredNotification]] builds at load
    [metabase.dashboards.schema]
-   [metabase.notification.db :as notification.db]
    [metabase.notification.schema :as notification.schema]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
@@ -73,24 +72,15 @@
   (payload-matches-payload-type []
     "a card notification has card settings, and no other notification has them"
     (= (= :notification/card (:payload_type notification))
-       (contains? notification :payload)))
-
-  (template-matches-channel-type []
-    "each handler's template, stored or inline, is for the handler's channel type"
-    (let [handlers  (:handlers notification)
-          templates (rek/fetch-each notification.db/channel-templates-by-id (vec (distinct (keep :template_id handlers))))]
-      (u.rec/every-or-failing :handlers
-                              (fn [{:keys [channel_type template template_id]}]
-                                (and (or (nil? template) (= channel_type (keyword (:channel_type template))))
-                                     (or (nil? template_id)
-                                         (= channel_type (keyword (:channel_type (get templates template_id)))))))
-                              handlers))))
+       (contains? notification :payload))))
 
 (defn- with-stored-template-id
-  "`handler` with the `:template_id` its stored row gets. A handler with an inline template has none: the template's
-  id is assigned when it is written. A handler of `template-ids`, a map from the id of each existing handler that has
-  a template to the template's id, gets nil when it has no inline template and names no other template by id: an
-  update deletes a stored handler's template when its new body has none, and clears its id."
+  "`handler` with the `:template_id` that its stored row gets. `template-ids` maps the id of each existing handler that
+  has a template to the id of that template.
+  - With an inline template, no `:template_id`: the template gets its id when it is written.
+  - An existing handler with a template, when `handler` has no inline template and names no other template by id: nil,
+    because the update deletes the old template.
+  - Otherwise, the `:template_id` it has."
   [template-ids {:keys [id template template_id] :as handler}]
   (cond-> handler
     (map? template)
@@ -133,7 +123,6 @@
 (def messages
   "Translated messages for the checks of [[StoredNotification]], by check id: each a fn of the check's failure data."
   {::notification                  (fn [data] (tru "Invalid notification: {0}" (u.rec/explanation-text data)))
-   ::template-matches-channel-type (fn [_] (tru "The template is for a different channel than the destination."))
    ::payload-matches-payload-type  (fn [_] (tru "A card notification needs its card settings."))
    ::payload-type-columns          (fn [data]
                                      (tru "The notification is not valid for its type: {0}" (u.rec/explanation-text data)))

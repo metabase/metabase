@@ -7,7 +7,8 @@
   it does not see:
   - a delete;
   - a write that names the table, or raw SQL;
-  - an update that matches no row or changes no column, which builds no statement.
+  - an update of a model with a `before-update` hook that matches no row or changes no column, which builds no
+    statement.
   The `before-update` hooks of a refused update have already run. An open model takes any row: the guard does not
   compare the row with the sealed value. Code that the write function starts on another thread with `future` or
   `bound-fn` finds the models open, also after the write function returns."

@@ -7,6 +7,10 @@
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
+   [metabase.mcp.v2.registry :as mcp.registry]
+   [metabase.mcp.v2.test-util :as mcp.tu]
+   ;; registers the tool that a test calls
+   [metabase.mcp.v2.tools.subscription :as mcp.subscription]
    [metabase.models.interface :as mi]
    [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
@@ -30,6 +34,8 @@
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(comment mcp.subscription/keep-me)
 
 (defn- user-details
   [username]
@@ -929,3 +935,94 @@
                                                          :cards         []
                                                          :channels      []}])))
         (is (not (t2/exists? :model/Pulse :name "Worktree pulse")))))))
+
+(defn- do-with-second-writer!
+  "Call `update!`, and call `second-writer!` on a thread and a connection of its own as soon as the first read of a
+  subscription in `update!` returns. `update!` goes on when `second-writer!` ends, or after two seconds, so that an update
+  that locks what it reads does not wait forever. Returns the result of each, `update!` first, once both have ended."
+  [second-writer! update!]
+  (let [retrieve-pulse (mt/original-fn #'models.pulse/retrieve-pulse)
+        started?       (atom false)
+        second-result  (promise)
+        result         (mt/with-dynamic-fn-redefs
+                         [models.pulse/retrieve-pulse
+                          (fn [& args]
+                            (u/prog1 (apply retrieve-pulse args)
+                              (when (compare-and-set! started? false true)
+                                (.start (Thread. ^Runnable (fn []
+                                                             (deliver second-result (try (second-writer!)
+                                                                                         (catch Throwable e e))))))
+                                (deref second-result 2000 nil))))]
+                         (update!))]
+    [result (deref second-result 30000 :still-running)]))
+
+(defn- subscription-after!
+  "What a new subscription holds after `update!`, `second-write!`, or, when both are given, `second-write!` between the
+  first read of `update!` and its write. Each takes the id of the subscription and its channel, as an update takes it;
+  either can be nil, and returns whether it succeeded. Before them the recipients are Rasta, Lucky, and an address, and
+  the hour is 9."
+  [update! second-write!]
+  (pulse-channel-test/do-with-dashboard-subscription!
+   [{:id (mt/user->id :rasta)} {:id (mt/user->id :lucky)} {:email "someone@metabase.com"}]
+   (fn [{:keys [pulse-id channel]}]
+     (let [update!       (when update! #(update! pulse-id channel))
+           second-write! (when second-write! #(second-write! pulse-id channel))]
+       (is (every? true? (if (and update! second-write!)
+                           (do-with-second-writer! second-write! update!)
+                           [((or update! second-write!))]))
+           "premise: each write succeeded"))
+     (let [{:keys [id schedule_hour details]} (t2/select-one :model/PulseChannel :pulse_id pulse-id)]
+       (merge (into {} (t2/select-one [:model/Pulse :name :skip_if_empty] :id pulse-id))
+              {:hour       schedule_hour
+               :recipients (into (set (:emails details))
+                                 (t2/select-fn-set :user_id :model/PulseChannelRecipient :pulse_channel_id id))})))))
+
+(defn- check-update-keeps-second-writes!
+  "Check that `update!`, which names no channels and changes a subscription by `changes`, leaves each of the changes that
+  another writer makes to the channels while `update!` runs."
+  [update! changes]
+  (let [succeeds?     (fn [& request]
+                        (<= 200 (:status (apply mt/user-http-request-full-response request)) 204))
+        rasta         (mt/user->id :rasta)
+        lucky         (mt/user->id :lucky)
+        address       "someone@metabase.com"
+        before        {:name "Subscription" :skip_if_empty false :hour 9 :recipients #{rasta lucky address}}
+        admin-update! (fn [pulse-id channel]
+                        (succeeds? :crowberto :put (str "pulse/" pulse-id) {:channels [channel]}))]
+    (testing "control: the update alone changes only what it names"
+      (is (= (merge before changes) (subscription-after! update! nil))))
+    (doseq [[description second-write! second-changes]
+            [["a recipient unsubscribes"
+              (fn [pulse-id _channel]
+                (succeeds? :lucky :delete (format "pulse/%d/subscription" pulse-id)))
+              {:recipients #{rasta address}}]
+             ["an admin removes an address"
+              (fn [pulse-id channel]
+                (admin-update! pulse-id (update channel :recipients #(filterv :id %))))
+              {:recipients #{rasta lucky}}]
+             ["an admin changes the hour"
+              (fn [pulse-id channel]
+                (admin-update! pulse-id (assoc channel :schedule_hour 15)))
+              {:hour 15}]]]
+      (testing description
+        (testing "control: alone"
+          (is (= (merge before second-changes) (subscription-after! nil second-write!))))
+        (testing "between the read and the write of the update"
+          (is (= (merge before changes second-changes) (subscription-after! update! second-write!))))))))
+
+(deftest rename-keeps-channel-changes-of-another-writer-test
+  (testing "a rename through the API does not write back the channels that it read"
+    (check-update-keeps-second-writes!
+     (fn [pulse-id _channel]
+       (= 200 (:status (mt/user-http-request-full-response :rasta :put (str "pulse/" pulse-id) {:name "Renamed"}))))
+     {:name "Renamed"})))
+
+(deftest mcp-update-keeps-channel-changes-of-another-writer-test
+  (testing "an update of `skip_if_empty` through MCP does not write back the channels that it read"
+    (check-update-keeps-second-writes!
+     (fn [pulse-id _channel]
+       (let [{:keys [result error]} (mt/with-current-user (mt/user->id :rasta)
+                                      (mcp.registry/call-tool mcp.tu/all-scopes nil "subscription_write"
+                                                              {:method "update" :id pulse-id :skip_if_empty true}))]
+         (and (nil? error) (not (:isError result)))))
+     {:skip_if_empty true})))

@@ -1,18 +1,24 @@
 (ns metabase.notification.delivery
-  "The checks shared by every write that delivers content: the alert write ([[metabase.notification.write]]) and the
-  dashboard-subscription write ([[metabase.pulse.write]]). [[delivery]] and [[emails]] are the bundles.
+  "The checks shared by the types that deliver content or name its recipients: the alert write
+  ([[metabase.notification.write]]), the dashboard-subscription write and test send ([[metabase.pulse.write]]), and the
+  view of a reader ([[metabase.notification.recipients]]). [[delivery]], [[emails]] and [[acting]] are the bundles.
 
-  Each write type converts its stored value, and its existing value (nil on create), to a list of destinations, each
-  `{:id :channel_type :channel-id :channel-ref :users :emails :slack :targets}`: the id of the stored destination (nil
-  if new); `:email`, `:slack` or `:http`; the id of the channel it names, of any type, or nil; the channel it names
-  for the actor's right to use it (a channel id, or an inline channel map), or nil; the user ids, raw email addresses
-  and Slack targets it adds; and every recipient of it, for change and emptiness. A destination is
-  changed when no existing destination has its id and its `:targets`."
+  [[delivery]] reads two lists of destinations: those of the new value, and those of the existing value (nil on create).
+  A destination is a map:
+  - `:id`: the id of the stored destination, nil if new
+  - `:channel_type`: `:email`, `:slack` or `:http`
+  - `:channel-id`: the id of the channel it names, of any type, or nil
+  - `:channel-ref`: the channel that the actor needs the right to use: a channel id, an inline channel map, or nil
+  - `:users`, `:emails`: its user ids and raw email addresses
+  - `:slack`: its Slack targets, each the id of a Slack channel, or its name when it has no id
+  - `:targets`: the set of all its recipients
+  A destination is changed when no existing destination has both its id and its `:targets`."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
    [metabase.api.common :as api]
    [metabase.channel.settings :as channel.settings]
+   [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.notification.db :as notification.db]
    [metabase.permissions.core :as perms]
@@ -47,6 +53,18 @@
     @(:sandboxed-or-impersonated viewer) (= (:id viewer) (:id recipient))
     :else                                (= (:tenant_id viewer-row) (:tenant_id recipient))))
 
+(defn inactive-user-ids
+  "The ids of the deactivated users among `destinations`' `:users` that `viewer`, a value of
+  [[metabase.notification.models/current-viewer]], may see."
+  [viewer destinations]
+  (let [ids   (into #{(:id viewer)} (mapcat :users) destinations)
+        users (notification.db/users-by-id (vec ids))]
+    (into #{}
+          (keep (fn [[id user]]
+                  (when (and (not (:is_active user)) (visible-recipient? viewer (get users (:id viewer)) user))
+                    id)))
+          users)))
+
 (defenterprise validate-email-domains!
   "Check that whether `email-addresses` are allowed based on the value of the [[subscription-allowed-domains]] Setting,
   if set. This function no-ops if `subscription-allowed-domains` is unset or if we do not have a premium token with the
@@ -70,7 +88,7 @@
   rek/checks
   ^::u.rec/permission
   (actor-is-current-user []
-                         "the actor is the current user, whom the checks that read the request's user judge"
+                         "the actor is the current user: some checks judge the actor, and some judge the current user"
                          (or (and (= (:id actor) api/*current-user-id*)
                                   (= (boolean (:is_superuser actor)) (boolean api/*is-superuser?*)))
                              {:current-user-id api/*current-user-id*})))
@@ -119,10 +137,12 @@
                       (every? #(some? (get channels %)) ids)))
 
   (channel-matches-channel-type [channels-on-file]
-    "each destination that names a channel names one of the destination's channel type"
-    (let [named (filter :channel-id destinations)
-          types (rek/fetch-each notification.db/channel-types (vec (distinct (map :channel-id named))))]
-      ;; a channel that does not exist is the foreign key's to refuse
+    "each destination that the write points at a channel names one of the destination's channel type"
+    (let [target (juxt :id :channel_type :channel-id)
+          named  (remove (comp (into #{} (map target) existing-destinations) target) (filter :channel-id destinations))
+          types  (rek/fetch-each notification.db/channel-types (vec (distinct (map :channel-id named))))]
+      ;; an id with no channel gets here only from a subscription's email or Slack channel; the foreign key refuses it
+      ;; when the subscription is stored
       (every? #(let [found (get types (:channel-id %))]
                  (or (nil? found) (= (name found) (name (:channel_type %)))))
               named)))
@@ -182,9 +202,10 @@
                              (disallowed-email-problem (vec (sort added-emails))))))
 
 (def messages
-  "Translated messages for the checks of [[delivery]], by check id: each a fn of the check's failure data."
+  "Translated messages for the checks of [[delivery]] and [[emails]], by check id: each a fn of the check's failure
+  data."
   {::channels-on-file           (fn [_] (tru "Channel not found."))
-   ::channel-matches-channel-type (fn [_] (tru "The destination''s channel type does not match its channel."))
+   ::channel-matches-channel-type (fn [_] (tru "The destination''s channel type doesn''t match its channel."))
    ::slack-allowed              (fn [_] (tru "You can''t send to Slack."))
    ::recipients-visible         (fn [_] (tru "You can''t add one of these recipients."))
    ::recipients-active          (fn [_] (tru "A recipient is not an active user."))
@@ -192,3 +213,49 @@
    ::slack-configured           (fn [_] (tru "Slack is not configured."))
    ::emails-are-addresses       (fn [{:keys [not-addresses]}] (tru "Not an email address: {0}" (str/join ", " not-addresses)))
    ::email-domains-allowed      (fn [{:keys [message]}] message)})
+
+;;; ------------------------------------------------- Writing -------------------------------------------------
+
+(defn- publish-refused-update!
+  "Publish the event of a refused update of `existing`, a hydrated stored row, which the audit log records."
+  [existing]
+  (events/publish-event! :event/update-permission-failure {:user-id api/*current-user-id* :object existing}))
+
+(defn seal-write!
+  "The sealed value of `draft`, a draft of a user's write of a row of `model` over `existing`, the hydrated stored row
+  (nil on create). When a check fails, throws `(->error report)` for the failure report; when a check of the actor's
+  rights is among the failed ones, also publishes the permission-failure event, which the audit log records."
+  [draft model existing ->error]
+  (u.rec/seal-or-throw draft
+                       (fn [report]
+                         (when (u.rec/permission-failure? draft report)
+                           (if existing
+                             (publish-refused-update! existing)
+                             (events/publish-event! :event/create-permission-failure {:user-id api/*current-user-id*
+                                                                                      :model   model})))
+                         (->error report))))
+
+(defn refuse-update!
+  "Rethrow `e`, the error of an update of `existing`, when the user `may-edit?` it. Otherwise throw a 403: another error
+  would tell the user what the row holds."
+  [e existing may-edit?]
+  (when-not may-edit?
+    ;; [[seal-write!]] has published the event of a 403
+    (when-not (= 403 (:status-code (ex-data e)))
+      (publish-refused-update! existing))
+    (api/check-403 false))
+  (throw e))
+
+(defn restore-hidden-recipients
+  "`channels`, the channels of an update, with the recipients that the update's author may not see and so could not send
+  back. `(hidden channel)` gives those of a channel of `existing`, the stored channels, and `(restore channel
+  recipients)` adds them to a channel of the update. They go to the channel with the id of their own. A client may leave
+  the ids out: those of the stored channels that no id names go to the first email channel without an id, if any."
+  [channels existing hidden restore]
+  (let [named    (into #{} (keep :id) channels)
+        id->them (into {} (map (juxt :id hidden)) existing)
+        new-one  (u/seek #(and (nil? (:id %)) (= "email" (name (keyword (:channel_type %))))) channels)]
+    (for [channel channels]
+      (restore channel (if (and new-one (identical? channel new-one))
+                         (mapcat hidden (remove (comp named :id) existing))
+                         (id->them (:id channel)))))))

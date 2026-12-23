@@ -38,9 +38,10 @@
           (not (pulse.write/may-read-dashboard? (pulse.db/dashboard dashboard_id)))))))
 
 (defn- send-pulse!
-  "Send the pulse `pulse-id` to its channels `channel-ids`. When its creator cannot read its dashboard, nothing of the
-  dashboard is sent: a creator who can archive the pulse by unsubscribing is emailed that they cannot read it, and
-  otherwise the send is skipped."
+  "Send the pulse `pulse-id` to its channels `channel-ids`. When its creator is an active user who cannot read its
+  dashboard, nothing of the dashboard is sent: a creator who can archive the pulse by unsubscribing is emailed that they
+  cannot read it, and otherwise the send is skipped. The access of a deactivated creator is not checked, so the
+  pulse is sent."
   [pulse-id channel-ids]
   (tracing/with-span :tasks "task.pulse.send" {:pulse/id            pulse-id
                                                :pulse/channel-count (count channel-ids)}

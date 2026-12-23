@@ -436,7 +436,7 @@
         (testing "premise: the channel has its trigger"
           (is (= #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id])} triggers)))
         (testing "an update to a monthly schedule without a frame is refused"
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"The schedule is missing a field its type needs\."
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"The schedule doesn't fit its type\."
                                 (pulse.tu/update-pulse! {:id       pulse-id
                                                          :channels [(channel {:schedule_type :monthly :schedule_hour 8})]})))
           (testing "and changes neither the channel nor its trigger"
@@ -503,3 +503,77 @@
                             (events.tu/statement-count! #(pulse-channel/delete-pulse-channels! ids))))]
             (counted 2)
             (is (= (counted 2) (counted 6)))))))))
+
+(defn do-with-dashboard-subscription!
+  "Rasta subscribes, through the API, to a new Dashboard with one Card, by email at 9:00 each day to `recipients`, in a
+  scheduler. Calls `f` with the `:pulse-id` of the subscription, its `:channel`, as an update takes it, and
+  `:subscribe!`, which makes another subscription like it and returns the response. Every row is committed, so that
+  another connection sees it."
+  [recipients f]
+  (mt/test-helpers-set-global-values!
+    (with-send-pulse-setup!
+      (mt/with-model-cleanup [:model/Pulse]
+        (mt/with-temp [:model/Card          {card-id :id}      {}
+                       :model/Dashboard     {dashboard-id :id} {}
+                       :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id :card_id card-id}]
+          (let [channel    {:channel_type "email" :enabled true :schedule_type "daily" :schedule_hour 9 :recipients recipients}
+                subscribe! (fn []
+                             (mt/user-http-request-full-response
+                              :rasta :post "pulse"
+                              {:name         "Subscription"
+                               :dashboard_id dashboard-id
+                               :cards        [{:id                card-id
+                                               :include_csv       false
+                                               :include_xls       false
+                                               :dashboard_card_id dashcard-id}]
+                               :channels     [channel]}))
+                pulse-id   (get-in (subscribe!) [:body :id])
+                channel-id (t2/select-one-pk :model/PulseChannel :pulse_id pulse-id)]
+            (f {:pulse-id pulse-id :channel (assoc channel :id channel-id) :subscribe! subscribe!})))))))
+
+(defn- trigger-schedules
+  "The cron schedules of the send triggers of the Pulse with `pulse-id`."
+  [pulse-id]
+  (mapv :schedule (send-pulse-triggers pulse-id)))
+
+(defn- update-status!
+  "The status of Rasta's update of the subscription `pulse-id` with `body`."
+  [pulse-id body]
+  (:status (mt/user-http-request-full-response :rasta :put (str "pulse/" pulse-id) body)))
+
+(deftest new-schedule-of-disabled-channel-adds-no-trigger-test
+  (let [at-15    (fn [channel] (assoc channel :schedule_hour 15))
+        disabled (fn [channel] (assoc channel :enabled false))
+        after!   (fn [& bodies]
+                   (do-with-dashboard-subscription!
+                    [{:id (mt/user->id :rasta)}]
+                    (fn [{:keys [pulse-id channel]}]
+                      (doseq [body bodies]
+                        (is (= 200 (update-status! pulse-id (body channel)))))
+                      (assoc (into {} (t2/select-one [:model/PulseChannel :enabled :schedule_hour] :pulse_id pulse-id))
+                             :triggers (trigger-schedules pulse-id)))))]
+    (testing "control: a new schedule of an enabled channel moves its trigger"
+      (is (= {:enabled true :schedule_hour 15 :triggers ["0 0 15 * * ? *"]}
+             (after! (fn [channel] {:channels [(at-15 channel)]})))))
+    (testing "control: a channel that is disabled at its old schedule has no trigger"
+      (is (= {:enabled false :schedule_hour 9 :triggers []}
+             (after! (fn [channel] {:channels [(disabled channel)]})))))
+    (testing "a disabled channel that gets a new schedule has no trigger"
+      (is (= {:enabled false :schedule_hour 15 :triggers []}
+             (after! (fn [channel] {:channels [(disabled channel)]})
+                     (fn [channel] {:channels [(at-15 (disabled channel))]})))))
+    (testing "an archive that also gives a new schedule leaves no trigger"
+      (is (= {:enabled false :schedule_hour 15 :triggers []}
+             (after! (fn [channel] {:archived true :channels [(at-15 channel)]})))))))
+
+(deftest archive-that-names-the-channels-switches-them-test
+  (testing "an update that archives or restores a subscription and also names its channels stores them off or on to match"
+    (do-with-dashboard-subscription!
+     [{:id (mt/user->id :rasta)}]
+     (fn [{:keys [pulse-id channel]}]
+       (doseq [[archived? triggers] [[true []] [false ["0 0 9 * * ? *"]]]]
+         (testing (str "archived " archived?)
+           (is (= 200 (update-status! pulse-id {:archived archived? :channels [(assoc channel :enabled archived?)]})))
+           (is (= {:enabled (not archived?) :triggers triggers}
+                  {:enabled  (t2/select-one-fn :enabled :model/PulseChannel :pulse_id pulse-id)
+                   :triggers (trigger-schedules pulse-id)}))))))))

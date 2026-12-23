@@ -3,8 +3,8 @@
    the notification API's `notification/card` payload. The tool's own work is translating the
    agent-facing vocabulary into the notification shape — a ScheduleMap compiled to cron (agents
    never author cron), a channel plus recipients compiled to one handler, a condition compiled to
-   `send_condition`/`send_once` — and then handing the assembled notification to the same
-   create/update fns the REST endpoints call, so permission enforcement is inherited.
+   `send_condition`/`send_once`. The checks of the notification write that the tool seals enforce
+   permissions; the create/update fns that the REST endpoints call then store it.
 
    Update is a patch, but the notification update spec is not: it deletes the subscription and
    handler rows a body omits. So every update reads the stored notification first and writes it
@@ -34,7 +34,6 @@
    [metabase.notification.write :as notification.write]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -107,6 +106,11 @@
       (contains? failed ::notification.write/goal-line)
       (common/teaching-error (goal-line-message (data ::notification.write/goal-line)))
 
+      (contains? failed ::delivery/recipients-visible)
+      (common/teaching-error
+       (message/msg ["You can't add these users as recipients: %s. Use only user ids from the people list."]
+                    (common/list-message (sort (:hidden (data ::delivery/recipients-visible))))))
+
       (contains? failed ::delivery/recipients-active)
       (common/teaching-error
        (mcp.recipients/inactive-user-message (first (sort (:inactive (data ::delivery/recipients-active))))))
@@ -135,7 +139,7 @@
                         "Slack in Metabase settings, or use channel \"email\".")])))
   (let [channel (or (channel.settings/find-cached-slack-channel-or-username slack-channel)
                     (common/throw-teaching-error
-                     (message/msg ["No Slack channel or user named %s — pass a channel name like \"#data-team\"."]
+                     (message/msg ["Metabase can't see a Slack channel or user named %s — check the name, or invite the Metabase Slack app to the channel."]
                                   slack-channel)))]
     {:type    :notification-recipient/raw-value
      :details {:value (:display-name channel) :channel_id (:id channel)}}))
@@ -247,7 +251,7 @@
                             :subscriptions (cron-subscription schedule)
                             :handlers      [(build-handler args nil)]}
                            (notification.api/create-draft actor)
-                           (u.rec/seal-or-throw #(mcp-error % nil))
+                           (notification.write/seal! #(mcp-error % nil))
                            notification.api/create-notification!)]
     (notify-caller-of-delivery! created)
     (alert-response actor created)))
@@ -310,7 +314,7 @@
                         schedule       (assoc :subscriptions (cron-subscription schedule))
                         delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))]))
                       (notification.api/update-draft existing actor)
-                      (u.rec/seal-or-throw #(mcp-error % id))
+                      (notification.write/seal! #(mcp-error % id))
                       notification.api/update-notification!)]
       (when delivery?
         (notify-caller-of-delivery! updated))

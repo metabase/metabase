@@ -606,11 +606,11 @@
                           (tru "Mismatch detected between Dashboard''s `collection_id` ({0}) and `collection_id` ({1})"
                                coll-a coll-s)]
                          [{:collection_position 1}
-                          "A dashboard subscription cannot have a collection position."]
+                          "A dashboard subscription can't have a collection position."]
                          [{:collection_id coll-a :collection_position 1}
-                          "A dashboard subscription cannot have a collection position."]
+                          "A dashboard subscription can't have a collection position."]
                          [{:collection_id coll-s :collection_position 1}
-                          "A dashboard subscription cannot have a collection position."]]]
+                          "A dashboard subscription can't have a collection position."]]]
                   (testing (str "400 for " (pr-str collection-keys))
                     (let [pulse-name (mt/random-name)]
                       (is (= message
@@ -989,6 +989,48 @@
                               {:archived false})
         (is (t2/exists? :model/PulseChannel :id (u/the-id pc)))
         (is (t2/exists? :model/PulseChannelRecipient :id (u/the-id pcr)))))))
+
+(deftest update-without-skip-if-empty-keeps-it-test
+  (testing "PUT /api/pulse/:id leaves `skip_if_empty` as it is when the request does not hold it"
+    (doseq [skip?               [false true]
+            [archived? request] [[false {:archived true}]
+                                 [true  {:archived false}]
+                                 [false {:name "New name"}]]]
+      (testing (pr-str {:stored {:skip_if_empty skip?, :archived archived?}, :request request})
+        (mt/with-temp [:model/Dashboard             {dashboard-id :id} {}
+                       :model/Pulse                 {pulse-id :id}     {:name          "Old name"
+                                                                        :creator_id    (mt/user->id :rasta)
+                                                                        :dashboard_id  dashboard-id
+                                                                        :skip_if_empty skip?
+                                                                        :archived      archived?}
+                       :model/PulseChannel          {channel-id :id}   (assoc pulse-channel-email-default
+                                                                              :pulse_id pulse-id
+                                                                              :enabled  (not archived?))
+                       :model/PulseChannelRecipient _                  {:pulse_channel_id channel-id
+                                                                        :user_id          (mt/user->id :rasta)}]
+          (mt/user-http-request :rasta :put 200 (str "pulse/" pulse-id) request)
+          (is (= (merge {:name "Old name", :archived archived?, :skip_if_empty skip?} request)
+                 (into {} (t2/select-one [:model/Pulse :name :archived :skip_if_empty] :id pulse-id)))))))))
+
+(deftest rename-leaves-archived-subscription-archived-test
+  (testing "PUT /api/pulse/:id with a new name leaves an archived subscription archived"
+    (doseq [request [{:name "New name", :archived true}
+                     {:name "New name"}]]
+      (testing (pr-str request)
+        (mt/with-temp [:model/Dashboard             {dashboard-id :id} {}
+                       :model/Pulse                 {pulse-id :id}     {:name         "Old name"
+                                                                        :creator_id   (mt/user->id :rasta)
+                                                                        :dashboard_id dashboard-id
+                                                                        :archived     true}
+                       :model/PulseChannel          {channel-id :id}   (assoc pulse-channel-email-default
+                                                                              :pulse_id pulse-id
+                                                                              :enabled  false)
+                       :model/PulseChannelRecipient _                  {:pulse_channel_id channel-id
+                                                                        :user_id          (mt/user->id :rasta)}]
+          (mt/user-http-request :rasta :put 200 (str "pulse/" pulse-id) request)
+          (is (= {:name "New name", :archived true, :channel-enabled false}
+                 (assoc (into {} (t2/select-one [:model/Pulse :name :archived] :id pulse-id))
+                        :channel-enabled (t2/select-one-fn :enabled :model/PulseChannel :id channel-id)))))))))
 
 (deftest update-channels-no-op-test
   (testing "PUT /api/pulse/:id"
@@ -1532,6 +1574,35 @@
                         :recipient-type nil}
                        (mt/summarize-multipart-single-email (-> channel-messages :channel/email first) #"Unsaved Subscription Test" #"Unsubscribe")))))))))))
 
+(deftest send-test-pulse-recipient-without-id-or-email-test
+  (testing "POST /api/pulse/test refuses a channel whose recipients name nobody"
+    (mt/with-temp [:model/Dashboard {dashboard-id :id} {}
+                   :model/Card      card               {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
+      (let [rasta      {:id (mt/user->id :rasta), :email "rasta@metabase.com"}
+            test-send! (fn [recipients]
+                         (let [status   (volatile! nil)
+                               messages (pulse.test-util/with-captured-channel-send-messages!
+                                          (vreset! status
+                                                   (:status (mt/user-http-request-full-response
+                                                             :rasta :post "pulse/test"
+                                                             {:name         "Test send"
+                                                              :dashboard_id dashboard-id
+                                                              :cards        [{:id                (:id card)
+                                                                              :include_csv       false
+                                                                              :include_xls       false
+                                                                              :dashboard_card_id nil}]
+                                                              :channels     [(assoc daily-email-channel
+                                                                                    :recipients recipients)]}))))]
+                           {:status @status, :sent-to (into #{} (mapcat :recipients) (:channel/email messages))}))
+            sent       {:status 200, :sent-to #{"rasta@metabase.com"}}
+            refused    {:status 400, :sent-to #{}}]
+        (testing "a valid recipient"
+          (is (= sent (test-send! [rasta]))))
+        (testing "no recipient"
+          (is (= refused (test-send! []))))
+        (testing "a recipient with no id and no email"
+          (is (= refused (test-send! [{}]))))))))
+
 (deftest send-test-pulse-requires-dashboard-read-access-test
   (mt/with-non-admin-groups-no-root-collection-perms
     (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Confidential dashboard"}
@@ -1854,6 +1925,29 @@
           (is (some #(= pulse-id (:id %)) (mt/user-http-request :rasta :get 200 "pulse?creator_or_recipient=true")))
           (is (nil? (mt/user-http-request :rasta :delete 204 (str "pulse/" pulse-id "/subscription")))))))))
 
+(deftest unsubscribe-from-any-stored-monthly-schedule-test
+  (testing "DELETE /api/pulse/:id/subscription removes the last recipient whatever the stored monthly schedule holds"
+    (doseq [schedule [{:schedule_frame "mid", :schedule_day nil}
+                      {:schedule_frame "first", :schedule_day "mon"}
+                      {:schedule_frame "mid", :schedule_day "mon"}]]
+      (testing (pr-str schedule)
+        (mt/with-temp [:model/Dashboard             {dashboard-id :id} {}
+                       :model/Pulse                 {pulse-id :id}     {:creator_id   (mt/user->id :crowberto)
+                                                                        :dashboard_id dashboard-id}
+                       :model/PulseChannel          {channel-id :id}   (-> daily-email-channel
+                                                                           (dissoc :recipients)
+                                                                           (assoc :pulse_id pulse-id))
+                       :model/PulseChannelRecipient _                  {:pulse_channel_id channel-id
+                                                                        :user_id          (mt/user->id :rasta)}]
+          ;; written by table name: the model refuses a weekday beside the 15th
+          (t2/update! (t2/table-name :model/PulseChannel) :toucan/pk channel-id (assoc schedule :schedule_type "monthly"))
+          (is (= {:status 204, :recipient? false}
+                 {:status     (:status (mt/user-http-request-full-response
+                                        :rasta :delete (str "pulse/" pulse-id "/subscription")))
+                  :recipient? (t2/exists? :model/PulseChannelRecipient
+                                          :pulse_channel_id channel-id
+                                          :user_id          (mt/user->id :rasta))})))))))
+
 (deftest pulse-slack-channel-persists-channel-id-test
   (testing "PUT /api/pulse persists the immutable Slack channel_id alongside the channel display name (#...)"
     (notification.tu/with-slack-channels ["#work"]
@@ -1931,10 +2025,7 @@
       (is (true? (:archived (mt/user-http-request :crowberto :put 200 (str "pulse/" pulse-id) {:archived true})))))))
 
 (deftest update-draft-validates-cards-test
-  (testing "I3: a non-coercible :cards ref is a clean 400, not a 500. `update-draft` is
-            called directly (e.g. from the agent API), not only through the PUT endpoint whose schema coerces
-            :cards, so it must reject a bad ref with a :status-code before `card->ref`'s u/the-id throws a
-            status-less error that surfaces as a 500."
+  (testing "`update-draft`, called directly, refuses a :cards entry that is not a card reference with a 400"
     (mt/with-temp [:model/Pulse {pulse-id :id} {}]
       (mt/with-current-user (mt/user->id :crowberto)
         (doseq [bad [["not-a-card-ref"] [{:not "a card"}] [42.5]]]

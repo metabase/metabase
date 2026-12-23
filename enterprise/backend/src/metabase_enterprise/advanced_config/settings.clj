@@ -17,8 +17,8 @@
   (deferred-tru
    (str "Allowed email address domain(s) for Dashboard Subscriptions and Alerts. "
         "To specify multiple domains, separate each domain with a comma, with no space in between. "
-        "To allow all domains, leave the field empty. Existing subscriptions and alerts stop sending to addresses "
-        "outside these domains."))
+        "To allow all domains, leave the field empty. People with a Metabase account can receive Subscriptions and "
+        "Alerts at any address. Existing Subscriptions and Alerts skip every other address outside these domains."))
   :encryption :when-encryption-key-set
   :visibility :settings-manager
   :export?    true

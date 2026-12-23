@@ -10,10 +10,9 @@
    The tool speaks one delivery target at a time — a channel type, a schedule, and a recipient
    list — while a Pulse is a list of channels. Writes therefore patch the one channel of the
    named type and leave the others alone, so a subscription the app created with both email and
-   Slack survives an edit here. Permission enforcement
-   comes from the checks of the subscription write the tool seals; transactionality and event publishing come from
-   [[metabase.pulse.api/create-pulse!]] and [[metabase.pulse.api/update-pulse!]], the same functions the REST
-   endpoints call."
+   Slack survives an edit here. The checks of the subscription write that the tool seals enforce
+   permissions. [[metabase.pulse.api/create-pulse!]] and [[metabase.pulse.api/update-pulse!]]
+   store it in a transaction and publish the events."
   (:require
    [clojure.string :as str]
    [medley.core :as m]
@@ -37,7 +36,6 @@
    [metabase.pulse.core :as pulse]
    [metabase.pulse.write :as pulse.write]
    [metabase.util :as u]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -212,6 +210,11 @@
        (message/msg [(str "An empty recipients list would deliver this subscription to nobody — pass at least one "
                           "user id or email address, or omit recipients to leave the current recipients alone.")]))
 
+      (contains? failed ::delivery/recipients-visible)
+      (common/teaching-error
+       (message/msg ["You can't add these users as recipients: %s. Use only user ids from the people list."]
+                    (common/list-message (sort (:hidden (data ::delivery/recipients-visible))))))
+
       (contains? failed ::delivery/recipients-active)
       (common/teaching-error
        (mcp.recipients/inactive-user-message (first (sort (:inactive (data ::delivery/recipients-active))))))
@@ -264,7 +267,7 @@
          :skip_if_empty (boolean skip_if_empty)
          :parameters    (subscription-parameters parameters)}
         (pulse.api/create-draft actor)
-        (u.rec/seal-or-throw #(mcp-error % nil))
+        (pulse.write/seal! #(mcp-error % nil))
         pulse.api/create-pulse!)))
 
 ;;; -------------------------------------------------- Update ------------------------------------------------------
@@ -324,7 +327,7 @@
        (message/msg [(str "Nothing to update — pass at least one of schedule, channel, "
                           "slack_channel, recipients, parameters, skip_if_empty, or archived.")])))
     (-> (pulse.api/update-draft subscription updates actor)
-        (u.rec/seal-or-throw #(mcp-error % id-or-eid))
+        (pulse.write/seal! #(mcp-error % id-or-eid))
         pulse.api/update-pulse!)))
 
 ;;; -------------------------------------------------- Schema ------------------------------------------------------

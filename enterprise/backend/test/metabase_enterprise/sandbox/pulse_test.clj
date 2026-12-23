@@ -13,7 +13,6 @@
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.util :as perms-util]
-   [metabase.pulse.api.pulse :as api.pulse]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.send :as pulse.send]
    [metabase.query-processor.test :as qp]
@@ -42,6 +41,15 @@
     (mt/with-temporary-setting-values [email-from-address "metamailman@metabase.com"]
       (let [pulse (models.pulse/retrieve-pulse pulse)]
         (-> (notification.payload.execute/execute-card (:creator_id pulse) (-> pulse :cards first :id)) :result)))))
+
+(defn- email-recipient-ids
+  "The sorted ids of the users among the recipients of the email channel of the Pulse `pulse-id`."
+  [pulse-id]
+  (->> (:channels (models.pulse/retrieve-notification pulse-id))
+       (u/seek (comp #{:email} keyword :channel_type))
+       :recipients
+       (map :id)
+       sort))
 
 (defn- latest-run-id
   [dashboard-id]
@@ -370,14 +378,14 @@
                                 {:channels [(assoc pc :recipients [{:id (mt/user->id :rasta)}])]}))
         ;; Check that both Rasta and Crowberto are still recipients
         (is (= (sort [(mt/user->id :rasta) (mt/user->id :crowberto)])
-               (->> (#'api.pulse/email-channel (models.pulse/retrieve-notification pulse-id)) :recipients (map :id) sort)))
+               (email-recipient-ids pulse-id)))
         (mt/with-dynamic-fn-redefs [perms-util/sandboxed-or-impersonated-user? (constantly false)]
           ;; Rasta, a non-sandboxed user, updates the pulse, but does not include Crowberto in the recipients list
           (mt/user-http-request :rasta :put 200 (format "pulse/%d" pulse-id)
                                 {:channels [(assoc pc :recipients [{:id (mt/user->id :rasta)}])]})
           ;; Crowberto should now be removed as a recipient
           (is (= [(mt/user->id :rasta)]
-                 (->> (#'api.pulse/email-channel (models.pulse/retrieve-notification pulse-id)) :recipients (map :id) sort))))))))
+                 (email-recipient-ids pulse-id))))))))
 
 (defn- named-recipients
   "The user ids and raw addresses among the recipients of `pulse`'s channels."

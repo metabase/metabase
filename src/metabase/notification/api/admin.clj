@@ -424,9 +424,8 @@
                         {:creator_id creator-id})))
 
 (defn- bulk-update!
-  "Apply `update-map` to all card-type notifications in `ids` in a single SQL update. Returns the
-  hydrated before-state so the caller can drive post-commit side effects via
-  [[notification-api/publish-notification-updates!]]."
+  "Apply `update-map` to all card-type notifications in `ids`. Returns their hydrated state from before the update.
+  Throws a 400, and changes nothing, when `update-map` names a creator who fails a check for one of them."
   [update-map ids]
   ;; Guard empty `ids`: `[:in :id []]` is degenerate SQL, and there's nothing to select/update or
   ;; publish side effects for. (The endpoint schema also enforces `:min 1`.)
@@ -442,11 +441,10 @@
       before)))
 
 (api.macros/defendpoint :post "/bulk" :- ::bulk-response
-  "Bulk-archive or -change-creator a set of notifications. The per-notification `:active` flip goes
-  through `:model/Notification`'s `before-update` hook, which creates / tears down the Quartz
-  triggers. Recipient emails and `:event/notification-update` audit events are
-  published via the shared [[notification-api/publish-notification-updates!]] helper so this
-  endpoint's side-effect contract can't drift from `PUT /api/notification/:id`."
+  "Archive a set of card notifications, or give all of them another creator. Only an admin may.
+  `creator_id` must be an active user who can view the question of each of the notifications. Otherwise the answer is a
+  400, and no notification changes. Archiving removes the send triggers of the notifications. Sends the emails and
+  publishes the `:event/notification-update` events that `PUT /api/notification/:id` does."
   [_route _query
    {:keys [notification_ids action creator_id]} :-
    [:map {:closed true}

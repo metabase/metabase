@@ -5,6 +5,7 @@
    [metabase.pulse.events :as pulse.events]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
@@ -57,3 +58,44 @@
     (let [unbatched (sync-statement-count! 5)]
       (mt/with-partition-size 2
         (is (< unbatched (sync-statement-count! 5)))))))
+
+(defn- save-blank-named-dashboard!
+  "Save a new description of a dashboard whose stored name is blank, through the API. When `subscription-name` is not nil,
+  the dashboard has a subscription of that name. Returns the response's `:status` and its `:message` when it is an error,
+  the stored `:description`, and the `:subscription` name stored after the save."
+  [subscription-name]
+  (mt/with-temp [:model/Dashboard {dashboard-id :id} {}
+                 :model/Pulse     {pulse-id :id}     {:dashboard_id (when subscription-name dashboard-id)
+                                                      :name         (or subscription-name "Not of this dashboard")}]
+    ;; the API refuses a blank name
+    (t2/query-one {:update :report_dashboard :set {:name " "} :where [:= :id dashboard-id]})
+    ;; no function schema is enforced in production
+    (let [{:keys [status body]} (mu/disable-enforcement
+                                  (mt/user-http-request-full-response
+                                   :crowberto :put (str "dashboard/" dashboard-id) {:description "Saved"}))]
+      (cond-> {:status       status
+               :description  (t2/select-one-fn :description :model/Dashboard :id dashboard-id)
+               :subscription (t2/select-one-fn :name :model/Pulse :id pulse-id)}
+        (not= 200 status) (assoc :message (:message body))))))
+
+(deftest dashboard-with-blank-stored-name-can-be-saved-test
+  (testing "control: a dashboard with a blank stored name and no subscription can be saved"
+    (is (= {:status 200 :description "Saved" :subscription "Not of this dashboard"}
+           (save-blank-named-dashboard! nil))))
+  (testing "a dashboard with a blank stored name can be saved when its subscription has another name, which stays"
+    (is (= {:status 200 :description "Saved" :subscription "Weekly report"}
+           (save-blank-named-dashboard! "Weekly report")))))
+
+(deftest failed-dashboard-sync-does-not-fail-the-dashboard-save-test
+  (testing "a question added to a dashboard with a blank stored name is saved, and is added to its subscription, whose
+            name stays"
+    (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name " "}
+                   :model/Card      {card-id :id}      {}
+                   :model/Pulse     {pulse-id :id}     {:dashboard_id dashboard-id :name "Weekly report"}]
+      ;; no function schema is enforced in production
+      (is (= 200 (:status (mu/disable-enforcement
+                            (mt/user-http-request-full-response
+                             :crowberto :put (str "dashboard/" dashboard-id)
+                             {:dashcards [{:id -1 :card_id card-id :row 0 :col 0 :size_x 4 :size_y 4}]})))))
+      (is (= "Weekly report" (t2/select-one-fn :name :model/Pulse :id pulse-id)))
+      (is (= [card-id] (t2/select-fn-vec :card_id :model/PulseCard :pulse_id pulse-id))))))

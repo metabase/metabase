@@ -19,6 +19,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.resolution :as models.resolution]
    [metabase.models.spec-test-util :as spec-test-util]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.permissions.settings :as permissions.settings]
@@ -120,6 +121,27 @@
                     (is (= [] (logged-by insert!)))
                     (is (t2/exists? :model/Pulse :name "keyless"))
                     (is (= 1 (count (messages))))))))))))))
+
+(deftest update-of-an-alerts-parts-is-in-the-change-log-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:change-log}
+      (testing "an update of an alert logs the subscription it changes and the recipient it adds"
+        (notification.tu/with-card-notification
+          [{id :id [subscription] :subscriptions [handler] :handlers :as alert}
+           {:subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 9 * * ? *"}]
+            :handlers      [{:channel_type :channel/email
+                             :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}]
+          (let [rows (logged-by #(notification.tu/update-notification!
+                                  id
+                                  (-> alert
+                                      (assoc-in [:subscriptions 0 :cron_schedule] "0 0 10 * * ? *")
+                                      (update-in [:handlers 0 :recipients] conj
+                                                 {:type :notification-recipient/user :user_id (mt/user->id :rasta)}))))]
+            (is (= #{["notification_subscription" (:id subscription) "update"]
+                     ["notification_recipient"
+                      (t2/select-one-pk :model/NotificationRecipient :notification_handler_id (:id handler) :user_id (mt/user->id :rasta))
+                      "insert"]}
+                   (set rows)))))))))
 
 (deftest event-with-more-rows-than-one-batch-is-logged-completely-test
   (when config/ee-available?

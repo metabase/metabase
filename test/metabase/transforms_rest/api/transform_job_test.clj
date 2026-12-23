@@ -209,6 +209,14 @@
                    (mt/user-http-request :crowberto :put 400 (str "transform-job/" job-id) {:schedule "* * * * * ?"})))
             (is (= "0 * * * * ?" (stored-schedule job-id)))))))))
 
+(deftest update-with-the-stored-schedule-test
+  (testing "PUT /api/transform-job/:id accepts the stored schedule sent back, whatever it is, and checks any other"
+    (mt/with-premium-features #{:transforms-basic}
+      (mt/with-temp [:model/TransformJob {job-id :id} {:schedule "* * * * * ?" :active false}]
+        (let [put! (fn [status body] (mt/user-http-request :crowberto :put status (str "transform-job/" job-id) body))]
+          (is (=? {:name "Renamed"} (put! 200 {:name "Renamed" :schedule "* * * * * ?"})))
+          (is (= "The schedule fires more than once a minute." (put! 400 {:schedule "*/2 * * * * ?"}))))))))
+
 (deftest update-job-active-test
   (testing "PUT /api/transform-job/:id can toggle the active flag"
     (mt/with-premium-features #{:advanced-permissions :transforms-basic}

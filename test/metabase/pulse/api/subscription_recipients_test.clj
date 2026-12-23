@@ -15,9 +15,10 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private unfiltered-message
-  (str "A response held recipients of a dashboard subscription that were not filtered for the reader. This is a bug "
-       "in the code that built the response, not in the request: that code must get the subscription from "
-       "metabase.pulse.models.pulse/maybe-filter-pulses-recipients."))
+  (str "Recipients of a dashboard subscription reached the JSON encoder or a response without being filtered for the "
+       "reader. This is a bug in Metabase's code, not in the request. A response must get the subscription from "
+       "metabase.pulse.models.pulse/maybe-filter-pulses-recipients. A log or a task history must leave the recipients "
+       "out."))
 
 (defn- refusal
   "The message and status code of what `thunk` throws, or :no-throw."

@@ -5,6 +5,10 @@
    [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rek]))
 
+(def ^:private schedule-message
+  (str "The schedule doesn't fit its type. A daily schedule needs an hour. A weekly schedule needs an hour and a day. "
+       "A monthly schedule needs an hour and a frame, and takes no day when the frame is \"mid\"."))
+
 (defn- passes? [draft]
   (true? (rek/check draft rek/every)))
 
@@ -64,7 +68,7 @@
         (is (= 400 status))
         (is (re-find #"schedule_type" message))))
     (testing "the schedule has the fields its type needs"
-      (is (= [400 "The schedule is missing a field its type needs."] (refusal (with :schedule_type "weekly"))))
+      (is (= [400 schedule-message] (refusal (with :schedule_type "weekly"))))
       (is (nil? (refusal (assoc pulse :channels [(assoc channel :schedule_type "weekly" :schedule_day "mon")])))))))
 
 (deftest ^:parallel only-a-channel-that-allows-recipients-holds-them-test
@@ -97,7 +101,7 @@
                         {:schedule_type "monthly" :schedule_hour 8}
                         {:schedule_type "monthly" :schedule_hour 8 :schedule_frame "mid" :schedule_day "mon"}]]
         (testing (pr-str schedule)
-          (is (= [400 "The schedule is missing a field its type needs."] (refusal (pulse schedule)))))))
+          (is (= [400 schedule-message] (refusal (pulse schedule)))))))
     (testing "an hour past the end of the day"
       (let [[status message] (refusal (pulse {:schedule_type "daily" :schedule_hour 24}))]
         (is (= 400 status))

@@ -1,6 +1,7 @@
 (ns metabase-enterprise.advanced-permissions.models.permissions.data-permissions-test
   (:require
    [clojure.test :refer :all]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -218,3 +219,39 @@
                                                                       (format "dashboard/%d/query_metadata" dashboard-id)))
                               :pulses         (warm-statement-count #(mt/user-http-request :rasta :get 200 "pulse"))}))]
               (is (= (counts 10) (counts 40))))))))))
+
+(deftest ^:synchronized subscription-create-statement-count-test
+  (testing "POST /api/pulse by a person who is not an admin costs as many statements for 2 Cards as for 6"
+    (mt/with-premium-features #{:advanced-permissions}
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                       :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}
+                       :model/Collection                 {coll-id :id}  {}
+                       :model/Dashboard                  {dash-id :id}  {:collection_id coll-id}]
+          (perms/grant-collection-readwrite-permissions! (perms/all-users-group) coll-id)
+          (mt/with-fake-inbox
+            (mt/with-model-cleanup [:model/Database :model/Card :model/Pulse]
+              (let [two-cards  (cards-on-own-tables! 1 group-id coll-id)
+                    six-cards  (cards-on-own-tables! 3 group-id coll-id)
+                    create!    (fn [card-ids attached?]
+                                 (mt/user-http-request :rasta :post 200 "pulse"
+                                                       {:name         "A subscription"
+                                                        :dashboard_id dash-id
+                                                        :cards        (for [card-id card-ids]
+                                                                        {:id                card-id
+                                                                         :include_csv       attached?
+                                                                         :include_xls       false
+                                                                         :dashboard_card_id nil})
+                                                        :channels     [{:enabled       true
+                                                                        :channel_type  "email"
+                                                                        :schedule_type "daily"
+                                                                        :schedule_hour 9
+                                                                        :recipients    [{:id (mt/user->id :rasta)}]}]}))
+                    statements (fn [card-ids attached?]
+                                 (create! card-ids attached?)
+                                 (events.tu/real-statement-count!
+                                  #(events.tu/without-delivery (create! card-ids attached?))))]
+                (testing "without attachments"
+                  (is (= (statements two-cards false) (statements six-cards false))))
+                (testing "with each Card attached as a file"
+                  (is (= (statements two-cards true) (statements six-cards true))))))))))))

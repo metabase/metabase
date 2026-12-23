@@ -534,7 +534,7 @@
   (let [context (cond-> (assoc (common-context) :logoHeader true)
                   (not disable-links?) (assoc :unsubscribeUrl (urls/subscription-unsubscribe-url pulse-id)))
         result  (send-email-with-logo!
-                 {:subject      (trs "You are subscribed to a dashboard you cannot read")
+                 {:subject      (trs "You are subscribed to a dashboard you can''t read")
                   :recipients   [email]
                   :message-type :html
                   :message      (channel.template/render "unreadable_dashboard_subscription" context)})]

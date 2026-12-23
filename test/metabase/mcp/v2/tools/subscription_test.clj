@@ -310,7 +310,7 @@
                                                       :recipients   ["data-team"]}))))))
         (testing "a user id nobody has — named as the id it is, rather than surfacing as the FK
                   violation the insert would otherwise be"
-          (is (re-find #"No active user with id 13371337"
+          (is (re-find #"User 13371337 is not active"
                        (tool-error (call-tool! :crowberto v2.tu/all-scopes
                                                (wire {:method       "create"
                                                       :dashboard_id dash-id

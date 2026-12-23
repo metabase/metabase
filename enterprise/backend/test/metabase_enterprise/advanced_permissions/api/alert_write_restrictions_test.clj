@@ -8,6 +8,8 @@
    [metabase-enterprise.test :as met]
    [metabase.api-scope.core :as api-scope]
    [metabase.channel.settings :as channel.settings]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.alert :as tools.alert]
@@ -15,6 +17,7 @@
    [metabase.metabot.tools.create-alert :as tools.create-alert]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.notification.core :as notification]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.test :as mt]
@@ -63,7 +66,8 @@
       0)))
 
 (def ^:private fake-slack-channels
-  {:channels [{:display-name "#data-team" :name "data-team" :id "C123"}]})
+  {:channels [{:display-name "#data-team" :name "data-team" :id "C123"}
+              {:display-name "#finance" :name "finance" :id "C456"}]})
 
 (defmacro ^:private with-slack
   [& body]
@@ -198,6 +202,73 @@
         (testing "premise: the tenant user is not served the Slack channel type"
           (is (not (contains? (:channels (mt/user-http-request alice-id :get 200 "pulse/form_input")) :slack))))
         (check-every-path-refuses-slack! alice-id card-id)))))
+
+(defn- alert-owned-by!
+  "Create an alert on `card-id` with `handlers` as an admin, make `owner-id` its creator, and return its id."
+  [owner-id card-id handlers]
+  (let [{id :id} (mt/user-http-request :crowberto :post 200 "notification" (alert-body card-id handlers))]
+    (mt/user-http-request :crowberto :post 200 "notification/admin/bulk"
+                          {:notification_ids [id] :action "change-creator" :creator_id owner-id})
+    id))
+
+(defn- put-answer
+  "The answer to `user`'s `PUT` of alert `id` with `body`: the status, and the body of a refusal."
+  [user id body]
+  (let [response (mt/user-http-request-full-response user :put (format "notification/%d" id) body)]
+    (select-keys response (if (= 200 (:status response)) [:status] [:status :body]))))
+
+(defn- venues-count-query []
+  (let [mp (mt/metadata-provider)]
+    (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))))
+
+(defn- slack-targets-of-next-send!
+  "The Slack channels that alert `id` posts to when `user` sends it now."
+  [user id]
+  (->> (notification.tu/with-captured-channel-send!
+         (mt/user-http-request user :post 200 (format "notification/%d/send" id) {}))
+       :channel/slack
+       (map :channel)
+       set))
+
+(defn- check-stored-slack-target-is-kept!
+  "Assert that `user-id`, who can read `card-id` and may add no Slack target, cannot change the Slack target of an
+  alert they own, by its name or by its id."
+  [user-id card-id]
+  (with-slack
+    (let [stored      {:value "#data-team" :channel_id "C123"}
+          id          (alert-owned-by! user-id card-id [(assoc-in slack-handler [:recipients 0 :details] stored)])
+          put-target! (fn [details]
+                        (let [with-details (partial mapv #(assoc % :details details))]
+                          (:status (put-answer user-id id (put-body user-id id
+                                                                    (partial mapv #(update % :recipients with-details)))))))]
+      (testing "control: the alert posts to the stored channel, and an update that keeps the target is accepted"
+        (is (= #{"C123"} (slack-targets-of-next-send! user-id id)))
+        (is (= 200 (put-target! stored))))
+      (testing "control: an update to another name is refused"
+        (is (= 403 (put-target! {:value "#finance" :channel_id "C456"}))))
+      (testing "an update to another channel_id under the stored name is refused"
+        (is (= 403 (put-target! (assoc stored :channel_id "C456")))))
+      (testing "the next send goes to the stored channel"
+        (is (= #{"C123"} (slack-targets-of-next-send! user-id id)))))))
+
+(deftest tenant-user-cannot-change-stored-slack-channel-test
+  (testing "A tenant user cannot point the Slack destination of their alert at another channel"
+    (mt/with-model-cleanup [:model/Notification]
+      (with-two-tenants [{:keys [alice-id card-id]}]
+        (mt/with-restored-data-perms-for-group! (:id (perms/all-external-users-group))
+          (perms/set-database-permission! (perms/all-external-users-group) (mt/id) :perms/view-data :unrestricted)
+          (perms/set-database-permission! (perms/all-external-users-group) (mt/id) :perms/create-queries :query-builder)
+          (mt/with-temp [:model/Card {card-id :id} {:collection_id (t2/select-one-fn :collection_id :model/Card :id card-id)
+                                                    :dataset_query (venues-count-query)}]
+            (check-stored-slack-target-is-kept! alice-id card-id)))))))
+
+(deftest sandboxed-user-cannot-change-stored-slack-channel-test
+  (testing "A sandboxed user cannot point the Slack destination of their alert at another channel"
+    (mt/with-model-cleanup [:model/Notification]
+      (met/with-gtaps! {:gtaps {:venues {}}}
+        (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id (mt/user->id :rasta))
+                                                  :dataset_query (venues-count-query)}]
+          (check-stored-slack-target-is-kept! (mt/user->id :rasta) card-id))))))
 
 ;;; ------------------------------------------------ recipient visibility -----------------------------------------------
 
@@ -495,7 +566,57 @@
                       missing (answer-for 2147483000)]
                   (testing "premise: a tenant user is hidden from Rasta, who has no tenant"
                     (is (refused? hidden) (pr-str hidden)))
-                  (testing "a missing user id"
-                    (is (= hidden missing))))))
+                  (testing "a missing user id, apart from the id that the request gave"
+                    (is (= (str/replace (pr-str hidden) (str bob-id) "2147483000")
+                           (pr-str missing)))))))
             (testing "control: an inactive user Rasta may see"
               (is (= 400 (:status (post-alert-with-recipient card-id inactive-id)))))))))))
+
+(defn- do-with-hidden-recipient-alert!
+  "Call `f` with an alert that Alice created and an admin added Bob to. Alice may see neither Bob nor Carol, of another
+  tenant; Carol is not a recipient. `f` gets `{:id .. :handler-id .. :card-id .. :alice-id .. :bob-id .. :carol-id ..}`."
+  [f]
+  (mt/with-model-cleanup [:model/Notification]
+    (with-two-tenants [{:keys [alice-id bob-id card-id]}]
+      (mt/with-temp [:model/User {carol-id :id} {:tenant_id (t2/select-one-fn :tenant_id :model/User :id bob-id)}]
+        (let [{id :id} (mt/user-http-request alice-id :post 200 "notification"
+                                             (alert-body card-id [(email-handler (user-recipient alice-id))]))]
+          (mt/user-http-request :crowberto :put 200 (format "notification/%d" id)
+                                (put-body :crowberto id (partial mapv #(update % :recipients conj (user-recipient bob-id)))))
+          (testing "premise: Bob is stored as a recipient, and Alice is shown only herself"
+            (is (= #{alice-id bob-id} (stored-recipient-user-ids id)))
+            (is (= #{alice-id} (recipient-user-ids (mt/user-http-request alice-id :get 200 (format "notification/%d" id))))))
+          (f {:id         id
+              :handler-id (t2/select-one-pk :model/NotificationHandler :notification_id id)
+              :card-id    card-id
+              :alice-id   alice-id
+              :bob-id     bob-id
+              :carol-id   carol-id}))))))
+
+(deftest update-by-a-stranger-gets-one-answer-test
+  (testing "PUT /api/notification/:id by a user who may neither read nor edit the alert gets the same answer whether a
+            user the request names is a recipient or not"
+    (do-with-hidden-recipient-alert!
+     (fn [{:keys [id handler-id card-id alice-id bob-id carol-id]}]
+       (let [put-recipient! (fn [user recipient-id]
+                              (put-answer user id (alert-body card-id [(assoc (email-handler (user-recipient recipient-id))
+                                                                              :id handler-id)])))]
+         (testing "premise: Rasta may not read the alert"
+           (mt/user-http-request :rasta :get 403 (format "notification/%d" id)))
+         (testing "control: the same request succeeds for the alert's creator"
+           (is (= {:status 200} (put-recipient! alice-id alice-id))))
+         (testing "control: a request that names only Rasta is a plain 403"
+           (is (= {:status 403 :body "You don't have permissions to do that."}
+                  (put-recipient! :rasta (mt/user->id :rasta)))))
+         (is (= (put-recipient! :rasta bob-id)
+                (put-recipient! :rasta carol-id))))))))
+
+(deftest alert-update-without-handler-id-keeps-hidden-recipients-test
+  (testing "An update that sends the email destination back without its id keeps the recipients the writer may not see"
+    (do-with-hidden-recipient-alert!
+     (fn [{:keys [id alice-id bob-id]}]
+       (testing "control: with the id of the destination"
+         (is (= {:status 200} (put-answer alice-id id (put-body alice-id id identity))))
+         (is (= #{alice-id bob-id} (stored-recipient-user-ids id))))
+       (is (= {:status 200} (put-answer alice-id id (put-body alice-id id (partial mapv #(dissoc % :id))))))
+       (is (= #{alice-id bob-id} (stored-recipient-user-ids id)))))))

@@ -108,7 +108,7 @@
 (mu/defn cards-by-id
   "A map of ID to Card for `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (t2/select-fn->fn :id identity :model/Card :id [:in card-ids]))
+  (app-db/select-batched-map #(t2/select-fn->fn :id identity :model/Card :id [:in %]) card-ids))
 
 (mu/defn dashboard-rows-by-id
   "A map of ID to Dashboard for `dashboard-ids`."
@@ -468,11 +468,6 @@
                                                        (change-log/log-rows! :model/PulseChannelRecipient :delete :id [:in (vec chunk)])
                                                        #_{:clj-kondo/ignore [:metabase/change-log-raw-write]} ; logged on the line above
                                                        (t2/delete! (t2/table-name :model/PulseChannelRecipient) :id [:in (vec chunk)])) recipient-ids)))
-
-(mu/defn user-tenant-ids
-  "A map of User ID to `:tenant_id` for `user-ids`."
-  [user-ids :- [:set ::lib.schema.id/user]]
-  (app-db/select-batched-map #(t2/select-pk->fn :tenant_id :model/User :id [:in %]) user-ids))
 
 (mu/defn users-names-and-emails-by-id
   "The first name, last name, and email of the Users with `user-ids`, by User id."

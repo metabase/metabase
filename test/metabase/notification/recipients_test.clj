@@ -16,9 +16,9 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private unfiltered-message
-  (str "A response held recipients of an alert that were not filtered for the reader. This is a bug in the code that "
-       "built the response, not in the request: that code must get the alert from "
-       "metabase.notification.recipients/visible-notifications."))
+  (str "Recipients of an alert reached the JSON encoder or a response without being filtered for the reader. This is a "
+       "bug in Metabase's code, not in the request. A response must get the alert from "
+       "metabase.notification.recipients/visible-notifications. A log or a task history must leave the recipients out."))
 
 (defn- alert-body
   [card-id user-ids]
