@@ -227,6 +227,59 @@ describe("Embed flow > custom visualizations", () => {
       ]);
     });
   });
+
+  it("allows the custom visualizations of a guest dashboard in the preview and in the copied code", async () => {
+    jest.mocked(navigator.clipboard.writeText).mockClear();
+
+    const dashboard = createMockDashboard({
+      id: 1,
+      enable_embedding: true,
+      dashcards: [
+        createMockDashboardCard({
+          id: 1,
+          card: createMockCard({ display: "custom:calendar" }),
+        }),
+      ],
+    });
+
+    setupPropertiesEndpoints(createMockSettings());
+    setupSettingsEndpoints([
+      createMockSettingDefinition({
+        key: "embedding-secret-key",
+        value: "**********ey",
+      }),
+    ]);
+
+    setup({
+      modularEmbeddingEnabled: true,
+      dashboard,
+      initialState: { isGuest: true, resourceType: "dashboard", resourceId: 1 },
+    });
+
+    await waitFor(() => {
+      expect(window.metabaseConfig?.allowedCustomVisualizations).toEqual([
+        "custom:calendar",
+      ]);
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Get code" }),
+    );
+
+    for (const button of await screen.findAllByRole("button", {
+      name: /Copy code/,
+    })) {
+      await userEvent.click(button);
+    }
+
+    const [embedSnippet] = jest
+      .mocked(navigator.clipboard.writeText)
+      .mock.calls.map(([snippet]) => snippet);
+
+    expect(embedSnippet).toMatch(
+      /"allowedCustomVisualizations": \[\s+"custom:calendar"\s+\]/,
+    );
+  });
 });
 
 describe("Embed flow > Get Code Snippet", () => {
