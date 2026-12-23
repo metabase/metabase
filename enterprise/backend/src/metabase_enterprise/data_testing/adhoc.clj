@@ -556,8 +556,9 @@
   and, before it passes a true `:health?`, that the instance has the `data-test-quality` feature.
 
   Assumes an archive for which serialization lint reports no error, other than a `missing-entity` error for an entity
-  that this instance has. Throws the first file that ingestion could not read, and when a test it runs, or a transform
-  or fixture that one names, does not match its model's schema."
+  that this instance has. Throws the first error that ingestion reports, for a file that does not read or that holds the
+  same entity as another file.
+  Throws, too, when a test it runs, or a transform or fixture that one names, does not match its model's schema."
   [ingestion   :- ::ingestion
    {:keys [selection health? health-deadline]}
    :- [:map {:closed true}
@@ -565,7 +566,8 @@
        [:health?         :boolean]
        [:health-deadline (ms/InstanceOfClass java.time.Instant)]]]
   (let [all-keys (ee.serialization/ingest-list ingestion)
-        ;; Ingestion records a file it cannot read here, once it has listed the keys, and leaves it out of them.
+        ;; Ingestion leaves these files out of the keys: one that it cannot read, and each that holds the same entity as
+        ;; another.
         _        (some-> (first (ee.serialization/ingest-errors ingestion)) throw)
         selected (if (= :all selection) (constantly true) (set selection))
         wanted?  (fn [[model eid]] (and (saved-test-model? model) (selected eid)))
