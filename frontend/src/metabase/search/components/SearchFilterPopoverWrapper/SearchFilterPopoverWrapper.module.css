@@ -1,3 +1,10 @@
+/*
+ * The popover caps its height, so the filter body scrolls and the divider and Apply button below it stay in view.
+ */
+.content {
+  overflow-y: auto;
+}
+
 .divider {
   border-width: 1px 0 0;
   border-style: solid;

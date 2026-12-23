@@ -148,7 +148,7 @@ export const TaskRunDetailsPage = () => {
                     >
                       <td className={CS.textBold}>{task.task}</td>
                       <td>
-                        <TaskStatusBadge task={task} />
+                        <TaskStatusBadge task={task} size="md" />
                       </td>
                     </tr>
                   ))}

@@ -153,7 +153,7 @@ describe("DateIntervalPicker", () => {
           value: defaultValue,
         });
 
-        await userEvent.click(screen.getByRole("textbox", { name: "Unit" }));
+        await userEvent.click(screen.getByRole("combobox", { name: "Unit" }));
         await userEvent.click(screen.getByText("years"));
 
         expect(onChange).toHaveBeenCalledWith({
@@ -168,7 +168,7 @@ describe("DateIntervalPicker", () => {
           value: defaultValue,
           availableUnits: ["day", "month"],
         });
-        await userEvent.click(screen.getByRole("textbox", { name: "Unit" }));
+        await userEvent.click(screen.getByRole("combobox", { name: "Unit" }));
         expect(screen.getByText("days")).toBeInTheDocument();
         expect(screen.getByText("months")).toBeInTheDocument();
         expect(screen.queryByText("years")).not.toBeInTheDocument();

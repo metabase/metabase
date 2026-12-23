@@ -13,6 +13,7 @@
    [metabase.permissions-rest.db :as permissions-rest.db]
    [metabase.permissions-rest.schema :as permissions-rest.schema]
    [metabase.permissions.core :as perms]
+   [metabase.permissions.models.data-permissions :as data-permissions]
    [metabase.permissions.schema :as permissions.schema]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.util :as u]
@@ -304,13 +305,13 @@
 
 ;;; ---------------------------------------- Updating permissions -----------------------------------------------------
 
-(defenterprise delete-gtaps-if-needed-after-permissions-change!
+(defenterprise delete-sandboxes-for-permissions-change!
   "Delete GTAPs (sandboxes) that are no longer needed after the permissions graph is updated. This is EE-specific --
   OSS impl is a no-op, since sandboxes are an EE-only feature."
   metabase-enterprise.sandbox.models.permissions.delete-sandboxes
   [_])
 
-(defenterprise delete-impersonations-if-needed-after-permissions-change!
+(defenterprise delete-connection-impersonations-for-permissions-change!
   "Delete connection impersonation policies that are no longer needed after the permissions graph is updated. This is
   EE-specific -- OSS impl is a no-op, since connection impersonation is an EE-only feature."
   metabase-enterprise.impersonation.models
@@ -523,16 +524,33 @@
   (= (into #{} (map row-signature) current-rows)
      (into #{} (map row-signature) desired-rows)))
 
+(defn- active-table-values
+  "The value of each of `active-tables` in `rows`, from its own row or else from the database-level row."
+  [rows active-tables]
+  (let [db-value        (some #(when-not (:table_id %) (:perm_value %)) rows)
+        table-id->value (into {} (keep (fn [{:keys [table_id perm_value]}] (when table_id [table_id perm_value]))) rows)]
+    (into {} (map (fn [{:keys [id]}] [id (get table-id->value id db-value)])) active-tables)))
+
+(defn- keeps-active-table-values?
+  "Whether `current-rows` hold rows of inactive tables and `desired-rows` change no value of the active tables."
+  [current-rows desired-rows all-tables]
+  (let [inactive-ids  (into #{} (comp (remove :active) (map :id)) all-tables)
+        active-tables (filter :active all-tables)]
+    (and (some (comp inactive-ids :table_id) current-rows)
+         (= (active-table-values current-rows active-tables)
+            (active-table-values desired-rows active-tables)))))
+
 (defn- compute-diff
   "Given the desired state, current permissions index, and tables-by-db,
-   returns {:to-delete [id ...] :to-insert [row-map ...]}."
+   returns {:to-delete [id ...] :to-insert [row-map ...]}, keeping the rows of a tuple whose active tables keep their values."
   [desired-state current-perms-index tables-by-db]
   (reduce-kv
    (fn [acc [group-id db-id perm-type] desired-entries]
      (let [current-rows (get current-perms-index [group-id db-id perm-type] [])
            all-tables   (get tables-by-db db-id [])
            desired-rows (finalize-tuple group-id db-id perm-type desired-entries current-rows all-tables)]
-       (if (rows-match? current-rows desired-rows)
+       (if (or (rows-match? current-rows desired-rows)
+               (keeps-active-table-values? current-rows desired-rows all-tables))
          acc
          (-> acc
              (update :to-delete into (keep :id) current-rows)
@@ -625,9 +643,9 @@
      (check-transforms-permissions! graph current-perms)
      (check-native-access-compatible-with-sandboxes! graph)
      (when (seq to-delete)
-       (perms/batch-delete-permissions! to-delete))
+       (data-permissions/delete-data-permissions! to-delete))
      (when (seq to-insert)
-       (perms/batch-insert-permissions! to-insert))))
+       (data-permissions/create-data-permissions! to-insert))))
 
   ;; The following arity is provided solely for convenience for tests/REPL usage
   ([ks        :- [:vector [:or :int :string :keyword]]
@@ -651,8 +669,8 @@
          (check-data-analyst-locked-permissions group-updates)
          (check-audit-db-permissions group-updates)
          (update-data-perms-graph!* group-updates)
-         (delete-impersonations-if-needed-after-permissions-change! group-updates)
-         (delete-gtaps-if-needed-after-permissions-change! group-updates)))))
+         (delete-connection-impersonations-for-permissions-change! group-updates)
+         (delete-sandboxes-for-permissions-change! group-updates)))))
 
   ;; The following arity is provided solely for convenience for tests/REPL usage
   ([ks        :- [:vector [:or :int :string :keyword]]

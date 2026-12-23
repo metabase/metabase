@@ -1,0 +1,14 @@
+name: text
+display_name: Text
+active: false
+visibility_type: normal
+table_id:
+- Fixture Database
+- text
+- text
+database_type: 'NULL'
+base_type: type/*
+position: 0
+database_position: 0
+serdes/meta:
+- model: Field

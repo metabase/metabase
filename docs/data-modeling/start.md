@@ -3,6 +3,7 @@ title: "Data modeling overview"
 summary: Use Data Studio to transform your data, edit metadata, build a semantic layer, and track lineage. Also covers editable tables, models, and the schema viewer.
 redirect_from:
   - /docs/latest/data-modeling
+nav: false
 ---
 
 # Data modeling overview
@@ -11,7 +12,7 @@ Metabase provides tools for organizing your data and making it easier for people
 
 - [Transform your data into a shape appropriate for analytics](transforms/transforms-overview.md)
 - [Create authoritative, validated data sources](semantic-layer/library.md)
-- [Build a semantic layer to standardize definitions and metrics for people and AI](semantic-layer/metrics.md)
+- [Build a semantic layer to standardize definitions and metrics for people and AI](guide.md)
 - [Track lineage and dependencies of data and queries](tools/graph.md)
 - [Configure metadata, formatting, and display options for columns and tables](metadata/metadata-editing.md)
 - [Swap data sources in bulk](tools/replace-data-sources.md)
@@ -57,9 +58,9 @@ See the entity-relationship diagram for your database.
 
 Bulk-replace a table, model, or question with another one across your entire Metabase.
 
-## [Editable tables](editable-tables.md)
+## [Editable tables](../databases/editable-tables.md)
 
-With [editable tables](editable-tables.md), admins can edit data in tables directly from Metabase.
+With [editable tables](../databases/editable-tables.md), admins can edit data in tables directly from Metabase.
 
 ## [Models](models/models.md)
 

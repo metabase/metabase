@@ -23,6 +23,7 @@ import {
   createMockDataApp,
   createMockDataAppGroup,
   createMockDataAppGroupPermissionWarning,
+  createMockDataAppMissingAction,
   createMockSettings,
 } from "metabase-types/api/mocks";
 
@@ -78,7 +79,12 @@ describe("DataAppGroupList", () => {
           is_tenant_group: true,
         }),
       ],
-      warnings: [createMockDataAppGroupPermissionWarning({ group_id: 4 })],
+      warnings: [
+        createMockDataAppGroupPermissionWarning({
+          group_id: 4,
+          missing_actions: [createMockDataAppMissingAction()],
+        }),
+      ],
     });
 
     expect(await screen.findByText("Support")).toBeInTheDocument();
@@ -97,6 +103,7 @@ describe("DataAppGroupList", () => {
     ).not.toBeInTheDocument();
 
     expect(await screen.findByText("Missing 1 table")).toBeInTheDocument();
+    expect(screen.getByText("Missing 1 action")).toBeInTheDocument();
     expect(screen.getByText("All tables")).toBeInTheDocument();
   });
 

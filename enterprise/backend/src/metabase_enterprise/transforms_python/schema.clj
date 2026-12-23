@@ -14,27 +14,39 @@
    [:enum "common" "common.py"]
    (deferred-tru "Invalid library path. Only ''common'' is currently supported.")))
 
-(mr/def ::python-library
-  "A PythonLibrary as selected from the app DB: every column of `:python_library`."
-  [:merge
-   ::python-library.update
-   [:map {:closed true}
-    [:id         ms/PositiveInt]]])
+(def ^:private properties
+  "The schema of each property of a PythonLibrary, with the keys that hydration and serialization add."
+  {:id          ms/PositiveInt
+   :path        :string
+   :source      [:string {:decode/normalize lib.schema.common/normalize-string-key}]
+   :created_at  ms/TemporalInstant
+   :updated_at  ms/TemporalInstant
+   :entity_id   ms/NanoIdString
+   :is_default  :boolean
+   :serdes/meta ::models.schema/external-meta})
 
 (mr/def ::python-library.update
-  "What an update (or insert) of a PythonLibrary accepts: every column of `:python_library` except `id`, all optional."
-  [:map {:closed true}
-   [:path       {:optional true} [:maybe :string]]
-   [:source     {:optional true} [:maybe [:string {:decode/normalize lib.schema.common/normalize-string-key}]]]
-   [:created_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:entity_id  {:optional true} [:maybe :string]]
-   [:is_default {:optional true} [:maybe :boolean]]])
+  "What an update of a PythonLibrary takes: its `:id` and the columns to change, every column of `:python_library`."
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:path :source :created_at :updated_at :entity_id :is_default]}))
+
+(mr/def ::python-library
+  "A PythonLibrary as selected from the app DB: every column of `:python_library`."
+  ::python-library.update)
+
+(mr/def ::python-library.create
+  "What creating a PythonLibrary takes: its path and source, and the entity id and default flag of a built-in one."
+  (mu/map-of
+   properties
+   {:required [:path :source]
+    :optional [:entity_id :is_default]}))
 
 (mr/def ::external-python-library
   "A PythonLibrary as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys ::python-library [:path :source :entity_id]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (mu/map-of
+    properties
+    {:required [:path :source :entity_id]
+     :optional [:serdes/meta]})])

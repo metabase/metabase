@@ -399,9 +399,9 @@ describe(
         cy.findByTestId("data-app-sandbox", { timeout: TIMEOUT }).should(
           "be.visible",
         );
-        // Every probe on this page runs something the sandbox must stop.
-        cy.get('[data-testid^="probe-"]')
-          .not('[data-testid="probe-innerhtml"]')
+        // Every probe in this group runs something the sandbox must stop.
+        cy.findByTestId("blocked-probes")
+          .find('[data-testid^="probe-"]')
           .should(($probes) => {
             expect($probes, "probes").to.have.length.above(0);
             $probes.each((_, probe) => {

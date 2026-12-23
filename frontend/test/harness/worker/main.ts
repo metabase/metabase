@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { type TestContext, test } from "node:test";
 
-import { root } from "../jest-config.ts";
+import { requireFromRoot } from "../jest-config.ts";
 import {
   type MessageFromWorker,
   type MessageToWorker,
@@ -19,7 +19,6 @@ import {
 } from "./async-leaks.ts";
 import { installTestGlobals } from "./collect.ts";
 import { installDom } from "./dom.ts";
-import { ignoreUnmatchedCallsAfterBody } from "./fetch-mock.ts";
 import { startFileLog } from "./file-log.ts";
 import { installJestObject } from "./jest-object.ts";
 import { prepareMocks } from "./mocks.ts";
@@ -71,7 +70,6 @@ function installEnvironment(): void {
   recordRealmBaseline();
   recordEnvironmentBaseline();
   setRepositoryReset(loadRepositoryReset());
-  ignoreUnmatchedCallsAfterBody();
   rememberCanvasMocks();
 }
 
@@ -80,7 +78,6 @@ function installEnvironment(): void {
 // timer of its would be cleared at the end of a file, and the scheduler would
 // go on believing that its callback is still due.
 function loadSchedulerWithRealTimers(): void {
-  const requireFromRoot = createRequire(path.join(root, "package.json"));
   createRequire(requireFromRoot.resolve("react-dom"))("scheduler");
 }
 

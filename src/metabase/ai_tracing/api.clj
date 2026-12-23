@@ -2,7 +2,7 @@
   "HTTP endpoint for reading captured eval traces by session id.
 
   Gated two ways: the route is only mounted/served when `MB_AI_EVAL_CAPTURE` is enabled
-  (`+eval-capture-enabled`, mirroring `+agent-api-enabled` / `+mcp-enabled`), and each request
+  (`+eval-capture-enabled`, mirroring `+mcp-enabled`), and each request
   additionally requires a superuser — traces contain full, unredacted prompts and content, so this
   is intended for dedicated eval instances only."
   (:require

@@ -33,6 +33,7 @@ The databases listed below have official drivers maintained by the Metabase team
 - [Druid](./connections/druid.md)
 - [MongoDB](./connections/mongodb.md)
 - [MariaDB](./connections/mariadb.md)
+- [MotherDuck](./connections/motherduck.md)
 - [MySQL](./connections/mysql.md)
 - [Oracle](./connections/oracle.md)
 - [PostgreSQL](./connections/postgresql.md)

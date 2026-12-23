@@ -551,6 +551,95 @@ describe("syncVizSettings", () => {
 });
 
 describe("syncVizSettingsWithQuery", () => {
+  describe("formula column changes", () => {
+    function createQuery(factors: number[]) {
+      return Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            aggregations: factors.map((factor) => ({
+              name: `Sum(Total * ${factor})`,
+              value: {
+                type: "operator",
+                operator: "sum",
+                args: [
+                  {
+                    type: "operator",
+                    operator: "*",
+                    args: [
+                      { type: "column", name: "TOTAL" },
+                      { type: "literal", value: factor },
+                    ],
+                  },
+                ],
+              },
+            })),
+          },
+        ],
+      });
+    }
+
+    it.each([
+      { stage: "the summary stage", appendStage: false },
+      { stage: "a later stage", appendStage: true },
+    ])(
+      "keeps each column's settings and order in $stage when an edited formula takes its sibling's name",
+      ({ appendStage }) => {
+        const summaryQuery = createQuery([5, 6]);
+        const oldQuery = appendStage
+          ? Lib.appendStage(summaryQuery)
+          : summaryQuery;
+        const [original] = Lib.aggregations(oldQuery, 0);
+        const [replacement] = Lib.aggregations(createQuery([6]), -1);
+        const newQuery = Lib.replaceClause(oldQuery, 0, original, replacement);
+        const settings = createMockVisualizationSettings({
+          "table.columns": [
+            { name: "Sum(Total * 6)", enabled: false },
+            { name: "Sum(Total * 5)", enabled: true },
+          ],
+          "graph.metrics": ["Sum(Total * 6)", "Sum(Total * 5)"],
+          "table.column_formatting": [
+            {
+              columns: ["Sum(Total * 5)"],
+              type: "single",
+              operator: ">",
+              value: 1000000,
+              color: "#509EE3",
+              highlight_row: false,
+            },
+          ],
+          column_settings: {
+            '["name","Sum(Total * 5)"]': { number_style: "currency" },
+            '["name","Sum(Total * 6)"]': { decimals: 3 },
+          },
+        });
+
+        const newSettings = syncVizSettingsWithQuery(
+          settings,
+          newQuery,
+          oldQuery,
+          { isInPlaceColumnChange: true },
+        );
+
+        expect(newSettings["table.columns"]).toEqual([
+          { name: "Sum(Total * 6)_2", enabled: false },
+          { name: "Sum(Total * 6)", enabled: true },
+        ]);
+        expect(newSettings["graph.metrics"]).toEqual([
+          "Sum(Total * 6)_2",
+          "Sum(Total * 6)",
+        ]);
+        expect(newSettings.column_settings).toEqual({
+          '["name","Sum(Total * 6)"]': { number_style: "currency" },
+          '["name","Sum(Total * 6)_2"]': { decimals: 3 },
+        });
+        expect(newSettings["table.column_formatting"]).toMatchObject([
+          { columns: ["Sum(Total * 6)"] },
+        ]);
+      },
+    );
+  });
+
   describe("table.columns", () => {
     it("should not duplicate a hidden breakout column when it is removed and added again (metabase#22382)", () => {
       const createQuery = (breakouts: TestBreakoutSpec[]) =>

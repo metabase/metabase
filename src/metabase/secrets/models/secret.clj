@@ -12,10 +12,13 @@
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
    [metabase.secrets.db :as secrets.db]
+   [metabase.secrets.schema :as secrets.schema]
    [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
    [toucan2.core :as t2])
   (:import
@@ -33,8 +36,11 @@
   (derive ::mi/read-policy.superuser)
   (derive ::mi/write-policy.superuser))
 
+(def ^:private value-transform
+  (mi/transform-secret-value "secret.value"))
+
 (t2/deftransforms :model/Secret
-  {:value  (mi/transform-secret-value "secret.value")
+  {:value  value-transform
    :kind   mi/transform-keyword
    :source mi/transform-keyword})
 
@@ -50,30 +56,6 @@
   {:added "0.42.0"}
   [id]
   (secrets.db/latest-secret id))
-
-(defn upsert-secret-value!
-  "Inserts a new secret value, or updates an existing one, for the given parameters.
-   * if there is no existing Secret instance, inserts with the given field values
-   * if there is an existing latest Secret instance, then inserts a new version with the given parameters."
-  {:added "0.42.0"}
-  [existing-id nm kind src value]
-  (let [insert-new     (fn [id v]
-                         (let [inserted (secrets.db/insert-secret! (cond-> {:version    v
-                                                                            :name       nm
-                                                                            :kind       kind
-                                                                            :source     src
-                                                                            :value      value
-                                                                            :creator_id api/*current-user-id*}
-                                                                     id
-                                                                     (assoc :id id)))]
-                           ;; Toucan doesn't support composite primary keys, so adding a new record with incremented
-                           ;; version for an existing ID won't return a result from t2/insert!, hence we may need to
-                           ;; manually select it here
-                           (secrets.db/secret-version (or id (u/the-id inserted)) v)))
-        latest-version (when existing-id (latest-for-id existing-id))]
-    (if latest-version
-      (insert-new (u/the-id latest-version) (inc (:version latest-version)))
-      (insert-new nil 1))))
 
 ;;; ---------------------------------------------- Hydration / Util Fns ----------------------------------------------
 
@@ -225,6 +207,14 @@
         (bytes? secret-value)
         (u/bytes-to-string secret-value)))
 
+(defn- secret-value->string
+  "The `secret-value` as a string, or for the source `:file-path` the content of the file that it names."
+  [source secret-value]
+  (let [s (unresolved-value-string secret-value)]
+    (if (= :file-path (keyword source))
+      (slurp (system/ensure-readable-path! s))
+      s)))
+
 ;;; ---------------------------------------------- Fetching secrets ----------------------------------------------
 
 (defn value-as-string
@@ -233,14 +223,11 @@
    Otherwise return the secret value."
   [driver details secret-property]
   (when-let [{source :source secret-value :value} (resolve-secret-map driver details secret-property)]
-    (let [s (unresolved-value-string secret-value)]
-      (if (= :file-path source)
-        (slurp (system/ensure-readable-path! s))
-        s))))
+    (secret-value->string source secret-value)))
 
 (defn- value-as-file*
-  [driver details secret-property & [ext]]
-  (when-let [{source :source secret-value :value secret-id :id} (resolve-secret-map driver details secret-property)]
+  [driver secret-property secret-id source secret-bytes ext]
+  (let [secret-value (byte-array secret-bytes)]
     (if (= :file-path source)
       (let [secret-value (system/ensure-readable-path! (unresolved-value-string secret-value))
             ^File existing-file (File. ^String secret-value)]
@@ -264,38 +251,20 @@
             (.write out v)))
         tmp-file))))
 
-(def
-  ^java.io.File
-  ^{:arglists '([driver details secret-property & [ext]])}
-  value-as-file!
+(def ^:private memoized-value-as-file
+  (memoize/memo value-as-file*))
+
+(defn value-as-file!
   "Returns the value of the given `secret` instance in the form of a file. If the given instance has a `:file-path` as
   its source, a `File` referring to that is returned. Otherwise, the `:value` is written to a temporary file, which is
   then returned.
 
   `ext?` is an optional argument that sets the file extension used for the temporary file, if one needs to be created."
-  (memoize/memo value-as-file*))
+  ^File [driver details secret-property & [ext]]
+  (when-let [{source :source secret-value :value secret-id :id} (resolve-secret-map driver details secret-property)]
+    (memoized-value-as-file driver secret-property secret-id source (vec (codecs/to-bytes secret-value)) ext)))
 
 ;;; ---------------------------------------------- Database Details ----------------------------------------------
-
-(defn delete-orphaned-secrets!
-  "Delete Secret instances from the app DB, that will become orphaned when `database` is deleted. For now, this will
-  simply delete any Secret whose ID appears in the details blobs (`:details`, `:write_data_details`, and
-  `:admin_details`), since every Secret instance that is currently created is exclusively associated with a single
-  Database.
-
-  In the future, if/when we allow arbitrary association of secret instances to database instances, this will need to
-  change and become more complicated (likely by consulting a many-to-many join table)."
-  [{:keys [id details write_data_details admin_details] :as database}]
-  (when-let [possible-secret-prop-names (seq (keys (secret-conn-props-by-name (driver.u/database->driver database))))]
-    (doseq [secret-id (reduce (fn [acc prop-name]
-                                (let [id-kw (->id-kw prop-name)]
-                                  (into acc
-                                        (keep #(get % id-kw))
-                                        [details write_data_details admin_details])))
-                              #{}
-                              possible-secret-prop-names)]
-      (log/infof "Deleting secret ID %s from app DB because the owning database (%s) is being deleted" secret-id id)
-      (secrets.db/delete-secret! secret-id))))
 
 (defn- hydrate-redacted-secret
   [db-details conn-prop-nm _conn-prop]
@@ -366,12 +335,65 @@
         (m/update-existing :write_data_details clean)
         (m/update-existing :admin_details clean))))
 
+;;; ---------------------------------------------------- Writes ------------------------------------------------------
+
+(mu/defn upsert-secret-value! :- ::secrets.schema/secret
+  "Insert the value `value` as a new Secret, or as the next version of the Secret with `existing-id` when it has one,
+  and return the stored version."
+  [existing-id :- [:maybe ms/PositiveInt]
+   nm          :- [:maybe :string]
+   kind        :- [:maybe [:or :keyword :string]]
+   src         :- [:maybe [:or :keyword :string]]
+   value       :- [:maybe [:or bytes? :string]]]
+  (let [insert-new     (fn [id v]
+                         (let [inserted (secrets.db/insert-secret! (cond-> {:version    v
+                                                                            :name       nm
+                                                                            :kind       kind
+                                                                            :source     src
+                                                                            :value      value
+                                                                            :creator_id api/*current-user-id*}
+                                                                     id
+                                                                     (assoc :id id)))]
+                           ;; Toucan doesn't support composite primary keys, so adding a new record with incremented
+                           ;; version for an existing ID won't return a result from t2/insert!, hence we may need to
+                           ;; manually select it here
+                           (secrets.db/secret-version (or id (u/the-id inserted)) v)))
+        latest-version (when existing-id (latest-for-id existing-id))]
+    (if latest-version
+      (insert-new (u/the-id latest-version) (inc (:version latest-version)))
+      (insert-new nil 1))))
+
+(mu/defn delete-secrets! :- ms/IntGreaterThanOrEqualToZero
+  "Delete every version of the Secrets with `ids`, returning the number deleted; an empty `ids` deletes nothing."
+  [ids :- [:sequential ms/PositiveInt]]
+  (if (seq ids)
+    (secrets.db/delete-secrets! ids)
+    0))
+
+(defn delete-secrets-for-databases!
+  "Delete the Secrets that `databases` own, in one statement, as they are deleted or lose their connection details:
+  every Secret whose id appears in their `:details`, `:write_data_details` or `:admin_details`, since each Secret
+  belongs to a single Database."
+  [databases]
+  (let [secret-ids (into #{}
+                         (mapcat (fn [{:keys [details write_data_details admin_details] :as database}]
+                                   (for [prop-name (keys (secret-conn-props-by-name (driver.u/database->driver database)))
+                                         :let      [id-kw (->id-kw prop-name)]
+                                         details   [details write_data_details admin_details]
+                                         :let      [secret-id (get details id-kw)]
+                                         :when     secret-id]
+                                     secret-id)))
+                         databases)]
+    (when (seq secret-ids)
+      (log/infof "Deleting secret IDs %s from app DB because their owning databases no longer use them" (sort secret-ids))
+      (secrets.db/delete-secrets! (vec secret-ids)))))
+
 (defn- handle-secrets-for-details-key
   "Process secret-type connection properties in `details-key` of `database`, converting raw secret
   values into Secret records and storing only the secret ID. Returns the updated database."
-  [database details-key]
+  [database original details-key]
   (if-let [details (get database details-key)]
-    (let [original-details (get (t2/original database) details-key)
+    (let [original-details (get original details-key)
           updated-details  (reduce-over-details-secret-values
                             (keyword (:engine database))
                             details
@@ -392,7 +414,7 @@
                                       (assoc cleared-details id-kw id))
                                     (do
                                       (when secret-id
-                                        (secrets.db/delete-secret! secret-id))
+                                        (delete-secrets! [secret-id]))
                                       (dissoc cleared-details id-kw)))
                                   ;; Don't throw out a secret even if the client didn't send it back
                                   (m/assoc-some cleared-details id-kw secret-id)))))]
@@ -401,7 +423,7 @@
 
 (defn handle-incoming-client-secrets!
   "Converts incoming secret values in `:details`, `:write_data_details`, and `:admin_details` into Secrets.
-   This is a transformation on `:model/Database` `before-insert` and `before-update`.
+   `original` is the stored Database it updates, or nil for a new one; the Database write functions call this.
 
    Only the Secret id should be stored in the details maps. All other secret props should be cleared.
 
@@ -417,13 +439,31 @@
    In this case, we want to look for a `:private-key-id` in the `original-details` which would indicate
    that we have stored a Secret before. We upsert the secret-value (which could be `-path` or `-value`).
    We clear out all the possible secret-keys `-value`, `-options`, `-path` and store the `-id`."
-  [database]
+  [database original]
   (-> database
-      (handle-secrets-for-details-key :details)
-      (handle-secrets-for-details-key :write_data_details)
-      (handle-secrets-for-details-key :admin_details)))
+      (handle-secrets-for-details-key original :details)
+      (handle-secrets-for-details-key original :write_data_details)
+      (handle-secrets-for-details-key original :admin_details)))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/Secret [_model]
   {:skip? false})
+
+(mu/defn password-values :- [:vector :string]
+  "The password of each version of each Secret of kind `password`, as text, in one query. For a Secret with the source
+  `file-path`, it is the content of the file, as [[value-as-string]] reads it. A password that an older version stored
+  as a base64 data URI is decoded, as the driver gets it. A row whose value cannot be read, for example because it does
+  not decrypt or its file is not readable, is left out, so one bad row does not stop the read of the others. It does
+  not check the current user."
+  []
+  (into []
+        (keep (fn [{:keys [id source value]}]
+                (try
+                  (secret-value->string source (bytes-without-uri-encoding ((:out value-transform) value) {}))
+                  (catch Throwable e
+                    ;; debug: the doctor reads each row on each tool call, and a warning would show again in each
+                    ;; `read_logs` output
+                    (log/debugf e "Cannot read the value of Secret %d" id)
+                    nil))))
+        (secrets.db/password-secret-rows)))

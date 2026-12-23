@@ -5,6 +5,7 @@
    [clojure.string :as str]
    [metabase-enterprise.serialization.settings :as serialization.settings]
    [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
+   [metabase.channel.settings :as channel.settings]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
@@ -13,14 +14,21 @@
 
 (set! *warn-on-reflection* true)
 
+(def ^:private skipped-settings
+  "Settings an import never sets. A real export never contains the SMTP settings, and setting the server from an
+  archive would send the stored password to it."
+  (into #{:workspaces-enabled}
+        (mapcat keys)
+        [channel.settings/smtp-setting-keys channel.settings/smtp-override-setting-keys]))
+
 (defn- load-settings!
   "Sets the exported `settings` the way any other write of a setting does, returning with `continue-on-error` the
-  errors of those it could not set, which it skips, and never setting `workspaces-enabled`."
+  errors of those it could not set, which it skips, and never setting the [[skipped-settings]]."
   [settings continue-on-error]
   (into []
         (keep (fn [{:keys [key value]}]
                 (try
-                  (if (= (u/->kebab-case-en (keyword key)) :workspaces-enabled)
+                  (if (skipped-settings (u/->kebab-case-en (keyword key)))
                     (log/warnf "Skipping Setting %s: an import does not set it" key)
                     (setting/set-string! (keyword key) (some-> value str)))
                   nil
@@ -55,12 +63,20 @@
         {settings true
          entities false}       (group-by #(= :model/Setting (first %)) ks)
         _                      (log/infof "Starting deserialization, total %s documents" (count ks))
-        errors                 (into (serialization/load-all entities
-                                                             #(serdes.ingest/ingest-many ingestion %)
-                                                             :continue-on-error      continue-on-error
-                                                             :skip-schema-validation (serialization.settings/serialization-skip-schema-validation))
-                                     (load-settings! (into [] (keep second) (serdes.ingest/ingested ingestion settings))
-                                                     continue-on-error))]
+        errors                 (try
+                                 (into (serialization/load-all entities
+                                                               #(serdes.ingest/ingest-many ingestion %)
+                                                               :continue-on-error      continue-on-error
+                                                               :skip-schema-validation (serialization.settings/serialization-skip-schema-validation))
+                                       (load-settings! (into [] (keep second) (serdes.ingest/ingested ingestion settings))
+                                                       continue-on-error))
+                                 (catch Exception e
+                                   (when (some serialization/schema-error?
+                                               (take-while some? (iterate ex-cause e)))
+                                     (log/warn (str "Pass continue_on_error to skip the entities whose query this Metabase's query "
+                                                    "schema rejects, or set MB_SERIALIZATION_SKIP_SCHEMA_VALIDATION=true to skip "
+                                                    "this check for the whole import.")))
+                                   (throw e)))]
     (doseq [e errors]
       (log/warn (u/strip-error e "Skipping deserialization error")))
     (when reindex?

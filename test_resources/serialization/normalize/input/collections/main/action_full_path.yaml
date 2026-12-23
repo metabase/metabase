@@ -1,0 +1,14 @@
+archived: false
+archived_directly: false
+creator_id: user@example.com
+entity_id: earlier_0000000000032
+implicit:
+- kind: row/create
+model_id: model_000000000000000
+name: Action referenced
+query: []
+type: implicit
+serdes/meta:
+- id: earlier_0000000000032
+  label: text
+  model: Action

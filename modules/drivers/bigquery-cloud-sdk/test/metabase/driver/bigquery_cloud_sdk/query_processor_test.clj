@@ -11,6 +11,7 @@
    [metabase.driver.bigquery-cloud-sdk.query-processor :as bigquery.qp]
    [metabase.driver.bigquery-cloud-sdk.query-processor-test.reconciliation-test-util :as bigquery.qp.reconciliation-tu]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.lib.core :as lib]
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
@@ -28,12 +29,15 @@
    [metabase.test.data.bigquery-cloud-sdk :as bigquery.tx]
    [metabase.test.data.impl :as data.impl]
    [metabase.test.data.interface :as tx]
+   [metabase.test.fixtures :as fixtures]
    [metabase.test.util.timezone :as test.tz]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (defn ^:private get-test-data-name
   []
@@ -1235,6 +1239,18 @@
                    qp.compile/compile
                    (update :query #(str/split-lines (driver/prettify-native-form :bigquery-cloud-sdk %))))))))))
 
+(deftest ^:parallel discrete-percentile-test
+  (testing "APPROX_QUANTILES already returns actual column values, so discrete and continuous percentiles compile the same"
+    (let [database {:engine  :bigquery-cloud-sdk
+                    :details {:project-id-from-credentials "test-project"}}
+          sql      (sql.qp-test-util/compile-venues-percentiles database)]
+      (sql.qp-test-util/test-percentile-sql
+       database
+       {:discrete-percentile "APPROX_QUANTILES(`PUBLIC.VENUES`.`PRICE`, 10)[OFFSET(9)]"
+        :discrete-median     "APPROX_QUANTILES(`PUBLIC.VENUES`.`PRICE`, 10)[OFFSET(5)]"})
+      (is (= (:continuous-percentile sql) (:discrete-percentile sql)))
+      (is (= (:continuous-median sql) (:discrete-median sql))))))
+
 (deftest ^:parallel no-qualify-breakout-field-name-with-subquery-test
   (mt/test-driver :bigquery-cloud-sdk
     (testing "Make sure columns name `source` in source query work correctly (#18742)"
@@ -1444,3 +1460,28 @@
                              (mapv #(update % 0 inc)))]
               (is (= exp-rows
                      (mt/formatted-rows [int int int] (qp/process-query query)))))))))))
+
+(deftest ^:parallel offset-over-long-joined-column-alias-test
+  (mt/test-driver :bigquery-cloud-sdk
+    (testing "An offset over a joined column with a long join alias with spaces refers to the alias its source selects (#64809)"
+      (let [join-alias "Order Items With An Absurdly Long Name For Bug Repr_1ff6d550"
+            mp         (lib.tu/merged-mock-metadata-provider
+                        meta/metadata-provider
+                        {:database {:engine  :bigquery-cloud-sdk
+                                    :details {:project-id                  "test-project"
+                                              :project-id-from-credentials "test-project"}}})
+            price      (lib/with-join-alias (lib.metadata/field mp (meta/id :products :price)) join-alias)
+            query      (-> (lib/query mp (lib.metadata/table mp (meta/id :orders)))
+                           (lib/join (-> (lib/join-clause (lib.metadata/table mp (meta/id :products))
+                                                          [(lib/= (lib.metadata/field mp (meta/id :orders :product-id))
+                                                                  (lib/with-join-alias (lib.metadata/field mp (meta/id :products :id))
+                                                                                       join-alias))])
+                                         (lib/with-join-alias join-alias)
+                                         (lib/with-join-fields :none)))
+                           (lib/breakout (lib/with-temporal-bucket (lib.metadata/field mp (meta/id :orders :created-at)) :week))
+                           (lib/aggregate (lib/offset (lib/sum price) -1)))
+            sql        (:query (qp.compile/compile query))
+            selected   (second (re-find #"`PRICE` AS `(Order[^`]*)`" sql))
+            referenced (second (re-find #"SUM\(`[^`]+`\.`([^`]+)`\)" sql))]
+        (is (re-matches #"Order_Items_With_An_Absurdly_Long_Name_For_Bug_Repr_\p{XDigit}{8}" selected))
+        (is (= selected referenced))))))

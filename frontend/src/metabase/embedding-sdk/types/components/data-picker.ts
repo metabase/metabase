@@ -13,8 +13,8 @@ export type DataSource =
 
 export interface DataSourceSelectorProps {
   isInitiallyOpen: boolean;
-  /** Type of the the query's first stage */
-  querySourceType:
+  /** Type of the card the query's first stage is built on, undefined for a table */
+  sourceCardType:
     | Extract<CardType, "model" | "question">
     | undefined
     // This allows the predefined values to still be there, so TypeScript doesn't reduce the type to just `string`

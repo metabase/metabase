@@ -5,16 +5,15 @@
    [metabase.lib.core :as lib]
    [metabase.serialization.core :as serialization]
    [metabase.transforms-base.util :as transforms-base.u]
-   [metabase.transforms.db :as transforms.db]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
 
 (defn export-strings
-  "A transform fn exporting the values as strings."
+  "A transform fn exporting the values as strings, and nil as nil."
   [_store _rows values _opts]
-  (mapv str values))
+  (mapv #(some-> % str) values))
 
 (def string-transform
   "The transform of a column exported as a string and imported as it is."
@@ -93,14 +92,28 @@
    :import import-sources})
 
 (defn- export-targets
-  "Exports the `target` values `targets` of Transforms without their table ids and merge key field ids."
+  "Exports the `target` values `targets` of Transforms with the names of their Databases, and without their table ids and
+  merge key field ids."
   [store _transforms targets _opts]
-  (serialization/export-mbql store (map #(drop-merge-key-field-ids (dissoc % :table_id)) targets)))
+  (serialization/export-in-bulk
+   store
+   targets
+   (fn [visit target]
+     (-> (drop-merge-key-field-ids (dissoc target :table_id))
+         (m/update-existing :database #(serialization/visit-some :model/Database % visit))))))
+
+(defn- walk-import-target
+  "The `target` of an exported transform with its Database replaced by the id `visit` resolves it to, keeping the raw
+  numeric id of older exports, and without its merge key field ids."
+  [visit target]
+  (cond->> (m/update-existing (drop-merge-key-field-ids target) :database
+                              #(cond->> % (string? %) (visit :model/Database)))
+    (not (serialization/collecting? visit)) (lib/normalize ::transforms.schema/transform.target)))
 
 (defn- import-targets
-  "Imports the exported `target` values `targets` of Transforms without their merge key field ids."
+  "Imports the exported `target` values `targets` of Transforms with the ids of their Databases."
   [store _entities targets opts]
-  (serialization/import-mbql store (map drop-merge-key-field-ids targets) opts))
+  (serialization/import-in-bulk store targets opts walk-import-target))
 
 (def target-transform
   "The transform of the `target` of Transforms."
@@ -115,13 +128,15 @@
         entities))
 
 (defn transform-import-dependencies
-  "The `[model ref]` of the Collection, tags and source references of each of the Transform `entities`."
+  "The `[model ref]` of the Collection, tags, and source and target references of each of the Transform `entities`."
   [entities]
-  (mapv (fn [{:keys [collection_id source tags]}]
+  (mapv (fn [{:keys [collection_id source source_database_id tags target]}]
           (set (concat (when collection_id [[:model/Collection collection_id]])
+                       (when source_database_id [[:model/Database source_database_id]])
+                       (serialization/walk-dependencies walk-import-target target)
                        (for [{tag-id :tag_id} tags] [:model/TransformTag tag-id])
                        (when-not (:serdes/unresolved source)
-                         (serialization/import-mbql-dependencies source)))))
+                         (serialization/walk-dependencies walk-import-source source)))))
         entities))
 
 (defn transform-loaded-entities
@@ -132,15 +147,6 @@
       (log/warnf "Skipping transform %s, since an export from before 66 left it without its deleted source database"
                  entity_id))
     (vec resolved)))
-
-(defn transform-job-before-load
-  "The TransformJob load `items`, a built-in job keeping its local name and description."
-  [items]
-  (mapv (fn [{:keys [local row] :as item}]
-          (cond-> item
-            (and (some? (:built_in_type local)) (= (:built_in_type local) (:built_in_type row)))
-            (update :row assoc :name (:name local) :description (:description local))))
-        items))
 
 (defn transform-job-storage-paths
   "The storage path of each of the TransformJob `entities`, under `transforms/transform_jobs/` by name."
@@ -156,35 +162,6 @@
           (set (for [{tag-id :tag_id} job_tags]
                  [:model/TransformTag tag-id])))
         entities))
-
-(defn- built-in-name-kept
-  "`item`, a load item, with the name of the built-in tag it updates."
-  [{:keys [local row] :as item}]
-  (cond-> item
-    (and (some? (:built_in_type local)) (= (:built_in_type local) (:built_in_type row)))
-    (update :row assoc :name (:name local))))
-
-(defn- free-name-taken
-  "`item`, a load item, with the first of its name, then the name followed by \" (2)\", \" (3)\" and so on, that no other
-  tag has, `taken` being the names the items before it took, each with its entity id."
-  [taken {{:keys [entity_id] tag-name :name} :row, :keys [local] :as item}]
-  (let [own?  (fn [owner] (or (nil? owner) (= owner entity_id) (= owner (:entity_id local))))
-        free? (fn [candidate] (own? (or (get taken candidate) (transforms.db/tag-entity-id-by-name candidate))))
-        n     (first (filter free? (cons tag-name (map #(str tag-name " (" % ")") (iterate inc 2)))))]
-    [(assoc-in item [:row :name] n) (assoc taken n entity_id)]))
-
-(defn transform-tag-before-load
-  "The TransformTag load `items`, a built-in tag keeping its local name and the others renamed until no other tag holds
-  their name."
-  [items]
-  (first
-   (reduce (fn [[items taken] item]
-             (if (not (string? (not-empty (get-in item [:row :name]))))
-               [(conj items item) taken]
-               (let [[item taken] (free-name-taken taken item)]
-                 [(conj items item) taken])))
-           [[] {}]
-           (map built-in-name-kept items))))
 
 (defn transform-tag-storage-paths
   "The storage path of each of the TransformTag `entities`, under `transforms/transform_tags/` by name."

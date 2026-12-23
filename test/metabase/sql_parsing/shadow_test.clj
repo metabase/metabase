@@ -4,7 +4,8 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.sql-parsing.protocol :as protocol]
    [metabase.sql-parsing.shadow :as shadow]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -19,7 +20,11 @@
     (add-insert-clause [_ dialect sql table-name] (f :add-insert-clause [dialect sql table-name]))
     (field-references [_ dialect sql] (f :field-references [dialect sql]))
     (replace-names [_ dialect sql replacements] (f :replace-names [dialect sql replacements]))
-    (single-stmt-of-type [_ dialect sql stmt-type] (f :single-stmt-of-type [dialect sql stmt-type]))
+    (swap-tables [_ dialect sql replacements] (f :swap-tables [dialect sql replacements]))
+    (ambiguous-comment [_ dialect sql] (f :ambiguous-comment [dialect sql]))
+    (unparsed-commands [_ dialect sql] (f :unparsed-commands [dialect sql]))
+    (statement-types [_ dialect sql] (f :statement-types [dialect sql]))
+    (single-stmt-of-type [_ dialect sql stmt-type check-rebuild?] (f :single-stmt-of-type [dialect sql stmt-type check-rebuild?]))
     (transpile-sql [_ sql from-dialect to-dialect] (f :transpile-sql [sql from-dialect to-dialect]))))
 
 (defn- shadow-parser
@@ -38,8 +43,8 @@
 (defn- wait-until
   "Wait until `(done?)` is true, for at most ten seconds."
   [done?]
-  (let [deadline (+ (System/currentTimeMillis) 10000)]
-    (while (and (not (done?)) (< (System/currentTimeMillis) deadline))
+  (let [deadline (u/deadline-in 10000)]
+    (while (and (not (done?)) (not (u/deadline-passed? deadline)))
       (Thread/sleep 10))))
 
 (defn- wait-for-comparisons
@@ -58,7 +63,11 @@
    :add-insert-clause        (protocol/add-insert-clause parser "postgres" "sql" "t")
    :field-references         (protocol/field-references parser "postgres" "sql")
    :replace-names            (protocol/replace-names parser "postgres" "sql" {})
-   :single-stmt-of-type      (protocol/single-stmt-of-type parser "postgres" "sql" "read")
+   :swap-tables              (protocol/swap-tables parser "postgres" "sql" {})
+   :ambiguous-comment        (protocol/ambiguous-comment parser "postgres" "sql")
+   :unparsed-commands        (protocol/unparsed-commands parser "postgres" "sql")
+   :statement-types          (protocol/statement-types parser "postgres" "sql")
+   :single-stmt-of-type      (protocol/single-stmt-of-type parser "postgres" "sql" "read" false)
    :transpile-sql            (protocol/transpile-sql parser "sql" "postgres" "mysql")})
 
 (deftest every-method-answers-with-the-primary-test
@@ -123,7 +132,7 @@
   (mt/with-prometheus-system! [_ system]
     ;; single-stmt-of-type normalization updates the :sql key of a map; a vector has no such key
     (let [parser (shadow-parser (stub-parser (fn [_ _] [1])) (stub-parser (fn [_ _] [1])))]
-      (is (= [1] (protocol/single-stmt-of-type parser "postgres" "sql" "read")))
+      (is (= [1] (protocol/single-stmt-of-type parser "postgres" "sql" "read" false)))
       (wait-until #(pos? (comparisons system "single-stmt-of-type" "comparison-failed")))
       (is (== 1 (comparisons system "single-stmt-of-type" "comparison-failed"))))))
 
@@ -140,11 +149,12 @@
         (protocol/referenced-fields parser "postgres" sql)
         (wait-for-comparisons system "referenced-tables" 3)
         (wait-for-comparisons system "referenced-fields" 1)
-        (is (= [(str "SQL parsing shadow: mismatch on referenced-tables (postgres) between sqlglot and sqlglot-java, "
+        ;; two background threads write the messages, so either can come first
+        (is (= [(str "SQL parsing shadow: mismatch on referenced-fields (postgres) between sqlglot and sqlglot-java, "
                      "caller thread " (.getName (Thread/currentThread)))
-                (str "SQL parsing shadow: mismatch on referenced-fields (postgres) between sqlglot and sqlglot-java, "
+                (str "SQL parsing shadow: mismatch on referenced-tables (postgres) between sqlglot and sqlglot-java, "
                      "caller thread " (.getName (Thread/currentThread)))]
-               @messages))
+               (sort @messages)))
         (is (not-any? #(re-find #"secret" %) @messages))))))
 
 (deftest difference-is-recorded-with-its-input-test
@@ -321,3 +331,14 @@
       (wait-for-comparisons system "referenced-tables" 5)
       (Thread/sleep 50)
       (is (zero? (mt/metric-value system :metabase-sql-parsing/shadow-in-flight {:parser "sqlglot-java"}))))))
+
+(deftest ^:parallel log-due?-test
+  (let [next-logged (atom {})
+        due?        #(#'shadow/log-due? next-logged %)]
+    (testing "the first difference for a method logs, and a second inside the interval does not"
+      (is (= [true false] [(due? :referenced-tables) (due? :referenced-tables)])))
+    (testing "each method has its own interval"
+      (is (true? (due? :referenced-fields))))
+    (testing "once the interval has passed, the method logs again"
+      (swap! next-logged assoc :referenced-tables (u/deadline-in 0))
+      (is (true? (due? :referenced-tables))))))

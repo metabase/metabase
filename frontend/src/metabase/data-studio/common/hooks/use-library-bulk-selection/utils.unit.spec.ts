@@ -1,4 +1,7 @@
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
+import { mockSettings } from "__support__/settings";
 import type { TreeItem } from "metabase/data-studio/common/types";
+import { reinitialize } from "metabase/plugins";
 import type {
   CollectionId,
   CollectionNamespace,
@@ -7,6 +10,7 @@ import type {
 import {
   createMockCollection,
   createMockCollectionItem,
+  createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
 import {
@@ -179,6 +183,17 @@ function emptyState(): TreeItem {
 const ids = (items: TreeItem[]) => items.map((item) => item.id);
 
 describe("library-bulk-selection.utils", () => {
+  beforeEach(() => {
+    mockSettings({
+      "token-features": createMockTokenFeatures({ library: true }),
+    });
+    setupEnterpriseOnlyPlugin("library");
+  });
+
+  afterEach(() => {
+    reinitialize();
+  });
+
   describe("getItemSection", () => {
     it("derives the section from model and collection type/namespace", () => {
       expect(getItemSection(tableItem(1))).toBe("data");
@@ -190,6 +205,12 @@ describe("library-bulk-selection.utils", () => {
       expect(getItemSection(actionItem(1))).toBe("actions");
       expect(getItemSection(subCollection(6, "actions"))).toBe("actions");
       expect(getItemSection(emptyState())).toBeNull();
+    });
+
+    it("derives no section from library collection types without library feature", () => {
+      reinitialize();
+      expect(getItemSection(subCollection(2, "data"))).toBeNull();
+      expect(getItemSection(subCollection(3, "metrics"))).toBeNull();
     });
   });
 
@@ -208,6 +229,11 @@ describe("library-bulk-selection.utils", () => {
       expect(isSelectableItem(subCollection(2, "data"))).toBe(true);
       expect(isSelectableItem(sectionRoot("data", []))).toBe(false);
       expect(isSelectableItem(emptyState())).toBe(false);
+    });
+
+    it("treats no library collection as section root without library feature", () => {
+      reinitialize();
+      expect(isSectionRoot(sectionRoot("data", []))).toBe(false);
     });
   });
 

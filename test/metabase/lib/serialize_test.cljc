@@ -210,7 +210,6 @@
 (def ^:private join-internal-keys
   "Every internal key middleware adds to a join."
   {:qp/is-implicit-join                                                      true
-   :qp/keep-default-join-alias                                               true
    :metabase.query-processor.middleware.add-implicit-joins/original-position 0
    :metabase.query-processor.util.add-alias-info/alias                       "Cat"
    :metabase.query-processor.util.add-alias-info/original-alias              "Cat"

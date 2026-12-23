@@ -190,6 +190,13 @@
    [:type [:= "code_editor"]]
    [:buffers [:sequential CodeEditorBufferSchema]]])
 
+(def ^:private DashboardFilterValueSchema
+  "The value of one dashboard filter on the user's screen."
+  [:map {:closed true}
+   [:id    ms/NonBlankString]
+   ;; Optional so that a value the browser left undefined, and so out of the JSON, doesn't fail the whole request
+   [:value {:optional true} [:maybe [:ref :metabase.lib.schema.parameter/parameter.value]]]])
+
 (def ^:private item-entries
   "The keys of a viewing context item this code reads. The rest of the item is the shape of one of
   `MetabotEntityInfo`'s variants (card/dashboard/adhoc/document) or `MetabotCodeEditorContext`, so
@@ -210,7 +217,10 @@
    [:query           {:optional true} ItemQuerySchema]
    [:chart_configs   {:optional true} [:maybe [:vector ChartConfigSchema]]]
    ;; The open tab, sent with a dashboard
-   [:tab_id          {:optional true} [:maybe :int]]])
+   [:tab_id          {:optional true} [:maybe :int]]
+   ;; The value of each dashboard filter as the dashboard's cards ran with it, sent with a dashboard. A nil value is a
+   ;; cleared filter. Without this key the values are unknown, which is not the same as none being set.
+   [:parameters      {:optional true} [:maybe [:sequential DashboardFilterValueSchema]]]])
 
 (def DefaultItemSchema
   "Default schema of viewing context item."
@@ -262,6 +272,8 @@
    [:user_recently_viewed       {:optional true} [:maybe [:sequential ::recently-viewed-item]]]
    [:current_time_with_timezone {:optional true} [:maybe :string]]
    [:current_user_time          {:optional true} [:maybe :string]]
+   ;; The agent reads the first day of the week from the start-of-week setting, so a value sent by the client has no
+   ;; effect.
    [:first_day_of_week          {:optional true} [:maybe :string]]
    [:capabilities               {:optional true} [:maybe [:or [:set :string] [:sequential :string]]]]
    [:slack_channel_id           {:optional true} [:maybe :string]]
@@ -382,7 +394,8 @@
     context))
 
 (defn- filter-recents-to-curated
-  "Keep only recents that are curated (verified, official-collection, library/published, or authoritative)."
+  "Keep only recents that are curated (library/published, or official content of
+  [[metabase.collections.curation/official-signals]])."
   [recents]
   ;; Delegates to `curation/curated-ids`, the source-of-truth check, so recent-view filtering can't drift from the
   ;; canonical rule and doesn't depend on the search index. A metric needs its own curation signal here, as in search
@@ -392,7 +405,7 @@
     (filter (fn [{:keys [model id]}] (contains? curated [(name model) id])) recents)))
 
 (def ^:private profiles-excluding-recent-views
-  "Profiles for which recent views are never injected.
+  "Profiles for which a turn's context gets no recent views.
 
   The nlq profile discovers data through the curated library tool rather than general instance search, so arbitrary
   recently-viewed items (which may not be curated) would undermine that guarantee. (A :nlq request served the
@@ -406,15 +419,22 @@
   Includes the 5 most recent items across cards, datasets, metrics, dashboards, and tables.
   (Excludes collections and documents for now, which aren't searchable by Metabot.)
 
-  When the Metabot has `use_verified_content` enabled, filters recents down
-  to curated content (verified, official-collection, library/published, or authoritative) before taking
-  the top 5, matching how search filters answer sources.
+  When the search of the profile returns only curated content (see [[curation/curated-search?]]), filters recents down
+  to curated content (library/published, or official content of [[metabase.collections.curation/official-signals]])
+  before taking the top 5.
 
   Skips recents entirely for profiles in [[profiles-excluding-recent-views]]."
   [context {:keys [metabot profile-id] :as _opts}]
   (try
-    ;; When disabled (or excluded for this profile), strip any preexisting :user_recently_viewed so recent
-    ;; views never reach the prompt, even for a caller-supplied context that already carries the key.
+    ;; When disabled (or excluded for this profile), strip any preexisting :user_recently_viewed so this turn's
+    ;; context has no recent views, even for a caller-supplied context that already carries the key.
+    ;; This decides only this turn's context, and a later turn sends no recent views. So the full `<context>` block
+    ;; that the history replays decides the recent views of the whole conversation, in both directions (see
+    ;; `metabase.metabot.persistence/replays-full-context?`), also after a profile switch (`/profile`) or a setting
+    ;; change:
+    ;; - When that block holds recent views, it replays them also in a turn that excludes them here.
+    ;; - When that block was sent without recent views, it still counts as full. So no later turn sends them, also
+    ;;   when that turn allows them.
     (if (or (not (metabot.settings/metabot-recent-views-enabled?))
             (contains? profiles-excluding-recent-views profile-id))
       (dissoc context :user_recently_viewed)
@@ -423,7 +443,7 @@
                                                                 [:views :selections]
                                                                 {:models [:card :dataset :metric :dashboard :table]}))
                    recents (cond->> recents
-                             (:use_verified_content metabot)
+                             (curation/curated-search? metabot profile-id)
                              filter-recents-to-curated)]
                (mapv (fn [item]
                        (let [item-type

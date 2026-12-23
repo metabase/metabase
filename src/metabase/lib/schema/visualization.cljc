@@ -6,10 +6,10 @@
   setting the frontend wrote wrong never makes the others unreadable."
   (:require
    #?(:clj [metabase.util.i18n :as i18n])
-   #?@(:clj ([malli.core :as mc]
-             [malli.transform :as mtx]
+   #?@(:clj ([malli.transform :as mtx]
              [metabase.util.json :as json]
              [metabase.util.memoize :as u.memo]))
+   [malli.core :as mc]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
@@ -17,24 +17,25 @@
    [metabase.util.performance :as perf]))
 
 (defn- drop-invalid-settings
-  "The settings `m` without the values of the keys of `schemas` that don't match their schemas."
-  [schemas m]
-  (if (map? m)
-    (reduce-kv (fn [m k schema]
-                 (cond-> m
-                   (and (contains? m k) (not (mr/validate [:maybe schema] (get m k)))) (dissoc k)))
-               m
-               schemas)
-    m))
+  "The interceptor of the settings map `schema` that drops the values that don't match the schemas of its entries."
+  [schema _options]
+  (let [validators (into {} (map (fn [[k _props value-schema]] [k (mr/validator value-schema)])) (mc/children schema))]
+    {:leave (fn [m]
+              (if (map? m)
+                (reduce-kv (fn [m k valid?]
+                             (cond-> m
+                               (and (contains? m k) (not (valid? (get m k)))) (dissoc k)))
+                           m
+                           validators)
+                m))}))
 
 (defn- settings-map
   "An open map schema with the optional, nullable `entries`, given as `[k schema]` pairs, whose normalization runs the
   `:decode/normalize` of `props` first and then drops the values that don't match their schemas."
   [props & entries]
-  (let [schemas (into {} entries)
-        enter   (:decode/normalize props)]
+  (let [enter (:decode/normalize props)]
     (into [:map (-> (merge {:closed false} props)
-                    (assoc :decode/normalize (cond-> {:leave (partial drop-invalid-settings schemas)}
+                    (assoc :decode/normalize (cond-> {:compile drop-invalid-settings}
                                                enter (assoc :enter enter))))]
           (map (fn [[k schema]]
                  [k {:optional true} [:maybe schema]]))
@@ -166,38 +167,42 @@
   [:or ::column-settings.key.ref ::column-settings.key.name ::legacy-reference])
 
 #?(:clj
-   (def ^:private normalize-column-key
-     "The `:column_settings` key `k`, the JSON-encoded reference or name of a column, with its legacy MBQL reference
-     normalized; nil for one that isn't valid."
-     (u.memo/fast-bounded
-      (fn [k]
-        (let [decoded (json/decode k)]
-          (some-> (if (sequential? decoded)
-                    (let [decode     (mr/cached ::column-settings.key-decoder ::column-settings.key
-                                                #(mc/decoder ::column-settings.key (mtx/transformer {:name :normalize})))
-                          normalized (decode decoded)]
-                      (when (mr/validate ::column-settings.key normalized)
-                        normalized))
-                    decoded)
-                  json/encode)))
-      :bounded/threshold 4096)))
+   (defn- column-key-normalizer
+     "A function of a `:column_settings` key, the JSON-encoded reference or name of a column, that returns it with its
+     legacy MBQL reference normalized by `key-schema`; nil for one that isn't valid."
+     [key-schema]
+     (let [decode (mc/decoder key-schema (mtx/transformer {:name :normalize}))
+           valid? (mr/validator key-schema)]
+       (u.memo/fast-bounded
+        (fn [k]
+          (let [decoded (json/decode k)]
+            (some-> (if (sequential? decoded)
+                      (let [normalized (decode decoded)]
+                        (when (valid? normalized)
+                          normalized))
+                      decoded)
+                    json/encode)))
+        :bounded/threshold 4096))))
 
 (defn- normalize-column-settings
-  "The `column-settings` with their keys normalized, without the settings whose key isn't valid or that aren't maps."
-  [column-settings]
-  (if (map? column-settings)
-    (into {}
-          (keep (fn [[k v]]
-                  (when-let [k (and (or (nil? v) (map? v))
-                                    #?(:clj  (some-> k lib.schema.common/normalize-string-key normalize-column-key)
-                                       :cljs (lib.schema.common/normalize-string-key k)))]
-                    [k v])))
-          column-settings)
-    column-settings))
+  "The interceptor of the column settings `schema` that normalizes their keys and drops the settings whose key isn't
+  valid or that aren't maps."
+  [#?(:clj schema :cljs _schema) _options]
+  (let [normalize-key #?(:clj  (column-key-normalizer (mc/schema ::column-settings.key (mc/options schema)))
+                         :cljs identity)]
+    (fn [column-settings]
+      (if (map? column-settings)
+        (into {}
+              (keep (fn [[k v]]
+                      (when-let [k (and (or (nil? v) (map? v))
+                                        (some-> k lib.schema.common/normalize-string-key normalize-key))]
+                        [k v])))
+              column-settings)
+        column-settings))))
 
 (mr/def ::column-settings
   "The `:column_settings` of a visualization: the settings of each column, by its JSON-encoded reference or name."
-  [:map-of {:decode/normalize normalize-column-settings}
+  [:map-of {:decode/normalize {:compile normalize-column-settings}}
    :string
    [:maybe ::column-settings.entry]])
 
@@ -260,19 +265,35 @@
                 [:rows  ::column-names-or-refs]
                 [:value [:sequential [:maybe ::lib.schema.common/open-json]]]))
 
+(mr/def ::goal-value.reference
+  "A dynamic goal's reference to a column of the result of another entity, such as a card or a measure."
+  [:map
+   [:type   [:string {:decode/normalize lib.schema.common/normalize-string-key}]]
+   [:id     [:or ::lib.schema.id/card ::lib.schema.id/measure]]
+   [:column :string]])
+
+(mr/def ::goal-value
+  "A goal: a number, the name of another column of the same result, or a [[::goal-value.reference]]."
+  ;; :string first: the API decoder parses a numeric string such as the column name "2023" when `number?` comes first
+  [:or :string number? ::goal-value.reference])
+
 (mr/def ::scalar.segment
   "A segment of a scalar visualization: the color of the values from its minimum to its maximum."
   (settings-map {:description "scalar segment"}
-                [:min   number?]
-                [:max   number?]
+                [:min   ::goal-value]
+                [:max   ::goal-value]
                 [:color :string]
                 [:label :string]))
+
+(mr/def ::series-order.key
+  "The key or name of a series or row of a visualization: the value of its dimension, which may be a number or boolean."
+  [:or :string number? :boolean])
 
 (mr/def ::series-order.entry
   "An entry of the order of the series or rows of a visualization: its key and name, color, and whether it's shown."
   (settings-map {:description "series order entry"}
-                [:key     :string]
-                [:name    :string]
+                [:key     ::series-order.key]
+                [:name    ::series-order.key]
                 [:enabled :boolean]
                 [:color   :string]))
 

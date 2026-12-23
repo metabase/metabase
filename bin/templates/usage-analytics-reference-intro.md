@@ -1,6 +1,9 @@
 ---
 title: Usage analytics reference
 summary: "A list of the dashboards and models included in the Usage Analytics collection."
+generated: true
+redirect_from:
+  - /docs/latest/usage-and-performance-tools/usage-analytics-reference
 ---
 
 # Usage analytics reference

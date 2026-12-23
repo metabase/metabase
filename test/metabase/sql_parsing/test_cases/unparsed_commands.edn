@@ -1,0 +1,142 @@
+{:cases
+ [;; The statements that sqlglot keeps as an unparsed command, and lists no table for.
+  {:name     "MySQL: REPLACE INTO"
+   :dialect  "mysql"
+   :sqls     ["REPLACE INTO orders (id) VALUES (1)" "replace into orders (id) values (1)"]
+   :commands ["REPLACE"]}
+
+  {:name     "MySQL: RENAME TABLE"
+   :dialect  "mysql"
+   :sqls     ["RENAME TABLE orders TO orders_old"]
+   :commands ["RENAME"]}
+
+  {:name     "MySQL: LOCK TABLES"
+   :dialect  "mysql"
+   :sqls     ["LOCK TABLES orders WRITE"]
+   :commands ["LOCK TABLES"]}
+
+  {:name     "MySQL: OPTIMIZE TABLE"
+   :dialect  "mysql"
+   :sqls     ["OPTIMIZE TABLE orders"]
+   :commands ["OPTIMIZE"]}
+
+  {:name     "Postgres: LOCK TABLE"
+   :dialect  "postgres"
+   :sqls     ["LOCK TABLE orders" "LOCK TABLE orders IN ACCESS EXCLUSIVE MODE"]
+   :commands ["LOCK"]}
+
+  {:name     "Postgres and Redshift: REFRESH MATERIALIZED VIEW"
+   :dialects ["postgres" "redshift"]
+   :sqls     ["REFRESH MATERIALIZED VIEW order_totals"
+              "REFRESH MATERIALIZED VIEW public.order_totals"]
+   :commands ["REFRESH"]}
+
+  {:name     "Postgres: REINDEX"
+   :dialect  "postgres"
+   :sqls     ["REINDEX TABLE orders"]
+   :commands ["REINDEX"]}
+
+  {:name     "Postgres: VACUUM"
+   :dialect  "postgres"
+   :sqls     ["VACUUM orders" "VACUUM"]
+   :commands ["VACUUM"]}
+
+  {:name     "Postgres: a DO block"
+   :dialect  "postgres"
+   :sqls     ["DO $$ BEGIN DELETE FROM orders; END $$"]
+   :commands ["DO"]}
+
+  {:name     "CALL, in each dialect and in sqlglot's default one"
+   :dialects [nil "postgres" "mysql" "snowflake"]
+   :sqls     ["CALL refund_order(1)" "call refund_order(1)" "/* refund */ CALL refund_order(1) -- one" "CALL refund_order(1);"]
+   :commands ["CALL"]}
+
+  {:name     "Postgres: an ALTER TABLE form that sqlglot does not parse"
+   :dialect  "postgres"
+   :sqls     ["ALTER TABLE orders OWNER TO bob" "ALTER TABLE orders DISABLE TRIGGER ALL"]
+   :commands ["ALTER"]}
+
+  {:name     "Postgres: SHOW"
+   :dialect  "postgres"
+   :sqls     ["SHOW search_path"]
+   :commands ["SHOW"]}
+
+  {:name     "Postgres: EXPLAIN"
+   :dialect  "postgres"
+   :sqls     ["EXPLAIN SELECT id FROM orders" "EXPLAIN ANALYZE DELETE FROM orders"]
+   :commands ["EXPLAIN"]}
+
+  ;; Controls: statements that sqlglot parses, and lists the tables of.
+  {:name     "control: INSERT, UPDATE, DELETE and TRUNCATE are parsed"
+   :dialects [nil "postgres" "mysql"]
+   :sqls     ["INSERT INTO orders (id) VALUES (1)"
+              "INSERT INTO orders (id) SELECT id FROM staging"
+              "UPDATE orders SET total = 0 WHERE id = 1"
+              "DELETE FROM orders WHERE id = 1"
+              "TRUNCATE TABLE orders"]
+   :commands []}
+
+  {:name     "control: MERGE is parsed"
+   :dialects ["postgres" "tsql" "snowflake"]
+   :sqls     ["MERGE INTO orders o USING staging s ON o.id = s.id WHEN MATCHED THEN UPDATE SET total = s.total"]
+   :commands []}
+
+  {:name     "control: DROP, ALTER TABLE ... ADD COLUMN and CREATE TABLE AS are parsed"
+   :dialects ["postgres" "mysql"]
+   :sqls     ["DROP TABLE orders"
+              "ALTER TABLE orders ADD COLUMN note INT"
+              "CREATE TABLE orders_copy AS SELECT * FROM orders"]
+   :commands []}
+
+  {:name     "control: Postgres COPY is parsed"
+   :dialect  "postgres"
+   :sqls     ["COPY orders FROM '/tmp/orders.csv'"]
+   :commands []}
+
+  {:name     "control: MySQL SHOW is parsed"
+   :dialect  "mysql"
+   :sqls     ["SHOW TABLES"]
+   :commands []}
+
+  {:name     "control: a SELECT, and SQL with no statement"
+   :dialects [nil "postgres" "mysql"]
+   :sqls     ["SELECT id FROM orders" "" ";"]
+   :commands []}
+
+  {:name     "control: a command word inside a string literal or as a name is no command"
+   :dialects ["postgres" "mysql"]
+   :sqls     ["UPDATE people SET name = 'CALL refund_order(1)' WHERE id = 1"
+              "SELECT vacuum FROM orders"]
+   :commands []}
+
+  ;; Several statements.
+  {:name     "control: several statements, each parsed"
+   :dialects ["postgres" "mysql"]
+   :sqls     ["UPDATE people SET name = 'x'; DELETE FROM people"
+              "UPDATE people SET name = 'x'; COMMIT; DELETE FROM people"]
+   :commands []}
+
+  {:name     "several statements, one of them an unparsed command"
+   :dialects ["postgres" "mysql"]
+   :sqls     ["UPDATE people SET name = 'x'; CALL audit()"
+              "CALL audit(); UPDATE people SET name = 'x'"
+              "UPDATE people SET name = 'x'; COMMIT; CALL audit()"]
+   :commands ["CALL"]}
+
+  {:name     "each unparsed command of several statements, in order"
+   :dialect  "postgres"
+   :sqls     ["VACUUM orders; UPDATE people SET name = 'x'; REINDEX TABLE orders; VACUUM people"]
+   :commands ["VACUUM" "REINDEX" "VACUUM"]}
+
+  ;; A statement that sqlglot parses in part, with an unparsed command inside it.
+  {:name     "MySQL: a CALL in the body of a CREATE PROCEDURE is an unparsed command inside a parsed statement"
+   :dialect  "mysql"
+   :sqls     ["CREATE PROCEDURE p() BEGIN CALL q(); END" "CREATE PROCEDURE p() CALL q()"]
+   :in-part? true
+   :commands ["CALL"]}
+
+  ;; REFRESH is a statement that sqlglot parses in the dialects that have one.
+  {:name     "control: Spark's REFRESH TABLE is parsed"
+   :dialects ["spark" "databricks"]
+   :sqls     ["REFRESH TABLE orders"]
+   :commands []}]}

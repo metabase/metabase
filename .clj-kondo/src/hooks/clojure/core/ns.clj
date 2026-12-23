@@ -3,7 +3,8 @@
    [clj-kondo.hooks-api :as hooks]
    [clojure.string :as str]
    [hooks.common]
-   [hooks.common.modules :as modules]))
+   [hooks.common.modules :as modules]
+   [hooks.metabase.toucan.db-ns]))
 
 (defn- ns-form-node->require-node [ns-form-node]
   (some (fn [node]
@@ -117,14 +118,36 @@
                                      :message "Metabase namespaces should have the form metabase[-enterprise].<module>.* [:metabase/namespace-name]"
                                      :type    :metabase/namespace-name)))))))
 
+(defn- ns-form-node->import-nodes [ns-form-node]
+  (filter (fn [node]
+            (and (hooks/list-node? node)
+                 (let [first-child (first (:children node))]
+                   (and (hooks/keyword-node? first-child)
+                        (= (hooks/sexpr first-child) :import)))))
+          (:children ns-form-node)))
+
 (defn- ns-form-node->import-node [ns-form-node]
-  (some (fn [node]
-          (when (and (hooks/list-node? node)
-                     (let [first-child (first (:children node))]
-                       (and (hooks/keyword-node? first-child)
-                            (= (hooks/sexpr first-child) :import))))
-            node))
-        (:children ns-form-node)))
+  (first (ns-form-node->import-nodes ns-form-node)))
+
+(defn- lint-single-import-clause
+  "Report every `:import` clause of an `ns` form after the first."
+  [ns-form-node]
+  (doseq [node (rest (ns-form-node->import-nodes ns-form-node))
+          :when (not (contains? (hooks.common/ignored-linters node) :metabase/single-import-clause))]
+    (hooks/reg-finding! (assoc (meta node)
+                               :message "Merge this into the ns form's first :import clause [:metabase/single-import-clause]"
+                               :type    :metabase/single-import-clause))))
+
+(defn- lint-import-shapes
+  "Report `:import` entries that aren't lists."
+  [ns-form-node]
+  (doseq [import-node (ns-form-node->import-nodes ns-form-node)
+          node (rest (:children import-node))
+          :when (not (hooks/list-node? node))
+          :when (not (contains? (hooks.common/ignored-linters node) :metabase/import-shape-checker))]
+    (hooks/reg-finding! (assoc (meta node)
+                               :message "Write :import entries as lists, e.g. (java.util UUID) [:metabase/import-shape-checker]"
+                               :type    :metabase/import-shape-checker))))
 
 (defn- jsqlparser-import?
   "Check if a symbol or string represents a jsqlparser import."
@@ -152,6 +175,23 @@
                                      :message "Don't import net.sf.jsqlparser classes directly. This code should be agnostic to the parsing library. [:metabase/no-jsqlparser-imports]"
                                      :type    :metabase/no-jsqlparser-imports)))))))
 
+(defn- lint-basic-thread-factory-imports
+  "Report an import of commons-lang3 `BasicThreadFactory` or its `Builder`, which `metabase.util/thread-factory` replaces."
+  [ns-form-node]
+  (when-let [import-node (ns-form-node->import-node ns-form-node)]
+    (doseq [node (rest (:children import-node))
+            :when (not (contains? (hooks.common/ignored-linters node) :metabase/discourage-thread-factory))
+            :let  [classes (if (hooks/list-node? node)
+                             (let [[package & names] (map hooks/sexpr (:children node))]
+                               (map #(str package "." %) names))
+                             [(str (hooks/sexpr node))])]
+            :when (some #{"org.apache.commons.lang3.concurrent.BasicThreadFactory"
+                          "org.apache.commons.lang3.concurrent.BasicThreadFactory$Builder"}
+                        classes)]
+      (hooks/reg-finding! (assoc (meta node)
+                                 :message "Use metabase.util/thread-factory instead of BasicThreadFactory. [:metabase/discourage-thread-factory]"
+                                 :type    :metabase/discourage-thread-factory)))))
+
 (defn lint-ns [x]
   (doto (:node x)
     lint-require-shapes
@@ -159,7 +199,11 @@
     (lint-modules (modules/config x))
     lint-namespace-name
     lint-test-parallel-metadata
-    lint-jsqlparser-imports)
+    lint-single-import-clause
+    lint-import-shapes
+    lint-jsqlparser-imports
+    lint-basic-thread-factory-imports)
+  (hooks.metabase.toucan.db-ns/lint-ns-instrumentation x)
   x)
 
 (comment

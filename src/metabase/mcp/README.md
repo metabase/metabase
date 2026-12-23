@@ -2,9 +2,9 @@
 
 Metabase includes a built-in [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that lets AI
 clients connect directly to a Metabase instance. It uses the [Streamable HTTP
-transport](https://modelcontextprotocol.io/specification/2025-03-26/basic/transports#streamable-http) and builds on
-Metabase's [Agent API](../agent_api/) to expose tools for searching, navigating, querying, visualizing, and
-creating/updating content - all scoped to the connecting user's permissions.
+transport](https://modelcontextprotocol.io/specification/2025-03-26/basic/transports#streamable-http) and exposes
+tools for searching, navigating, querying, visualizing, and creating/updating content - all scoped to the connecting
+user's permissions.
 
 ## Endpoint
 
@@ -214,7 +214,7 @@ MCP client
   -> Origin + session validation
   -> Auth: OAuth bearer token
   -> Scope check against requested tool
-  -> Synthetic request to Agent API endpoint
+  -> Tool call through the v2 registry (v2/tools/)
   -> Response materialized as MCP content
   -> JSON or SSE back to client
 ```
@@ -222,5 +222,4 @@ MCP client
 ## Further reading
 
 - [MCP user docs](../../../docs/ai/mcp.md)
-- [Agent API source](../agent_api/)
 - [Model Context Protocol specification](https://modelcontextprotocol.io/)

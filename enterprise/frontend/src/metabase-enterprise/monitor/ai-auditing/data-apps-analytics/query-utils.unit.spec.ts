@@ -16,6 +16,7 @@ import {
 
 const DATABASE_ID = 13371337;
 const TABLE_ID = 3001;
+const GROUP_MEMBERS_TABLE_ID = 3002;
 
 const DATE_FILTER: DateFilterValue = {
   type: "relative",
@@ -30,19 +31,25 @@ const ALL_COLUMNS = [
   { name: "action_id", type: "type/Integer" },
   { name: "started_at", type: "type/DateTimeWithLocalTZ" },
   { name: "user_id", type: "type/Integer" },
+  { name: "tenant_id", type: "type/Integer" },
 ];
 
-function getQueryLogSource(columnNames: string[]) {
-  const table = createMockTable({
-    id: TABLE_ID,
+const GROUP_MEMBERS_COLUMNS = [
+  { name: "user_id", type: "type/Integer" },
+  { name: "group_id", type: "type/Integer" },
+];
+
+type Column = (typeof ALL_COLUMNS)[number];
+
+const buildTable = (id: number, name: string, columns: Column[]) =>
+  createMockTable({
+    id,
     db_id: DATABASE_ID,
-    name: "v_query_log",
-    fields: ALL_COLUMNS.filter((column) =>
-      columnNames.includes(column.name),
-    ).map((column, index) =>
+    name,
+    fields: columns.map((column, index) =>
       createMockField({
-        id: TABLE_ID * 100 + index,
-        table_id: TABLE_ID,
+        id: id * 100 + index,
+        table_id: id,
         name: column.name,
         display_name: column.name,
         base_type: column.type,
@@ -50,8 +57,30 @@ function getQueryLogSource(columnNames: string[]) {
       }),
     ),
   });
+
+function getQueryLogSource(
+  columnNames: string[],
+  groupMembersColumnNames = GROUP_MEMBERS_COLUMNS.map((column) => column.name),
+) {
+  const table = buildTable(
+    TABLE_ID,
+    "v_query_log",
+    ALL_COLUMNS.filter((column) => columnNames.includes(column.name)),
+  );
+  const groupMembersTable = buildTable(
+    GROUP_MEMBERS_TABLE_ID,
+    "v_group_members",
+    GROUP_MEMBERS_COLUMNS.filter((column) =>
+      groupMembersColumnNames.includes(column.name),
+    ),
+  );
   const metadata = createMockMetadata({
-    databases: [createMockDatabase({ id: DATABASE_ID, tables: [table] })],
+    databases: [
+      createMockDatabase({
+        id: DATABASE_ID,
+        tables: [table, groupMembersTable],
+      }),
+    ],
   });
   const provider = createMetadataProvider({
     databaseId: DATABASE_ID,
@@ -60,6 +89,9 @@ function getQueryLogSource(columnNames: string[]) {
   return {
     provider,
     table: checkNotNull(Lib.tableOrCardMetadata(provider, TABLE_ID)),
+    groupMembersTable: checkNotNull(
+      Lib.tableOrCardMetadata(provider, GROUP_MEMBERS_TABLE_ID),
+    ),
   };
 }
 
@@ -109,5 +141,31 @@ describe("buildDataAppLogCountQuery", () => {
         entityType: "action",
       }),
     ).toThrow("action_id");
+  });
+
+  it("throws rather than leave out the tenant filter", () => {
+    const source = getQueryLogSource(
+      allColumnNames.filter((name) => name !== "tenant_id"),
+    );
+
+    expect(() =>
+      buildDataAppLogCountQuery({
+        ...source,
+        dateFilter: DATE_FILTER,
+        tenantId: 1,
+      }),
+    ).toThrow("tenant_id");
+  });
+
+  it("throws rather than leave out the group filter", () => {
+    const source = getQueryLogSource(allColumnNames, ["user_id"]);
+
+    expect(() =>
+      buildDataAppLogCountQuery({
+        ...source,
+        dateFilter: DATE_FILTER,
+        groupId: 4,
+      }),
+    ).toThrow("group_id");
   });
 });

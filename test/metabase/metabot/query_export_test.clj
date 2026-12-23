@@ -67,8 +67,31 @@
 
 (deftest transform-source-withholds-unchecked-legacy-native-sql-test
   (testing "native SQL in the legacy format is withheld if its permissions cannot be checked"
-    ;; existing usage -- do not use going forward
-    (let [query #_{:clj-kondo/ignore [:deprecated-var]} (lib/->legacy-MBQL (snippet-query))]
+    ;; legacy MBQL, written by hand: this test is about a query in that format
+    (let [query {:database (mt/id)
+                 :type     :native
+                 :native   {:query         "SELECT * FROM {{snip}}"
+                            :template-tags {"snip" {:type         :snippet
+                                                    :name         "snip"
+                                                    :display-name "snip"
+                                                    :snippet-id   Integer/MAX_VALUE
+                                                    :snippet-name "snip"}}}}]
       (mt/with-current-user (mt/user->id :rasta)
         (is (:unchecked? (shared.content-store/query-for-export query false)))
         (is (nil? (rendered-source query)))))))
+
+(deftest ^:parallel export-withholds-a-native-marker-off-the-nesting-edges-test
+  (testing "an unchecked query is withheld when a native marker appears anywhere, not only along its nesting edges"
+    (is (nil? (query-export/export->text
+               {:query      {:stages [{:lib/type     :mbql.stage/mbql
+                                       :source-table 1
+                                       :unknown-key  {:native "SELECT * FROM secrets"}}]}
+                :mp         nil
+                :unchecked? true}
+               shared.content-store/default-store))))
+  (testing "and when a nesting edge holds native SQL as a JSON string"
+    (is (nil? (query-export/export->text
+               {:query      {:database 0, :type :query, :query (json/encode {:native "SELECT * FROM secrets"})}
+                :mp         nil
+                :unchecked? true}
+               shared.content-store/default-store)))))

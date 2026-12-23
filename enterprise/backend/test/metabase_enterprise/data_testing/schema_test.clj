@@ -225,7 +225,7 @@
            (explained ::data-testing.schema/expectations
                       (normalized [(empty-sql "dup") (empty-sql "dup")])))))
   (testing "and an input's format, which is the same kind of dispatch"
-    (is (= #{"unknown format :nope, must be one of: rows, sql"}
+    (is (= #{"unknown format :nope, must be one of: fixture, rows, sql"}
            (explained ::data-testing.schema/inputs [{:table {:name "PEOPLE"} :format :nope}])))))
 
 ;;; ---------------------------------- One test shape, one subject key per type ----------------------------------
@@ -239,23 +239,37 @@
 
 (deftest test-schemas-differ-only-in-the-subject-key-test
   (doseq [[test-type subject-key other-key] [[:transform-test :transform_id :card_id]
-                                             [:card-test      :card_id      :transform_id]]
+                                             [:card-test      :card_id      :transform_id]
+                                             [:measure-test   :measure_id   :transform_id]]
           :let [schema (fn [suffix] (keyword "metabase-enterprise.data-testing.schema"
                                              (str (name test-type) suffix)))]]
     (testing (str test-type)
-      (testing "create takes the definition and the subject key, and no other subject's key"
-        (is (mr/validate (schema ".create") (assoc definition subject-key 1)))
-        (is (not (mr/validate (schema ".create") definition)))
-        (is (not (mr/validate (schema ".create") (assoc definition other-key 1)))))
-      (testing "update takes any subset of them"
-        (is (mr/validate (schema ".update") {}))
-        (is (mr/validate (schema ".update") {subject-key 2 :name "renamed"}))
-        (is (not (mr/validate (schema ".update") {other-key 2}))))
+      (testing "create takes the definition, the creator and the subject key, and no other subject's key"
+        (is (mr/validate (schema ".create") (assoc definition subject-key 1 :creator_id 1)))
+        (is (not (mr/validate (schema ".create") (assoc definition :creator_id 1))))
+        (is (not (mr/validate (schema ".create") (assoc definition other-key 1 :creator_id 1)))))
+      (testing "update takes the id and any subset of the columns"
+        (is (mr/validate (schema ".update") {:id 1}))
+        (is (mr/validate (schema ".update") {:id 1 subject-key 2 :name "renamed"}))
+        (is (not (mr/validate (schema ".update") {subject-key 2 :name "renamed"})))
+        (is (not (mr/validate (schema ".update") {:id 1 other-key 2}))))
       (testing "a saved test is the definition, the subject key and the row's own columns"
         (is (mr/validate (schema "") (merge saved definition {subject-key 1})))
         (is (not (mr/validate (schema "") (merge saved definition {other-key 1}))))))))
 
 ;;; ---------------------------------------------- now ----------------------------------------------
+
+(deftest only-action-tests-take-no-now-test
+  (is (= {::data-testing.schema/card-test      true
+          ::data-testing.schema/transform-test true
+          ::data-testing.schema/segment-test   true
+          ::data-testing.schema/measure-test   true
+          ::data-testing.schema/action-test    false}
+         (into {}
+               (map (juxt identity #(mr/validate % {:id 1 :now nil})))
+               [::data-testing.schema/card-test ::data-testing.schema/transform-test
+                ::data-testing.schema/segment-test ::data-testing.schema/measure-test
+                ::data-testing.schema/action-test]))))
 
 (defn- now-valid?
   "Whether `value`, as a client sends it, decodes to a valid `now`."
@@ -279,7 +293,8 @@
 (deftest external-now-needs-an-offset-test
   (let [external (fn [now]
                    (mr/validate ::data-testing.schema/external-card-test
-                                {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :now now :inputs [] :expectations []}))]
+                                {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :card_id "bbbbbbbbbbbbbbbbbbbbb"
+                                 :creator_id "user@example.com" :now now :inputs [] :expectations []}))]
     (testing "a serialized `now` with an offset is accepted"
       (is (external "2026-10-13T00:00:00Z")))
     (testing "a serialized `now` without an offset is refused by the file's schema"
@@ -291,12 +306,51 @@
         (is (instance? java.util.Date now) text)
         (is (not (mr/validate ::data-testing.schema/now-string now)) text)))))
 
+(def ^:private external-measure-test
+  {:entity_id    "aaaaaaaaaaaaaaaaaaaaa"
+   :name         "t"
+   :measure_id   "bbbbbbbbbbbbbbbbbbbbb"
+   :creator_id   "user@example.com"
+   :inputs       []
+   :expectations []})
+
+(deftest measure-tests-take-now-test
+  (testing "a measure test is written with an optional `now`, and serialized with it as an ISO-8601 string"
+    (is (mr/validate ::data-testing.schema/measure-test.create
+                     (assoc definition :measure_id 1 :creator_id 1 :now "2026-10-13T00:00:00Z")))
+    (is (mr/validate ::data-testing.schema/measure-test.create
+                     (assoc definition :measure_id 1 :creator_id 1 :now nil)))
+    (is (mr/validate ::data-testing.schema/external-measure-test
+                     (assoc external-measure-test :now "2026-10-13T00:00:00Z")))
+    (is (not (mr/validate ::data-testing.schema/external-measure-test
+                          (assoc external-measure-test :now "2026-10-13T00:00:00"))))))
+
+(deftest suite-member-response-keys-follow-status-test
+  (let [valid?   (partial mr/validate ::data-testing.schema/test-suite.member.response)
+        member   {:test_type :segment :test_entity_id "aaaaaaaaaaaaaaaaaaaaa" :position 0}
+        readable (assoc member :status :readable :test_id 1 :name "A" :subject_id 2)]
+    (testing "a readable member has its test's id and name and its subject's id"
+      (is (valid? readable))
+      (is (valid? (assoc readable :table {:id 1 :db_id 1 :schema nil})))
+      (doseq [k [:test_id :name :subject_id]]
+        (testing k
+          (is (not (valid? (dissoc readable k)))))))
+    (testing "an unreadable or missing member has none of them, and no table"
+      (doseq [status [:unreadable :missing]]
+        (testing status
+          (is (valid? (assoc member :status status)))
+          (doseq [extra [{:test_id 1} {:name "A"} {:subject_id 2} {:table nil}]]
+            (testing extra
+              (is (not (valid? (merge member {:status status} extra)))))))))))
+
 (deftest import-refusal-of-now-names-the-reason-test
   (testing "an import that refuses a test's `now` says why, as the API does"
     (let [refusal (fn [now]
                     (try
                       (serialization/check-entity :model/CardTest {:entity_id    "aaaaaaaaaaaaaaaaaaaaa"
                                                                    :name         "t"
+                                                                   :card_id      "bbbbbbbbbbbbbbbbbbbbb"
+                                                                   :creator_id   "user@example.com"
                                                                    :now          now
                                                                    :inputs       []
                                                                    :expectations []})

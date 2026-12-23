@@ -5,6 +5,7 @@ import {
   ActionIcon,
   Badge,
   Center,
+  Flex,
   Icon,
   Stack,
   Text,
@@ -68,16 +69,18 @@ export const ChartTypeOption = ({
         </ActionIcon>
 
         {isSelected && onOpenSettings && (
-          <ActionIcon
+          <Flex
             pos="absolute"
             top="-0.5rem"
             right="-0.6rem"
-            radius="xl"
+            bg="background_surface-primary"
+            bdrs="xl"
             className={ChartTypeOptionS.SettingsButton}
-            onClick={() => onOpenSettings?.()}
           >
-            <Icon name="gear" size={16} />
-          </ActionIcon>
+            <ActionIcon radius="xl" onClick={() => onOpenSettings?.()}>
+              <Icon name="gear" size={16} />
+            </ActionIcon>
+          </Flex>
         )}
 
         <Text
@@ -85,7 +88,7 @@ export const ChartTypeOption = ({
           ta="center"
           fw="bold"
           fz="sm"
-          color={isSelected ? "core-brand" : "text-secondary"}
+          c={isSelected ? "core-brand" : "text-secondary"}
           data-testid="chart-type-option-label"
         >
           {displayName}
@@ -97,7 +100,7 @@ export const ChartTypeOption = ({
           >
             <Badge
               color="brand"
-              size="sm"
+              size="lg"
               variant="outline"
               aria-label={t`This is a development version of the visualization`}
             >{t`Dev`}</Badge>

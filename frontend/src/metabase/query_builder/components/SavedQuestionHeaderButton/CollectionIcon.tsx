@@ -1,7 +1,4 @@
-import {
-  PLUGIN_COLLECTION_COMPONENTS,
-  PLUGIN_MODERATION,
-} from "metabase/plugins";
+import { PLUGIN_AUDIT, PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import type Question from "metabase-lib/v1/Question";
 import type { Collection } from "metabase-types/api";
 
@@ -16,14 +13,14 @@ export const CollectionIcon = ({
 }) => {
   if (!collection?.type) {
     return (
-      <PLUGIN_MODERATION.EntityModerationIcon
+      <PLUGIN_CONTENT_VERIFICATION.EntityModerationIcon
         moderationReviews={question.getModerationReviews()}
       />
     );
   }
 
   return (
-    <PLUGIN_COLLECTION_COMPONENTS.CollectionInstanceAnalyticsIcon
+    <PLUGIN_AUDIT.CollectionInstanceAnalyticsIcon
       c="core-brand"
       collection={collection}
       entity={question.type()}

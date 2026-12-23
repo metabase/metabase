@@ -11,11 +11,12 @@
 (p/import-vars
  [metabase.api-keys.models.api-key
   generate-key
-  is-api-key-user?
   key-hash-salt
-  prefix
-  create-api-key-with-new-user!])
+  prefix])
 
 (p/import-vars
  [metabase.api-keys.db
+  api-key-ids-with-scope
+  api-key-usage-log-ids-occurred-before
+  scopes-of-api-key-users
   update-api-keys-last-used-at!])

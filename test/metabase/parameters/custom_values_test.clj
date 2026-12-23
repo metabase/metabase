@@ -373,6 +373,29 @@
                     nil
                     (constantly mock-default-result))))))))))
 
+(deftest ^:parallel card-source-status-test
+  (testing "the source Card of a filter, and why the filter does not take its values from it"
+    (let [mp          (mt/metadata-provider)
+          venues-name [:field (mt/id :venues :name) nil]
+          fallback    (comp :fallback custom-values/card-source-status)]
+      (mt/with-temp [:model/Collection {collection-id :id} {}
+                     :model/Card {card-id :id} (assoc (mt/card-with-source-metadata-for-query
+                                                       (lib/query mp (lib.metadata/table mp (mt/id :venues))))
+                                                      :name          "Source"
+                                                      :collection_id collection-id)
+                     :model/Card {archived-id :id} {:archived true}]
+        (testing "the name and collection of the Card, and no fallback when the Card returns the column"
+          (is (= {:card {:name "Source" :collection_id collection-id} :fallback nil}
+                 (custom-values/card-source-status {:card_id card-id :value_field venues-name}))))
+        (testing ":no-value-column when the Card no longer returns the column"
+          (is (= :no-value-column
+                 (fallback {:card_id card-id :value_field [:field (mt/id :checkins :date) nil]}))))
+        (testing ":archived when the Card is in the trash"
+          (is (= :archived (fallback {:card_id archived-id :value_field venues-name}))))
+        (testing ":not-found and no Card when the Card does not exist"
+          (is (= {:card nil :fallback :not-found}
+                 (custom-values/card-source-status {:card_id Integer/MAX_VALUE :value_field venues-name}))))))))
+
 (deftest ^:parallel parameter->values-input-box-test
   (testing "a parameter whose widget is an Input box offers no values, whatever its source"
     (mt/with-current-user (mt/user->id :crowberto)
@@ -681,26 +704,24 @@
 
 (deftest ^:parallel card-query-bulk-loads-metadata-test
   (testing "card-query bulk-loads the value-source Card's metadata up front, so resolving the value field's column hits
-            the provider cache instead of fetching one entity at a time (no N+1)"
-    (let [mp           (mt/metadata-provider)
-          orders-query (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
-      (mt/with-temp [:model/Card card {:database_id     (mt/id)
-                                       :table_id        (mt/id :orders)
-                                       :type            :question
-                                       :dataset_query   orders-query
-                                       :result_metadata (lib/returned-columns orders-query)}]
-        (let [card        (t2/select-one :model/Card :id (:id card))
-              value-field [:field "TOTAL" {:base-type :type/Float}]]
-          ;; The 6 batched loads are:
-          ;; - the source Card
-          ;; - the source Database
-          ;; - the Card's result-metadata Fields
-          ;; - those Fields' FK targets
-          ;; - the FK-target Tables
-          ;; - those Tables' columns
-          ;; This count is constant -- it must NOT grow with the number of columns/Tables (that would be the N+1 this
-          ;; bulk-loading exists to prevent).
-          (is (= 6 (lib-be/with-metadata-provider-cache
-                     (t2/with-call-count [call-count]
-                       (#'custom-values/can-get-card-values? (#'custom-values/card-query (:id card) (:dataset_query card)) value-field)
-                       (call-count))))))))))
+            the provider cache instead of fetching one entity at a time (no N+1): a Card with more columns and more FK
+            target Tables takes the same number of loads"
+    (let [mp            (mt/metadata-provider)
+          table-query   #(lib/query mp (lib.metadata/table mp (mt/id %)))
+          card-defaults (fn [table]
+                          {:database_id     (mt/id)
+                           :table_id        (mt/id table)
+                           :type            :question
+                           :dataset_query   (table-query table)
+                           :result_metadata (lib/returned-columns (table-query table))})]
+      (mt/with-temp [:model/Card {reviews-card-id :id} (card-defaults :reviews)
+                     :model/Card {orders-card-id :id}  (card-defaults :orders)]
+        (let [counted (fn [card-id value-field]
+                        (let [card (t2/select-one :model/Card :id card-id)]
+                          (lib-be/with-metadata-provider-cache
+                            (t2/with-call-count [call-count]
+                              (#'custom-values/can-get-card-values? (#'custom-values/card-query (:id card) (:dataset_query card)) value-field)
+                              (call-count)))))]
+          (counted reviews-card-id [:field "RATING" {:base-type :type/Integer}])
+          (is (= (counted reviews-card-id [:field "RATING" {:base-type :type/Integer}])
+                 (counted orders-card-id [:field "TOTAL" {:base-type :type/Float}]))))))))

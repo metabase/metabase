@@ -1,5 +1,6 @@
-## metabase_table_user_settings and metabase_field_user_settings get an id primary key of their own. table_id and
-## field_id, their primary keys until now, stay unique foreign keys that delete the settings with their Table or Field.
+## Give Table and Field settings their own id primary keys. The worktree migration creates their final unique keys
+## on (table_id, worktree_id) and (field_id, worktree_id); do not build the temporary global keys first. Keep the
+## earlier changeset identities and rollbacks for databases that already ran them.
 
 databaseChangeLog:
   - changeSet:
@@ -55,13 +56,11 @@ databaseChangeLog:
 
   - changeSet:
       id: ll09w7
+      validCheckSum: ANY
       author: ranquild
-      comment: Keep one settings row per Table in metabase_table_user_settings
+      comment: Retired global Table settings key; the worktree migration creates the final key
       changes:
-        - addUniqueConstraint:
-            tableName: metabase_table_user_settings
-            columnNames: table_id
-            constraintName: idx_uniq_metabase_table_user_settings_table_id
+        - empty: {}
       rollback:
         - dropUniqueConstraint:
             tableName: metabase_table_user_settings
@@ -133,13 +132,11 @@ databaseChangeLog:
 
   - changeSet:
       id: qbgtgr
+      validCheckSum: ANY
       author: ranquild
-      comment: Keep one settings row per Field in metabase_field_user_settings
+      comment: Retired global Field settings key; the worktree migration creates the final key
       changes:
-        - addUniqueConstraint:
-            tableName: metabase_field_user_settings
-            columnNames: field_id
-            constraintName: idx_uniq_metabase_field_user_settings_field_id
+        - empty: {}
       rollback:
         - dropUniqueConstraint:
             tableName: metabase_field_user_settings

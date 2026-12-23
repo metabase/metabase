@@ -1,0 +1,20 @@
+entity_id: malformed_00000000066
+name: Transform every key
+source:
+  query:
+    database: Fixture Database
+    lib/type: mbql/query
+  source-incremental-strategy:
+    checkpoint-filter-field-id:
+    - Fixture Database
+    - null
+    - EVENTS
+    - PAYLOAD
+    - KIND
+    lookback: {}
+  type: query
+target:
+  name: text
+  type: table-incremental
+serdes/meta:
+- model: Transform

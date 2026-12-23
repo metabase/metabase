@@ -60,7 +60,7 @@ For example, you might be interested in how event activity is distributed throug
 4. Click **Done** to save the custom column and close the editor.
 5. Preview the results.
 
-![Hour of day](./images/hour-of-day.png)
+![Hour of day](https://cdn.metabase.com/docs/512c541f42013da78a86e5fba54f5d94f623cce80b7dcea90f9e4c31b5da6eb6/hour-of-day.png)
 
 You'll see a new column `Hour of day` in the results that has 0 for timestamps between 12 AM and 1 AM, 1 for timestamps between 1 AM and 2 AM, and so on.
 
@@ -81,7 +81,7 @@ For example, the URLs in the Analytic Events table are of the form `www.piespace
 2. Name the column `URL Path` and click **Done**.
 3. Preview the results.
 
-   ![URL custom col](./images/url-path.png)
+   ![URL custom col](https://cdn.metabase.com/docs/65353cd11dd72a8cea5169fb4bbf688585f0d8b5c80c02689127041b5d339636/url-path.png)
 
 Other helpful text functions: `replace`, `substring`, `concat`. See [String functions](../questions/query-builder/expressions-list.md#string-functions) for a complete list.
 
@@ -104,7 +104,7 @@ For example, if you're interested in differences in behavior for new vs old visi
 2. Save the column as `Days since creation` (we'll refer to this name later).
 3. Preview the results.
 
-   ![Days since creation](./images/days-since-creation.png)
+   ![Days since creation](https://cdn.metabase.com/docs/8232d70f2f797d91fc968067497b3a319026a9801f5219ea8b6625ca4238c0aa/days-since-creation.png)
 
 Other helpful date functions: `datetimeAdd`, `convertTimezone`, `now`. See [Date functions](../questions/query-builder/expressions-list.md#date-functions) for a complete list.
 
@@ -124,7 +124,7 @@ In the previous step, you computed the number of days between an analytic event 
 
 2. Save the column as `Weeks since creation` and preview the results.
 
-   ![Weeks since creation](./images/weeks-since-creation.png)
+   ![Weeks since creation](https://cdn.metabase.com/docs/d0f2a44cdcd54960b26c7ce992d66cc84df260cd6ced6d6c8e1a5f047c36066f/weeks-since-creation.png)
 
 See [Math functions](../questions/query-builder/expressions-list.md#math-functions) for a complete list of math functions.
 
@@ -146,7 +146,7 @@ In Metabase, logical statements are defined using the `case` function (similar t
 
 2. Save the column as `Account status` and preview the results.
 
-![Account status](./images/account-status.png)
+![Account status](https://cdn.metabase.com/docs/05a7c5cfa4ad4b7d15db6ff4b001ba86f0fa6cf280c042f790ecc48487cb49ed/account-status.png)
 
 Other useful logical functions: `coalesce`, `isnull`. See [Logical functions](../questions/query-builder/expressions-list.md#logical-functions) for a complete list of logical functions.
 
@@ -160,19 +160,19 @@ For example, we can look at the distribution of different events throughout the 
 
    You'll need to change the filter operation from the default "Contains".
 
-   ![Filter operation](./images/filter-operation.png)
+   ![Filter operation](https://cdn.metabase.com/docs/94e7e8e46ef4e0d47d641e18dabadcf1becf5c4d5c4628b155eb7917245ffa2d/filter-operation.png)
 
 2. Count the events for each URL path by the hour.
 
    The custom columns should just pop up in the **Group by** block.
 
-   ![Summarize](./images/custom-columns-summarize.png)
+   ![Summarize](https://cdn.metabase.com/docs/46e8d3e00f235951c34684e23d9b6fe0e34aa2c42eba32510ffe43e3a54c6a19/custom-columns-summarize.png)
 
 3. Visualize
 
    When you click "Visualize" in the query builder, Metabase will automatically build a pivot table. To visualize the daily patterns data better, you can switch to a line or area chart.
 
-![Final chart](./images/final-chart.png)
+![Final chart](https://cdn.metabase.com/docs/f0d05a16fbeb53de80c75d57262efdd4261266e59f8600029d951e6995723165/final-chart.png)
 
 By the way, the chart on the screenshot has some extra visualization settings turned on to make it look nicer. Experiment with the series setting in the Data tab (the three dots menu for each series in the Data tab) to see if you can make your chart look the same.
 

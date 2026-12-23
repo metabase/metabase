@@ -13,6 +13,11 @@ import { SdkComponentPerformance } from "./event";
 const SdkComponentPerformanceContext =
   createContext<SdkComponentPerformance | null>(null);
 
+/** The time the `ComponentProvider` around the component first rendered */
+export const SdkProviderRenderTimeContext = createContext<number | undefined>(
+  undefined,
+);
+
 /** Measures the public component inside it. Only the first one that mounts can send the event. */
 export function SdkComponentPerformanceBoundary({
   sdkComponentName,
@@ -21,9 +26,19 @@ export function SdkComponentPerformanceBoundary({
   sdkComponentName: SdkComponentName;
   children: ReactNode;
 }) {
-  const [componentPerformance] = useState(
-    () => new SdkComponentPerformance(sdkComponentName),
-  );
+  const providerRenderTimeMs = useContext(SdkProviderRenderTimeContext);
+  const [componentPerformance] = useState(() => {
+    const newComponentPerformance = new SdkComponentPerformance(
+      sdkComponentName,
+    );
+    if (providerRenderTimeMs !== undefined) {
+      newComponentPerformance.recordMark(
+        "first_component_provider_render",
+        providerRenderTimeMs,
+      );
+    }
+    return newComponentPerformance;
+  });
 
   useLayoutEffect(() => {
     componentPerformance.mount();

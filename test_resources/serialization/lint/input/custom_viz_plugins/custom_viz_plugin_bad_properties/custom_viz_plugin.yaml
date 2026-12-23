@@ -1,0 +1,5 @@
+files:
+- unexpected: true
+- unexpected: true
+serdes/meta:
+- model: CustomVizPlugin

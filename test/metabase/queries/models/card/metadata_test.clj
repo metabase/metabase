@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.queries.models.card :as card]
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.queries.schema :as queries.schema]
    [metabase.query-processor :as qp]
@@ -137,10 +138,10 @@
                                                                         :query    {:source-table inactive-table-id}}
                                                       :result_metadata [{:name "NAME" :base_type :type/*}]}]
       (let [metadata (fn [card-id]
-                       (:result_metadata (t2/select-one [:model/Card :result_metadata :card_schema] :id card-id)))
+                       (:result_metadata (t2/select-one [:model/Card :result_metadata] :id card-id)))
             typed        (metadata typed-id)
             unresolvable (metadata unresolvable-id)]
-        (card.metadata/backfill-untyped-model-metadata! (mt/id))
+        (card/backfill-untyped-model-metadata! (mt/id))
         (testing "an untyped model gets its inferred types and field ids, keeping its overrides"
           (is (=? [{:name "ID"}
                    {:name "NAME" :base_type :type/Text :id (mt/id :venues :name) :display_name "Venue Name"}
@@ -176,7 +177,7 @@
     (let [mp        (mt/metadata-provider)
           native    (fn [sql] (lib/native-query mp sql))
           metadata  [{:name "ONE" :display_name "Mine" :base_type :type/Integer :semantic_type :type/Quantity}]
-          stored    #(:result_metadata (t2/select-one [:model/Card :result_metadata :card_schema] :id %))
+          stored    #(:result_metadata (t2/select-one [:model/Card :result_metadata] :id %))
           summarize #(mapv (juxt :name :display_name :base_type :semantic_type) %)]
       (mt/with-temp [:model/Card {card-id :id} {:type            :model
                                                 :dataset_query   (native "SELECT 1 AS ONE")

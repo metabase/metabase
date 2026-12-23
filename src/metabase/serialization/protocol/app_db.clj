@@ -8,7 +8,6 @@
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.util :as protocol.util]
    [metabase.serialization.spec :as serialization.spec]
-   [metabase.serialization.util :as serialization.util]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -72,11 +71,11 @@
   "The map from each of the set `refs` to the oldest row of `model` in the app DB with that ref, with only `columns`
   unless nil, by the `:rows-by-refs` of the spec of `model`. By default the refs are entity ids, and emails for Users."
   [model refs columns]
-  (if-let [f (:rows-by-refs (serialization.spec/spec model))]
-    (f refs columns)
-    (if (= :model/User model)
-      (select-by-column-refs model refs columns serialization.db/users-by-emails)
-      (rows-by-entity-ids model refs columns))))
+  (serialization.spec/rows-by-refs model refs columns
+                                   (fn [refs columns]
+                                     (if (= :model/User model)
+                                       (select-by-column-refs model refs columns serialization.db/users-by-emails)
+                                       (rows-by-entity-ids model refs columns)))))
 
 (defn database-rows-by-refs
   "The `:rows-by-refs` of Databases, whose refs are their names."
@@ -176,14 +175,13 @@
   batch at a time, by the `:rows-by-parent-pks` of the spec of `model`, by default those whose `:parent` `:key` column
   holds one of them."
   [model parent-pks columns]
-  (let [spec       (serialization.spec/spec model)
-        parent-key (-> spec :parent :key)
-        query      (or (:rows-by-parent-pks spec)
-                       (when parent-key
-                         #(serialization.db/rows-by-column-values model parent-key %1 %2))
+  (let [parent-key (:key (serialization.spec/parent model))
+        default    (fn [pks cols]
+                     (when-not parent-key
                        (throw (ex-info (format "No query for the children of %s" model) {:model model})))
+                     (serialization.db/rows-by-column-values model parent-key pks cols))
         cols       (protocol.util/select-columns columns [(serialization.spec/primary-key model) parent-key])]
-    (protocol.util/in-batches parent-pks #(query % cols))))
+    (protocol.util/in-batches parent-pks #(serialization.spec/rows-by-parent-pks model % cols default))))
 
 (defn- with-retries
   "What `f` returns, retried up to `retries` times with backoff when it throws a transient DB error, like a deadlock."
@@ -205,15 +203,6 @@
       (rows-by-refs model refs columns))
     (select-by-parent-pks [_ model parent-pks columns]
       (rows-by-parent-pks model parent-pks columns))
-    (insert-rows! [_ model rows]
-      (into []
-            (mapcat #(serialization.db/insert-rows! model (vec %)))
-            (partition-all serialization.util/batch-size rows)))
-    (update-row! [_ model pk changes]
-      (serialization.db/update-row! model (serialization.spec/primary-key model) pk changes))
-    (delete-rows! [_ model pks]
-      (let [pk (serialization.spec/primary-key model)]
-        (run! #(serialization.db/delete-rows! model pk (vec %)) (partition-all serialization.util/batch-size pks))))
     (transact [_ {:keys [isolation retries]} f]
       (let [run (fn []
                   (if (= isolation :repeatable-read)

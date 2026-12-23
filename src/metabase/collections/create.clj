@@ -1,12 +1,11 @@
 (ns metabase.collections.create
   "Create-collection business logic, shared between the REST endpoint
-  (`metabase.collections-rest.api`) and other callers like the agent API. Lives in the
+  (`metabase.collections-rest.api`) and other callers. Lives in the
   `collections` module so non-REST consumers can use it without crossing the
   module-linter's non-rest -> rest barrier."
   (:require
    [malli.util]
    [metabase.api.common :as api]
-   [metabase.collections.db :as collections.db]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.schema :as collections.schema]
    [metabase.events.core :as events]
@@ -29,11 +28,12 @@
 (def ^:private CreateCollectionArguments
   "The arguments to a create-collection call — what the public API surface accepts."
   [:map {:closed true}
-   [:name            ms/NonBlankString]
-   [:description     {:optional true} [:maybe ms/NonBlankString]]
-   [:parent_id       {:optional true} [:maybe ms/PositiveInt]]
-   [:namespace       {:optional true} [:maybe ms/NonBlankString]]
-   [:authority_level {:optional true} [:maybe collection/AuthorityLevel]]])
+   [:name             ms/NonBlankString]
+   [:description      {:optional true} [:maybe ms/NonBlankString]]
+   [:parent_id        {:optional true} [:maybe ms/PositiveInt]]
+   [:namespace        {:optional true} [:maybe ms/NonBlankString]]
+   [:authority_level  {:optional true} [:maybe collection/AuthorityLevel]]
+   [:is_remote_synced {:optional true} [:maybe :boolean]]])
 
 (def ^:private NewCollectionArguments
   "What we use internally to actually create a collection — what `t2/insert!` needs."
@@ -45,10 +45,12 @@
       (malli.util/closed-schema)))
 
 (mu/defn apply-defaults-to-collection :- NewCollectionArguments
-  "Converts `CreateCollectionArguments` into `NewCollectionArguments`, which locates the collection in its parent."
+  "Converts `CreateCollectionArguments` into `NewCollectionArguments`, which locates the collection in its parent and
+  leaves out a nil `is_remote_synced`, for the parent or the column default to decide."
   [coll-data :- CreateCollectionArguments]
-  (let [{:keys [parent_id]} coll-data]
-    (-> coll-data
+  (let [{:keys [parent_id is_remote_synced]} coll-data]
+    (-> (cond-> coll-data
+          (nil? is_remote_synced) (dissoc :is_remote_synced))
         (assoc :location (collection/children-location (collection/parent-or-root (:namespace coll-data) parent_id)))
         (select-keys (malli.util/keys NewCollectionArguments)))))
 
@@ -56,8 +58,8 @@
   "Creates a Collection after its create check and publishes its touch event."
   [coll-data :- CreateCollectionArguments]
   (api/create-check :model/Collection coll-data)
-  (u/prog1 (collections.db/insert-collection!
-            (->> (-> (apply-defaults-to-collection coll-data)
-                     write-check-authority-level)
-                 (lib/normalize ::collections.schema/collection.update)))
+  (u/prog1 (first (collection/create-collections!
+                   [(->> (-> (apply-defaults-to-collection coll-data)
+                             write-check-authority-level)
+                         (lib/normalize ::collections.schema/collection.create))]))
     (events/publish-event! :event/collection-touch {:collection-id (:id <>) :user-id api/*current-user-id*})))

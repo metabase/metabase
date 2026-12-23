@@ -31,7 +31,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest unsupported-db-forms-test
+(deftest ^:parallel unsupported-db-forms-test
   ;; Only a plain file path or a local `file:` URI, without a `?` in either, names a database. Everything else SQLite
   ;; or sqlite-jdbc accepts -- in-memory names, `:resource:` downloads, other URL schemes, parameters -- is refused.
   (mt/with-premium-features #{}
@@ -310,7 +310,7 @@
                                          #"Reading from path is disallowed|SQLite is not available as a data warehouse"
                                          (native-rows writable "INSERT INTO t VALUES (1)")))))))))))))
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :sqlite
     (is (nil? (driver.sql/default-schema :sqlite (lib.metadata/database (mt/metadata-provider)))))))
 
@@ -711,7 +711,7 @@
             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"SQLite database must be a file path or a file: URI"
                                   (sql-jdbc.conn/connection-details->spec :sqlite {:db db})))))))))
 
-(deftest protected-connection-properties-cannot-be-overridden-test
+(deftest ^:parallel protected-connection-properties-cannot-be-overridden-test
   (mt/with-premium-features #{}
     (testing "properties the driver sets for safety survive a namespaced or differently-cased detail key"
       (doseq [[k v] [[:foo/limit_attached "10"]
@@ -801,6 +801,25 @@
         (testing "so its base/effective type stays temporal (Lib's type wins over the storage affinity)"
           (is (isa? (:base_type col) :type/Temporal))
           (is (isa? (:effective_type col) :type/Temporal)))))))
+
+(deftest ^:parallel month-arithmetic-clamps-to-month-end-test
+  (mt/test-driver :sqlite
+    (let [mp    (mt/metadata-provider)
+          cases [["2025-05-31T12:58:08" 1 :month "2025-06-30 12:58:08"]
+                 ["2025-05-31T12:58:08" -1 :month "2025-04-30 12:58:08"]
+                 ["2025-07-31T12:58:08" 1 :month "2025-08-31 12:58:08"]
+                 ["2025-08-31T12:58:08" 1 :quarter "2025-11-30 12:58:08"]
+                 ["2024-02-29T12:58:08" 1 :year "2025-02-28 12:58:08"]
+                 ["2025-05-15T12:58:08" 1 :month "2025-06-15 12:58:08"]
+                 ["2025-05-31T12:58:08" 1 :day "2025-06-01 12:58:08"]]
+          query (reduce (fn [query [i [date amount unit _]]]
+                          (lib/expression query (str "shifted-" i) (lib/datetime-add date amount unit)))
+                        (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                        (map-indexed vector cases))
+          query (-> (lib/with-fields query (lib/expressions-metadata query))
+                    (lib/limit 1))]
+      (is (= (mapv peek cases)
+             (first (mt/rows (qp/process-query query))))))))
 
 (deftest ^:parallel query-error-evidence-test
   (mt/test-driver :sqlite

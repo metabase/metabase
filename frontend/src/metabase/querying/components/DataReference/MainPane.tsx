@@ -25,7 +25,7 @@ export const MainPane = ({
     error,
   } = useListDatabasesQuery();
   const { data: libraryCollection, isLoading: isLoadingLibraryCollection } =
-    PLUGIN_LIBRARY.useGetLibraryCollection();
+    PLUGIN_LIBRARY.useGetLibraryQuery();
 
   const isLoading = isLoadingDatabases || isLoadingLibraryCollection;
 

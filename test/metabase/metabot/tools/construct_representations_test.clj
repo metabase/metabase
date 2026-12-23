@@ -16,7 +16,6 @@
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.api.common :as api]
    [metabase.lib-be.core :as lib-be]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
@@ -32,9 +31,10 @@
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.field-stats :as field-stats]
-   [metabase.metabot.tools.recovery-hints :as v1-hints]
    [metabase.metabot.tools.resources :as resources]
+   [metabase.metabot.tools.run-query :as tools.run-query]
    [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.tools.slackbot-query :as slackbot-query]
@@ -261,7 +261,7 @@
                    :model/Field    _          {:name "kind" :table_id (:id events) :base_type :type/Text}
                    :model/Table    _          {:name "items" :schema nil :db_id (:id db)}
                    :model/Table    _          {:name "items" :schema "clean" :db_id (:id db)}
-                   :model/Table    _          {:name "secrets" :schema "raw" :db_id (:id db) :visibility_type :hidden}]
+                   :model/Table    _          {:name "secrets" :schema "raw" :db_id (:id db) :data_layer :hidden}]
       (let [db-name   (:name db)
             construct (fn [source-table & [breakout-field]]
                         (try
@@ -346,6 +346,29 @@
    :stages   [{:lib/type     "mbql.stage/mbql"
                :source-table ["Sample" "PUBLIC" "ORDERS"]
                :fields       [["field" {} ["Sample" "PUBLIC" "ORDERS" "ID"]]]}]})
+
+(deftest stage-key-whitespace-test
+  (let [query (assoc-in orders-id-query [:stages 0 (keyword "limit ")] 3)]
+    (testing "Whitespace around a known key is repaired"
+      (with-mp-and-stubs!
+        (fn []
+          (is (= 3 (-> (construct/execute-representations-query query)
+                       :structured-output :query lib/current-limit))))))
+    (testing "Metabot receives a teaching error when two keys resolve to the same name"
+      (let [entries (tools/entries [construct/construct-notebook-query-tool])
+            outcome (tools.runtime/invoke entries
+                                          {:profile-id :nlq
+                                           :metabot    nil
+                                           :user-scope #{"agent:notebook:create"}
+                                           :tool-names (set (keys entries))}
+                                          "construct_notebook_query"
+                                          {:query       (assoc-in query [:stages 0 :limit] 10)
+                                           :title       "Order IDs"
+                                           :description "IDs of orders."})]
+        (is (= {:class :recoverable, :code :metabase.metabot.tools.recoverable.pipeline/conflicting-stage-keys}
+               (:error outcome)))
+        (is (str/includes? (:output outcome) "\"limit \""))
+        (is (str/includes? (:output outcome) "Keep only \"limit\""))))))
 
 (deftest export-validation-failures-are-internal-errors-test
   (with-mp-and-stubs!
@@ -485,7 +508,7 @@
           (testing "source-field is populated with ORDERS.PRODUCT_ID (102)"
             (is (= 102 (:source-field field-opts)))))))))
 
-(deftest ambiguous-field-recovery-hint-test
+(deftest ambiguous-field-agent-error-test
   (with-mp-and-stubs!
     (fn []
       (let [ambiguous-mp (lib.tu/mock-metadata-provider
@@ -498,14 +521,9 @@
                     (construct/execute-representations-query
                      (query-data {"lib/type" "mbql/query"
                                   "stages" [{"source-table" ["Sample" "PUBLIC" "ORDERS"]
-                                             "fields" [["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]]]}]})
-                     {:recovery-hint v1-hints/recovery-hint})
+                                             "fields" [["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]]]}]}))
                     (catch clojure.lang.ExceptionInfo e e))]
-            (is (=? {:error :ambiguous-field :agent-error? true} (ex-data e)))
-            (is (str/ends-with? (ex-message e)
-                                (str "The field name matches more than one column in this table, "
-                                     "so it cannot be referenced by name. "
-                                     "Tell the user about the ambiguous column name.")))))))))
+            (is (=? {:error :ambiguous-field :agent-error? true} (ex-data e)))))))))
 
 (deftest implicit-join-ambiguous-surfaces-agent-error-test
   (with-ambiguous-mp-and-stubs!
@@ -573,9 +591,9 @@
 (deftest llm-orders-by-inline-aggregation-reproducer-test
   (testing (str "Reproducer: when the LLM writes `order-by` by re-stating the aggregation\n"
                 "expression inline (`[desc, {}, [sum, {}, [field, {}, FK]]]`) instead of using\n"
-                "an aggregation reference, the construct call appears to succeed but the\n"
-                "resulting query is unrunnable: the legacy-MBQL form has an inline aggregation\n"
-                "in `:order-by`, which legacy MBQL rejects. Triggered by the natural-language\n"
+                "an aggregation reference, the repair pass rewrites it to one. The inline form\n"
+                "is valid MBQL 5, but legacy MBQL allows only a ref in `:order-by`, so a query\n"
+                "converted to legacy MBQL would fail to load. Triggered by the natural-language\n"
                 "request 'total revenue per product category' - the LLM adds a sort by\n"
                 "revenue desc and writes the order-by inline.")
     (with-mp-and-stubs!
@@ -594,9 +612,8 @@
                                                     ["sum" {}
                                                      ["field" {}
                                                       ["Sample" "PUBLIC" "ORDERS" "TOTAL"]]]]]}]})
-              ;; Today: `execute-representations-query` succeeds quietly here. The crash
-              ;; happens later, when downstream callers (chart re-load, normalize, QP) try to
-              ;; round-trip the query through legacy MBQL.
+              ;; The inline form is valid MBQL 5, so the construct call succeeds either way; what
+              ;; matters is that the repair pass replaced it with an aggregation reference.
               result   (try
                          (construct/execute-representations-query query)
                          (catch clojure.lang.ExceptionInfo e e))]
@@ -606,27 +623,12 @@
                      (when (instance? clojure.lang.ExceptionInfo result)
                        (pr-str {:msg (ex-message result) :data (ex-data result)}))))
             (when-not (instance? clojure.lang.ExceptionInfo result)
-              (let [q          (get-in result [:structured-output :query])
-                    ;; Round-trip through legacy is the gate the production failure hit.
-                    legacy     #_{:clj-kondo/ignore [:deprecated-var]} (lib/->legacy-MBQL q)
-                    rebuilt    (try (lib/query mp legacy)
-                                    (catch clojure.lang.ExceptionInfo e e))]
-                (testing "order-by uses an aggregation reference, not an inline aggregation"
-                  ;; In MBQL 5: `[:aggregation {} \"<uuid>\"]`. Whatever shape we settle on, an
-                  ;; inline `[:sum [:field ...]]` (a stage-aggregation expression) must NOT
-                  ;; appear inside `:order-by`.
-                  (is (not= :sum
-                            (let [first-ord (first (get-in q [:stages 0 :order-by]))
-                                  ;; first-ord is `[:desc {} <inner>]`; `nth ord 2` is the inner clause
-                                  inner     (when (and (vector? first-ord) (>= (count first-ord) 3))
-                                              (nth first-ord 2))]
-                              (when (vector? inner) (first inner))))
-                      "order-by inner clause should be an aggregation ref, not :sum"))
-                (testing "legacy round-trip succeeds (would fail in production with :order-by [:sum ...])"
-                  (is (not (instance? clojure.lang.ExceptionInfo rebuilt))
-                      (str "legacy-roundtrip failed: "
-                           (when (instance? clojure.lang.ExceptionInfo rebuilt)
-                             (ex-message rebuilt)))))))))))))
+              (let [q        (get-in result [:structured-output :query])
+                    agg-uuid (get-in q [:stages 0 :aggregation 0 1 :lib/uuid])]
+                (testing "order-by refers to the stage's aggregation, not an inline copy of it"
+                  (is (string? agg-uuid))
+                  (is (=? [[:desc {} [:aggregation {} agg-uuid]]]
+                          (get-in q [:stages 0 :order-by]))))))))))))
 
 ;;; ============================================================
 ;;; Step-14-follow-up contract: database identity from `stages[0]`
@@ -679,12 +681,8 @@
             (is (= "metabase://metric/76" (:source-table d)))
             (testing "the recovery sentence is the caller's, so the throw carries only the facts to build it"
               (is (= "`source-table:` does not accept URIs like `metabase://metric/76`." (ex-message e)))
-              (is (re-find #"aggregation" (v1-hints/recovery-hint d))
-                  "v1's table points at aggregation-clause recovery")
-              (is (re-find #"base_table_fully_qualified_name" (v1-hints/recovery-hint d))
-                  "v1's table names the attribute the LLM looks up on the metric")
               (is (re-find #"aggregation" (message/render (v2-hints/recovery-hint d)))
-                  "v2's table points at aggregation-clause recovery too, in its own vocabulary"))))))
+                  "v2's table points at aggregation-clause recovery"))))))
     (testing "question / model URI - hint points at `source-card:`"
       (doseq [t ["question" "model" "card"]]
         (try
@@ -697,11 +695,9 @@
             (let [d (ex-data e)]
               (is (= :uri-in-source-table (:error d)))
               (is (= t (:entity-type d)))
-              (is (re-find #"source-card" (v1-hints/recovery-hint d))
-                  (str "v1 hint for " t " points at source-card:"))
               (is (re-find #"source-card" (message/render (v2-hints/recovery-hint d)))
                   (str "v2 hint for " t " points at source-card:")))))))
-    (testing "table URI - hint points at portable FK form"
+    (testing "table URI - the MCP hint asks for the numeric table id"
       (try
         (construct/resolve-database-id-from-first-stage
          {"lib/type" "mbql/query"
@@ -712,7 +708,6 @@
           (let [d (ex-data e)]
             (is (= :uri-in-source-table (:error d)))
             (is (= "table" (:entity-type d)))
-            (is (re-find #"portable FK" (v1-hints/recovery-hint d)))
             (is (re-find #"numeric table id" (message/render (v2-hints/recovery-hint d))))))))))
 
 (deftest execute-representations-query-unknown-db-in-source-table-test
@@ -1158,7 +1153,9 @@
         (testing (str "single count aggregation, sorting enabled: " ordered?)
           (let [stage  (cond-> {"source-table" ["Sample" "PUBLIC" "ORDERS"]
                                 "aggregation"  ["count" {}]}
-                         ordered? (assoc "order-by" [["desc" {} ["aggregation" {} 0]]]))
+                         ;; A sort on a summary with no grouping is removed, so the sorted case groups too.
+                         ordered? (assoc "order-by" [["desc" {} ["aggregation" {} 0]]]
+                                         "breakout" [["field" {} ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]]]))
                 result (construct/execute-representations-query
                         (query-data {"lib/type" "mbql/query", "stages" [stage]}))
                 query  (get-in result [:structured-output :query])
@@ -1541,17 +1538,6 @@
             (is (= 102 (get-in breakout-ref [1 :source-field]))
                 "the FK column from ORDERS to PRODUCTS is filled in, same as for a portable ref")))))))
 
-(deftest with-recovery-hint-preserves-original-as-cause-test
-  (testing (str "`with-recovery-hint` rebuilds the ex-info with the ORIGINAL exception as its\n"
-                "cause, so the throw-site stack trace survives — not the original's own cause,\n"
-                "which would drop the frame where the agent error was actually raised.")
-    (let [original (ex-info "boom" {:agent-error? true :error :unknown-database})
-          hinted   (#'construct/with-recovery-hint original (constantly "do the thing"))]
-      (testing "message carries the hint"
-        (is (= "boom\ndo the thing" (ex-message hinted))))
-      (testing "the original exception is the direct cause (not its cause, which is nil here)"
-        (is (identical? original (ex-cause hinted)))))))
-
 (defn- with-recording-query-check!
   "Run `f`, recording every `[model id]` pair passed to `api/query-check`. Returns the set of
   `:model/Table` ids that were checked."
@@ -1724,16 +1710,6 @@
               (is (= 999 (:table-id d)))
               (testing "the id renders without locale digit grouping"
                 (is (str/includes? (ex-message e) "999"))))))))))
-
-;;; ----- recovery-hint passthrough ---------------------------------------------------------
-
-(deftest with-recovery-hint-passthrough-test
-  (testing "an error is returned unchanged when there is no hint to add"
-    (let [original (ex-info "boom" {:agent-error? true :error :unknown-database})]
-      (testing "no recovery-hint function at all"
-        (is (identical? original (#'construct/with-recovery-hint original nil))))
-      (testing "a recovery-hint function with nothing to say about this error"
-        (is (identical? original (#'construct/with-recovery-hint original (constantly nil))))))))
 
 (deftest portable-dialect-still-resolves-on-v2-surface-test
   (testing "surface isolation: the identical portable query resolves under both surfaces"
@@ -1997,7 +1973,7 @@
   (testing (str "A consumer query that OMITS the join (bare breakout on CAMPAIGNS.NAME) is NOT "
                 "silently repaired: it errors :no-fk-path with an actionable message that explains "
                 "the explicit join. The `metabase://` metric-dimensions URI is surface-specific "
-                "vocabulary, so it lives in the v1 recovery-hint, not the base message (BOT-1612).")
+                "vocabulary, so it stays out of the base message (BOT-1612).")
     (with-joined-metric-mp-and-stubs!
       (fn []
         (try
@@ -2008,18 +1984,15 @@
              "stages"   [{"lib/type"     "mbql.stage/mbql"
                           "source-table" ["Sample" "PUBLIC" "ORDERS"]
                           "aggregation"  [["metric" {} metric-eid]]
-                          "breakout"     [["field" {} ["Sample" "PUBLIC" "CAMPAIGNS" "NAME"]]]}]})
-           {:recovery-hint v1-hints/recovery-hint})
+                          "breakout"     [["field" {} ["Sample" "PUBLIC" "CAMPAIGNS" "NAME"]]]}]}))
           (is false "expected throw")
           (catch clojure.lang.ExceptionInfo e
             (let [d (ex-data e)]
               (is (= :no-fk-path (:error d)))
               (is (:agent-error? d))
               (testing "base message is actionable and surface-neutral: explains the explicit join, no URI"
-                (is (str/includes? (ex-message e) "joins:")))
-              (testing "the v1 recovery-hint carries the `metabase://` metric-dimensions vocabulary"
-                (is (str/includes? (ex-message e) "metabase://metric"))
-                (is (str/includes? (v1-hints/recovery-hint d) "metabase://metric"))))))))))
+                (is (str/includes? (ex-message e) "joins:"))
+                (is (not (str/includes? (ex-message e) "metabase://")))))))))))
 
 (deftest metric-details-surfaced-artifacts-round-trip-test
   (testing (str "END-TO-END: the join AND the per-dimension reference that `metric-details` surfaces "
@@ -2074,11 +2047,11 @@
                             "aggregation"  [["count" {}]]}]})))))
       (is (false? @seen)))))
 
-(defn- legacy-json-wire
+(defn- frontend-json-wire
   "Run the tool on a single-stage ORDERS query carrying `stage-kvs`, returning `[before wire]`.
 
-  `before` is the MBQL 5 query the tool built; `wire` is that query converted to legacy the way
-  `links` does for the `/question#` hash and JSON round-tripped."
+  `before` is the MBQL 5 query the tool built; `wire` is that query as [[links/->frontend-query]]
+  prepares it for the `/question#` hash, JSON round-tripped."
   [stage-kvs]
   (let [result (construct/execute-representations-query
                 (query-data {"lib/type" "mbql/query"
@@ -2087,8 +2060,7 @@
                                                  "source-table" ["Sample" "PUBLIC" "ORDERS"]}
                                                 stage-kvs)]}))
         before (get-in result [:structured-output :query])]
-    ;; existing usage -- do not use going forward
-    [before (-> before #_{:clj-kondo/ignore [:deprecated-var]} links/->legacy-mbql json/encode (json/decode true))]))
+    [before (-> before links/->frontend-query json/encode (json/decode true))]))
 
 (defn- stage-clause-counts
   "Per-stage counts of the clause vectors on a query, for comparing a query with its round-trip."
@@ -2101,13 +2073,15 @@
         (:stages query)))
 
 (defn- assert-survives-json-hop! [[before wire]]
-  ;; `->legacy-mbql` returns the MBQL 5 query unchanged if conversion throws, and a
-  ;; JSON-round-tripped MBQL 5 query passes `lib/query` - so without this the
-  ;; assertion below could hold while proving nothing.
-  (is (= "query" (:type wire))
-      "->legacy-mbql fell back to MBQL 5 instead of converting")
+  ;; [[links/->frontend-query]] returns a query whose normalization throws as it came in, and the
+  ;; query the tool built is MBQL 5 too. Only a query prepared for serialization has no
+  ;; `:lib/metadata`, so that check tells the two apart.
+  (is (= "mbql/query" (:lib/type wire))
+      "->frontend-query did not send the query as MBQL 5")
+  (is (not (contains? wire :lib/metadata))
+      "->frontend-query sent the query as it came in instead of preparing it for serialization")
   ;; `lib/query` silently drops invalid clauses, so reopening alone does not prove survival.
-  (let [after (lib/query mp-temporal (lib.convert/js-legacy-query->mbql5 wire))]
+  (let [after (lib/query mp-temporal (lib/normalize :metabase.lib.schema/query wire))]
     (is (map? after) "did not survive the JSON round-trip")
     (is (= (stage-clause-counts before) (stage-clause-counts after))
         "a clause was silently dropped by the round-trip")
@@ -2130,7 +2104,7 @@
                                          true (conj predicate))))
                                    [["Jan 2026" "2026-01-01" "2026-01-31"]
                                     ["Mar 2026" "2026-03-01" "2026-03-31"]])
-                [before :as hop] (legacy-json-wire
+                [before :as hop] (frontend-json-wire
                                   {"aggregation" aggregations
                                    "breakout" [["field" {} ["Sample" "PUBLIC" "ORDERS" "STATUS"]]]
                                    "order-by" [["desc" {} ["aggregation" {} 0]]]})
@@ -2143,7 +2117,7 @@
 (deftest conditional-date-range-with-column-uuid-test
   (with-temporal-mp-and-stubs!
     (fn []
-      (let [[before :as hop] (legacy-json-wire
+      (let [[before :as hop] (frontend-json-wire
                               {"aggregation"
                                [["count-where" {}
                                  ["between" {}
@@ -2206,14 +2180,10 @@
                 (is (== filtered-distinct conditional-distinct))
                 (is (< (abs (- (double (/ filtered-count total)) (double conditional-share))) 1e-9))))))))))
 
-;; A Metabot-built question reaches the frontend as legacy MBQL inside a base64 `/question#` hash,
-;; so it makes a JSON hop that turns every keyword into a string. Legacy normalization has no
-;; `:decode/normalize` on the temporal-unit enums used by `:absolute-datetime`, `:during` or
-;; `:temporal-extract`, so a query carrying one came back un-normalized and the question page 400'd
-;; on `/api/dataset/query_metadata`. The JSON hop is what makes this reproduce - converting to
-;; legacy alone does not, which is why the plain legacy round-trip gates above never caught it
-;; (BOT-2095).
-(deftest legacy-json-round-trip-temporal-filters-test
+;; A Metabot-built question reaches the frontend as MBQL 5 JSON inside a base64 `/question#` hash,
+;; a hop that turns every keyword into a string. Each temporal clause must normalize back from that
+;; JSON, or the frontend drops it and the question answers something else (BOT-2095).
+(deftest json-round-trip-temporal-filters-test
   (with-temporal-mp-and-stubs!
     (fn []
       (let [created-at ["field" {} ["Sample" "PUBLIC" "ORDERS" "CREATED_AT"]]
@@ -2246,27 +2216,28 @@
                  "temporal-extract with the optional week-mode slot"
                  ["=" {} ["temporal-extract" {} created-at "day-of-week" "iso"] 2]}]
           (testing label
-            (assert-survives-json-hop! (legacy-json-wire {"filters"     [filter-clause]
-                                                          "aggregation" [["count" {}]]}))))
+            (assert-survives-json-hop! (frontend-json-wire {"filters"     [filter-clause]
+                                                            "aggregation" [["count" {}]]}))))
         (testing "a bucketed literal compared to a custom column"
           (assert-survives-json-hop!
-           (legacy-json-wire {"expressions" [["datetime-add" {"lib/expression-name" "Ship Date"} created-at 3 "day"]]
-                              "filters"     [["=" {} ["expression" {} "Ship Date"] (abs-dt "2025-01-01" "month")]]
-                              "aggregation" [["count" {}]]})))
+           (frontend-json-wire {"expressions" [["datetime-add" {"lib/expression-name" "Ship Date"} created-at 3 "day"]]
+                                "filters"     [["=" {} ["expression" {} "Ship Date"] (abs-dt "2025-01-01" "month")]]
+                                "aggregation" [["count" {}]]})))
         (testing "a bucketed literal inside a `case` under `expressions`"
           (assert-survives-json-hop!
-           (legacy-json-wire {"expressions" [["case" {"lib/expression-name" "Jan"}
-                                              [[["=" {} created-at (abs-dt "2025-01-01" "month")] 1]] 0]]
-                              "aggregation" [["count" {}]]})))
+           (frontend-json-wire {"expressions" [["case" {"lib/expression-name" "Jan"}
+                                                [[["=" {} created-at (abs-dt "2025-01-01" "month")] 1]] 0]]
+                                "aggregation" [["count" {}]]})))
         (testing "a post-aggregation filter, which repair moves into a second stage"
           (assert-survives-json-hop!
-           (legacy-json-wire {"aggregation" [["max" {} created-at]]
-                              "breakout"    [["field" {} ["Sample" "PUBLIC" "ORDERS" "USER_ID"]]]
-                              "filters"     [["<" {} ["aggregation" {} 0] (abs-dt "2025-01-01" "month")]]})))))))
+           (frontend-json-wire {"aggregation" [["max" {} created-at]]
+                                "breakout"    [["field" {} ["Sample" "PUBLIC" "ORDERS" "USER_ID"]]]
+                                "filters"     [["<" {} ["aggregation" {} 0] (abs-dt "2025-01-01" "month")]]})))))))
 
-;; A bucketed temporal clause that Pass 2.95 cannot hoist does not survive the `/question#` hash the
-;; frontend opens: 400 in dev, and in production `lib/query`'s cleaner deletes the clause and the
-;; question silently answers something else. Pass 6 turns each into a retryable agent error (BOT-2095).
+;; A bucketed temporal clause that Pass 2.95 cannot hoist reaches the question intact, since the
+;; `/question#` hash carries MBQL 5, but the query engine runs some of them wrong by comparing the
+;; column with the start of the literal's period. Pass 6 turns each into a retryable agent error
+;; (BOT-2095).
 (deftest unencodable-temporal-clause-reaches-the-agent-test
   (with-temporal-mp-and-stubs!
     (fn []
@@ -2621,6 +2592,7 @@
                                     :query    {:source-table (mt/id :products)}}}
                    :model/Card {metric-id :id, metric-eid :entity_id}
                    {:name "Multi-stage card metric" :type :metric
+                    :table_id (mt/id :products)
                     :dataset_query {:database (mt/id)
                                     :type     :query
                                     :query    {:source-query {:source-table (str "card__" question-id)}
@@ -2920,7 +2892,7 @@
     (mt/with-temp [:model/Card {c1-id :id}
                    {:name "C1" :type :question :dataset_query (table-query :orders)}
                    :model/Card {c2-id :id, c2-eid :entity_id}
-                   {:name "C2" :type :question :dataset_query (card-query c1-id)}
+                   {:name "C2" :type :question :table_id (mt/id :orders) :dataset_query (card-query c1-id)}
                    :model/Card {products-metric-eid :entity_id}
                    {:name "Product count" :type :metric
                     :dataset_query (lib/aggregate (table-query :products) (lib/count))}
@@ -2928,7 +2900,7 @@
                    {:name "Order count" :type :metric
                     :dataset_query (lib/aggregate (table-query :orders) (lib/count))}
                    :model/Card {two-stage-id :id, two-stage-eid :entity_id}
-                   {:name "Two-stage count" :type :metric
+                   {:name "Two-stage count" :type :metric :table_id (mt/id :orders)
                     :dataset_query (-> (card-query c1-id) lib/append-stage (lib/aggregate (lib/count)))}]
       (t2/update! :model/Card :id c1-id {:dataset_query (table-query :products)})
       (mt/with-current-user (mt/user->id :crowberto)
@@ -3368,12 +3340,11 @@
               (is (not (str/includes? (ex-message e) "source-table")))
               (is (not (str/includes? (ex-message e) "read_resource"))
                   "the shared pipeline's message stays surface-neutral; the lookup advice is each surface's own")
-              (testing "and the URI that Metabot's recovery step and the Agent API's hint send the agent to resolves"
-                (doseq [advice [(:text (test-util/tool-failure construct/construct-notebook-query-tool
-                                                               {:query (query [db-name "PUBLIC" "ORDERS" "QUANTITY"])}
-                                                               #{"read_resource"}))
-                                (v1-hints/recovery-hint (ex-data e))]
-                        :let   [uri (second (re-find #"`(metabase://[^`]+)`" advice))]]
+              (testing "and the URI that Metabot's recovery step sends the agent to resolves"
+                (let [advice (:text (test-util/tool-failure construct/construct-notebook-query-tool
+                                                            {:query (query [db-name "PUBLIC" "ORDERS" "QUANTITY"])}
+                                                            #{"read_resource"}))
+                      uri    (second (re-find #"`(metabase://[^`]+)`" advice))]
                   (is (str/starts-with? uri "metabase://question/"))
                   (is (str/includes? (:output (test-util/call-tool resources/read-resource-tool {:uris [uri]}))
                                      "TOTAL")
@@ -3619,13 +3590,126 @@
   (with-mp-and-stubs!
     (fn []
       (testing "a ref to the grouped join's aggregation by name builds a query with the ref typed"
-        (let [result (construct/execute-representations-query (query-data (smallest-order-query "min")))]
+        (let [result   (construct/execute-representations-query (query-data (smallest-order-query "min")))
+              warnings (get-in result [:structured-output :notebook-warnings])]
+          (is (= 2 (count warnings)))
+          (is (some #(str/includes? % "stages[0].joins[0].stages[0].aggregation") warnings))
+          (is (some #(str/includes? % "stages[0].joins[0].stages[0].breakout") warnings))
           (is (=? [:field {:join-alias "First" :base-type :type/Float} "min"]
                   (get-in result [:structured-output :query :stages 0 :expressions 0 3])))))
       (testing "an unknown name is a retryable agent error"
         (let [e (editor-rejection (smallest-order-query "nope"))]
           (is (=? {:agent-error? true :status-code 400} (ex-data e)))
           (is (str/includes? (ex-message e) "join \"First\" doesn't return \"nope\"")))))))
+
+(deftest repaired-filter-notebook-warning-test
+  (with-mp-and-stubs!
+    (fn []
+      (let [query  {:lib/type "mbql/query"
+                    :stages   [{:lib/type     "mbql.stage/mbql"
+                                :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                :aggregation  [["count" {}]]
+                                :filters      [["<" {} ["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]] 50]
+                                               [">" {} ["aggregation" {} 0] 10]]}]}
+            result (tools/handle construct/construct-notebook-query-tool {:query query} {})
+            stages (get-in result [:structured-output :query-json "stages"])
+            output (tools/render-text (:output result))]
+        (is (= [["<"] [">"]] (mapv #(mapv first (get % "filters")) stages)))
+        (is (str/includes? output "stages[1].filters (stages[0].filters in the input query)"))))))
+
+(deftest projected-fields-in-later-stage-warning-test
+  (with-mp-and-stubs!
+    (fn []
+      (let [source     {:lib/type "mbql.stage/mbql", :source-table ["Sample" "PUBLIC" "ORDERS"]}
+            projection {:lib/type "mbql.stage/mbql", :fields [["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]]]}
+            construct  (fn [stages]
+                         (:structured-output
+                          (construct/execute-representations-query
+                           {:lib/type "mbql/query", :database "Sample", :stages stages})))
+            first-only (construct [(merge source projection)])
+            later      (construct [source projection])]
+        (is (empty? (:notebook-warnings first-only)))
+        (is (= ["TOTAL"] (mapv :name (:result-columns later))))
+        (is (= 1 (count (:notebook-warnings later))))
+        (is (some #(str/includes? % "stages[1].fields") (:notebook-warnings later)))))))
+
+(deftest redundant-notebook-clauses-removed-test
+  (with-mp-and-stubs!
+    (fn []
+      (let [construct (fn [clauses]
+                        (:structured-output
+                         (construct/execute-representations-query
+                          {:lib/type "mbql/query"
+                           :stages   [(merge {:lib/type     "mbql.stage/mbql"
+                                              :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                              :aggregation  [["count" {}]]}
+                                             clauses)]})))]
+        (testing "A limit of 0 returns no rows, so it is kept"
+          (let [result (construct {:limit 0})]
+            (is (= 0 (get-in result [:query-json "stages" 0 "limit"])))
+            (is (empty? (:notebook-warnings result)))
+            (is (not-any? #{"remove-redundant-notebook-clauses"} (:repairs result)))))
+        (testing "A sort and a limit of 1 on one row are removed, and the removal is reported as a repair"
+          (let [result (construct {:limit 1, :order-by [["asc" {} ["aggregation" {} 0]]]})
+                stage  (get-in result [:query-json "stages" 0])]
+            (is (not-any? #(contains? stage %) ["limit" "order-by"]))
+            (is (empty? (:notebook-warnings result)))
+            (is (some #{"remove-redundant-notebook-clauses"} (:repairs result)))))))))
+
+(deftest unknown-notebook-restriction-still-warns-test
+  (with-mp-and-stubs!
+    (fn []
+      (mt/with-dynamic-fn-redefs [lib/hidden-clauses (constantly [{:path [:stages 0 :limit], :reason ::unknown}])]
+        (is (= ["The notebook has no control for stages[0].limit."]
+               (-> (construct/execute-representations-query
+                    {:lib/type "mbql/query"
+                     :database "Sample"
+                     :stages   [{:lib/type "mbql.stage/mbql", :source-table ["Sample" "PUBLIC" "ORDERS"], :limit 1}]})
+                   (get-in [:structured-output :notebook-warnings]))))))))
+
+(deftest hidden-join-clauses-in-model-output-test
+  (with-mp-and-stubs!
+    (fn []
+      (mt/with-dynamic-fn-redefs [tools.run-query/results-readable? (constantly true)]
+        (let [query (query-data (smallest-order-query "min"))]
+          (doseq [[tool args] [[construct/construct-notebook-query-tool {:show_chart true}]
+                               [construct/construct-notebook-query-tool {:show_chart false}]
+                               [slackbot-query/slackbot-construct-notebook-query-tool {}]]]
+            (testing (str (type tool) " " args)
+              (let [result (tools/handle tool (assoc args :query query) {})
+                    output (tools/render-text (:output result))]
+                (is (< -1
+                       (str/index-of output "Notebook editing notes.")
+                       (str/index-of output "stages[0].joins[0].stages[0].aggregation")))
+                (is (str/includes? output "stages[0].joins[0].stages[0].breakout"))
+                (is (str/includes? output "Keep this query: do not rebuild it")))))
+          (testing "no notes without warnings"
+            (is (not (str/includes? (construct/notebook-query-output "result" "instructions" nil)
+                                    "Notebook editing notes")))))))))
+
+(deftest redundant-clause-removed-before-delivery-test
+  (with-mp-and-stubs!
+    (fn []
+      (mt/with-dynamic-fn-redefs [tools.run-query/results-readable? (constantly true)
+                                  shared/tool-offered?             (constantly true)]
+        (let [query {:lib/type "mbql/query"
+                     :database "Sample"
+                     :stages   [{:lib/type     "mbql.stage/mbql"
+                                 :source-table ["Sample" "PUBLIC" "ORDERS"]
+                                 :aggregation  [["count" {}]]
+                                 :limit        1}]}]
+          (doseq [[description tool args chart-shown?]
+                  [["Web chart" construct/construct-notebook-query-tool {:show_chart true} true]
+                   ["Hidden web query" construct/construct-notebook-query-tool {:show_chart false} false]
+                   ["Slack chart" slackbot-query/slackbot-construct-notebook-query-tool {} true]]]
+            (testing description
+              (let [result (tools/handle tool (assoc args :query query) {})
+                    output (tools/render-text (:output result))]
+                (is (= chart-shown? (boolean (seq (:data-parts result)))))
+                (is (not (contains? (get-in result [:structured-output :query :stages 0]) :limit)))
+                (is (not (str/includes? output "Notebook editing notes")))
+                (when-not chart-shown?
+                  (is (str/includes? output "Don't build the query again.")))))))))))
 
 (deftest ref-through-unknown-join-alias-explained-test
   (testing "a by-name ref through an alias no join has is explained as an unresolved reference"

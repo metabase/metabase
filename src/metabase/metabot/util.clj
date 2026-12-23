@@ -1,8 +1,32 @@
 (ns metabase.metabot.util
   (:require
+   [clojure.string :as str]
+   [metabase.appearance.core :as appearance]
    [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
+
+(defn apply-application-name
+  "`text` that Metabase ships to the model, with each Metabase that starts a word, inflected forms included, replaced
+  by `application-name`, by default the instance's."
+  ([text]
+   (apply-application-name text (appearance/application-name)))
+  ([text application-name]
+   (str/replace text #"\bMetabase" (str/re-quote-replacement application-name))))
+
+(defn fair-shares
+  "How much of `limit` each of `sizes` gets, in order, when they share it.
+
+    (fair-shares [150 150 3] 100) ;=> [49 48 3]
+
+  A size smaller than an equal share gets all of it, and its unused part goes to the others. The part that does not
+  divide evenly goes to the first sizes that are still cut."
+  [sizes limit]
+  (let [used        (fn [level] (reduce + (map #(min % level) sizes)))
+        level       (last (take-while #(<= (used %) limit) (range (inc limit))))
+        spare       (- limit (used level))
+        extra?      (set (take spare (keep-indexed (fn [i size] (when (> size level) i)) sizes)))]
+    (into [] (map-indexed (fn [i size] (if (extra? i) (inc level) (min size level)))) sizes)))
 
 (defn- safe-case-updater
   [f]

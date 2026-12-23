@@ -1,9 +1,11 @@
 import { BACKEND_PORT } from "../../../constants/backend-port.js";
 
+const CLIENT_PORT = Number(process.env.CLIENT_PORT) || 4400;
+
 const BASE_ENV = {
   WATCH: process.env.HOST_APP_ENVIRONMENT === "development" ? "true" : "false",
   MB_PORT: BACKEND_PORT,
-  CLIENT_PORT: 4400,
+  CLIENT_PORT,
 };
 
 const BASE_SETUP_CONFIG = {
@@ -28,17 +30,17 @@ export const HOST_APP_SETUP_CONFIGS = {
     ...BASE_SETUP_CONFIG,
     appName: "vite-6-data-app-host-app",
   },
-  "next-15-app-router-host-app-e2e": {
+  "next-16-app-router-host-app-e2e": {
     ...BASE_SETUP_CONFIG,
-    appName: "next-15-app-router-host-app",
+    appName: "next-16-app-router-host-app",
     env: {
       ...BASE_ENV,
       NEXT_PUBLIC_MB_PORT: BASE_ENV.MB_PORT,
     },
   },
-  "next-15-pages-router-host-app-e2e": {
+  "next-16-pages-router-host-app-e2e": {
     ...BASE_SETUP_CONFIG,
-    appName: "next-15-pages-router-host-app",
+    appName: "next-16-pages-router-host-app",
     env: {
       ...BASE_ENV,
       NEXT_PUBLIC_MB_PORT: BASE_ENV.MB_PORT,

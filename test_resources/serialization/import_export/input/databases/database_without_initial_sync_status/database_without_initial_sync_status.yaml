@@ -1,0 +1,6 @@
+name: Database without initial sync status
+engine: postgres
+auto_run_queries: false
+is_full_sync: false
+serdes/meta:
+- model: Database

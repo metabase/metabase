@@ -11,7 +11,7 @@ redirect_from:
 
 {% include plans-blockquote.html feature="Full app embedding" convert_pro_link_to_embedding=true %}
 
-**Full app embedding** lets you embed the entire Metabase app in an iframe. Full app embedding integrates your [permissions](../permissions/introduction.md) and [SSO](../people-and-groups/start.md#authentication) to give people the right level of access to [query](../questions/query-builder/editor.md) and [drill-down](../questions/visualizations/drill-through.md) into your data.
+**Full app embedding** lets you embed the entire Metabase app in an iframe. Full app embedding integrates your [permissions](../permissions/introduction.md) and [SSO](../authentication/start.md) to give people the right level of access to [query](../questions/query-builder/editor.md) and [drill-down](../questions/visualizations/drill-through.md) into your data.
 
 > If you are just starting out with Metabase embedding, consider using [Modular embedding](./modular-embedding.md) instead of full app embedding - it's an improved, more customizable option for embedding individual Metabase components.
 
@@ -30,7 +30,7 @@ Check out the [Full app embedding quick start](./full-app-embedding-quick-start-
 1. Make sure you have a [license token](../installation-and-operation/activating-the-enterprise-edition.md) for a [Pro or Enterprise plan](https://www.metabase.com/pricing).
 2. Organize people into Metabase [groups](../people-and-groups/start.md).
 3. Set up [permissions](../permissions/introduction.md) for each group.
-4. Set up [SSO](../people-and-groups/start.md#authentication) to automatically apply permissions and show people the right data upon sign-in. In general, **we recommend using [SSO with JWT](../people-and-groups/authenticating-with-jwt.md)**.
+4. Set up [SSO](../authentication/start.md) to automatically apply permissions and show people the right data upon sign-in. In general, **we recommend using [SSO with JWT](../authentication/jwt.md)**.
 
 If you're dealing with a [multi-tenant](./tenants.md) situation, check out our recommendations for [Configuring permissions for different customer schemas](../permissions/embedding.md).
 
@@ -41,6 +41,8 @@ If you have your app running locally, and you're using the Pro Cloud version, or
 1. Go to **Embedding hub > Security**.
 2. Toggle on **Full-app embedding**.
 3. Under **Authorized origins for full-app embedding** (it appears once you flip the toggle), add the URL of the website or web app where you want to embed Metabase (such as `https://*.example.com`).
+
+On self-hosted Metabases, you can also turn on full app embedding and set authorized origins with the environment variables [`MB_ENABLE_EMBEDDING_INTERACTIVE`](../configuring-metabase/environment-variables.md#mb_enable_embedding_interactive) and [`MB_EMBEDDING_APP_ORIGINS_INTERACTIVE`](../configuring-metabase/environment-variables.md#mb_embedding_app_origins_interactive), or in the [config file](../configuring-metabase/config-file.md).
 
 ## Setting up embedding on your website
 
@@ -74,13 +76,13 @@ To embed a specific Metabase dashboard, you'll want to use the dashboard's Entit
 src="https://metabase.yourcompany.com/dashboard/entity/[Entity ID]"
 ```
 
-To get a dashboard's Entity ID, visit the dashboard and click on the **info** button. In the **Overview** tab, copy the **Entity ID**. Then set your iframe's `src` attribute to:
+To get a dashboard's Entity ID, visit the dashboard and click on the **info** button. At the bottom of the info panel, click **Entity ID info**, and copy the dashboard's Entity ID. The **Entity ID info** section doesn't appear when Metabase is embedded in an iframe, so open your Metabase directly in a browser, not through your app, to copy the ID. Then set your iframe's `src` attribute to:
 
 ```
 src=https://metabase.yourcompany.com/dashboard/entity/Dc_7X8N7zf4iDK9Ps1M3b
 ```
 
-If your dashboard has more than one tab, select the tab you want people to land on and copy the Tab's ID. Add the tab's ID to the URL:
+If your dashboard has more than one tab, copy the ID of the tab you want people to land on. The **Entity ID info** section lists each tab's ID under the tab's name. Add the tab's ID to the URL:
 
 ```
 src=https://metabase.yourcompany.com/dashboard/entity/Dc_7X8N7zf4iDK9Ps1M3b?tab=YLNdEYtzuSMA0lqO7u3FD
@@ -104,13 +106,13 @@ You'll need to set the `src` attribute to your auth endpoint, with a `return_to`
 https://metabase.example.com/auth/sso?return_to=http%3A%2F%2Fmetabase.yourcompany.com%2Fdashboard%2F1
 ```
 
-If you're using [JWT](../people-and-groups/authenticating-with-jwt.md), you can use the relative path for the redirect (i.e., your Metabase URL without the [site URL](../configuring-metabase/settings.md#site-url)). For example, to send people to a Metabase page at `/dashboard/1`:
+If you're using [JWT](../authentication/jwt.md), you can use the relative path for the redirect (i.e., your Metabase URL without the [site URL](../configuring-metabase/settings.md#site-url)). For example, to send people to a Metabase page at `/dashboard/1`:
 
 ```
 https://metabase.example.com/auth/sso?jwt=<token>&return_to=%2Fdashboard%2F1
 ```
 
-To avoid putting the JWT in the URL, you can also authenticate with a `POST` request and a JSON body. See [JWT-based authentication](../people-and-groups/authenticating-with-jwt.md).
+To avoid putting the JWT in the URL, you can also authenticate with a `POST` request and a JSON body. See [JWT-based authentication](../authentication/jwt.md).
 
 You must URL encode (or double encode, depending on your web setup) all of the parameters in your redirect link, including parameters for filters (e.g., `filter=value`) and [UI settings](#showing-or-hiding-metabase-ui-components) (e.g., `top_nav=true`). For example, if you added two filter parameters to the JWT example shown above, your `src` link would become:
 

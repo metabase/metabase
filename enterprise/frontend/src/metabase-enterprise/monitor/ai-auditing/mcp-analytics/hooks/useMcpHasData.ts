@@ -1,13 +1,13 @@
 import { useMemo } from "react";
 
+import type { UseHasDataResult } from "metabase-enterprise/monitor/hooks/useHasData";
+import { useHasData } from "metabase-enterprise/monitor/hooks/useHasData";
 import type {
   CardMetadata,
   MetadataProvider,
   TableMetadata,
 } from "metabase-lib";
 
-import type { UseHasDataResult } from "../../metabot-analytics/hooks/useHasData";
-import { useHasData } from "../../metabot-analytics/hooks/useHasData";
 import type { McpFilters } from "../query-utils";
 import { buildTotalCountQuery } from "../query-utils";
 

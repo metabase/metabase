@@ -1,13 +1,16 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import cx from "classnames";
-import { t } from "ttag";
+import { c, t } from "ttag";
 
 import AdvisoriesEmpty from "assets/img/shield-96x96.svg";
+import { useSelector } from "metabase/redux";
+import { getApplicationName } from "metabase/selectors/whitelabel";
 import { Badge, Box, Button, Card, Group, Text, Title } from "metabase/ui";
 import type { Advisory, AdvisoryId } from "metabase-types/api";
 
+import { isAcknowledged } from "../../utils";
 import { AdvisoryCard } from "../AdvisoryCard/AdvisoryCard";
-import { isAcknowledged, sortAdvisories } from "../utils";
+import { sortAdvisories } from "../utils";
 
 import S from "./AdvisoryList.module.css";
 
@@ -47,6 +50,7 @@ export function AdvisoryList({
   onAcknowledgeAll,
   className,
 }: AdvisoryListProps) {
+  const applicationName = useSelector(getApplicationName);
   const { affecting, notAffecting } = sortAdvisories(advisories);
   const undismissedNotAffecting = notAffecting.filter(
     (a) => !isAcknowledged(a),
@@ -57,10 +61,8 @@ export function AdvisoryList({
       <Card className={cx(className, S.root, S.emptyRoot)}>
         <img src={AdvisoriesEmpty} />
         <Text maw={256} ta="center">
-          {
-            // eslint-disable-next-line metabase/no-literal-metabase-strings -- Metabase settings
-            t`No known security issues that impact your Metabase version`
-          }
+          {c("{0} is the application name")
+            .t`No known security issues that impact your ${applicationName} version`}
         </Text>
       </Card>
     );
@@ -71,7 +73,7 @@ export function AdvisoryList({
       {affecting.length > 0 && (
         <Box>
           <Group gap="sm" mb="lg" align="center">
-            <Badge size="sm">{affecting.length}</Badge>
+            <Badge size="lg">{affecting.length}</Badge>
             <Title order={4}>{t`Issues impacting your instance`}</Title>
           </Group>
           <AdvisorySection
@@ -83,10 +85,8 @@ export function AdvisoryList({
       )}
       {notAffecting.length > 0 && (
         <Box>
-          <Group align="normal">
-            <Title order={4} mb="lg">
-              {t`Issues not impacting your instance`}
-            </Title>
+          <Group mb="lg" align="center">
+            <Title order={4}>{t`Issues not impacting your instance`}</Title>
             {onAcknowledgeAll && undismissedNotAffecting.length > 0 && (
               <Button
                 variant="transparent"

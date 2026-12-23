@@ -26,8 +26,9 @@ import {
   type DashboardContextReturned,
   useDashboardContext,
 } from "metabase/dashboard/context";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { Stack, Text } from "metabase/ui";
 import type {
   Dashboard,
@@ -143,7 +144,7 @@ export function DashboardInfoSidebarInner({
                     {descriptionError}
                   </Text>
                 )}
-                <PLUGIN_MODERATION.ModerationReviewTextForDashboard
+                <PLUGIN_CONTENT_VERIFICATION.ModerationReviewTextForDashboard
                   dashboard={dashboard}
                 />
               </Stack>
@@ -190,10 +191,16 @@ const History = ({
 }) => {
   const dispatch = useDispatch();
 
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
   const events = useMemo(
     () =>
-      getActivityTimelineEvents({ revisions, moderationReviews, currentUser }),
-    [moderationReviews, revisions, currentUser],
+      getActivityTimelineEvents({
+        revisions,
+        moderationReviews,
+        currentUser,
+        isSyncedContentOfficial,
+      }),
+    [moderationReviews, revisions, currentUser, isSyncedContentOfficial],
   );
 
   return (

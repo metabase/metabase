@@ -21,6 +21,7 @@ import * as Analytics from "metabase/analytics";
 import { Outlet, toRouteObjects } from "metabase/router";
 import type { EnterpriseSettings, Revision, Segment } from "metabase-types/api";
 import {
+  createMockCollection,
   createMockRevision,
   createMockSegment,
   createMockTokenFeatures,
@@ -96,7 +97,7 @@ const ORDERS_SEGMENT_REVISIONS: Revision[] = [
 
 interface SetupOpts {
   segments?: Segment[];
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
   initialRoute?: string;
 }
 
@@ -110,8 +111,8 @@ function setup({
   setupDatabasesEndpoints([
     createSampleDatabase({
       tables: [
-        createOrdersTable({ is_published: true }),
-        createPeopleTable({ is_published: false }),
+        createOrdersTable({ collection: createMockCollection() }),
+        createPeopleTable({ collection: null }),
       ],
     }),
   ]);
@@ -138,8 +139,8 @@ function setup({
       "token-features": createMockTokenFeatures({
         remote_sync: !!remoteSyncType,
       }),
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": !!remoteSyncType,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": !!remoteSyncType,
     }),
   });
   if (remoteSyncType) {

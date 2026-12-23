@@ -1,0 +1,30 @@
+## The dimension list of a Measure is computed from the columns of its query each time it is read, so nothing reads or
+## writes measure.dimensions and measure.dimension_mappings. These changesets rename the two columns and keep what they
+## hold, so that `migrate down` to the previous major release renames them back with their values. The next major
+## release drops them.
+##
+## See 20261214_rename_report_card_dimension_columns_for_downgrade.yaml for why the changesets rename with SQL rather
+## than Liquibase's renameColumn.
+
+databaseChangeLog:
+  - changeSet:
+      id: hv7qe3
+      author: ranquild
+      comment: Rename measure.dimensions to dimensions_for_downgrade
+      changes:
+        - sql:
+            sql: ALTER TABLE measure RENAME COLUMN dimensions TO dimensions_for_downgrade
+      rollback:
+        - sql:
+            sql: ALTER TABLE measure RENAME COLUMN dimensions_for_downgrade TO dimensions
+
+  - changeSet:
+      id: nd4xk9
+      author: ranquild
+      comment: Rename measure.dimension_mappings to dimension_mappings_for_downgrade
+      changes:
+        - sql:
+            sql: ALTER TABLE measure RENAME COLUMN dimension_mappings TO dimension_mappings_for_downgrade
+      rollback:
+        - sql:
+            sql: ALTER TABLE measure RENAME COLUMN dimension_mappings_for_downgrade TO dimension_mappings

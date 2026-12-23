@@ -1,6 +1,7 @@
 ---
 title: Metabase release versioning
 summary: How Metabase version numbers work, including the license, major, point, and hotfix parts, and release terms like beta and gold.
+nav: false
 ---
 
 # Metabase release versioning

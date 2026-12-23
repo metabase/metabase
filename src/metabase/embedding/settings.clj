@@ -11,16 +11,18 @@
    [metabase.util.i18n :as i18n :refer [deferred-tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu]
-   [metabase.util.random :as u.random]))
+   [metabase.util.malli :as mu]))
 
 (defsetting embedding-secret-key
   (deferred-tru "Secret key used to sign JSON Web Tokens for requests to `/api/embed` endpoints.")
+  :sensitive? true
   :encryption :when-encryption-key-set
   :visibility :admin
   :audit :no-value
   :setter (fn [new-value]
-            (when (seq new-value)
+            ;; By default, sensitive settings ignore a masked value. This setting has a custom
+            ;; setter, so we have to do it here ourselves.
+            (when (and (seq new-value) (not (setting/obfuscated-value? new-value)))
               (assert (u/hexadecimal-string? new-value)
                       (i18n/tru "Invalid embedding-secret-key! Secret key must be a hexadecimal-encoded 256-bit key (i.e., a 64-character string).")))
             (setting/set-value-of-type! :string :embedding-secret-key new-value)))
@@ -101,8 +103,6 @@
       (let [old-value (setting/get-value-of-type :boolean setting-key)]
         (when (not= new-value old-value)
           (setting/set-value-of-type! :boolean setting-key new-value)
-          (when (and new-value (str/blank? (embedding-secret-key)))
-            (embedding-secret-key! (u.random/secure-hex 32)))
           (analytics/track-event! :snowplow/embed_share
                                   {:event                      (keyword (str event-name (if new-value "-enabled" "-disabled")))
                                    :embedding-app-origin-set   (embedding-app-origin-set?)
@@ -208,8 +208,6 @@
                   (let [old-value (modular-embedding-enabled?)]
                     (setting/set-value-of-type! :boolean :enable-embedding-modular new-value)
                     (when (not= new-value old-value)
-                      (when (and new-value (str/blank? (embedding-secret-key)))
-                        (embedding-secret-key! (u.random/secure-hex 32)))
                       ;; `simple_event` rather than the `embed_share` the legacy toggles use: that schema's `event`
                       ;; is a closed enum, so `modular_embedding_*` would need a new version cut for a tracker being
                       ;; retired for Metaplow. The context the enum-typed event carried moves into `event_detail`,
@@ -238,9 +236,8 @@
   :visibility :authenticated
   :export?    false
   :audit      :getter
-  ;; Only reported, never checked: side-car embedding is a link to Metabase, so there is nothing to turn on, and no
-  ;; secret key to generate like [[make-embedding-toggle-setter]] does. `simple_event` for the same reason as
-  ;; [[enable-embedding-modular]].
+  ;; Only reported, never checked: side-car embedding is a link to Metabase, so there is nothing to turn on.
+  ;; `simple_event` for the same reason as [[enable-embedding-modular]].
   :setter     (fn [new-value]
                 (u/prog1 new-value
                   (let [old-value (setting/get-value-of-type :boolean :enable-embedding-sidecar)]

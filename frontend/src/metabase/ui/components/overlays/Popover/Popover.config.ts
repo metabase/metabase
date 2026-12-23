@@ -1,4 +1,8 @@
-import { Popover, type PopoverProps } from "@mantine/core";
+import {
+  type MantineThemeComponent,
+  Popover,
+  type PopoverProps,
+} from "@mantine/core";
 
 import PopoverStyles from "./Popover.module.css";
 
@@ -13,7 +17,7 @@ export const DEFAULT_POPOVER_MIDDLEWARES = {
   },
 } as const satisfies PopoverProps["middlewares"];
 
-export const popoverOverrides = {
+export const popoverOverrides: Record<"Popover", MantineThemeComponent> = {
   Popover: Popover.extend({
     defaultProps: {
       radius: "md",
@@ -22,6 +26,10 @@ export const popoverOverrides = {
       hideDetached: false,
       middlewares: DEFAULT_POPOVER_MIDDLEWARES,
       transitionProps: { duration: 0 },
+      // v9 hides closed keepMounted dropdowns in a React <Activity>, which unmounts their effects; keep v8's display: none
+      keepMountedMode: "display-none",
+      // v9 locks the side until it reopens, so it can't flip on resize or scroll; useStablePopoverPosition does that where we want it
+      preventPositionChangeWhenVisible: false,
     },
     classNames: {
       dropdown: PopoverStyles.dropdown,

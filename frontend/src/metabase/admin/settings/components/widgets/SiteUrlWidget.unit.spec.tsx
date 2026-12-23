@@ -64,7 +64,7 @@ describe("siteUrlWidget", () => {
 
   it("should load existing value", async () => {
     setup({});
-    const selectInput = await screen.findByRole("textbox", {
+    const selectInput = await screen.findByRole("combobox", {
       name: "input-prefix",
     });
     expect(selectInput).toHaveValue("http://");
@@ -89,7 +89,7 @@ describe("siteUrlWidget", () => {
   it("can change from http to https", async () => {
     setup({});
     await userEvent.click(
-      await screen.findByRole("textbox", { name: "input-prefix" }),
+      await screen.findByRole("combobox", { name: "input-prefix" }),
     );
     await userEvent.click(await screen.findByText("https://"));
 
@@ -127,9 +127,33 @@ describe("siteUrlWidget", () => {
     ).toBeInTheDocument();
   });
 
-  it("should not render if it's hosted", async () => {
-    setup({ isHosted: true });
-    expect(screen.queryByText("Site url")).not.toBeInTheDocument();
+  describe("on Metabase Cloud", () => {
+    it("should show the current address without an input", async () => {
+      setup({ isHosted: true });
+
+      expect(await screen.findByText("Instance URL")).toBeInTheDocument();
+      expect(screen.queryByText("Site url")).not.toBeInTheDocument();
+      expect(screen.getByText("http://mysite.biz")).toBeInTheDocument();
+      expect(
+        screen.getByText(/You can change the URL of your instance in/),
+      ).toHaveTextContent(
+        "You can change the URL of your instance in the Metabase Store.",
+      );
+      expect(
+        screen.queryByRole("combobox", { name: "input-prefix" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByPlaceholderText("http://example.com"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should link to the Metabase Store", async () => {
+      setup({ isHosted: true });
+
+      expect(
+        await screen.findByRole("link", { name: "Metabase Store" }),
+      ).toHaveAttribute("href", "https://store.staging.metabase.com/");
+    });
   });
 
   it("should show environment variable message when site URL is set via env var", async () => {
@@ -156,7 +180,7 @@ describe("siteUrlWidget", () => {
     setup({ isEnvSetting: false });
 
     expect(
-      await screen.findByRole("textbox", { name: "input-prefix" }),
+      await screen.findByRole("combobox", { name: "input-prefix" }),
     ).toBeInTheDocument();
     expect(await screen.findByDisplayValue("mysite.biz")).toBeInTheDocument();
   });

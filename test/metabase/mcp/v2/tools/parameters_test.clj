@@ -464,8 +464,7 @@
   "The description a client sees for one argument, dug out of the published inputSchema rather than
    the Malli source — that string is what reaches the model."
   [arg]
-  (->> (get-in (tool-manifest-entry) [:inputSchema :properties arg :oneOf])
-       (some :description)))
+  (get-in (tool-manifest-entry) [:inputSchema :properties arg :description]))
 
 (deftest offset-description-test
   (testing "GHY-4141: the offset description names the source cap and points at query — an agent paging
@@ -778,9 +777,8 @@
 
 (deftest question-cap-is-a-floor-test
   (testing "GHY-4141: a field-backed question parameter whose column has more distinct values than the 1000-row
-            field-search cap reports has_more_values true and steers toward `query` — the underlying
-            search-values-from-field-id hardcodes has_more_values false at the cap, which would tell the agent a
-            truncated list is the whole column"
+            field-search cap reports has_more_values true and steers toward `query`, so the agent does
+            not read a truncated list as the whole column"
     (do-with-people-name-card!
      (fn [card-id]
        (let [args {:target "question" :id card-id :parameter_id "_PN_" :limit 1000}

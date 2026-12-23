@@ -5,6 +5,7 @@ import { useDebounce } from "react-use";
 import { jt, t } from "ttag";
 
 import { useListRecentsQuery, useSearchQuery } from "metabase/api";
+import { getErrorMessage } from "metabase/api/utils/errors";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { getCollection } from "metabase/common/collections/utils";
 import type { OmniPickerItem } from "metabase/common/components/Pickers";
@@ -27,7 +28,7 @@ import type { SearchQuery } from "metabase/utils/browser";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import { getName } from "metabase/utils/name";
 import {
-  type RecentCollectionItem,
+  type BaseRecentCollectionItem,
   type RecentItem,
   isRecentTableItem,
 } from "metabase-types/api";
@@ -183,7 +184,10 @@ export const useCommandPalette = ({
       return [
         {
           id: "search-error",
-          name: t`Could not load search results`,
+          name: getErrorMessage(searchError, t`Could not load search results`),
+          // Like the items around it, it matches whatever was typed, or the
+          // palette would filter it out.
+          keywords: trimmedQuery,
           section: "search",
           disabled: true,
         },
@@ -423,5 +427,5 @@ const SubtitleText = ({ children }: PropsWithChildren) => (
 
 const isRecentCollectionItem = (
   item: OmniPickerItem,
-): item is RecentCollectionItem =>
+): item is BaseRecentCollectionItem =>
   ["collection", "dashboard", "card", "dataset", "metric"].includes(item.model);

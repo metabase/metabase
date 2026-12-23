@@ -138,7 +138,7 @@ export function EmbeddingDataPicker({
           : `${sourceCardId}:${isSourceModelFetching}`
       }
       isInitiallyOpen={isSourceModelFetching ? false : !table}
-      querySourceType={sourceType}
+      sourceCardType={sourceType}
       canChangeDatabase={canChangeDatabase}
       selectedDatabaseId={databaseId}
       selectedTableId={

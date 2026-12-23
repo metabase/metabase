@@ -43,6 +43,8 @@ import { MetabotInlineDashboardLink } from "./MetabotInlineDashboardLink";
 type AgentDataPartProps = {
   dataPart: MetabotAgentDataPartMessage;
   externalId?: string;
+  /** Whether the message came with a loaded conversation. */
+  fromSnapshot?: boolean;
   readonly: boolean;
   debug: boolean;
   conversationId: string;
@@ -54,6 +56,7 @@ type AgentDataPartProps = {
 export const AgentDataPart = ({
   dataPart,
   externalId,
+  fromSnapshot = false,
   readonly,
   debug,
   conversationId,
@@ -113,6 +116,8 @@ export const AgentDataPart = ({
               value={part.data}
               readonly={readonly}
               conversationId={conversationId}
+              messageId={externalId}
+              isRerun={readonly || fromSnapshot}
               size={size}
             />
             <GeneratedCardTablePills
@@ -375,7 +380,7 @@ const CodeEditDataPart = ({
           <Icon name="document" c="text-secondary" />
           <Text fw="bold">{formatPartType(type)}</Text>
           <Text c="text-secondary">{t`Buffer ID: ${value.buffer_id}`}</Text>
-          <Badge color="brand" size="sm" variant="light">
+          <Badge color="brand" size="lg" variant="light">
             {getModeLabel(value.mode)}
           </Badge>
         </Flex>

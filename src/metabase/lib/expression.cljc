@@ -695,11 +695,9 @@
         schema (:schema error)
         props (or (mc/properties schema)
                   (mc/type-properties schema))
-        message-or-fn (:error/message props)]
+        error-fn (:error/fn props)]
     (when (:error/friendly props)
-      (if (fn? message-or-fn)
-        (str (message-or-fn))
-        (str message-or-fn)))))
+      (error-fn error nil))))
 
 (defn- ordinal-str
   "Returns a translated ordinal string"

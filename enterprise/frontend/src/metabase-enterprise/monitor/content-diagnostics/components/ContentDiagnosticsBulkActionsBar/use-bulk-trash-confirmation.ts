@@ -32,7 +32,9 @@ export function useBulkTrashConfirmation({
   const trashFindings = useBulkTrashFindings();
   const [isConfirmOpen, { open, close }] = useDisclosure();
 
-  const canTrash = selectedFindings.every((finding) => finding.can_write);
+  const canTrash = selectedFindings.every(
+    (finding) => finding.can_write_entity,
+  );
   const transformCount = selectedFindings.filter(
     (finding) => finding.entity_type === "transform",
   ).length;

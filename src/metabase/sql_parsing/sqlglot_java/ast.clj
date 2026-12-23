@@ -10,11 +10,9 @@
    [clojure.string :as str]
    [metabase.util :as u])
   (:import
-   (com.metabase.sqlglot SqlGlot)
-   (com.metabase.sqlglot.ast Ast AstNode Expr Expressions$Identifier Expressions$Semicolon Expressions$Table)
-   (com.metabase.sqlglot.reference Generator ParseError Tokenizer)
-   (com.metabase.sqlglot.reference.dialects Dialect)
-   (com.metabase.sqlglot.tokens Token)
+   (com.metabase.sqlglot CharOffsets Generator ParseError SourceToken SqlGlot Tokenizer)
+   (com.metabase.sqlglot.dialects Dialect)
+   (com.metabase.sqlglot.expressions Ast AstNode Expr Expressions$Identifier Expressions$Semicolon Expressions$Table)
    (java.util List Map)
    (java.util.stream Stream)))
 
@@ -22,10 +20,30 @@
 
 ;;; ------------------------------------------------ parse and generate ------------------------------------------------
 
+;; The port, like Python, gives offsets in code points with `end` inclusive. Clojure indexes strings in UTF-16 code
+;; units, so the functions here change each offset to a UTF-16 index with `CharOffsets`. The two differ only after a
+;; character outside the Basic Multilingual Plane, such as an emoji.
+
+(defn- utf16-positions!
+  "Change the offsets that the parser recorded on each node of `stmts` to UTF-16 indexes into `sql`."
+  [^String sql stmts]
+  (when (not= (.length sql) (.codePointCount sql 0 (.length sql)))
+    (let [offsets (CharOffsets/of sql)]
+      (doseq [^Expr stmt stmts
+              :when stmt
+              ^Expr node (iterator-seq (.iterator ^Stream (.walk stmt)))
+              :let [meta  (.meta node)
+                    start (get meta "start")
+                    end   (get meta "end")]
+              :when (and start end)]
+        (.put meta "start" (int (.index offsets (int start))))
+        (.put meta "end" (int (dec (.index offsets (inc (int end)))))))))
+  stmts)
+
 (defn parse
   "Every statement in `sql`, as `sqlglot.parse` returns them: nil for the empty statement a stray semicolon leaves."
   ^List [^String sql ^String dialect]
-  (SqlGlot/parse sql dialect))
+  (utf16-positions! sql (SqlGlot/parse sql dialect)))
 
 (defn nonempty-statements
   "`stmts` from [[parse]] without the empty ones (`_nonempty_statements`): a stray semicolon parses as nil, and a
@@ -36,7 +54,7 @@
 (defn parse-one
   "The single statement in `sql` (`sqlglot.parse_one`)."
   ^Expr [^String sql ^String dialect]
-  (SqlGlot/parseOne sql dialect))
+  (first (utf16-positions! sql [(SqlGlot/parseOne sql dialect)])))
 
 (defn sql
   "`expr` as SQL in `dialect` (`Expression.sql`)."
@@ -51,12 +69,33 @@
   (.sqlPretty (Generator/forDialect dialect) expr))
 
 (defn tokenize
-  "`sql` as `[token-type text start]` triples (`sqlglot.tokenize`)."
+  "`sql` as `[token-type text start end]` tuples (`sqlglot.tokenize`), `end` exclusive."
   [^String sql ^String dialect]
-  (mapv (fn [^Token token] [(str (.type token)) (.text token) (.start token)])
-        (.tokenize (Tokenizer. dialect) sql)))
+  (let [offsets (CharOffsets/of sql)]
+    (mapv (fn [^SourceToken token]
+            [(str (.tokenType token)) (.text token) (.start offsets token) (.end offsets token)])
+          (.tokenize (Tokenizer. dialect) sql))))
+
+(defn token-spans
+  "The tokens of `sql` as a map from each token's start offset to `[text end]`, `end` the offset of the token's last
+  character."
+  [^String sql ^String dialect]
+  (let [offsets (CharOffsets/of sql)]
+    (into {}
+          (map (fn [^SourceToken token] [(.start offsets token) [(.text token) (dec (.end offsets token))]]))
+          (.tokenize (Tokenizer. dialect) sql))))
 
 ;;; ------------------------------------------------------- nodes -------------------------------------------------------
+
+(defn position
+  "`[start end]`, the offsets of the first and last characters the parser read `node` from (`node.meta`), or nil when
+  it recorded none."
+  [^Expr node]
+  (let [meta (.meta node)
+        start (get meta "start")
+        end   (get meta "end")]
+    (when (and start end)
+      [(long start) (long end)])))
 
 (defn arg
   "The value of `node`'s argument `k` (`node.args.get(k)`)."
@@ -173,6 +212,12 @@
   ^Expr [^String name]
   (identifier name (not (Dialect/safeIdentifier name))))
 
+(defn normalize-identifier
+  "The identifier node `identifier` with its name as `dialect` resolves it, changed in place
+  (`Dialect.get_or_raise(dialect).normalize_identifier(identifier)`)."
+  ^Expr [^Expr identifier ^String dialect]
+  (.normalizeIdentifier (Dialect/getOrRaise dialect) identifier))
+
 (defn to-table
   "`table-name` as a Table node (`exp.to_table`): parsed in the default dialect, or, when that fails, split on dots
   into catalog, schema and table identifiers."
@@ -213,7 +258,7 @@
 (defn ast-class
   "The port's class for the expression type `type-name`, e.g. `\"Select\"`."
   ^Class [^String type-name]
-  (Class/forName (str "com.metabase.sqlglot.ast.Expressions$" type-name)))
+  (Class/forName (str "com.metabase.sqlglot.expressions.Expressions$" type-name)))
 
 (defn ast-node?
   "Whether `x` is one of the port's AST nodes, which must never leave the shim."

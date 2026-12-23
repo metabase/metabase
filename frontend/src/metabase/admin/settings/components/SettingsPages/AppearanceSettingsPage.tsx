@@ -17,5 +17,5 @@ export function AppearanceSettingsPage({
     );
   }
 
-  return <UpsellWhitelabel source="settings-appearance" />;
+  return <UpsellWhitelabel location="settings-appearance" />;
 }

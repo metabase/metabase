@@ -25,20 +25,36 @@
     [:fn (fn [m] (not-any? #(str/starts-with? (name %) "@") (keys m)))]]
    (deferred-tru "attribute keys must be strings and must not start with `@`.")))
 
+(def ^:private properties
+  "The schema of each property of a Tenant."
+  {:id                   ms/PositiveInt
+   :name                 ::tenant.name
+   :is_active            :boolean
+   :attributes           ::tenant.attributes
+   :slug                 ::tenant.slug
+   :updated_at           ms/TemporalInstant
+   :created_at           ms/TemporalInstant
+   :tenant_collection_id ::lib.schema.id/collection})
+
 (mr/def ::tenant
   "A Tenant as selected from the app DB: every column of `:tenant`."
-  [:merge
-   ::tenant.update
-   [:map {:closed true}
-    [:id                   ms/PositiveInt]]])
+  (mu/map-of
+   properties
+   {:required         [:id]
+    :optional         [:is_active :attributes :updated_at :created_at :tenant_collection_id]
+    :optional-not-nil [:name :slug]}))
 
 (mr/def ::tenant.update
-  "What an update (or insert) of a Tenant accepts: every column of `:tenant` except `id`, all optional."
-  [:map {:closed true}
-   [:name                 {:optional true} ::tenant.name]
-   [:slug                 {:optional true} ::tenant.slug]
-   [:is_active            {:optional true} [:maybe :boolean]]
-   [:updated_at           {:optional true} [:maybe ms/TemporalInstant]]
-   [:created_at           {:optional true} [:maybe ms/TemporalInstant]]
-   [:attributes           {:optional true} [:maybe ::tenant.attributes]]
-   [:tenant_collection_id {:optional true} [:maybe ::lib.schema.id/collection]]])
+  "What an update of a Tenant takes: its `:id` and a new name, attributes, or active flag."
+  (mu/map-of
+   properties
+   {:required         [:id]
+    :optional         [:is_active :attributes]
+    :optional-not-nil [:name]}))
+
+(mr/def ::tenant.create
+  "What creating a Tenant takes: the attributes of an update, and its name and slug."
+  (mu/map-of
+   properties
+   {:required [:name :slug]
+    :optional [:attributes]}))

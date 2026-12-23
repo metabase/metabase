@@ -54,6 +54,13 @@
   {:type :validation-exception-error
    :message message})
 
+(mu/defn test-refusal-error :- [:ref ::lib.schema.validate/test-refusal-error]
+  "Create a test-refusal lib validation error: a saved data test that could not run as written, refused with
+  `message`."
+  [message :- :string]
+  {:type    :test-refusal
+   :message message})
+
 (defn- extract-source-from-field-ref
   "Extract the source entity (table or card) for a field ref.
    Returns `{:source-entity-type :table/:card, :source-entity-id <id>}` or `nil`.

@@ -7,6 +7,7 @@
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (defn- query-count [thunk]
@@ -114,3 +115,32 @@
                                         (fn [& _] (swap! inferred inc) nil)]
               (serialization/load :model/Card [exported]))
             (is (zero? @inferred))))))))
+
+(deftest import-of-changed-native-query-resets-metadata-test
+  (testing "an import that changes the query of a native Card, with the metadata it stores, resets that metadata to NULL"
+    (let [mp       (mt/metadata-provider)
+          metadata [{:name "ID" :display_name "Venue ID" :base_type :type/BigInteger}
+                    {:name "NAME" :display_name "Venue name" :base_type :type/Text}]]
+      (doseq [card-type [:question :model]]
+        (testing card-type
+          (mt/with-temp [:model/Collection {coll-id :id} {}
+                         :model/Card       card          {:collection_id   coll-id
+                                                          :type            card-type
+                                                          :dataset_query   (lib/native-query mp "SELECT ID, NAME FROM VENUES")
+                                                          :result_metadata metadata}]
+            (let [exported (extract-one :model/Card card)]
+              (serialization/load :model/Card [(assoc-in exported [:dataset_query :stages 0 :native]
+                                                         "SELECT ID, NAME FROM VENUES ORDER BY ID")])
+              (is (=? {:dataset_query   {:stages [{:native "SELECT ID, NAME FROM VENUES ORDER BY ID"}]}
+                       :result_metadata nil}
+                      (t2/select-one :model/Card :id (:id card)))))))))))
+
+(deftest column-table-id-of-card-test
+  (testing "a native Card exports and imports its metadata without the `card__<id>` table id of a column"
+    (mt/with-temp [:model/Card card {:dataset_query   (lib/native-query (mt/metadata-provider) "SELECT ID FROM VENUES")
+                                     :result_metadata [{:name "ID" :display_name "ID" :base_type :type/Integer}]}]
+      (let [column   {:name "ID" :display_name "ID" :base_type :type/Integer}
+            exported (extract-one :model/Card (assoc card :result_metadata [(assoc column :table_id "card__1")]))]
+        (is (= [column] (:result_metadata exported)))
+        (serialization/load :model/Card [(assoc exported :result_metadata [(assoc column :table_id (u/generate-nano-id))])])
+        (is (not-any? :table_id (t2/select-one-fn :result_metadata :model/Card :id (:id card))))))))

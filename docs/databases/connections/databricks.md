@@ -33,9 +33,7 @@ Additionally, see [Compute settings for the Databricks JDBC Driver](https://docs
 
 ### Authentication
 
-There are two ways to authenticate with Databricks. You can use a personal access token (PAT) or a service principal using OAuth (OAuth M2M).
-
-The Databricks driver supports both options. Use the toggle to select the authentication method you want to use.
+You can authenticate with a personal access token (PAT), a service principal using OAuth (OAuth M2M), or workload identity federation. Pick one in **Authentication method**.
 
 #### Personal access token authentication
 
@@ -44,6 +42,33 @@ See [Personal Access Token (PAT)](https://docs.databricks.com/en/dev-tools/auth/
 #### Authenticate access with a service principal using OAuth (OAuth M2M)
 
 See [Authenticate access with a service principal using OAuth](https://docs.databricks.com/en/dev-tools/auth/oauth-m2m.html).
+
+#### Workload identity federation
+
+Metabase connects with a token from your identity provider, so you don't store a Databricks secret in Metabase. You'll need to set up a federation policy in Databricks. See [Authenticate access to Databricks using OAuth token federation](https://docs.databricks.com/aws/en/dev-tools/auth/oauth-federation).
+
+##### Workload identity provider
+
+- **OpenID Connect (JWT)**: you give Metabase the token, either pasted or in a file.
+- **Google Cloud**: for self-hosted Metabase running on Google Cloud. Metabase gets a token for the machine's default service account.
+
+On Metabase Cloud, you can only use OpenID Connect with a pasted token.
+
+##### Service principal client ID
+
+Optional. The application ID of the Databricks service principal whose federation policy checks the token. Leave blank for account-wide federation.
+
+##### OIDC token (inline, for testing)
+
+Metabase doesn't refresh a pasted token, so the connection fails once it expires.
+
+##### OIDC token file path
+
+Path to a file on the Metabase server that contains the token. When the token expires, Metabase reads the file again, so tokens rotated in place keep working. If you set both a pasted token and a file path, Metabase uses the file.
+
+##### Token audience
+
+Google Cloud only. The audience in your Databricks federation policy.
 
 ### Enable multiple catalogs
 
@@ -84,6 +109,18 @@ You can append options to the connection string that Metabase uses to connect to
 
 See [Compute settings for the Databricks JDBC Driver](https://docs.databricks.com/en/integrations/jdbc/compute.html).
 
+#### Set options based on whether Metabase can reach your workspace storage
+
+How the driver returns large query results depends on whether Metabase can reach your Databricks workspace's cloud storage.
+
+If Metabase can reach your workspace storage, set `UseThriftClient=0` to use CloudFetch.
+
+If Metabase can't reach your workspace storage, add these options to return results inline:
+
+```txt
+UseThriftClient=0;EnableQueryResultDownload=0;UseBoundedSeaApi=1
+```
+
 ### Re-run queries for simple explorations
 
 Turn this option **OFF** if people want to click **Run** (the play button) before applying any summarizations or filters in the query builder.
@@ -112,7 +149,7 @@ With database routing, an admin can build a question once using one database, an
 
 When **multi-catalog is not enabled**, you can route between catalogs on the same host. If multi-catalog is enabled, then you can only route between databases on separate hosts.
 
-See [Database routing](../../permissions/database-routing.md).
+See [Database routing](../database-routing.md).
 
 ## Danger zone
 

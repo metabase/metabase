@@ -8,7 +8,7 @@ redirect_from:
 
 # Data reference
 
-![Data reference field](./images/data-reference-fields.png)
+![Data reference field](https://cdn.metabase.com/docs/25c76e82d0ccab8b9eafb53751453aac7d64a38cce5707888ec1100cdd0fb97a/data-reference-fields.png)
 
 Metabase's data reference section is a way to browse your metadata.
 
@@ -55,7 +55,7 @@ See [Glossary](../data-modeling/semantic-layer/glossary.md)
 
 ## Segments
 
-![Segments browser](./images/segments-browser.png)
+![Segments browser](https://cdn.metabase.com/docs/9438e347af3b5923fb7abe8af9c84b81ee04a4da3f6034cf4e5502fd84c4558d/segments-browser.png)
 
 If your admins have created any [segments](../data-modeling/semantic-layer/segments.md), you can browse them in this section.
 
@@ -67,7 +67,7 @@ To bring up the data reference panel in the native/SQL editor, click on the open
 
 This panel lists all the databases you have access to, and the [models](../data-modeling/models/models.md) and tables, and the fields inside of them.
 
-![Data reference sidebar](./images/DataReference.png)
+![Data reference sidebar](https://cdn.metabase.com/docs/8231f36cd6469239014f55cb1cb651ef53c813b4f67084353afadd63a3e64718/DataReference.png)
 
 Click the model or table to see a description of it and a list of all the columns it has. Each table or column will only contain a description if your admin wrote something in the table metadata section of the admin panel.
 

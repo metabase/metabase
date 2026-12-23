@@ -90,6 +90,8 @@ liability it usually is.
 - [ ] New tests do not use `mt/mbql-query`, `mt/query`, `mt/native-query` or `mt/run-mbql-query`
 - [ ] New tests that need no real app DB objects use `meta/metadata-provider` and `lib.tu/mock-metadata-provider`, not
       `(mt/metadata-provider)` and `mt/with-temp`
+- [ ] A key that must be absent is asserted inside the `=?` expectation with `(symbol "nil #_\"key is not present.\"")`,
+      not with `nil` or a separate `contains?` check
 
 ### Modules
 
@@ -102,9 +104,13 @@ liability it usually is.
 
 See the `backend-model-rules` skill.
 
-- [ ] A rule every writer must obey is in a hook, so a writer that calls no endpoint still obeys it
-- [ ] Hooks read no current user and do not depend on who the writer is
-- [ ] Derived columns are computed in hooks and absent from request schemas
+- [ ] Hooks run no app-DB statement: only defaults, derived columns, and checks on the row and its stored version
+- [ ] A rule that needs another row is in the model's write function (`Writes` section), which every writer calls
+- [ ] Write functions are bulk: no statement count grows with the number of rows, shown by a call-count test at two sizes
+- [ ] No Toucan write on a model of another module; callers use that model's write functions
+- [ ] Write functions publish their events by hand, inside their transaction, after their last statement
+- [ ] Hooks and write functions read no current user and do not depend on who the writer is
+- [ ] Derived columns are absent from request schemas
 - [ ] Per-user rules are in `:can_read` / `:can_write` hydrations, `mi/can-create?` or `mi/can-update?`
 - [ ] Uniqueness rules have a unique index
 
@@ -121,7 +127,7 @@ See the `backend-model-rules` skill.
 
 - [ ] No raw MBQL manipulation outside `lib`, `lib-be`, or `query-processor` modules
 - [ ] Uses Lib and MBQL 5, not legacy MBQL
-- [ ] No new call to `lib/->legacy-MBQL`, in source or tests: it is about to be removed
+- [ ] No additions or changes to the legacy MBQL schema (`metabase.legacy-mbql.schema`): new clauses, options and keys go in `lib.schema` only, and need not convert to legacy MBQL
 
 ### Database
 
@@ -131,7 +137,12 @@ See the `backend-model-rules` skill.
 
 ### Drivers
 
-- [ ] New multimethods documented in `docs/developers-guide/driver-changelog.md`
+- [ ] New multimethods documented in `docs/developers-guide/driver-changelog.md`, in a few lines that tell a driver
+      author what to do
+- [ ] A supported feature is an entry in the driver's `[[feature supported?]]` map, not `(= driver :x)`, unless a
+      child driver that exists today must not inherit it
+- [ ] Tests of a catalog, metadata or sync query that a driver sends run it on the engine and check what it returns,
+      not the SQL text
 - [ ] Passes `driver` argument to other driver methods (no hardcoded driver names)
 - [ ] Minimal logic in `read-column-thunk`
 
@@ -159,7 +170,7 @@ Quick scan for common issues:
 | Query params with `snake_case`               | Use kebab-case for query params                             |
 | New API endpoint without tests               | Add tests for the endpoint                                  |
 | `(mt/mbql-query ...)` in a new test          | Build the query with `lib/query` and a metadata provider    |
-| `lib/->legacy-MBQL`                          | About to be removed; keep the query in MBQL 5               |
+| `{:k nil}` in `=?` to mean `:k` is absent    | `(symbol "nil #_\"key is not present.\"")` as the expected value |
 | `inner-query`, `outer-query`, `pmbql` names  | Legacy or outdated terms in MBQL 5 code: `stage`, `query`, `mbql5` |
 
 ## Feedback format examples

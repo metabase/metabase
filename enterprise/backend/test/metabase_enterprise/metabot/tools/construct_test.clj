@@ -10,8 +10,10 @@
    [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools.construct :as construct]
+   [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.slackbot-query :as slackbot-query]
    [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor :as qp]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.pipeline :as qp.pipeline]
@@ -86,33 +88,36 @@
   (sandbox.tu/with-gtaps! {:gtaps {:checkins {:query (lib/native-query (mt/metadata-provider) "SELECT * FROM CHECKINS")}}}
     (perms/set-table-permission! &group (mt/id :venues) :perms/create-queries :query-builder)
     (mt/with-temp-vals-in-db :model/Database (mt/id) {:name "Native sandbox"}
-      (let [card-id (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :checkins) :group_id (u/the-id &group))
-            card-before (t2/select-one :model/Card :id card-id)
-            snapshot #(hash-map :executions (t2/count :model/QueryExecution) :cache (t2/count :model/QueryCache))
-            before (snapshot)
-            build! #(construct/execute-representations-query (source-field-query "CHECKINS" "VENUE_ID" "VENUES"))
-            original-execute qp.pipeline/*execute*
-            warehouse (atom [])
-            observe-execute (fn [& args]
-                              (swap! warehouse conj {:user api/*current-user-id* :admin api/*is-superuser?*})
-                              (apply original-execute args))
-            control (binding [qp.pipeline/*execute* observe-execute]
-                      (mt/with-dynamic-fn-redefs [construct/assert-source-fields-reach-their-tables! identity]
-                        (build!)))
-            card-after-control (t2/select-one :model/Card :id card-id)
-            actual (binding [qp.pipeline/*execute* observe-execute] (build!))]
-        (is (nil? (:result_metadata card-before)))
-        (is (= card-before card-after-control))
-        (is (map? (get-in actual [:structured-output :query])))
-        (is (empty? @warehouse) "Construction must not execute warehouse SQL")
-        (is (not-any? :admin @warehouse) "Construction must not execute SQL as admin")
-        (is (= card-before (t2/select-one :model/Card :id card-id)) "Construction must not write Card metadata")
-        (is (= before (snapshot)))
-        (let [control-result (qp/process-query (get-in control [:structured-output :query]))
-              actual-result (qp/process-query (get-in actual [:structured-output :query]))]
-          (is (= :completed (:status actual-result)))
-          (is (seq (mt/rows actual-result)))
-          (is (= (set (mt/rows control-result)) (set (mt/rows actual-result)))))))))
+      (mt/with-temp-vals-in-db :model/Card (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :checkins)
+                                                             :group_id (u/the-id &group))
+                               {:result_metadata nil}
+        (let [card-id (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :checkins) :group_id (u/the-id &group))
+              card-before (t2/select-one :model/Card :id card-id)
+              snapshot #(hash-map :executions (t2/count :model/QueryExecution) :cache (t2/count :model/QueryCache))
+              before (snapshot)
+              build! #(construct/execute-representations-query (source-field-query "CHECKINS" "VENUE_ID" "VENUES"))
+              original-execute qp.pipeline/*execute*
+              warehouse (atom [])
+              observe-execute (fn [& args]
+                                (swap! warehouse conj {:user api/*current-user-id* :admin api/*is-superuser?*})
+                                (apply original-execute args))
+              control (binding [qp.pipeline/*execute* observe-execute]
+                        (mt/with-dynamic-fn-redefs [construct/assert-source-fields-reach-their-tables! identity]
+                          (build!)))
+              card-after-control (t2/select-one :model/Card :id card-id)
+              actual (binding [qp.pipeline/*execute* observe-execute] (build!))]
+          (is (nil? (:result_metadata card-before)))
+          (is (= card-before card-after-control))
+          (is (map? (get-in actual [:structured-output :query])))
+          (is (empty? @warehouse) "Construction must not execute warehouse SQL")
+          (is (not-any? :admin @warehouse) "Construction must not execute SQL as admin")
+          (is (= card-before (t2/select-one :model/Card :id card-id)) "Construction must not write Card metadata")
+          (is (= before (snapshot)))
+          (let [control-result (qp/process-query (get-in control [:structured-output :query]))
+                actual-result (qp/process-query (get-in actual [:structured-output :query]))]
+            (is (= :completed (:status actual-result)))
+            (is (seq (mt/rows actual-result)))
+            (is (= (set (mt/rows control-result)) (set (mt/rows actual-result))))))))))
 
 (defn- count-query [table]
   {:lib/type "mbql/query"
@@ -175,17 +180,48 @@
                                                (mt/metadata-provider)
                                                "SELECT ID, NAME, CATEGORY_ID, PRICE FROM VENUES WHERE PRICE = 1")}}}
       (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
-      (let [card-id    (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues))
-            executions (atom 0)
-            execute    qp.pipeline/*execute*
-            query      (count-query "VENUES")]
-        (is (nil? (t2/select-one-fn :result_metadata :model/Card :id card-id)))
-        (binding [qp.pipeline/*execute* (fn [driver query respond]
-                                          (swap! executions inc)
-                                          (execute driver query respond))]
-          (doseq [expected-executions [1 0]]
-            (reset! executions 0)
-            (is (map? (get-in (test-util/call-tool tool {:query query :reasoning "count venues"})
-                              [:structured-output :query])))
-            (is (= expected-executions @executions))
-            (is (seq (t2/select-one-fn :result_metadata :model/Card :id card-id)))))))))
+      (mt/with-temp-vals-in-db :model/Card (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues))
+                               {:result_metadata nil}
+        (let [card-id    (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues))
+              executions (atom 0)
+              execute    qp.pipeline/*execute*
+              query      (count-query "VENUES")]
+          (is (nil? (t2/select-one-fn :result_metadata :model/Card :id card-id)))
+          (binding [qp.pipeline/*execute* (fn [driver query respond]
+                                            (swap! executions inc)
+                                            (execute driver query respond))]
+            (doseq [expected-executions [1 0]]
+              (reset! executions 0)
+              (is (map? (get-in (test-util/call-tool tool {:query query :reasoning "count venues"})
+                                [:structured-output :query])))
+              (is (= expected-executions @executions))
+              (is (seq (t2/select-one-fn :result_metadata :model/Card :id card-id))))))))))
+
+(deftest native-model-in-a-database-with-a-blocked-table-is-refused-test
+  (testing "a native model whose result_metadata names no table is refused when any table of its database is blocked"
+    (mt/with-premium-features #{:advanced-permissions}
+      (let [native (lib/native-query (mt/metadata-provider) "SELECT ID, NAME FROM VENUES")
+            cols   (mapv #(dissoc % :id :table_id) (mt/cols (qp/process-query native)))]
+        (mt/with-temp [:model/Card {model-id :id} {:name            "Native venues model"
+                                                   :type            :model
+                                                   :database_id     (mt/id)
+                                                   :dataset_query   native
+                                                   :result_metadata cols}]
+          (is (not-any? (some-fn :id :table_id) (t2/select-one-fn :result_metadata :model/Card :id model-id))
+              "precondition: the stored result_metadata names no field and no table")
+          (mt/with-no-data-perms-for-all-users!
+            (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+            (perms/set-table-permission! (perms-group/all-users) (mt/id :categories) :perms/view-data :blocked)
+            (let [query {:database (mt/id)
+                         :type     :query
+                         :query    {:source-table (str "card__" model-id)}}]
+              (mt/with-test-user :rasta
+                (testing "the query processor refuses a query on the model through the block rule"
+                  (is (re-find #"You do not have permissions to run this query\."
+                               (try
+                                 (qp/process-query query)
+                                 ""
+                                 (catch clojure.lang.ExceptionInfo e
+                                   (ex-message e))))))
+                (testing "query-for-export refuses the query, and does not report it as unchecked"
+                  (is (nil? (shared.content-store/query-for-export query true))))))))))))

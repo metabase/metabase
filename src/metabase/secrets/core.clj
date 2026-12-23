@@ -9,13 +9,11 @@
  [metabase.secrets.models.secret
   clean-secret-properties-from-database
   clean-secret-properties-from-details
-  delete-orphaned-secrets!
-  handle-incoming-client-secrets!
   latest-for-id
+  password-values
   protected-password
   secret-conn-props-by-name
   to-json-hydrate-redacted-secrets
   uploaded-base-64-prefix-pattern
-  upsert-secret-value!
   value-as-file!
   value-as-string])

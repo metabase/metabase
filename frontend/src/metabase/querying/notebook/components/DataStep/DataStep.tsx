@@ -32,7 +32,7 @@ export const DataStep = ({
   const { dataPickerOptions } = useNotebookContext();
   const { question, stageIndex } = step;
   const table = getPrimarySourceMetadata(query) ?? undefined;
-  const [isOpened, setIsOpened] = useState(() => !table);
+  const [isOpened, setIsOpened] = useState(() => !table && !readOnly);
   const isMetric = question.type() === "metric";
 
   const isRaw = useMemo(() => {

@@ -3,6 +3,7 @@ self-hosted-runner:
   # selected through `vars.DEFAULT_RUNNER_KEY` and is not checked.
   labels:
     - arm-ubuntu-24-2core
+    - blacksmith-2vcpu-ubuntu-2604
 
 paths:
   # GitHub added parallel steps (`parallel`, `background`, `wait`, `wait-all`,
@@ -10,6 +11,10 @@ paths:
   # https://github.blog/changelog/2026-06-25-actions-steps-can-now-be-run-in-parallel/
   .github/workflows/backend.yml:
     ignore:
+      - 'step must run script with "run" section or run action with "uses" section'
+  .github/workflows/e2e-test.yml:
+    ignore:
+      - 'unexpected key "background" for step to run shell command'
       - 'step must run script with "run" section or run action with "uses" section'
   .github/workflows/lint.yml:
     ignore:

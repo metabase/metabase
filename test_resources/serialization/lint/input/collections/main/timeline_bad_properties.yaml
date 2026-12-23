@@ -1,0 +1,82 @@
+events:
+- creator_id: user@example.com
+  name: text
+  time_matters:
+    unexpected: true
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  name: text
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  name: text
+  time_matters: false
+  timestamp:
+    unexpected: true
+  timezone: UTC
+- creator_id: user@example.com
+  name: text
+  time_matters: false
+  timezone: UTC
+- creator_id: user@example.com
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone:
+    unexpected: true
+- creator_id: user@example.com
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+- archived:
+    unexpected: true
+  creator_id: user@example.com
+  name: text
+  time_matters: true
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  entity_id:
+    unexpected: true
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  icon:
+    unexpected: true
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  name:
+    unexpected: true
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id:
+    unexpected: true
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  description:
+    unexpected: true
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- unexpected: true
+serdes/meta:
+- model: Timeline

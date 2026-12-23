@@ -279,3 +279,11 @@
                              "user wants.")
                 :error  {:class :recoverable :code ::entity-retrieval/blank-search-prompt}}
                (invoke {:user_search_prompt prompt})))))))
+
+(deftest ^:parallel retrieve-library-entities-description-sample-values-test
+  (testing "the description asks for sample values only before a filter, a fixed value or a choice of similar fields"
+    (let [description (:description (tools.core/declaration entity-retrieval/retrieve-library-entities-tool))]
+      (is (str/includes? description (str "confirm its fields before building. Read a field's sample values before "
+                                          "you filter on a categorical field or write one of its values into the "
+                                          "query, or to choose between similar fields.")))
+      (is (not (str/includes? description "fields and sample values before building"))))))

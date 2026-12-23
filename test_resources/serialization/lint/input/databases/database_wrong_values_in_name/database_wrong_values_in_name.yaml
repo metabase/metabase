@@ -1,0 +1,48 @@
+name:
+  unexpected: true
+description:
+  unexpected: true
+engine:
+  unexpected: true
+creator_id:
+  unexpected: true
+timezone:
+  unexpected: true
+auto_run_queries:
+  unexpected: true
+refingerprint:
+  unexpected: true
+is_full_sync:
+  unexpected: true
+is_sample:
+  unexpected: true
+metadata_sync_schedule:
+  unexpected: true
+cache_field_values_schedule:
+  unexpected: true
+settings:
+- - unexpected
+caveats:
+  unexpected: true
+points_of_interest:
+  unexpected: true
+initial_sync_status:
+  unexpected: true
+details:
+- - unexpected
+serdes/meta:
+- model: Database
+admin_details:
+- - unexpected
+default_schema:
+  unexpected: true
+is_stub:
+  unexpected: true
+router_database_id:
+  unexpected: true
+uploads_schema_name:
+  unexpected: true
+uploads_table_prefix:
+  unexpected: true
+write_data_details:
+- - unexpected

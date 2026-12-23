@@ -48,13 +48,13 @@ This email address will be displayed in various messages throughout Metabase whe
 
 ### Send anonymous tracking data to Metabase
 
-On self-hosted Metabases, this option determines whether or not you allow [anonymous data about your usage of Metabase](../installation-and-operation/information-collection.md) to be sent back to us to help us improve the product. [Your database’s data is never tracked or sent](https://www.metabase.com/security).
+On self-hosted Metabases, this option determines whether or not you allow [anonymous data about your usage of Metabase](../other-resources/information-collection.md) to be sent back to us to help us improve the product. [Your database’s data is never tracked or sent](https://www.metabase.com/security).
 
 ### Collect user data to display in usage analytics
 
 {% include plans-blockquote.html feature="Collecting user data" %}
 
-You can switch on logging of IP addresses, user agents, embed path, query parameters, the values people submit when they run an action, and Metabot conversation metadata for people using your Metabase, both for people logging in directly to Metabase, and for people who view an embedded Metabase component in your app. If enabled, you can find this information in your [usage analytics](../usage-and-performance-tools/usage-analytics.md).
+You can switch on logging of IP addresses, user agents, embed path, query parameters, the values people submit when they run an action, and Metabot conversation metadata for people using your Metabase, both for people logging in directly to Metabase, and for people who view an embedded Metabase component in your app. If enabled, you can find this information in your [usage analytics](../monitor/usage-analytics.md).
 
 By default, collection of user data is turned **off**.
 
@@ -69,3 +69,19 @@ To manually label field or table names in Metabase, check out the [Table Metadat
 ## Enable X-rays
 
 [X-rays](../exploration-and-organization/x-rays.md) are a great way for people to get quick summary stats on your data. If these X-ray queries get too slow or expensive, you can turn them off here.
+
+## Configure general settings with environment variables
+
+On self-hosted Metabases, you can also set these settings with [environment variables](./environment-variables.md).
+
+| Setting                                                                   | Environment variable                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Site name](#site-name)                                                   | [`MB_SITE_NAME`](./environment-variables.md#mb_site_name)                                                                                                                                                                         |
+| [Site URL](#site-url)                                                     | [`MB_SITE_URL`](./environment-variables.md#mb_site_url)                                                                                                                                                                           |
+| [Redirect to HTTPS](#redirect-to-https)                                   | [`MB_REDIRECT_ALL_REQUESTS_TO_HTTPS`](./environment-variables.md#mb_redirect_all_requests_to_https)                                                                                                                               |
+| [Homepage](#homepage)                                                     | [`MB_CUSTOM_HOMEPAGE`](./environment-variables.md#mb_custom_homepage), [`MB_CUSTOM_HOMEPAGE_DASHBOARD`](./environment-variables.md#mb_custom_homepage_dashboard), [`MB_LANDING_PAGE`](./environment-variables.md#mb_landing_page) |
+| [Email address for help requests](#email-address-for-help-requests)       | [`MB_ADMIN_EMAIL`](./environment-variables.md#mb_admin_email)                                                                                                                                                                     |
+| [Send anonymous tracking data](#send-anonymous-tracking-data-to-metabase) | [`MB_ANON_TRACKING_ENABLED`](./environment-variables.md#mb_anon_tracking_enabled)                                                                                                                                                 |
+| [Collect user data](#collect-user-data-to-display-in-usage-analytics)     | [`MB_ANALYTICS_PII_RETENTION_ENABLED`](./environment-variables.md#mb_analytics_pii_retention_enabled)                                                                                                                             |
+| [Friendly table and field names](#friendly-table-and-field-names)         | [`MB_HUMANIZATION_STRATEGY`](./environment-variables.md#mb_humanization_strategy)                                                                                                                                                 |
+| [Enable X-rays](#enable-x-rays)                                           | [`MB_ENABLE_XRAYS`](./environment-variables.md#mb_enable_xrays)                                                                                                                                                                   |

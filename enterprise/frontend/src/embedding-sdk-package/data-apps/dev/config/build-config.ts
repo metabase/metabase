@@ -9,6 +9,8 @@ import {
   DATA_APP_GLOBALS,
 } from "../constants/bundle";
 
+import { dataAppRequirePlugin } from "./data-app-require";
+
 const DEFAULT_OUT_DIR = "dist";
 
 export function dataAppOutDir(config: UserConfig) {
@@ -32,5 +34,5 @@ export function dataAppLibBuild(fileName: string) {
 }
 
 export function dataAppBuildPlugins() {
-  return [cssInjectedByJsPlugin(), svgr()];
+  return [cssInjectedByJsPlugin(), svgr(), dataAppRequirePlugin()];
 }

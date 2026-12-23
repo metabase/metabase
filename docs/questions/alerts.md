@@ -22,7 +22,7 @@ Only admins and people with [settings access](../permissions/application.md#sett
 
 ## Creating an alert
 
-![Get alerts](./images/get-alerts-about-this.png)
+![Get alerts](https://cdn.metabase.com/docs/e22cf9b9dcf949d2cbb405f727b38b0c443636831eb5c297fc0787f84152d007/get-alerts-about-this.png)
 
 To create an alert:
 
@@ -33,7 +33,7 @@ To create an alert:
    - [When a question returns a result](#results-alerts) - for any question.
    - [When a time series crosses a goal line](#goal-line-alerts) - for a line, bar, or area chart displaying a time series.
    - [When a progress bar reaches or goes below its goal](#progress-bar-alerts) - for progress bars.
-5. Select when you want Metabase to check the results: by the minute, hourly, daily, weekly, monthly, or on a custom schedule that you set using the Quartz [cron syntax](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/crontrigger.html).
+5. Select when you want Metabase to check the results: by the minute, hourly, daily, weekly, monthly, or on a custom schedule that you set using the Quartz [cron syntax](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/crontrigger.html). Scheduled times are in your Metabase's [report timezone](../configuring-metabase/localization.md#set-default-instance-report-timezone), or in the server's timezone if no report timezone is set.
 6. Select the alert's destination: [email](../configuring-metabase/email.md), [Slack](../configuring-metabase/slack.md), or to a [webhook](../configuring-metabase/webhooks.md) (only admins and people with [settings access](../permissions/application.md#settings-access) can create and send to webhooks).
 7. Configure any other options (like [only sending the alert once](#send-a-one-time-alert)).
 8. Click **Done**.
@@ -142,7 +142,7 @@ Alerts will continue to work _even if the person who set up the alert no longer 
 
 {% include plans-blockquote.html feature="Usage analytics" %}
 
-Admins can view a list of all alerts and dashboard subscriptions that people have set up in your Metabase in the **Usage analytics** collection. See the [Alerts model](../usage-and-performance-tools/usage-analytics-reference.md#alerts) in the Usage analytics reference.
+Admins can view a list of all alerts and dashboard subscriptions that people have set up in your Metabase in the **Usage analytics** collection. See the [Alerts model](../monitor/usage-analytics-reference.md#alerts) in the Usage analytics reference.
 
 ## How permissions work with alerts
 
@@ -155,6 +155,14 @@ See [Sending alerts and subscriptions to private Slack channels](../configuring-
 ## Removing Metabase branding from alerts
 
 See [Remove Metabase branding from exports](./exporting-results.md#remove-metabase-branding-from-exports).
+
+## Tables in alerts show the first 20 rows
+
+When an alert is for a question that displays a table (not a pivot table), the alert shows the first 20 rows of the table, followed by a note like "Showing 20 of 1,250 rows." On self-hosted Metabases, admins can change how many rows the table shows with the [`MB_ATTACHMENT_TABLE_ROW_LIMIT`](../configuring-metabase/environment-variables.md#mb_attachment_table_row_limit) environment variable, up to 100 rows.
+
+## Email alerts include the results as a CSV file
+
+Email alerts attach the question's results as a CSV file, as long as the person who created the alert has [permission to download results](../permissions/data.md#download-results-permissions). The CSV file includes up to 1,048,575 rows by default, but if the results take up more than 10 MB, Metabase leaves the CSV file out of the email. On self-hosted Metabases, admins can change this limit with the [`MB_ATTACHMENT_ROW_LIMIT`](../configuring-metabase/environment-variables.md#mb_attachment_row_limit) environment variable.
 
 ## Alerts in embedded questions exclude links
 
@@ -169,5 +177,5 @@ Nobody's signed in when Metabase renders an alert, so a question that uses a [cu
 - [Dashboard subscriptions](../dashboards/subscriptions.md)
 - [Setting up email](../configuring-metabase/email.md)
 - [Setting up Slack](../configuring-metabase/slack.md)
-- [Usage analytics](../usage-and-performance-tools/usage-analytics.md)
+- [Usage analytics](../monitor/usage-analytics.md)
 - [Custom visualizations](./visualizations/custom.md)

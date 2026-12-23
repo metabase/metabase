@@ -1,4 +1,5 @@
-import { useRegisterActions } from "kbar";
+import { useDidUpdate } from "@mantine/hooks";
+import { VisualState, useKBar, useRegisterActions } from "kbar";
 import { useCallback, useMemo } from "react";
 import { useLatest } from "react-use";
 import { t } from "ttag";
@@ -20,7 +21,7 @@ import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import { useQuestionFromOptsBuilder } from "metabase/metadata-store";
 import { PLUGIN_DATA_APPS } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
-import { closeNavbar, openDiagnostics } from "metabase/redux/app";
+import { closeNavbar } from "metabase/redux/app";
 import type { ModalName } from "metabase/redux/store/modal";
 import { closeModal, setOpenModal } from "metabase/redux/ui";
 import { useNavigate } from "metabase/router";
@@ -74,9 +75,13 @@ const getActionPriority = (id: string) => {
 
 export const useCommandPaletteBasicActions = ({
   isLoggedIn,
+  onCreateDashboard,
+  onOpenDiagnostics,
   ...props
 }: Pick<UseInitialCollectionIdProps, "location" | "params"> & {
   isLoggedIn: boolean;
+  onCreateDashboard: () => void;
+  onOpenDiagnostics: () => void;
 }) => {
   const dispatch = useDispatch();
   const buildQuestion = useQuestionFromOptsBuilder();
@@ -87,12 +92,28 @@ export const useCommandPaletteBasicActions = ({
     isLoggedIn ? undefined : skipToken,
   );
   const databases = databasesResponse?.data ?? [];
-  const { data: searchResults } = useSearchQuery(
+  const {
+    data: searchResults,
+    isError: isModelCheckFailed,
+    refetch: refetchModelCheck,
+  } = useSearchQuery(
     isLoggedIn
       ? { models: ["dataset"], limit: 1, context: "basic-actions" }
       : skipToken,
   );
   const hasModels = (searchResults?.data?.length ?? 0) > 0;
+
+  // Search does not retry, so a failed model check, as when a worktree's search
+  // index is still being built, is retried each time the palette opens.
+  const { isPaletteVisible } = useKBar((state) => ({
+    isPaletteVisible: state.visualState !== VisualState.hidden,
+  }));
+  const isModelCheckFailedRef = useLatest(isModelCheckFailed);
+  useDidUpdate(() => {
+    if (isPaletteVisible && isModelCheckFailedRef.current) {
+      refetchModelCheck();
+    }
+  }, [isPaletteVisible]);
 
   const personalCollectionId = useSelector(getUserPersonalCollectionId);
   const isAdmin = useSelector(getUserIsAdmin);
@@ -174,7 +195,8 @@ export const useCommandPaletteBasicActions = ({
       section: "basic",
       icon: "dashboard",
       perform: () => {
-        openNewModal("dashboard");
+        dispatch(closeModal());
+        onCreateDashboard();
       },
     });
 
@@ -234,7 +256,7 @@ export const useCommandPaletteBasicActions = ({
       keywords: "bug, issue, problem, error, diagnostic",
       shortcut: ["$mod+f1"],
       perform: () => {
-        dispatch(openDiagnostics());
+        onOpenDiagnostics();
       },
     });
 
@@ -344,6 +366,8 @@ export const useCommandPaletteBasicActions = ({
     hasNlqAccess,
     collectionId,
     openNewModal,
+    onCreateDashboard,
+    onOpenDiagnostics,
     isAdmin,
     personalCollectionId,
     navigate,

@@ -56,12 +56,20 @@
   [:union :boolean :keyword vector? :map
    [:map
     [:fn fn?]
+    [:fields {:optional true} [:vector :keyword]]]
+   [:map
+    [:batch-fn fn?]
     [:fields {:optional true} [:vector :keyword]]]])
 
 (defn function-attr?
-  "Attributes populate by clojure functions"
+  "Attributes populated by clojure functions, one record (`:fn`) or a batch of records (`:batch-fn`) at a time."
   [attr-def]
-  (and (map? attr-def) (:fn attr-def)))
+  (and (map? attr-def) (or (:fn attr-def) (:batch-fn attr-def))))
+
+(defn batch-function-attr?
+  "Attributes populated by a clojure function of a batch of records."
+  [attr-def]
+  (and (map? attr-def) (:batch-fn attr-def)))
 
 (defn collect-fn-attr-req-fields
   "Return set of required appdb fields declared in a spec's function attrs"
@@ -78,9 +86,7 @@
    surface to clients. Consumers: `metabase.search.ingestion/->document`."
   ;; `:collection_type` and `:collection_location` deliberately stay IN `legacy_input`:
   ;; - `metabase.search.impl/serialize` reads `:collection_type` to build the response's `:collection.type`
-  ;; - `metabase.search.impl/add-dataset-collection-hierarchy` reads `:collection_location` to hydrate
-  ;;   `:collection_effective_ancestors`, and the collection-result hydration path reads `:location` from
-  ;;   the toucan instance (which the render-term keeps populated).
+  ;; The collection-result hydration path reads `:location` from the toucan instance.
   ;; `:document` is the document model's prose-mirror body: it's indexed as searchable text (via
   ;; ast->text) but the raw JSON should never be echoed back in the search response or bloat the index row.
   ;; `:data_layer` also stays IN: Metabot surfaces it on table results so the LLM sees a table's data layer.
@@ -89,6 +95,7 @@
   #{:dataset_query
     :document
     :exploration_id
+    :is_remote_synced
     :last_viewed_at
     :native_query
     :pinned
@@ -115,6 +122,7 @@
    :name                    :text
    :native-query            nil
    :official-collection     :boolean
+   :is-remote-synced        :boolean
    :pinned                  :boolean
    :updated-at              :timestamp
    :verified                :boolean
@@ -126,7 +134,6 @@
    :collection-location     :text
    :root-collection-type    :text
    :data-layer              :text
-   :data-authority          :text
    ;; Precomputed at ingestion (see metabase.search.ingestion) from the curation signals above, so the
    ;; "verified or curated content" filter is a single indexed boolean rather than a composite OR.
    :curated                 :boolean})
@@ -144,6 +151,7 @@
         [:id                                                ;;  in addition to being a filter, this is a key property
          :name
          :official-collection
+         :is-remote-synced
          :dashboard-id
          :dashboardcard-count
          :exploration-id
@@ -155,10 +163,9 @@
          :is-published
          :source-type
          :collection-type                                   ;;  surfaced for downstream consumers (metabase.search.impl/serialize)
-         :collection-location                               ;;  surfaced for downstream consumers (add-dataset-collection-hierarchy)
+         :collection-location                               ;;  collection ancestry
          :root-collection-type                              ;;  indexed for :library scorer — type of the top-level ancestor collection
-         :data-layer                                        ;;  indexed for the :data-layer scorer (table.data_layer; per-tier weights under :data-layer/*)
-         :data-authority])                                  ;;  input to the precomputed :curated flag (authoritative tables)
+         :data-layer])                                      ;;  indexed for the :data-layer scorer (table.data_layer; per-tier weights under :data-layer/*)
        distinct
        vec))
 
@@ -255,7 +262,10 @@
 (defn- find-fields-kw [acc kw]
   ;; Filter out SQL functions
   (if (or (str/starts-with? (name kw) "%")
-          (#{:else :integer :float} kw))
+          (#{:else
+             :float
+             :integer
+             :signed} kw))
     acc
     (conj! acc
            (if-let [table (get-table kw)]
@@ -389,6 +399,8 @@
   - `:column_name` - Use specified database column
   - `{:fn function :fields [:field1 :field2]}` - Execute a clojure function at index time; its scalar
     return value is written to the column named after the attr key (snake_case).
+  - `{:batch-fn function :fields [:field1 :field2]}` - Execute a clojure function at index time on a batch of records,
+    once per batch, returning one value per record, in order, each written as an `:fn` value is.
 
   A function in a specification must be a named `defn`, not an anonymous fn, since [[index-version-hash]] identifies it
   by name."
@@ -416,10 +428,8 @@
   "The validated, completed specification of every search model that a model defines, after loading every model
   namespace."
   []
-  (into {}
-        (map (fn [[search-model [model model-spec]]]
-               [search-model (complete-spec model search-model model-spec)]))
-        (models.resolution/spec-entries-by-name spec)))
+  (u/for-map [[search-model [model model-spec]] (models.resolution/spec-entries-by-name spec)]
+    [search-model (complete-spec model search-model model-spec)]))
 
 (def ^:private specifications*
   ;; The key is only an invalidation token, as for `model-hooks*`: the value comes from the static search-models list,

@@ -7,7 +7,7 @@ redirect_from:
 
 # Embed a dashboard
 
-![Embedded dashboard from Shoppy, our SDK demo](./images/embedded-dashboard.png)
+![Embedded dashboard from Shoppy, our SDK demo](https://cdn.metabase.com/docs/1cd960175c1fd6c7536dd021b19876211acdbb6c285738e4037e0500c8e8ba48/embedded-dashboard.png)
 
 _Embedded dashboard from our SDK demo site, [Shoppy](https://embedded-analytics-sdk-demo.metabase.com)_
 
@@ -35,7 +35,7 @@ For view-only items, you'll almost always want to go with guest authentication (
 
 You can use the in-app wizard to set up a view-only dashboard using web components. These steps walk through a guest embed.
 
-![In-app embedding wizard](./images/in-app-embedding-wizard.png)
+![In-app embedding wizard](https://cdn.metabase.com/docs/04ef243543c43464a4cf44098937e74f42b8fc4428b05c14e8be6ddf2ca37603/in-app-embedding-wizard.png)
 
 Three things need to happen: you publish the dashboard embed in Metabase, you paste the dashboard code into your app (both frontend and backend), and your server signs a JWT. The in-app wizard writes most of the code for you.
 
@@ -49,7 +49,8 @@ Three things need to happen: you publish the dashboard embed in Metabase, you pa
 8. Customize the [appearance](./appearance.md).
 9. Click the **Get code** button. You'll get both the frontend and backend code based on the selections you made in the wizard.
 10. Copy the client code and paste it in your app.
-11. Replace the JWT the wizard pasted into your HTML. That token is a fixed string with an expiration baked into it, so an embed that ships with it will stop working.
+11. Copy the server code and paste it on your server. Replace `YOUR_EMBEDDING_SECRET` with your [embedding secret key](./guest-embedding.md#generating-the-embedding-secret-key).
+12. In your HTML, replace `YOUR_SIGNED_EMBED_TOKEN` with a JWT signed on your server, or remove the `token` attribute and set `guestEmbedProviderUri`. A fixed token has an expiration baked into it, so an embed that ships with one will stop working.
 
 You have two ways to hand the component a token that won't go stale:
 
@@ -170,7 +171,7 @@ For the full list of props, see [`StaticDashboard` props](./dashboard-reference.
 
 {% include plans-blockquote.html feature="Interactive dashboards" convert_pro_link_to_embedding=true is_plural=true %}
 
-![Interactive embedded dashboard, with tabs and filters](./images/embedded-example-dashboard.png)
+![Interactive embedded dashboard, with tabs and filters](https://cdn.metabase.com/docs/f0d9b29b289fb2cba572b2e7084e12acf55ec668b9e946aba02884ddf315196c/embedded-example-dashboard.png)
 
 An interactive dashboard lets people explore their data: they can drill through the charts on the dashboard, filter results, and open the questions behind the cards to summarize and group them.
 
@@ -207,6 +208,8 @@ Entity navigation needs `drills` set to `true`, because `drills="false"` renders
 
 In the SDK, the equivalent prop is `enableEntityNavigation`, which is also off by default. Either way, people can still only open content they have [collection permissions](../permissions/collections.md) for.
 
+[Controlled filter values](./parameters.md#control-values-from-your-app) only apply to the dashboard you embed. To see and set the filter values of the dashboards and SQL questions that people open from that dashboard, check out [Control values on linked dashboards and questions](./parameters.md#control-values-on-linked-dashboards-and-questions).
+
 ### React SDK interactive dashboard
 
 Use `InteractiveDashboard` when you want people to explore their data.
@@ -233,7 +236,7 @@ To customize that layout, pass a `renderDrillThroughQuestion` prop to `Interacti
 
 ## Embed an editable dashboard
 
-![Editable embedded dashboard in edit mode](./images/editabledashboard.png)
+![Editable embedded dashboard in edit mode](https://cdn.metabase.com/docs/ce72049bb80da3e2f995acd0f06bd2b16c1423ebf9e51ec48c3f90b3f4c6a403/editabledashboard.png)
 
 An editable dashboard does everything an interactive dashboard does, and also lets people add and update questions and other cards, and rearrange the dashboard's layout.
 
@@ -242,7 +245,7 @@ An editable dashboard does everything an interactive dashboard does, and also le
 
 Editing requires SSO.
 
-Whoever's editing needs [curate access](../permissions/collections.md#curate-access) to the collection the dashboard lives in. Dashboards in the [usage analytics](../usage-and-performance-tools/usage-analytics.md) collection are the exception: they're always read-only, whatever the permissions say.
+Whoever's editing needs [curate access](../permissions/collections.md#curate-access) to the collection the dashboard lives in. Dashboards in the [usage analytics](../monitor/usage-analytics.md) collection are the exception: they're always read-only, whatever the permissions say.
 
 People in a [tenant](./tenants.md) can only be granted **View** access to the shared collections you publish to every tenant, so they can never edit those dashboards. They can, however, edit dashboards in their own tenant collection.
 

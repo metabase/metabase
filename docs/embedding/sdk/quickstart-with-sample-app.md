@@ -1,6 +1,7 @@
 ---
 title: Modular embedding SDK - quickstart with sample app
 summary: Set up the Modular embedding SDK with a sample React app and JWT authentication. Includes Docker quickstart and detailed walkthrough for Metabase configuration.
+nav: false
 ---
 
 # Modular embedding SDK - quickstart with sample app
@@ -62,7 +63,7 @@ yarn start
 This script will:
 
 - Pull a Metabase Docker image and run it in a container.
-- Set up [JWT SSO in Metabase](../../people-and-groups/authenticating-with-jwt.md)
+- Set up [JWT SSO in Metabase](../../authentication/jwt.md)
 - Build and run the sample application with an embedded question.
 
 4. The app will start on [http://localhost:4400](http://localhost:4400).
@@ -240,7 +241,7 @@ In your app, you'll see an embedded `InteractiveQuestion` component.
 {% include_file "{{ dirname }}/snippets/quickstart-with-sample-app/example.tsx" snippet="example" %}
 ```
 
-![Embedded Metabase components](../images/interactive-question-sample-app.png)
+![Embedded Metabase components](https://cdn.metabase.com/docs/acc35fa44fce925599186befcdba6b31b4f7f5da29dc22cfe1e136d14357be0e/interactive-question-sample-app.png)
 
 ## Next steps
 

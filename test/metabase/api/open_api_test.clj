@@ -181,28 +181,69 @@
            :components {:schemas {"metabase.lib.schema.common.non-blank-string" {:type :string, :minLength 1}}}}
           (open-api/open-api-spec (api.macros/ns-handler 'metabase.api.open-api-test) ""))))
 
+(def ^:private root-open-api-result
+  ;; Generating the full spec is immutable and expensive, so share one build across the root-spec tests.
+  (delay
+    (try
+      {:spec (open-api/root-open-api-object #'routes/routes)}
+      (catch clojure.lang.ExceptionInfo e
+        {:error e}))))
+
+(defn- root-open-api-spec []
+  (let [{:keys [spec error]} @root-open-api-result]
+    (if error
+      (throw error)
+      spec)))
+
 (deftest ^:parallel openapi-all-routes
   (testing "Make sure we can successfully generate an OpenAPI spec for the entire API"
-    (is (open-api/root-open-api-object #'routes/routes))))
+    (let [paths (:paths (root-open-api-spec))]
+      (is (get-in paths ["/api/testing/restore/{name}" :post]))
+      (is (true? (get-in paths ["/api/measure" :post :requestBody :required])))
+      (is (not (get-in paths ["/api/action/{id}/execute" :post :requestBody :required])))
+      (testing "Offset paging is documented on endpoints that use it"
+        (doseq [[path method expected] [["/api/cache" :get #{"limit" "offset"}]
+                                        ["/api/collection/root/items" :get #{"limit" "offset"}]
+                                        ["/api/card/{id}/series" :get #{"limit"}]
+                                        ["/api/cache" :put #{}]
+                                        ["/api/dashboard/save" :post #{}]
+                                        ["/api/collection/root/items/metadata" :get #{}]]]
+          (testing (str method " " path)
+            (let [operation (get-in paths [path method])
+                  paging    (filter #(and (= :query (:in %)) (#{"limit" "offset"} (:name %)))
+                                    (:parameters operation))]
+              (is (some? operation))
+              (is (= expected (set (map :name paging))))
+              (is (every? #(and (= :integer (get-in % [:schema :type]))
+                                (false? (:required %)))
+                          paging)))))))))
+
+(deftest direct-paging-reads-are-declared-test
+  (when config/ee-available?
+    (require 'metabase-enterprise.api-routes.routes))
+  ;; Only check direct reads. Helpers can page on behalf of a handler, and request/paged? can reject paging.
+  (doseq [nmspace (all-ns)
+          [[method route] {:keys [form]}] (api.macros/ns-routes nmspace)
+          param (into #{} (keep {'request/limit :limit, 'request/offset :offset})
+                      (tree-seq coll? seq (:body form)))]
+    (testing (str (ns-name nmspace) " " method " " route)
+      (is (contains? (set (get-in form [:metadata :paging])) param)))))
 
 (defn- undeclared-empty-schemas
-  "The malli forms that make generating the OpenAPI spec of `routes` fail for compiling to a JSON Schema that accepts
-  anything without saying so."
-  [routes]
-  (try
-    (open-api/root-open-api-object routes)
-    nil
-    (catch clojure.lang.ExceptionInfo e
-      (or (some (comp :forms ex-data) (take-while some? (iterate ex-cause e)))
-          (throw e)))))
+  "The malli forms that make generating the OpenAPI spec of the root routes fail for compiling to a JSON Schema that
+  accepts anything without saying so."
+  []
+  (when-let [e (:error @root-open-api-result)]
+    (or (some (comp :forms ex-data) (take-while some? (iterate ex-cause e)))
+        (throw e))))
 
 (deftest ^:parallel openapi-no-undeclared-empty-schemas-test
   (testing "every endpoint schema that compiles to a JSON Schema accepting anything says so with :json-schema"
-    (is (= nil (undeclared-empty-schemas #'routes/routes)))))
+    (is (= nil (undeclared-empty-schemas)))))
 
 (deftest ^:parallel openapi-info-version-test
   (testing "OpenAPI spec includes required info.version field (see #67748)"
-    (let [spec (open-api/root-open-api-object #'routes/routes)]
+    (let [spec (root-open-api-spec)]
       (is (= "3.1.0" (:openapi spec)))
       (is (= "Metabase API" (get-in spec [:info :title])))
       (is (= (:tag config/mb-version-info) (get-in spec [:info :version]))))))

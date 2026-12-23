@@ -3,6 +3,7 @@ title: Environment variables
 summary: Every environment variable you can use to configure Metabase. Environment variables take precedence over settings in the admin panel.
 redirect_from:
   - /docs/latest/operations-guide/environment-variables
+generated: true
 ---
 
 # Environment variables
@@ -75,8 +76,8 @@ Must be less than 1048575. See also MB_UNAGGREGATED_QUERY_ROW_LIMIT.
 
 - Type: boolean
 - Default: `true`
-- [Exported as](../installation-and-operation/serialization.md): `ai-features-enabled`.
-- [Configuration file name](./config-file.md): `ai-features-enabled`
+- [Exported as](../installation-and-operation/serialization.md): `ai-features-enabled?`.
+- [Configuration file name](./config-file.md): `ai-features-enabled?`
 
 Whether AI features are enabled.
 
@@ -87,13 +88,15 @@ Whether AI features are enabled.
 - [Exported as](../installation-and-operation/serialization.md): `ai-usage-max-retention-days`.
 - Environment variable only: you can't set this in the Admin settings or in a [configuration file](./config-file.md).
 
-Number of days to retain rows in the ai_usage_log, metabot_conversation, metabot_message, agent_api_call_log, and api_key_usage_log tables. Minimum value is 30; set to 0 to retain data indefinitely.
+Number of days to retain rows in the ai_usage_log, metabot_conversation, metabot_message, metabot_llm_call, metabot_tool_call, agent_api_call_log, and api_key_usage_log tables. Minimum value is 30; set to 0 to retain data indefinitely.
 
 Sets the maximum number of days Metabase preserves rows for the following application database tables:
 
 - `ai_usage_log`
 - `metabot_conversation`
 - `metabot_message`
+- `metabot_llm_call`
+- `metabot_tool_call` (with the inputs and outputs of the tool calls)
 - `agent_api_call_log`
 - `api_key_usage_log`
 
@@ -313,7 +316,7 @@ If set to 0, Metabase will keep all rows.
 
 - Type: boolean
 - Default: `true`
-- [Configuration file name](./config-file.md): `bcc-enabled`
+- [Configuration file name](./config-file.md): `bcc-enabled?`
 
 Whether or not bcc emails are enabled, default behavior is that it is.
 
@@ -454,6 +457,22 @@ When true, the analyze phase of sync labels every unlabeled field with a data_se
 Scans run with the scheduled analyze pass and with Sync database schema now on a database's admin
   page. Fields that already carry a label, including PUBLIC, are not rescanned.
 
+### `MB_DATA_TEST_RUN_RESULT_RETENTION_DAYS`
+
+- Type: integer
+- Default: `30`
+
+How many days a test run keeps its stored result. Older results are cleared daily; the runs stay in the history
+  until `data-test-run-retention-days` removes them. Set to 0 to keep every result.
+
+### `MB_DATA_TEST_RUN_RETENTION_DAYS`
+
+- Type: integer
+- Default: `180`
+
+How many days finished test runs and suite runs stay in the history. Older ones are deleted daily, except the
+  newest run of each test that still exists. Set to 0 to keep every run.
+
 ### `MB_DB_CONNECTION_TIMEOUT_MS`
 
 - Type: integer
@@ -488,17 +507,6 @@ Timeout in minutes for the database's query execution, both for the Metabase app
 - [Configuration file name](./config-file.md): `default-maps-enabled`
 
 Whether or not the default GeoJSON maps are enabled.
-
-### `MB_DEPRECATED_AGENT_API_ENABLED [DEPRECATED]`
-
-> DEPRECATED: 0.66.0
-
-- Type: boolean
-- Default: `false`
-- [Exported as](../installation-and-operation/serialization.md): `deprecated-agent-api-enabled`.
-- [Configuration file name](./config-file.md): `deprecated-agent-api-enabled`
-
-Whether the deprecated Agent API stays available. The Agent API is deprecated and will be removed in Metabase 67; use the MCP server for agents instead. Off by default; an admin turns it on to keep using the Agent API until it is removed.
 
 ### `MB_DISABLE_AUTO_SYNC`
 
@@ -673,8 +681,8 @@ Custom SMTP server username.
 
 - Type: boolean
 - Default: `true`
-- [Exported as](../installation-and-operation/serialization.md): `embedded-metabot-enabled`.
-- [Configuration file name](./config-file.md): `embedded-metabot-enabled`
+- [Exported as](../installation-and-operation/serialization.md): `embedded-metabot-enabled?`.
+- [Configuration file name](./config-file.md): `embedded-metabot-enabled?`
 
 Whether Metabot is enabled for embedding.
 
@@ -839,6 +847,15 @@ Allow users to explore data using X-rays.
 
 How many exploration queries a single Metabase node runs at once.
 
+### `MB_FINGERPRINT_DRIVER_TIMEOUT_SECONDS`
+
+- Type: integer
+- Default: `60`
+
+The time limit, in seconds, of a driver call that sync's fingerprint step can do without, such as the catalog
+  statistics of a table or a sample better than its first rows. When the call takes longer, the step goes on without the answer, and does not make that call
+  for the tables of that database for the rest of the run.
+
 ### `MB_FINGERPRINT_MAX_FIELDS_PER_TABLE`
 
 - Type: integer
@@ -855,6 +872,143 @@ Maximum number of fields per table to fingerprint. If a table has more eligible 
 - Default: `false`
 
 Have we sent a follow up email to the instance admin?
+
+### `MB_GEOJSON_ALLOWED_NETWORKS`
+
+- Type: keyword
+- Default: `null`
+- Environment variable only: you can't set this in the Admin settings or in a [configuration file](./config-file.md).
+
+Controls which networks Metabase may connect to for custom map GeoJSON files.
+Options:
+- external-only (only globally reachable public addresses)
+- allow-private (external + private networks but NOT loopback or link-local)
+- allow-all (no restrictions).
+Defaults to external-only on Metabase Cloud and allow-private when self-hosted.
+
+Set this when custom maps must load GeoJSON from a server on this machine (allow-all), or to restrict them to public hosts (external-only). Defaults to external-only on Metabase Cloud and allow-private when self-hosted. Metabase refuses to start if this is set to anything but one of the three policies.
+
+### `MB_GIT_SYNC_AUTO_IMPORT`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: boolean
+- Default: `false`
+- [Configuration file name](./config-file.md): `git-sync-auto-import`
+
+Whether a read-only instance pulls changes from the repository on a schedule.
+
+### `MB_GIT_SYNC_AUTO_IMPORT_RATE`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: integer
+- Default: `5`
+- [Configuration file name](./config-file.md): `git-sync-auto-import-rate`
+
+How often, in minutes, a read-only instance that pulls automatically checks the repository for changes.
+
+### `MB_GIT_SYNC_BRANCH`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: string
+- Default: `null`
+- [Configuration file name](./config-file.md): `git-sync-branch`
+
+The branch of the repository to sync with, such as `main`. The `folder` mode ignores it.
+
+### `MB_GIT_SYNC_BRANCH_READ_ONLY`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: boolean
+- Default: `false`
+- [Configuration file name](./config-file.md): `git-sync-branch-read-only`
+
+Whether a read-write instance keeps the synced branch read-only: synced content is edited in worktrees, which push other branches, and changes reach the synced branch only through a reviewed pull request.
+
+### `MB_GIT_SYNC_MARK_OFFICIAL`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: boolean
+- Default: `true`
+- [Configuration file name](./config-file.md): `git-sync-mark-official`
+
+Whether git integration marks synced content as official. While it does, Official collections show as regular collections, search and Metabot count only synced content as official, and the app hides content moderation.
+
+### `MB_GIT_SYNC_MODE`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: keyword
+- Default: `git`
+- Environment variable only: you can't set this in the Admin settings or in a [configuration file](./config-file.md).
+
+Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `folder`, it never pushes, and pulls from the folder at the file URL in `git-sync-url`; that folder must exist. Any other value means `git`.
+
+Only this environment variable sets it: the admin settings and the API can't change it.
+
+### `MB_GIT_SYNC_TASK_TIME_LIMIT_MS`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: integer
+- Default: `300000`
+- [Configuration file name](./config-file.md): `git-sync-task-time-limit-ms`
+
+How long, in milliseconds, a git integration task can go without a sign that it is still running before Metabase ends it.
+
+### `MB_GIT_SYNC_TIMEOUT_SECONDS`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: integer
+- Default: `60`
+- [Configuration file name](./config-file.md): `git-sync-timeout-seconds`
+
+How long, in seconds, git integration waits for the git repository to respond.
+
+### `MB_GIT_SYNC_TOKEN`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: string
+- Default: `null`
+- [Configuration file name](./config-file.md): `git-sync-token`
+
+An access token for the git repository, such as a personal access token.
+
+### `MB_GIT_SYNC_TRANSFORMS`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: boolean
+- Default: `false`
+- [Configuration file name](./config-file.md): `git-sync-transforms`
+
+Whether git integration syncs transforms, with their folders, tags and tests, and Python libraries.
+
+### `MB_GIT_SYNC_TYPE`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: keyword
+- Default: `read-only`
+- [Configuration file name](./config-file.md): `git-sync-type`
+
+Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only). An instance in the `folder` mode only pulls, whatever this setting says.
+
+### `MB_GIT_SYNC_URL`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: string
+- Default: `null`
+- [Configuration file name](./config-file.md): `git-sync-url`
+
+The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`. In the `folder` mode, the file URL of a folder on the server, such as `file:///srv/metabase`.
 
 ### `MB_GOOGLE_AUTH_AUTO_CREATE_ACCOUNTS_DOMAIN`
 
@@ -1182,7 +1336,7 @@ String used to seed the private key used to validate JWT messages. A hexadecimal
 
 - Type: boolean
 - Default: `true`
-- [Configuration file name](./config-file.md): `jwt-user-provisioning-enabled`
+- [Configuration file name](./config-file.md): `jwt-user-provisioning-enabled?`
 
 Determines what happens when a user logs in via JWT and doesn't have a Metabase account.
 
@@ -1383,7 +1537,7 @@ User lookup filter. The placeholder '{login}' will be replaced by the user suppl
 
 - Type: boolean
 - Default: `true`
-- [Configuration file name](./config-file.md): `ldap-user-provisioning-enabled`
+- [Configuration file name](./config-file.md): `ldap-user-provisioning-enabled?`
 
 Determines what happens when a user logs in via LDAP and doesn't have a Metabase account.
 
@@ -1928,7 +2082,7 @@ Custom CORS origins for self-hosted MCP clients, space-separated.
 - Default: `[]`
 - [Configuration file name](./config-file.md): `mcp-apps-cors-enabled-clients`
 
-Popular MCP clients enabled for CORS, stored as CSV client keys (e.g. claude, vscode).
+MCP clients whose MCP Apps may call Metabase across origins, as comma-separated keys: claude, chatgpt, and cursor-vscode (for both Cursor and VS Code).
 
 ### `MB_METABOT_ADVANCED_PERMISSIONS`
 
@@ -1952,8 +2106,8 @@ Maximum duration of a Metabot chat turn in milliseconds.
 
 - Type: boolean
 - Default: `true`
-- [Exported as](../installation-and-operation/serialization.md): `metabot-enabled`.
-- [Configuration file name](./config-file.md): `metabot-enabled`
+- [Exported as](../installation-and-operation/serialization.md): `metabot-enabled?`.
+- [Configuration file name](./config-file.md): `metabot-enabled?`
 
 Whether Metabot is enabled for regular usage.
 
@@ -1983,7 +2137,7 @@ The display name for Metabot, shown throughout the Metabase UI.
 
 - Type: boolean
 - Default: `true`
-- [Configuration file name](./config-file.md): `metabot-query-execution-enabled`
+- [Configuration file name](./config-file.md): `metabot-query-execution-enabled?`
 
 Whether Metabot can run queries and read their results. Result rows are sent to the LLM provider.
 
@@ -2132,6 +2286,21 @@ By default "Site Url" is used in notification links, but can be overridden.
 The base URL where dashboard notitification links will point to instead of the Metabase base URL.
         Only applicable for users who utilize interactive embedding and subscriptions.
 
+### `MB_NOTIFICATION_SHUTDOWN_TIMEOUT_SECONDS`
+
+- Type: integer
+- Default: `20`
+- Environment variable only: you can't set this in the Admin settings or in a [configuration file](./config-file.md).
+
+How long shutdown waits for queued and running notifications to send before it abandons them.
+
+Metabase stops accepting notifications at shutdown.
+  Both dispatchers share this many seconds to finish sending queued notifications.
+  When the time runs out, Metabase abandons the rest and logs how many were left.
+  Metabase clamps whole numbers to the range 0 to 86400 and uses 20 seconds for other input.
+  The default leaves time for other shutdown steps within the default 30-second Kubernetes grace period.
+  Raise it to give slow subscriptions more time if your deployment allows a longer shutdown.
+
 ### `MB_NOTIFICATION_SYSTEM_EVENT_THREAD_POOL_SIZE`
 
 - Type: integer
@@ -2186,7 +2355,7 @@ JSON containing OIDC provider configurations.
 
 - Type: boolean
 - Default: `true`
-- [Configuration file name](./config-file.md): `oidc-user-provisioning-enabled`
+- [Configuration file name](./config-file.md): `oidc-user-provisioning-enabled?`
 
 Determines what happens when a user logs in via OIDC and doesn't have a Metabase account.
 
@@ -2280,86 +2449,6 @@ How long (in milliseconds) a Quartz queue message with no listener anywhere in t
 - [Configuration file name](./config-file.md): `redirect-all-requests-to-https`
 
 Force all traffic to use HTTPS via a redirect, if the site URL is HTTPS.
-
-### `MB_REMOTE_SYNC_AUTO_IMPORT`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: boolean
-- Default: `false`
-- [Configuration file name](./config-file.md): `remote-sync-auto-import`
-
-Whether a read-only instance pulls changes from the repository on a schedule.
-
-### `MB_REMOTE_SYNC_AUTO_IMPORT_RATE`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: integer
-- Default: `5`
-- [Configuration file name](./config-file.md): `remote-sync-auto-import-rate`
-
-How often, in minutes, a read-only instance that pulls automatically checks the repository for changes.
-
-### `MB_REMOTE_SYNC_BRANCH`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: string
-- Default: `null`
-- [Configuration file name](./config-file.md): `remote-sync-branch`
-
-The branch of the repository to sync with, such as `main`.
-
-### `MB_REMOTE_SYNC_GIT_TIMEOUT_SECONDS`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: integer
-- Default: `60`
-- [Configuration file name](./config-file.md): `remote-sync-git-timeout-seconds`
-
-How long, in seconds, remote sync waits for the git repository to respond.
-
-### `MB_REMOTE_SYNC_TASK_TIME_LIMIT_MS`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: integer
-- Default: `300000`
-- [Configuration file name](./config-file.md): `remote-sync-task-time-limit-ms`
-
-How long, in milliseconds, a remote sync task can go without a sign that it is still running before Metabase ends it.
-
-### `MB_REMOTE_SYNC_TOKEN`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: string
-- Default: `null`
-- [Configuration file name](./config-file.md): `remote-sync-token`
-
-An access token for the git repository, such as a personal access token.
-
-### `MB_REMOTE_SYNC_TYPE`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: keyword
-- Default: `read-only`
-- [Configuration file name](./config-file.md): `remote-sync-type`
-
-Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only).
-
-### `MB_REMOTE_SYNC_URL`
-
-> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
-
-- Type: string
-- Default: `null`
-- [Configuration file name](./config-file.md): `remote-sync-url`
-
-The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`.
 
 ### `MB_REPORT_TIMEZONE`
 
@@ -2596,7 +2685,7 @@ If enabled, Metabase will redirect users to your configured SAML Single Logout e
 
 - Type: boolean
 - Default: `true`
-- [Configuration file name](./config-file.md): `saml-user-provisioning-enabled`
+- [Configuration file name](./config-file.md): `saml-user-provisioning-enabled?`
 
 Determines what happens when a user logs in via SAML and doesn't have a Metabase account.
 
@@ -2661,7 +2750,7 @@ This variable also controls the geocoding service that Metabase uses to know the
 
 - Type: boolean
 - Default: `null`
-- [Configuration file name](./config-file.md): `send-new-sso-user-admin-email`
+- [Configuration file name](./config-file.md): `send-new-sso-user-admin-email?`
 
 Should new email notifications be sent to admins, for all new SSO users?
 
@@ -3183,7 +3272,7 @@ Note: This setting is not an idle/inactivity timeout. If you set this to 15 minu
 
 Use [MB_SESSION_COOKIES](#mb_session_cookies) to also expire sessions, when browser is closed.
 
-Also see the [Changing session expiration](../people-and-groups/changing-session-expiration.md) documentation page.
+Also see the [Changing session expiration](../authentication/session-expiration.md) documentation page.
 
 ### `MB_APPLICATION_DB_IDLE_CONNECTION_TEST_PERIOD_SECONDS`
 
@@ -3569,6 +3658,14 @@ Default: `null`
 
 Password for Java TrustStore file.
 
+### `MB_JETTY_STOP_TIMEOUT`
+
+Type: integer<br>
+Default: `5000`<br>
+Since: v67.0
+
+How long, in milliseconds, Jetty waits for open connections to close when Metabase shuts down. Jetty stops accepting new connections and closes any connections left at the end of this wait.
+
 ### `MB_LOAD_SAMPLE_CONTENT`
 
 Type: Boolean<br>
@@ -3662,7 +3759,7 @@ Default: `null`
 
 Port to serve Prometheus metrics from. If set, Prometheus collectors are registered and served from `localhost:<port>/metrics`.
 
-See [Observability with Prometheus](../installation-and-operation/observability-with-prometheus.md).
+See [Observability with Prometheus](../monitor/observability-with-prometheus.md).
 
 ### `MB_QP_CACHE_BACKEND`
 

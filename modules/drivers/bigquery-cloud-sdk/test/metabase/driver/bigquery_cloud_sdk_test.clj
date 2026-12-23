@@ -34,6 +34,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli.schema :as ms]
    [metabase.util.match :as match]
+   [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [toucan2.core :as t2])
   (:import
@@ -538,10 +539,12 @@
                                         :dataset-filters-type "inclusion"
                                         :dataset-filters-patterns "bls_qcew"))}]
       (mt/with-db db
-        (let [orig-describe-dataset-fields-reducible @#'bigquery/describe-dataset-fields-reducible]
+        ;; Each partition is one query. `bls_qcew` has ~120 tables, so 30 tables a partition gives a few queries.
+        (let [orig-describe-dataset-fields-reducible @#'bigquery/describe-dataset-fields-reducible
+              partition-size                         30]
           (testing "describe-fields queries tables on demand"
             (let [invocation-count (atom 0)]
-              (with-redefs [bigquery/num-table-partitions 4
+              (with-redefs [bigquery/num-table-partitions partition-size
                             bigquery/describe-dataset-fields-reducible
                             (fn [& args]
                               (swap! invocation-count inc)
@@ -550,13 +553,19 @@
                 (is (= 1 @invocation-count)))))
           (testing "describe-fields correctly partitions tables for a reducible result"
             (let [invocation-count (atom 0)]
-              (with-redefs [bigquery/num-table-partitions 4
+              (with-redefs [bigquery/num-table-partitions partition-size
                             bigquery/describe-dataset-fields-reducible
                             (fn [& args]
                               (swap! invocation-count inc)
                               (apply orig-describe-dataset-fields-reducible args))]
-                (is (<= 22000 (count (into [] (driver/describe-fields :bigquery-cloud-sdk (lib.metadata/database (mt/metadata-provider)))))))
-                (is (<= 20 @invocation-count))))))))))
+                (let [fields     (into [] (driver/describe-fields :bigquery-cloud-sdk (lib.metadata/database (mt/metadata-provider))))
+                      num-tables (count (distinct (map :table-name fields)))]
+                  (is (<= 22000 (count fields)))
+                  (is (< partition-size num-tables)
+                      "the dataset must have more tables than one partition holds")
+                  (testing "one query for each partition of tables"
+                    (is (= (long (Math/ceil (/ num-tables partition-size)))
+                           @invocation-count))))))))))))
 
 (deftest ^:parallel describe-fields-truncates-data-type-test
   (mt/test-driver :bigquery-cloud-sdk
@@ -575,6 +584,35 @@
             (is (str/includes? sql "substr(p.data_type, ?, ?)"))
             ;; the "YES" between the pairs is the is_partitioning_column comparison
             (is (= [1 200 "YES" 1 200] (take 5 @captured-params)))))))))
+
+(deftest ^:parallel describe-fields-reads-tables-one-by-one-test
+  (mt/test-driver :bigquery-cloud-sdk
+    (testing "describe-fields returns a table's fields before it reads the field paths of the tables after it, so a batch
+              of tables with many nested STRUCT fields is never held in memory at once (#74413)"
+      (let [nested-count   50
+            rows-per-table (inc nested-count)
+            struct-type    "STRUCT<entry_0 STRING>"
+            rows           (for [table-name ["t0" "t1" "t2"]
+                                 field-path (cons "items" (map #(str "items.entry_" %) (range nested-count)))]
+                             [table-name "items" struct-type 1 false
+                              (if (= field-path "items") struct-type "STRING") field-path nil])
+            rows-read      (atom 0)]
+        (binding [bigquery/*process-native* (fn [respond _database _sql _params _cancel-chan]
+                                              (respond {:cols (mapv #(hash-map :name %)
+                                                                    ["table_name" "column_name" "data_type"
+                                                                     "ordinal_position" "partitioned"
+                                                                     "nested_data_type" "field_path" "description"])}
+                                                       (eduction (map #(do (swap! rows-read inc) %)) rows)))]
+          (let [[field rows-read-by-first-field]
+                (reduce (fn [_ field] (reduced [field @rows-read]))
+                        nil
+                        (#'bigquery/describe-dataset-fields-reducible
+                         :bigquery-cloud-sdk nil "some-project" "some_dataset" ["t0" "t1" "t2"]))]
+            (testing "the first field is the first table's STRUCT column with all its nested fields"
+              (is (= ["t0" "items" "RECORD"] ((juxt :table-name :name :database-type) field)))
+              (is (= nested-count (count (:nested-fields field)))))
+            (testing "only the first table's rows, and the row that starts the next table, are read by then"
+              (is (<= rows-read-by-first-field (inc rows-per-table))))))))))
 
 (deftest ^:parallel describe-dataset-table-descriptions-test
   (mt/test-driver :bigquery-cloud-sdk
@@ -1100,6 +1138,23 @@
                                                 :field_id category-field-id
                                                 :type :full)))))))))))
 
+(deftest run-distinct-batch-project-id-override-test
+  (testing "The batched field values query qualifies tables with the project-id of the database (#86111)"
+    (mt/test-driver :bigquery-cloud-sdk
+      (mt/with-temp [:model/Database {db-id :id} {:engine  :bigquery-cloud-sdk
+                                                  :details {:project-id                  "data-project"
+                                                            :project-id-from-credentials "creds-project"}}
+                     :model/Table    table       {:db_id db-id :schema "my_dataset" :name "my_table"}
+                     :model/Field    field       {:table_id (:id table) :name "category" :base_type :type/Text}]
+        (let [captured-sql (atom nil)]
+          (binding [bigquery/*process-native* (fn [_respond _database sql _params _cancel-chan]
+                                                (reset! captured-sql sql)
+                                                (throw (Exception. "Done.")))]
+            (try
+              (distinct-batch/run-distinct-batch :bigquery-cloud-sdk table [field])
+              (catch Exception _)))
+          (is (str/includes? (str @captured-sql) "`data-project.my_dataset.my_table`")))))))
+
 (deftest search-field-from-table-requires-a-filter-test
   (testing "#40673"
     (mt/test-driver
@@ -1255,6 +1310,16 @@
                              {:filter [:= [:field (mt/id :taxi_trips :payment_type) nil]
                                        "Cash"]
                               :limit  1}))))))
+          (testing " for field values (#86111)"
+            (let [field-id (mt/id :taxi_trips :payment_type)
+                  table    (t2/select-one :model/Table :id (mt/id :taxi_trips))]
+              (testing "uses the batched path"
+                (is (true? (#'sync.field-values/can-batch-distinct? (lib.metadata/database (mt/metadata-provider)) table))))
+              (t2/update! :model/Field :id field-id {:has_field_values :list})
+              (t2/delete! :model/FieldValues :field_id field-id)
+              (sync.field-values/sync-fields-grouped-by-table! [(t2/select-one :model/Field :id field-id)])
+              (is (contains? (set (:values (t2/select-one :model/FieldValues :field_id field-id :type :full)))
+                             "Cash"))))
           (testing " has project-id-from-credentials set correctly"
             (is (= (bigquery-project-id) (get-in temp-db [:details :project-id-from-credentials])))))))))
 
@@ -1925,3 +1990,11 @@
   (testing "a SQL-injection payload in a clustering column is backtick-escaped, so it can only ever be an identifier"
     (is (= "CLUSTER BY `c\\`; DROP TABLE x; --`"
            (#'bigquery/clustering-clause [{:kind :clustering :columns [{:name "c`; DROP TABLE x; --"}]}])))))
+
+(deftest ^:parallel old-temp-dataset-names-test
+  (testing "GC takes the dataset name from each `schema_name` row, and keeps only old temp datasets"
+    (is (= ["temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data"]
+           (#'bigquery.tx/old-temp-dataset-names
+            4
+            [["temp_2023_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data"]
+             ["temp_2050_02_01_00_82e897cb_ad31_4c82_a4b6_3e9e2e1dc1cb_test_data"]])))))

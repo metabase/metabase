@@ -17,10 +17,12 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self.openrouter :as openrouter]
    [metabase.metabot.test-util :as mut]
+   [metabase.metabot.toolkit.native-sql :as native-sql]
    [metabase.metabot.tools :as tools]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.metabot.tools.run-query :as run-query]
+   [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.sql.common :as sql.common]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -33,10 +35,13 @@
    [metabase.query-processor.reducible :as qp.reducible]
    [metabase.query-processor.util.persisted-cache :as qp.persistence]
    [metabase.search.entity-retrieval.core :as entity-retrieval]
+   [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
 
 (def ^:private chat-tools
   "These tools appear alongside `run_query` in its recovery steps.
@@ -257,6 +262,31 @@
       (run-tool! {"q1" (venues-by-id)} {:query_id "q1"}))
     (is (=? {:context :metabot, :executed-by (mt/user->id :rasta)} @info))))
 
+(deftest run-query-records-what-it-belongs-to-test
+  (let [info  (atom nil)
+        run!  (fn [memory]
+                (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)}]
+                  (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
+                    (mt/with-dynamic-fn-redefs [qp/process-query (fn [query]
+                                                                   (reset! info (:info query))
+                                                                   {:status :completed, :data {:cols [], :rows []}})]
+                      (call-tool! (merge {:conversation-id conversation-id, :state {:queries {"q1" (venues-by-id)}}}
+                                         memory)
+                                  {:query_id "q1"})))
+                  [conversation-id (select-keys @info [:metabot-conversation-id
+                                                       :metabot-message-id
+                                                       :metabot-tool-call-id])]))]
+    (testing "the run names its conversation, the reply of the turn and the tool call (BOT-2381)"
+      (let [[conversation-id link] (binding [shared/*tool-call-id* "call-7"]
+                                     (run! {:message-id 42}))]
+        (is (= {:metabot-conversation-id conversation-id
+                :metabot-message-id      42
+                :metabot-tool-call-id    "call-7"}
+               link))))
+    (testing "a turn with no assistant message and a call with no id name the conversation only"
+      (let [[conversation-id link] (run! {})]
+        (is (= {:metabot-conversation-id conversation-id} link))))))
+
 (deftest run-query-runs-stripped-query-from-state-test
   (testing "a query in conversation state without its :lib/* keys runs once the state is read (BOT-2410)"
     ;; State persisted before the viewing context kept the `:lib/*` keys holds such queries. The repair happens where
@@ -430,7 +460,13 @@
       (let [cols (for [i (range 30)] {:display_name (str "c" i (apply str (repeat 200 "x")))})
             rows [(repeat 30 (apply str (repeat 400 "x")))]]
         (is (=? {:returned 0, :truncated? true, :output #"(?s).*\(rows too long to show\).*Select fewer columns.*"}
-                (#'run-query/result-output "q1" {:cols cols, :rows rows, :truncated? false} nil)))))
+                (#'run-query/result-output "q1" {:cols cols, :rows rows, :truncated? false} nil)))
+        (testing "and the query on the user's screen is still told to select fewer columns"
+          (mt/with-dynamic-fn-redefs [shared/current-client-ids (constantly #{"q1"})]
+            (is (re-find #"Select fewer columns and run it again\."
+                         (:output (#'run-query/result-output "q1"
+                                                             {:cols cols, :rows rows, :truncated? false}
+                                                             nil))))))))
     (testing "columns past the cap are dropped and reported"
       (let [cols (for [i (range 40)] {:display_name (str "c" i)})
             out  (output cols [(vec (range 40))])]
@@ -813,7 +849,7 @@
 (deftest run-query-sql-found-by-normalizing-test
   (testing "with SQL execution off, SQL that only normalizing finds still gets the SQL refusal"
     ;; No stored spelling is known to get past the first check, so the test makes that check miss.
-    (mt/with-dynamic-fn-redefs [run-query/native-query? (constantly false)]
+    (mt/with-dynamic-fn-redefs [native-sql/native-query? (constantly false)]
       (is (= sql-refused
              (run-sql-off-tool! {"q1" (mt/native-query {:query "SELECT 1"})} {:query_id "q1"}))))))
 
@@ -961,30 +997,49 @@
             false]
            (run-sql-recording! {:database (mt/id), :type :native, :native {:query {:collection "venues"}}})))))
 
+(defn- run-snippet-query-changed-after-check!
+  "Run a SQL query whose snippet turns into a write right after the read-only check, calling `after-change` then, and
+  return its outcome with the SQL checked and the SQL the driver ran."
+  [after-change]
+  (mt/with-temp [:model/NativeQuerySnippet {snippet-id :id} {:name "body", :content "SELECT 1 AS N"}]
+    (let [query          {:database (mt/id)
+                          :type     :native
+                          :native   {:query         "{{snippet: body}}"
+                                     :template-tags {"snippet: body" {:name         "snippet: body"
+                                                                      :display-name "Body"
+                                                                      :type         :snippet
+                                                                      :snippet-name "body"
+                                                                      :snippet-id   snippet-id}}}}
+          read-only?     (mt/original-fn #'sql-tools/read-only-select?)
+          checked-sql    (atom [])
+          driver-ran-sql (atom [])]
+      (mt/with-dynamic-fn-redefs [sql-tools/read-only-select?
+                                  (fn [driver sql]
+                                    (swap! checked-sql conj sql)
+                                    (u/prog1 (read-only? driver sql)
+                                      (t2/update! :model/NativeQuerySnippet :id snippet-id
+                                                  {:content "SELECT 2 AS N FOR UPDATE"})
+                                      (after-change)))]
+        (binding [qp.pipeline/*execute* (fn [_driver query respond]
+                                          (swap! driver-ran-sql conj (:native (lib/query-stage query -1)))
+                                          (respond {:cols [{:name "N"}]} [[1]]))]
+          {:outcome        (run-sql-tool! {"q1" query} {:query_id "q1"})
+           :checked-sql    @checked-sql
+           :driver-ran-sql @driver-ran-sql})))))
+
 (deftest run-query-runs-checked-sql-test
-  (testing "a snippet that turns into a write after the check is not run"
-    (mt/with-temp [:model/NativeQuerySnippet {snippet-id :id} {:name "body", :content "SELECT 1 AS N"}]
-      (let [query          {:database (mt/id)
-                            :type     :native
-                            :native   {:query         "{{snippet: body}}"
-                                       :template-tags {"snippet: body" {:name         "snippet: body"
-                                                                        :display-name "Body"
-                                                                        :type         :snippet
-                                                                        :snippet-name "body"
-                                                                        :snippet-id   snippet-id}}}}
-            read-only?     (mt/original-fn #'sql-tools/read-only-select?)
-            driver-ran-sql (atom [])]
-        (mt/with-dynamic-fn-redefs [sql-tools/read-only-select?
-                                    (fn [driver sql]
-                                      (u/prog1 (read-only? driver sql)
-                                        (t2/update! :model/NativeQuerySnippet :id snippet-id
-                                                    {:content "SELECT 2 AS N FOR UPDATE"})))]
-          (binding [qp.pipeline/*execute* (fn [_driver query respond]
-                                            (swap! driver-ran-sql conj (:native (lib/query-stage query -1)))
-                                            (respond {:cols [{:name "N"}]} []))]
-            (is (= (not-read-only "It writes, takes a lock, or advances a sequence.")
-                   (run-sql-tool! {"q1" query} {:query_id "q1"})))))
-        (is (= [] @driver-ran-sql))))))
+  (testing "a snippet changed after the check runs as checked"
+    (let [{:keys [outcome checked-sql driver-ran-sql]} (run-snippet-query-changed-after-check! (constantly nil))]
+      (is (= ["| N |" "| --- |" "| 1 |"]
+             (data-lines (:output outcome))))
+      (is (= ["SELECT 1 AS N"] checked-sql))
+      (is (= ["SELECT 1 AS N"] driver-ran-sql))))
+  (testing "a snippet that turns into a write after the check and is read again is not run"
+    (let [{:keys [outcome driver-ran-sql]} (run-snippet-query-changed-after-check!
+                                            #(swap! (lib-be/metadata-provider-cache) empty))]
+      (is (= (not-read-only "It writes, takes a lock, or advances a sequence.")
+             outcome))
+      (is (= [] driver-ran-sql)))))
 
 (deftest run-query-viewed-question-kinds-test
   (mt/with-temp [:model/Card {sql-card :id}      {:dataset_query (venues-sql)}
@@ -1358,14 +1413,17 @@
   "Call `f` with the ID of a conversation of rasta's own, as rasta, with query and SQL execution on and every Metabot
    permission granted."
   [f]
-  (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)}]
-    (mt/with-temporary-setting-values [llm-providers                    llm.tu/default-connections
-                                       llm-metabot-provider             "openrouter/anthropic/claude-haiku-4-5"
-                                       metabot-query-execution-enabled? true
-                                       metabot-sql-execution-enabled?   true]
-      (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
-        (mt/with-current-user (mt/user->id :rasta)
-          (f conversation-id))))))
+  (let [state (#'setting.cache/new-state)]
+    ;; A reload on another connection can't see the temporary settings in this transaction.
+    (mt/with-dynamic-fn-redefs [setting.cache/current-state (constantly state)]
+      (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)}]
+        (mt/with-temporary-setting-values [llm-providers                    llm.tu/default-connections
+                                           llm-metabot-provider             "openrouter/anthropic/claude-haiku-4-5"
+                                           metabot-query-execution-enabled? true
+                                           metabot-sql-execution-enabled?   true]
+          (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+            (mt/with-current-user (mt/user->id :rasta)
+              (f conversation-id))))))))
 
 (defn- run-viewing-turn!
   "Run a Chat turn as the current user in `conversation-id`, with `item` on screen and `state` from the turns before.
@@ -1450,12 +1508,16 @@
                                                                      {:edits [{:old_string (str (dec %))
                                                                                :new_string (str %)}]})
                                                          (range 1 10))
-                                                   (run-call shown-id))))
-             later-turn (run-viewing-turn! conversation-id item (:state edit-turn) (fn [_] [(run-call @edited-id)]))]
+                                                   (run-call shown-id))))]
          (testing "a run after the edits in the same response runs the last edit's SQL"
            (is (= last-rows (data-lines (:output (:run edit-turn)))) (:output (:run edit-turn))))
-         (testing "a run in a later turn runs the last edit's SQL"
-           (is (= last-rows (data-lines (:output (:run later-turn)))) (:output (:run later-turn)))))))))
+         (testing "a later turn runs the last edit's SQL even after another thread reloads settings"
+           ;; A plain thread reloads committed settings without inheriting this conversation's transaction.
+           (let [reload (java.util.concurrent.FutureTask. ^Callable setting.cache/restore-cache!)]
+             (.start (Thread. reload))
+             (.get reload 10 java.util.concurrent.TimeUnit/SECONDS))
+           (let [later-turn (run-viewing-turn! conversation-id item (:state edit-turn) (fn [_] [(run-call @edited-id)]))]
+             (is (= last-rows (data-lines (:output (:run later-turn)))) (:output (:run later-turn))))))))))
 
 (deftest run-query-after-a-failed-edit-runs-the-unchanged-sql-test
   (do-with-sql-conversation!
@@ -1504,3 +1566,15 @@
            "SELECT X, 10 / (X - 4) AS Y FROM SYSTEM_RANGE(1, 10)"
            [1 -3]
            "Division by zero"))))))
+
+(deftest saved-questions-read-statements-do-not-grow-test
+  (testing "reading the saved questions a query references takes as many statements for many as for few"
+    (mt/with-temp [:model/Card c1 {} :model/Card c2 {} :model/Card c3 {} :model/Card c4 {} :model/Card c5 {} :model/Card c6 {}]
+      (let [ids   (mapv :id [c1 c2 c3 c4 c5 c6])
+            read! (fn [n]
+                    (mt/with-dynamic-fn-redefs [lib/all-referenced-entity-ids-recursive (fn [_] {:card (take n ids)})]
+                      (t2/with-call-count [call-count]
+                        (is (= (take n ids) (map :id (#'run-query/saved-questions-read nil))))
+                        (call-count))))]
+        (read! 2)
+        (is (= (read! 2) (read! 6)))))))

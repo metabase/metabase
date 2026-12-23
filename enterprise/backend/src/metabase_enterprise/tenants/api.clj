@@ -53,7 +53,7 @@
     (throw (ex-info "Invalid Tenant"
                     {:status-code 400
                      :errors (mr/explain CreateTenantArguments tenant)})))
-  (present-tenant (tenants.db/insert-tenant! tenant)))
+  (present-tenant (first (tenant/create-tenants! [tenant]))))
 
 (api.macros/defendpoint :post "/" :- Tenant
   "Create a new Tenant"
@@ -65,6 +65,7 @@
 
 (api.macros/defendpoint :get "/" :- [:map {:closed true} [:data [:sequential Tenant]]]
   "Get all tenants"
+  {:paging [:limit :offset]}
   [_
    {:keys [status]} :- [:map {:closed true}
                         [:status {:default "all"} [:enum "all" "deactivated" "active"]]]
@@ -88,10 +89,10 @@
    {:keys [is_active] :as tenant} :- UpdateTenantArguments]
   (t2/with-transaction [_conn]
     (let [collection-id (:tenant_collection_id (tenants.db/tenant tenant-id))]
-      (tenants.db/update-tenant! tenant-id tenant)
+      (tenant/update-tenants! [(assoc tenant :id tenant-id)])
       (when (and collection-id (some? is_active))
         (collection/with-allow-modifying-tenant-root-collections
-          (tenants.db/set-collection-archived! collection-id (not is_active))))
+          (collection/update-collections! [{:id collection-id :archived (not is_active)}] nil)))
       (tenants.db/tenant tenant-id))))
 
 (api.macros/defendpoint :put "/:id" :- Tenant

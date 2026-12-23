@@ -73,12 +73,6 @@
   [username :- :keyword]
   (format "Hi %s, the return value was valid" (name username)))
 
-(defenterprise greeting-with-only-ee-schema
-  "Returns a greeting for a user. Only EE version is defined with defenterprise-schema."
-  metabase-enterprise.util-test
-  [username]
-  (format "Hi %s, you're an OSS customer!" username))
-
 (deftest defenterprise-preserves-user-metadata-test
   (testing "User-provided metadata on the defenterprise symbol is preserved on the resulting var"
     (is (= "greeting_with_meta" (:tool-name (meta #'greeting-with-user-metadata))))

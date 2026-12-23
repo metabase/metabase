@@ -3,6 +3,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.lib-be.core :as lib-be]
@@ -80,7 +81,7 @@
 (deftest ^:parallel no-revisions-test
   (testing "Loading revisions, where there are no revisions, should work"
     (mt/with-temp [:model/Card {:keys [id]}]
-      (is (= [{:user {}, :diff nil, :description "modified this.", :has_multiple_changes false}]
+      (is (= []
              (get-revisions :card id))))))
 
 ;; case with single creation revision
@@ -175,11 +176,23 @@
         (let [revision-id (t2/select-one-pk :model/Revision :model "Transform" :model_id transform-id
                                             {:order-by [[:id :asc]]})
               topics      (atom [])]
-          (with-redefs [events/publish-event! (fn [topic event] (swap! topics conj [topic (get-in event [:object :id])]))]
+          (with-redefs [events/publish-event! (fn [topic event] (swap! topics into (for [change (:changes event [event])] [topic (get-in change [:object :id])])))]
             (mt/user-http-request :crowberto :post 200 "revision/revert"
                                   {:entity "transform" :id transform-id :revision_id revision-id}))
           (is (= "Before" (t2/select-one-fn :name :model/Transform :id transform-id)))
           (is (some #{[:event/transform-update transform-id]} @topics)))))))
+
+(deftest transform-revisions-with-hydrated-owner-in-object-test
+  (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+    (mt/with-premium-features #{:transforms-basic}
+      (mt/with-temp [:model/Transform {transform-id :id} {:name "Snapshot"}]
+        (revisions.tu/push-revision!
+         {:object       (t2/hydrate (t2/select-one :model/Transform :id transform-id) :owner)
+          :entity       :model/Transform
+          :id           transform-id
+          :user-id      (mt/user->id :crowberto)
+          :is-creation? true})
+        (is (seq (mt/user-http-request :crowberto :get 200 "revision" :entity "transform" :id transform-id)))))))
 
 (deftest transform-revisions-guard-prior-source-per-entitlement-test
   (testing "a Transform's revision history is authorized per snapshot: a prior :source is served only to callers
@@ -228,9 +241,193 @@
                        (is (seq revisions))
                        (testing "but the prior source read from a database they cannot query is withheld"
                          (is (not (contains-x? revisions))))))
+                   (testing "GET /api/revision/transform/:id/:revision-id withholds the prior source, as the history does"
+                     (let [[current prior] (t2/select-pks-vec :model/Revision :model "Transform" :model_id transform-id
+                                                              {:order-by [[:id :desc]]})]
+                       (mt/user-http-request :rasta :get 403 (format "revision/transform/%d/%d" transform-id prior))
+                       (is (=? {:revision {:id current}}
+                               (mt/user-http-request :rasta :get 200
+                                                     (format "revision/transform/%d/%d" transform-id current))))))
                    (testing "an analyst entitled to neither source cannot read the revision history at all"
                      (data-perms/set-database-permission! (perms-group/all-users) y-db-id :perms/create-queries :no)
                      (list-fn :rasta 403))))))))))))
+
+;;; # GET /revision/:entity/:id/:revision-id
+
+(defn- latest-revision-id
+  "The id of the newest Revision of the `model-name` row `id`."
+  [model-name id]
+  (t2/select-one-pk :model/Revision :model model-name :model_id id {:order-by [[:id :desc]]}))
+
+(defn- revision-vs-current
+  "`GET /api/revision/:entity/:id/:revision-id` as `user`, expecting `status`."
+  [user status entity id revision-id]
+  (mt/user-http-request user :get status (format "revision/%s/%d/%d" (name entity) id revision-id)))
+
+(deftest revision-vs-current-card-test
+  (testing "a Revision of a Card comes back with the snapshot it recorded, the Card now, and the diff between them"
+    (mt/with-temp [:model/Card {card-id :id} {:name "Before"}]
+      (create-card-revision! card-id true :rasta)
+      (let [tested (latest-revision-id "Card" card-id)]
+        (t2/update! :model/Card :id card-id {:name "After"})
+        (create-card-revision! card-id false :crowberto)
+        (is (=? {:revision {:id tested :timestamp some? :user @rasta-revision-info :object {:name "Before"}}
+                 :current  {:name "After"}
+                 :diff     {:before {:name "Before"} :after {:name "After"}}}
+                (revision-vs-current :rasta 200 :card card-id tested)))
+        (testing "the newest Revision is the Card now"
+          (is (=? {:current {:name "After"} :diff {:before nil :after nil}}
+                  (revision-vs-current :rasta 200 :card card-id (latest-revision-id "Card" card-id)))))))))
+
+(deftest revision-vs-current-leaves-out-what-the-snapshot-schema-does-not-list-test
+  (testing "a Revision stored with columns that its snapshot schema does not list comes back without them"
+    (mt/with-temp [:model/Card {card-id :id} {:name "Before"}]
+      (let [legacy-columns {:public_uuid       "f4d2f1ac-0000-4000-8000-000000000000"
+                            :made_public_by_id (mt/user->id :crowberto)
+                            :enable_embedding  true
+                            :embedding_params  {:id "enabled"}}
+            rev-id         (:id (t2/insert-returning-instance! :model/Revision
+                                                               {:model       "Card"
+                                                                :model_id    card-id
+                                                                :user_id     (mt/user->id :crowberto)
+                                                                :object      (merge (revision/snapshot :model/Card (t2/select-one :model/Card :id card-id))
+                                                                                    legacy-columns)
+                                                                :is_creation true}))
+            {:keys [revision]} (revision-vs-current :rasta 200 :card card-id rev-id)]
+        (is (= "Before" (get-in revision [:object :name])))
+        (is (not-any? (set (keys (:object revision))) (keys legacy-columns)))))))
+
+(deftest revision-vs-current-snapshot-that-no-longer-decodes-test
+  (testing "a Revision whose snapshot no longer decodes comes back as stored, with only the keys of its schema"
+    (mt/with-temp [:model/Card {card-id :id} {:name "Current"}]
+      (let [rev-id (:id (t2/insert-returning-instance! :model/Revision
+                                                       {:model       "Card"
+                                                        :model_id    card-id
+                                                        :user_id     (mt/user->id :crowberto)
+                                                        :object      (assoc (revision/snapshot :model/Card (t2/select-one :model/Card :id card-id))
+                                                                            :name        {:not "a name"}
+                                                                            :public_uuid "f4d2f1ac-0000-4000-8000-000000000000")
+                                                        :is_creation true}))
+            {:keys [revision diff]} (revision-vs-current :rasta 200 :card card-id rev-id)]
+        (is (= {:not "a name"} (get-in revision [:object :name])))
+        (is (not (contains? (:object revision) :public_uuid)))
+        (is (=? {:before {:name {:not "a name"}} :after {:name "Current"}} diff))))))
+
+(deftest revision-vs-current-dashboard-test
+  (testing "the newest Revision of a Dashboard with a mapped dashcard diffs as nothing against the Dashboard"
+    (mt/with-temp [:model/Card          {card-id :id} {:dataset_query (lib/query (mt/metadata-provider)
+                                                                                 (lib.metadata/table (mt/metadata-provider)
+                                                                                                     (mt/id :venues)))}
+                   :model/Dashboard     {dash-id :id} {:parameters [{:id "p1" :name "Price" :slug "price" :type :category}]}
+                   :model/DashboardCard _             {:dashboard_id           dash-id
+                                                       :card_id                card-id
+                                                       :parameter_mappings     [{:parameter_id "p1"
+                                                                                 :card_id      card-id
+                                                                                 :target       [:dimension [:field (mt/id :venues :price) nil]]}]
+                                                       :visualization_settings {:column_settings {"[\"name\",\"PRICE\"]" {:column_title "Cost"}}}}]
+      (create-dashboard-revision! dash-id true :rasta)
+      (is (=? {:revision {:object {:cards [{:parameter_mappings [{:parameter_id "p1"}]}]}}
+               :diff     {:before nil :after nil}}
+              (revision-vs-current :rasta 200 :dashboard dash-id (latest-revision-id "Dashboard" dash-id)))))))
+
+(deftest revision-vs-current-segment-test
+  (testing "a Segment's diff lists each changed column with its value before and after"
+    (mt/with-temp [:model/Segment {segment-id :id} {:name       "Before"
+                                                    :table_id   (mt/id :venues)
+                                                    :definition (venues-segment-definition)}]
+      (let [push! #(revisions.tu/push-revision! {:object       (t2/select-one :model/Segment :id segment-id)
+                                                 :entity       :model/Segment
+                                                 :id           segment-id
+                                                 :user-id      (mt/user->id :crowberto)
+                                                 :is-creation? %})]
+        (push! true)
+        (let [tested (latest-revision-id "Segment" segment-id)]
+          (t2/update! :model/Segment :id segment-id {:name "After"})
+          (push! false)
+          (is (=? {:revision {:id tested :object {:name "Before"}}
+                   :current  {:name "After"}
+                   :diff     {:name {:before "Before" :after "After"}}}
+                  (revision-vs-current :crowberto 200 :segment segment-id tested)))
+          (testing "and no column that did not change"
+            (is (= #{:name} (set (keys (:diff (revision-vs-current :crowberto 200 :segment segment-id tested))))))))
+        (testing "the newest Revision diffs as nothing"
+          (is (= {} (:diff (revision-vs-current :crowberto 200 :segment segment-id
+                                                (latest-revision-id "Segment" segment-id))))))))))
+
+(deftest revision-vs-current-transform-test
+  (testing "a Revision of a Transform comes back with the source it recorded, the source now, and the diff"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-premium-features #{:transforms-basic}
+        (let [source (fn [sql] {:type :query :query (lib/native-query (mt/metadata-provider) sql)})]
+          (mt/with-temp [:model/Transform {transform-id :id} {:name "Sourced" :source (source "SELECT 1")}]
+            (create-transform-revision! transform-id true :crowberto)
+            (let [tested (latest-revision-id "Transform" transform-id)]
+              (t2/update! :model/Transform :id transform-id {:source (source "SELECT 2")})
+              (create-transform-revision! transform-id false :crowberto)
+              (is (=? {:revision {:id tested :object {:source {:query {:stages [{:native "SELECT 1"}]}}}}
+                       :current  {:source {:query {:stages [{:native "SELECT 2"}]}}}
+                       :diff     {:before {:source {:query {:stages [{:native "SELECT 1"}]}}}
+                                  :after  {:source {:query {:stages [{:native "SELECT 2"}]}}}}}
+                      (revision-vs-current :crowberto 200 :transform transform-id tested))))))))))
+
+(deftest revision-vs-current-pruned-revision-test
+  (testing "a Revision that was pruned is not found"
+    (mt/with-temp [:model/Card {card-id :id} {:name "A card"}]
+      (create-card-revision! card-id true :rasta)
+      (let [oldest (latest-revision-id "Card" card-id)]
+        (doseq [i (range revision/max-revisions)]
+          (t2/update! :model/Card :id card-id {:name (format "New name %d" i)})
+          (create-card-revision! card-id false :rasta))
+        (revision/settle-revisions! [["Card" card-id]])
+        (testing "premise: the oldest Revision was pruned"
+          (is (not (t2/exists? :model/Revision :id oldest))))
+        (is (= "Not found." (revision-vs-current :rasta 404 :card card-id oldest)))
+        (testing "while a kept Revision is found"
+          (is (=? {:current {:name "New name 14"}}
+                  (revision-vs-current :rasta 200 :card card-id (latest-revision-id "Card" card-id)))))))))
+
+(deftest revision-vs-current-revision-of-another-entity-test
+  (testing "a Revision of another entity is not found"
+    (mt/with-temp [:model/Card      {card-id :id}  {}
+                   :model/Card      {other-id :id} {}
+                   :model/Dashboard {dash-id :id}  {}]
+      (create-card-revision! card-id true :rasta)
+      (create-card-revision! other-id true :rasta)
+      (create-dashboard-revision! dash-id true :rasta)
+      (let [own (latest-revision-id "Card" card-id)]
+        (testing "of another Card"
+          (is (= "Not found." (revision-vs-current :rasta 404 :card card-id (latest-revision-id "Card" other-id)))))
+        (testing "of a Dashboard"
+          (is (= "Not found." (revision-vs-current :rasta 404 :card card-id (latest-revision-id "Dashboard" dash-id)))))
+        (testing "of the Card, asked for as a Revision of the Dashboard"
+          (is (= "Not found." (revision-vs-current :rasta 404 :dashboard dash-id own))))
+        (testing "while the Card's own is found"
+          (is (=? {:revision {:id own}} (revision-vs-current :rasta 200 :card card-id own))))))))
+
+(deftest revision-vs-current-refuses-an-invalid-request-test
+  (testing "a revision id that is not a positive integer, or an entity that has no Revisions, matches no endpoint"
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (create-card-revision! card-id true :rasta)
+      (let [revision-id (latest-revision-id "Card" card-id)]
+        (is (= "API endpoint does not exist."
+               (mt/user-http-request :rasta :get 404 (format "revision/card/%d/abc" card-id))))
+        (is (= "API endpoint does not exist."
+               (mt/user-http-request :rasta :get 404 (format "revision/card/%d/0" card-id))))
+        (is (= "API endpoint does not exist."
+               (mt/user-http-request :rasta :get 404 (format "revision/table/%d/%d" card-id revision-id))))
+        (testing "while a valid request is served"
+          (is (=? {:revision {:id revision-id}} (revision-vs-current :rasta 200 :card card-id revision-id))))))))
+
+(deftest revision-vs-current-needs-read-permission-test
+  (testing "a caller who may not read the Card may not read its Revisions"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection {coll-id :id} {}
+                     :model/Card       {card-id :id} {:collection_id coll-id}]
+        (create-card-revision! card-id true :crowberto)
+        (let [revision-id (latest-revision-id "Card" card-id)]
+          (is (= "You don't have permissions to do that." (revision-vs-current :rasta 403 :card card-id revision-id)))
+          (testing "while an admin may"
+            (is (=? {:revision {:id revision-id}} (revision-vs-current :crowberto 200 :card card-id revision-id)))))))))
 
 ;;; # POST /revision/revert
 
@@ -436,6 +633,25 @@
                               {:entity :card, :id card-id, :revision_id rev-id})
         (is (= "Before" (t2/select-one-fn :name :model/Card :id card-id)))))))
 
+(deftest revert-card-to-revision-with-empty-query-test
+  (testing "reverting a Card to a Revision whose snapshot has an empty query saves the Card with it"
+    (mt/with-temp [:model/Card {card-id :id} {:name "Before", :dataset_query (mt/mbql-query venues)}]
+      (let [object (-> (t2/select-one :model/Card :id card-id)
+                       (select-keys [:name :description :display :dataset_query :visualization_settings
+                                     :collection_id :archived :type :parameters :parameter_mappings])
+                       (assoc :dataset_query {}))
+            rev-id (:id (t2/insert-returning-instance! :model/Revision
+                                                       {:model       "Card"
+                                                        :model_id    card-id
+                                                        :user_id     (mt/user->id :crowberto)
+                                                        :object      object
+                                                        :is_creation true}))]
+        (t2/update! :model/Card :id card-id {:name "After"})
+        (create-card-revision! card-id false :crowberto)
+        (mt/user-http-request :crowberto :post 200 "revision/revert"
+                              {:entity :card, :id card-id, :revision_id rev-id})
+        (is (= {} (t2/select-one-fn :dataset_query :model/Card :id card-id)))))))
+
 (deftest dashboard-revision-description-test
   (testing "revision description for dashboard are generated correctly"
     (mt/with-temp
@@ -523,10 +739,11 @@
   (testing "revision description for card are generated correctly"
     (mt/with-temp
       [:model/Collection {coll-id :id} {:name "New Collection"}
-       :model/Card       {card-id :id} {:name                   "A card"
-                                        :display                "table"
-                                        :dataset_query          (mt/mbql-query venues)
-                                        :visualization_settings {}}]
+       :model/Card       {card-id :id} (mt/card-with-metadata
+                                        {:name                   "A card"
+                                         :display                "table"
+                                         :dataset_query          (mt/mbql-query venues)
+                                         :visualization_settings {}})]
       ;; 0. create the card
       (create-card-revision! card-id true :crowberto)
       ;; 1. rename
@@ -536,8 +753,11 @@
       (t2/update! :model/Card :id card-id {:type :model})
       (create-card-revision! card-id false :crowberto)
       ;; 3. edit query and metadata
-      (t2/update! :model/Card :id card-id {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})
-                                           :display       "scalar"})
+      (t2/update! :model/Card :id card-id
+                  (-> {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}
+                      mt/card-with-metadata
+                      (select-keys [:dataset_query :result_metadata])
+                      (assoc :display "scalar")))
       (create-card-revision! card-id false :crowberto)
       ;; 4. add description
       (t2/update! :model/Card :id card-id {:description "meaningful number"})
@@ -1235,6 +1455,51 @@
           (is (=? [{:target [:dimension [:template-tag "RATING"]]}]
                   (t2/select-one-fn :parameter_mappings :model/DashboardCard :id dc-id))))))))
 
+(deftest revert-dashboard-with-a-connected-filter-test
+  (testing "POST /api/revision/revert restores dashcards and their filter connections from an earlier revision"
+    ;; The stored snapshot holds each connection's target with string clause heads, so the revert must decode them
+    ;; before it writes the dashcards.
+    (let [mp           (mt/metadata-provider)
+          venues-query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+      (mt/with-model-cleanup [:model/Dashboard :model/Revision]
+        (mt/with-temp [:model/Card {card-1 :id} {:dataset_query venues-query}
+                       :model/Card {card-2 :id} {:dataset_query venues-query}]
+          (let [{dash-id :id} (mt/user-http-request :crowberto :post 200 "dashboard"
+                                                    {:name       "Connected filter"
+                                                     :parameters [{:id   "cat"
+                                                                   :name "Category"
+                                                                   :slug "cat"
+                                                                   :type "category"}]})
+                mapping       (fn [card-id]
+                                {:parameter_id "cat"
+                                 :card_id      card-id
+                                 :target       [:dimension [:field (mt/id :venues :category_id) nil]]})
+                dashcard      (fn [id card-id col]
+                                {:id                 id
+                                 :card_id            card-id
+                                 :row                0
+                                 :col                col
+                                 :size_x             4
+                                 :size_y             4
+                                 :parameter_mappings [(mapping card-id)]})
+                saved         (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id)
+                                                    {:dashcards [(dashcard -1 card-1 0) (dashcard -2 card-2 4)]})
+                kept          (m/find-first #(= card-1 (:card_id %)) (:dashcards saved))]
+            ;; Drop the second card, and resize and disconnect the first, so the revert updates one dashcard and
+            ;; recreates the other.
+            (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id)
+                                  {:dashcards [(assoc (dashcard (:id kept) card-1 0)
+                                                      :size_x             6
+                                                      :parameter_mappings [])]})
+            (is (= [] (t2/select-one-fn :parameter_mappings :model/DashboardCard :id (:id kept))))
+            (let [[_ {earlier-id :id}] (revision/revisions :model/Dashboard dash-id)]
+              (is (=? {:revert    {:id int?, :description "reverted to an earlier version."}
+                       :dashcards [(dashcard (:id kept) card-1 0) (dissoc (dashcard nil card-2 4) :id)]}
+                      {:revert    (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                                        {:entity :dashboard, :id dash-id, :revision_id earlier-id})
+                       :dashcards (t2/select :model/DashboardCard :dashboard_id dash-id
+                                             {:order-by [[:col :asc]]})})))))))))
+
 (deftest revert-dashboard-to-a-dashcard-that-shows-events-test
   (testing "POST /api/revision/revert rejects restoring a plain dashcard over one that hid its card's events"
     (mt/with-temporary-setting-values [enable-public-sharing true]
@@ -1288,5 +1553,48 @@
             (mt/user-http-request :rasta :post 200 "revision/revert" (revert-req private-id))
             (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id private-id)))))
           (testing "is allowed for a user who can read the timeline"
+            (mt/user-http-request :crowberto :post 200 "revision/revert" (revert-req public-id))
+            (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id public-id))))))))))
+
+(deftest revert-dashboard-with-restricted-goal-card-test
+  (testing "POST /api/revision/revert re-adding a card whose goal reads a card the user cannot read"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Collection restricted {}
+                     :model/Card {goal-id :id} {:collection_id (:id restricted)}
+                     :model/Card {card-id :id} {:display                :gauge
+                                                :visualization_settings {:gauge.segments [{:min   {:type   "card"
+                                                                                                   :id     goal-id
+                                                                                                   :column "count"}
+                                                                                           :max   100
+                                                                                           :color "red"}]}}
+                     :model/Dashboard {public-id :id} {:public_uuid (str (random-uuid))}
+                     :model/Dashboard {embedded-id :id} {:enable_embedding true}
+                     :model/Dashboard {private-id :id} {}
+                     :model/DashboardCard {public-dashcard-id :id} {:dashboard_id public-id :card_id card-id}
+                     :model/DashboardCard {embedded-dashcard-id :id} {:dashboard_id embedded-id :card_id card-id}
+                     :model/DashboardCard {private-dashcard-id :id} {:dashboard_id private-id :card_id card-id}]
+        (perms/revoke-collection-permissions! (perms-group/all-users) restricted)
+        (doseq [[dashboard-id dashcard-id] [[public-id public-dashcard-id]
+                                            [embedded-id embedded-dashcard-id]
+                                            [private-id private-dashcard-id]]]
+          (create-dashboard-revision! dashboard-id true :crowberto)
+          (t2/delete! :model/DashboardCard :id dashcard-id)
+          (create-dashboard-revision! dashboard-id false :crowberto))
+        (let [revert-req (fn [dashboard-id]
+                           (let [[_ {revision-id :id}] (revision/revisions :model/Dashboard dashboard-id)]
+                             {:entity "dashboard" :id dashboard-id :revision_id revision-id}))]
+          (testing "is rejected on a public dashboard, leaving the card off it"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :post 403 "revision/revert" (revert-req public-id))))
+            (is (empty? (t2/select :model/DashboardCard :dashboard_id public-id))))
+          (testing "is rejected on an embedded dashboard, leaving the card off it"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :post 403 "revision/revert" (revert-req embedded-id))))
+            (is (empty? (t2/select :model/DashboardCard :dashboard_id embedded-id))))
+          (testing "is rejected on a dashboard that is not shared too"
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :post 403 "revision/revert" (revert-req private-id))))
+            (is (empty? (t2/select :model/DashboardCard :dashboard_id private-id))))
+          (testing "is allowed for a user who can read the goal source"
             (mt/user-http-request :crowberto :post 200 "revision/revert" (revert-req public-id))
             (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id public-id))))))))))

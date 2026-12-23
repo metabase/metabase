@@ -5,21 +5,13 @@ import type { DatasetData } from "./dataset";
 import type { Field, FieldId } from "./field";
 import type { Measure } from "./measure";
 import type { Segment } from "./segment";
-import type { Transform, TransformId } from "./transform";
+import type { Transform } from "./transform";
 import type { UserId, UserInfo } from "./user";
 
 export type TableEntityType = string;
 
 export type TableId = number;
 export type SchemaId = string; // ideally this should be typed as `${DatabaseId}:${SchemaName}`
-
-export type TableVisibilityType =
-  | null
-  | "hidden"
-  | "retired"
-  | "sensitive"
-  | "technical"
-  | "cruft";
 
 export type TableDataLayer = "hidden" | "internal" | "final";
 
@@ -53,7 +45,6 @@ export type Table = {
   field_order: TableFieldOrder;
 
   active: boolean;
-  visibility_type: TableVisibilityType;
   initial_sync_status: InitialSyncStatus;
   is_upload: boolean;
   is_writable?: boolean;
@@ -63,18 +54,15 @@ export type Table = {
   updated_at: string;
 
   data_source: TableDataSource | null;
-  data_layer: TableDataLayer | null;
+  data_layer: TableDataLayer;
   owner_email: string | null;
   owner_user_id: UserId | null;
   owner?: TableOwner | { email: string } | null;
   estimated_row_count?: number | null;
-  transform_id: TransformId | null; // readonly
   view_count: number;
   transform?: Transform | null;
 
-  collection_id: CollectionId | null;
-  is_published: boolean;
-  collection?: Collection;
+  collection?: Collection | null;
   can_write?: boolean;
 };
 
@@ -112,6 +100,8 @@ export type TableListQuery = {
   schemaName?: string;
   include_hidden?: boolean;
   include_editable_data_model?: boolean;
+  /** `GET /api/table` spells this filter with hyphens and ignores `include_editable_data_model` */
+  "include-editable-data-model"?: boolean;
   remove_inactive?: boolean;
   skip_fields?: boolean;
   "can-query"?: boolean;
@@ -125,6 +115,27 @@ export type TableListQuery = {
   "orphan-only"?: boolean;
   "published-only"?: boolean | null;
 };
+
+/** The query params of `GET /api/table` that a request for table summaries sends. */
+export type ListTableSummariesRequest = {
+  "include-editable-data-model"?: boolean;
+};
+
+/** What `GET /api/table` returns, before its rows are cut down to `TableSummary`. */
+export type ListTableSummariesResponse = Table[];
+
+/** The fields of a `GET /api/table` row that summaries of many tables read. */
+export type TableSummary = Pick<
+  Table,
+  | "id"
+  | "db_id"
+  | "schema"
+  | "owner_user_id"
+  | "owner_email"
+  | "data_layer"
+  | "estimated_row_count"
+  | "collection"
+>;
 
 export interface ForeignKey {
   origin?: Field;
@@ -149,7 +160,6 @@ export interface GetTableQueryMetadataRequest {
 export interface UpdateTableRequest {
   id: TableId;
   display_name?: string;
-  visibility_type?: TableVisibilityType;
   description?: string | null;
   caveats?: string;
   points_of_interest?: string;
@@ -157,7 +167,7 @@ export interface UpdateTableRequest {
   field_order?: TableFieldOrder;
 
   data_source?: TableDataSource | null;
-  data_layer?: TableDataLayer | null;
+  data_layer?: TableDataLayer;
   entity_type?: TableEntityType | null;
   owner_email?: string | null;
   owner_user_id?: UserId | null;
@@ -167,14 +177,13 @@ export interface UpdateTableRequest {
 export interface UpdateTableListRequest {
   ids: TableId[];
   display_name?: string;
-  visibility_type?: TableVisibilityType;
   description?: string;
   caveats?: string;
   points_of_interest?: string;
   show_in_getting_started?: boolean;
 
   data_source?: TableDataSource | null;
-  data_layer?: TableDataLayer | null;
+  data_layer?: TableDataLayer;
   entity_type?: TableEntityType | null;
   owner_email?: string | null;
   owner_user_id?: UserId | null;
@@ -189,10 +198,9 @@ export interface EditTablesRequest {
   database_ids?: DatabaseId[];
   schema_ids?: SchemaId[];
   table_ids?: TableId[];
-  visibility_type?: TableVisibilityType;
   data_authority?: string;
   data_source?: TableDataSource | null;
-  data_layer?: TableDataLayer | null;
+  data_layer?: TableDataLayer;
   owner_email?: string | null;
   owner_user_id?: UserId | null;
   entity_type?: TableEntityType | null;

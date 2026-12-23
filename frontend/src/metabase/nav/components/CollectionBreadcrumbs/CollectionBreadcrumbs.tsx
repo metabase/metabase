@@ -1,32 +1,30 @@
-import type { JSX } from "react";
-
+import {
+  skipToken,
+  useGetCollectionQuery,
+  useGetDashboardQuery,
+} from "metabase/api";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import * as Urls from "metabase/urls";
-import type {
-  Collection,
-  CollectionEssentials,
-  CollectionId,
-  Dashboard,
-} from "metabase-types/api";
+import type { CollectionId, DashboardId } from "metabase-types/api";
 
-import { CollectionBreadcrumbsView } from "./CollectionBreadcrumbsView";
-import { collectionToCrumbs } from "./utils";
+import { collectionToCrumbs } from "../../utils";
+import { CollectionBreadcrumbTrail } from "../CollectionBreadcrumbTrail";
 
-export interface CollectionBreadcrumbsProps {
-  collection?: Collection;
-  dashboard?: Dashboard;
-  onClick?: (collection: CollectionEssentials) => void;
-  baseCollectionId: CollectionId | null;
+type CollectionBreadcrumbsProps = {
+  collectionId?: CollectionId;
+  dashboardId?: DashboardId;
   truncateLongestFirst?: boolean;
-}
+};
 
-export const CollectionBreadcrumbs = ({
-  collection,
-  dashboard,
-  onClick,
-  baseCollectionId = null,
+export function CollectionBreadcrumbs({
+  collectionId = "root",
+  dashboardId,
   truncateLongestFirst,
-}: CollectionBreadcrumbsProps): JSX.Element | null => {
+}: CollectionBreadcrumbsProps) {
+  const { data: collection } = useGetCollectionQuery({ id: collectionId });
+  const { data: dashboard } = useGetDashboardQuery(
+    dashboardId != null ? { id: dashboardId } : skipToken,
+  );
   const tc = useTranslateContent();
 
   if (!collection) {
@@ -34,10 +32,10 @@ export const CollectionBreadcrumbs = ({
   }
 
   return (
-    <CollectionBreadcrumbsView
-      path={collectionToCrumbs({ collection, baseCollectionId, onClick })}
+    <CollectionBreadcrumbTrail
+      path={collectionToCrumbs({ collection })}
       terminal={
-        dashboard
+        dashboardId != null && dashboard
           ? {
               kind: "static",
               key: `dashboard-${dashboard.id}`,
@@ -50,7 +48,4 @@ export const CollectionBreadcrumbs = ({
       truncateLongestFirst={truncateLongestFirst}
     />
   );
-};
-
-// eslint-disable-next-line import/no-default-export -- deprecated usage
-export default CollectionBreadcrumbs;
+}

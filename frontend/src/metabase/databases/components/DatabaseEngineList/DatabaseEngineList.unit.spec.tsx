@@ -137,20 +137,18 @@ describe("DatabaseEngineList", () => {
     const [mysql, postgres, sqlServer] = screen.getAllByRole("option");
 
     await userEvent.keyboard("{ArrowDown}");
-    expect(mysql).toHaveAttribute("aria-selected", "true");
     expect(mysql).toHaveAttribute("data-combobox-selected", "true");
+    expect(searchInput).toHaveAttribute("aria-activedescendant", mysql.id);
 
     await userEvent.keyboard("{ArrowDown}");
-    expect(mysql).not.toHaveAttribute("aria-selected");
     expect(mysql).not.toHaveAttribute("data-combobox-selected");
-    expect(postgres).toHaveAttribute("aria-selected", "true");
     expect(postgres).toHaveAttribute("data-combobox-selected", "true");
+    expect(searchInput).toHaveAttribute("aria-activedescendant", postgres.id);
 
     await userEvent.keyboard("{ArrowDown}");
-    expect(postgres).not.toHaveAttribute("aria-selected");
     expect(postgres).not.toHaveAttribute("data-combobox-selected");
-    expect(sqlServer).toHaveAttribute("aria-selected", "true");
     expect(sqlServer).toHaveAttribute("data-combobox-selected", "true");
+    expect(searchInput).toHaveAttribute("aria-activedescendant", sqlServer.id);
 
     // Pressing enter should submit the selected option
     await userEvent.keyboard("{Enter}");

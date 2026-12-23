@@ -45,7 +45,7 @@ export interface SetupOpts {
   collections?: Collection[];
   collectionItems?: Partial<Record<CollectionId, CollectionItem[]>>;
   snippetCollectionId?: CollectionId | null;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
 }
 
 export function createSnippetCollectionItem(
@@ -97,8 +97,8 @@ export async function setup({
     currentUser: createMockUser(user),
     settings: mockSettings({
       "token-features": createMockTokenFeatures(tokenFeatures),
-      "remote-sync-enabled": remoteSyncType != null,
-      "remote-sync-type": remoteSyncType,
+      "git-sync-enabled": remoteSyncType != null,
+      "git-sync-type": remoteSyncType,
     }),
   });
 

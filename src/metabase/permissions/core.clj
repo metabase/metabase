@@ -45,33 +45,39 @@
  [metabase.permissions.collection-permissions
   collection-permission-at-least?
   collection-permissions-for-user
+  collection-permissions-for-users
   some-collection-permission-for-user
   visible-collections-filter-clause]
  [metabase.permissions.db
   group-tenant-flags
   groups-by-ids
+  held-permission-pairs
   select-tables-and-groups-granting-perm]
  [metabase.permissions.data-permissions
   at-least-as-permissive?
-  batch-delete-permissions!
-  batch-insert-permissions!
   data-app-collection-ids
   data-app-collection?
   database-permissions-for-user
   download-perms-level
+  download-perms-levels
+  every-table-in-database-permissions-for-groups
   every-table-in-database-permissions-for-user
   every-table-in-schema-permission-for-user
+  group-table-permissions
   index-database-permissions
   is-superuser?
   is-data-analyst?
   permission-implications
   permissions-for-user
+  enforced-sandboxes-for-groups
   sandboxes-for-user
   with-sandboxes-for-user
   some-table-in-database-permissions-for-user
   some-table-in-schema-permission-for-user
+  some-table-in-schemas-permissions-for-user
   some-table-permission-for-user
   set-database-permission!
+  set-database-permissions!
   set-table-permission!
   set-table-permissions!
   table-level-value
@@ -84,8 +90,9 @@
   with-additional-table-permission
   user-has-transforms-permission-anywhere?
   user-has-transforms-permission-for-database?
-  set-default-group-permissions!
+  set-default-groups-permissions!
   set-default-database-permissions!
+  set-default-databases-permissions!
   set-default-table-permissions!
   set-default-table-permissions-bulk!
   with-global-permissions-lock
@@ -95,30 +102,27 @@
  [metabase.permissions.models.permissions
   namespace-clause
   collection-read-access-group-ids
+  collection-read-grants
   current-user-has-application-permissions?
   grant-application-permissions!
   grant-collection-read-permissions!
+  grant-collection-read-permissions-to-groups!
   grant-collection-readwrite-permissions!
   grant-permissions!
   revoke-application-permissions!
-  revoke-collection-permissions!]
+  revoke-collection-permissions!
+  update-application-accesses!
+  update-collection-accesses!]
  [metabase.permissions.models.permissions-group
   group-display-name
   non-magic-groups
-  all-users-magic-group-type]
+  all-users-magic-group-type
+  rename-order]
  [metabase.permissions.models.permissions-group-membership
-  add-users-to-groups!
-  add-user-to-groups!
-  add-user-to-group!
   allow-changing-all-users-group-members
   allow-changing-all-external-users-group-members
   fail-to-remove-last-admin-msg
   fail-to-add-data-analyst-msg
-  remove-user-from-group!
-  remove-user-from-groups!
-  remove-all-users-from-group!
-  remove-user-from-all-groups!
-  throw-if-last-admin!
   without-is-superuser-sync-on-add-to-admin-group]
  [metabase.permissions.path
   application-perms-path
@@ -131,7 +135,9 @@
  [metabase.permissions.util
   PathSchema
   check-revision-numbers
+  enforced-impersonations-for-groups
   impersonated-user?
+  impersonation-enabled-for-db?
   impersonation-enforced-for-db?
   log-permissions-changes
   routed-user?
@@ -151,6 +157,7 @@
   update-graph!]
  [metabase.permissions.published-tables
   can-access-via-collection?
+  published-table-collection-ids
   published-table-permissions
   user-has-any-published-table-permission?
   user-has-published-table-permission-for-database?])
@@ -164,6 +171,7 @@
   data-access-compatible?
   data-access-token-transform
   data-access-token-reader
+  impersonation-token-for-db
   routing-token-for-db])
 
 ;;; import these vars with different names to make their purpose more obvious.

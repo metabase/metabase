@@ -1,0 +1,12 @@
+active:
+  unexpected: true
+description:
+  unexpected: true
+details:
+  unexpected: true
+name:
+  unexpected: true
+type:
+  unexpected: true
+serdes/meta:
+- model: Channel

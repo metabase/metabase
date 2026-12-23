@@ -86,11 +86,13 @@
   {;; Anthropic Messages, direct: the catalog's own dated and undated spellings
    :anthropic         {"claude-fable-5-1"             32000
                        "claude-fable-5"               32000
+                       "claude-opus-5-6"              32000
                        "claude-opus-5-5"              32000
                        "claude-opus-5"                32000
                        "claude-opus-4-8"              32000
                        "claude-opus-4-7"              32000
                        "claude-opus-4-6"              32000
+                       "claude-sonnet-5-6"            32000
                        "claude-sonnet-5-5"            32000
                        "claude-sonnet-5"              32000
                        "claude-sonnet-4-6"            32000
@@ -104,7 +106,9 @@
                        "claude-fable-6"               32000
                        "my-deployment-3"              32000}
    ;; OpenAI Responses, direct: no default cap is sent (see openai/openai-request-body)
-   :openai            {"gpt-6-astra"                 omitted
+   :openai            {"gpt-6.2-astra"               omitted
+                       "gpt-6.2-sol"                 omitted
+                       "gpt-6-astra"                 omitted
                        "gpt-5.6-sol"                 omitted
                        "gpt-5.6-terra"               omitted
                        "gpt-5.6-luna"                omitted
@@ -127,7 +131,9 @@
                        "anthropic.claude-sonnet-5"    32000
                        "anthropic.claude-haiku-5-5"   32000
                        "anthropic.claude-haiku-4-5"   32000}
-   :bedrock-openai    {"openai.gpt-6-astra"           32000
+   :bedrock-openai    {"openai.gpt-6.2-astra"         32000
+                       "openai.gpt-6.2-sol"           32000
+                       "openai.gpt-6-astra"           32000
                        "openai.gpt-5.4"               32000
                        "openai.gpt-5.4-2026-03-05"    32000
                        "openai.gpt-5.5"               32000
@@ -135,11 +141,13 @@
    ;; Azure: the bare deployment name, dateless, and cased however the admin named it
    :azure-anthropic   {"claude-fable-5-1"             32000
                        "claude-fable-5"               32000
+                       "claude-opus-5-6"              32000
                        "claude-opus-5-5"              32000
                        "claude-opus-5"                32000
                        "claude-opus-4-8"              32000
                        "claude-opus-4-7"              32000
                        "claude-opus-4-6"              32000
+                       "claude-sonnet-5-6"            32000
                        "claude-sonnet-5-5"            32000
                        "claude-sonnet-5"              32000
                        "claude-sonnet-4-6"            32000
@@ -150,7 +158,9 @@
                        "claude-opus-4-1"              32000
                        "Claude-Opus-4-8"              32000
                        "Claude-Haiku-4-5"             32000}
-   :azure-openai      {"gpt-6-astra"                 omitted
+   :azure-openai      {"gpt-6.2-astra"               omitted
+                       "gpt-6.2-sol"                 omitted
+                       "gpt-6-astra"                 omitted
                        "gpt-5.6-sol"                 omitted
                        "gpt-5.6-terra"               omitted
                        "gpt-5.6-luna"                omitted
@@ -165,9 +175,11 @@
    ;; Vertex: partner ids; Haiku 4.5 also in the retired `@`-dated spelling a saved selection may still hold
    :vertex-claude     {"claude-fable-5-1"             32000
                        "claude-fable-5"               32000
+                       "claude-opus-5-6"              32000
                        "claude-opus-5-5"              32000
                        "claude-opus-5"                32000
                        "claude-opus-4-6"              32000
+                       "claude-sonnet-5-6"            32000
                        "claude-sonnet-5-5"            32000
                        "claude-sonnet-5"              32000
                        "claude-sonnet-4-6"            32000
@@ -205,6 +217,8 @@
                        ;; the id qwen/qwen3.8-max resolves to on OpenRouter today
                        "qwen/qwen3.8-max-0902"            32000
                        ;; unlike on OpenAI direct and Azure, GPT models get the default here
+                       "openai/gpt-6.2-astra"             32000
+                       "openai/gpt-6.2-sol"               32000
                        "openai/gpt-5.6-sol"               32000
                        "openai/gpt-5.6-terra"             32000
                        "openai/gpt-5.6-luna"              32000

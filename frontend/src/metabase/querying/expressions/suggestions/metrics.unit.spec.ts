@@ -15,7 +15,10 @@ import { complete } from "./__support__";
 import { type Options, suggestMetrics } from "./metrics";
 
 describe("suggestMetrics", () => {
-  function setup({ expressionMode = "expression" }: Partial<Options>) {
+  function setup(
+    { expressionMode = "expression" }: Partial<Options>,
+    name = "FOO",
+  ) {
     const DATABASE_ID = SAMPLE_DATABASE.id;
     const TABLE_ID = 1;
 
@@ -72,7 +75,7 @@ describe("suggestMetrics", () => {
     });
 
     const METRIC_FOO = createMockCard({
-      name: "FOO",
+      name,
       type: "metric",
       table_id: TABLE_ID,
       dataset_query: Lib.createTestJsQuery(baseProvider, {
@@ -156,6 +159,16 @@ describe("suggestMetrics", () => {
 
   describe("expressionMode = aggregations", () => {
     const expressionMode = "aggregation";
+
+    it("should replace the complete metric name inside Sum", async () => {
+      const complete = setup({ expressionMode }, "Number of Orders");
+      const result = await complete("sum( Number of or|)");
+      expect(result).toMatchObject({
+        from: 5,
+        to: 17,
+        options: [expect.objectContaining({ label: "[Number of Orders]" })],
+      });
+    });
 
     it("should suggest metrics", () => {
       const complete = setup({ expressionMode });

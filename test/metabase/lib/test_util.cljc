@@ -26,7 +26,7 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.namespaces :as shared.ns])
   #?@(:clj ((:import
-             [metabase.lib.metadata.cached_provider CachedProxyMetadataProvider]))))
+             (metabase.lib.metadata.cached_provider CachedProxyMetadataProvider)))))
 
 (comment providers.cards-for-queries/keep-me
          providers.merged-mock/keep-me

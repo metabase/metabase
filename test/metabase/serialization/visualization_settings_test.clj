@@ -2,7 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase.serialization.protocol.stub :as protocol.stub]
-   [metabase.serialization.visualization-settings :as viz]))
+   [metabase.serialization.visualization-settings :as viz]
+   [metabase.util.json :as json]))
 
 (defn- export-one [stubs x]
   (first (viz/export-visualization-settings (protocol.stub/stub-store stubs) [x])))
@@ -141,6 +142,29 @@
                                                                   :linkType "dashboard"
                                                                   :tabId    ["XXXXXXXXXXXXXXXXXXXXX" tab-eid]}}))))))
 
+(deftest ^:parallel action-click-behavior-test
+  (let [dashcard-eid "DDDDDDDDDDDDDDDDDDDDD"
+        insert       {:click_behavior {:type "action" :actionType "insert" :tableId 1}}
+        update       {:column_settings {"[\"name\",\"ID\"]"
+                                        {:click_behavior {:type "action" :actionType "update" :objectDetailDashCardId 2}}}}
+        exported     [(assoc-in insert [:click_behavior :tableId] ["DB" "S" "T"])
+                      (assoc-in update [:column_settings "[\"name\",\"ID\"]" :click_behavior :objectDetailDashCardId]
+                                dashcard-eid)]]
+    (testing "export converts the ids of the table and the dashcard to references"
+      (is (= exported
+             (map (partial export-one {:table (constantly ["DB" "S" "T"])
+                                       :fk    (constantly dashcard-eid)})
+                  [insert update]))))
+    (testing "import resolves the references"
+      (is (=? [insert update]
+              (map (partial import-one {:table (constantly 1)
+                                        :fk    (constantly 2)})
+                   exported))))
+    (testing "import drops the database ids that older exports wrote"
+      (is (= [{:click_behavior {:type "action" :actionType "insert"}}
+              {:column_settings {"[\"name\",\"ID\"]" {:click_behavior {:type "action" :actionType "update"}}}}]
+             (map (partial import-one {}) [insert update]))))))
+
 (deftest ^:parallel document-link-card-test
   (let [viz {:virtual_card {:display "link"}
              :link         {:entity {:id 2 :model "document" :name "My document"}}}]
@@ -153,3 +177,122 @@
              (get-in (import-one {:fk (fn [eid _model] (when (= eid "abc") 7))}
                                  (assoc-in viz [:link :entity :id] "abc"))
                      [:link :entity :id]))))))
+
+;;; ------------------------------------------------- Dynamic goals --------------------------------------------------
+
+(def ^:private card-eid "card00000000000000001")
+(def ^:private measure-eid "meas00000000000000007")
+
+(def ^:private goal-viz-settings
+  {:graph.goal_value {:id 1 :type "card" :column "total"}
+   :progress.goal    {:id 7 :type "measure" :column "avg"}
+   :gauge.segments   [{:min 0 :max {:id 1 :type "card" :column "total"} :color "#fff"}]
+   :scalar.segments  [{:min {:id 7 :type "measure" :column "avg"} :max "self-col"}]})
+
+(def ^:private exported-goal-viz-settings
+  {:graph.goal_value {:id card-eid :type "card" :column "total"}
+   :progress.goal    {:id measure-eid :type "measure" :column "avg"}
+   :gauge.segments   [{:min 0 :max {:id card-eid :type "card" :column "total"} :color "#fff"}]
+   :scalar.segments  [{:min {:id measure-eid :type "measure" :column "avg"} :max "self-col"}]})
+
+(def ^:private goal-stubs
+  "Stubs that know card 1 and measure 7, by id and by entity id."
+  {:fk (fn [x model]
+         (get {[:model/Card 1]             card-eid
+               [:model/Measure 7]          measure-eid
+               [:model/Card card-eid]      1
+               [:model/Measure measure-eid] 7}
+              [model x]))})
+
+(defn- goals-of
+  "Only the goal settings and visualizer nesting of `settings`."
+  [settings]
+  (select-keys settings [:graph.goal_value :progress.goal :gauge.segments :scalar.segments :visualization]))
+
+(defn- in-visualizer
+  "`settings` nested the way a visualizer dashcard stores its chart's settings. The graph goal is hidden: serdes ports
+  goals whether or not they're shown, so turning one on after an import still points at the right entity."
+  [settings]
+  {:visualization {:display  "line"
+                   :settings (assoc settings :graph.show_goal false)}})
+
+(deftest ^:parallel export-dynamic-goals-test
+  (testing "card and measure goal refs export as entity ids, in scalar settings and segment bounds"
+    (is (= exported-goal-viz-settings (goals-of (export-one goal-stubs goal-viz-settings)))))
+  (testing "literal goals and self-column names are untouched"
+    (is (= {:graph.goal_value 100 :progress.goal "self-col"}
+           (goals-of (export-one goal-stubs {:graph.goal_value 100 :progress.goal "self-col"})))))
+  (testing "an id that is already an entity id is left as it is"
+    (is (= exported-goal-viz-settings (goals-of (export-one goal-stubs exported-goal-viz-settings))))))
+
+(deftest ^:parallel import-dynamic-goals-test
+  (testing "entity ids resolve back to numeric ids"
+    (is (= goal-viz-settings (goals-of (import-one goal-stubs exported-goal-viz-settings)))))
+  (testing "a numeric id from the source instance can't select an unrelated destination entity"
+    (is (= {:graph.goal_value nil}
+           (goals-of (import-one goal-stubs {:graph.goal_value {:id 1 :type "card" :column "total"}}))))))
+
+(deftest ^:parallel export-dynamic-goals-deleted-target-test
+  (testing "a goal pointing at a deleted entity exports as no goal rather than a dangling ref"
+    (is (= {:graph.goal_value nil
+            :progress.goal    nil
+            :gauge.segments   [{:min 0 :max nil :color "#fff"}]
+            :scalar.segments  [{:min nil :max "self-col"}]}
+           (goals-of (export-one {:fk (constantly nil)} goal-viz-settings))))))
+
+(deftest ^:parallel visualizer-dynamic-goals-test
+  (testing "goals nested in a visualizer dashcard export as entity ids"
+    (is (= (in-visualizer exported-goal-viz-settings)
+           (goals-of (export-one goal-stubs (in-visualizer goal-viz-settings))))))
+  (testing "and import back to numeric ids"
+    (is (= (in-visualizer goal-viz-settings)
+           (goals-of (import-one goal-stubs (in-visualizer exported-goal-viz-settings)))))))
+
+(deftest ^:parallel dynamic-goals-unknown-type-test
+  (let [unknown-goals (fn [id]
+                        {:graph.goal_value {:id id :type "segment" :column "total"}
+                         :gauge.segments   [{:min 0 :max {:id id :type "segment" :column "total"}}]})
+        no-goals      {:graph.goal_value nil
+                       :gauge.segments   [{:min 0 :max nil}]}]
+    (testing "a goal whose type names no entity model exports as no goal rather than a raw id"
+      (is (= no-goals (goals-of (export-one goal-stubs (unknown-goals 1))))))
+    (testing "and imports as no goal rather than an id from another instance"
+      (is (= no-goals (goals-of (import-one goal-stubs (unknown-goals card-eid))))))))
+
+;;; ------------------------------------------------ Columns and names ------------------------------------------------
+
+(def ^:private column-names
+  "Names of columns that read as MBQL when a list starts with them."
+  ["field" "segment" "metric" "dimension" "ref" "name"])
+
+(deftest ^:parallel column-names-that-look-like-mbql-test
+  (testing "the names of columns stay as they are, whatever they are"
+    (let [settings {:pivot_table.column_split   {:rows column-names :columns column-names :values column-names}
+                    :pivot_table.collapsed_rows {:rows column-names :value column-names}
+                    :graph.dimensions           column-names
+                    :graph.metrics              column-names
+                    :table.columns              (mapv #(hash-map :name % :enabled true) column-names)
+                    :table.column_formatting    [{:columns column-names}]
+                    :column_settings            (into {} (for [column (conj column-names "a/b")]
+                                                           [(json/encode ["name" column]) {:column_title column}]))}
+          nested   (assoc settings :visualization {:settings settings})]
+      (is (= nested (export-one {} nested)))
+      (is (= settings (dissoc (import-one {} nested) :visualization))))))
+
+(deftest ^:parallel columns-by-reference-test
+  (testing "every place that refers to a column takes a reference to a Field, next to names"
+    (let [id-ref   [:field 1 {:source-field 2}]
+          path-ref [:field ["DB" nil "T" "F1"] {:source-field ["DB" nil "T" "F2"]}]
+          settings (fn [field-ref]
+                     (let [columns ["field" field-ref]]
+                       {:pivot_table.column_split   {:rows columns :columns columns :values columns}
+                        :pivot_table.collapsed_rows {:rows columns}
+                        :table.columns              [{:name "a" :fieldRef field-ref}]
+                        :table.column_formatting    [{:columns columns}]
+                        :column_settings            {(json/encode ["ref" field-ref]) {:column_title "A"}}}))
+          nested   (fn [field-ref]
+                     (assoc (settings field-ref) :visualization {:settings (settings field-ref)}))]
+      (is (= (nested path-ref)
+             (export-one {:field (fn [id] ["DB" nil "T" (str "F" id)])} (nested id-ref))))
+      (is (= (settings id-ref)
+             (dissoc (import-one {:field (comp {"F1" 1 "F2" 2} peek)} (nested path-ref)) :visualization))))))

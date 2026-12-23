@@ -8,6 +8,11 @@ on:
         description: "The branch to check out and create a PR against"
         required: true
         type: string
+      skip_suite:
+        description: "A `mage docs-generate` suite to leave out. Leave empty to run every suite."
+        required: false
+        default: ""
+        type: string
     secrets:
       automation_token:
         description: "A token with permissions to create branches and PRs"
@@ -49,8 +54,14 @@ jobs:
       - name: Prepare frontend environment
         uses: ./.github/actions/prepare-frontend
 
+      # A suite that fails doesn't stop the others' docs from getting a PR, though that PR waits for a person to review
+      # it. The last step fails the job.
       - name: Generate documentation
-        run: docs-generator/bin/mage docs-generate --dir "$GITHUB_WORKSPACE"
+        id: generate
+        continue-on-error: true
+        env:
+          SKIP_SUITE: ${{ inputs.skip_suite }}
+        run: docs-generator/bin/mage docs-generate --dir "$GITHUB_WORKSPACE" ${SKIP_SUITE:+--skip "$SKIP_SUITE"}
 
       - name: Check for changes
         id: check_changes
@@ -152,7 +163,7 @@ jobs:
           ## Generation command
           Documentation was generated using \`./bin/mage docs-generate\`.
 
-          This PR merges automatically once checks pass. If it removes most of a large file, the tech writers are asked to review it instead." \
+          This PR merges automatically once checks pass. If a docs generator failed, or the PR removes most of a large file, the tech writers are asked to review it instead." \
               --label "Type:Documentation" \
               --label "no-backport"); then
               echo "PR created successfully on attempt $i: $PR_URL"
@@ -169,11 +180,12 @@ jobs:
             fi
           done
 
+      # A suite that fails can leave half-written pages behind, so its PR waits for a person.
       # Approving takes a different token than the one that opened the PR: GitHub won't let a token
       # approve its own pull request.
       - name: Approve the docs PR
         id: approve
-        if: steps.create_pr.outcome == 'success' && steps.removals.outputs.large_removals == 'false'
+        if: steps.create_pr.outcome == 'success' && steps.generate.outcome == 'success' && steps.removals.outputs.large_removals == 'false'
         continue-on-error: true
         run: gh pr review --approve "$PR_NUMBER"
         env:
@@ -193,23 +205,30 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ steps.create_pr.outputs.pr_number }}
 
-      # Large removals, or a failed approve/merge: hand the PR to the tech writers. A PR that conflicts
+      # A failed suite, large removals, or a failed approve/merge: hand the PR to the tech writers. A PR that conflicts
       # later just waits with auto-merge on, in plain sight.
       - name: Request review from tech writers
         id: request_review
         if: steps.create_pr.outcome == 'success' && steps.automerge.outcome != 'success'
         run: |
+          REASONS=""
+          if [ "$GENERATE_OUTCOME" != "success" ]; then
+            REASONS+=$'\n\n'"A docs generator failed, so some pages may be out of date or incomplete. The \"Generate documentation\" step of [the workflow run]($RUN_URL) names the suites that failed."
+          fi
           if [ "$LARGE_REMOVALS" == "true" ]; then
-            REASON="it deletes or removes more than half of these files, which may mean the docs generator broke:"$'\n\n'"$REMOVED_FILES"$'\n'"Please check them before merging."
-          else
-            REASON="enabling auto-merge failed (see the workflow logs). Please review and merge it manually."
+            REASONS+=$'\n\n'"It deletes or removes more than half of these files, which may mean the docs generator broke. Please check them before merging:"$'\n\n'"$REMOVED_FILES"
+          fi
+          if [ -z "$REASONS" ]; then
+            REASONS=$'\n\n'"Enabling auto-merge failed (see the workflow logs). Please review and merge it manually."
           fi
           gh pr edit "$PR_NUMBER" --add-reviewer "metabase/tech-writers"
-          gh pr comment "$PR_NUMBER" --body "This PR wasn't merged automatically because $REASON"
+          gh pr comment "$PR_NUMBER" --body "This PR wasn't merged automatically.$REASONS"
         env:
           GH_TOKEN: ${{ secrets.automation_token }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ steps.create_pr.outputs.pr_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GENERATE_OUTCOME: ${{ steps.generate.outcome }}
           LARGE_REMOVALS: ${{ steps.removals.outputs.large_removals }}
           REMOVED_FILES: ${{ steps.removals.outputs.files }}
 
@@ -250,7 +269,7 @@ jobs:
                   if [ "${{ steps.automerge.outcome }}" == "success" ]; then
                     echo "- Auto-merge enabled"
                   else
-                    echo "- Not auto-merged (large removals: \`${{ steps.removals.outputs.large_removals }}\`); review requested from tech writers"
+                    echo "- Not auto-merged (generation: \`${{ steps.generate.outcome }}\`, large removals: \`${{ steps.removals.outputs.large_removals }}\`); review requested from tech writers"
                   fi
                 else
                   echo "## ⚠️ Branch Created but PR Failed"
@@ -261,8 +280,17 @@ jobs:
                 echo "## ❌ Failed to Create Branch"
                 echo "- Check workflow logs for details"
               fi
+            elif [ "${{ steps.generate.outcome }}" != "success" ]; then
+              echo "## ❌ Documentation Not Generated"
+              echo "- Check workflow logs for details"
             else
               echo "## ℹ️ No Changes Detected"
               echo "- Documentation is up to date on **${{ inputs.target_branch }}**"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail if a suite failed
+        if: steps.generate.outcome == 'failure'
+        run: |
+          echo "::error::A docs suite failed. The \"Generate documentation\" step names it."
+          exit 1

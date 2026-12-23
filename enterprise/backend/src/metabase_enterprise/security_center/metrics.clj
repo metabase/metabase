@@ -5,8 +5,10 @@
    when a health check fails."
   (:require
    [metabase-enterprise.security-center.db :as security-center.db]
-   [metabase-enterprise.security-center.health-checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.runner :as runner]
    [metabase-enterprise.security-center.settings :as settings]
+   [metabase-enterprise.security-center.version :as version]
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.initialization-status.core :as init-status]
@@ -17,8 +19,6 @@
    (java.time.temporal Temporal ChronoField)))
 
 (set! *warn-on-reflection* true)
-
-(def ^:private vulnerable-statuses #{:active :error})
 
 (defn- label-of [severity ack?]
   {:severity     (name severity)
@@ -44,10 +44,11 @@
   "Return a map of [severity acknowledged?] → count for advisories whose
    match_status places them in the vulnerable bucket."
   []
-  (->> (security-center.db/advisories-with-statuses-reducible vulnerable-statuses)
-       (reduce (fn [acc {:keys [severity acknowledged_at]}]
-                 (update acc (label-of severity (some? acknowledged_at)) (fnil inc 0)))
-               {})))
+  (transduce (version/impacting-advisories-xf)
+             (completing (fn [acc {:keys [severity acknowledged_at]}]
+                           (update acc (label-of severity (some? acknowledged_at)) (fnil inc 0))))
+             {}
+             (security-center.db/advisories-with-statuses-reducible version/impacting-statuses)))
 
 (defn refresh-metrics!
   "Recompute and set Security Center Prometheus gauges from the appdb."
@@ -100,7 +101,7 @@
   refresh has stored a result."
   []
   (try
-    (when-let [^Temporal t (health-checks/last-refreshed-at)]
+    (when-let [^Temporal t (runner/last-refreshed-at)]
       (analytics/set-gauge! :metabase-security-center/health-checks-last-run-timestamp-seconds
                             (.getLong t ChronoField/INSTANT_SECONDS)))
     (catch Exception e
@@ -111,7 +112,7 @@
   []
   (when (and (init-status/complete?)
              (premium-features/security-center-enabled?))
-    (set-health-check-gauges! (health-checks/run-checks))
+    (set-health-check-gauges! (runner/run-checks))
     (set-health-checks-last-run!)))
 
 ;; The gauges live in each process, and a restart clears them. The job and the endpoints set them only on the process

@@ -1,4 +1,5 @@
 import type { Widget } from "metabase/viz-core";
+import type { ExpressionClause } from "metabase-lib";
 import type {
   Card,
   CollectionItemModel,
@@ -6,6 +7,7 @@ import type {
   Field,
   NativeQuerySnippet,
   ParameterValuesMap,
+  UnsavedCard,
 } from "metabase-types/api";
 
 export type QueryModalType =
@@ -47,6 +49,12 @@ export type Range = {
   end: Position;
 };
 
+export type SummaryGeneratedExpression = {
+  stageIndex: number;
+  name: string;
+  clause: ExpressionClause;
+};
+
 export interface QueryBuilderUIControls {
   isModifiedFromNotebook: boolean;
   isShowingDataReference: boolean;
@@ -54,6 +62,8 @@ export interface QueryBuilderUIControls {
   isShowingNewbModal: boolean;
   isRunning: boolean;
   isShowingSummarySidebar: boolean;
+  summaryGeneratedExpressions: SummaryGeneratedExpression[];
+  summaryFormulaToEdit?: ExpressionClause;
   isShowingChartTypeSidebar: boolean;
   isShowingChartSettingsSidebar: boolean;
   isShowingQuestionDetailsSidebar: boolean;
@@ -142,8 +152,9 @@ export interface QueryBuilderState {
   metadataDiff: Record<string, Partial<Field>>;
 
   currentState: {
-    card: Card;
+    card: Card | UnsavedCard;
     cardId?: number;
-    serializedCard: string;
+    objectId?: number | string;
+    questionVisitId?: string;
   } | null;
 }

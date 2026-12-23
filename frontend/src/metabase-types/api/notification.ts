@@ -266,4 +266,9 @@ export type UnsubscribeRequest = {
 export type UnsubscribeResponse = {
   status?: string;
   title: string;
+  undo_token: string;
 };
+
+export type UndoUnsubscribeRequest = { undo_token: string };
+
+export type UndoUnsubscribeResponse = Omit<UnsubscribeResponse, "undo_token">;

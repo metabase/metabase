@@ -2,8 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase.config.core :as config]
+   [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
-   [metabase.queries.core :as queries]
    [metabase.revisions.models.revision :as revision]
    [metabase.revisions.models.revision.diff :as revision.diff]
    [metabase.revisions.spec :as revisions.spec]
@@ -11,6 +11,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru]]
+   [metabase.util.malli.registry :as mr]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -49,10 +50,16 @@
   (when o1
     [(str "BEFORE=" (into {} o1) ",AFTER=" (into {} o2))]))
 
+(mr/def ::faked-card.revision
+  [:map {:closed true}
+   [:name       {:optional true} [:maybe :string]]
+   [:serialized {:optional true} [:maybe :boolean]]])
+
 (defmethod revisions.spec/spec ::FakedCard
   [_model]
   {:track    [:name :serialized]
    :skip     []
+   :schema   ::faked-card.revision
    :snapshot snapshot-serialized
    :revert!  revert-faked-card!
    :describe describe-faked-card})
@@ -70,8 +77,7 @@
                 "DB. This is especially important for things like Cards where we need to make sure query is "
                 "normalized")
     (is (=? {:model  "Card"
-             :object {:card_schema   queries/starting-card-schema-version
-                      :dataset_query {:database (mt/id)
+             :object {:dataset_query {:database (mt/id)
                                       :lib/type :mbql/query
                                       :stages   [{:source-table (mt/id :venues)}]}}}
             (mt/derecordize
@@ -137,9 +143,11 @@
                                        :model/Transform   "Transform"}
                                 config/ee-available? (assoc :model/TransformTest "Transform test"
                                                             :model/CardTest      "Card test"
-                                                            :model/SegmentTest   "Segment test"))]
+                                                            :model/ActionTest    "Action test"
+                                                            :model/SegmentTest   "Segment test"
+                                                            :model/MeasureTest   "Measure test"))]
       ;; a model with a revision spec has Revisions.
-      (is (= (set (remove revisions.spec/parent (filter #(= "model" (namespace %)) (revisions.spec/revisioned-models))))
+      (is (= (set (filter #(= "model" (namespace %)) (revisions.spec/revisioned-models)))
              (set (keys model->display-name))))
       (doseq [[model display-name] model->display-name]
         (testing model
@@ -276,18 +284,11 @@
 
 (deftest changed-ignores-what-revision-does-not-hold-test
   (testing "the update of a real :model/Card that changes nothing a revision holds is no change"
-    (mt/with-temp [:model/Card {card-id :id :as card} {:name "Tips Created by Day"}]
+    (mt/with-temp [:model/Card card {:name "Tips Created by Day"}]
       (testing "an identical card"
         (is (false? (revision/changed? :model/Card card card))))
       (testing "a change of the name"
-        (is (true? (revision/changed? :model/Card card (assoc card :name "Spots Created by Day")))))
-      (testing "`:card_schema` is stored in the snapshot, because revert reads it back"
-        ;; Excluding it from the snapshot would also equalize the comparison, but then
-        ;; a revert of a card would fall back to `starting-card-schema-version` and
-        ;; silently downgrade the card on every revert.
-        (let [card (t2/select-one :model/Card :id card-id)]
-          (is (= (:card_schema card)
-                 (:card_schema (revision/snapshot :model/Card card)))))))))
+        (is (true? (revision/changed? :model/Card card (assoc card :name "Spots Created by Day"))))))))
 
 (deftest add-revision-details-test
   (mt/with-model-cleanup [:model/Revision]
@@ -562,6 +563,7 @@
                            (call-count (fn [] (revision/revisions :model/Card card-id))))]
         (move! coll-a)
         (move! coll-b)
+        (extra)
         (let [one-move (extra)]
           (move! coll-c)
           (move! coll-a)
@@ -572,3 +574,29 @@
                    (map (comp str :description) (take 3 (details))))))
           (testing "further moves cost no further queries past loading their revisions"
             (is (= one-move (extra)))))))))
+
+(deftest write-function-statement-counts-do-not-grow-with-rows-test
+  (mt/with-model-cleanup [:model/Revision]
+    (let [user-id  (mt/user->id :rasta)
+          next-id  (atom 1000000)
+          rows     (fn [n]
+                     (mapv (fn [_] {:model "Dashboard" :model_id (swap! next-id inc) :user_id user-id
+                                    :object {:name (mt/random-name)} :is_creation false :is_reversion false})
+                           (range n)))
+          fresh!   (fn [n]
+                     (let [rows (rows n)]
+                       (dotimes [_ 3] (revision/create-revisions! rows))
+                       (mapv (juxt :model :model_id) rows)))
+          counted  (fn [f]
+                     (f 1)
+                     (is (= (f 2) (f 6))))]
+      (testing "creating revisions"
+        (counted (fn [n] (let [rows (rows n)] (events.tu/statement-count! #(revision/create-revisions! rows))))))
+      (testing "settling the revisions of entities whose newest revision is their only one"
+        (counted (fn [n]
+                   (let [rows (rows n)]
+                     (revision/create-revisions! rows)
+                     (events.tu/statement-count! #(revision/settle-revisions! (mapv (juxt :model :model_id) rows)))))))
+      (testing "deleting the revisions of entities"
+        (counted (fn [n] (let [entities (fresh! n)]
+                           (events.tu/statement-count! #(revision/delete-revisions-for-entities! "Dashboard" (mapv second entities))))))))))

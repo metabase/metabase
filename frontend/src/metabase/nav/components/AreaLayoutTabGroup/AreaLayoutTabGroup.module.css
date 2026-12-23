@@ -1,0 +1,7 @@
+.groupHeading {
+  color: var(--mb-color-text-secondary);
+  font-weight: 700;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+}

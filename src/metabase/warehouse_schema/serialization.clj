@@ -3,9 +3,7 @@
   (:require
    [clojure.string :as str]
    [metabase.serialization.core :as serialization]
-   [metabase.warehouse-schema.db :as warehouse-schema.db]
-   [metabase.warehouse-schema.models.table :as table]
-   [metabase.warehouse-schema.user-settings :as user-settings]))
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -21,7 +19,7 @@
 (defn field-entity-ref
   "The ref of a Field `entity`, the ref of its parent Field or Table with its name."
   [{:keys [table_id parent_id name]}]
-  (conj (or parent_id table_id) name))
+  (conj (vec (u/seek sequential? [parent_id table_id])) name))
 
 (defn field-storage-paths
   "The storage path of each of the Field `entities`, under `fields/` of its Table by its dotted name."
@@ -55,34 +53,25 @@
   [entities _ctx]
   (field-paths-with-suffix entities "___fieldvalues"))
 
-(defn field-values-before-load
-  "The FieldValues load `items` without the `type` and `hash_key` their local rows already hold."
-  [items]
-  (mapv (fn [{:keys [local] :as item}]
-          (cond-> item
-            (and local (= (get-in item [:row :type]) (:type local)))         (update :row dissoc :type)
-            (and local (= (get-in item [:row :hash_key]) (:hash_key local))) (update :row dissoc :hash_key)))
-        items))
+(defn- ref-value
+  "`v`, the value of an identity column of an entity, as a ref holds it, the way the default ref does."
+  [v]
+  (cond
+    (string? v)  (str/trim v)
+    (keyword? v) (u/qualified-name v)
+    :else        v))
+
+(defn field-values-entity-ref
+  "The ref of a FieldValues `entity`, the ref of its Field with its type. A file without a type holds the full
+  FieldValues of its Field, which the app DB stores with the type `full`."
+  [{:keys [field_id type]}]
+  [(ref-value field_id) (ref-value (or type "full"))])
 
 (defn field-user-settings-storage-paths
   "The storage path of each of the FieldUserSettings `entities`, the one of its Field with a `___fieldusersettings`
   suffix."
   [entities _ctx]
   (field-paths-with-suffix entities "___fieldusersettings"))
-
-(defn field-user-settings-before-load
-  "The FieldUserSettings load `items`, the rows that update a local row clearing the user-settable columns they lack."
-  [items]
-  (mapv (fn [{:keys [local] :as item}]
-          (cond-> item
-            local (update :row #(merge (zipmap user-settings/user-settable-field-columns (repeat nil)) %))))
-        items))
-
-(defn field-user-settings-after-load
-  "Writes the user-set columns of the loaded FieldUserSettings `items` to their Fields."
-  [items]
-  (doseq [{{:keys [field_id] :as settings} :instance} items]
-    (warehouse-schema.db/update-field! field_id (select-keys settings (user-settings/user-set-field-columns settings)))))
 
 (defn table-user-settings-storage-paths
   "The storage path of each of the TableUserSettings `entities`, in the directory of its Table with a
@@ -93,39 +82,42 @@
                 {:label (nth table_id 2) :suffix "___tableusersettings"}))
         entities))
 
-(defn table-user-settings-import-dependencies
-  "The Collection each of the TableUserSettings `entities` depends on, if any."
-  [entities]
-  (mapv (fn [{:keys [collection_id]}]
-          (cond-> #{} collection_id (conj [:model/Collection collection_id])))
+(defn- column-dependencies
+  "For each of `entities`, the set of `[model ref]` of the refs in its columns, by `column->model`."
+  [column->model entities]
+  (mapv (fn [entity]
+          (into #{} (keep (fn [[column model]] (some->> (get entity column) (vector model)))) column->model))
         entities))
 
-(defn- without-derived-half
-  "Drop from `changes` the half of a `visibility_type`/`data_layer` pair the Table's own update derives from the other."
-  [{:keys [visibility_type data_layer] :as changes}]
-  (if (and (contains? changes :visibility_type) (contains? changes :data_layer))
-    (if (= (some-> data_layer keyword) (table/visibility-type->data-layer (some-> visibility_type keyword)))
-      (dissoc changes :data_layer)
-      (dissoc changes :visibility_type))
-    changes))
+(defn table-import-dependencies
+  "The Database each of the Table `entities` depends on."
+  [entities]
+  (column-dependencies {:db_id :model/Database} entities))
 
-(defn- load-legacy-fields!
-  "Loads the FieldUserSettings that the settings `items` of an older export carry under `:fields`, deleting the other
-  FieldUserSettings of their Tables."
-  [items]
-  (doseq [{{:keys [table_id]} :instance {:keys [fields]} :entity} (filter #(contains? (:entity %) :fields) items)]
-    (let [kept (into #{} (map :field_id)
-                     (serialization/load :model/FieldUserSettings (mapv serialization/restore-identity fields)))]
-      (warehouse-schema.db/delete-field-user-settings!
-       (vec (remove kept (warehouse-schema.db/field-ids-with-user-settings-for-table table_id)))))))
+(defn field-import-dependencies
+  "The Table, parent Field and foreign key target each of the Field `entities` depends on."
+  [entities]
+  (column-dependencies {:table_id           :model/Table
+                        :parent_id          :model/Field
+                        :fk_target_field_id :model/Field}
+                       entities))
 
-(defn table-user-settings-after-load
-  "Writes the user-set columns of the loaded TableUserSettings `items` to their Tables, loading the FieldUserSettings
-  of older exports."
-  [items]
-  (load-legacy-fields! items)
-  (doseq [{{:keys [table_id] :as settings} :instance :keys [entity]} items]
-    (warehouse-schema.db/update-table! table_id (without-derived-half
-                                                 (select-keys settings (user-settings/user-set-table-columns settings))))
-    (when (:field_order entity)
-      (table/update-field-positions! (warehouse-schema.db/table table_id)))))
+(defn dimension-import-dependencies
+  "The Fields each of the Dimension `entities` depends on."
+  [entities]
+  (column-dependencies {:field_id :model/Field, :human_readable_field_id :model/Field} entities))
+
+(defn field-values-import-dependencies
+  "The Field each of the FieldValues `entities` depends on."
+  [entities]
+  (column-dependencies {:field_id :model/Field} entities))
+
+(defn field-user-settings-import-dependencies
+  "The Fields each of the FieldUserSettings `entities` depends on."
+  [entities]
+  (column-dependencies {:field_id :model/Field, :fk_target_field_id :model/Field} entities))
+
+(defn table-user-settings-import-dependencies
+  "The Table and the Collection, if any, each of the TableUserSettings `entities` depends on."
+  [entities]
+  (column-dependencies {:table_id :model/Table, :collection_id :model/Collection} entities))

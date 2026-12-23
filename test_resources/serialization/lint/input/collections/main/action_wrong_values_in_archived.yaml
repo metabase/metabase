@@ -1,0 +1,9 @@
+archived:
+  unexpected: true
+archived_directly:
+  unexpected: true
+entity_id: malformed_00000000123
+name: Action query
+type: query
+serdes/meta:
+- model: Action

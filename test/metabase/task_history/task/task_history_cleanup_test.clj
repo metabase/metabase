@@ -3,11 +3,19 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task-history.models.task-history-test :as tht]
    [metabase.task-history.task.task-history-cleanup :as cleanup-task]
+   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (metabase.task_history.task.task_history_cleanup TaskHistoryCleanup)))
+
+(set! *warn-on-reflection* true)
 
 (deftest cleanup-test
   (let [task-1   (u/qualified-name ::task-1)
@@ -41,3 +49,23 @@
          (fn []
            (is (set/subset? #{task-1 task-2 task-3 "task-history-cleanup"}
                             (task-history-tasks)))))))))
+
+(deftest ^:synchronized cleanup-sweeps-every-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [old-task (assoc (tht/make-10-millis-task (t/minus (t/offset-date-time) (t/years 10))) :task (u/qualified-name ::old))
+            new-task (assoc (tht/make-10-millis-task (t/plus (t/offset-date-time) (t/years 10))) :task (u/qualified-name ::new))]
+        (mt/with-temp [:model/TaskHistory {main-old :id} old-task
+                       :model/TaskHistory {main-new :id} new-task]
+          (mdb/with-worktree-scope worktree-id
+            (mt/with-temp [:model/TaskHistory {worktree-old :id} old-task
+                           :model/TaskHistory {worktree-new :id} new-task]
+              (with-redefs [cleanup-task/history-rows-to-keep 1]
+                (task.tu/execute-job! (TaskHistoryCleanup.)))
+              (testing "older rows of main app are deleted and newest is kept"
+                (mdb/with-default-worktree-scope
+                  (is (not (t2/exists? :model/TaskHistory :id main-old)))
+                  (is (t2/exists? :model/TaskHistory :id main-new))))
+              (testing "older rows of worktree are deleted and newest is kept"
+                (is (not (t2/exists? :model/TaskHistory :id worktree-old)))
+                (is (t2/exists? :model/TaskHistory :id worktree-new))))))))))

@@ -28,10 +28,13 @@
    [medley.core :as m]
    [metabase.analyze.core :as analyze]
    [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.app-db.core :as mdb]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.database-routing.core :as database-routing]
    [metabase.events.core :as events]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -105,8 +108,12 @@
 
 (doto :model/FieldValues
   (derive :metabase/model)
-  (derive :hook/timestamped?)
-  (derive :hook/events))
+  (derive :hook/timestamped?))
+
+(defmethod mi/non-timestamped-fields :model/FieldValues
+  ;; a read stamps `last_used_at`, which is no change of the values
+  [_]
+  #{:last_used_at})
 
 (t2/deftransforms :model/FieldValues
   {:human_readable_values mi/transform-json-no-keywordization
@@ -151,34 +158,22 @@
                      :hash_key    (:hash_key changes)
                      :status-code 400}))))
 
-(defn clear-advanced-field-values-for-field!
-  "Remove all advanced FieldValues for a `field-or-id`."
-  [field-or-id]
-  (warehouse-schema.db/delete-field-values-of-types! (u/the-id field-or-id) advanced-field-values-types))
-
-(defn clear-field-values-for-field!
-  "Remove all FieldValues for a `field-or-id`, including the advanced fieldvalues."
-  [field-or-id]
-  (warehouse-schema.db/delete-field-values-for-field! (u/the-id field-or-id)))
-
 (t2/define-before-insert :model/FieldValues
-  [{:keys [field_id] :as field-values}]
+  [field-values]
+  (when (seq (:human_readable_values field-values))
+    (mdb/check-default-worktree (tru "Display values can only be changed in the default worktree.")))
   (u/prog1 (update field-values :type #(keyword (or % :full)))
-    (assert-valid-type-hash-combo <>)
-    ;; if inserting a new full fieldvalues, make sure all the advanced field-values of this field are deleted
-    (when (= :full (:type <>))
-      (clear-advanced-field-values-for-field! field_id))))
+    (assert-valid-type-hash-combo <>)))
 
 (t2/define-before-update :model/FieldValues
   [field-values]
   (let [changes (t2/changes field-values)]
+    (when (contains? changes :human_readable_values)
+      (mdb/check-default-worktree (tru "Display values can only be changed in the default worktree.")))
     (u/prog1 (update field-values :type #(keyword (or % :full)))
       (assert-no-identity-changes (:id field-values) changes)
       (when (some #(contains? changes %) [:values :human_readable_values])
-        (check-human-readable-values-cover-values field-values))
-      ;; if we're updating the values of a Full FieldValues, delete all Advanced FieldValues of this field
-      (when (and (contains? changes :values) (= :full (:type <>)))
-        (clear-advanced-field-values-for-field! (:field_id field-values))))))
+        (check-human-readable-values-cover-values field-values)))))
 
 (defn- assert-coherent-query [{:keys [type hash_key] :as field-values}]
   (cond
@@ -258,18 +253,39 @@
 
 ;;; ----------------------------------------------------- Utils ------------------------------------------------------
 
+(defn- used-recently?
+  "Whether `last-used-at` falls within [[active-field-values-cutoff]]."
+  [last-used-at]
+  (boolean (some-> last-used-at (t/after? (t/minus (t/offset-date-time) active-field-values-cutoff)))))
+
 (defn inactive?
-  "If FieldValues have not been accessed recently they are considered inactive."
-  [field-values]
-  (let [cutoff (t/minus (t/offset-date-time) active-field-values-cutoff)]
-    (and
-     field-values
-     (not (or
-           (t/after? (:last_used_at field-values)
-                     cutoff)
-           ;; Double check that there are no other variants of Fieldvalues (e.g. advanced) that have not been used more recently
-           (t/after? (warehouse-schema.db/field-values-last-used-at (:field_id field-values))
-                     cutoff))))))
+  "Whether neither `field-values` nor any other FieldValues of their Field, the latest `last_used_at` of which is
+  `field-last-used-at`, read when not given, were used within [[active-field-values-cutoff]]."
+  ([field-values]
+   (and field-values
+        (not (used-recently? (:last_used_at field-values)))
+        (inactive? field-values (warehouse-schema.db/field-values-last-used-at (:field_id field-values)))))
+  ([field-values field-last-used-at]
+   (and field-values
+        (not (used-recently? (:last_used_at field-values)))
+        (not (used-recently? field-last-used-at)))))
+
+(defn field-values-ineligible-reason
+  "Why the Field map `field` is not backed by a FieldValues object, or nil when it is: `:visibility` (it is retired,
+  sensitive or hidden), `:preview-off` (sync turned its values off, as for long text or JSON), `:type` (its type has no
+  values) or `:filtering` (its `has_field_values` is not a list)."
+  [{base-type        :base_type
+    visibility-type  :visibility_type
+    has-field-values :has_field_values
+    preview-display  :preview_display}]
+  (cond
+    (contains? #{:retired :sensitive :hidden} (keyword visibility-type)) :visibility
+    ;; preview_display is set to false by sync for fields that shouldn't have FieldValues
+    ;; (e.g. long text fields, JSON columns, auto-cruft columns). Defaults to true if not provided.
+    (false? preview-display)                                             :preview-off
+    (or (isa? (keyword base-type) :type/field-values-unsupported)
+        (= (keyword base-type) :type/*))                                 :type
+    (not (#{:list :auto-list} (keyword has-field-values)))               :filtering))
 
 (defn field-should-have-field-values?
   "Should this `field` be backed by a corresponding FieldValues object?"
@@ -279,19 +295,7 @@
       (recur (or (warehouse-schema.db/field-values-eligibility field-id)
                  (throw (ex-info (tru "Field {0} does not exist." field-id)
                                  {:field-id field-id, :status-code 404})))))
-    (let [{base-type        :base_type
-           visibility-type  :visibility_type
-           has-field-values :has_field_values
-           preview-display  :preview_display} field-or-field-id]
-      (boolean
-       (and
-        (not (contains? #{:retired :sensitive :hidden} (keyword visibility-type)))
-        ;; preview_display is set to false by sync for fields that shouldn't have FieldValues
-        ;; (e.g. long text fields, JSON columns, auto-cruft columns). Defaults to true if not provided.
-        (not (false? preview-display))
-        (not (isa? (keyword base-type) :type/field-values-unsupported))
-        (not (= (keyword base-type) :type/*))
-        (#{:list :auto-list} (keyword has-field-values)))))))
+    (nil? (field-values-ineligible-reason field-or-field-id))))
 
 (defn take-by-length
   "Like `take` but condition by the total length of elements.
@@ -339,6 +343,11 @@
     (map vector values human_readable_values)
     (map vector values)))
 
+(mu/defn scan-time :- ms/TemporalInstant
+  "The application database's current time, to pass to [[record-scans!]]."
+  []
+  (warehouse-schema.db/app-db-now))
+
 ;;; ---------------------------------------------- Advanced FieldValues ----------------------------------------------
 
 (defn advanced-field-values-expired?
@@ -354,15 +363,15 @@
   nil)
 
 (defenterprise hash-input-for-impersonation
-  "Return a hash-key that will be used for impersonated fieldvalues."
+  "Return a hash-key that will be used for impersonated fieldvalues of a Field of the Database with `_database-id`."
   metabase-enterprise.impersonation.driver
-  [_field]
+  [_database-id]
   nil)
 
 (defenterprise hash-input-for-database-routing
-  "Returns a hash input that will be used for fields subject to database routing"
+  "Returns a hash input that will be used for fields of the Database with `_database-id` subject to database routing."
   metabase-enterprise.database-routing.models
-  [_field]
+  [_database-id]
   nil)
 
 (defn hash-input-for-linked-filters
@@ -372,6 +381,9 @@
     {:constraints constraints}))
 
 ;;; ------------------------------------------------------ CRUD ------------------------------------------------------
+
+(declare create-field-values! delete-field-values! ids-of-fields find-or-create-full-field-values! record-scans!
+         touch-field-values! update-field-values!)
 
 (defn limit-values
   "Dedup, sort, and apply the `*total-max-length*` character cap to a sequence of scalar `values`.
@@ -442,7 +454,7 @@
                                      (mapcat rest)
                                      (map :id))]
     (when (seq to-delete-fv-ids)
-      (warehouse-schema.db/delete-field-values! to-delete-fv-ids))
+      (delete-field-values! to-delete-fv-ids))
     (update-vals fvs-grouped-by-field-id first)))
 
 (defn- get-latest-field-values
@@ -460,35 +472,26 @@
   [field-id]
   (get-latest-field-values field-id :full nil))
 
-(def ^:private fv-select-batch-size
-  "Chunk size when fetching FieldValues by `field_id [:in …]`.
-  Wide tables can have thousands of list-eligible fields, and batching keeps each app-DB `IN (…)` clause bounded."
-  500)
-
 (defn batched-get-latest-full-field-values
   "Batched version of [[get-latest-full-field-values]] .
   Takes a list of field-ids and returns a map of field-id -> full FieldValues.
   This may implicitly delete shadowed entries in the database, see [[delete-duplicates-and-return-latest!]]"
   [field-ids]
-  (delete-duplicates-and-return-latest!
-   (when (seq field-ids)
-     (mapcat (fn [batch]
-               (warehouse-schema.db/full-field-values-for-fields batch))
-             (partition-all fv-select-batch-size field-ids)))))
+  (delete-duplicates-and-return-latest! (warehouse-schema.db/full-field-values-for-fields (vec field-ids))))
 
-(defn persist-field-values!
-  "Persist raw distinct values for a single field. Caller passes raw values fetched from the
-  warehouse; this function applies the in-memory cap via `limit-values`, detects whether the
-  warehouse-side row LIMIT fired (by counting raw values against `*distinct-limit*`), and
-  combines both signals into `:has_more_values`. Compares the result against `existing-fv` and
-  creates / updates / skips / deletes as appropriate. Returns one of `::fv-skipped`,
-  `::fv-updated`, `::fv-created`, or `::fv-deleted`.
+(mu/defn fields-last-used-at :- [:map-of ::lib.schema.id/field ms/TemporalInstant]
+  "The latest `last_used_at` of any FieldValues of the Field of each of `field-values` not used within
+  [[active-field-values-cutoff]], by Field id, for [[inactive?]]."
+  [field-values :- [:sequential [:map [:field_id ::lib.schema.id/field]]]]
+  (warehouse-schema.db/field-values-last-used-at-by-field
+   (into [] (comp (remove (comp used-recently? :last_used_at)) (map :field_id)) field-values)))
 
-  - `existing-fv`: the current FieldValues row for this field, or `nil` if none exists.
-  - `raw-values`: raw distinct values from the warehouse (no pre-capping required).
-
-  Note that this only persists *Full* FieldValues. Advanced FieldValues for the same field are
-  deleted as a side effect of `clear-field-values-for-field!` when the capped value set is empty."
+(defn field-values-change
+  "What persisting `raw-values`, the raw distinct values of one Field from the warehouse, changes against
+  `existing-fv`, its full FieldValues or nil: `{:result r}` with `r` one of `::fv-skipped`, `::fv-updated`,
+  `::fv-created` or `::fv-deleted`, and the `:delete` Field id, `:create` row or `:update` row that
+  [[save-field-values-changes!]] writes. A change that keeps a list also says with `:too-large?` whether the Field
+  has more values than the list holds."
   [field existing-fv raw-values]
   (let [field-name      (or (:name field) (:id field))
         row-cap-hit?    (>= (count raw-values) *distinct-limit*)
@@ -497,55 +500,100 @@
         has-more-values (boolean (or row-cap-hit? char-cap-hit?))]
     (cond
       (empty? values)
-      (do
-        (clear-field-values-for-field! field)
-        ::fv-deleted)
+      {:result ::fv-deleted
+       :delete (u/the-id field)}
 
-      ;; if FieldValues object doesn't exist create one
       (nil? existing-fv)
       (do
         (log/debugf "Storing FieldValues for Field %s..." field-name)
-        (warehouse-schema.db/find-or-insert-full-field-values! (u/the-id field) has-more-values values)
-        ::fv-created)
+        {:result     ::fv-created
+         :too-large? has-more-values
+         :create {:field_id              (u/the-id field)
+                  :type                  :full
+                  :has_more_values       has-more-values
+                  :values                values
+                  :human_readable_values nil}})
 
-      ;; if existing FieldValues won't change, skip it
       (and (= (:values existing-fv) values)
            (= (:has_more_values existing-fv) has-more-values))
       (do
         (log/debugf "FieldValues for Field %s remain unchanged. Skipping..." field-name)
-        ::fv-skipped)
+        {:result ::fv-skipped, :too-large? has-more-values})
 
-      ;; otherwise the FieldValues object already exists; update values in it
       :else
       (do
         (log/debugf "Storing updated FieldValues for Field %s..." field-name)
-        (warehouse-schema.db/update-field-values! (u/the-id existing-fv)
-                                                  (m/remove-vals nil?
-                                                                 {:has_more_values       has-more-values
-                                                                  :values                values
-                                                                  :human_readable_values (fixup-human-readable-values existing-fv values)}))
-        ::fv-updated))))
+        {:result     ::fv-updated
+         :too-large? has-more-values
+         :update (assoc (m/remove-vals nil?
+                                       {:has_more_values       has-more-values
+                                        :values                values
+                                        :human_readable_values (fixup-human-readable-values existing-fv values)})
+                        :id (u/the-id existing-fv))}))))
+
+(defn- create-full-field-values!
+  "Insert the full FieldValues `rows` of Fields that have none by now in one transaction, or one Field at a time with
+  [[find-or-create-full-field-values!]] when a concurrent insert stored some first."
+  [rows]
+  (let [stored (into #{}
+                     (map :field_id)
+                     (warehouse-schema.db/full-field-values-by-field [:model/FieldValues :field_id]
+                                                                     (into #{} (map :field_id) rows)))
+        rows   (into [] (remove (comp stored :field_id)) rows)]
+    (when (seq rows)
+      (try
+        (create-field-values! rows)
+        (catch Exception e
+          (when-not (sql-errors/duplicate-key? e)
+            (throw e))
+          (doseq [{:keys [field_id has_more_values values]} rows]
+            (find-or-create-full-field-values! field_id has_more_values values)))))))
+
+(defn save-field-values-changes!
+  "Write `changes`, each what [[field-values-change]] returns for a Field, with one delete call, one insert call and
+  one update call."
+  [changes]
+  (let [deletes (into [] (keep :delete) changes)
+        creates (into [] (keep :create) changes)
+        updates (into [] (keep :update) changes)]
+    (when (seq deletes)
+      (delete-field-values! (ids-of-fields deletes)))
+    (when (seq creates)
+      (create-full-field-values! creates))
+    (when (seq updates)
+      (update-field-values! updates))
+    nil))
+
+(defn persist-field-values!
+  "Write what [[field-values-change]] returns for `field`, `existing-fv` and `raw-values`, and return its `:result`."
+  [field existing-fv raw-values]
+  (let [change (field-values-change field existing-fv raw-values)]
+    (save-field-values-changes! [change])
+    (:result change)))
 
 (defn create-or-update-full-field-values!
   "Create or update the full FieldValues object for `field`. If the FieldValues object already
   exists, then update values for it; otherwise create a new FieldValues object with the newly
-  fetched values. Returns whether the field values were created / updated / deleted as a result
-  of this call, or `::fv-fetch-failed` if the warehouse scan failed and nothing was changed.
+  fetched values, and record the read with [[record-scans!]]. Returns whether the field values were created /
+  updated / deleted as a result of this call, or `::fv-fetch-failed` if the warehouse scan failed and nothing was
+  changed.
 
   Note that if the full FieldValues are create / updated / deleted, it'll delete all the
   Advanced FieldValues of the same `field`."
   [field & {:keys [field-values]}]
   (if (field-should-have-field-values? field)
-    (let [existing-fv (or field-values (get-latest-full-field-values (u/the-id field)))]
+    (let [existing-fv (or field-values (get-latest-full-field-values (u/the-id field)))
+          scanned-at  (scan-time)]
       ;; `distinct-values` returns nil when the warehouse scan failed, which is not the same as a
       ;; field that genuinely has no values: persisting it would read as "empty" and delete the
       ;; values we already have. Leave whatever is cached in place instead.
       (if-let [{rows :values} (database-routing/with-anonymous-router-access (distinct-values field))]
         ;; rows are 1-tuples — unwrap for storage.
-        (persist-field-values! field existing-fv (seq (map first rows)))
+        (u/prog1 (persist-field-values! field existing-fv (seq (map first rows)))
+          (record-scans! [(u/the-id field)] scanned-at))
         ::fv-fetch-failed))
     (do
-      (clear-field-values-for-field! field)
+      (delete-field-values! (ids-of-fields [(u/the-id field)]))
       ::fv-deleted)))
 
 (def ^:private in-flight-fetches
@@ -700,30 +748,239 @@
 
              (do
                (when existing
-                 (warehouse-schema.db/touch-field-values! (:id existing)))
+                 (touch-field-values! existing))
                (get-latest-full-field-values field-id)))))
         (do
-          (warehouse-schema.db/touch-field-values! (:id existing))
+          (touch-field-values! existing)
           existing)))))
 
-;;; ----------------------------------------------------- Specs ------------------------------------------------------
+;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
-(defmethod events/spec :model/FieldValues
-  [_model]
-  {:create :event/field-values-create
-   :update :event/field-values-update
-   :delete :event/field-values-delete})
+(mu/defn record-scans! :- :nil
+  "Set `last_scanned_at` to `scanned-at` on the full FieldValues of the Fields with `field-ids`, to record that a scan
+  read their values from the warehouse. Pass a `scanned-at` from [[scan-time]] taken before the read, so that a use of
+  a list during the read is later than its `last_scanned_at`. Changes neither the values nor `updated_at`, and
+  publishes no update event."
+  [field-ids  :- [:sequential ::lib.schema.id/field]
+   scanned-at :- ms/TemporalInstant]
+  (warehouse-schema.db/stamp-full-field-values-scanned! field-ids scanned-at)
+  nil)
+
+(mu/defn delete-field-values! :- :nil
+  "Delete the FieldValues with `ids` in one transaction, publishing their delete event."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/delete-batched! :model/FieldValues ids
+                       {:before-delete #(events/publish-event! :event/field-values-delete (events/delete-event %))}))
+
+(mu/defn ids-of-fields :- [:sequential ms/PositiveInt]
+  "The ids of every FieldValues of the Fields with `field-ids`."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (warehouse-schema.db/field-values-ids-of-fields field-ids))
+
+(mu/defn ids-of-tables :- [:sequential ms/PositiveInt]
+  "The ids of the FieldValues of the Fields of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (warehouse-schema.db/field-values-ids-of-tables table-ids))
+
+(mu/defn ids-of-database :- [:sequential ms/PositiveInt]
+  "The ids of the FieldValues of every Field of the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (warehouse-schema.db/field-values-ids-of-database database-id))
+
+(mu/defn advanced-ids-of-fields :- [:sequential ms/PositiveInt]
+  "The ids of the advanced FieldValues of the Fields with `field-ids`, which their full FieldValues replace."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (warehouse-schema.db/field-values-ids-of-types field-ids advanced-field-values-types))
+
+(mu/defn ids-by-field :- [:map-of ::lib.schema.id/field [:sequential ms/PositiveInt]]
+  "The ids of the FieldValues of each of the Fields with `field-ids` that has any, by Field id."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (-> (group-by :field_id (when (seq field-ids)
+                            (warehouse-schema.db/field-values-ids-and-field-ids field-ids)))
+      (update-vals #(mapv :id %))))
+
+(mu/defn expired-advanced-ids-of-database :- [:sequential ms/PositiveInt]
+  "The ids of the advanced FieldValues older than [[advanced-field-values-max-age]] of the active, normal-visibility
+  Fields of the synced Tables of the Database with `database-id`."
+  [database-id :- ::lib.schema.id/database]
+  (warehouse-schema.db/expired-field-values-ids-of-database database-id
+                                                            advanced-field-values-types
+                                                            (t/as advanced-field-values-max-age :days)))
+
+(defn- clear-advanced-field-values-for-fields!
+  "Delete the advanced FieldValues of the Fields with `field-ids`, which their full FieldValues replace."
+  [field-ids]
+  (delete-field-values! (advanced-ids-of-fields (vec field-ids))))
+
+(defn- clear-replaced-advanced-values!
+  "Delete the advanced FieldValues of the Fields that the new FieldValues `rows` give full values, which those replace,
+  and return `rows`."
+  [rows]
+  (clear-advanced-field-values-for-fields!
+   (into #{} (comp (filter #(= :full (keyword (or (:type %) :full)))) (map :field_id)) rows))
+  rows)
+
+(mu/defn create-field-values! :- [:sequential ::warehouse-schema.schema/field-values]
+  "Insert the FieldValues `rows` in one transaction, publishing their create event, and return the inserted FieldValues,
+  deleting first the advanced FieldValues of the Fields that get full ones."
+  [rows :- [:sequential ::warehouse-schema.schema/field-values.create]]
+  (mdb/create-batched! :model/FieldValues rows
+                       {:before-create clear-replaced-advanced-values!
+                        :after-create  #(events/publish-event! :event/field-values-create (events/create-event %))}))
+
+(defn- without-unchanged-identity
+  "`row` without the `type` and `hash_key` that `stored`, the row it updates, already holds."
+  [row stored]
+  (cond-> row
+    (= (some-> (:type row) keyword) (:type stored)) (dissoc :type)
+    (= (:hash_key row) (:hash_key stored))         (dissoc :hash_key)))
+
+(defn- changed-full-values-field-ids
+  "The ids of the Fields whose full FieldValues, among the `id->stored` ones, `updates` give other values."
+  [updates id->stored]
+  (into #{}
+        (keep (fn [{:keys [id] :as row}]
+                (let [{:keys [type values field_id]} (id->stored id)]
+                  (when (and (= :full type) (contains? row :values) (not= values (:values row)))
+                    field_id))))
+        updates))
+
+(defn- prepare-field-values-updates!
+  "The `updates` of the `id->stored` FieldValues that exist, with a keyword `:type`, after deleting the advanced
+  FieldValues of the Fields whose full values they change."
+  [updates id->stored]
+  (let [updates (into []
+                      (comp (filter #(contains? id->stored (:id %)))
+                            (map #(cond-> % (:type %) (update :type keyword))))
+                      updates)]
+    (clear-advanced-field-values-for-fields! (changed-full-values-field-ids updates id->stored))
+    updates))
+
+(defn- publish-field-values-updates!
+  "Publish the update event of `updates` over the `id->stored` FieldValues, without the `type` and `hash_key` their
+  stored rows already hold, when there are any."
+  [updates id->stored _id->updated]
+  (when (seq updates)
+    (events/publish-event! :event/field-values-update
+                           (events/update-event id->stored
+                                                (mapv #(without-unchanged-identity % (id->stored (:id %))) updates)))))
+
+(mu/defn update-field-values! :- :nil
+  "Apply `updates`, each the `:id` of a FieldValues and the columns to change, in one transaction, publishing their
+  update event, deleting first the advanced FieldValues of the Fields whose full values change."
+  [updates :- [:sequential ::warehouse-schema.schema/field-values.update]]
+  (mdb/update-batched! :model/FieldValues updates
+                       {:before-update prepare-field-values-updates!
+                        :after-update  publish-field-values-updates!}))
+
+(defn- insert-unless-concurrent!
+  "Insert the FieldValues `row` and return the inserted instance, or nil when a concurrent insert stored it first."
+  [row]
+  (try
+    (warehouse-schema.db/insert-field-values-row! row)
+    (catch Exception e
+      (when-not (sql-errors/duplicate-key? e)
+        (throw e)))))
+
+(mu/defn find-or-create-full-field-values! :- ::warehouse-schema.schema/field-values
+  "The full FieldValues of the Field with `field-id`, creating one with `has-more-values`, `values` and no
+  human-readable values, which deletes its advanced FieldValues, when it has none."
+  [field-id        :- ::lib.schema.id/field
+   has-more-values :- :boolean
+   values          :- [:maybe ms/FieldValues]]
+  (t2/with-transaction [_conn]
+    (or (warehouse-schema.db/full-field-values field-id)
+        (let [row {:field_id              field-id
+                   :type                  :full
+                   :has_more_values       has-more-values
+                   :values                values
+                   :human_readable_values nil}]
+          (clear-advanced-field-values-for-fields! [field-id])
+          (u/prog1 (or (insert-unless-concurrent! row)
+                       (warehouse-schema.db/full-field-values field-id)
+                       (warehouse-schema.db/insert-field-values-row! row))
+            (events/publish-event! :event/field-values-create (events/create-event [<>])))))))
+
+(defn- update-or-insert-full-field-values!
+  "Apply `changes` to the `stored` full FieldValues of the Field with `field-id`, or insert them when there are none,
+  deleting its advanced FieldValues first when its values change, returning `{:stored s}` or `{:inserted s}`; a lost
+  race re-reads and goes once more, `retried?` then letting a failure through."
+  [field-id stored changes retried?]
+  (when (or (nil? stored) (not= (:values stored) (:values changes)))
+    (clear-advanced-field-values-for-fields! [field-id]))
+  (if stored
+    (do (warehouse-schema.db/update-field-values! [(assoc changes :id (:id stored))])
+        {:stored stored})
+    (let [row (assoc changes :field_id field-id :type :full)]
+      (if retried?
+        {:inserted (warehouse-schema.db/insert-field-values-row! row)}
+        (if-let [inserted (insert-unless-concurrent! row)]
+          {:inserted inserted}
+          (update-or-insert-full-field-values! field-id (warehouse-schema.db/full-field-values field-id) changes true))))))
+
+(mu/defn update-or-create-full-field-values! :- :int
+  "Set the values and human-readable values of the full FieldValues of the Field with `field-id`, creating it when it
+  has none, and return its id; new values delete the advanced FieldValues of the Field."
+  [field-id              :- ::lib.schema.id/field
+   values                :- [:maybe ms/FieldValues]
+   human-readable-values :- [:maybe ms/FieldValues]]
+  (t2/with-transaction [_conn]
+    (let [changes                   {:values                values
+                                     :human_readable_values human-readable-values}
+          {:keys [stored inserted]} (update-or-insert-full-field-values!
+                                     field-id (warehouse-schema.db/full-field-values field-id) changes false)]
+      (if stored
+        (events/publish-event! :event/field-values-update
+                               (events/update-event {(:id stored) stored} [(assoc changes :id (:id stored))]))
+        (events/publish-event! :event/field-values-create (events/create-event [inserted])))
+      (:id (or stored inserted)))))
+
+(mu/defn create-advanced-field-values! :- [:maybe ::warehouse-schema.schema/field-values]
+  "Create the advanced FieldValues `row` of a Field and `:hash_key`, which the caller computed after finding none, and
+  return it, or the one another thread created meanwhile."
+  [{:keys [field_id hash_key] :as row} :- ::warehouse-schema.schema/field-values.create]
+  (t2/with-transaction [_conn]
+    (or (warehouse-schema.db/advanced-field-values field_id hash_key)
+        (let [row (assoc row :type :advanced)]
+          (u/prog1 (or (insert-unless-concurrent! row)
+                       (warehouse-schema.db/advanced-field-values field_id hash_key)
+                       (warehouse-schema.db/insert-field-values-row! row))
+            (events/publish-event! :event/field-values-create (events/create-event [<>])))))))
+
+(mu/defn touch-field-values!
+  "Stamp `last_used_at` on `field-values`, the FieldValues as the caller read them, so sync keeps them up to date, in
+  one statement."
+  [field-values :- [:map [:id ms/PositiveInt]]]
+  (t2/with-transaction [_conn]
+    (u/prog1 (warehouse-schema.db/touch-field-values! (:id field-values))
+      (when (pos? <>)
+        (events/publish-event! :event/field-values-update
+                               (events/update-event {(:id field-values) (t2/instance :model/FieldValues field-values)}
+                                                    [{:id (:id field-values) :last_used_at [:now]}]))))))
+
+;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/FieldValues [_model]
   {:skip? false})
 
+(defn- loaded-entities
+  "The FieldValues `entities` an import loads, all but the advanced ones that older exports hold: they cache the values
+  one context sees, keyed by a hash that means nothing on another instance, and are rebuilt on demand."
+  [entities]
+  (filterv #(not (advanced-field-values-types (keyword (:type %)))) entities))
+
 (defmethod serialization/spec :model/FieldValues [_]
-  {:schema        ::warehouse-schema.schema/external-field-values
-   :identity      [:field_id :type]
-   :copy          [:type :values :human_readable_values :has_more_values :hash_key]
-   :skip          [:last_used_at]
-   :transform     {:field_id serialization/field-transform}
-   :defaults      {:has_more_values false}
-   :storage-paths warehouse-schema.serialization/field-values-storage-paths
-   :before-load   warehouse-schema.serialization/field-values-before-load
-   :rows-by-refs  serialization/field-values-rows-by-refs})
+  {:schema              ::warehouse-schema.schema/external-field-values
+   :identity            [:field_id :type]
+   :entity-ref          warehouse-schema.serialization/field-values-entity-ref
+   :copy                [:type :values :human_readable_values :has_more_values :hash_key]
+   :skip                [:last_used_at :last_scanned_at]
+   :transform           {:field_id serialization/field-transform}
+   :defaults            {:has_more_values false}
+   :storage-paths       warehouse-schema.serialization/field-values-storage-paths
+   :import-dependencies warehouse-schema.serialization/field-values-import-dependencies
+   :loaded-entities     loaded-entities
+   :insert!             create-field-values!
+   :update!             #(do (update-field-values! %) %)
+   :delete!             delete-field-values!
+   :rows-by-refs        serialization/field-values-rows-by-refs})

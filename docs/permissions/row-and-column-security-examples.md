@@ -26,7 +26,7 @@ The examples below use the Sample database included with Metabase. Here's the ba
 
 4. **Add a user attribute to the account**: We'll add a user attribute to Cloyd's account. Since we want to be able to filter the data by user ID, we'll grab Cloyd's ID from the Sample database's `People` table and add the ID as a [user attribute](../people-and-groups/managing.md#adding-a-user-attribute): `user_id: 2499` (`2499` is Mr. Beer's ID in the Sample database).
 
-![User details](images/edit-user-details.png)
+![User details](https://cdn.metabase.com/docs/3cb03af0cea809ea93817978b3b4276b5c63942d4b46d51f181b90b5fb6bf86f/edit-user-details.png)
 
 5. **Add Mr. Beer to the Customers group**: See [adding people to groups](../people-and-groups/managing.md#adding-people-to-groups).
 
@@ -42,11 +42,11 @@ In this example, we’ll secure our `Orders` table so that anyone in our Custome
 
 3. **Add row and column security to the Orders and People tables**. Here, we'll set the View data permissions on the `Orders` and `People` tables to "Row and column security". And since we want people to self-serve their data (by asking questions, creating dashboards, etc.), we'll also set their [Create queries](../permissions/data.md#create-queries-permissions) permission to "Query builder only."
 
-![Set row and column security](./images/apply-row-and-column-security.png)
+![Set row and column security](https://cdn.metabase.com/docs/fe723a066bfd49e50b2a9d24f1e46a466d1774e68ff42a12fa49f185a8fbc2b4/apply-row-and-column-security.png)
 
 4. **Filter by a column for each table.** For each table, Metabase will ask us "How do you want to filter this table?". In each case, we'll keep the default selection: "Filter by a column in the table." For the `Orders` table, we'll filter by the `User ID` column, which we'll set equal to the `user_id` attribute for people in the Customers group.
 
-![Select user attribute](images/select-user-attribute.png)
+![Select user attribute](https://cdn.metabase.com/docs/0ab3a67aaa80c7b7a19773fca5b3792532442e19150818a7df4567f2a15e4062/select-user-attribute.png)
 
 For the `People` table, we'll filter by the `ID` column, which we'll set equal to that same `user_id` attribute.
 
@@ -76,7 +76,7 @@ You can:
 
 In this example, we have a table called `People` that we want to trim down so that Mr. Beer and other Customers can view any row, but only some columns.
 
-![Original People table](images/advanced-example-1-people-table.png)
+![Original People table](https://cdn.metabase.com/docs/e428296766f1228ca6571673147c515703908a37233b5214697b84f8b2625e54/advanced-example-1-people-table.png)
 
 1. **Create a query that limits the columns in the People table.** Using the native/SQL editor, we'll write a query that only returns the columns in that table that we _do_ want our Customers group to see, like this:
 
@@ -92,13 +92,13 @@ FROM
 
 Here are the results:
 
-![Filtering question](images/filtering-question.png)
+![Filtering question](https://cdn.metabase.com/docs/e4f31740b8c1f541c6de4010fc597ca819abe80ce0b25831fd0d3526ac14366d/filtering-question.png)
 
 We'll call this question "Filtered people table". Save it to the "Admins collection" you created in the setup (or any collection that only Admins have access to).
 
 2. **Use a SQL question to create a custom view for this table**: We'll go to the Permissions section and grant this group row and column security to this table. This time we'll select the second option, "Use a saved question to create a custom view for this table", and select the question we just created ("Filtered people table"), like so:
 
-![Using a question to create a custom view](images/question-modal.png)
+![Using a question to create a custom view](https://cdn.metabase.com/docs/1d12ed5f813c31e1bf793186a14f82ceacbc258a9542744f1081bc5305282d22/question-modal.png)
 
 3. **Save changes**, lest our toil matter not.
 
@@ -138,7 +138,7 @@ Save it to the "Admins collection" you created in the setup (or any collection t
 
 4. **Verify the permissions are working**: Now, when we log in as Mr. Beer and look at the `Orders` table, Mr. Beer will only see the columns we included in the filtering question, and the rows are filtered as specified by the variable in the question's `WHERE` clause:
 
-![Results](images/advanced-example-2-results.png)
+![Results](https://cdn.metabase.com/docs/b0de0fe7fff4d6c84fa4bc25b937f602018e92178eb3d95017715791ea760cca/advanced-example-2-results.png)
 
 ## Further reading
 

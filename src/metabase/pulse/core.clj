@@ -3,15 +3,21 @@
 
   This namespace is deprecated, soon everything will be migrated to notifications."
   (:require
+   [metabase.pulse.db]
    [metabase.pulse.models.pulse]
+   [metabase.pulse.schema]
    [metabase.pulse.update-alerts]
    [potemkin :as p]))
 
 (comment
+  metabase.pulse.db/keep-me
   metabase.pulse.models.pulse/keep-me
+  metabase.pulse.schema/keep-me
   metabase.pulse.update-alerts/keep-me)
 
 (p/import-vars
+ [metabase.pulse.db
+  dashboard-subscription-count-for-channel]
  [metabase.pulse.models.pulse
   card->ref
   maybe-filter-pulse-recipients
@@ -19,8 +25,11 @@
   retrieve-alert
   retrieve-alerts-for-cards
   retrieve-pulse
-  update-pulse!]
+  retrieve-pulses
+  update-pulse!
+  update-pulses!]
+ [metabase.pulse.schema
+  pulse-channel-cron-string]
  [metabase.pulse.update-alerts
-  delete-alerts-if-card-changed!
-  alerts-of-card-being-changed
+  card-change-invalidates-alerts?
   notify-alerts-deleted!])

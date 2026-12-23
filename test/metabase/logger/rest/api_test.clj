@@ -1,9 +1,11 @@
 (ns metabase.logger.rest.api-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.logger.core :as logger]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -17,6 +19,29 @@
           (is (pos? (count logs)) "No logs returned from `logger/logs`")
           (is (some (comp #(re-find (re-pattern message) %) :msg) logs)
               "Recent message not found in `logger/logs`"))))))
+
+(deftest logs-context-test
+  (testing "Each event has the log context that Metabase set, without the mb- prefix"
+    (let [marker (str "logs-context-test " (random-uuid))]
+      (mt/with-log-level :warn
+        (log/with-thread-context {:db-id 42, :db-name "Toucans"}
+          (log/warn marker))
+        (is (=? {:context {:db-id "42", :db-name "Toucans"}}
+                (some #(when (= marker (:msg %)) %)
+                      (mt/user-http-request :crowberto :get 200 "logger/logs"))))))))
+
+(deftest logs-returns-the-newest-250-test
+  (testing "The response holds only the newest 250 buffered events, though the buffer keeps more"
+    (let [marker (str "logs-returns-the-newest-250-test " (random-uuid))]
+      (mt/with-log-level :warn
+        (dotimes [i 300]
+          (log/warn marker i))
+        (let [logs    (mt/user-http-request :crowberto :get 200 "logger/logs")
+              ;; other threads can log too, so check only the events of this test
+              mine    (filterv #(str/starts-with? (str (:msg %)) marker) logs)]
+          (is (= 250 (count logs)))
+          (is (= (str marker " 299") (:msg (first mine))))
+          (is (not-any? #(= (str marker " 49") (:msg %)) logs)))))))
 
 (deftest ^:parallel logs-permissions-test
   (testing "GET /api/logger/logs"
@@ -79,7 +104,7 @@
         (is (nil? (logger/exact-ns-logger fatal-ns)))
         (is (= :trace (logger/ns-log-level other-ns))))
       (testing "the override is automatically undone when the timeout is reached"
-        (let [limit (+ (System/currentTimeMillis) timeout-ms 5000)]
+        (let [limit (u/deadline-in (+ timeout-ms 5000))]
           (loop []
             (cond
               (nil? (logger/exact-ns-logger other-ns))
@@ -87,7 +112,7 @@
                 (is (= :info (logger/ns-log-level trace-ns)))
                 (is (nil? (logger/exact-ns-logger fatal-ns))))
 
-              (< (System/currentTimeMillis) limit)
+              (not (u/deadline-passed? limit))
               (recur)
 
               :else

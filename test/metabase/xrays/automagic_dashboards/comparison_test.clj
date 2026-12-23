@@ -7,6 +7,7 @@
    [metabase.xrays.api.automagic-dashboards :as api.automagic-dashboards]
    [metabase.xrays.automagic-dashboards.comparison :as c]
    [metabase.xrays.automagic-dashboards.core :as magic]
+   [metabase.xrays.automagic-dashboards.populate :as populate]
    [metabase.xrays.test-util.automagic-dashboards :refer [with-rollback-only-transaction]]
    [toucan2.core :as t2]))
 
@@ -70,3 +71,21 @@
     (mt/with-test-user :rasta
       (with-rollback-only-transaction
         (is (some? (test-comparison (t2/select-one :model/Table :id (mt/id :venues)) (t2/select-one :model/Card :id card-id))))))))
+
+(deftest ^:parallel section-headers-span-full-width-test
+  (testing "Section headers span the grid so left and right charts below them stay on one row (#70815)"
+    (mt/with-temp [:model/Segment {segment-id :id} @segment]
+      (mt/with-test-user :rasta
+        (with-rollback-only-transaction
+          (let [table     (t2/select-one :model/Table :id (mt/id :venues))
+                dashcards (-> table
+                              (magic/automagic-analysis {})
+                              (c/comparison-dashboard table (t2/select-one :model/Segment :id segment-id) {})
+                              :dashcards)
+                headers   (filter #(and (nil? (:card %)) (pos? (:row %))) dashcards)]
+            (is (seq headers))
+            (is (every? #(and (zero? (:col %)) (= populate/grid-width (:size_x %))) headers))
+            (is (empty? (for [header headers
+                              other  dashcards
+                              :when  (and (not= header other) (= (:row header) (:row other)))]
+                          other)))))))))

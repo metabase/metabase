@@ -410,7 +410,7 @@
           (driver/run-transform! :h2 transform-details nil)
           (is (= [:drop-table! :compile-transform :execute-raw-queries!] @calls)))))))
 
-(deftest python-transform-replace-strategy-test
+(deftest ^:parallel python-transform-replace-strategy-test
   (testing "A driver whose Python transforms can't replace a table atomically acknowledges how they do it instead"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/python)
       (let [supports?    #(driver/database-supports? driver/*driver* % (mt/db))

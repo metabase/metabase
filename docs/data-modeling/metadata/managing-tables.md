@@ -11,7 +11,7 @@ redirect_from:
 
 _Data Studio > Connected data_
 
-![Connected data](../images/data-structure.png)
+![Connected data](https://cdn.metabase.com/docs/34b0724eb844d5895d14dc7ff926480a9cf525599fe869e6d4e08f588d506621/data-structure.png)
 
 You can manage table settings and metadata to make it easier for people to work with your data in **Data Studio > Connected data**.
 
@@ -42,7 +42,7 @@ You can set [table attributes](#table-attributes), [edit metadata](#table-and-fi
 
 _Data Studio > Connected data > Details_
 
-![Publishing a table from Connected data](../images/data-structure-publish.png)
+![Publishing a table from Connected data](https://cdn.metabase.com/docs/ba135da232363e2036bbe3b68c8b0ca4fe4feadc72c97bbeab33659336492941/data-structure-publish.png)
 
 {% include plans-blockquote.html feature="Publishing tables to the Library" %}
 
