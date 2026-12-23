@@ -186,11 +186,15 @@
     table, or an inactive one, the test can be `refused`, or the output can lack the column. A card that the subject
     uses makes the test `refused` too when its result metadata names such a column and also a table that an archive
     transform writes.
-  - Archive content that a subject uses but that does not import makes its test `refused`, with the import's
-    message. Archive content that no subject uses does not affect the results.
+  - Archive content that a subject uses but that does not import makes its test `refused`, with the import's message.
+    An import can also refuse a card for its dashboard or collection, such as a card that is not archived in one that
+    is. The run does not check that, so such a test can pass. Archive content that no subject uses does not affect the
+    results.
   - A segment or measure on a table that neither this instance nor an archive transform has makes the test of a
     subject whose own query names it an `error`, as a table that the query names would. A test whose subject uses it
     through a card is `refused`.
+  - A test of a segment or measure on a table that only an archive transform writes can pass here. Right after the
+    import it is `refused` as a saved test, since the table is inactive until this instance has it.
 
   The response has one result per test file, sorted by `file`, then one per entity id of `tests` that no test file
   has. A result's `status` is `passed` or `failed` when the test ran. It is `refused` when the run was refused for a
@@ -220,15 +224,17 @@
     memory, and `health` reports which the tests caught, with a diff per mutant and the catch rate. A transform whose
     tests did not all pass, or whose query is not SQL, gets the reason instead. Cards, segments and measures get no
     health entry. No bug is planted inside a recursive `WITH`. The database stops a mutant's run of a test after ten
-    times the longest run on the unchanged SQL, at least 5 and at most 30 seconds, and the mutant is `invalid`. After
-    two such mutants no more are planted, unless none was left, and the transform gets the reason `time-budget`. The
-    run on the unchanged SQL, as Metabase's parser writes it, is stopped after 30 seconds, and the transform then gets
-    the reason `control-not-green`. On a database whose driver takes no statement timeout, which is ClickHouse, no bug
-    is planted, and the reason is `mutants-failed`. Health starts no run after the first 240 seconds of the request; a
-    transform not measured by then gets the reason `time-budget` too. A run in flight then finishes, and nothing limits
-    the tests' own runs but the query timeout of each statement, so the response can still come after a client's
-    290-second deadline, and that client gets no result. With `health=true`, a 200 response without `health` comes from
-    a server that does not know the parameter."
+    times the longest run on the unchanged SQL, at least 5 and at most 30 seconds, and the mutant is `invalid`, unless
+    a test caught it. After two mutants with a run that reached the limit and caught nothing itself, no more are
+    planted, unless none was left, and the transform gets the reason `time-budget`. The run on the unchanged SQL, as
+    Metabase's parser writes it, is stopped after 30 seconds, and the transform then gets the reason
+    `control-not-green`. A run executes the SQL twice, so a query that takes half the limit can reach it. On a database
+    whose driver takes no statement timeout, which is ClickHouse, no bug is planted, and the reason is
+    `mutants-failed`. Health starts no run after the first 240 seconds of the request; a transform not measured by then
+    gets the reason `time-budget` too. A run in flight then finishes, and nothing limits the tests' own runs but the
+    query timeout of each statement, so the response can still come after a client's 290-second deadline, and that
+    client gets no result. With `health=true`, a 200 response without `health` comes from a server that does not know
+    the parameter."
   {:multipart true}
   [_route-params
    _query-params
