@@ -17,7 +17,7 @@ Return:
 - `description`: required — a short description of what the query returns.
 - `visualization`: optional `{"chart_type": "bar"}` (sibling of `query`, never embedded inside it).
 - `show_chart`: offered only when you can read the results with `run_query`, and then required. Pass `true` when the user asked to see the data, a list or a chart. Pass `false` only for a query that you must build here but not show the user.
-- To read a query's values without showing it, pass the same `query` to `run_query` instead of building it here.
+- To read a query's values, pass the same `query` to `run_query` instead of building it here, with `chart` if the user should see it too.
 
 > The Slackbot variant of this tool has a different contract: `reasoning` is **required**, `title` is optional and there's no `description`; it uses `display` (a Slack-specific visualization-type enum) instead of `visualization`. See the Slackbot system prompt for its exact argument set.
 
