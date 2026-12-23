@@ -40,12 +40,13 @@ export const updateDraftValues = (
   editor: Editor,
   values: readonly unknown[],
   shouldCommit: boolean,
+  inputIndex?: number,
 ) => {
   const draft = findDraftAt(editor.state.selection.$from);
   if (!draft) {
     return;
   }
-  setDraftValues(editor, draft, values);
+  setDraftValues(editor, draft, values, inputIndex);
   if (shouldCommit) {
     commitDraftAtCaret(editor);
   }

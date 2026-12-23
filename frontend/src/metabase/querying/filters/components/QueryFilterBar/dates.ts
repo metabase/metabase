@@ -172,13 +172,75 @@ const getDateParts = (
     )
     .exhaustive();
 
+const PERIOD_UNITS = ["hour", "week", "month", "quarter", "year"];
+
+const isByPeriod = (
+  query: Lib.Query,
+  stageIndex: number,
+  filter: Lib.FilterClause,
+) => {
+  const [column] = Lib.expressionParts(query, stageIndex, filter).args;
+  const temporalUnit = Lib.isColumnMetadata(column)
+    ? Lib.temporalBucket(column)
+    : null;
+  return (
+    !!temporalUnit &&
+    PERIOD_UNITS.includes(
+      Lib.displayInfo(query, stageIndex, temporalUnit).shortName,
+    )
+  );
+};
+
+const getPeriodArgs = (
+  query: Lib.Query,
+  stageIndex: number,
+  column: Lib.ExpressionArg | Lib.ExpressionParts,
+  date: Lib.ExpressionArg | Lib.ExpressionParts,
+) =>
+  Lib.expressionParts(
+    query,
+    stageIndex,
+    Lib.expressionClause("=", [column, date]),
+  ).args;
+
+const expandPeriods = (
+  query: Lib.Query,
+  stageIndex: number,
+  filter: Lib.FilterClause,
+) => {
+  const [column, from, to] = Lib.expressionParts(
+    query,
+    stageIndex,
+    filter,
+  ).args;
+  const [, start] = getPeriodArgs(query, stageIndex, column, from);
+  const [, , end] = getPeriodArgs(query, stageIndex, column, to);
+  return Lib.expressionClause("between", [column, start, end]);
+};
+
+const readDateValue = (
+  query: Lib.Query,
+  stageIndex: number,
+  filter: Lib.FilterClause,
+) => {
+  const parts = Lib.specificDateFilterParts(query, stageIndex, filter);
+  const isPeriod = !!parts && isByPeriod(query, stageIndex, filter);
+  if (isPeriod && parts.operator !== "=" && parts.operator !== "between") {
+    return undefined;
+  }
+  const expandedFilter = isPeriod
+    ? expandPeriods(query, stageIndex, filter)
+    : filter;
+  return getDatePickerValue(query, stageIndex, expandedFilter);
+};
+
 /** Pill-displayable parts for a date filter */
 export const readDateParts = (
   query: Lib.Query,
   stageIndex: number,
   filter: Lib.FilterClause,
 ) => {
-  const value = getDatePickerValue(query, stageIndex, filter);
+  const value = readDateValue(query, stageIndex, filter);
   const column = Lib.filterParts(query, stageIndex, filter)?.column;
   if (!value || !column) {
     return undefined;

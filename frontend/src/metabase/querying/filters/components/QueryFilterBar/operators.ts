@@ -171,6 +171,12 @@ const orderRange = (key: string, args: FilterValue[]) => {
   return isReversed ? [end, start] : args;
 };
 
+export const isCaseSensitive = (
+  operator: string,
+  options: Lib.ExpressionOptions,
+) =>
+  PARTIAL_OPERATORS.includes(operator) && options["case-sensitive"] !== false;
+
 export const buildFilterClause = (
   column: Lib.ColumnMetadata,
   key: string,

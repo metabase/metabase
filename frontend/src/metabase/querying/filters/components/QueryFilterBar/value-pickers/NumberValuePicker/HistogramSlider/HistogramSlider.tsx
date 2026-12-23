@@ -14,7 +14,7 @@ type HistogramSliderProps = {
   histogram: Histogram;
   values: readonly number[];
   isBinSelected: (bin: Bin) => boolean;
-  onChange: (values: number[]) => void;
+  onChange: (values: number[], thumbIndex: number) => void;
   onChangeEnd: () => void;
 };
 
@@ -45,9 +45,10 @@ export const HistogramSlider = ({
   const { ref } = useMove<HTMLDivElement>(
     ({ x }) => {
       const value = clamp(roundToStep(min + x * (max - min), step), min, max);
-      const index = activeIndexRef.current ?? getNearestIndex(positions, value);
-      activeIndexRef.current = index;
-      onChange(moveThumb(positions, index, value));
+      const thumbIndex =
+        activeIndexRef.current ?? getNearestIndex(positions, value);
+      activeIndexRef.current = thumbIndex;
+      onChange(moveThumb(positions, thumbIndex, value), thumbIndex);
     },
     {
       // useMove delays onChange to the next frame, so on a quick click
@@ -61,8 +62,8 @@ export const HistogramSlider = ({
   );
 
   return (
-    <Box className={S.root}>
-      <Box className={S.histogram} aria-hidden>
+    <Box className={S.root} aria-hidden>
+      <Box className={S.histogram}>
         {getBins(histogram).map((bin, index) => (
           <Box
             key={index}
@@ -95,7 +96,7 @@ export const HistogramSlider = ({
           />
         ))}
       </Box>
-      <Box className={S.axis} aria-hidden>
+      <Box className={S.axis}>
         <span>{formatNumber(min, AXIS_FORMAT)}</span>
         <span>{formatNumber((min + max) / 2, AXIS_FORMAT)}</span>
         <span>{formatNumber(max, AXIS_FORMAT)}</span>
