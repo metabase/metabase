@@ -188,6 +188,8 @@
       "U&'d\\0061t'"
       "U&'d!0061t' UESCAPE '!'"
       "N'abc'"
+      ;; A number in Postgres, which the parser would write as a bit string.
+      "0x1F"
       ;; After a character outside the Basic Multilingual Plane.
       "'🐦', E'\\\\'"
       ;; The parser rewrites the formats that it knows.
@@ -219,6 +221,7 @@
       "mysql"      "SELECT GROUP_CONCAT(a) AS x, 'y' AS b FROM t"
       "SELECT GROUP_CONCAT(a SEPARATOR ',') AS x, 'y' AS b FROM t"
       "mysql"      "SELECT a AS \"Total\", 'y' AS b FROM t"        "SELECT a AS `Total`, 'y' AS b FROM t"
+      "mysql"      "SELECT a FROM \"v\" WHERE b = 'y'"          "SELECT a FROM `v` WHERE b = 'y'"
       "mysql"      "SELECT SPACE(3) AS x, 'y' AS b FROM t"        "SELECT REPEAT(' ', 3) AS x, 'y' AS b FROM t"
       "tsql"       "SELECT SPACE(3) AS x, 'y' AS b FROM t"        "SELECT REPLICATE(' ', 3) AS x, 'y' AS b FROM t"
       "tsql"       "SELECT FORMAT(d, '\"Month\" MM') AS x FROM t" "SELECT FORMAT(d, '\"Month\" MM') AS x FROM t"
@@ -226,6 +229,8 @@
       ;; Date units, as the first argument of a date function.
       "clickhouse" "SELECT dateDiff('day', c, d) AS x FROM t"     "SELECT DATE_DIFF(DAY, c, d) AS x FROM t"
       "postgres"   "SELECT date_part('milliseconds', d) AS x FROM t" "SELECT EXTRACT(MILLISECONDS FROM d) AS x FROM t"
+      "clickhouse" "SELECT date_diff('day', c, d) AS x FROM t"    "SELECT DATE_DIFF(DAY, c, d) AS x FROM t"
+      "postgres"   "SELECT date_part('months', d) AS x FROM t"    "SELECT EXTRACT(MONTHS FROM d) AS x FROM t"
       "redshift"   "SELECT DATEADD('day', 1, d) AS x FROM t"      "SELECT DATEADD(DAY, 1, d) AS x FROM t"
       "redshift"   "SELECT DATEDIFF('day', c, d) AS x FROM t"     "SELECT DATEDIFF(DAY, c, d) AS x FROM t"
       "mysql"      "SELECT JSON_EXTRACT(a, '$.b') AS x FROM t"    "SELECT JSON_EXTRACT(a, '$.b') AS x FROM t"))
@@ -242,9 +247,20 @@
       ;; The parser drops the string; the FROM of the query is not it, nor would a unit outside a date function be.
       "postgres" "SELECT INITCAP(a, 'from') AS b FROM t"
       "postgres" "SELECT INITCAP(a, 'day') AS b, DAY FROM t"
-      ;; One escape string on two lines, whose second part the parser takes for a string of its own.
+      ;; Nor is a quoted name with the text of a dropped flag, wherever the flag stands, or of a string that lost its
+      ;; quotes.
+      "postgres" "SELECT \"i\".id FROM people AS \"i\" WHERE \"i\".id > 0 AND NOT regexp_like(\"i\".name, 'ANN', 'i')"
+      "postgres" "SELECT a FROM t WHERE regexp_like(string => a, pattern => 'X', flags => 'i') ORDER BY \"i\""
+      "postgres" "SELECT date_bin('15 minutes', d, '2001-01-01') AS \"2001-01-01\" FROM t"
+      ;; Nor is a string that the parser adds.
+      "mysql" "SELECT to_char(a, ',') AS v, GROUP_CONCAT(b) AS w FROM t"
+      ;; Not a unit of the list, and not a function of the list.
+      "postgres" "SELECT date_part('mon', d) AS b FROM t"
+      "clickhouse" "SELECT dateSub('day', 1, d) AS b FROM t"
+      ;; One escape or bit string on two lines, whose second part the parser takes for a string of its own.
       "postgres" "SELECT E'a'\n'b\\\\c' AS b FROM t"
-      "postgres" "SELECT E'a' -- note\n'b\\\\c' AS b FROM t"))
+      "postgres" "SELECT E'a' -- note\n'b\\\\c' AS b FROM t"
+      "postgres" "SELECT B'1'\n'0' AS b FROM t"))
   (testing "nor does SQL that holds the character of the placeholders"
     (is (thrown-with-msg? Exception #"U\+E000" (mutate/mutants "postgres" "SELECT '\uE000' AS a FROM t" 3)))))
 

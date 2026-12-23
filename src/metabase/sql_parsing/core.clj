@@ -564,25 +564,27 @@
   `:mutants`, at most `max-mutants` of them, each with `:id`, `:operator`, `:sql` and `:diff`.
 
   A mutant edits one node of the parsed tree: it flips a comparison or its boundary, swaps `AND` and `OR`, drops a
-  `NOT`, a conjunct of a `WHERE` or `HAVING` (each conjunct of a chain of `AND`s once), or the whole `WHERE`, flips
-  `IS NULL`, drops a `COALESCE`, adds 1 to a number literal (`-1` is the negation of `1`, so it becomes `-2`), flips
-  a join between `LEFT` and inner, drops a conjunct of a join's `ON`, changes an aggregate (`MIN` to `MAX` and back,
-  `SUM` to `AVG`, `COUNT(x)` to `COUNT(DISTINCT x)`), drops a `DISTINCT`, drops a `GROUP BY` key that the select list
-  reads, swaps `+` and `-` or `*` and `/`, or flips `UNION` and `UNION ALL`.
+  `NOT` (not that of a `NOT LIKE`, a `NOT ILIKE` or an `IS NOT DISTINCT FROM`), a conjunct of a `WHERE` or `HAVING`
+  (each conjunct of a chain of `AND`s once), or the whole `WHERE`, flips `IS NULL`, drops a `COALESCE`, adds 1 to a
+  number literal (`-1` is the negation of `1`, so it becomes `-2`), flips a join with an `ON` between `LEFT` and inner,
+  drops a conjunct of a join's `ON`, changes an aggregate (`MIN` to `MAX` and back, `SUM` to `AVG`, `COUNT(x)` to
+  `COUNT(DISTINCT x)`), drops the `DISTINCT` of a select or of a `COUNT` of one expression, drops a `GROUP BY` key that
+  the select list reads, swaps `+` and `-` or `*` and `/`, or flips `UNION` and `UNION ALL`.
 
   For a dropped key, each select-list item that is the key, bare or under an alias, becomes `MIN` of the key under the
-  same name, quoted as before. A key is not dropped when the select list does not read it, when it is given by position
-  or by a select-list alias, when a select-list item that is the key is an expression without an alias (the database
-  names that column, and would give its `MIN` another name), or when the select reads it after grouping anywhere else.
-  The database can still reject a dropped key: when it has no `MIN` for the key's type, or when another select-list item
+  same name, quoted as before. A key is not dropped when the select list does not read it or writes it otherwise (`a`
+  and `t.a`), when it is given by position or by a select-list alias, when it is inside parentheses, `ROLLUP`, `CUBE`
+  or `GROUPING SETS`, when a select-list item that is the key is an expression without an alias (the database names
+  that column, and would give its `MIN` another name), or when the select reads it after grouping anywhere else. The
+  database can still reject a dropped key: when it has no `MIN` for the key's type, or when another select-list item
   depends on the key as a primary key.
 
   A number in a `LIMIT`, an `OFFSET`, a `FETCH` or a type is not edited. These edits, which mostly cannot change the
   rows, are not made either: a number that is a select-list position in `ORDER BY`, `GROUP BY` or `DISTINCT ON` (also
-  inside parentheses, `ROLLUP`, `CUBE` or `GROUPING SETS`), the number of `COUNT(1)` or of an `EXISTS` subquery's
-  select list, a `UNION` under `IN` or `EXISTS`, and the `DISTINCT` of a select that lists every key of its
-  `GROUP BY`. Some mutants still cannot change the rows, for example `LEFT JOIN` to `JOIN` when `WHERE` rejects the
-  rows with nulls it adds; a dropped key that `WHERE` sets to a constant beside another key
+  inside parentheses, `ROLLUP`, `CUBE` or `GROUPING SETS`), the number of `COUNT(1)`, a number that is itself an
+  unaliased select-list item of an `EXISTS` subquery, a `UNION` under `IN` or `EXISTS`, and the `DISTINCT` of a select
+  that lists every key of its `GROUP BY`. Some mutants still cannot change the rows, for example `LEFT JOIN` to `JOIN`
+  when `WHERE` rejects the rows with nulls it adds; a dropped key that `WHERE` sets to a constant beside another key
   (`WHERE k = 1 ... GROUP BY k, a`); and a dropped key that a join makes equal to another key
   (`ON t.k = u.k ... GROUP BY t.k, u.k`).
 
@@ -594,9 +596,9 @@
 
   Always made by the Java port of sqlglot, whatever the parser backend. Throws a parse error when `sql` does not
   parse, and another error when the parser cannot write it with each string literal of `sql`. It can add strings, such
-  as the separator of `GROUP_CONCAT`. A date unit that is the first argument of `date_part`, `dateDiff`, `DATEDIFF` or
-  `DATEADD` can become a keyword: `date_part('month', d)` is written as `EXTRACT(MONTH FROM d)`, which gives a number of
-  another type (VER-293)."
+  as the separator of `GROUP_CONCAT`. A date unit that is the first argument of `date_part`, `dateDiff`, `DATEDIFF`,
+  `DATE_DIFF` or `DATEADD` can become a keyword: `date_part('month', d)` is written as `EXTRACT(MONTH FROM d)`, which
+  gives a number of another type (VER-293)."
   [dialect sql max-mutants]
   ;; Loaded on first use, as the parser backends are in [[base-parser]].
   ((requiring-resolve 'metabase.sql-parsing.sqlglot-java/mutants) dialect sql max-mutants))

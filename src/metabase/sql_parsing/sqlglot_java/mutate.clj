@@ -392,40 +392,47 @@
       (throw (ast/python-error "ValueError" (str "mutants takes one statement, got " (count statements)))))
     (first statements)))
 
-(defn- placeholders
-  "A placeholder for each of the [[string-tokens]] `tokens` of `sql`, the same for the same literal, or nil for one that
-  the parser has to read: the field of `date_part('month', d)`, a JSON path, the number of `INTERVAL '3' MONTH`. A
-  literal is one of those when its placeholder does not come back as a string of its own."
+(defn- first-rendering
+  "The [[tokens-with-call]] of `sql` as the parser prints it with a placeholder of its own, the one of its position, for
+  each of its [[string-tokens]] `tokens`, so that they show where the parser writes each string. Nil when `sql` has no
+  string, and when it does not parse so."
   [sql tokens dialect]
-  (let [hidden   (map-indexed (fn [i {token-type :type}]
-                                ;; `UESCAPE` can follow a Unicode string only.
-                                (when-not (#{"UNICODE_STRING" "HEX_STRING" "BIT_STRING"} token-type)
-                                  (placeholder i)))
-                              tokens)
-        rendered (when (some some? hidden)
-                   (try
-                     (ast/pretty-sql (parse-statement (with-strings sql tokens hidden) dialect) dialect)
-                     (catch Exception _
-                       nil)))
-        back     (frequencies (map :raw (some-> rendered (string-tokens dialect))))
-        numbers  (zipmap (distinct (map :raw tokens)) (range))]
-    (mapv (fn [{:keys [raw]} hidden]
-            (when (= 1 (back hidden))
-              (placeholder (numbers raw))))
-          tokens hidden)))
+  (let [own (map-indexed (fn [i {token-type :type}]
+                           ;; `UESCAPE` can follow a Unicode string only.
+                           (str (when (= "UNICODE_STRING" token-type) "U&") (placeholder i)))
+                         tokens)]
+    (when (seq tokens)
+      (try
+        (tokens-with-call (ast/pretty-sql (parse-statement (with-strings sql tokens own) dialect) dialect) dialect)
+        (catch Exception _
+          nil)))))
+
+(defn- placeholders
+  "A placeholder for each of the [[string-tokens]] `tokens`, the same for the same literal, or nil for one that the
+  parser has to read: the field of `date_part('month', d)`, a JSON path, the number of `INTERVAL '3' MONTH`. A literal
+  is one of those when its placeholder is not a string of its own in `rendered`, the [[first-rendering]]."
+  [tokens rendered]
+  (let [back    (frequencies (map #(nth % 2) rendered))
+        numbers (zipmap (distinct (map :raw tokens)) (range))]
+    (into []
+          (map-indexed (fn [i {:keys [raw]}]
+                         (when (= 1 (back (placeholder i)))
+                           (placeholder (numbers raw)))))
+          tokens)))
 
 (def ^:private date-units
-  "The date units, and the other fields of Postgres's `date_part`."
-  #{"MICROSECOND" "MICROSECONDS" "MILLISECOND" "MILLISECONDS" "SECOND" "MINUTE" "HOUR" "DAY" "WEEK" "MONTH" "QUARTER"
-    "YEAR" "DECADE" "CENTURY" "MILLENNIUM" "DOW" "ISODOW" "DOY" "ISOYEAR" "EPOCH" "JULIAN" "TIMEZONE"})
+  "The date units, singular and plural, and the other fields of Postgres's `date_part`."
+  #{"MICROSECOND" "MILLISECOND" "SECOND" "MINUTE" "HOUR" "DAY" "WEEK" "MONTH" "QUARTER" "YEAR" "DECADE" "CENTURY"
+    "MILLENNIUM" "MICROSECONDS" "MILLISECONDS" "SECONDS" "MINUTES" "HOURS" "DAYS" "WEEKS" "MONTHS" "QUARTERS" "YEARS"
+    "DECADES" "CENTURIES" "MILLENNIA" "DOW" "ISODOW" "DOY" "ISOYEAR" "EPOCH" "JULIAN" "TIMEZONE"})
 
 (defn- kept?
-  "Whether the token `[token-type text]` of the printed SQL, written `printed-raw` in `printed-call`, is the author's
-  string literal `text` in `call`, which the parser had to read. It is when it is written the same; when it has the same
-  text, also as the quoted name that MySQL takes from `AS \"x\"`; when it adds the unit of an `INTERVAL` to its number;
-  and when it is the date unit that the string names as the first argument of a date function: `date_part('month', d)`
-  is printed as `EXTRACT(MONTH FROM d)` (VER-293)."
-  [{:keys [raw call] author-text :text} [[token-type text] printed-call printed-raw]]
+  "Whether the token `[token-type text]` of the printed SQL, written `printed-raw`, is the author's string literal `text`
+  in `call`, which the parser had to read. It is when it is written the same; when it has the same text, also as the
+  quoted name that MySQL takes from `AS \"x\"`; when it adds the unit of an `INTERVAL` to its number; and when it is the
+  date unit that the string names as the first argument of a date function: `date_part('month', d)` is printed as
+  `EXTRACT(MONTH FROM d)` (VER-293)."
+  [{:keys [raw call] author-text :text} [[token-type text] _ printed-raw]]
   (cond
     (= raw printed-raw)
     true
@@ -440,31 +447,29 @@
              (= author-text (first (str/split text #" ")))))
 
     (= "VAR" token-type)
-    (and printed-call
-         (#{"DATE_PART" "DATEDIFF" "DATEADD"} call)
+    (and (#{"DATE_PART" "DATEDIFF" "DATE_DIFF" "DATEADD"} call)
          (date-units text)
          (= text (u/upper-case-en author-text)))))
 
 (defn- check-strings
-  "Throw unless `printed`, the SQL with its placeholders, holds each of the author's string literals `tokens`: each
-  placeholder of `hidden` as often as the author wrote its string, and the others in order, as [[kept?]] says. It can
-  hold more, which the parser adds: the separator of `GROUP_CONCAT`, say."
-  [tokens hidden printed dialect]
-  (let [printed-tokens (tokens-with-call printed dialect)
-        placeholder?   (set (remove nil? hidden))
-        visible        (keep (fn [[token placeholder]] (when-not placeholder token)) (map vector tokens hidden))
-        lost           (reduce (fn [[token & more :as left] printed-token]
-                                 (cond
-                                   (empty? left)               (reduced nil)
-                                   (kept? token printed-token) more
-                                   :else                       left))
-                               visible
-                               (remove (fn [[_ _ raw]] (placeholder? raw)) printed-tokens))]
-    (when (or (seq lost)
-              (not= (frequencies (remove nil? hidden))
-                    (frequencies (filter placeholder? (map #(nth % 2) printed-tokens))))
-              ;; Postgres reads a string that follows an escape string, on the next line, as more of that string.
-              (some #(= "BYTE_STRING" (:after %)) tokens))
+  "Throw unless `printed`, the [[tokens-with-call]] of the SQL as printed with the placeholders `hidden`, holds each of
+  the author's string literals `tokens` where the parser writes it: at each place, at least one, that has the string's
+  own placeholder in `rendered`, the [[first-rendering]]. There, `printed` has the placeholder of `hidden`, or else the
+  string as [[kept?]] says. It can hold more strings elsewhere, which the parser adds: the separator of `GROUP_CONCAT`,
+  say."
+  [tokens hidden rendered printed]
+  (let [places (for [[[_ _ raw] printed-token] (map vector rendered printed)
+                     [_ i]                     (re-seq #"\uE000(\d+)\uE000" raw)]
+                 [(parse-long i) printed-token])]
+    (when-not (or (empty? tokens)
+                  (and (= (count tokens) (count (into #{} (map first) places)))
+                       (every? (fn [[i [_ _ raw :as printed-token]]]
+                                 (if-let [placeholder (nth hidden i)]
+                                   (= placeholder raw)
+                                   (kept? (nth tokens i) printed-token)))
+                               places)
+                       ;; Postgres reads a string that follows one of these, on the next line, as more of that string.
+                       (not-any? #(#{"BYTE_STRING" "HEX_STRING" "BIT_STRING"} (:after %)) tokens)))
       (throw (ast/python-error "ValueError" "the SQL cannot be written with the same string literals")))))
 
 (defn mutants
@@ -474,13 +479,14 @@
   (when (str/includes? sql placeholder-char)
     (throw (ast/python-error "ValueError" "the SQL holds the character U+E000")))
   (let [strings    (string-tokens sql dialect)
-        hidden     (placeholders sql strings dialect)
+        rendered   (first-rendering sql strings dialect)
+        hidden     (placeholders strings rendered)
         written    (dissoc (zipmap hidden (map :raw strings)) nil)
         tree       (parse-statement (with-strings sql strings hidden) dialect)
         ;; No edit changes a string, so a mutant writes each string that it keeps as the original does.
         restored   (fn [printed] (str/replace printed #"'\uE000\d+\uE000'" written))
         printed    (ast/pretty-sql tree dialect)
-        _          (check-strings strings hidden printed dialect)
+        _          (check-strings strings hidden rendered (tokens-with-call printed dialect))
         original   (restored printed)
         all        (candidates tree dialect)
         render     (fn [{:keys [id operator index edit!]}]

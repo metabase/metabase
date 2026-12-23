@@ -3,6 +3,7 @@
   saved."
   (:require
    [clojure.java.io :as io]
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
@@ -1463,6 +1464,26 @@
                                 :result {:expectations [{:status "error"
                                                          :error  {:message #".*column \"name\", which .*"}}]}}]}
                     (post-archive :crowberto 200 archive)))))))))
+
+(deftest adhoc-run-hidden-column-grouped-by-or-in-sql-test
+  (testing (str "a transform that uses no archive content reads a sensitive, retired or inactive column that it groups "
+                "by, and so does SQL that names one, also with archive content")
+    (mt/test-driver :postgres
+      (data-testing.test-util/with-transforms-enabled #{:transforms-basic :transforms-testing}
+        (let [people-tbl (:name (data-testing.test-util/table-ref :people))
+              only-ann   [[(people-input [{"id" 1 "name" "Ann"} {"id" 2 "name" nil}])] [(only-ann)]]
+              archive    (archive-content-archive
+                          {"grouped"     {:files {}
+                                          :query (mbql-stage (set/rename-keys (named-people-stage people-tbl)
+                                                                              {:fields :breakout}))
+                                          :test  only-ann}
+                           "sql"         {:files {} :query (:query (:source (transform-entity))) :test only-ann}
+                           "sql-snippet" (get (archive-content-cases) "snippet")})]
+          (doseq [column [{:visibility_type "sensitive"} {:visibility_type "retired"} {:active false}]]
+            (testing column
+              (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) column
+                (is (=? {:results [{:status "passed"} {:status "passed"} {:status "passed"}]}
+                        (post-archive :crowberto 200 archive)))))))))))
 
 (deftest adhoc-run-one-provider-and-store-per-database-test
   (testing "a transform of the archive and one of this instance share the provider and stores of their Database"
