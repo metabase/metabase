@@ -1,6 +1,5 @@
 import { type NodeViewProps, NodeViewWrapper } from "@tiptap/react";
 import { match } from "ts-pattern";
-import { t } from "ttag";
 
 import { Flex, Icon } from "metabase/ui";
 
@@ -47,8 +46,8 @@ export const ConnectorNodeView = ({
       >
         <span className={S.label}>
           {match(type)
-            .with("and", () => t`and`)
-            .with("or", () => t`or`)
+            .with("and", () => "and")
+            .with("or", () => "or")
             .with("open", "close", (paren) => PAREN_TEXT[paren])
             .exhaustive()}
         </span>

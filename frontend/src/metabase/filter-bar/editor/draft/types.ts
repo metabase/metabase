@@ -13,6 +13,7 @@ export type DraftPos = { node: DraftNode; pos: number };
 
 export type ExternalEditorRequest<F> = {
   editor: string;
+  /** The filter of the edited pill at `pos`; none for a new filter */
   filter?: F;
   column?: FilterColumn;
   pos: number;

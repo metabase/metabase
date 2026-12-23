@@ -15,9 +15,10 @@ import {
 } from "../test-utils";
 
 import {
+  getExternalEditorRange,
   getTreeIndexAt,
   normalizeDocument,
-  placePillAt,
+  placePill,
   tokensToContent,
 } from "./document";
 
@@ -112,9 +113,30 @@ describe("document", () => {
     expect(getTreeIndexAt(editor.state.doc, pos)).toBe(treeIndex);
   });
 
-  it("replaces the pill at the position with the placed one", () => {
-    const { editor } = setup({ tokensByTree: [[A, AND, B]] });
-    placePillAt(editor, 0, C, 0);
-    expect(getTokensByTree(editor)).toEqual([[C, AND, B]]);
+  describe("external editor range", () => {
+    const placeFromExternalEditor = (editor: Editor, filter?: string) =>
+      placePill(
+        editor,
+        getExternalEditorRange(editor, {
+          editor: "custom-expression",
+          filter,
+          pos: 0,
+          targetTree: 0,
+        }),
+        C,
+        0,
+      );
+
+    it("replaces the edited pill", () => {
+      const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+      placeFromExternalEditor(editor, "A");
+      expect(getTokensByTree(editor)).toEqual([[C, AND, B]]);
+    });
+
+    it("adds a new filter before the pill at its position", () => {
+      const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+      placeFromExternalEditor(editor);
+      expect(getTokensByTree(editor)).toEqual([[C, A, AND, B]]);
+    });
   });
 });

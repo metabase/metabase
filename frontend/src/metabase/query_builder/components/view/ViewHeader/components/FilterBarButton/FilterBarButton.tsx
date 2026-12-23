@@ -2,11 +2,12 @@ import { useMemo } from "react";
 import { t } from "ttag";
 
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
-import { getFilterItems } from "metabase/querying/filters/components/FilterPanel/utils";
 import { Badge, Button, Icon } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
+
+import { getFilterConditionCount } from "./utils";
 
 type FilterBarButtonProps = {
   question: Question;
@@ -26,7 +27,7 @@ export const FilterBarButton = ({
   onFocus,
 }: FilterBarButtonProps) => {
   const query = question.query();
-  const filterCount = useMemo(() => getFilterItems(query).length, [query]);
+  const filterCount = useMemo(() => getFilterConditionCount(query), [query]);
   const hasFilters = filterCount > 0;
 
   const getLabel = () => {
