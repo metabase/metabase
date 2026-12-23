@@ -4,7 +4,6 @@
    may have Metabot write SQL, and only when the SQL is a single read-only SELECT statement."
   (:require
    [clojure.string :as str]
-   [malli.core :as mc]
    [metabase.api.common :as api]
    [metabase.audit-app.core :as audit]
    [metabase.driver.util :as driver.u]
@@ -31,7 +30,6 @@
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.util :as u]
-   [metabase.util.malli :as mu]
    [metabase.util.quoting :as quoting]
    [toucan2.core :as t2]))
 
@@ -882,20 +880,35 @@
   [:row_limit {:optional true}
    [:maybe [:int {:min 1 :max max-row-limit}]]])
 
+(def ^:private new-query-json-schema
+  "What the model is told about the `query` of `run_query`: the outline of the `query` of construct_notebook_query,
+   without its rules. A turn that declares this argument declares construct_notebook_query too, so the model reads the
+   rules there and in the skills, and no request sends them twice."
+  ;; The keys stay listed because weaker models send `{}` for an object that declares no properties.
+  {:type        "object"
+   :description (str "An MBQL 5 query as a JSON object, never a quoted string, in the same shape as the `query` of"
+                     " `construct_notebook_query`. Load the `construct-notebook-query-*` skills for its rules.")
+   :required    ["lib/type" "stages"]
+   :properties  {"lib/type" {:type "string" :const "mbql/query"}
+                 "stages"   {:type     "array"
+                             :minItems 1
+                             :items    {:type       "object"
+                                        :properties {"lib/type"     {:type "string" :const "mbql.stage/mbql"}
+                                                     "source-table" {:type "array" :items {}}
+                                                     "source-card"  {:type "string"}}}}}})
+
 (def ^:private new-query-arg
-  "The `query` of construct_notebook_query with a short description, so a turn that offers both tools does not send
-   the long rules twice. The model reads them in the description of construct_notebook_query and in its skills."
-  (let [json-schema (:json-schema (mc/properties construct/LLMQueryArgument))
-        description (str "An MBQL 5 query as a JSON object, in the same shape as the `query` of"
-                         " `construct_notebook_query`. Load the `construct-notebook-query-*` skills for its rules.")]
-    (mu/with construct/LLMQueryArgument {:json-schema (assoc json-schema :description description)})))
+  "The schema of the `query` of `run_query`. A null one is accepted, but [[new-query-json-schema]] does not say so."
+  ;; Declared as a plain object, as in construct_notebook_query, because some models send a nullable object as JSON
+  ;; text.
+  [:maybe {:json-schema new-query-json-schema} construct/LLMExternalQuery])
 
 (def ^:private run-query-args
   "The arguments of `run_query` for profiles with the notebook query builder: exactly one of `query` and `query_id`,
    which [[run-query-handle]] checks."
   [:map {:closed true}
    [:query_id {:optional true} [:maybe :string]]
-   [:query {:optional true} [:maybe new-query-arg]]
+   [:query {:optional true} new-query-arg]
    row-limit-arg])
 
 (def ^:private run-sql-query-args
@@ -908,8 +921,8 @@
   "Describe `run_query` for profiles with the notebook query builder."
   (str "Read the first rows of a query (default 20, max 200). Pass exactly one of `query` and `query_id`.\n"
        "Use it when the answer needs actual values: a number, the top item, whether a filter matches anything.\n"
-       "`query` is a new notebook query, in the same form as the `query` of `construct_notebook_query`. It is built\n"
-       "and run in one call, and the user sees no chart of it.\n"
+       "`query` is a new notebook query, as in `construct_notebook_query`. It is built and run in one call, and the\n"
+       "user sees no chart of it.\n"
        "`query_id` is the ID of a query that you built or that the user is viewing.\n"
        "Use the question's or model's own ID as `query_id` for saved questions and models.\n"
        "For a saved question or model the user is viewing, its own ID runs the saved version, and its query ID\n"

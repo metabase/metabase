@@ -3,6 +3,7 @@
    [clojure.core.async :as a]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [malli.core :as mc]
    [metabase.api-scope.core :as api-scope]
    [metabase.driver.settings :as driver.settings]
    [metabase.lib-be.core :as lib-be]
@@ -41,6 +42,7 @@
    [metabase.sql-tools.core :as sql-tools]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -1234,7 +1236,7 @@
                            "then run that query with `run_query`."))
              (run-sql-only-tool! {"q1" (venues-by-id)} {:query_id query-id}))))))
 
-(deftest run-query-short-query-description-test
+(deftest run-query-compact-query-declaration-test
   (let [declared (fn [tool-var arg]
                    (let [entries (binding [scope/*current-user-scope* api-scope/unrestricted]
                                    (tools/->entries [tool-var] (atom {}) nil :internal))]
@@ -1242,11 +1244,25 @@
         built    (declared #'tools/construct-notebook-query-tool :query)
         new      (declared #'tools/run-query-tool :query)]
     (testing "run_query describes `query` in short, and points at construct_notebook_query for its rules"
-      (is (= (str "An MBQL 5 query as a JSON object, in the same shape as the `query` of `construct_notebook_query`."
-                  " Load the `construct-notebook-query-*` skills for its rules.")
+      (is (= (str "An MBQL 5 query as a JSON object, never a quoted string, in the same shape as the `query` of"
+                  " `construct_notebook_query`. Load the `construct-notebook-query-*` skills for its rules.")
              (:description new))))
-    (testing "the rest of the schema is the one construct_notebook_query declares"
-      (is (= (dissoc built :description :type) (dissoc new :description :type))))))
+    (testing "it is declared as an object and not as null, since some models send a nullable object as JSON text"
+      (is (= "object" (:type new))))
+    (testing "it names the required keys and the sources, since weaker models send {} for an object without properties"
+      (is (= (:required built) (:required new)))
+      (is (= #{"lib/type" "stages"} (set (keys (:properties new)))))
+      (is (= #{"lib/type" "source-table" "source-card"}
+             (set (keys (get-in new [:properties "stages" :items :properties]))))))
+    (testing "every array in it declares its items, which the providers require"
+      (is (every? #(contains? % :items)
+                  (filter #(and (map? %) (= "array" (:type %))) (tree-seq coll? seq new)))))
+    (testing "it is much smaller than the one that construct_notebook_query declares"
+      (is (< (count (json/encode new)) 600 (count (json/encode built)))))))
+
+(deftest run-query-null-query-is-accepted-test
+  (testing "a call that sends `query: null` with a `query_id` still passes validation"
+    (is (mc/validate (:args (tools.core/declaration run-query/run-query-tool)) {:query nil, :query_id "q1"}))))
 
 (deftest show-chart-description-test
   (let [declared (fn [tool-var]
