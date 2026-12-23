@@ -1,6 +1,7 @@
 (ns metabase.search.deadline-test
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
    [metabase.search.deadline :as deadline]
    [metabase.search.settings :as search.settings]
    [metabase.test :as mt]
@@ -46,6 +47,7 @@
   (let [identity (identity-key)
         schedule (dynamic-redefs/original-fn #'deadline/schedule!)]
     (mt/with-dynamic-fn-redefs [search.settings/search-reindex-timeout-minutes (constantly 60)
+                                deadline/interrupt-worker? (constantly true)
                                 deadline/report! (fn [& _])
                                 deadline/schedule! (fn [ms f] (schedule (if (= ms 3600000) 50 1000) f))]
       (is (= ::deadline/exceeded
@@ -56,6 +58,26 @@
                  (catch Exception e e))))))
       (is (false? (.isInterrupted (Thread/currentThread))))
       (is (= :next (deadline/do-with-run identity (constantly :next)))))))
+
+(deftest ^:parallel deadline-does-not-interrupt-an-h2-worker-test
+  (testing "an interrupt can close the H2 file, so the run ends at its next deadline check instead"
+    (let [callbacks (atom [])
+          events    (atom [])]
+      (mt/with-dynamic-fn-redefs [search.settings/search-reindex-timeout-minutes (constantly 60)
+                                  mdb/db-type        (constantly :h2)
+                                  deadline/report!   (fn [_ event] (swap! events conj event))
+                                  deadline/schedule! (fn [_ f] (swap! callbacks conj f) nil)]
+        (is (= ::deadline/exceeded
+               (:type
+                (ex-data
+                 (try
+                   (deadline/do-with-run (identity-key)
+                                         (fn []
+                                           ((first @callbacks))
+                                           (is (false? (.isInterrupted (Thread/currentThread))))
+                                           (deadline/check!)))
+                   (catch Exception e e))))))
+        (is (= [:timeout] @events))))))
 
 (deftest ^:parallel ignored-interrupt-is-reported-without-replacement-test
   (let [identity (identity-key)
