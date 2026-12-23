@@ -787,11 +787,13 @@
                                [:field {} "offset"]
                                :week]]}]
               (take 2 (:stages query)))))
-    (testing "only the curves of each cohort by the \"exactly\" rule can run along the dates"
+    (testing "the \"or later\" rule has the same columns"
+      (is (= (columns by-date)
+             (columns (assoc by-date :cohorts.return-rule :or-later)))))
+    (testing "only the curves of each cohort can run along the dates"
       (doseq [[description changes] {"the table"         {:cohorts.view :table}
                                      "the average"       {:cohorts.lines :average}
                                      "the periods since" {:cohorts.x-axis :since-start}
-                                     "\"or later\""       {:cohorts.return-rule :or-later}
                                      "a breakout"        {:breakout (lib/ref (meta/field-metadata :orders :discount))}}]
         (testing description
           (is (not-any? #{"date"} (columns (merge by-date changes)))))))
@@ -813,14 +815,15 @@
 
 (deftest ^:parallel cohorts-lines-and-x-axis-test
   (let [curves (assoc (make-cohorts-analysis) :cohorts.view :curves, :cohorts.lines :each, :cohorts.x-axis :date)]
-    (testing "the curves of each cohort have their lines and their x-axis"
-      (is (= :each (analysis/cohorts-lines curves)))
-      (is (= :date (analysis/cohorts-x-axis curves))))
-    (testing "the average and \"or later\" have their lines, and no x-axis"
-      (doseq [[lines analysis] {:average (assoc curves :cohorts.lines :average)
-                                :each    (assoc curves :cohorts.return-rule :or-later)}]
-        (is (= lines (analysis/cohorts-lines analysis)))
-        (is (nil? (analysis/cohorts-x-axis analysis)))))
+    (testing "the curves of each cohort have their lines and their x-axis, by either return rule"
+      (doseq [return-rule [:exactly :or-later]
+              :let        [analysis (assoc curves :cohorts.return-rule return-rule)]]
+        (is (= :each (analysis/cohorts-lines analysis)))
+        (is (= :date (analysis/cohorts-x-axis analysis)))))
+    (testing "the average has its lines, and no x-axis"
+      (let [average (assoc curves :cohorts.lines :average)]
+        (is (= :average (analysis/cohorts-lines average)))
+        (is (nil? (analysis/cohorts-x-axis average)))))
     (testing "the table and a breakout have neither"
       (doseq [analysis [(assoc curves :cohorts.view :table)
                         (assoc curves :breakout (lib/ref (meta/field-metadata :orders :discount)))]]

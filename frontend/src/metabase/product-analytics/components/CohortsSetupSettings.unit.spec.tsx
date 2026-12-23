@@ -225,14 +225,24 @@ describe("CohortsAdvancedSettings", () => {
     },
   );
 
-  it.each<[string, LibAnalysis.AnalysisChanges<"cohorts">]>([
-    ["the average", { "cohorts.lines": "average" }],
-    ['the "or later" rule', { "cohorts.return_rule": "or-later" }],
-  ])("has no x-axis to pick for %s", (_name, changes) => {
+  it('lets the curves by the "or later" rule pick the x-axis', () => {
     setup({
       Settings: CohortsAdvancedSettings,
       changes: {
-        ...changes,
+        "cohorts.return_rule": "or-later",
+        "cohorts.view": "curves",
+        "cohorts.x_axis": "date",
+      },
+    });
+
+    expect(screen.getByRole("radio", { name: "Date" })).toBeChecked();
+  });
+
+  it("has no x-axis to pick for the average", () => {
+    setup({
+      Settings: CohortsAdvancedSettings,
+      changes: {
+        "cohorts.lines": "average",
         "cohorts.view": "curves",
         "cohorts.x_axis": "date",
       },

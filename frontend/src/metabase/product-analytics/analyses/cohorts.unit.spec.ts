@@ -326,6 +326,15 @@ describe("COHORTS_CONFIG.getDrillVizSettings", () => {
     },
   );
 
+  it('says that people came back on or after the date by the "or later" rule', () => {
+    expect(
+      COHORTS_CONFIG.getDrillVizSettings(
+        { ...BY_DATE, "cohorts.return_rule": "or-later" },
+        { breakoutQuery: TABLE_QUERY, eventQuery: TABLE_QUERY },
+      ).column_settings?.[getColumnKey({ name: "date" })],
+    ).toEqual({ column_title: "Came back on or after", time_enabled: null });
+  });
+
   it("titles the cohort by the breakout, whose groups the cohorts are", () => {
     expect(
       COHORTS_CONFIG.getDrillVizSettings(
@@ -414,35 +423,64 @@ describe("COHORTS_CONFIG.describeDrill", () => {
     },
   );
 
-  it.each<[ProductAnalysisGranularity, string, string, string]>([
+  it.each<
+    [ProductAnalysisGranularity, CohortsReturnRule, string, string, string]
+  >([
     [
       "day",
+      "exactly",
       "January 4, 2026",
       "January 6, 2026",
       "Started January 4, 2026 and came back on January 6, 2026",
     ],
     [
+      "day",
+      "or-later",
+      "January 4, 2026",
+      "January 6, 2026",
+      "Started January 4, 2026 and came back on January 6, 2026 or later",
+    ],
+    [
       "week",
+      "exactly",
       "January 4, 2026",
       "January 18, 2026",
       "Started January 4, 2026 and came back in the week of January 18, 2026",
     ],
     [
+      "week",
+      "or-later",
+      "January 4, 2026",
+      "January 18, 2026",
+      "Started January 4, 2026 and came back in the week of January 18, 2026 or later",
+    ],
+    [
       "month",
+      "exactly",
       "January 2026",
       "March 2026",
       "Started January 2026 and came back in March 2026",
     ],
+    [
+      "month",
+      "or-later",
+      "January 2026",
+      "March 2026",
+      "Started January 2026 and came back in March 2026 or later",
+    ],
   ])(
-    "names the cohort and the date of a point by date: %s",
-    (granularity, cohort, date, title) => {
+    "names the cohort and the date of a point by date: %s, %s",
+    (granularity, returnRule, cohort, date, title) => {
       const values = new Map<string, DrillValue>([
         ["cohort", { value: "2026-01-04T00:00:00Z", displayValue: cohort }],
         ["date", { value: "2026-01-18T00:00:00Z", displayValue: date }],
       ]);
 
       expect(
-        COHORTS_CONFIG.describeDrill({ ...BY_DATE, granularity }, values),
+        COHORTS_CONFIG.describeDrill(
+          { ...BY_DATE, granularity, "cohorts.return_rule": returnRule },
+          values,
+        ),
       ).toBe(title);
     },
   );

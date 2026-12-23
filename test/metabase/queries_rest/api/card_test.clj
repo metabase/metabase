@@ -7109,18 +7109,23 @@
                   periods (into #{} (map (comp month-number second)) orders)]
               (is (contains? periods (month-number "2017-12")))
               (is (not (contains? periods (month-number "2018-02"))))
-              (is (= (for [[cohort offset size retained avg-events retention]
-                           ;; The curves have the oldest cohort first.
-                           (sort-by (juxt first second)
-                                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))]
-                       [cohort (+ cohort offset) offset size retained (rounded avg-events) (rounded retention)])
-                     (for [[cohort date offset size retained avg-events retention]
-                           (rows-of (assoc (orders-cohorts-analysis)
-                                           :base_query     gappy
-                                           :cohorts.view   "curves"
-                                           :cohorts.x_axis "date"))]
-                       [(month-number cohort) (month-number date) offset (long size) (long retained)
-                        (rounded avg-events) (rounded retention)])))))
+              (doseq [return-rule [:exactly :or-later]]
+                (testing (str "by the " return-rule " rule")
+                  (is (= (for [[cohort offset size retained avg-events retention]
+                               ;; The curves have the oldest cohort first.
+                               (sort-by (juxt first second)
+                                        (expected-cohort-cells orders {:start?      any?
+                                                                       :return?     any?
+                                                                       :return-rule return-rule}))]
+                           [cohort (+ cohort offset) offset size retained (rounded avg-events) (rounded retention)])
+                         (for [[cohort date offset size retained avg-events retention]
+                               (rows-of (assoc (orders-cohorts-analysis)
+                                               :base_query          gappy
+                                               :cohorts.return_rule (name return-rule)
+                                               :cohorts.view        "curves"
+                                               :cohorts.x_axis      "date"))]
+                           [(month-number cohort) (month-number date) offset (long size) (long retained)
+                            (rounded avg-events) (rounded retention)])))))))
           (testing "the saved analysis keeps its Cohorts settings"
             (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis)
                                                         :cohorts.start  {:name       "Big order"
@@ -7354,25 +7359,24 @@
                                                                :value  offset}]}))))]
             (is (pos? retained))
             (is (== retained (count people)))))
-        (when (= return-rule :exactly)
-          (testing (str (if date-range "in" "without") " a date range: "
-                        "a drill from the curves by date lists the people who came back in the cell's period")
-            (let [by-date     (fn [drill]
-                                (assoc (state return-rule date-range drill)
-                                       :cohorts.view :curves, :cohorts.lines :each, :cohorts.x-axis :date))
-                  cells-query (lib.analysis/->mbql (by-date nil))
-                  [cohort date _offset _size retained] (m/find-first (fn [[_cohort _date offset _size retained]]
-                                                                       (and (= offset 3) (pos? retained)))
-                                                                     (mt/rows (qp/process-query cells-query)))
-                  people      (mt/rows (qp/process-query
-                                        (lib.analysis/->mbql
-                                         (by-date {:type       :actors
-                                                   :dimensions [{:column (column-key cells-query "cohort")
-                                                                 :value  cohort}
-                                                                {:column (column-key cells-query "date")
-                                                                 :value  date}]}))))]
-              (is (pos? retained))
-              (is (== retained (count people))))))))))
+        (testing (str "the " return-rule " rule, " (if date-range "in" "without") " a date range: "
+                      "a drill from the curves by date lists the people who came back in the cell's period")
+          (let [by-date     (fn [drill]
+                              (assoc (state return-rule date-range drill)
+                                     :cohorts.view :curves, :cohorts.lines :each, :cohorts.x-axis :date))
+                cells-query (lib.analysis/->mbql (by-date nil))
+                [cohort date _offset _size retained] (m/find-first (fn [[_cohort _date offset _size retained]]
+                                                                     (and (= offset 3) (pos? retained)))
+                                                                   (mt/rows (qp/process-query cells-query)))
+                people      (mt/rows (qp/process-query
+                                      (lib.analysis/->mbql
+                                       (by-date {:type       :actors
+                                                 :dimensions [{:column (column-key cells-query "cohort")
+                                                               :value  cohort}
+                                                              {:column (column-key cells-query "date")
+                                                               :value  date}]}))))]
+            (is (pos? retained))
+            (is (== retained (count people)))))))))
 
 (deftest product-analysis-cohorts-by-date-timezone-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions

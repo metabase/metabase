@@ -800,17 +800,16 @@
 
 (defn cohorts-lines
   "The `:cohorts.lines` of a Cohorts `analysis`, or nil when they don't apply. Only the curves have lines to pick, and
-  only without a breakout, so the table and the groups keep their rows whatever the setting is."
+  only without a breakout: the average of all its groups is the average without it."
   [{view :cohorts.view, lines :cohorts.lines, :keys [breakout]}]
   (when (and (= view :curves) (not breakout))
     lines))
 
 (defn cohorts-x-axis
   "The `:cohorts.x-axis` of a Cohorts `analysis`, or nil when it doesn't apply. Only the curves of each cohort have an
-  x-axis to pick, and only when a person comes back in one period: \"or later\" counts them in periods they did nothing
-  in."
-  [{x-axis :cohorts.x-axis, return-rule :cohorts.return-rule, :as analysis}]
-  (when (and (= (cohorts-lines analysis) :each) (= return-rule :exactly))
+  x-axis to pick."
+  [{x-axis :cohorts.x-axis, :as analysis}]
+  (when (= (cohorts-lines analysis) :each)
     x-axis))
 
 (defmethod ->mbql :cohorts
