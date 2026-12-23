@@ -130,6 +130,7 @@
 (doseq [feature [:actions
                  :actions/custom
                  :actions/data-editing
+                 :date-arithmetics/expression-amount
                  :table-privileges
                  ;; Index sync is turned off across the application as it is not used ATM.
                  #_:index-info

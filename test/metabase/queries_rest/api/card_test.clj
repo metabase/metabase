@@ -10,6 +10,7 @@
    [clojure.test :refer :all]
    [clojure.tools.macro :as tools.macro]
    [dk.ative.docjure.spreadsheet :as spreadsheet]
+   [java-time.api :as t]
    [medley.core :as m]
    [metabase.api.macros :as api.macros]
    [metabase.api.open-api :as open-api]
@@ -54,6 +55,7 @@
    [metabase.test.data.users :as test.users]
    [metabase.test.http-client :as client]
    [metabase.util :as u]
+   [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
@@ -6987,14 +6989,14 @@
   (some-> x double (* 1e6) Math/round))
 
 (defn- comparable-cohort-cells
-  "Cells with the cohort as a month number and the events average and the retention rounded, so the query's and the
-  expected ones compare."
+  "Cells with the cohort as a month number, the counts as `long`s, because some databases, like ClickHouse, return a sum
+  as a decimal, and the events average and the retention rounded, so the query's and the expected ones compare."
   [cells]
   (for [[cohort offset size retained avg-events retention] cells]
     [(cond-> cohort (string? cohort) month-number)
      offset
-     size
-     retained
+     (long size)
+     (long retained)
      (rounded avg-events)
      (rounded retention)]))
 
@@ -7014,7 +7016,8 @@
 
 (deftest product-analysis-cohorts-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime :now)
+                                                   :expressions/datetime
+                                                   :date-arithmetics/expression-amount)
     (mt/with-full-data-perms-for-all-users!
       (mt/with-model-cleanup [:model/Card]
         (let [base-query (:base_query (orders-cohorts-analysis))
@@ -7063,17 +7066,16 @@
                     (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
                    (cells-of (assoc (orders-cohorts-analysis)
                                     :date_range (lib/between created-at "2016-01-01" "2100-12-31")))))
-            (testing "or up to the current period, with the empty periods shown"
-              (is (= (comparable-cohort-cells
-                      (expected-cohort-cells orders {:start?      any?
-                                                     :return?     any?
-                                                     :return-rule :exactly
-                                                     :last-period (month-number
-                                                                   (str (java.time.LocalDate/now
-                                                                         java.time.ZoneOffset/UTC)))}))
-                     (cells-of (assoc (orders-cohorts-analysis)
-                                      :date_range                 (lib/between created-at "2016-01-01" "2100-12-31")
-                                      :cohorts.show_empty_periods true))))))
+            (testing "or up to the range's end, with the empty periods shown"
+              (let [end (.plusYears (java.time.LocalDate/now java.time.ZoneOffset/UTC) 1)]
+                (is (= (comparable-cohort-cells
+                        (expected-cohort-cells orders {:start?      any?
+                                                       :return?     any?
+                                                       :return-rule :exactly
+                                                       :last-period (month-number (str end))}))
+                       (cells-of (assoc (orders-cohorts-analysis)
+                                        :date_range                 (lib/between created-at "2016-01-01" (str end))
+                                        :cohorts.show_empty_periods true)))))))
           (testing "a range open at its end observes them up to the last event"
             (is (= (comparable-cohort-cells
                     (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
@@ -7102,24 +7104,28 @@
               (testing "the table ignores the lines, which only the curves have"
                 (is (= (cells-of (orders-cohorts-analysis))
                        (cells-of (assoc (orders-cohorts-analysis) :cohorts.lines "average")))))))
-          (testing "the curves by date give each cell its date, and leave out the periods nobody did anything in"
+          (testing "the curves by date give each cell its date, also in the periods nobody did anything in"
             (let [orders  (orders-of gappy)
                   periods (into #{} (map (comp month-number second)) orders)]
               (is (contains? periods (month-number "2017-12")))
               (is (not (contains? periods (month-number "2018-02"))))
-              (is (= (for [[cohort offset size retained avg-events retention]
-                           ;; The curves have the oldest cohort first.
-                           (sort-by (juxt first second)
-                                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
-                           :when (contains? periods (+ cohort offset))]
-                       [cohort (+ cohort offset) offset size retained (rounded avg-events) (rounded retention)])
-                     (for [[cohort date offset size retained avg-events retention]
-                           (rows-of (assoc (orders-cohorts-analysis)
-                                           :base_query     gappy
-                                           :cohorts.view   "curves"
-                                           :cohorts.x_axis "date"))]
-                       [(month-number cohort) (month-number date) offset (long size) (long retained)
-                        (rounded avg-events) (rounded retention)])))))
+              (doseq [return-rule [:exactly :or-later]]
+                (testing (str "by the " return-rule " rule")
+                  (is (= (for [[cohort offset size retained avg-events retention]
+                               ;; The curves have the oldest cohort first.
+                               (sort-by (juxt first second)
+                                        (expected-cohort-cells orders {:start?      any?
+                                                                       :return?     any?
+                                                                       :return-rule return-rule}))]
+                           [cohort (+ cohort offset) offset size retained (rounded avg-events) (rounded retention)])
+                         (for [[cohort date offset size retained avg-events retention]
+                               (rows-of (assoc (orders-cohorts-analysis)
+                                               :base_query          gappy
+                                               :cohorts.return_rule (name return-rule)
+                                               :cohorts.view        "curves"
+                                               :cohorts.x_axis      "date"))]
+                           [(month-number cohort) (month-number date) offset (long size) (long retained)
+                            (rounded avg-events) (rounded retention)])))))))
           (testing "the saved analysis keeps its Cohorts settings"
             (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis)
                                                         :cohorts.start  {:name       "Big order"
@@ -7157,7 +7163,8 @@
 
 (deftest product-analysis-cohorts-row-limit-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime :now)
+                                                   :expressions/datetime
+                                                   :date-arithmetics/expression-amount)
     (mt/with-full-data-perms-for-all-users!
       (mt/with-model-cleanup [:model/Card]
         (let [card-id     (create-analysis-card! (orders-cohorts-analysis))
@@ -7215,7 +7222,8 @@
 
 (deftest product-analysis-cohorts-table-id-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime :now)
+                                                   :expressions/datetime
+                                                   :date-arithmetics/expression-amount)
     (mt/with-model-cleanup [:model/Card]
       (let [card-id (create-analysis-card! (orders-cohorts-analysis))]
         (testing "a saved Cohorts analysis is on its events table, though its query starts at a row generator"
@@ -7264,9 +7272,49 @@
             :cohorts.return-rule :exactly}
            settings)))
 
+(deftest product-analysis-cohorts-future-events-test
+  (testing "events in the future, like a simulation's, are analyzed like those in the past"
+    (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
+                                                     :expressions/datetime
+                                                     :date-arithmetics/expression-amount)
+      (let [orders-query (:base_query (orders-cohorts-analysis))
+            column       (fn [column-name] (returned-column orders-query column-name))
+            orders       (mt/rows (qp/process-query
+                                   (lib/with-fields orders-query (map column ["USER_ID" "CREATED_AT" "QUANTITY"]))))
+            base-query   (-> orders-query
+                             ;; Not 100 years: ClickHouse's `DateTime` ends in 2106.
+                             (lib/expression "future" (lib/datetime-add (column "CREATED_AT") 50 :year))
+                             lib/append-stage)
+            future-at    (returned-column base-query "future")
+            bounded      (lib/between future-at "2066-01-01" "2071-06-30")
+            expected     (fn [last-period]
+                           (for [[cohort & cell] (comparable-cohort-cells
+                                                  (expected-cohort-cells orders {:start?      any?
+                                                                                 :return?     any?
+                                                                                 :return-rule :exactly
+                                                                                 :last-period last-period}))]
+                             (into [(+ cohort (* 12 50))] cell)))
+            cells        (fn [settings]
+                           (comparable-cohort-cells
+                            (mt/rows (qp/process-query
+                                      (lib.analysis/->mbql
+                                       (orders-cohorts-state (merge {:base-query        base-query
+                                                                     :columns.person    (column-key base-query "USER_ID")
+                                                                     :columns.timestamp (column-key base-query "future")}
+                                                                    settings)))))))]
+        (doseq [[description date-range] {"with bounds"     bounded
+                                          "open at its end" (lib/> future-at "2066-01-01")}]
+          (testing (str "in a range " description ", up to the last event")
+            (is (= (expected nil)
+                   (cells {:date-range date-range})))))
+        (testing "up to the range's end, with the empty periods shown"
+          (is (= (expected (month-number "2021-06"))
+                 (cells {:date-range bounded, :cohorts.show-empty-periods true}))))))))
+
 (deftest product-analysis-cohorts-drill-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime :now)
+                                                   :expressions/datetime
+                                                   :date-arithmetics/expression-amount)
     (let [base-query (:base_query (orders-cohorts-analysis))
           state      (fn [return-rule date-range drill]
                        (orders-cohorts-state {:cohorts.return-rule return-rule
@@ -7302,7 +7350,7 @@
                               (assoc (state return-rule date-range drill)
                                      :cohorts.view :curves, :cohorts.lines :average))
                 cells-query (lib.analysis/->mbql (average nil))
-                [offset _size retained] (m/find-first (fn [[offset]] (= 3 offset))
+                [offset _size retained] (m/find-first (fn [[offset]] (= offset 3))
                                                       (mt/rows (qp/process-query cells-query)))
                 people      (mt/rows (qp/process-query
                                       (lib.analysis/->mbql
@@ -7311,25 +7359,67 @@
                                                                :value  offset}]}))))]
             (is (pos? retained))
             (is (== retained (count people)))))
-        (when (= :exactly return-rule)
-          (testing (str (if date-range "in" "without") " a date range: "
-                        "a drill from the curves by date lists the people who came back in the cell's period")
-            (let [by-date     (fn [drill]
-                                (assoc (state return-rule date-range drill)
-                                       :cohorts.view :curves, :cohorts.lines :each, :cohorts.x-axis :date))
-                  cells-query (lib.analysis/->mbql (by-date nil))
-                  [cohort date _offset _size retained] (m/find-first (fn [[_cohort _date offset _size retained]]
-                                                                       (and (= 3 offset) (pos? retained)))
-                                                                     (mt/rows (qp/process-query cells-query)))
-                  people      (mt/rows (qp/process-query
-                                        (lib.analysis/->mbql
-                                         (by-date {:type       :actors
-                                                   :dimensions [{:column (column-key cells-query "cohort")
-                                                                 :value  cohort}
-                                                                {:column (column-key cells-query "date")
-                                                                 :value  date}]}))))]
-              (is (pos? retained))
-              (is (== retained (count people))))))))))
+        (testing (str "the " return-rule " rule, " (if date-range "in" "without") " a date range: "
+                      "a drill from the curves by date lists the people who came back in the cell's period")
+          (let [by-date     (fn [drill]
+                              (assoc (state return-rule date-range drill)
+                                     :cohorts.view :curves, :cohorts.lines :each, :cohorts.x-axis :date))
+                cells-query (lib.analysis/->mbql (by-date nil))
+                [cohort date _offset _size retained] (m/find-first (fn [[_cohort _date offset _size retained]]
+                                                                     (and (= offset 3) (pos? retained)))
+                                                                   (mt/rows (qp/process-query cells-query)))
+                people      (mt/rows (qp/process-query
+                                      (lib.analysis/->mbql
+                                       (by-date {:type       :actors
+                                                 :dimensions [{:column (column-key cells-query "cohort")
+                                                               :value  cohort}
+                                                              {:column (column-key cells-query "date")
+                                                               :value  date}]}))))]
+            (is (pos? retained))
+            (is (== retained (count people)))))))))
+
+(deftest product-analysis-cohorts-by-date-timezone-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
+                                                   :expressions/datetime
+                                                   :date-arithmetics/expression-amount)
+    (doseq [timezone    ["UTC" "America/Los_Angeles" "Asia/Tokyo"]
+            ;; ClickHouse can't run a Cohorts analysis by week or month in a report timezone: it truncates to a `Date`,
+            ;; which the driver then tries to convert to that timezone.
+            granularity (if (= driver/*driver* :clickhouse) [:day] [:day :week :month])]
+      (testing (str "by " (name granularity) " in " timezone)
+        (mt/with-report-timezone-id! timezone
+          (let [created-at  (returned-column (:base_query (orders-cohorts-analysis)) "CREATED_AT")
+                by-date     (fn [drill]
+                              (orders-cohorts-state {:granularity    granularity
+                                                     ;; The clocks in Los Angeles change on March 10.
+                                                     :date-range     (lib/between created-at "2019-02-01" "2019-04-30")
+                                                     :cohorts.view   :curves
+                                                     :cohorts.lines  :each
+                                                     :cohorts.x-axis :date
+                                                     :drill          drill}))
+                cells-query (lib.analysis/->mbql (by-date nil))
+                cells       (mt/rows (qp/process-query cells-query))
+                local-date  #(t/local-date (subs % 0 10))]
+            (testing "a cell's date is its cohort plus its offset"
+              (is (seq cells))
+              (is (= (for [[cohort _date offset] cells]
+                       (u.date/add (local-date cohort) granularity offset))
+                     (map (comp local-date second) cells))))
+            (testing "a drill over the change of the clocks lists as many people as its cell counts"
+              (let [change (t/local-date "2019-03-10")
+                    [cohort date _offset _size retained]
+                    (m/find-first (fn [[cohort date _offset _size retained]]
+                                    (and (t/before? (local-date cohort) change (local-date date))
+                                         (pos? retained)))
+                                  cells)
+                    people (mt/rows (qp/process-query
+                                     (lib.analysis/->mbql
+                                      (by-date {:type       :actors
+                                                :dimensions [{:column (column-key cells-query "cohort"), :value cohort}
+                                                             {:column (column-key cells-query "date")
+                                                              :value  date}]}))))]
+                (is (pos? retained))
+                (is (== retained (count people)))))))))))
 
 (defn- expected-group-cells
   "The cells a Cohorts analysis by month, broken out, has for `orders`, rows of user, timestamp and the breakout's
@@ -7361,7 +7451,8 @@
 
 (deftest product-analysis-cohorts-breakout-test
   (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
-                                                   :expressions/datetime :now)
+                                                   :expressions/datetime
+                                                   :date-arithmetics/expression-amount)
     (let [base-query  (:base_query (orders-cohorts-analysis))
           column      (fn [column-name] (returned-column base-query column-name))
           state       (fn [return-rule breakout drill]
@@ -7396,7 +7487,7 @@
                    (comparable cells)))
             (testing "a cell's drill lists as many people as the cell counts"
               (let [[group offset _size retained] (m/find-first (fn [[_group offset _size retained]]
-                                                                  (and (= 3 offset) (pos? retained)))
+                                                                  (and (= offset 3) (pos? retained)))
                                                                 cells)
                     drilled (mt/rows (qp/process-query
                                       (lib.analysis/->mbql

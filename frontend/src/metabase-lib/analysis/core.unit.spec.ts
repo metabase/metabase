@@ -3,6 +3,7 @@ import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
 import type {
+  CohortsReturnRule,
   DatetimeUnit,
   JsProductAnalysis,
   ProductAnalyticsKind,
@@ -691,11 +692,6 @@ describe("updateAnalysis for Cohorts", () => {
       { "cohorts.lines": "average", "cohorts.x_axis": null },
     ],
     [
-      'the "or later" rule',
-      { "cohorts.return_rule": "or-later" },
-      { "cohorts.lines": "each", "cohorts.x_axis": null },
-    ],
-    [
       "a breakout",
       { breakout: getBreakout("Product → Category") },
       { "cohorts.lines": null, "cohorts.x_axis": null },
@@ -1159,30 +1155,33 @@ describe("buildQuery for Cohorts", () => {
     ]);
   });
 
-  it("gives the curves by date a row per cohort and date", () => {
-    const byDate = setup({
-      kind: "cohorts",
-      changes: { "cohorts.view": "curves", "cohorts.x_axis": "date" },
-    });
+  it.each<CohortsReturnRule>(["exactly", "or-later"])(
+    'gives the curves by date a row per cohort and date by the "%s" rule',
+    (returnRule) => {
+      const byDate = setup({
+        kind: "cohorts",
+        changes: {
+          "cohorts.view": "curves",
+          "cohorts.x_axis": "date",
+          "cohorts.return_rule": returnRule,
+        },
+      });
 
-    expect(getColumnNames(LibAnalysis.buildQuery(byDate))).toEqual([
-      "cohort",
-      "date",
-      "offset",
-      "cohort_size",
-      "retained",
-      "avg_events",
-      "retention",
-    ]);
-  });
+      expect(getColumnNames(LibAnalysis.buildQuery(byDate))).toEqual([
+        "cohort",
+        "date",
+        "offset",
+        "cohort_size",
+        "retained",
+        "avg_events",
+        "retention",
+      ]);
+    },
+  );
 
   it.each<[string, AnalysisChanges]>([
     ["the table", { "cohorts.view": "table" }],
     ["the average", { "cohorts.view": "curves", "cohorts.lines": "average" }],
-    [
-      'the "or later" rule',
-      { "cohorts.view": "curves", "cohorts.return_rule": "or-later" },
-    ],
     [
       "a breakout",
       { "cohorts.view": "curves", breakout: getBreakout("Product → Category") },

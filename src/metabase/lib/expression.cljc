@@ -261,29 +261,54 @@
       (lib.util/format "plus_%s_%s"  amount                    unit-str)
       (lib.util/format "minus_%d_%s" (clojure.core/abs amount) unit-str))))
 
+(defn- shift-display-name
+  "The part of the display name of a `:datetime-add` or `:datetime-subtract` clause, `op`, that describes the shift by
+  `amount` `unit`s, e.g. \"- 2 days\" or \"+ Quantity days\"."
+  [query stage-number op amount unit]
+  (if (int? amount)
+    (interval-display-name (if (= op :datetime-subtract) (clojure.core/- amount) amount)
+                           unit)
+    (wrap-str-in-parens-if-nested
+     (lib.util/format "%s %s %s"
+                      (if (= op :datetime-subtract) "-" "+")
+                      (binding [*nested* true]
+                        (lib.metadata.calculation/display-name query stage-number amount))
+                      (interval-unit-str 2 unit)))))
+
+(defn- shift-column-name
+  "Like [[shift-display-name]], but for the column name, e.g. `minus_2_days` or `plus_QUANTITY_days`."
+  [query stage-number op amount unit]
+  (if (int? amount)
+    (interval-column-name (if (= op :datetime-subtract) (clojure.core/- amount) amount)
+                          unit)
+    (lib.util/format "%s_%s_%s"
+                     (if (= op :datetime-subtract) "minus" "plus")
+                     (lib.metadata.calculation/column-name query stage-number amount)
+                     (interval-unit-str 2 unit))))
+
 (defmethod lib.metadata.calculation/display-name-method :datetime-add
-  [query stage-number [_datetime-add _opts x amount unit] style]
+  [query stage-number [op _opts x amount unit] style]
   (str (lib.metadata.calculation/display-name query stage-number x style)
        \space
-       (interval-display-name amount unit)))
+       (shift-display-name query stage-number op amount unit)))
 
 (defmethod lib.metadata.calculation/column-name-method :datetime-add
-  [query stage-number [_datetime-add _opts x amount unit]]
+  [query stage-number [op _opts x amount unit]]
   (str (lib.metadata.calculation/column-name query stage-number x)
        \_
-       (interval-column-name amount unit)))
+       (shift-column-name query stage-number op amount unit)))
 
 (defmethod lib.metadata.calculation/display-name-method :datetime-subtract
-  [query stage-number [_datetime-subtract _opts x amount unit] style]
+  [query stage-number [op _opts x amount unit] style]
   (str (lib.metadata.calculation/display-name query stage-number x style)
        \space
-       (interval-display-name (clojure.core/- amount) unit)))
+       (shift-display-name query stage-number op amount unit)))
 
 (defmethod lib.metadata.calculation/column-name-method :datetime-subtract
-  [query stage-number [_datetime-subtract _opts x amount unit]]
+  [query stage-number [op _opts x amount unit]]
   (str (lib.metadata.calculation/column-name query stage-number x)
        \_
-       (interval-column-name (clojure.core/- amount) unit)))
+       (shift-column-name query stage-number op amount unit)))
 
 ;;; for now we'll just pretend `:coalesce` isn't a present and just use the display name for the expr it wraps.
 (defmethod lib.metadata.calculation/display-name-method :coalesce

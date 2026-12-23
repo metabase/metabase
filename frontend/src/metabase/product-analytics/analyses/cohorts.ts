@@ -247,27 +247,46 @@ const describeGroupReturn = (
 
 const describeDateReturn = (
   granularity: ProductAnalysisGranularity,
+  returnRule: CohortsReturnRule,
   cohort: string,
   date: string,
 ) =>
-  match(granularity)
+  match([granularity, returnRule])
     .with(
-      "day",
+      ["day", "exactly"],
       () =>
         c("{0} is when a cohort started, {1} is a day")
           .t`Started ${cohort} and came back on ${date}`,
     )
     .with(
-      "week",
+      ["day", "or-later"],
+      () =>
+        c("{0} is when a cohort started, {1} is a day")
+          .t`Started ${cohort} and came back on ${date} or later`,
+    )
+    .with(
+      ["week", "exactly"],
       () =>
         c("{0} is when a cohort started, {1} is the first day of a week")
           .t`Started ${cohort} and came back in the week of ${date}`,
     )
     .with(
-      "month",
+      ["week", "or-later"],
+      () =>
+        c("{0} is when a cohort started, {1} is the first day of a week")
+          .t`Started ${cohort} and came back in the week of ${date} or later`,
+    )
+    .with(
+      ["month", "exactly"],
       () =>
         c("{0} is when a cohort started, {1} is a month")
           .t`Started ${cohort} and came back in ${date}`,
+    )
+    .with(
+      ["month", "or-later"],
+      () =>
+        c("{0} is when a cohort started, {1} is a month")
+          .t`Started ${cohort} and came back in ${date} or later`,
     )
     .exhaustive();
 
@@ -327,23 +346,26 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
           column_title: t`Return events`,
         },
         [getColumnKey({ name: DATE_COLUMN })]: {
-          column_title: t`Came back`,
+          column_title:
+            info["cohorts.return_rule"] === "or-later"
+              ? t`Came back on or after`
+              : t`Came back`,
           time_enabled: null,
         },
       },
     };
   },
   describeDrill: (info, values) => {
+    const returnRule = info["cohorts.return_rule"];
     const cohort = values.get(COHORT_COLUMN)?.displayValue;
     const date = values.get(DATE_COLUMN)?.displayValue;
     if (cohort !== undefined && date !== undefined) {
-      return describeDateReturn(info.granularity, cohort, date);
+      return describeDateReturn(info.granularity, returnRule, cohort, date);
     }
     const offset = values.get(OFFSET_COLUMN)?.value;
     if (typeof offset !== "number") {
       return null;
     }
-    const returnRule = info["cohorts.return_rule"];
     if (cohort === undefined) {
       // Only a point of the average has no cohort.
       return isAverage(info)

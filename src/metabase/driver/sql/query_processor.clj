@@ -501,7 +501,9 @@
 
     (add-interval-honeysql-form :my-driver hsql-form 1 :day) -> [:date_add hsql-form 1 (h2x/literal 'day')]
 
-  `amount` is usually an integer, but can be floating-point for units like seconds.
+  `amount` is usually an integer, but can be floating-point for units like seconds. For drivers that support
+  `:date-arithmetics/expression-amount`, it can also be a HoneySQL form that returns an integer or null. The result is
+  null if the amount is.
 
   This multimethod can be extended by drivers in their respective namespaces."
   {:added "0.34.2" :arglists '([driver hsql-form amount unit])}
@@ -1607,11 +1609,17 @@
 
 (defmethod ->honeysql [:sql :datetime-add]
   [driver [_ _opts arg amount unit]]
-  (add-interval-honeysql-form driver (->honeysql driver arg) amount (check-interval-unit unit)))
+  (let [amount (if (number? amount)
+                 amount
+                 (->honeysql driver amount))]
+    (add-interval-honeysql-form driver (->honeysql driver arg) amount (check-interval-unit unit))))
 
 (defmethod ->honeysql [:sql :datetime-subtract]
   [driver [_ _opts arg amount unit]]
-  (add-interval-honeysql-form driver (->honeysql driver arg) (- amount) (check-interval-unit unit)))
+  (let [amount (if (number? amount)
+                 (- amount)
+                 [:- (->honeysql driver amount)])]
+    (add-interval-honeysql-form driver (->honeysql driver arg) amount (check-interval-unit unit))))
 
 (defn datetime-diff-check-args
   "This util function is used by SQL implementations of ->honeysql for the `:datetime-diff` clause.

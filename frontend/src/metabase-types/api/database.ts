@@ -22,6 +22,7 @@ export type DatabaseFeature =
   | "binning"
   | "case-sensitivity-string-filter-options"
   | "convert-timezone"
+  | "date-arithmetics/expression-amount"
   | "datetime-diff"
   | "database-replication"
   | "database-routing"

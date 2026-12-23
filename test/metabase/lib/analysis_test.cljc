@@ -310,7 +310,8 @@
 (def ^:private cohorts-metadata-provider
   "A database with the features a Cohorts analysis needs."
   (meta/updated-metadata-provider update :features into [:stage-ctes :row-generators :window-functions
-                                                         :expressions/datetime :now]))
+                                                         :expressions/datetime
+                                                         :date-arithmetics/expression-amount]))
 
 (defn- cohorts-orders-query []
   (lib/query cohorts-metadata-provider (lib.metadata/table cohorts-metadata-provider (meta/id :orders))))
@@ -460,12 +461,10 @@
                         :activity (-> query :ctes first :query :stages second :expressions)
                         :offsets  (first (:stages query))
                         :people   (-> query :stages second :joins first :stages)}))
-        until      (let [last-moment [:+ {}
-                                      [:+ {} [:datetime {} "2024-03-31"] [:interval {} 1 :day]]
-                                      [:interval {} -1 :second]]]
-                     [:case {} [[[:> {} last-moment [:now {}]] [:now {}]]] last-moment])]
-    (testing (str "a range with bounds observes the cohorts to its end, to now or to the last event, whichever is "
-                  "earliest, and reads the events once less than without bounds")
+        ;; The range's last moment.
+        until      [:+ {} [:+ {} [:datetime {} "2024-03-31"] [:interval {} 1 :day]] [:interval {} -1 :second]]]
+    (testing (str "a range with bounds observes the cohorts to its end or to the last event, whichever is earlier, "
+                  "and reads the events once less than without bounds")
       (let [to-until [:datetime-diff {} [:field {} "cohort"] until :week]
             to-last  [:datetime-diff {} [:field {} "cohort"] [:field {} "last"] :week]]
         (is (=? {:valid?   true
@@ -483,7 +482,7 @@
                                             to-last]]}
                             some?]}
                 (plan (lib/between created-at "2024-01-01" "2024-03-31")))))
-      (testing "or, with the empty periods shown, to its end or to now"
+      (testing "or, with the empty periods shown, to its end"
         (is (=? {:valid?   true
                  :reads    2
                  :activity [[:window {:lib/expression-name "cohort"} some? some?]]
@@ -510,7 +509,8 @@
                 (plan (lib/> created-at "2024-01-01") show-empty-periods?)))))))
 
 (deftest ^:parallel cohorts-unsupported-database-test
-  (doseq [features (let [needed #{:stage-ctes :row-generators :window-functions :expressions/datetime :now}]
+  (doseq [features (let [needed #{:stage-ctes :row-generators :window-functions :expressions/datetime
+                                  :date-arithmetics/expression-amount}]
                      (cons #{} (map #(disj needed %) needed)))
           :let [mp       (meta/updated-metadata-provider assoc :features features)
                 analysis (assoc (make-cohorts-analysis)
@@ -537,7 +537,7 @@
 
 (deftest ^:parallel required-features-test
   (testing "Cohorts needs the features its plan is built on"
-    (is (= #{:stage-ctes :row-generators :window-functions :expressions/datetime :now}
+    (is (= #{:stage-ctes :row-generators :window-functions :expressions/datetime :date-arithmetics/expression-amount}
            (set (analysis/required-features :cohorts)))))
   (testing "Habit needs its stages, its events and the windows of its percent and breakout"
     (is (= #{:nested-queries :expressions :window-functions}
@@ -773,31 +773,27 @@
               (last (:stages query))))
       (is (= ["cohort" "date" "offset" "cohort_size" "retained" "avg_events" "retention"]
              (columns by-date))))
-    (testing "a date is a period somebody did something in, so the cells of the other periods are left out"
-      (is (=? [{:source-cte some?
-                :breakout   [[:field {} "CREATED_AT"]]}
+    (testing "the dates are the cohort's offsets, so a period nobody did anything in has its cells too"
+      (is (=? [{:source-sequence some?}
                {:joins       [{:alias      "cohorts"
                                :strategy   :inner-join
-                               :conditions [[:>= {}
-                                             [:field {} "CREATED_AT"]
-                                             [:field {:join-alias "cohorts"} "cohort"]]]}]
-                :expressions [[:datetime-diff {:lib/expression-name "offset"}
-                               [:field {:join-alias "cohorts"} "cohort"]
-                               [:field {} "CREATED_AT"]
-                               :week]
-                              [:field {:lib/expression-name "cohort", :join-alias "cohorts"} "cohort"]
+                               :conditions [[:<= {}
+                                             [:field {} "offset"]
+                                             [:field {:join-alias "cohorts"} "max_offset"]]]}]
+                :expressions [[:field {:lib/expression-name "cohort", :join-alias "cohorts"} "cohort"]
                               [:field {:lib/expression-name "cohort_size", :join-alias "cohorts"} "cohort_size"]
-                              [:field {:lib/expression-name "date"} "CREATED_AT"]]
-                ;; Like the offsets, the dates stop where the cohort can't be observed yet.
-                :filters     [[:<= {} [:expression {} "offset"] [:field {:join-alias "cohorts"} "max_offset"]]]}]
-              (take 2 (:stages query))))
-      (testing "without a row generator, which only the offsets need"
-        (is (not-any? :source-sequence (:stages query)))))
-    (testing "only the curves of each cohort by the \"exactly\" rule can run along the dates"
+                              [:datetime-add {:lib/expression-name "date"}
+                               [:field {:join-alias "cohorts"} "cohort"]
+                               [:field {} "offset"]
+                               :week]]}]
+              (take 2 (:stages query)))))
+    (testing "the \"or later\" rule has the same columns"
+      (is (= (columns by-date)
+             (columns (assoc by-date :cohorts.return-rule :or-later)))))
+    (testing "only the curves of each cohort can run along the dates"
       (doseq [[description changes] {"the table"         {:cohorts.view :table}
                                      "the average"       {:cohorts.lines :average}
                                      "the periods since" {:cohorts.x-axis :since-start}
-                                     "\"or later\""       {:cohorts.return-rule :or-later}
                                      "a breakout"        {:breakout (lib/ref (meta/field-metadata :orders :discount))}}]
         (testing description
           (is (not-any? #{"date"} (columns (merge by-date changes)))))))
@@ -819,14 +815,15 @@
 
 (deftest ^:parallel cohorts-lines-and-x-axis-test
   (let [curves (assoc (make-cohorts-analysis) :cohorts.view :curves, :cohorts.lines :each, :cohorts.x-axis :date)]
-    (testing "the curves of each cohort have their lines and their x-axis"
-      (is (= :each (analysis/cohorts-lines curves)))
-      (is (= :date (analysis/cohorts-x-axis curves))))
-    (testing "the average and \"or later\" have their lines, and no x-axis"
-      (doseq [[lines analysis] {:average (assoc curves :cohorts.lines :average)
-                                :each    (assoc curves :cohorts.return-rule :or-later)}]
-        (is (= lines (analysis/cohorts-lines analysis)))
-        (is (nil? (analysis/cohorts-x-axis analysis)))))
+    (testing "the curves of each cohort have their lines and their x-axis, by either return rule"
+      (doseq [return-rule [:exactly :or-later]
+              :let        [analysis (assoc curves :cohorts.return-rule return-rule)]]
+        (is (= :each (analysis/cohorts-lines analysis)))
+        (is (= :date (analysis/cohorts-x-axis analysis)))))
+    (testing "the average has its lines, and no x-axis"
+      (let [average (assoc curves :cohorts.lines :average)]
+        (is (= :average (analysis/cohorts-lines average)))
+        (is (nil? (analysis/cohorts-x-axis average)))))
     (testing "the table and a breakout have neither"
       (doseq [analysis [(assoc curves :cohorts.view :table)
                         (assoc curves :breakout (lib/ref (meta/field-metadata :orders :discount)))]]
