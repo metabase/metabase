@@ -208,6 +208,8 @@ export const getDarkTheme = (
     "segmented_control-pressed": baseColors.orionAlphaInverse[20],
     "segmented_control-selected": baseColors.orionAlphaInverse[20],
     "shadow-default": ORION_110_ALPHA_20,
+    "stats-fill": baseColors.palm[20],
+    "stats-fill-hover": baseColors.palm[30],
     "switch-checked": brand[30],
     "switch-disabled": baseColors.orionAlphaInverse[20],
     "switch-unchecked": baseColors.orionAlphaInverse[40],

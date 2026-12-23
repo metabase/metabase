@@ -230,8 +230,6 @@ SELECT 'Middle Y', 'End', 3;
     });
 
     cy.findAllByTestId("filter-pill").should("have.length", 1);
-    cy.findByTestId("filter-pill").within(() => {
-      cy.findByText("TARGET is Paid Subscription").should("be.visible");
-    });
+    H.filterPill("TARGET is Paid Subscription").should("be.visible");
   });
 });
