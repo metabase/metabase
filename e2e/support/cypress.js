@@ -81,7 +81,7 @@ Cypress.on("test:after:run", (test, runnable) => {
 
     if (isCI) {
       // cypress-terminal-report
-      Cypress.Mochawesome.context.forEach((ctx) => {
+      Cypress.Mochawesome?.context.forEach((ctx) => {
         addContext({ test }, ctx);
       });
     }
@@ -143,7 +143,11 @@ Cypress.on("window:load", (window) => {
 
 if (isCI) {
   // cypress-terminal-report
-  afterEach(() => {
+  afterEach(function () {
+    if (this.currentTest?.state !== "failed") {
+      return;
+    }
+
     cy.wait(50, { log: false }).then(() =>
       cy.addTestContext(Cypress.TerminalReport.getLogs("txt")),
     );

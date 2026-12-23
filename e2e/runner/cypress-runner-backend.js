@@ -27,7 +27,12 @@ function getJvmOptsFromDepsEdn(alias = "e2e") {
   return jvmOpts.join(" ");
 }
 
-// Ensure that the only two required env vars have values
+// Ensure that the only two required env vars have values. Default to in-memory H2
+// unless a caller pins MB_DB_FILE or MB_DB_IN_MEMORY explicitly, so snapshot
+// restores avoid disk fsync overhead.
+if (!process.env.MB_DB_FILE && process.env.MB_DB_IN_MEMORY === undefined) {
+  process.env.MB_DB_IN_MEMORY = "true";
+}
 process.env.MB_DB_FILE = process.env.MB_DB_FILE || tempDbPath;
 process.env.MB_JETTY_PORT = process.env.MB_JETTY_PORT || 4000;
 process.env.MB_CUSTOM_VIZ_PLUGIN_DEV_MODE_ENABLED =
@@ -63,7 +68,10 @@ if (!process.env.CI) {
 
 const CypressBackend = {
   server: {
-    dbFile: process.env.MB_DB_FILE,
+    dbFile:
+      process.env.MB_DB_IN_MEMORY === "true"
+        ? "mem:metabase"
+        : process.env.MB_DB_FILE,
     host: `http://localhost:${process.env.MB_JETTY_PORT}`,
   },
   async runFromJar(jarPath = "target/uberjar/metabase.jar") {
@@ -112,7 +120,7 @@ const CypressBackend = {
       );
     }
     try {
-      if (this?.server?.dbFile) {
+      if (this?.server?.dbFile && process.env.MB_DB_IN_MEMORY !== "true") {
         fs.unlinkSync(`${this.server.dbFile}.mv.db`);
         fs.unlinkSync(`${this.server.dbFile}.trace.db`);
       }

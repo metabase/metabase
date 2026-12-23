@@ -40,6 +40,7 @@
   refresh-at-startup!
   start-refresher!
   stop-refresher!
+  sync-restored-token!
   token-check-url
   transform-metered-as
   transform-stats]

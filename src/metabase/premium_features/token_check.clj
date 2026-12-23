@@ -398,6 +398,7 @@
      :in-flight             {token-hash promise-of-{:status ...}-or-{:error ...}}
      :refresh-requested?    whether the next [[tick!]] should refresh
      :ticked-for-token-hash the hash of the last token [[tick-for-new-token!]] ticked for, or nil
+     :e2e-validated-tokens  {token-hash {:status ..., :fetched-at ...}} cache used only in e2e mode
      :breaker               the circuit breaker guarding the store}
 
   Bind [[state-handle]] to a fresh one to run code against a token check of its own.
@@ -409,6 +410,7 @@
          :in-flight             {}
          :refresh-requested?    false
          :ticked-for-token-hash nil
+         :e2e-validated-tokens  {}
          :breaker               (make-breaker)}))
 
 (def ^:private state-component
@@ -461,18 +463,40 @@
     (catch FailsafeException e
       (throw (or (ex-cause e) e)))))
 
+(mu/defn- e2e-token-cache-enabled? :- :boolean
+  []
+  (boolean config/is-e2e?))
+
+(mu/defn- e2e-cached-status :- [:maybe TokenStatus]
+  [box :- (ms/InstanceOfClass clojure.lang.IDeref)
+   token :- :string]
+  (when (and (e2e-token-cache-enabled?)
+             (mr/validate [:re RemoteCheckedToken] token))
+    (when-let [{:keys [status fetched-at]} (get-in @box [:e2e-validated-tokens (hash-token token)])]
+      (when (and (:valid status)
+                 (t/before? (t/instant) (t/plus fetched-at grace-period)))
+        status))))
+
 (defn- install!
   [box token status]
   ;; the token may have been replaced while its status was being fetched
   (when (= token (premium-features.settings/premium-embedding-token))
     (let [token-hash  (hash-token token)
-          status-hash (hash-token-status status)]
-      (swap-state! box assoc
-                   :entry        {:token-hash  token-hash
-                                  :status      status
-                                  :status-hash status-hash
-                                  :fetched-at  (t/instant)}
-                   :last-failure nil)
+          status-hash (hash-token-status status)
+          fetched-at  (t/instant)]
+      (swap-state! box (fn [s]
+                         (cond-> (assoc s
+                                        :entry        {:token-hash  token-hash
+                                                       :status      status
+                                                       :status-hash status-hash
+                                                       :fetched-at  fetched-at}
+                                        :last-failure nil)
+                           (and (e2e-token-cache-enabled?)
+                                (:valid status)
+                                (mr/validate [:re RemoteCheckedToken] token))
+                           (assoc-in [:e2e-validated-tokens token-hash]
+                                     {:status     status
+                                      :fetched-at fetched-at}))))
       (try
         (premium-features-cache/save-token-status-cache! token-hash status-hash)
         (catch Throwable e
@@ -691,14 +715,15 @@
                     {:status-code   400
                      :error-details "Token should be 64 hexadecimal characters."
                      :response/keys #{:error-details}})))
-  (let [status (try
-                 (fetch-status (state-box) token)
-                 (catch Throwable e
-                   (throw (ex-info (tru "Unable to validate token")
-                                   {:error-details (ex-message e)
-                                    :status-code   503
-                                    :response/keys #{:error-details}}
-                                   e))))]
+  (let [status (or (e2e-cached-status (state-box) token)
+                   (try
+                     (fetch-status (state-box) token)
+                     (catch Throwable e
+                       (throw (ex-info (tru "Unable to validate token")
+                                       {:error-details (ex-message e)
+                                        :status-code   503
+                                        :response/keys #{:error-details}}
+                                       e)))))]
     (when-not (:valid status)
       (throw (ex-info (:status status)
                       {:error-details (:error-details status)
@@ -727,6 +752,22 @@
       (throw (ex-info (.getMessage e) (merge
                                        {:message (.getMessage e), :status-code 400}
                                        (ex-data e)))))))
+
+(mu/defn sync-restored-token! :- :nil
+  "Reconcile in-memory token status with the token stored in a restored test snapshot so the first request after
+  restore sees valid features immediately without repeating remote validation when cached in e2e mode."
+  []
+  (when-let [token (premium-features.settings/premium-embedding-token)]
+    (let [box        (state-box)
+          token-hash (hash-token token)
+          {:keys [fetched-at] :as held} (:entry @box)]
+      (when-not (and (= (:token-hash held) token-hash)
+                     fetched-at
+                     (t/before? (t/instant) (t/plus fetched-at grace-period)))
+        (if-let [cached (e2e-cached-status box token)]
+          (install! box token cached)
+          (refresh-now!)))))
+  nil)
 
 (defn -airgap-enabled
   "Getter for [[metabase.premium-features.settings/airgap-enabled]]"

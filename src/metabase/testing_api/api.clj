@@ -29,7 +29,7 @@
    [metabase.metabot.tools :as metabot.tools]
    [metabase.permissions.models.permissions-group :as permissions-group]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
-   [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.queries.models.card :as card]
    [metabase.request.core :as request]
    [metabase.search.core :as search]
@@ -168,6 +168,7 @@
              [500 "Timed out waiting for search indexing before restoring a snapshot."])
   (restore-snapshot! snapshot-name)
   (search/sync-from-restored-db!)
+  (premium-features/sync-restored-token!)
   nil)
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to

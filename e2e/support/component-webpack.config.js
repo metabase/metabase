@@ -90,18 +90,10 @@ module.exports = {
       },
       {
         test: /\.(tsx?|jsx?)$/,
-        exclude: /(node_modules|resources\/embedding-sdk\/dist)/,
+        exclude:
+          /(node_modules|resources\/embedding-sdk\/dist|target\/cljs_dev)/,
         use: {
-          loader: "babel-loader",
-          options: {
-            presets: [
-              "@babel/preset-env",
-              "@babel/preset-react",
-              "@babel/preset-typescript",
-            ],
-            targets: "last 5 Chrome versions",
-            configFile: false,
-          },
+          loader: path.resolve(__dirname, "component-esbuild-loader.js"),
         },
       },
     ],

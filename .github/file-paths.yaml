@@ -67,9 +67,10 @@ frontend_specs: &frontend_specs
   - "frontend/**/*.unit.*"
   - "enterprise/frontend/**/*.unit.*"
   - "metaplow/**/*.unit.*"
-  # The e2e gate does not run jest, so these unit specs and the reporter they cover are gated here.
+  # The e2e gate does not run jest, so these unit specs and the helpers they cover are gated here.
   - "e2e/**/*.unit.*"
   - "e2e/support/ci_conductor.ts"
+  - "e2e/support/helpers/e2e-visual-tests-helpers.js"
   - "jest.config.js"
   - "jest.base.conf.js"
   - "jest.esm-packages.js"
@@ -338,6 +339,15 @@ embedding_sdk_components: &embedding_sdk_components
   - *default
   - *embedding_sdk_ci
   - *sources
+  - *shared_e2e
+  - "e2e/test-component/**/*.cy.*.{js,jsx,ts,tsx}"
+
+# Backward compatibility checks commit N's built SDK package against commit N-1's JAR and specs,
+# so pure backend-only PRs cannot change the SDK package artifact under test.
+embedding_sdk_backward_compatibility: &embedding_sdk_backward_compatibility
+  - *default
+  - *embedding_sdk_ci
+  - *frontend_sources
   - *shared_e2e
   - "e2e/test-component/**/*.cy.*.{js,jsx,ts,tsx}"
 
