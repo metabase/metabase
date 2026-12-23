@@ -370,6 +370,16 @@ next.
 - **From the diff:** A validation message or a rejected request for a value that the control offered. An error
   state on a control whose cause is one of its own options.
 
+#### A control shows the value that is in effect
+
+A control that reads as empty while a stored value still applies misleads: "No default segment" while an archived
+segment is still added to new questions.
+
+- **From the diff:** A stored value that the control cannot show (archived, deleted, no longer offered) and that
+  falls back to the empty option. Find out whether the stored value still takes effect.
+- **Not a finding:** The stored value no longer takes effect, so the empty reading is true.
+- **Question:** The change does not show whether the stored value takes effect.
+
 #### A page has at most one primary action in any one state (Generic)
 
 One filled button on screen at a time; the rest are default or subtle. A page may show a different primary action
