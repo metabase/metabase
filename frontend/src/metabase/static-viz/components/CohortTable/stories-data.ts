@@ -57,7 +57,9 @@ const getPeriodRows = (cohortCount: number, periodDays: number) =>
       cohortCount - index,
       0.4 + ((index * 3) % 7) / 10,
     ),
-  ).flat();
+  )
+    .reverse()
+    .flat();
 
 const createSeries = (
   cohortColumn: DatasetColumn,

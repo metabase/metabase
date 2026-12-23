@@ -87,7 +87,7 @@
 
 (def ^:private rectangular-displays
   "Display types whose static-viz (ECharts/visx) renderer honors an explicit width AND height, so we can render them
-  to exactly fit their grid cell (like the frontend). A cohort table draws the cohorts and periods that fit.
+  to exactly fit their grid cell (like the frontend).
 
   Pies also fill their box (their static-viz component lays the legend out to the box), but are handled separately
   since they aren't in this set. Other types (gauge, funnel, progress, scalar, table, ...) have a fixed size when

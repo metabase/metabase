@@ -299,6 +299,17 @@
                                                     :rows [["apple" 3]
                                                            ["banana" 4]]})))))
 
+(deftest ^:parallel detect-pulse-chart-type-test-8b
+  (testing "Treemap charts are correctly identified and return `:javascript_visualization`."
+    (is (= :javascript_visualization
+           (channel.render/detect-pulse-chart-type {:display :treemap}
+                                                   nil
+                                                   {:cols [{:base_type :type/Text}
+                                                           {:base_type :type/Text}
+                                                           {:base_type :type/Number}]
+                                                    :rows [["apple" "fuji" 3]
+                                                           ["banana" "cavendish" 4]]})))))
+
 (deftest ^:parallel detect-pulse-chart-type-cohort-test
   (testing "A cohort table is drawn by static viz, not as a plain table of its long-form rows."
     (is (= :javascript_visualization
@@ -310,17 +321,6 @@
                                                            {:base_type :type/Integer}]
                                                     :rows [["2026-01-04T00:00:00Z" 0 400 400]
                                                            ["2026-01-04T00:00:00Z" 1 400 250]]})))))
-
-(deftest ^:parallel detect-pulse-chart-type-test-8b
-  (testing "Treemap charts are correctly identified and return `:javascript_visualization`."
-    (is (= :javascript_visualization
-           (channel.render/detect-pulse-chart-type {:display :treemap}
-                                                   nil
-                                                   {:cols [{:base_type :type/Text}
-                                                           {:base_type :type/Text}
-                                                           {:base_type :type/Number}]
-                                                    :rows [["apple" "fuji" 3]
-                                                           ["banana" "cavendish" 4]]})))))
 
 (deftest ^:parallel detect-pulse-chart-type-test-9
   (testing "Dashboard Cards can return `:multiple`."

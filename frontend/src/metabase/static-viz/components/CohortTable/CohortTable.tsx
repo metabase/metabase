@@ -1,27 +1,30 @@
+import type { ComponentProps, ReactNode } from "react";
 import { t } from "ttag";
+import _ from "underscore";
 
-import { measureTextWidth } from "metabase/static-viz/lib/text";
 import { STATIC_CARTESIAN_CHART_SIZE } from "metabase/static-viz/lib/utils";
+import { memoize } from "metabase/utils/memoize";
 import type {
   CohortCell,
-  CohortGrid,
+  CohortRow,
 } from "metabase/visualizations/visualizations/CohortTable/types";
 import {
+  createColumnSettingsGetter,
   formatCellValue,
   formatCohortLabel,
   formatInitialCount,
   formatPeriodHeader,
-  getCellColors,
+  getCellTextColor,
   getCellTint,
   getCellValue,
-  getCohortColumns,
   getCohortSettings,
+  getPeriodUnit,
+  getRenderableCohortColumns,
   getScaleMaxes,
   pivotCohorts,
 } from "metabase/visualizations/visualizations/CohortTable/utils";
 import { truncateText } from "metabase/viz-core";
 import { isDate } from "metabase-lib/v1/types/utils/isa";
-import type { ColumnSettings, DatasetColumn } from "metabase-types/api";
 
 import Watermark from "../../watermark.svg?component";
 import type { StaticChartProps } from "../StaticVisualization/types";
@@ -45,25 +48,183 @@ const HEADER_FONT_WEIGHT = 700;
 const TEXT_FONT_WEIGHT = 400;
 const CELL_FONT_WEIGHT = 500;
 const CELL_RADIUS = 2;
-const FONT_FAMILY = "Lato";
 const WIDEST_PERCENT = "99.9%";
 
-const getLargestCell = (grid: CohortGrid) =>
-  grid.rows
-    .flatMap((row) => [...row.cells.values()])
-    .reduce<CohortCell | undefined>(
-      (largest, cell) =>
-        largest === undefined || cell.retained > largest.retained
-          ? cell
-          : largest,
-      undefined,
-    );
+const TableText = (props: ComponentProps<typeof Text>) => (
+  <Text verticalAnchor="middle" fontSize={FONT_SIZE} {...props} />
+);
 
-const getWidestWidth = (texts: readonly string[], weight: number) =>
-  Math.max(
-    0,
-    ...texts.map((text) => measureTextWidth(text, FONT_SIZE, weight)),
+type TableSvgProps = {
+  width: number;
+  height: number;
+  watermarkColor: string | null;
+  children: ReactNode;
+};
+
+const TableSvg = ({
+  width,
+  height,
+  watermarkColor,
+  children,
+}: TableSvgProps) => (
+  <svg xmlns="http://www.w3.org/2000/svg" width={width} height={height}>
+    {children}
+    {watermarkColor !== null && (
+      <Watermark
+        x="0"
+        y="0"
+        height={height}
+        width={width}
+        preserveAspectRatio="xMidYMid slice"
+        fill={watermarkColor}
+        opacity={0.2}
+      />
+    )}
+  </svg>
+);
+
+type EmptyTableProps = {
+  width: number;
+  height: number | undefined;
+  color: string;
+  watermarkColor: string | null;
+};
+
+const EmptyTable = ({
+  width,
+  height = PADDING * 2 + ROW_HEIGHT * 2,
+  color,
+  watermarkColor,
+}: EmptyTableProps) => (
+  <TableSvg width={width} height={height} watermarkColor={watermarkColor}>
+    <TableText x={width / 2} y={height / 2} textAnchor="middle" fill={color}>
+      {t`No results`}
+    </TableText>
+  </TableSvg>
+);
+
+type ColumnPositions = {
+  labelX: number;
+  initialCountCenterX: number | null;
+  periodWidth: number;
+};
+
+type HeaderRowProps = {
+  positions: ColumnPositions;
+  cohortHeader: string;
+  initialCountHeader: string;
+  periodHeaders: readonly { text: string; x: number }[];
+  color: string;
+};
+
+const HeaderRow = ({
+  positions,
+  cohortHeader,
+  initialCountHeader,
+  periodHeaders,
+  color,
+}: HeaderRowProps) => {
+  const textProps = {
+    y: PADDING + ROW_HEIGHT / 2,
+    fontWeight: HEADER_FONT_WEIGHT,
+    fill: color,
+  };
+  return (
+    <g>
+      <TableText {...textProps} x={positions.labelX}>
+        {cohortHeader}
+      </TableText>
+      {positions.initialCountCenterX !== null && (
+        <TableText
+          {...textProps}
+          x={positions.initialCountCenterX}
+          textAnchor="middle"
+        >
+          {initialCountHeader}
+        </TableText>
+      )}
+      {periodHeaders.map(({ text, x }) => (
+        <TableText
+          key={text}
+          {...textProps}
+          x={x + positions.periodWidth / 2}
+          textAnchor="middle"
+        >
+          {text}
+        </TableText>
+      ))}
+    </g>
   );
+};
+
+type CellView = {
+  offset: number;
+  x: number;
+  text: string;
+  tint: number;
+  textColor: string;
+};
+
+type CohortRowViewProps = {
+  positions: ColumnPositions;
+  y: number;
+  label: string;
+  initialCount: string;
+  cells: readonly CellView[];
+  baseColor: string;
+  textColor: string;
+};
+
+const CohortRowView = ({
+  positions,
+  y,
+  label,
+  initialCount,
+  cells,
+  baseColor,
+  textColor,
+}: CohortRowViewProps) => {
+  const textY = y + ROW_HEIGHT / 2;
+  return (
+    <g>
+      <TableText x={positions.labelX} y={textY} fill={textColor}>
+        {label}
+      </TableText>
+      {positions.initialCountCenterX !== null && (
+        <TableText
+          x={positions.initialCountCenterX}
+          y={textY}
+          textAnchor="middle"
+          fill={textColor}
+        >
+          {initialCount}
+        </TableText>
+      )}
+      {cells.map((cell) => (
+        <g key={cell.offset}>
+          <rect
+            x={cell.x}
+            y={y}
+            width={positions.periodWidth}
+            height={ROW_HEIGHT}
+            rx={CELL_RADIUS}
+            fill={baseColor}
+            fillOpacity={cell.tint}
+          />
+          <TableText
+            x={cell.x + positions.periodWidth / 2}
+            y={textY}
+            textAnchor="middle"
+            fontWeight={CELL_FONT_WEIGHT}
+            fill={cell.textColor}
+          >
+            {cell.text}
+          </TableText>
+        </g>
+      ))}
+    </g>
+  );
+};
 
 export const CohortTable = ({
   rawSeries,
@@ -75,21 +236,48 @@ export const CohortTable = ({
   hasDevWatermark = false,
 }: StaticChartProps) => {
   const [{ data }] = rawSeries;
-  const columns = getCohortColumns(data.cols);
-  if (columns === null) {
-    throw new Error("The cohort table needs the cohort columns");
-  }
+  const { getColor } = renderingContext;
+  const columns = getRenderableCohortColumns(data.cols);
   const cohortSettings = getCohortSettings(settings);
   const valueFormat = cohortSettings["cohort.value_format"];
-  // The rasterizer can't parse the hsla() of the default color and of the
-  // cells' text colors, so both go through the context, which gives hex.
-  const baseColor = renderingContext.getColor(cohortSettings["cohort.color"]);
-  const showInitialCount = cohortSettings["cohort.show_initial_count"];
   const periodUnit = cohortSettings["cohort.period_unit"];
-  const getColumnSettings = (column: DatasetColumn): ColumnSettings =>
-    settings.column?.(column) ?? { column };
+  const getColumnSettings = createColumnSettingsGetter(settings);
+  // The rasterizer can't parse the hsla() of the default color, so it goes
+  // through the context, which gives hex.
+  const baseColor = getColor(cohortSettings["cohort.color"]);
+  const secondaryColor = getColor("text-secondary");
+  const surfaceColor = getColor("background_page-primary");
+  const watermarkColor = hasDevWatermark ? secondaryColor : null;
+
+  const getFontStyle = (weight: number) => ({
+    size: FONT_SIZE,
+    weight,
+    family: renderingContext.fontFamily,
+  });
+  const measure = (text: string, weight: number) =>
+    renderingContext.measureText(text, getFontStyle(weight));
+  const getWidestWidth = (texts: readonly string[], weight: number) =>
+    Math.max(0, ...texts.map((text) => measure(text, weight)));
+  const fitText = (text: string, maxWidth: number) =>
+    truncateText(
+      text,
+      maxWidth,
+      renderingContext.measureText,
+      getFontStyle(TEXT_FONT_WEIGHT),
+    );
 
   const grid = pivotCohorts(data, []);
+  if (grid.rows.length === 0) {
+    return (
+      <EmptyTable
+        width={width}
+        height={fitWithinBounds ? height : undefined}
+        color={secondaryColor}
+        watermarkColor={watermarkColor}
+      />
+    );
+  }
+
   const scaleMaxes = getScaleMaxes(
     grid,
     valueFormat,
@@ -103,230 +291,157 @@ export const CohortTable = ({
   const initialCounts = grid.rows.map((row) =>
     formatInitialCount(row, columns, getColumnSettings),
   );
-  const largestCell = getLargestCell(grid);
-  const widestCellText =
-    valueFormat === "counts" && largestCell !== undefined
-      ? formatCellValue(largestCell, valueFormat, columns, getColumnSettings)
+  const getPeriodHeader = (offset: number) =>
+    formatPeriodHeader(columns, offset, periodUnit);
+  const getCellText = (cell: CohortCell) =>
+    formatCellValue(cell, valueFormat, columns, getColumnSettings);
+  const getWidestCellText = () =>
+    valueFormat === "counts"
+      ? getCellText(
+          grid.rows
+            .flatMap((row) => [...row.cells.values()])
+            .reduce((largest, cell) =>
+              cell.retained > largest.retained ? cell : largest,
+            ),
+        )
       : WIDEST_PERCENT;
+  const cellTextWidth = measure(getWidestCellText(), CELL_FONT_WEIGHT);
 
-  const labelWidth =
-    Math.min(
-      Math.max(
-        getWidestWidth([cohortHeader], HEADER_FONT_WEIGHT),
-        getWidestWidth(labels, TEXT_FONT_WEIGHT),
+  // The Cohorts query gives a table its cohorts by date newest first, so the
+  // first rows are the latest cohorts.
+  const keepsLatestCohorts = isDate(columns.cohort);
+  const getShown = memoize((cohortCount: number) => {
+    const rowIndexes = _.range(cohortCount);
+    return {
+      rowIndexes,
+      // The latest cohorts haven't reached the last periods of the earlier ones.
+      offsets: grid.offsets.filter((offset) =>
+        rowIndexes.some((rowIndex) => grid.rows[rowIndex].cells.has(offset)),
       ),
-      MAX_LABEL_WIDTH,
-    ) +
-    CELL_PADDING * 2;
-  const initialCountWidth = showInitialCount
+    };
+  });
+
+  const initialCountWidth = cohortSettings["cohort.show_initial_count"]
     ? Math.max(
-        getWidestWidth([initialCountHeader], HEADER_FONT_WEIGHT),
+        measure(initialCountHeader, HEADER_FONT_WEIGHT),
         getWidestWidth(initialCounts, TEXT_FONT_WEIGHT),
       ) +
       CELL_PADDING * 2
-    : 0;
-  const leadWidth =
-    labelWidth + GAP + (showInitialCount ? initialCountWidth + GAP : 0);
-
-  // Cohorts in time order keep their latest ones. A breakout's groups have no
-  // such order, so they keep their first.
-  const keepsLatestCohorts = isDate(columns.cohort);
-  const getShownRowIndexes = (count: number) =>
-    Array.from(
-      { length: count },
-      (_, index) => (keepsLatestCohorts ? grid.rows.length - count : 0) + index,
-    );
-  // The latest cohorts haven't reached the last periods of the earlier ones.
-  const getShownOffsets = (rowIndexes: readonly number[]) =>
-    grid.offsets.filter((offset) =>
-      rowIndexes.some((rowIndex) => grid.rows[rowIndex].cells.has(offset)),
-    );
-  const getPeriodHeader = (offset: number) =>
-    formatPeriodHeader(columns, offset, periodUnit);
-  const cellTextWidth = getWidestWidth([widestCellText], CELL_FONT_WEIGHT);
-
+    : null;
   const layout = getCohortTableLayout({
     cohortCount: grid.rows.length,
-    getPeriodWidths: (count) =>
-      getShownOffsets(getShownRowIndexes(count)).map(
-        (offset) =>
+    getPeriodWidths: (cohortCount) =>
+      getShown(cohortCount).offsets.map((offset) =>
+        Math.max(
+          MIN_PERIOD_WIDTH,
           Math.max(
-            MIN_PERIOD_WIDTH - PERIOD_CELL_PADDING * 2,
-            getWidestWidth([getPeriodHeader(offset)], HEADER_FONT_WEIGHT),
+            measure(getPeriodHeader(offset), HEADER_FONT_WEIGHT),
             cellTextWidth,
           ) +
-          PERIOD_CELL_PADDING * 2,
+            PERIOD_CELL_PADDING * 2,
+        ),
       ),
-    leadWidth,
+    labelWidth:
+      Math.min(
+        Math.max(
+          measure(cohortHeader, HEADER_FONT_WEIGHT),
+          getWidestWidth(labels, TEXT_FONT_WEIGHT),
+        ),
+        MAX_LABEL_WIDTH,
+      ) +
+      CELL_PADDING * 2,
+    initialCountWidth,
     width,
     height,
     fitWithinBounds,
   });
-  const { periodWidth } = layout;
-  const rowIndexes = getShownRowIndexes(layout.cohortCount);
-  const reachedOffsets = getShownOffsets(rowIndexes);
-  const offsets = reachedOffsets.slice(0, layout.periodCount);
-  const note = getCohortTableNote({
-    cohorts: { shown: layout.cohortCount, total: grid.rows.length },
-    periods: { shown: offsets.length, total: reachedOffsets.length },
-    keepsLatestCohorts,
-    periodUnit: periodUnit ?? columns.cohort.unit,
-  });
+  const shown = getShown(layout.cohortCount);
+  const offsets = shown.offsets.slice(0, layout.periodCount);
 
-  const fitText = (text: string, maxWidth: number) =>
-    truncateText(text, maxWidth, renderingContext.measureText, {
-      size: FONT_SIZE,
-      weight: TEXT_FONT_WEIGHT,
-      family: FONT_FAMILY,
+  const initialCountX = PADDING + layout.labelWidth + GAP;
+  const hasInitialCount = layout.hasInitialCount && initialCountWidth !== null;
+  const periodsX =
+    initialCountX + (hasInitialCount ? initialCountWidth + GAP : 0);
+  const getPeriodX = (index: number) =>
+    periodsX + index * (layout.periodWidth + GAP);
+  const positions: ColumnPositions = {
+    labelX: PADDING + CELL_PADDING,
+    initialCountCenterX: hasInitialCount
+      ? initialCountX + initialCountWidth / 2
+      : null,
+    periodWidth: layout.periodWidth,
+  };
+
+  const getCells = (row: CohortRow): CellView[] =>
+    offsets.flatMap((offset, index) => {
+      const cell = row.cells.get(offset);
+      if (cell === undefined) {
+        return [];
+      }
+      const tint = getCellTint(
+        getCellValue(cell, valueFormat),
+        scaleMaxes.get(offset) ?? 0,
+      );
+      return [
+        {
+          offset,
+          x: getPeriodX(index),
+          text: getCellText(cell),
+          tint,
+          textColor: getCellTextColor(tint, baseColor, surfaceColor, getColor),
+        },
+      ];
     });
 
-  const secondaryColor = renderingContext.getColor("text-secondary");
-  const surfaceColor = renderingContext.getColor("background_page-primary");
-  const initialCountX = PADDING + labelWidth + GAP;
-  const periodsX = PADDING + leadWidth;
-  const getPeriodX = (index: number) => periodsX + index * (periodWidth + GAP);
-  const getRowY = (index: number) =>
-    PADDING + ROW_HEIGHT + GAP + index * (ROW_HEIGHT + GAP);
-  const headerY = PADDING + ROW_HEIGHT / 2;
-
   return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
+    <TableSvg
       width={width}
       height={layout.height}
-      fontFamily={FONT_FAMILY}
-      fontSize={FONT_SIZE}
+      watermarkColor={watermarkColor}
     >
-      <Text
-        x={PADDING + CELL_PADDING}
-        y={headerY}
-        verticalAnchor="middle"
-        fontSize={FONT_SIZE}
-        fontWeight={HEADER_FONT_WEIGHT}
-        fill={secondaryColor}
-      >
-        {cohortHeader}
-      </Text>
-      {showInitialCount && (
-        <Text
-          x={initialCountX + initialCountWidth / 2}
-          y={headerY}
-          textAnchor="middle"
-          verticalAnchor="middle"
-          fontSize={FONT_SIZE}
-          fontWeight={HEADER_FONT_WEIGHT}
-          fill={secondaryColor}
-        >
-          {initialCountHeader}
-        </Text>
-      )}
-      {offsets.map((offset, index) => (
-        <Text
-          key={offset}
-          x={getPeriodX(index) + periodWidth / 2}
-          y={headerY}
-          textAnchor="middle"
-          verticalAnchor="middle"
-          fontSize={FONT_SIZE}
-          fontWeight={HEADER_FONT_WEIGHT}
-          fill={secondaryColor}
-        >
-          {getPeriodHeader(offset)}
-        </Text>
+      <HeaderRow
+        positions={positions}
+        cohortHeader={cohortHeader}
+        initialCountHeader={initialCountHeader}
+        periodHeaders={offsets.map((offset, index) => ({
+          text: getPeriodHeader(offset),
+          x: getPeriodX(index),
+        }))}
+        color={secondaryColor}
+      />
+      {shown.rowIndexes.map((rowIndex, index) => (
+        <CohortRowView
+          key={rowIndex}
+          positions={positions}
+          y={PADDING + ROW_HEIGHT + GAP + index * (ROW_HEIGHT + GAP)}
+          label={fitText(
+            labels[rowIndex],
+            layout.labelWidth - CELL_PADDING * 2,
+          )}
+          initialCount={initialCounts[rowIndex]}
+          cells={getCells(grid.rows[rowIndex])}
+          baseColor={baseColor}
+          textColor={secondaryColor}
+        />
       ))}
-      {rowIndexes.map((rowIndex, index) => {
-        const row = grid.rows[rowIndex];
-        const rowY = getRowY(index);
-        const textY = rowY + ROW_HEIGHT / 2;
-        return (
-          <g key={rowIndex}>
-            <Text
-              x={PADDING + CELL_PADDING}
-              y={textY}
-              verticalAnchor="middle"
-              fontSize={FONT_SIZE}
-              fill={secondaryColor}
-            >
-              {fitText(labels[rowIndex], labelWidth - CELL_PADDING * 2)}
-            </Text>
-            {showInitialCount && (
-              <Text
-                x={initialCountX + initialCountWidth / 2}
-                y={textY}
-                textAnchor="middle"
-                verticalAnchor="middle"
-                fontSize={FONT_SIZE}
-                fill={secondaryColor}
-              >
-                {initialCounts[rowIndex]}
-              </Text>
-            )}
-            {offsets.map((offset, periodIndex) => {
-              const cell = row.cells.get(offset);
-              if (cell === undefined) {
-                return null;
-              }
-              const value = getCellValue(cell, valueFormat);
-              const max = scaleMaxes.get(offset) ?? 0;
-              const x = getPeriodX(periodIndex);
-              return (
-                <g key={offset}>
-                  <rect
-                    x={x}
-                    y={rowY}
-                    width={periodWidth}
-                    height={ROW_HEIGHT}
-                    rx={CELL_RADIUS}
-                    fill={baseColor}
-                    fillOpacity={getCellTint(value, max)}
-                  />
-                  <Text
-                    x={x + periodWidth / 2}
-                    y={textY}
-                    textAnchor="middle"
-                    verticalAnchor="middle"
-                    fontSize={FONT_SIZE}
-                    fontWeight={CELL_FONT_WEIGHT}
-                    fill={renderingContext.getColor(
-                      getCellColors(value, max, baseColor, surfaceColor).text,
-                    )}
-                  >
-                    {formatCellValue(
-                      cell,
-                      valueFormat,
-                      columns,
-                      getColumnSettings,
-                    )}
-                  </Text>
-                </g>
-              );
-            })}
-          </g>
-        );
-      })}
-      {note !== null && (
-        <Text
+      {layout.hasNote && (
+        <TableText
           x={width / 2}
           y={layout.height - PADDING - NOTE_HEIGHT / 2}
           textAnchor="middle"
-          verticalAnchor="middle"
-          fontSize={FONT_SIZE}
           fill={secondaryColor}
         >
-          {fitText(note, width - PADDING * 2)}
-        </Text>
+          {fitText(
+            getCohortTableNote({
+              cohorts: { shown: layout.cohortCount, total: grid.rows.length },
+              periods: { shown: offsets.length, total: shown.offsets.length },
+              keepsLatestCohorts,
+              periodUnit: getPeriodUnit(columns, periodUnit),
+            }),
+            width - PADDING * 2,
+          )}
+        </TableText>
       )}
-      {hasDevWatermark && (
-        <Watermark
-          x="0"
-          y="0"
-          height={layout.height}
-          width={width}
-          preserveAspectRatio="xMidYMid slice"
-          fill={secondaryColor}
-          opacity={0.2}
-        />
-      )}
-    </svg>
+    </TableSvg>
   );
 };

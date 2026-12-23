@@ -3,6 +3,7 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { alpha, getTextColorForBackground } from "metabase/ui/colors";
+import type { ColorGetter } from "metabase/ui/colors/types";
 import { getNullDisplayValue } from "metabase/utils/constants";
 import { formatNumber } from "metabase/utils/formatting";
 import { isEmpty } from "metabase/utils/validate";
@@ -34,12 +35,19 @@ import {
 } from "./types";
 
 const INITIAL_OFFSET = 0;
+const MIN_TINT = 0.06;
+
+type GetColumnSettings = (column: DatasetColumn) => ColumnSettings;
 
 export const getCohortSettings = (settings: ComputedVisualizationSettings) =>
   // The computed settings are typed loosely, but the definition's type requires
   // a default and a check of the stored value for every one of these.
   settings as CohortTableSettings;
-const MIN_TINT = 0.06;
+
+export const createColumnSettingsGetter =
+  (settings: ComputedVisualizationSettings): GetColumnSettings =>
+  (column) =>
+    settings.column?.(column) ?? { column };
 
 const getCohortColumnIndexes = (cols: readonly DatasetColumn[]) => {
   const indexOf = (name: string) => cols.findIndex((col) => col.name === name);
@@ -66,6 +74,19 @@ export const getCohortColumns = (
       retained: cols[indexes.retained],
     }
   );
+};
+
+export const getRenderableCohortColumns = (
+  cols: readonly DatasetColumn[],
+): CohortColumns => {
+  const columns = getCohortColumns(cols);
+  if (columns === null) {
+    const missingColumns = COHORT_COLUMN_NAMES.filter(
+      (name) => !cols.some((col) => col.name === name),
+    ).join(", ");
+    throw new Error(t`The cohort table needs these columns: ${missingColumns}`);
+  }
+  return columns;
 };
 
 const toNumber = (value: RowValue): number | null => {
@@ -182,6 +203,18 @@ export const getCellTint = (value: number, max: number): number => {
   return MIN_TINT + share * (1 - MIN_TINT);
 };
 
+export const getCellTextColor = (
+  tint: number,
+  baseColor: string,
+  surfaceColor: string,
+  getColor?: ColorGetter,
+): string => {
+  // The background stays translucent, so the text is picked against what the
+  // cell looks like on the surface behind it.
+  const visibleColor = Color(surfaceColor).mix(Color(baseColor), tint);
+  return getTextColorForBackground(visibleColor.hex(), getColor);
+};
+
 export const getCellColors = (
   value: number,
   max: number,
@@ -189,16 +222,11 @@ export const getCellColors = (
   surfaceColor: string,
 ): CohortCellColors => {
   const tint = getCellTint(value, max);
-  // The background stays translucent, so the text is picked against what the
-  // cell looks like on the surface behind it.
-  const visibleColor = Color(surfaceColor).mix(Color(baseColor), tint);
   return {
     background: alpha(baseColor, tint),
-    text: getTextColorForBackground(visibleColor.hex()),
+    text: getCellTextColor(tint, baseColor, surfaceColor),
   };
 };
-
-type GetColumnSettings = (column: DatasetColumn) => ColumnSettings;
 
 const PERCENT_FRACTION_DIGITS = 1;
 
@@ -230,12 +258,17 @@ export const formatInitialCount = (
         getColumnSettings,
       );
 
+export const getPeriodUnit = (
+  columns: CohortColumns,
+  periodUnit: DatetimeUnit | null,
+): DatetimeUnit | undefined => periodUnit ?? columns.cohort.unit;
+
 export const formatPeriodHeader = (
   columns: CohortColumns,
   offset: number,
   periodUnit: DatetimeUnit | null,
 ): string => {
-  const unit = periodUnit ?? columns.cohort.unit;
+  const unit = getPeriodUnit(columns, periodUnit);
   if (unit === undefined) {
     return String(offset);
   }

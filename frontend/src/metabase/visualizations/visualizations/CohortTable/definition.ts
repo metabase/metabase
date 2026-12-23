@@ -9,25 +9,22 @@ import {
   getDefaultSize,
   getMinSize,
 } from "metabase/viz-core";
-import { type DatasetColumn, dateTimeUnits } from "metabase-types/api";
+import { dateTimeUnits } from "metabase-types/api";
 import { isOneOf } from "metabase-types/guards";
 
 import {
   COHORT_COLOR_SCALES,
-  COHORT_COLUMN_NAMES,
   COHORT_DENSITIES,
   COHORT_VALUE_FORMATS,
   type CohortTableSettings,
 } from "./types";
+import { getRenderableCohortColumns } from "./utils";
 
 const FORMATTED_COLUMN_NAMES: readonly string[] = [
   "cohort",
   "cohort_size",
   "retained",
 ];
-
-const findMissingColumns = (cols: readonly DatasetColumn[]) =>
-  COHORT_COLUMN_NAMES.filter((name) => !cols.some((col) => col.name === name));
 
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -150,12 +147,7 @@ export const COHORT_TABLE_DEFINITION: VisualizationDefinition = {
       data: { cols },
     },
   ]) => {
-    const missingColumns = findMissingColumns(cols).join(", ");
-    if (missingColumns !== "") {
-      throw new Error(
-        t`The cohort table needs these columns: ${missingColumns}`,
-      );
-    }
+    getRenderableCohortColumns(cols);
   },
   settings: {
     ...COHORT_TABLE_SETTINGS,

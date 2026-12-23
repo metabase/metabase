@@ -80,6 +80,17 @@ export const FitWithinBounds = {
   },
 };
 
+export const NarrowBox = {
+  render: Template,
+  args: {
+    rawSeries: createWeeklySeries(16),
+    renderingContext,
+    width: 254,
+    height: 180,
+    fitWithinBounds: true,
+  },
+};
+
 export const Watermark = {
   render: Template,
   args: {
