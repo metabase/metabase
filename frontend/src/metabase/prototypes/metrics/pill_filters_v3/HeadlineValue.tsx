@@ -9,14 +9,7 @@ import type { DatasetColumn, RowValue } from "metabase-types/api";
  * change against the one before, or, for a category breakout, the biggest category and its share.
  */
 /** `isInline`: beside a button, no space above. */
-export function HeadlineValue({
-  isInline = false,
-  withoutChange = false,
-}: {
-  isInline?: boolean;
-  /** V9: only the number and its period. */
-  withoutChange?: boolean;
-}) {
+export function HeadlineValue({ isInline = false }: { isInline?: boolean }) {
   const { series } = useMetricsViewerContext();
   const data = series[0]?.data;
   if (!data || data.rows.length === 0 || data.cols.length < 2) {
@@ -39,7 +32,6 @@ export function HeadlineValue({
         value={format(current[1], metricCol)}
         label={format(current[0], dimensionCol)}
         change={
-          !withoutChange &&
           previous && (
             <Change
               current={Number(current[1])}
@@ -63,7 +55,6 @@ export function HeadlineValue({
       value={format(top[1], metricCol)}
       label={format(top[0], dimensionCol)}
       change={
-        !withoutChange &&
         total !== 0 && (
           <Text fz="sm" c="text-secondary">
             {`${((Number(top[1]) / total) * 100).toFixed(1)}% of ${format(total, metricCol)} total`}

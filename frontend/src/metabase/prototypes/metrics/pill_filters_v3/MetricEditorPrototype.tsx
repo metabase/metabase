@@ -44,8 +44,14 @@ import {
   useMeasureCreateStyle,
   useV8NonAdminCardId,
 } from "metabase/common/metrics/definition-prototype";
+import { getDimensionDescriptors } from "metabase/common/metrics/utils/dimension-descriptors";
 import { BreakoutLegend } from "metabase/metrics-viewer/components/BreakoutLegend/BreakoutLegend";
 import { DimensionPickerSidebar } from "metabase/metrics-viewer/components/DimensionPickerSidebar";
+import {
+  OwnDimensionsContext,
+  useOwnDimensionCategories,
+} from "metabase/metrics-viewer/components/DimensionPickerSidebar/own-dimensions";
+import { hasSameDimensions } from "metabase/metrics-viewer/components/DimensionPickerSidebar/utils";
 import {
   MetricsViewerEmptyState,
   MetricsViewerNoDimensionBreakoutEmptyState,
@@ -104,16 +110,18 @@ import {
   filterLabels,
   useMetricFilters,
 } from "../definition_variants/metricFilters";
-import { toMappingDimensions } from "../dimension_side_by_side/apiDimensions";
 import {
   type NewMetricMapping,
   type Term,
-  type TermSource,
+  chartColumnsOf,
   mappingProblem,
   remapDimensions,
   termsOfFormula,
 } from "../dimension_side_by_side/data";
-import { saveMapping } from "../dimension_side_by_side/savedMappings";
+import {
+  saveMapping,
+  useSavedMapping,
+} from "../dimension_side_by_side/savedMappings";
 import {
   MetricsList,
   useMetrics,
@@ -201,6 +209,7 @@ import {
   NewMetricDimensionsBelow,
   NewMetricHeaderActions,
   type NewMetricStep,
+  NewMetricSwitch,
   NewMetricTabs,
   isSteppedLayout,
   isTitledLayout,
@@ -209,6 +218,7 @@ import { PanelResizingContext } from "./NotebookTablePicker";
 import { INLINE_SEGMENT_PREFIX, withoutDrafts } from "./inlineCreate";
 import { metricTreeOf } from "./metricTree";
 import { OpenEntityContext } from "./openEntity";
+import { sourceTermsOf, useTermColumns } from "./useTermColumns";
 import { useTermDates } from "./useTermDates";
 
 const TABS = [
@@ -347,18 +357,6 @@ function useSourceItems() {
     };
   }, [items, measures, metrics, tables, idOf]);
 
-  /** The measure's real dimensions; a one-table metric's are its table's. */
-  const dimensionsOf = (id: string) => {
-    const [type, rawId] = id.split(":");
-    const metric = metrics.find((card) => String(card.id) === rawId);
-    const measure = measures.find((candidate) =>
-      type === "measure"
-        ? String(candidate.id) === rawId
-        : metric != null && candidate.table_id === metric.table_id,
-    );
-    return toMappingDimensions(measure?.dimensions);
-  };
-
   const queryOf = (id: string) => {
     const [type, rawId] = id.split(":");
     return type === "measure"
@@ -369,7 +367,6 @@ function useSourceItems() {
   return {
     metrics,
     measures,
-    dimensionsOf,
     queryOf,
     items,
     nameOf,
@@ -710,10 +707,13 @@ const rowPropsOf = (isV9: boolean) =>
 
 /** The card around the bar and the chart. In V9 they have a card each. */
 function DefinitionCard({
+  header,
   footer,
   heights,
   children,
 }: {
+  /** New metric's Definition / Dimensions switch, above the card. */
+  header?: ReactNode;
   /** V8 sections: Show more inside the card, under a divider. */
   footer: ReactNode;
   heights: { card: number | string; chart: number | string };
@@ -726,8 +726,16 @@ function DefinitionCard({
       </Box>
     );
   }
-  return (
-    <Card withBorder shadow="none" p={0} h={heights.card} flex={1} miw={0}>
+  const card = (
+    <Card
+      withBorder
+      shadow="none"
+      p={0}
+      h={heights.card}
+      // Under the switch it's in a column, where growing would override its height.
+      flex={header ? "none" : 1}
+      miw={0}
+    >
       <Box h={heights.chart}>{children}</Box>
       {footer && (
         <Box
@@ -738,6 +746,14 @@ function DefinitionCard({
         </Box>
       )}
     </Card>
+  );
+  return header ? (
+    <Stack gap="sm" flex={1} miw={0}>
+      {header}
+      {card}
+    </Stack>
+  ) : (
+    card
   );
 }
 
@@ -844,6 +860,7 @@ export function FiltersInPillNewMetric({
   dimensionsLayout,
   collection,
   onCancel,
+  onCancelled,
   onCreated,
   openedIn,
   renderHeader,
@@ -855,6 +872,8 @@ export function FiltersInPillNewMetric({
   /** Where the metric is saved. */
   collection: { id: CollectionId | null; name: string };
   onCancel: () => void;
+  /** Once Cancel has left the page. */
+  onCancelled: () => void;
   onCreated: (cardId: CardId) => void;
   /** The Definition variant the created metric opens in, which keeps its formula. */
   openedIn: "v7" | "v9";
@@ -870,19 +889,30 @@ export function FiltersInPillNewMetric({
   const missingMeasures = example ? sources.missingFor(example) : [];
   const [createCard] = useCreateCardMutation();
 
-  // The next new metric starts blank, once this page is out of view.
-  const isCreatedRef = useRef(false);
+  // After Save or Cancel the next new metric starts blank, once this page is
+  // out of view. Leaving any other way keeps the draft.
+  const finishedByRef = useRef<"save" | "cancel" | null>(null);
   useEffect(
     () => () => {
-      if (isCreatedRef.current) {
+      if (finishedByRef.current === "cancel") {
+        onCancelled();
+      }
+      if (finishedByRef.current) {
         DRAFTS.delete(`${sessionKey}:base`);
         DRAFTS.delete(`${sessionKey}:draft`);
         NAME_TOUCHED.delete(sessionKey);
         NEW_METRIC_MAPPINGS.delete(sessionKey);
+        MATCH_STATES.delete(sessionKey);
+        REVISIONS.delete(sessionKey);
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only once the page is left
     [sessionKey],
   );
+  const handleCancel = () => {
+    finishedByRef.current = "cancel";
+    onCancel();
+  };
 
   const handleCreate = async (draft: MetricDraft, description: string) => {
     const saved = withoutDrafts(draft);
@@ -912,7 +942,7 @@ export function FiltersInPillNewMetric({
     if (mapping) {
       saveMapping(card.id, mapping);
     }
-    isCreatedRef.current = true;
+    finishedByRef.current = "save";
     onCreated(card.id);
   };
 
@@ -944,14 +974,16 @@ export function FiltersInPillNewMetric({
       nameOf={sources.nameOf}
       resolver={sources.resolver}
       onSave={() => undefined}
-      onCancelNew={onCancel}
+      onCancelNew={handleCancel}
+      onStay={() => {
+        finishedByRef.current = null;
+      }}
       segments={segments}
       onCreateSegment={(segment) =>
         setSegments(upsertSegment(segments, segment))
       }
       sessionKey={sessionKey}
       dimensionsLayout={dimensionsLayout}
-      dimensionsOf={dimensionsLayout ? sources.dimensionsOf : undefined}
       onCreate={dimensionsLayout ? handleCreate : undefined}
       fixedTab="Definition"
       renderHeader={renderHeader}
@@ -982,6 +1014,128 @@ const termsKeyOf = (terms: Term[]) =>
     ]),
   );
 
+/**
+ * The dimensions mapped for the draft's formula: a new metric's, which follow the
+ * formula, or the ones a saved metric was created with, for its chart.
+ */
+function useDimensionMapping({
+  sessionKey,
+  cardId,
+  draft,
+  nameOf,
+  resolver,
+  dimensionsLayout,
+  isMappingStep,
+}: {
+  sessionKey: string;
+  cardId: CardType["id"] | undefined;
+  draft: MetricDraft;
+  nameOf: (id: string) => string;
+  resolver: Resolver;
+  dimensionsLayout: DimensionsLayout | undefined;
+  isMappingStep: boolean;
+}) {
+  const [mapping, setMapping] = useSessionState(
+    NEW_METRIC_MAPPINGS,
+    sessionKey,
+    undefined,
+  );
+  const savedMapping = useSavedMapping(String(cardId ?? ""));
+  const runnable = withoutDrafts(draft);
+  const columns = useTermColumns(
+    dimensionsLayout || savedMapping
+      ? sourceTermsOf(runnable, resolver.inner)
+      : [],
+  );
+  const hasColumns = !columns.isLoading && columns.failedIds.length === 0;
+
+  // The mapping follows the formula once its columns are loaded, but waits while
+  // a part of it is being typed, so the author's work isn't dropped with every edit.
+  const isMappingShown =
+    isMappingStep ||
+    dimensionsLayout === "below" ||
+    dimensionsLayout === "tabs" ||
+    dimensionsLayout === "switch";
+  const liveMapping =
+    draft.formula.length > 0 && mapping?.terms.length ? mapping : undefined;
+  const isFormulaSettled =
+    runnable.formula.length === draft.formula.length &&
+    isComplete(draft.formula) &&
+    findProblem(draft.formula, nameOf) == null;
+  const termSource = {
+    nameOf,
+    dimensionsOf: columns.dimensionsOf,
+    inner: resolver.inner,
+    dateOf: (id: string) => resolver.leaf(id)?.date,
+  };
+  const terms =
+    isMappingShown && isFormulaSettled && hasColumns
+      ? termsOfFormula(runnable, termSource)
+      : undefined;
+  const isMappingStale =
+    terms !== undefined &&
+    termsKeyOf(terms) !== termsKeyOf(mapping?.terms ?? []);
+  useEffect(() => {
+    if (terms && isMappingStale) {
+      setMapping(remapDimensions(mapping, terms));
+    }
+  });
+
+  /**
+   * For the chart's Break out: V9's, or a saved metric's. V8 lists the viewer's
+   * own matches, and the dimensions of a metric made earlier aren't known.
+   */
+  const newMetricMapping =
+    dimensionsLayout === "switch" ? liveMapping : undefined;
+  const chartMapping = dimensionsLayout ? newMetricMapping : savedMapping;
+  // A saved metric's mapping doesn't follow its formula: with another term in it,
+  // the chart lists the dimensions it finds by itself.
+  const isEveryTermMapped = runnable.formula.every(
+    (token) =>
+      token.kind !== "term" ||
+      chartMapping?.terms.some(({ id }) => id === token.measureId),
+  );
+  const ownDimensions =
+    chartMapping &&
+    hasColumns &&
+    isFormulaSettled &&
+    isEveryTermMapped &&
+    !isMappingStale
+      ? chartMapping.dimensions.map(({ id, name, members }) => ({
+          id,
+          name: name.trim() || "Unnamed dimension",
+          columnIds: chartColumnsOf(runnable, members, termSource),
+        }))
+      : undefined;
+  const columnsState = {
+    // Until the mapping has the loaded columns, it's still the previous one.
+    isLoading: columns.isLoading || isMappingStale,
+    failedNames: columns.failedIds.map(nameOf),
+    onRetry: columns.retry,
+  };
+
+  const getSavingProblem = () => {
+    if (!isMappingShown) {
+      return undefined;
+    }
+    if (columnsState.isLoading) {
+      return "Loading the dimensions";
+    }
+    if (columns.failedIds.length > 0) {
+      return "The dimensions couldn't be loaded";
+    }
+    return mapping && mappingProblem(mapping);
+  };
+
+  return {
+    liveMapping,
+    setMapping,
+    columnsState,
+    ownDimensions,
+    savingProblem: getSavingProblem(),
+  };
+}
+
 function draftProblemOf(
   draft: MetricDraft,
   nameOf: (id: string) => string,
@@ -1002,7 +1156,6 @@ function draftProblemOf(
 function MetricEditorPage({
   sessionKey,
   dimensionsLayout,
-  dimensionsOf,
   onCreate,
   fixedTab,
   renderHeader,
@@ -1017,15 +1170,15 @@ function MetricEditorPage({
   resolver,
   onSave,
   onCancelNew,
+  onStay,
   segments,
   onCreateSegment,
   dimensionsOnly,
 }: {
   /** Keeps the edits for the session; without it they live as long as the page. */
   sessionKey?: string;
-  dimensionsLayout?: DimensionsLayout;
   /** Given for a new metric whose dimensions are mapped before Save. */
-  dimensionsOf?: TermSource["dimensionsOf"];
+  dimensionsLayout?: DimensionsLayout;
   /** Creates the new metric and leaves the page. */
   onCreate?: (draft: MetricDraft, description: string) => Promise<void>;
   /** The one tab shown, when the app's own tabs switch between them. */
@@ -1046,6 +1199,8 @@ function MetricEditorPage({
   resolver: Resolver;
   onSave: (draft: MetricDraft) => void;
   onCancelNew: () => void;
+  /** The author was asked about leaving, and stayed. */
+  onStay?: () => void;
 }) {
   const [localKey] = useState(newKey);
   const key = sessionKey ?? localKey;
@@ -1071,13 +1226,11 @@ function MetricEditorPage({
     dimensionsOnly ? "Dimensions" : "Definition",
   );
   const [step, setStep] = useState<NewMetricStep>("Definition");
-  const [mapping, setMapping] = useSessionState(
-    NEW_METRIC_MAPPINGS,
-    key,
-    undefined,
-  );
   const hasNextButton = isSteppedLayout(dimensionsLayout);
-  const hasSteps = hasNextButton || dimensionsLayout === "tabs";
+  const hasSteps =
+    hasNextButton ||
+    dimensionsLayout === "tabs" ||
+    dimensionsLayout === "switch";
   const isMappingStep = hasSteps && step === "Dimensions";
   const tab = fixedTab ?? selectedTab;
   const [matchState, setMatchState] = useSessionState(
@@ -1133,51 +1286,27 @@ function MetricEditorPage({
     onSave(draft);
   };
 
-  const getTerms = () =>
-    dimensionsOf
-      ? termsOfFormula(withoutDrafts(draft), {
-          nameOf,
-          dimensionsOf,
-          inner: resolver.inner,
-          dateOf: (id) => resolver.leaf(id)?.date,
-        })
-      : [];
-
-  const handleChangeStep = (nextStep: NewMetricStep) => {
-    if (nextStep === "Dimensions" && step !== nextStep) {
-      setMapping(remapDimensions(mapping, getTerms()));
-    }
-    setStep(nextStep);
-  };
-
-  // Under the chart and in a tab the mapping follows the formula, but waits while
-  // a part of it is being typed, so the author's work isn't dropped with every edit.
   const isMappingBelow = dimensionsLayout === "below";
-  const isMappingLive = isMappingBelow || dimensionsLayout === "tabs";
-  const liveMapping = draft.formula.length > 0 ? mapping : undefined;
-  const isFormulaSettled =
-    withoutDrafts(draft).formula.length === draft.formula.length &&
-    isComplete(draft.formula) &&
-    findProblem(draft.formula, nameOf) == null;
-  useEffect(() => {
-    if (!isMappingLive || !isFormulaSettled) {
-      return;
-    }
-    const terms = getTerms();
-    if (termsKeyOf(terms) !== termsKeyOf(mapping?.terms ?? [])) {
-      setMapping(remapDimensions(mapping, terms));
-    }
+  const {
+    liveMapping,
+    setMapping,
+    columnsState,
+    ownDimensions,
+    savingProblem,
+  } = useDimensionMapping({
+    sessionKey: key,
+    cardId,
+    draft,
+    nameOf,
+    resolver,
+    dimensionsLayout,
+    isMappingStep,
   });
-
-  const savingProblem =
-    (isMappingStep || isMappingLive) && mapping
-      ? mappingProblem(mapping)
-      : undefined;
   const stepActions = {
     step,
     problem: problem ?? savingProblem,
     onCancel: handleCancel,
-    onChangeStep: handleChangeStep,
+    onChangeStep: setStep,
     onSave: handleSave,
   };
   const actions = hasNextButton ? (
@@ -1224,20 +1353,25 @@ function MetricEditorPage({
     ) : null;
 
   const heights = chartHeightsOf(isSections, isMappingBelow, isV9);
+  const stepSwitch = dimensionsLayout === "switch" && (
+    <NewMetricSwitch step={step} onChange={setStep} />
+  );
   const explorer = (
-    <EmbeddedExplorer
-      key={revision}
-      draft={draft}
-      items={items}
-      nameOf={nameOf}
-      resolver={resolver}
-      filterProblem={filterProblem}
-      segments={segments}
-      onCreateSegment={onCreateSegment}
-      onChange={setDraft}
-      autoFocus={isNew}
-      cardId={cardId}
-    />
+    <OwnDimensionsContext.Provider value={ownDimensions}>
+      <EmbeddedExplorer
+        key={revision}
+        draft={draft}
+        items={items}
+        nameOf={nameOf}
+        resolver={resolver}
+        filterProblem={filterProblem}
+        segments={segments}
+        onCreateSegment={onCreateSegment}
+        onChange={setDraft}
+        autoFocus={isNew}
+        cardId={cardId}
+      />
+    </OwnDimensionsContext.Provider>
   );
 
   const page = (
@@ -1329,7 +1463,9 @@ function MetricEditorPage({
       )}
       {isMappingStep && (
         <NewMetricDimensions
+          header={stepSwitch}
           isTitled={isTitledLayout(dimensionsLayout)}
+          columns={columnsState}
           mapping={liveMapping}
           onChange={setMapping}
         />
@@ -1341,7 +1477,11 @@ function MetricEditorPage({
           {...rowPropsOf(isV9)}
           display={tab === "Definition" && !isMappingStep ? undefined : "none"}
         >
-          <DefinitionCard footer={footerInside} heights={heights}>
+          <DefinitionCard
+            header={stepSwitch}
+            footer={footerInside}
+            heights={heights}
+          >
             {explorer}
           </DefinitionCard>
           <BesideChartColumn
@@ -1377,7 +1517,11 @@ function MetricEditorPage({
         </Flex>
       )}
       {isMappingBelow && (
-        <NewMetricDimensionsBelow mapping={liveMapping} onChange={setMapping} />
+        <NewMetricDimensionsBelow
+          columns={columnsState}
+          mapping={liveMapping}
+          onChange={setMapping}
+        />
       )}
       {dimensionsLayout === "bottom-bar" && (
         <NewMetricBottomBar {...stepActions} />
@@ -1411,6 +1555,7 @@ function MetricEditorPage({
   return (
     <SidePanelLayout
       page={page}
+      onStay={onStay}
       sidePanel={sidePanel}
       draft={draft}
       onChange={setDraft}
@@ -1584,9 +1729,15 @@ function SidePanelContent({
 /** V7: the page, and its one side panel on the right, unless it's beside the chart. */
 function SidePanelLayout({
   page,
+  onStay,
   ...props
-}: SidePanelContentProps & { page: ReactNode }) {
+}: SidePanelContentProps & {
+  page: ReactNode;
+  /** The author was asked about leaving, and stayed. */
+  onStay?: () => void;
+}) {
   const { sidePanel } = props;
+  const isLeavingRef = useRef(false);
   const { pathname } = useLocation();
   const isPanelBesideChart = useIsPanelBesideChart();
   return (
@@ -1608,6 +1759,14 @@ function SidePanelLayout({
           isEnabled={sidePanel.isDirty}
           // The chart keeps its state in the URL's hash.
           isLocationAllowed={(next) => next?.pathname === pathname}
+          onConfirm={() => {
+            isLeavingRef.current = true;
+          }}
+          onOpenChange={(isOpen) => {
+            if (!isOpen && !isLeavingRef.current) {
+              onStay?.();
+            }
+          }}
         />
       </CreatePanelContext.Provider>
     </OpenEntityContext.Provider>
@@ -2207,17 +2366,10 @@ function EmbeddedExplorer({
           {cardId != null && !isReadOnly && <DescriptionCard cardId={cardId} />}
           <Stack gap="md" flex={1} mih={MIN_PREVIEW_HEIGHT}>
             <Text fw={700} fz="lg">
-              {isReadOnly ? "At a glance" : "Preview"}
+              {isReadOnly ? <GlanceTitle /> : "Preview"}
             </Text>
             <Card withBorder shadow="none" radius="sm" p={0} flex={1} mih={0}>
-              <Stack
-                px="xl"
-                pt={isReadOnly ? "xl" : 0}
-                h="100%"
-                gap={0}
-                className={PageS.root}
-              >
-                {isReadOnly && <HeadlineValue isInline withoutChange />}
+              <Stack px="xl" h="100%" gap={0} className={PageS.root}>
                 <ExplorerBody />
               </Stack>
             </Card>
@@ -2284,6 +2436,44 @@ function DefinitionDescription({ cardId }: { cardId: CardId }) {
       {card.description}
     </Text>
   ) : null;
+}
+
+/** V9 non-admin: the chart's title, "By Timestamp", or "At a glance" without a breakout. */
+function GlanceTitle() {
+  const {
+    activeDimensionBreakout: breakout,
+    definitions,
+    metricSlots,
+  } = useMetricsViewerContext();
+  const ownCategories = useOwnDimensionCategories();
+
+  if (!breakout || breakout.type === "scalar") {
+    return "At a glance";
+  }
+
+  const ownName = ownCategories?.find((category) =>
+    hasSameDimensions(category, breakout),
+  )?.name;
+  // The breakout's own label is "Time" for any date: name the column, unless the measures' differ.
+  const columnNames = new Set(
+    metricSlots.flatMap(({ slotIndex, sourceId }) => {
+      const definition = definitions[sourceId]?.definition;
+      const columnId = breakout.dimensionMapping[slotIndex];
+      const column =
+        definition && columnId
+          ? getDimensionDescriptors(definition).get(columnId)
+          : undefined;
+      return column?.displayName ? [column.displayName] : [];
+    }),
+  );
+  const [columnName] = columnNames;
+  const dimensionName =
+    ownName ??
+    (columnNames.size === 1
+      ? columnName
+      : getDimensionBreakoutLabel(breakout, definitions, metricSlots));
+
+  return dimensionName ? `By ${dimensionName}` : "At a glance";
 }
 
 /** V9 admin: the description's own section. A text area in a card, with its border on hover. */

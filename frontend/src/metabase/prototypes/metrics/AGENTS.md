@@ -30,7 +30,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 | Choice | Hook | Default | Values |
 |---|---|---|---|
 | Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v9`) | `v9` `v8` `v8-notebook-picker` `v8-beside-chart` `v7` `v7-tab-rework` `v7-custom-expression` `v7-custom-expression-2` `popover-c` `bar-below` `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
-| New metric variant | `useNewMetricVariant` | `v7` (V8, with the stepper) | `v7` `v7-step-title` `v7-bottom-bar` `v7-one-page` `v7-tabs` `v6` `v5` `filters-in-pill` (V4) `current` |
+| New metric variant | `useNewMetricVariant` | `v9` | `v9` `v7` (V8, with the stepper) `v7-step-title` `v7-bottom-bar` `v7-one-page` `v7-tabs` `v6` `v5` `filters-in-pill` (V4) `current` |
 | Dimensions-only variant | `useDimensionVariant` | `none` | `v3-side-by-side` `v4-side-by-side` `v4-alien-spaceship` |
 | Main app (non-admin) | `useMainAppVariant` | `v9-non-admin` | `current` `v6-non-admin` `v7-non-admin` `v8-non-admin` `v8-revised-about` `v8-sections` `v8-no-sidebar` `v9-non-admin` (grouped by iteration, `group`; `isOther` ones go in the bar's Others menu) |
 | Metric tree iteration | `useTreeIteration` (`P/definition_variants/TreeIterationBar.tsx`) | latest | 5, 6, 7 |
@@ -60,7 +60,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
   is 14px (`.v9` in `Explorer.module.css`). There is no About column, Source or Relationships: the
   description has its own card between the two, with a text area (`DescriptionCard`), and the column slides open
   only for a panel (`.sliding`). Last updated is in the header. As a non-admin, the description is plain text under the
-  expression (`DefinitionDescription`), Explore is in the header, and the chart's card starts with the number and its period, no change (`HeadlineValue` `withoutChange`). The New metric page has no V9.
+  expression (`DefinitionDescription`), Explore is in the header, and the chart's title is "By {dimension}", or At a glance without a breakout (`GlanceTitle`), with no number above the chart. The New metric page's V9 is separate: it doesn't set `V9Context`.
 - Popover steps (`popover-c`, iteration 7) is V7 plus `MeasureCreateStyleContext` (`useMeasureCreateStyle`,
   `measureCreateStyleOf`): `drill` in place of V7's `inline` New measure. Its last step names the measure, prefilled with the
   suggested name.
@@ -100,7 +100,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 | `/data-studio/library/metrics/:id/query` (Definition) | `EE/pages/DataStudioMetricQueryPage` | `current`: the real `MetricQueryPage`. Otherwise `EE/components/PrototypeMetricDefinition`: `FiltersInPillDefinition` (V4–V7) or `ExtendedMappingDefinition` (Columns stitching) |
 | `…/:id/dimensions` | `EE/pages/DataStudioMetricDimensionsPage` | A dimension variant if set; else V5+ → `SideBySideDimensions variant="v5-dimensions"` → `P/dimension_side_by_side/V5SideBySide.tsx`; V4 → the editor's `ComponentDimensionsTab` |
 | `…/:id/metric-tree` | `EE/pages/DataStudioMetricTreePage` | `P/investigation_v3` `InvestigationCanvas`, keyed by tree iteration (`simpleBreakouts` from 6) |
-| `/data-studio/library/metrics/new` | `EE/pages/NewMetricPage` | `FiltersInPillNewMetric` in the V5/V6/V7 contexts. The `v7…` variants are labelled V8 and listed under Iteration 8 (`isV8NewMetricVariant`): New measure / segment open in V8 notebook picker's side panel, and a created metric opens in V9 (`openedIn`). `dimensionsLayout`: V7 (`step`) has two steps, Definition then Dimensions; V7 one page (`below`) has the dimensions under the chart, remapped as the formula changes; V7 tabs (`tabs`) has Definition and Dimensions as pill tabs under the name, open in any order, remapped the same way; V7 step title (`titled-step`) is V7 without the stepper: the button to the second step and that step's title both say "Map dimensions"; V7 bottom bar (`bottom-bar`) is V7 step title with the buttons in a sticky bar at the bottom, as in the embed wizard. In all, Save creates a metric and opens its Definition |
+| `/data-studio/library/metrics/new` | `EE/pages/NewMetricPage` | `FiltersInPillNewMetric` in the V5/V6/V7 contexts. The `v7…` variants are labelled V8 and listed under Iteration 8 (V8 and V9: `isV8OrLaterNewMetricVariant`): New measure / segment open in V8 notebook picker's side panel, and a created metric opens in V9 (`openedIn`). `dimensionsLayout`: V9 (`v9`, `switch`) has Definition and Dimensions as a full-width switch above the card, open in any order, remapped as the formula changes, with Cancel and Save, and its Break out lists the mapped dimensions; V8 (`v7`, `step`) has two steps with a stepper, Definition then Dimensions; V8 one page (`below`) has the dimensions under the chart, remapped as the formula changes; V8 tabs (`tabs`) has the two as pill tabs under the name; V8 step title (`titled-step`) is V8 without the stepper: the button to the second step and that step's title both say "Map dimensions"; V8 bottom bar (`bottom-bar`) is V8 step title with the buttons in a sticky bar at the bottom, as in the embed wizard. In all, Save creates a metric and opens its Definition |
 | `/metric/:id/…` (main app), V8 non-admin | Tabs Definition (About URL), Overview (the real Overview page), Metric tree (`getV8NonAdminTabs`). Definition is `NonAdminDefinition` with `V8NonAdminContext`: the read-only bar (`compactBar`, 40px) with an Explore button beside it, `HeadlineValue`, then the chart, About's panel with its About title and no Relationships, Last updated or Definition box, no charts below |
 | `/metric/:id` (main app), V8 sections (One pager) | `V8SectionsPage` in `P/non_admin/V8OnePage.tsx`: no tabs, no menu. `NonAdminDefinition` in `V8NoSidebarContext` and `V8SectionsContext`: the sidebar render (`SectionsDefinition`) goes above the chart: a Definition section (description, read-only formula in a grey box), then the Overview title. The chart card holds `ShowMoreBreakouts` under a divider (`footerInside`), opening `Breakouts`. Then Relationships: the metric tree |
 | `/metric/:id` (main app), V8 no sidebar (Others: One pager with menu) | `P/non_admin/V8OnePage.tsx`: no tabs (`MetricTabs` returns null), a sticky menu on the left that follows the scroll, and one page: Overview (`NonAdminDefinition` in `V8NoSidebarContext`: no bar, chart full width, Description and Definition cards under it via `sidebar`), Metric tree, Breakouts (the real Overview page's `MetricDimensionGrid`, collapsed, queried only once opened) |
@@ -128,7 +128,7 @@ All in `P/pill_filters_v3/`, built on pieces of `P/explorer_v3/`.
 | New measure / New segment typed in the bar (V7) | `pill_filters_v3/V7Drafts.tsx` (`DraftMeasure`, `DraftSegment`), `pill_filters_v3/inlineCreate.ts` |
 | New measure in a popover (Popover steps) | `pill_filters_v3/popover_create/`: `MeasurePopover.tsx` (shared shell), one body per style, `measureDefinition.ts` |
 | New measure in a bar below (Bar below) | `pill_filters_v3/popover_create/`: `MeasureFormulaBar.tsx`, `columnMeasures.ts` (column options, dedupe), `useColumnMeasures.ts` (save, switch, rename), `ColumnMeasurePill.tsx`; `useInlineMeasures().createFromClause` |
-| New metric's dimensions: V7's steps (stepper, Next / Back / Save), V7 one page's mapping under the chart, V7 tabs, V7 step title, V7 bottom bar | `pill_filters_v3/NewMetricSteps.tsx`; state in `MetricEditorPage` |
+| New metric's dimensions: V9's switch, V8's stepper (Next / Back / Save), V8 one page's mapping under the chart, V8 tabs, V8 step title and bottom bar | `pill_filters_v3/NewMetricSteps.tsx`; state in `MetricEditorPage` |
 | Column stats in V7 drafts (histogram, value counts) | `pill_filters_v3/stats/` |
 | Starting from the metric's own query | `definition_variants/metricFilters.ts` |
 | Missing example measures | `explorer_v3/MissingMeasures.tsx` |
@@ -144,8 +144,11 @@ Dimensions via `ComponentDimensionsTab.tsx`). Data Studio pins it to one tab wit
 - V5+ (the default): `P/dimension_side_by_side/V5SideBySide.tsx`, examples in
   `P/dimension_side_by_side/data.ts` (`V5_SIDE_BY_SIDE_EXAMPLES`). Matching: `autoMatches`, `namesakesOf`.
 - New metric's second step (V7) is the same component with `mapping` passed in, on the formula's real
-  terms and the API's dimensions (`apiDimensions.ts`, without PKs and FKs): `termsOfFormula`, `remapDimensions` (after the formula changes) and `mappingProblem` (blocks
+  terms and the API's dimensions (`apiDimensions.ts`, without PKs and FKs): `termsOfFormula`, `remapDimensions` (after the formula changes; it rebuilds the Time row unless the author removed it) and `mappingProblem` (blocks
   Save) in `data.ts`.
+- The chart's Break out list shows the mapped dimensions of a new metric in V9, or of one created in this session, in place of the
+  viewer's own matches: `OwnDimensionsContext` (`metrics-viewer/components/DimensionPickerSidebar/own-dimensions.ts`), filled in
+  `MetricEditorPage` with `chartColumnsOf` (`data.ts`).
 - Default dimension (pin by each row's X; always shown when set, unpin on hover, also read-only in the
   main app): `useDefaultDimension` in `savedMappings.ts`, a `SessionStore` by card id. It starts as the
   metric's time (`date`) dimension, none if it has none.
@@ -168,7 +171,7 @@ Dimensions via `ComponentDimensionsTab.tsx`). Data Studio pins it to one tab wit
 | Measure and metric lists (`useListMeasuresQuery`) | Measure → table map, columns, segment catalog (`catalog.ts`) |
 | Chart: the real Metrics Viewer with real queries | Metric drafts and created segments: `SessionStore`, lost on reload; Save never calls the backend, except on V7's New metric |
 | New measure, both the modal and the V7 inline draft (`useCreateMeasureMutation`) | AI: keyword matching after `FAKE_AI_DELAY_MS` |
-| New metric's second step (V7): each measure's `dimensions` from the API | What the author maps there: `SessionStore`, like the drafts |
+| New metric's mapping: each measure's and metric's `dimensions`, requested one by one like the chart does (`pill_filters_v3/useTermColumns.ts`), as the list of measures can come without them | What the author maps there: `SessionStore`, like the drafts |
 | V7 column stats: queries through `/api/dataset` (`stats/api.ts`) | Dimensions tab: scripted examples, local state |
 | V7's New metric creates a metric card (`handleCreate` in `FiltersInPillNewMetric`) | Its formula and dimensions: the card only queries the first measure, the rest is in `DRAFTS` and `dimension_side_by_side/savedMappings.ts` |
 | `MissingMeasures` and Library seeding create real measures and cards | Metric tree: mock numbers, fake query timers |

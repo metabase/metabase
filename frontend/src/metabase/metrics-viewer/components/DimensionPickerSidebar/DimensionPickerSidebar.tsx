@@ -31,6 +31,7 @@ import { AllFieldsList } from "./components/AllFieldsList";
 import { CategoryItem } from "./components/CategoryItem";
 import { useDimensionPickerSidebarCategories } from "./hooks/useDimensionPickerSidebarCategories";
 import { useDimensionPickerSidebarSections } from "./hooks/useDimensionPickerSidebarSections";
+import { useOwnDimensionCategories } from "./own-dimensions";
 import {
   filterSections,
   getDimensionBreakoutId,
@@ -64,7 +65,10 @@ export function DimensionPickerSidebar(props: DimensionPickerSidebarProps) {
     null,
   );
 
-  const categories = useDimensionPickerSidebarCategories();
+  const viewerCategories = useDimensionPickerSidebarCategories();
+  const ownCategories = useOwnDimensionCategories();
+  const hasOwnCategories = ownCategories !== undefined;
+  const categories = ownCategories ?? viewerCategories;
   const sections = useDimensionPickerSidebarSections();
 
   const filteredSections = useMemo(
@@ -77,15 +81,28 @@ export function DimensionPickerSidebar(props: DimensionPickerSidebarProps) {
     activeDimensionBreakout,
   );
   const isStandaloneMetric =
-    formulaEntities.length === 1 && formulaEntities[0]?.type === "metric";
+    !hasOwnCategories &&
+    formulaEntities.length === 1 &&
+    formulaEntities[0]?.type === "metric";
   const isSearching = searchText.trim() !== "";
+  const foundOwnCategories =
+    isSearching && ownCategories
+      ? ownCategories.filter(({ name }) =>
+          name
+            .toLocaleLowerCase()
+            .includes(searchText.trim().toLocaleLowerCase()),
+        )
+      : [];
   const showAllFields = !isStandaloneMetric && (mode === "all" || isSearching);
   const hasAllFields = sections.length > 0;
   const showSeeAll = !isStandaloneMetric && !showAllFields && hasAllFields;
   let defaultEmptyStateText = t`No dimensions found`;
   let defaultSectionHeader = t`Dimensions`;
 
-  if (hasMultipleMetricSources(metricSlots)) {
+  if (hasOwnCategories) {
+    defaultEmptyStateText = "This metric has no dimensions yet";
+    defaultSectionHeader = "Dimensions of this metric";
+  } else if (hasMultipleMetricSources(metricSlots)) {
     defaultEmptyStateText = t`No shared dimensions found`;
     defaultSectionHeader = t`Shared dimensions`;
   }
@@ -112,13 +129,17 @@ export function DimensionPickerSidebar(props: DimensionPickerSidebarProps) {
         return;
       }
 
-      onSelectDimensionBreakout(item.dimensionBreakoutInfo);
+      // Two of the author's dimensions can be dates, which share one breakout.
+      onSelectDimensionBreakout(item.dimensionBreakoutInfo, {
+        updateExisting: hasOwnCategories,
+      });
       trackMetricsViewerDimensionSelected();
     },
     [
       activeDimensionBreakout,
       updateActiveDimensionBreakout,
       onSelectDimensionBreakout,
+      hasOwnCategories,
     ],
   );
 
@@ -287,6 +308,36 @@ export function DimensionPickerSidebar(props: DimensionPickerSidebarProps) {
   const showDefaultView = !showAllFields;
   const isNoBreakoutSelected = activeDimensionBreakout.type === "scalar";
 
+  const renderCategories = (shown: DimensionPickerSidebarCategory[]) => (
+    <Stack gap="xxs">
+      {shown.map((category) => {
+        const isSelected =
+          category.key === selectedDimensionBreakoutCategoryKey;
+        const isExpanded = category.key === expandedCategoryKey;
+
+        return (
+          <CategoryItem
+            key={category.key}
+            category={category}
+            activeDimensionBreakout={activeDimensionBreakout}
+            metricSlots={metricSlots}
+            sourceDataById={sourceDataById}
+            sourceColors={sourceColors}
+            isSelected={isSelected}
+            isExpanded={isExpanded}
+            onCategorySelect={() => handleCategorySelect(category)}
+            onToggleCategorySettings={() =>
+              handleToggleCategorySettings(category)
+            }
+            onDimensionChange={(slotIndex, dimensionId) =>
+              handleCategoryDimensionChange(category, slotIndex, dimensionId)
+            }
+          />
+        );
+      })}
+    </Stack>
+  );
+
   return (
     <Box
       className={S.root}
@@ -329,17 +380,26 @@ export function DimensionPickerSidebar(props: DimensionPickerSidebarProps) {
       </Box>
 
       <ScrollArea pb="xl" offsetScrollbars="present">
-        {showAllFields && (
-          <AllFieldsList
-            key={isSearching ? "searching" : "browsing"}
-            activeDimensionBreakout={activeDimensionBreakout}
-            sections={filteredSections}
-            metricSourceDataById={sourceDataById}
-            sourceColors={sourceColors}
-            metricSlots={metricSlots}
-            onSelect={handleAllFieldsSelect}
-          />
+        {foundOwnCategories.length > 0 && (
+          <Box mb="md">
+            <Text size="md" c="text-secondary" my="sm">
+              {defaultSectionHeader}
+            </Text>
+            {renderCategories(foundOwnCategories)}
+          </Box>
         )}
+        {showAllFields &&
+          (foundOwnCategories.length === 0 || filteredSections.length > 0) && (
+            <AllFieldsList
+              key={isSearching ? "searching" : "browsing"}
+              activeDimensionBreakout={activeDimensionBreakout}
+              sections={filteredSections}
+              metricSourceDataById={sourceDataById}
+              sourceColors={sourceColors}
+              metricSlots={metricSlots}
+              onSelect={handleAllFieldsSelect}
+            />
+          )}
         {showDefaultView && (
           <Stack gap="xxs">
             <Flex align="center" justify="space-between" my="sm">
@@ -366,37 +426,7 @@ export function DimensionPickerSidebar(props: DimensionPickerSidebarProps) {
                 onSelect={handleStandaloneMetricSelect}
               />
             ) : showFieldsByCategory ? (
-              <Stack gap="xxs">
-                {categories.map((category) => {
-                  const isSelected =
-                    category.key === selectedDimensionBreakoutCategoryKey;
-                  const isExpanded = category.key === expandedCategoryKey;
-
-                  return (
-                    <CategoryItem
-                      key={category.key}
-                      category={category}
-                      activeDimensionBreakout={activeDimensionBreakout}
-                      metricSlots={metricSlots}
-                      sourceDataById={sourceDataById}
-                      sourceColors={sourceColors}
-                      isSelected={isSelected}
-                      isExpanded={isExpanded}
-                      onCategorySelect={() => handleCategorySelect(category)}
-                      onToggleCategorySettings={() =>
-                        handleToggleCategorySettings(category)
-                      }
-                      onDimensionChange={(slotIndex, dimensionId) =>
-                        handleCategoryDimensionChange(
-                          category,
-                          slotIndex,
-                          dimensionId,
-                        )
-                      }
-                    />
-                  );
-                })}
-              </Stack>
+              renderCategories(categories)
             ) : (
               <Text c="text-secondary" ta="center" py="xl">
                 {defaultEmptyStateText}

@@ -73,8 +73,10 @@ export function pickerExamples(variant: PrototypeVariant) {
 const CHOICES = new SessionStore<string>();
 
 /** Opens a metric as itself, even when it's named after an example. */
-export const chooseNoExample = (variant: PrototypeVariant, cardId: CardId) =>
-  CHOICES.set(`${variant}:${cardId}`, "");
+export const chooseNoExample = (
+  variant: PrototypeVariant,
+  cardId: CardId | string,
+) => CHOICES.set(`${variant}:${cardId}`, "");
 
 /** Where a saved metric's definition is kept for the session. */
 export const definitionSessionKey = (

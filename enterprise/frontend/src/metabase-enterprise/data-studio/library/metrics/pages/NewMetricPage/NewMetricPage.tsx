@@ -15,7 +15,7 @@ import {
   isV5OrLater,
   isV6OrLater,
   isV7OrLater,
-  isV8NewMetricVariant,
+  isV8OrLaterNewMetricVariant,
   measureCreateStyleOf,
   setDefinitionVariant,
   setNewMetricVariant,
@@ -23,7 +23,10 @@ import {
 } from "metabase/common/metrics/definition-prototype";
 import { NewMetricPage } from "metabase/metrics/pages/NewMetricPage";
 import { DefinitionVariantBar } from "metabase/prototypes/metrics/definition_variants/DefinitionVariantBar";
-import { useChosenExample } from "metabase/prototypes/metrics/definition_variants/exampleChoice";
+import {
+  chooseNoExample,
+  useChosenExample,
+} from "metabase/prototypes/metrics/definition_variants/exampleChoice";
 import { FiltersInPillNewMetric } from "metabase/prototypes/metrics/pill_filters_v3/MetricEditorPrototype";
 import type { DimensionsLayout } from "metabase/prototypes/metrics/pill_filters_v3/NewMetricSteps";
 import { useLocation, useNavigate } from "metabase/router";
@@ -36,6 +39,7 @@ const EXAMPLE_SCOPE = "new";
 /** The variants that map the dimensions while creating the metric. */
 const DIMENSIONS_LAYOUTS: Partial<Record<NewMetricVariant, DimensionsLayout>> =
   {
+    v9: "switch",
     v7: "step",
     "v7-one-page": "below",
     "v7-tabs": "tabs",
@@ -45,8 +49,8 @@ const DIMENSIONS_LAYOUTS: Partial<Record<NewMetricVariant, DimensionsLayout>> =
 
 export function DataStudioNewMetricPage() {
   const variant = useNewMetricVariant();
-  const isV8 = isV8NewMetricVariant(variant);
-  const openedIn = isV8 ? "v9" : "v7";
+  const isV8OrLater = isV8OrLaterNewMetricVariant(variant);
+  const openedIn = isV8OrLater ? "v9" : "v7";
   const navigate = useNavigate();
   const { search } = useLocation();
   const collectionId = Urls.extractCollectionId(
@@ -81,9 +85,9 @@ export function DataStudioNewMetricPage() {
           <V6Context.Provider value={isV6OrLater(variant)}>
             <V7Context.Provider value={isV7OrLater(variant)}>
               <MeasureCreateStyleContext.Provider
-                value={isV8 ? "sidebar" : measureCreateStyleOf(variant)}
+                value={isV8OrLater ? "sidebar" : measureCreateStyleOf(variant)}
               >
-                <NotebookPickerContext.Provider value={isV8}>
+                <NotebookPickerContext.Provider value={isV8OrLater}>
                   <FiltersInPillNewMetric
                     key={`${variant}:${exampleId ?? ""}`}
                     exampleId={exampleId}
@@ -94,6 +98,8 @@ export function DataStudioNewMetricPage() {
                       name: collection?.name ?? t`Our analytics`,
                     }}
                     onCancel={() => navigate(-1)}
+                    // The next new metric is blank, not the example picked here.
+                    onCancelled={() => chooseNoExample(variant, EXAMPLE_SCOPE)}
                     openedIn={openedIn}
                     onCreated={(cardId) => {
                       setDefinitionVariant(openedIn);
