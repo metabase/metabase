@@ -2506,6 +2506,122 @@
                 (is (str/includes? output
                                    (str "<model id=\"" model-id "\" uri=\"metabase://model/" model-id "\"")))))))))))
 
+(defn- metric-block
+  "The text of the `<metric>` element with `metric-id` in the search `output`, or nil."
+  [output metric-id]
+  (re-find (re-pattern (str "(?s)<metric id=\"" metric-id "\"[^>]*>.*?</metric>")) (str output)))
+
+(defn- orders-revenue-metric
+  "Attributes of a metric named `metric-name` in `collection-id`: the sum of ORDERS.TOTAL."
+  [metric-name collection-id]
+  (let [mp (mt/metadata-provider)]
+    {:type          :metric
+     :name          metric-name
+     :collection_id collection-id
+     :database_id   (mt/id)
+     :dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                        (lib/aggregate (lib/sum (lib.metadata/field mp (mt/id :orders :total)))))}))
+
+(defn- orders-columns-line
+  "The `Columns:` line that a metric on ORDERS shows: its visible columns in field position order."
+  []
+  (str "Columns: " (str/join ", " (t2/select-fn-vec :name :model/Field
+                                                    :table_id (mt/id :orders)
+                                                    :active true
+                                                    :visibility_type [:not-in [:sensitive :retired]]
+                                                    {:order-by [[:position :asc] [:id :asc]]}))))
+
+(deftest document-search-metric-columns-test
+  (testing "a document search metric hit lists the visible columns of its base table"
+    (search.tu/with-legacy-search
+      (mt/with-test-user :crowberto
+        (mt/with-temp-vals-in-db :model/Field (mt/id :orders :tax) {:visibility_type :sensitive}
+          (mt/with-temp [:model/Collection {c-id :id} {:name "Quokka scope"}
+                         :model/Card {model-id :id} (temp-model "Quokka model" c-id :orders)
+                         :model/Card {metric-id :id} (orders-revenue-metric "Quokka revenue" c-id)
+                         :model/Card {card-metric-id :id}
+                         (let [mp (mt/metadata-provider)]
+                           {:type          :metric
+                            :name          "Quokka model revenue"
+                            :collection_id c-id
+                            :database_id   (mt/id)
+                            :dataset_query (lib/aggregate (lib/query mp (lib.metadata/card mp model-id)) (lib/count))})]
+            (let [output (:output (invoke-document-search {:keyword_queries ["quokka"]} {:collection_id c-id}))
+                  block  (metric-block output metric-id)]
+              (testing "the table metric shows its columns after its other lines, without the sensitive one"
+                (is (some? block))
+                (is (str/includes? (str block) (str "\n" (orders-columns-line) "\n")))
+                (is (str/includes? (str block) "SUBTOTAL"))
+                (is (not (str/includes? (str block) "TAX"))))
+              (testing "a metric on a card source and a model hit show no columns"
+                (is (some? (metric-block output card-metric-id)))
+                (is (not (str/includes? (str (metric-block output card-metric-id)) "Columns:")))
+                (is (= 1 (count (re-seq #"Columns:" (str output)))))))))))))
+
+(deftest general-and-sql-search-show-no-metric-columns-test
+  (testing "only the document search lists the columns of a metric hit"
+    (search.tu/with-legacy-search
+      (mt/with-test-user :crowberto
+        (mt/with-temp [:model/Collection {c-id :id} {:name "Quokka scope"}
+                       :model/Card {metric-id :id} (orders-revenue-metric "Quokka revenue" c-id)]
+          (doseq [[label result] [["the general search tool"
+                                   (invoke-search [#'search/search-tool] {:keyword_queries ["quokka"]})]
+                                  ["the NLQ search tool"
+                                   (invoke-search [#'search/nlq-search-tool] {:keyword_queries ["quokka"]})]
+                                  ["the SQL search tool"
+                                   (invoke-search [#'search/sql-search-tool]
+                                                  {:keyword_queries ["quokka" "orders"] :database_id (mt/id)})]]]
+            (testing label
+              (when-not (= "the SQL search tool" label)
+                (is (some? (metric-block (:output result) metric-id))))
+              (is (not (str/includes? (str (:output result)) "Columns:"))))))))))
+
+(deftest document-search-metric-columns-permissions-test
+  (testing "a metric hit lists the columns of its base table only for a user who may query the table"
+    (search.tu/with-legacy-search
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-temp [:model/Collection {c-id :id :as c} {:name "Quokka scope"}
+                       :model/Card {metric-id :id} (orders-revenue-metric "Quokka revenue" c-id)]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) c)
+          (doseq [[label user grant! columns?]
+                  [["an admin" :crowberto (constantly nil) true]
+                   ["a user with no data permissions" :rasta (constantly nil) false]
+                   ["a user who may view but not query ORDERS" :rasta
+                    #(perms/set-table-permission! (perms-group/all-users) (mt/id :orders)
+                                                  :perms/view-data :unrestricted)
+                    false]
+                   ["a user who may query ORDERS" :rasta
+                    #(do (perms/set-table-permission! (perms-group/all-users) (mt/id :orders)
+                                                      :perms/view-data :unrestricted)
+                         (perms/set-table-permission! (perms-group/all-users) (mt/id :orders)
+                                                      :perms/create-queries :query-builder))
+                    true]]]
+            (testing label
+              (mt/with-no-data-perms-for-all-users!
+                (grant!)
+                (mt/with-test-user user
+                  (let [block (metric-block (:output (invoke-document-search {:keyword_queries ["quokka"]}
+                                                                             {:collection_id c-id}))
+                                            metric-id)]
+                    (is (some? block) "the metric is still a hit")
+                    (is (= columns? (str/includes? (str block) (orders-columns-line))))
+                    (when-not columns?
+                      (is (not (str/includes? (str block) "Columns:"))))))))))))))
+
+(deftest metric-column-fields-cap-test
+  (testing "a metric hit lists at most 30 column names and counts the rest"
+    ;; Reached through `requiring-resolve`, so this namespace also compiles where the function does not exist.
+    (let [column-fields (requiring-resolve 'metabase.metabot.tools.search/metric-column-fields)
+          names         #(mapv (fn [i] (str "C" i)) (range %))]
+      (is (some? column-fields) "the function exists")
+      (when column-fields
+        (is (nil? (column-fields [])))
+        (is (= {:column_names ["C0"]} (column-fields (names 1))))
+        (is (= {:column_names (names 29)} (column-fields (names 29))))
+        (is (= {:column_names (names 30)} (column-fields (names 30))))
+        (is (= {:column_names (names 30) :column_names_more 1} (column-fields (names 31))))
+        (is (= {:column_names (names 30) :column_names_more 70} (column-fields (names 100))))))))
+
 (deftest document-search-failure-browse-step-test
   (testing "a missing index lets the document model browse the Metabot's collection"
     (mt/with-test-user :crowberto

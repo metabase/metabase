@@ -793,6 +793,20 @@
   [field-id :- ::lib.schema.id/field]
   (t2/select-one-fn :fingerprint :model/Field :id field-id))
 
+(mu/defn visible-columns-by-table :- [:map-of ::lib.schema.id/table [:sequential [:map [:id ::lib.schema.id/field]
+                                                                                  [:name :string]]]]
+  "A map of Table ID to the `:id` and `:name` of its active Fields that are neither sensitive nor retired, in field
+  position order, for `table-ids`. A table with no such Field has no entry."
+  [table-ids :- [:or [:set ::lib.schema.id/table] [:sequential ::lib.schema.id/table]]]
+  ;; Each table falls in one partition, so the order within a table holds across partitions.
+  (group-by :table_id
+            (mdb/select-batched #(t2/select [:model/Field :id :table_id :name]
+                                            :table_id [:in %]
+                                            :active true
+                                            :visibility_type [:not-in [:sensitive :retired]]
+                                            {:order-by [[:table_id :asc] [:position :asc] [:id :asc]]})
+                                table-ids)))
+
 (mu/defn field-table-ids
   "A map of Field ID to Table ID for `field-ids`."
   [field-ids :- [:set ::lib.schema.id/field]]

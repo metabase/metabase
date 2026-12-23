@@ -13,6 +13,7 @@
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
+   [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.search-models :as metabot.search-models]
    [metabase.metabot.settings :as metabot.settings]
@@ -263,6 +264,41 @@
             r))
         results))
 
+(def ^:private max-metric-column-names
+  "The most column names a metric hit lists."
+  30)
+
+(defn- metric-column-fields
+  "The LLM fields that list `column-names` on a metric hit: at most [[max-metric-column-names]] of them, and the count of
+  the rest when there are more. Nil when there are none."
+  [column-names]
+  (when (seq column-names)
+    (let [more (- (count column-names) max-metric-column-names)]
+      (cond-> {:column_names (vec (take max-metric-column-names column-names))}
+        (pos? more) (assoc :column_names_more more)))))
+
+(defn- enrich-with-metric-columns
+  "Attach the names of the columns of its base table to each metric result with a `:base_table_id`, as
+  [[enrich-with-metric-sources]] sets it only for a table the user may query. The columns follow the rules of the
+  base-table dimensions of `metabase://metric/{id}/dimensions`: the table needs unrestricted view-data access, and a
+  sandbox limits them to its fields. A metric on a card source has no `:base_table_id`, so it gets no columns."
+  [results]
+  (let [table-ids  (into #{} (keep #(when (= "metric" (:type %)) (:base_table_id %))) results)
+        visible    (when (seq table-ids) (metabot.perms/data-accessible-table-ids table-ids))
+        sandboxed  (when (seq visible) (metabot.perms/sandbox-restricted-fields visible))
+        table-cols (when (seq visible) (metabot.db/visible-columns-by-table visible))
+        names      (fn [table-id]
+                     (let [allowed (get sandboxed table-id)]
+                       (into []
+                             (comp (filter #(or (nil? allowed) (contains? allowed (:id %))))
+                                   (map :name))
+                             (get table-cols table-id))))]
+    (mapv (fn [{:keys [type base_table_id] :as result}]
+            (if (and (= "metric" type) (contains? visible base_table_id))
+              (merge result (metric-column-fields (names base_table_id)))
+              result))
+          results)))
+
 (def ^:private card-types
   "The search result types that are cards."
   #{"metric" "model" "question"})
@@ -488,6 +524,7 @@
   `vector-selection` overrides the configured vector selection rule for this caller.
   `skip-native-models-without-metadata?` drops native models with no stored result metadata before the fused
   ranking is paged and counted.
+  `include-metric-columns?` lists the column names of its base table on each metric hit of the returned page.
 
   Each query fetches its full ranked pool (`ranked-results`), the pools are fused by rank, and the
   fused ranking is paginated (`offset`/`limit`) exactly once (`search-results`) — so paging a
@@ -498,7 +535,7 @@
   [{:keys [term-queries semantic-queries database-id created-at last-edited-at
            entity-types limit metabot profile-id weights
            created-by archived collection-id offset filters-only? partial-results? vector-selection debug?
-           telemetry-caller skip-native-models-without-metadata?]}]
+           telemetry-caller skip-native-models-without-metadata? include-metric-columns?]}]
   (log/infof "[METABOT-SEARCH] Starting search with params: %s"
              {:term-query-count     (count term-queries)
               :semantic-query-count (count semantic-queries)
@@ -666,6 +703,7 @@
                                 enrich-with-database-engines
                                 enrich-with-portable-entity-ids
                                 enrich-with-metric-sources
+                                ((if include-metric-columns? enrich-with-metric-columns identity))
                                 enrich-with-measure-segment-base-tables
                                 (validate-and-enrich-documents (boolean archived))
                                 vec))
@@ -1147,9 +1185,11 @@
 (def document-search-tool
   "The `search` tool of the document profile. It finds metrics and models in the Metabot's collection, or
   in the whole instance when the Metabot has no collection. It leaves out native models with no stored result
-  metadata, because their columns are unknown."
+  metadata, because their columns are unknown. A metric hit lists the columns of its base table, so that the model can
+  tell metrics on similar tables apart."
   (->SearchTool
    (str "Find the metrics and models to chart, by topic. Results are ranked by relevance. Read the columns of a hit "
         "with `read_resource` on its `uri`, then chart it.")
    document-search-schema document-entity-types {:profile-id                           "document-generate-content"
-                                                 :skip-native-models-without-metadata? true}))
+                                                 :skip-native-models-without-metadata? true
+                                                 :include-metric-columns?              true}))
