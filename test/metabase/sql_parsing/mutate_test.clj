@@ -148,6 +148,76 @@
   (testing "a number in an expression of ORDER BY or GROUP BY is"
     (is (= ["SELECT a FROM t ORDER BY a + 2"] (operator-sqls "shift-number" "SELECT a FROM t ORDER BY a + 1")))))
 
+(deftest ^:parallel long-and-chain-test
+  (testing "SQL that parses gets its mutants, however many conditions its WHERE has"
+    (doseq [n [100 10000]]
+      (testing n
+        (is (= 3 (count (:mutants (sql-parsing/mutants
+                                   "postgres"
+                                   (str "SELECT a FROM t WHERE " (str/join " AND " (map #(str "c" % " > " %)
+                                                                                       (range n))))
+                                   3)))))))))
+
+(deftest ^:parallel mutation-that-renders-as-the-original-is-left-out-test
+  (testing "a mutation that renders as `:original` is counted in `:total` and is not among `:mutants`"
+    ;; `drop-where` changes nothing in the WHERE of a FILTER.
+    (let [{:keys [original total mutants]}
+          (sql-parsing/mutants
+           "postgres"
+           "SELECT COUNT(*) FILTER (WHERE x > 1 AND y) AS n, SUM(x) FILTER (WHERE y) AS s FROM t"
+           100)]
+      (is (= 8 total))
+      (is (= 6 (count mutants)))
+      (is (= [] (filter #(= original (:sql %)) mutants))))))
+
+(deftest ^:parallel original-keeps-string-literals-test
+  (testing "`:original` holds each string as the SQL does, also an escaped backslash of a Postgres E-string"
+    (are [literal rendered] (= (str "SELECT " rendered " AS a, 'tail' AS b FROM t")
+                               (one-line (:original (sql-parsing/mutants
+                                                     "postgres"
+                                                     (str "SELECT " literal " AS a, 'tail' AS b FROM t")
+                                                     1))))
+      "'abc'"         "'abc'"
+      "'a\\\\'"       "'a\\\\'"
+      "E'\\n'"        "e'\\n'"
+      "E'a\\'b'"      "e'a''b'"
+      "E'a\\\\'"      "e'a\\\\'"
+      "E'a\\\\b'"     "e'a\\\\b'"
+      "E'x\\\\y'"     "e'x\\\\y'"
+      "E'\\\\d+'"     "e'\\\\d+'"
+      "E'\\\\\\\\'"   "e'\\\\\\\\'"
+      ;; A backslash and a quote.
+      "E'\\\\\\''"    "e'\\\\'''"
+      ;; After a character outside the Basic Multilingual Plane.
+      "'🐦', E'\\\\'" "'🐦', e'\\\\'"))
+  (testing "every mutant holds them too"
+    (is (= ["SELECT a FROM t WHERE b <> e'x\\\\y' AND c >= 1"]
+           (operator-sqls "comparison-boundary" "SELECT a FROM t WHERE b <> E'x\\\\y' AND c > 1")))))
+
+(deftest ^:parallel changed-string-literal-is-refused-test
+  (testing "SQL that the parser would write with another string gets no mutants"
+    (let [pretty (dynamic-redefs/original-fn #'ast/pretty-sql)]
+      (doseq [[written message] {"'abd'" #"the SQL cannot be written with the same string literals"
+                                 "'ab"   #"the SQL cannot be written with the same string literals"}]
+        (testing written
+          (dynamic-redefs/with-dynamic-fn-redefs [ast/pretty-sql (fn [tree dialect]
+                                                                   (str/replace (pretty tree dialect) "'abc'" written))]
+            (is (thrown-with-msg? Exception message
+                                  (mutate/mutants "postgres" "SELECT a FROM t WHERE b = 'abc'" 3))))))))
+  (testing "SQL that holds the character that stands for a backslash gets none either"
+    (is (thrown-with-msg? Exception #"U\+E000" (mutate/mutants "postgres" "SELECT '\uE000' AS a FROM t" 3)))))
+
+(deftest ^:parallel edits-of-the-docstring-test
+  (testing "an aggregate, a number and a GROUP BY key are edited as the docstring of `mutants` says"
+    (are [operator sql mutated] (= mutated (operator-sqls operator sql))
+      "aggregate-swap" "SELECT SUM(a) AS v FROM t"                         ["SELECT AVG(a) AS v FROM t"]
+      "aggregate-swap" "SELECT AVG(a) AS v, COUNT(*) AS n FROM t"          []
+      "shift-number"   "SELECT a FROM t WHERE x > -1"                      ["SELECT a FROM t WHERE x > -2"]
+      "drop-group-key" "SELECT COUNT(*) AS n FROM t GROUP BY a"            []
+      "drop-group-key" "SELECT a, COUNT(*) AS n FROM t GROUP BY 1"         []
+      "drop-group-key" "SELECT a, COUNT(*) AS n FROM t GROUP BY a, b"
+      ["SELECT MIN(a) AS a, COUNT(*) AS n FROM t GROUP BY b"])))
+
 (deftest ^:parallel shift-number-exclusions-test
   (testing "a number in a LIMIT, an OFFSET, a FETCH or a type is not shifted"
     (are [sql] (= [] (operator-sqls "shift-number" sql))

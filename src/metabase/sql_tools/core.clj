@@ -12,6 +12,7 @@
    [metabase.sql-tools.sqlglot.core :as sqlglot]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]
    [potemkin :as p]))
 
 ;;; -------------------------------------------------- Schemas --------------------------------------------------
@@ -314,7 +315,7 @@
   parse."
   [driver      :- :keyword
    sql         :- :string
-   max-mutants :- pos-int?]
+   max-mutants :- ms/PositiveInt]
   (sql-parsing/mutants (sqlglot/driver->dialect driver) sql max-mutants))
 
 (mu/defn unparsed-commands :- [:sequential :string]

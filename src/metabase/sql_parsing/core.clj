@@ -565,18 +565,25 @@
 
   A mutant edits one node of the parsed tree: it flips a comparison or its boundary, swaps `AND` and `OR`, drops a
   `NOT`, a conjunct of a `WHERE` or `HAVING` (each conjunct of a chain of `AND`s once), or the whole `WHERE`, flips
-  `IS NULL`, drops a `COALESCE`, adds 1 to a number, flips a join between `LEFT` and inner, drops a conjunct of a
-  join's `ON`, swaps an aggregate, drops a `DISTINCT`, drops a `GROUP BY` key (its column then reads `MIN` of
-  itself, quoted as before; not when the select reads the key after grouping other than in select-list columns or
-  aliases of itself), swaps `+` and `-` or `*` and `/`, or flips `UNION` and `UNION ALL`. The database can still
-  reject a dropped key: when it has no `MIN` for the key's type, or when another select-list item depends on the key
-  as a primary key. These edits, which mostly cannot change the rows, are not made: a number that is a select-list
-  position in `ORDER BY`, `GROUP BY` or `DISTINCT ON` (also inside parentheses, `ROLLUP`, `CUBE` or `GROUPING
-  SETS`), the number of `COUNT(1)` or of an `EXISTS` subquery's select list, a `UNION` under `IN` or `EXISTS`, and
-  the `DISTINCT` of a select that lists every key of its `GROUP BY`. Some mutants still cannot change the rows, for
-  example `LEFT JOIN` to `JOIN` when `WHERE` rejects the rows with nulls it adds; a dropped key that `WHERE` sets to
-  a constant beside another key (`WHERE k = 1 ... GROUP BY k, a`); and a dropped key that a join makes equal to
-  another key (`ON t.k = u.k ... GROUP BY t.k, u.k`).
+  `IS NULL`, drops a `COALESCE`, adds 1 to a number literal (`-1` is the negation of `1`, so it becomes `-2`), flips
+  a join between `LEFT` and inner, drops a conjunct of a join's `ON`, changes an aggregate (`MIN` to `MAX` and back,
+  `SUM` to `AVG`, `COUNT(x)` to `COUNT(DISTINCT x)`), drops a `DISTINCT`, drops a `GROUP BY` key that the select list
+  reads, swaps `+` and `-` or `*` and `/`, or flips `UNION` and `UNION ALL`.
+
+  For a dropped key, each select-list item that is the key, bare or under an alias, becomes `MIN` of the key under the
+  same name, quoted as before. A key is not dropped when the select list does not read it, when it is given by position
+  or by a select-list alias, or when the select reads it after grouping anywhere else. The database can still reject a
+  dropped key: when it has no `MIN` for the key's type, or when another select-list item depends on the key as a
+  primary key.
+
+  A number in a `LIMIT`, an `OFFSET`, a `FETCH` or a type is not edited. These edits, which mostly cannot change the
+  rows, are not made either: a number that is a select-list position in `ORDER BY`, `GROUP BY` or `DISTINCT ON` (also
+  inside parentheses, `ROLLUP`, `CUBE` or `GROUPING SETS`), the number of `COUNT(1)` or of an `EXISTS` subquery's
+  select list, a `UNION` under `IN` or `EXISTS`, and the `DISTINCT` of a select that lists every key of its
+  `GROUP BY`. Some mutants still cannot change the rows, for example `LEFT JOIN` to `JOIN` when `WHERE` rejects the
+  rows with nulls it adds; a dropped key that `WHERE` sets to a constant beside another key
+  (`WHERE k = 1 ... GROUP BY k, a`); and a dropped key that a join makes equal to another key
+  (`ON t.k = u.k ... GROUP BY t.k, u.k`).
 
   A mutant's `:id` is `<operator>@<n>`, n the edited node's index in a pre-order walk of the tree, with `.<k>` when
   one operator edits one node in more than one way (a dropped conjunct's `k` is its position), so the same SQL gives
@@ -585,7 +592,7 @@
   pretty printer, so it shows only the edit. The work grows with `max-mutants` and with the size of the query.
 
   Always made by the Java port of sqlglot, whatever the parser backend. Throws a parse error when `sql` does not
-  parse."
+  parse, and another error when the parser cannot write it with the same string literals."
   [dialect sql max-mutants]
   ;; Loaded on first use, as the parser backends are in [[base-parser]].
   ((requiring-resolve 'metabase.sql-parsing.sqlglot-java/mutants) dialect sql max-mutants))

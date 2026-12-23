@@ -196,9 +196,13 @@
 (defn- conjuncts
   "The conjuncts of the chain of `AND`s at `node`, in order: `node` itself when it is not an `AND`."
   [node]
-  (if (= "And" (type-name node))
-    (concat (conjuncts (ast/this node)) (conjuncts (ast/arg node "expression")))
-    [node]))
+  ;; A loop, since a chain of n `AND`s is n nodes deep.
+  (loop [[node & more :as nodes] (list node)
+         out                     []]
+    (cond
+      (empty? nodes)             out
+      (= "And" (type-name node)) (recur (list* (ast/this node) (ast/arg node "expression") more) out)
+      :else                      (recur more (conj out node)))))
 
 (defn- conjunction
   "The `AND` of `nodes`, at least one, as a chain from the left; the one node when there is one."
@@ -300,11 +304,6 @@
 
 ;;; ----------------------------------------------------- mutants -----------------------------------------------------
 
-(defn- preorder
-  "The nodes of the tree `node` in pre-order."
-  [node]
-  (cons node (mapcat preorder (ast/iter-expressions node))))
-
 (defn- ids
   "The id of each of `operators`, the operators of the edits of the node at `index` in order: `<operator>@<index>`,
   with `.<k>` when the operator edits the node in more than one way."
@@ -337,23 +336,64 @@
                     (map (fn [id [operator edit!]] {:id id :operator operator :index index :edit! edit!})
                          (ids (map first node-edits) index)
                          node-edits))))
-        (map-indexed vector (preorder tree))))
+        (map-indexed vector (ast/dfs tree))))
+
+(def ^:private escaped-backslash
+  "A character of the Private Use Area that stands for an escaped backslash of an escape string in SQL to parse."
+  "\uE000")
+
+(defn- hide-escaped-backslashes
+  "`sql` with each `\\\\` of an escape string, such as Postgres's `E'\\\\d'`, as [[escaped-backslash]]. The parser reads
+  `\\\\` as one backslash, as it reads the one of `\\d`, and prints it alone, so the string would change."
+  [sql dialect]
+  (reduce (fn [sql [start end]]
+            (str (subs sql 0 start)
+                 (str/replace (subs sql start end) #"(?s)\\." #(if (= "\\\\" %) escaped-backslash %))
+                 (subs sql end)))
+          sql
+          ;; From the last, so that a replacement moves no span still to come.
+          (reverse (for [[token-type _ start end] (ast/tokenize sql dialect)
+                         :when (= "BYTE_STRING" token-type)]
+                     [start end]))))
+
+(defn- string-literals
+  "The text of each string literal of `tree`, of any kind, in order."
+  [tree]
+  (into []
+        (comp (filter #(or (str/includes? (type-name %) "String")
+                           (and (= "Literal" (type-name %)) (ast/arg % "is_string"))))
+              (map ast/this))
+        (ast/dfs tree)))
+
+(defn- check-string-literals
+  "Throw when `rendered`, the SQL of `tree`, does not read back with the string literals of `tree`."
+  [tree rendered dialect]
+  (when (not= (string-literals tree)
+              (try
+                (string-literals (ast/parse-one (hide-escaped-backslashes rendered dialect) dialect))
+                (catch Exception _
+                  nil)))
+    (throw (ast/python-error "ValueError" "the SQL cannot be written with the same string literals"))))
 
 (defn mutants
   "The one-edit mutants of `sql`, one statement in `dialect`, at most `max-mutants` of them, as
   [[metabase.sql-parsing.core/mutants]] describes them."
   [dialect sql max-mutants]
-  (let [statements (ast/nonempty-statements (ast/parse sql dialect))
+  (when (str/includes? sql escaped-backslash)
+    (throw (ast/python-error "ValueError" "the SQL holds the character U+E000")))
+  (let [statements (ast/nonempty-statements (ast/parse (hide-escaped-backslashes sql dialect) dialect))
         _          (when (not= 1 (count statements))
                      (throw (ast/python-error "ValueError"
                                               (str "mutants takes one statement, got " (count statements)))))
         tree       (first statements)
-        original   (ast/pretty-sql tree dialect)
+        pretty     #(str/replace (ast/pretty-sql % dialect) escaped-backslash "\\\\")
+        original   (pretty tree)
+        _          (check-string-literals tree original dialect)
         all        (candidates tree dialect)
         render     (fn [{:keys [id operator index edit!]}]
                      (let [copy (ast/copy tree)]
-                       (edit! (nth (preorder copy) index))
-                       (let [mutated (ast/pretty-sql copy dialect)]
+                       (edit! (nth (ast/dfs copy) index))
+                       (let [mutated (pretty copy)]
                          (when (not= original mutated)
                            {:id id :operator operator :sql mutated :diff (unified-diff original mutated)}))))]
     {:original original

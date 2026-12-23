@@ -173,6 +173,11 @@
   [^Expr node]
   (stream-seq (.walk node)))
 
+(defn dfs
+  "Every node under `node`, `node` included, depth first, each before its children (`node.dfs()`)."
+  [^Expr node]
+  (stream-seq (.dfs node)))
+
 (defn iter-expressions
   "`node`'s child nodes (`node.iter_expressions()`)."
   [^Expr node]
