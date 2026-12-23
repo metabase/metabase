@@ -7,6 +7,7 @@
    [clojure.core.cache.wrapped :as cache.wrapped]
    [clojure.string :as str]
    [malli.core :as mc]
+   [metabase.app-db.core :as mdb]
    [metabase.lib-be.db :as lib-be.db]
    [metabase.lib.metadata.cached-provider :as lib.metadata.cached-provider]
    [metabase.lib.metadata.invocation-tracker :as lib.metadata.invocation-tracker]
@@ -248,8 +249,10 @@
   ":metadata/column joins Dimension and FieldValues by default; namespace their columns so we can distinguish them from
   the columns coming back from Field."
   [_model]
-  {:model/Dimension   "dimension"
-   :model/FieldValues "values"})
+  {:model/Dimension                                             "dimension"
+   :model/FieldValues                                           "values"
+   ;; Toucan finds the namespace of a column by the relation that the app DB reports for it
+   :metabase.warehouse-schema.models.field-values/worktree-view "values"})
 
 (methodical/defmethod t2.query/apply-kv-arg [#_model          :metadata/column
                                              #_resolved-query clojure.lang.IPersistentMap
@@ -600,8 +603,8 @@
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *metadata-provider-cache*
   "Bind this to a `(atom (clojure.core.cache/basic-cache-factory {}))` or similar cache-atom, and
-  [[application-database-metadata-provider]] will use it for caching the `MetadataProvider` for each `database-id`
-  over the lifespan of this binding.
+  [[application-database-metadata-provider]] will use it for caching the `MetadataProvider` for each `database-id` in
+  each worktree scope, since worktrees read different metadata, over the lifespan of this binding.
 
   This is useful for an API request, or group for API requests like a dashboard load, to reduce appdb traffic."
   nil)
@@ -640,7 +643,10 @@
   if you need to."
   [database-id :- ::lib.schema.id/database]
   (if-let [cache-atom *metadata-provider-cache*]
-    (cache.wrapped/lookup-or-miss cache-atom database-id application-database-metadata-provider-factory)
+    (cache.wrapped/lookup-or-miss cache-atom
+                                  [(mdb/worktree-scope) database-id]
+                                  (fn [_scope-and-database-id]
+                                    (application-database-metadata-provider-factory database-id)))
     (application-database-metadata-provider-factory database-id)))
 
 ;;; do not encode MetadataProviders to JSON, just generate `nil` instead.

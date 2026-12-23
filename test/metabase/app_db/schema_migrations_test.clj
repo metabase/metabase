@@ -6815,3 +6815,43 @@
         (is (not (contains? (t2/select-one :table_remapping :id id) :from_table_id)))
         (is (not (contains? (t2/select-one :v_worktree_field :id total :worktree_id worktree) :source_field_id)))
         (is (= "type/Integer" (shown)))))))
+
+(deftest worktree-fieldvalues-view-test
+  (impl/test-migrations ["k7dq3w"] [migrate!]
+    (let [now      {:created_at [:now] :updated_at [:now]}
+          db-id    (t2/insert-returning-pk! :metabase_database (merge now {:name "Values DB" :engine "h2" :details "{}"}))
+          field!   (fn [schema table-name]
+                     (let [table-id (t2/insert-returning-pk! :metabase_table (merge now {:active true
+                                                                                         :db_id  db-id
+                                                                                         :schema schema
+                                                                                         :name   table-name}))]
+                       [table-id (t2/insert-returning-pk! :metabase_field (merge now {:table_id      table-id
+                                                                                      :name          "total"
+                                                                                      :display_name  "Total"
+                                                                                      :active        true
+                                                                                      :base_type     "type/Integer"
+                                                                                      :database_type "X"}))]))
+          values!  (fn [field-id value]
+                     (t2/insert! :metabase_fieldvalues (merge now {:field_id field-id :type "full" :values value})))
+          [target target-field] (field! "public" "orders")
+          [copy copy-field]     (field! "mb__isolation_x" "public__orders")
+          worktree (t2/insert-returning-pk! :remote_sync_worktree {:branch "values-branch"})]
+      (values! target-field "[1]")
+      (values! copy-field "[2]")
+      (t2/insert! :table_remapping {:database_id     db-id
+                                    :worktree_id     worktree
+                                    :from_schema     "public"
+                                    :from_table_name "orders"
+                                    :from_table_id   target
+                                    :to_schema       "mb__isolation_x"
+                                    :to_table_name   "public__orders"
+                                    :to_table_id     copy
+                                    :created_at      [:now]})
+      (migrate!)
+      (let [shown (fn [worktree-id]
+                    (t2/select-fn->fn :field_id :values :v_worktree_fieldvalues
+                                      :worktree_id worktree-id :field_id [:in [target-field copy-field]]))]
+        (testing "the worktree of a linked remapping reads the values of the copy, once"
+          (is (= {target-field "[2]"} (shown worktree))))
+        (testing "the default worktree reads each row under its own Field"
+          (is (= {target-field "[1]" copy-field "[2]"} (shown 1))))))))

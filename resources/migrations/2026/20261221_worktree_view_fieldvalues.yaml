@@ -1,0 +1,22 @@
+## v_worktree_fieldvalues shows the FieldValues of each worktree. In a worktree with a linked row of table_remapping, a
+## Field of the table has the FieldValues of the Field whose database state v_worktree_field shows for it
+## (source_field_id), and the Fields of the copy have none of their own, so a worktree reads each row once.
+
+databaseChangeLog:
+  - changeSet:
+      id: k7dq3w
+      author: nvoxland
+      comment: Add the view of the FieldValues that each worktree reads
+      changes:
+        - sqlFile:
+            dbms: postgresql,mysql,mariadb
+            path: ../worktree_views/fieldvalues/v1/worktree_fieldvalues.sql
+            relativeToChangelogFile: true
+        ## VALUES is a reserved word in H2
+        - sqlFile:
+            dbms: h2
+            path: ../worktree_views/fieldvalues/v1/worktree_fieldvalues_h2.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_fieldvalues

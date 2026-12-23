@@ -106,6 +106,9 @@
 
 (methodical/defmethod t2/table-name :model/FieldValues [_model] :metabase_fieldvalues)
 
+;; the view that a worktree other than the default one reads in place of the table
+(methodical/defmethod t2/table-name ::worktree-view [_model] :v_worktree_fieldvalues)
+
 (doto :model/FieldValues
   (derive :metabase/model)
   (derive :hook/timestamped?))
@@ -204,7 +207,7 @@
 
 (t2/define-after-select :model/FieldValues
   [field-values]
-  (cond-> field-values
+  (cond-> (dissoc field-values :worktree_id)
     (contains? field-values :human_readable_values)
     (update :human_readable_values (fn [human-readable-values]
                                      (cond
@@ -411,6 +414,16 @@
           {:values (vec acc) :has_more_values true}
           (recur new-str-length (conj acc (first values)) (rest values)))))))
 
+(defn call-with-tables-of-stored-values
+  "Call `thunk`, which reads values of the Field with `field-id` from the warehouse to store them, in the worktree whose
+  tables have those values. A worktree has values of its own only for a Field of a copy that it shows. The values of any
+  other Field are those of the main app, and `thunk` then runs in the default worktree."
+  [field-id thunk]
+  (if (and (mdb/non-default-worktree?)
+           (= field-id (get (warehouse-schema.db/field-values-field-ids [field-id]) field-id)))
+    (mdb/with-default-worktree-scope (thunk))
+    (thunk)))
+
 ;;; TODO -- move into [[metabase.warehouse-schema.metadata-from-qp]] ??
 (mu/defn distinct-values
   "Fetch raw distinct values for `field` from the warehouse, row-capped at
@@ -427,13 +440,15 @@
     (let [field  (cond-> field
                    ;; a caller may hand us a Field hydrated with its Table, which is not part of column metadata
                    (t2/model field) (-> (dissoc :table) (lib-be/instance->metadata :metadata/column)))
-          result (metadata-from-qp/table-query
-                  (:table-id field)
-                  (fn [query]
-                    (-> query
-                        (lib/breakout field)
-                        (lib/limit *distinct-limit*)))
-                  qp.reducible/default-rff)]
+          result (call-with-tables-of-stored-values
+                  (:id field)
+                  #(metadata-from-qp/table-query
+                    (:table-id field)
+                    (fn [query]
+                      (-> query
+                          (lib/breakout field)
+                          (lib/limit *distinct-limit*)))
+                    qp.reducible/default-rff))]
       {:values (-> result :data :rows)})
     (catch Throwable e
       (log/errorf "Error fetching field values: %s" (ex-message e))
@@ -680,8 +695,8 @@
 (defn detached-fetch!
   "Run `thunk` on a background thread and return its result, rethrowing anything it throws.
 
-  Calls sharing a `cache-key` while a fetch is in flight all wait on that one run instead of
-  starting their own. Because the work is detached from the calling thread, it runs to completion
+  Calls sharing a `cache-key` in one worktree scope while a fetch is in flight all wait on that one run
+  instead of starting their own. Because the work is detached from the calling thread, it runs to completion
   — and persists whatever it fetched — even when the caller stops waiting, e.g. when the HTTP
   request that asked for the values is canceled."
   [cache-key thunk]
@@ -691,11 +706,12 @@
     (sweep-stalled-fetches!)
     (catch Throwable e
       (log/warn e "Error sweeping stalled FieldValues fetches")))
-  (let [entry {:promise (promise), :future-ref (atom nil), :timer (u/start-timer)}
-        this  (or (claim-fetch! cache-key entry)
-                  (throw (ex-info (tru "Too many field values fetches are already running. Please try again shortly.")
-                                  {:status-code   503
-                                   :max-in-flight *max-in-flight-fetches*})))]
+  (let [cache-key [(mdb/worktree-scope) cache-key]
+        entry     {:promise (promise), :future-ref (atom nil), :timer (u/start-timer)}
+        this      (or (claim-fetch! cache-key entry)
+                      (throw (ex-info (tru "Too many field values fetches are already running. Please try again shortly.")
+                                      {:status-code   503
+                                       :max-in-flight *max-in-flight-fetches*})))]
     (when (identical? this entry)
       ;; Every path from here must reach `complete-fetch!`. An entry left in the registry with its
       ;; promise undelivered is worse than a leak: every later caller for that key parks on it
@@ -814,20 +830,21 @@
   [field-ids]
   (delete-field-values! (advanced-ids-of-fields (vec field-ids))))
 
-(defn- clear-replaced-advanced-values!
-  "Delete the advanced FieldValues of the Fields that the new FieldValues `rows` give full values, which those replace,
-  and return `rows`."
+(defn- prepare-field-values-creates!
+  "The FieldValues `rows` as stored, each under the Field of the copy when the worktree reads one, after deleting the
+  advanced FieldValues of the Fields that they give full values, which those replace."
   [rows]
   (clear-advanced-field-values-for-fields!
    (into #{} (comp (filter #(= :full (keyword (or (:type %) :full)))) (map :field_id)) rows))
-  rows)
+  (let [stored-ids (warehouse-schema.db/field-values-field-ids (into [] (comp (map :field_id) (distinct)) rows))]
+    (mapv #(update % :field_id stored-ids) rows)))
 
 (mu/defn create-field-values! :- [:sequential ::warehouse-schema.schema/field-values]
   "Insert the FieldValues `rows` in one transaction, publishing their create event, and return the inserted FieldValues,
   deleting first the advanced FieldValues of the Fields that get full ones."
   [rows :- [:sequential ::warehouse-schema.schema/field-values.create]]
   (mdb/create-batched! :model/FieldValues rows
-                       {:before-create clear-replaced-advanced-values!
+                       {:before-create prepare-field-values-creates!
                         :after-create  #(events/publish-event! :event/field-values-create (events/create-event %))}))
 
 (defn- without-unchanged-identity

@@ -7,10 +7,12 @@
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase.app-db.core :as mdb]
    [metabase.driver.util :as driver.u]
+   [metabase.parameters.field-values :as params.field-values]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.data.one-off-dbs :as one-off-dbs]
    [metabase.test.fixtures :as fixtures]
+   [metabase.warehouse-schema.models.field-values :as field-values]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
@@ -154,3 +156,55 @@
        (mdb/with-worktree-scope worktree-id
          (table-copy/sync-copy! (driver.u/lib-database (mt/id)) target copy))
        (is (nil? (:to_table_id (link worktree-id))))))))
+
+(deftest field-values-test
+  (do-with-worktree!
+   (fn [worktree-id]
+     (exec! "CREATE TABLE \"PUBLIC\".\"ORDERS\" (STATUS VARCHAR)"
+            "INSERT INTO \"PUBLIC\".\"ORDERS\" VALUES ('main')")
+     (sync/sync-database! (mt/id))
+     (let [field  (t2/select-one :model/Field :name "STATUS" :table_id [:in (t2/select-pks-set :model/Table :db_id (mt/id))])
+           values (fn [worktree-id]
+                    (mdb/with-worktree-scope worktree-id
+                      (mt/with-current-user (mt/user->id :crowberto)
+                        (:values (field-values/get-or-create-full-field-values!
+                                  (t2/select-one :model/Field :id (:id field)))))))
+           write! (fn [value]
+                    (write-copy! "STATUS VARCHAR")
+                    (exec! (format "INSERT INTO \"mb__isolation_x\".\"PUBLIC__ORDERS\" VALUES ('%s')" value))
+                    (sync-copy! worktree-id))]
+       (is (= ["main"] (values mdb/default-worktree-id)) "premise")
+       (testing "a worktree reads the values that its last run wrote"
+         (write! "first")
+         (is (= ["first"] (values worktree-id)))
+         (write! "second")
+         (is (= ["second"] (values worktree-id))))
+       (testing "and the main app its own"
+         (is (= ["main"] (values mdb/default-worktree-id))))))))
+
+(deftest field-values-of-a-copy-that-is-not-shown-test
+  (testing "values that a worktree stores for a Field of the main app are the main app's"
+    (do-with-worktree!
+     (fn [worktree-id]
+       (exec! "CREATE TABLE \"PUBLIC\".\"ORDERS\" (ID INT, STATUS VARCHAR)"
+              "INSERT INTO \"PUBLIC\".\"ORDERS\" VALUES (1, 'main')")
+       (sync/sync-database! (mt/id) {:scan :schema})
+       (let [table-id (t2/select-one-pk :model/Table :db_id (mt/id) :name "ORDERS")
+             fields   (t2/select-fn->fn :name :id :model/Field :table_id table-id)
+             read!    (fn [worktree-id constraints]
+                        (mdb/with-worktree-scope worktree-id
+                          (mt/with-current-user (mt/user->id :crowberto)
+                            (:values (params.field-values/get-or-create-field-values!
+                                      (t2/select-one :model/Field :id (fields "STATUS"))
+                                      constraints)))))]
+         (t2/update! :model/Field :id (fields "STATUS") {:has_field_values :list})
+         (write-copy! "ID INT, STATUS VARCHAR")
+         (exec! "INSERT INTO \"mb__isolation_x\".\"PUBLIC__ORDERS\" VALUES (1, 'copy')")
+         (mt/with-dynamic-fn-redefs [sync/sync-table! (fn [_table] (throw (ex-info "no" {})))]
+           (sync-copy! worktree-id))
+         (is (nil? (:to_table_id (link worktree-id))) "premise: the copy is not linked")
+         (doseq [[kind constraints] {"all values"      nil
+                                     "filtered values" [{:field-id (fields "ID") :op := :value 1}]}]
+           (testing kind
+             (is (= ["main"] (read! worktree-id constraints)))
+             (is (= ["main"] (read! mdb/default-worktree-id constraints))))))))))

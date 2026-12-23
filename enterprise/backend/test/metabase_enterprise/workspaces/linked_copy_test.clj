@@ -3,8 +3,11 @@
   (:require
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.models.table :as table]
    [toucan2.core :as t2]))
 
@@ -81,6 +84,20 @@
          (testing "no worktree lists the copy itself"
            (doseq [reader [mdb/default-worktree-id worktree other]]
              (is (nil? (shown-table reader copy))))))))))
+
+(deftest metadata-providers-of-one-request-test
+  (testing "a request that works in two worktrees gets the columns of each"
+    (do-with-tables
+     {:main-columns {"id" {}} :copy-columns {"id" {:base_type :type/Text}}}
+     (fn [{:keys [db worktree main] :as ids}]
+       (link! ids)
+       (let [base-types (fn [reader]
+                          (mdb/with-worktree-scope reader
+                            (map :base-type (lib.metadata/fields (lib-be/application-database-metadata-provider db)
+                                                                 main))))]
+         (lib-be/with-metadata-provider-cache
+           (is (= [:type/Text] (base-types worktree)))
+           (is (= [:type/Integer] (base-types mdb/default-worktree-id)))))))))
 
 (deftest copy-only-table-test
   (testing "a copy only: active in the worktree, under the id of the inactive main row"
@@ -188,3 +205,79 @@
                    "main_only" (main-ids "main_only"), "Cased" (main-ids "Cased")}
                   (t2/select-fn->fn :name :source_field_id :v_worktree_field
                                     :table_id main :worktree_id worktree)))))))))
+
+(defn- field-ids
+  "The ids of the Fields of the Table with `table-id` by name, as stored."
+  [table-id]
+  (mdb/with-warehouse-tables
+    (t2/select-fn->pk :name :model/Field :table_id table-id)))
+
+(defn- stored-values
+  "The values of every FieldValues of the Field with `field-id`, as the default worktree stores them."
+  [field-id]
+  (mdb/with-default-worktree-scope
+    (t2/select-fn-set :values :model/FieldValues :field_id field-id)))
+
+(deftest field-values-of-a-linked-table-test
+  (do-with-tables
+   {:main-columns {"a" {:has_field_values :list} "b" {:has_field_values :list} "c" {:has_field_values :list}}
+    :copy-columns {"a" {} "b" {}}}
+   (fn [{:keys [worktree other main copy] :as ids}]
+     (let [{main-a "a" main-b "b" main-c "c"} (field-ids main)
+           {copy-a "a" copy-b "b"}            (field-ids copy)
+           full (fn [worktree field-id]
+                  (mdb/with-worktree-scope worktree
+                    (:values (field-values/get-latest-full-field-values field-id))))]
+       (field-values/create-field-values! [{:field_id main-a :type :full :values ["main"]}
+                                           {:field_id main-b :type :full :values ["main b"]}
+                                           {:field_id main-c :type :full :values ["main c"]}])
+       (field-values/create-field-values! [{:field_id copy-a :type :full :values ["copy"]}])
+       (testing "without a link the worktree reads the values of the main table"
+         (is (= ["main"] (full worktree main-a))))
+       (link! ids)
+       (testing "linked, it reads the values of the copy under the id of the main Field"
+         (is (= ["copy"] (full worktree main-a)))
+         (is (= [["main"] ["main"]] (map #(full % main-a) [mdb/default-worktree-id other]))))
+       (testing "a column whose copy has no values has none"
+         (is (nil? (full worktree main-b))))
+       (testing "each row is read once, under one Field"
+         (mdb/with-worktree-scope worktree
+           (is (= [main-a] (t2/select-fn-vec :field_id :model/FieldValues :field_id [:in [main-a main-b copy-a copy-b]])))))
+       (testing "values written in the worktree are stored for the copy, and the main app keeps its own"
+         (mdb/with-worktree-scope worktree
+           (is (=? [{:field_id main-b :values ["new b"]}]
+                   (field-values/create-field-values! [{:field_id main-b :type :full :values ["new b"]}])))
+           (is (=? {:field_id main-b :values ["one user"]}
+                   (field-values/create-advanced-field-values! {:field_id main-b :type :advanced :hash_key "h"
+                                                                :values   ["one user"]}))))
+         (is (= ["new b"] (full worktree main-b)))
+         (is (= #{["new b"] ["one user"]} (stored-values copy-b)))
+         (is (= #{["main b"]} (stored-values main-b))))
+       (testing "a scan recorded in the worktree is one of the copy"
+         (mdb/with-worktree-scope worktree
+           (field-values/record-scans! [main-b] (field-values/scan-time)))
+         (let [scanned #(t2/select-one-fn :last_scanned_at :model/FieldValues :field_id % :type :full)]
+           (is (nil? (scanned main-b)))
+           (is (some? (mdb/with-warehouse-tables (scanned copy-b))))))
+       (testing "values deleted in the worktree are those of the copy"
+         (mdb/with-worktree-scope worktree
+           (field-values/delete-field-values! (field-values/ids-of-fields [main-a main-b])))
+         (is (= [nil nil] (map stored-values [copy-a copy-b])))
+         (is (= [#{["main"]} #{["main b"]}] (map stored-values [main-a main-b]))))))))
+
+(deftest display-values-in-a-worktree-test
+  (testing "a worktree with a mapping of its own shows the display values of the main app, as long as it reads no copy"
+    (do-with-tables
+     {:main-columns {"a" {}} :copy-columns {"a" {}}}
+     (fn [{:keys [db worktree main] :as ids}]
+       (let [main-a (get (field-ids main) "a")
+             remap  (fn []
+                      (mt/with-db (t2/select-one :model/Database :id db)
+                        (:lib/internal-remap (lib.metadata/field (mt/metadata-provider) main-a))))]
+         (field-values/create-field-values! [{:field_id main-a :type :full :values [1] :human_readable_values ["one"]}])
+         (mdb/with-worktree-scope worktree
+           (mt/with-temp [:model/Dimension _ {:field_id main-a :type :internal :name "A"}]
+             (is (=? {:values [1] :human-readable-values ["one"]} (remap)))
+             (link! ids)
+             (testing "the values of a copy have none"
+               (is (nil? (remap)))))))))))

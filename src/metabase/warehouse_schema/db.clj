@@ -768,11 +768,21 @@
    hash-key :- :string]
   (t2/select-one :model/FieldValues :field_id field-id :type :advanced :hash_key hash-key))
 
+(mu/defn field-values-field-ids :- [:map-of ::lib.schema.id/field ::lib.schema.id/field]
+  "The id of the Field that the FieldValues of each of the Fields with `field-ids` are stored under, by Field id: in a
+  worktree that reads a copy of the Field's table, the Field of the copy, and else the Field itself."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (merge (zipmap field-ids field-ids)
+         (when (app-db/non-default-worktree?)
+           ;; the table, since the model leaves out the column
+           (app-db/select-batched-map #(t2/select-fn->fn :id :source_field_id (t2/table-name :model/Field) :id [:in %])
+                                      field-ids))))
+
 (mu/defn insert-field-values-row! :- ::warehouse-schema.schema/field-values
   "Insert the FieldValues `row` in a savepoint, so that a duplicate key leaves the enclosing transaction usable, returning the inserted instance."
   [row :- ::warehouse-schema.schema/field-values.create]
   (t2/with-transaction [_conn]
-    (t2/insert-returning-instance! :model/FieldValues row)))
+    (t2/insert-returning-instance! :model/FieldValues (update row :field_id #(get (field-values-field-ids [%]) %)))))
 
 (mu/defn touch-field-values!
   "Stamp `last_used_at` on the FieldValues with `field-values-id` at the app DB's best precision, returning the number
@@ -795,7 +805,7 @@
                       #(t2/update! (t2/table-name :model/FieldValues)
                                    {:field_id [:in %] :type "full"}
                                    {:last_scanned_at scanned-at})
-                      field-ids))
+                      (vals (field-values-field-ids field-ids))))
 
 (defn- field-values-of-fields-kvs
   "The conditions on FieldValues of the Fields with `field-ids`."

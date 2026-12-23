@@ -46,9 +46,10 @@ function's check: it reads the referenced rows through its `db.clj`, in the work
 Every unique key but the primary key ends with `worktree_id`, since a worktree's copy repeats `entity_id`, names and
 paths. Every app DB constraint has a name, on H2 too. On H2, dropping a unique key hands its index to a foreign key on
 the same leading column, which keeps the old uniqueness: drop that foreign key first and add it again after the new key.
-`metabase.app-db.schema-worktrees-test` checks these rules, and that `v_worktree_table`/`v_worktree_field` have the
-columns of their tables plus `worktree_id`, `v_worktree_field` with two more: `field_fk_target_field_id` and
-`settings_fk_target_field_id`, the stored and the user-set FK target.
+`metabase.app-db.schema-worktrees-test` checks these rules, and that `v_worktree_table`, `v_worktree_field` and
+`v_worktree_fieldvalues` have the columns of their tables plus `worktree_id`, `v_worktree_field` with three more:
+`field_fk_target_field_id` and `settings_fk_target_field_id`, the stored and the user-set FK target, and
+`source_field_id`, the Field whose database state it shows and whose FieldValues the worktree reads and writes.
 
 ## Models and upserts
 
@@ -77,7 +78,8 @@ refused there, or ignored, as model persistence is.
 
 Every Honey SQL query a model compiles goes through `sandbox-worktree-query` (`metabase.app-db.query`), which never
 queries: it gives `funnysql/sandbox-query` a `worktree_id` row filter for each hooked table, plus, in a worktree other
-than the default one, `v_worktree_table`/`v_worktree_field` in place of `metabase_table`/`metabase_field`. It also
+than the default one, `v_worktree_table`/`v_worktree_field`/`v_worktree_fieldvalues` in place of
+`metabase_table`/`metabase_field`/`metabase_fieldvalues`, for reads only: a write goes to the table. It also
 leaves out the Tables of workspace schemas (`mb__isolation_*`) and their Fields. Code that must see them, such as sync
 or the delete of a Database, runs in `mdb/with-warehouse-tables`, which every entry point of sync binds. The sandbox
 filters reads (FROM, joins, subqueries, CTEs, unions), UPDATE and DELETE, and MERGE ON/KEY, and writes the value into

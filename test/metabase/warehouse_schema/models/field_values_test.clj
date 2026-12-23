@@ -290,6 +290,23 @@
              (map #(deref % 30000 ::timed-out) callers)))
       (is (= 1 @runs)))))
 
+(deftest detached-fetch!-of-two-worktrees-test
+  (testing "a worktree does not get the values that another one fetches, since the tables they read can differ"
+    (let [started (promise)
+          release (promise)
+          caller  (future (field-values/detached-fetch! ::worktrees (fn []
+                                                                      (deliver started true)
+                                                                      @release)))]
+      (try
+        @started
+        (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "fetch-branch"}]
+          (is (= ::other (mdb/with-worktree-scope worktree-id
+                           (deref (future (field-values/detached-fetch! ::worktrees (constantly ::other)))
+                                  10000 ::timed-out)))))
+        (finally
+          (deliver release ::main)))
+      (is (= ::main (deref caller 10000 ::timed-out))))))
+
 (deftest detached-fetch!-outlives-canceled-caller-test
   (testing "a fetch runs to completion even after the caller stops waiting, e.g. when the HTTP request
             that asked for the values is canceled (GHY-2937)"
@@ -319,7 +336,7 @@
                                 (field-values/detached-fetch! unprintable #(throw (ex-info "boom" {})))
                                 (catch Throwable _ ::threw)))]
       (is (= ::threw (deref caller 10000 ::timed-out)))
-      (is (not (contains? @registry unprintable)))
+      (is (not (contains? @registry [mdb/default-worktree-scope unprintable])))
       (testing "and the key is usable again afterwards"
         (is (= ::ok (field-values/detached-fetch! unprintable (constantly ::ok))))))))
 
@@ -337,16 +354,16 @@
       @started
       ;; the registry entry exists before the fetch starts, but its future is stored just after
       ;; submission, so `started` can fire before :future-ref is populated
-      (let [stalled-future (tu/poll-until 10000 @(:future-ref (get @registry ::stalled)))]
+      (let [stalled-future (tu/poll-until 10000 @(:future-ref (get @registry [mdb/default-worktree-scope ::stalled])))]
         ;; backdate the entry's timer so the next call through detached-fetch! sees it as stalled.
         ;; Backdating this one entry rather than shortening the max age keeps the sweep from
         ;; touching fetches other tests may have in flight.
-        (swap! registry update ::stalled update :timer - (* 24 60 60 1000 1000000))
+        (swap! registry update [mdb/default-worktree-scope ::stalled] update :timer - (* 24 60 60 1000 1000000))
         (testing "the sweep runs on the next fetch, which is unaffected by it"
           (is (= ::ok (field-values/detached-fetch! ::sweep-trigger (constantly ::ok)))))
         (is (= ::threw (deref caller 10000 ::timed-out)))
         (is (future-cancelled? stalled-future))
-        (is (not (contains? @registry ::stalled)))))))
+        (is (not (contains? @registry [mdb/default-worktree-scope ::stalled])))))))
 
 (deftest detached-fetch!-caps-registry-test
   (testing "past the registry cap the fetch is refused rather than growing the registry, so nothing
