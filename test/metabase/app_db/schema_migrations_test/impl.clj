@@ -20,10 +20,13 @@
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.versions :as versions]
    [metabase.app-db.snapshot-test-util :as snapshot]
+   [metabase.app-db.snapshot-test-util.mysql :as snapshot.mysql]
    [metabase.app-db.test-util :as mdb.test-util]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
+   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.test.data.datasets :as datasets]
+   [metabase.test.data.env :as tx.env]
    [metabase.test.data.impl :as data.impl]
    [metabase.test.data.interface :as tx]
    [metabase.test.initialize :as initialize]
@@ -199,6 +202,44 @@
     (log/debugf "Finding and running migrations before %s..." start-id)
     (run-migrations-in-range! conn ["v00.00-000" start-id] {:inclusive-end? false, :skip-ran? true})))
 
+(def ^:private ^:dynamic *reusable-migration-start* nil)
+
+(defn- mysql-fixture-supported? []
+  (when (and (contains? #{nil :mysql} driver/*driver*)
+             (contains? (tx.env/test-drivers) :mysql))
+    (let [driver (tx/the-driver-with-test-extensions :mysql)
+          spec   (sql-jdbc.conn/connection-details->spec driver (tx/dbdef->connection-details driver :server nil))]
+      (sql-jdbc.execute/do-with-connection-with-options
+       driver spec {:write? false}
+       (fn [^java.sql.Connection conn]
+         (let [metadata (.getMetaData conn)]
+           (and (= "MySQL" (.getDatabaseProductName metadata))
+                (#{8 9} (.getDatabaseMajorVersion metadata)))))))))
+
+(defn do-with-reusable-migration-start!
+  "Implementation of [[with-reusable-migration-start!]]."
+  [start-id thunk]
+  (if-not (mysql-fixture-supported?)
+    (thunk)
+    (do
+      (initialize/initialize-if-needed! :db)
+      (do-with-temp-empty-app-db*
+       :mysql
+       (fn [^javax.sql.DataSource source]
+         (let [copy! (with-open [conn (.getConnection source)]
+                       (driver/with-driver :mysql
+                         (do-with-app-db-bindings :mysql source #(migrate-to-start! conn :mysql start-id)))
+                       (snapshot.mysql/fixture-copier conn))]
+           (binding [*reusable-migration-start* {:start-id start-id, :copy! copy!}]
+             (thunk))))))))
+
+(defmacro with-reusable-migration-start!
+  "Reuse the state before `start-id` on MySQL 8/9 for repeated [[test-migrations]] calls in `body`.
+  Every call still gets its own database."
+  {:style/indent 1}
+  [start-id & body]
+  `(do-with-reusable-migration-start! ~start-id (fn [] ~@body)))
+
 (defn test-migrations-for-driver! [driver [start-id end-id] f]
   (log/debug (u/format-color 'yellow "Testing migrations for driver %s..." driver))
   (with-temp-empty-app-db [conn driver]
@@ -207,7 +248,9 @@
       (assert (empty? tables)
               (str "'Empty' application DB is not actually empty. Found tables:\n"
                    (u/pprint-to-str tables))))
-    (migrate-to-start! conn driver start-id)
+    (if (and (= driver :mysql) (= start-id (:start-id *reusable-migration-start*)))
+      ((:copy! *reusable-migration-start*) (mdb/data-source))
+      (migrate-to-start! conn driver start-id))
     (let [restart-id (atom nil)]
       (letfn [(migrate
                 ([]
