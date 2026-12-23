@@ -152,6 +152,9 @@
           :is_writable             (:is_writable table)
           ;; the fingerprint step of the same sync needs it to read a better sample than the first rows
           :estimated_row_count     (:estimated_row_count table)}
+         (when (false? (:active table))
+           {:active         false
+            :deactivated_at (t/offset-date-time)})
          (when (:field_order table)
            {:field_order (:field_order table)})
          (when (:data_source table)

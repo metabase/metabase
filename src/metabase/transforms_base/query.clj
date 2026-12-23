@@ -9,6 +9,7 @@
    [metabase.indexes.schema :as indexes.schema]
    [metabase.lib.schema.common :as schema.common]
    [metabase.query-processor.compile :as qp.compile]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.schema :as transforms-base.schema]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -108,7 +109,8 @@
           effective-transform-type (if (transforms-base.u/full-incremental-run? transform)
                                      :table
                                      (keyword (:type target)))
-          compiled-query (transforms-base.u/compile-source transform source-range-params)
+          compiled-query (update (transforms-base.u/compile-source transform source-range-params)
+                                 :query #(table-remapping/remap-sql db %))
           transform-details {:db-id db
                              :database database
                              :transform-id   id

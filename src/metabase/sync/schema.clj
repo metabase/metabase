@@ -13,6 +13,7 @@
   [:map {:closed true}
    [:name                                     ::lib.schema.common/non-blank-string]
    [:schema                   {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
+   [:active                   {:optional true} :boolean]
    [:is_writable              {:optional true} [:maybe :boolean]]
    [:estimated_row_count      {:optional true} [:maybe :int]]
    [:database_require_filter {:optional true} [:maybe :boolean]]

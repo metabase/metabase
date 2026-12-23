@@ -299,6 +299,21 @@
    [:cycle-str :string]
    [:cycle     [:vector ::lib.schema.id/transform]]])
 
+(mu/defn assoc-live-target-tables :- [:sequential ::transforms-base.schema/transform-row]
+  "`transforms`, each one without a `:target_table_id` given the id of the active Table its target names, if there is
+  one, as a transform has none until a run synced its target, which a run in a remote sync worktree never does."
+  [transforms :- [:sequential ::transforms-base.schema/transform-row]]
+  (let [target-key (fn [{:keys [target target_table_id]}]
+                     (when (and target (:database target) (not target_table_id))
+                       ((juxt :database :schema :name) target)))
+        targets    (into [] (comp (keep target-key) (distinct)) transforms)
+        tables     (when (seq targets)
+                     (u/index-by (juxt :db_id :schema :name) (transforms-base.db/active-tables-named targets)))]
+    (mapv (fn [transform]
+            (let [table-id (:id (get tables (target-key transform)))]
+              (cond-> transform table-id (assoc :target_table_id table-id))))
+          transforms)))
+
 (defn- live-target-table-ids
   "A map from the `:id` of each of `transforms` with a target to the id of the active Table its target names, read for
   all of them at once."

@@ -15,6 +15,7 @@
    [metabase.sync.sync-metadata.fields :as sync-metadata.fields]
    [metabase.sync.sync-metadata.tables :as sync-metadata.tables]
    [metabase.sync.task.sync-database :as task.sync-database]
+   [metabase.sync.updates :as sync.updates]
    [metabase.util.malli :as mu]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouses.schema :as warehouses.schema]))
@@ -118,6 +119,15 @@
   [table :- ::warehouse-schema.schema/table]
   (mdb/with-default-worktree-scope
     (sync-metadata.fields/sync-fields-for-table! table)))
+
+(mu/defn sync-fields-from-copy!
+  "Sync the Fields of `table`, which the warehouse has only a copy of, from the warehouse table that `copy` names, and
+  make the Table usable in the UI."
+  [table :- ::warehouse-schema.schema/table
+   copy  :- [:map {:closed true} [:schema :string] [:name :string]]]
+  (mdb/with-default-worktree-scope
+    (sync-metadata.fields/sync-fields-from-copy! table copy)
+    (sync.updates/set-initial-table-sync-complete! table)))
 
 (mu/defn create-table!
   "Creates a new table in the database, ready to be synced."

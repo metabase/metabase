@@ -24,6 +24,7 @@
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.staleness.core :as staleness]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.ordering :as transforms-base.ordering]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -305,7 +306,7 @@
    :can_write   transform-deletable?
    :can_query   (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
    :can_run     (fn [transform models-cache _db-perms]
-                  (and (not (mdb/non-default-worktree?))
+                  (and (not (and (mdb/non-default-worktree?) (transforms-base.u/python-transform? transform)))
                        (transform-readable? transform models-cache)))})
 
 (mr/def ::permission-key
@@ -322,7 +323,10 @@
                    {:transforms {} :create-queries {}}
                    (prefetch-database-permissions (into [] (remove nil?) transforms)))]
     (reduce (fn [acc k]
-              (cond->> (hydrate-permission k acc models-cache db-perms (permission-preds k))
+              (cond->> (hydrate-permission k acc models-cache db-perms (if (and (= k :can_run)
+                                                                                (not (table-remapping/can-run-transforms?)))
+                                                                         (constantly false)
+                                                                         (permission-preds k)))
                 (= k :can_read) (mapv #(when % (vary-meta % assoc k (boolean (get % k)))))))
             (vec transforms)
             ks)))
@@ -349,8 +353,8 @@
   (hydrate-permissions transforms [:can_query]))
 
 (methodical/defmethod t2/batched-hydrate [:model/Transform :can_run]
-  "Whether the current user may run each of `transforms`: they can query it, and the request is in the default remote
-  sync worktree, the only one where transforms run."
+  "Whether the current user may run each of `transforms`: they can query it, and it can run in the request's remote
+  sync worktree, where a Python transform can't unless it is the default one."
   [_model _k transforms]
   (hydrate-permissions transforms [:can_run]))
 

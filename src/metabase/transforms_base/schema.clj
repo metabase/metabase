@@ -82,7 +82,13 @@
    [:name :string]
    [:indexes {:optional true} [:sequential ::indexes.schema/index-structured]]
    [:target-incremental-strategy {:optional true} ::target-incremental-strategy]
-   [:index-request-ids {:optional true} [:sequential pos-int?]]])
+   [:index-request-ids {:optional true} [:sequential pos-int?]]
+   ;; the table this target is a copy of in a remote sync worktree, and whether queries there know the copy
+   [:copy-of {:optional true} [:map {:closed true}
+                               [:table-id  ::lib.schema.id/table]
+                               [:schema    :string]
+                               [:name      :string]
+                               [:recorded? :boolean]]]])
 
 (mr/def ::synced-target
   "A transform target with the columns of the Table that syncing it creates."

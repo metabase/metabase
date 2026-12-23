@@ -1809,13 +1809,24 @@
 (deftest run-transform-in-worktree-test
   (when config/ee-available?
     (mt/test-driver :h2
-      (worktree.tu/with-worktree [worktree-id]
-        (mt/with-additional-premium-features #{:transforms-basic}
+      (worktree.tu/with-isolated-worktree [worktree-id]
+        (mt/with-additional-premium-features #{:transforms-basic :transforms-python}
           (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
             (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Transform {query-id :id}  {}
+                             :model/Transform {python-id :id} {:source {:type            :python
+                                                                        :body            "def transform(): pass"
+                                                                        :source-tables   []
+                                                                        :source-database (mt/id)}}]
+                (testing "worktree with the isolation schema option runs only query transforms"
+                  (doseq [[id can-run?] {query-id true, python-id false}]
+                    (is (=? {:id id :can_run can-run?}
+                            (mt/user-http-request :crowberto :get 200 (format "transform/%d" id)
+                                                  (worktree.tu/worktree-request-options worktree-id)))))))
+              (t2/update! :model/RemoteSyncWorktree :id worktree-id {:use_isolation_schema false})
               (mt/with-temp [:model/Transform {transform-id :id} {}]
                 (let [opts (worktree.tu/worktree-request-options worktree-id)]
-                  (testing "worktree transform is read and cannot be run"
+                  (testing "transform of a worktree without the isolation schema option is read and cannot be run"
                     (is (=? {:id transform-id :can_run false}
                             (mt/user-http-request :crowberto :get 200 (format "transform/%d" transform-id) opts))))
                   (testing "run in worktree is refused and starts nothing"

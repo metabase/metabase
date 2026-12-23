@@ -67,7 +67,7 @@
   "Transforms with only the columns the ordering walk needs — avoids loading every transform's full
   row just to compute the dependency graph (full rows are fetched only for the resulting closure)."
   []
-  (transforms.db/transform-dependency-rows))
+  (ordering/assoc-live-target-tables (transforms.db/transform-dependency-rows)))
 
 (mu/defn- full-transforms :- [:sequential ::transforms.schema/transform]
   [ids :- [:set ::lib.schema.id/transform]]

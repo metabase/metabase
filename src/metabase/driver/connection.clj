@@ -109,6 +109,29 @@
   [& body]
   `(do-with-write-connection (fn [] ~@body)))
 
+(defenterprise worktree-isolation-schema
+  "The isolation schema of the remote sync worktree this thread works in, the only schema it can write to, or nil when
+  it has none."
+  metabase-enterprise.table-remapping.core
+  []
+  nil)
+
+(defn do-with-isolated-write-connection
+  "Functional core of [[with-isolated-write-connection]]."
+  [schema thunk]
+  (when-not (and (some? schema)
+                 (= schema (worktree-isolation-schema)))
+    (check-default-worktree))
+  (binding [*connection-type* :write-data]
+    (thunk)))
+
+(defmacro with-isolated-write-connection
+  "[[with-write-connection]] for a `body` that writes only to `schema`, which a remote sync worktree other than the
+  default one allows only when `schema` is its isolation schema."
+  {:style/indent 1}
+  [schema & body]
+  `(do-with-isolated-write-connection ~schema (fn [] ~@body)))
+
 (defn do-with-admin-connection
   "Functional core of [[with-admin-connection]]."
   [thunk]
@@ -130,9 +153,10 @@
   `(do-with-admin-connection (fn [] ~@body)))
 
 (defn do-with-transform-connection
-  "Functional core of [[with-transform-connection]]."
+  "Functional core of [[with-transform-connection]]. A write-connection scope around it has checked the worktree."
   [thunk]
-  (check-default-worktree)
+  (when-not (= :write-data *connection-type*)
+    (check-default-worktree))
   (binding [*connection-type* :transform]
     (thunk)))
 
