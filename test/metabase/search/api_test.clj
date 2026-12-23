@@ -230,7 +230,7 @@
 (defn- default-results-with-collection []
   (on-search-types #{"dashboard" "pulse" "card" "dataset" "metric" "action"}
                    #(assoc % :collection {:id true,
-                                          :name (if (= (:model %) "action") nil true)
+                                          :name true
                                           :authority_level nil
                                           :type nil})
                    (default-search-results)))
