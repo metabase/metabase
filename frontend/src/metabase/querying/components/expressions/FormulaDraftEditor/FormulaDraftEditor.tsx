@@ -20,6 +20,7 @@ import { isNotNull } from "metabase/utils/types";
 import type * as Lib from "metabase-lib";
 import type { Database } from "metabase-types/api";
 
+import { DiffControls } from "../../CodeMirrorEditor/DiffControls";
 import { getTooltipPosition } from "../Editor";
 import { useFunctionHover } from "../Editor/FunctionHover";
 import { SuggestionPopover } from "../Editor/SuggestionPopover";
@@ -35,6 +36,7 @@ import { ErrorBar } from "./ErrorBar";
 import { ExpressionListButton } from "./ExpressionListButton";
 import S from "./FormulaDraftEditor.module.css";
 import { ModeSwitch } from "./ModeSwitch";
+import { SqlConversionHint } from "./SqlConversionHint";
 import { StopGenerationButton } from "./StopGenerationButton";
 import {
   type ErrorRange,
@@ -46,6 +48,7 @@ import { useExpressionList } from "./use-expression-list";
 import type { FormulaDraftState } from "./use-formula-draft";
 import { useGenerationFocus } from "./use-generation-focus";
 import { useGetColumnValues } from "./use-get-column-values";
+import { useSqlConversion } from "./use-sql-conversion";
 
 const BASIC_SETUP = {
   lineNumbers: false,
@@ -97,6 +100,15 @@ export function FormulaDraftEditor({
 
   const rowRef = useRef<HTMLDivElement>(null);
 
+  const moveFocusToCodeEnd = useCallback(() => {
+    // the code shows on the next render
+    requestAnimationFrame(() => {
+      const view = editorRef.current?.view;
+      view?.focus();
+      view?.dispatch({ selection: { anchor: view.state.doc.length } });
+    });
+  }, []);
+
   /**
    * Does nothing when the user has moved the focus out of the editor, for example to rename
    * the column while AI answers.
@@ -105,16 +117,10 @@ export function FormulaDraftEditor({
     const focused = document.activeElement;
     const isFocusFree =
       focused === document.body || rowRef.current?.contains(focused) === true;
-    if (!isFocusFree) {
-      return;
+    if (isFocusFree) {
+      moveFocusToCodeEnd();
     }
-    // the code shows on the next render
-    requestAnimationFrame(() => {
-      const view = editorRef.current?.view;
-      view?.focus();
-      view?.dispatch({ selection: { anchor: view.state.doc.length } });
-    });
-  }, []);
+  }, [moveFocusToCodeEnd]);
 
   const ai = useAskAi({
     generation: askAi?.generation,
@@ -126,6 +132,16 @@ export function FormulaDraftEditor({
     onClearCode: draft.clear,
   });
   const isAiMode = ai.mode === "ai";
+  const sqlConversion = useSqlConversion({
+    draft,
+    isEnabled: !isAiMode,
+    query,
+    stageIndex,
+    availableColumns,
+    onChoose: moveFocusToCodeEnd,
+  });
+  const conversionReview = sqlConversion.review;
+  const isReviewing = conversionReview !== null;
   // only the first mode picks the focus; later switches to code go through focusCodeEnd
   const [isCodeAutoFocused] = useState(!isAiMode);
   const promptRef = useRef<HTMLTextAreaElement>(null);
@@ -168,11 +184,14 @@ export function FormulaDraftEditor({
     }
   }, [isAiMode]);
 
+  // a rejected review shows the original code again, which needs its error mark back
   useEffect(() => {
-    editorRef.current?.view?.dispatch({
-      effects: setErrorRange.of(getErrorRange(draft.error)),
-    });
-  }, [draft.error]);
+    if (!isReviewing) {
+      editorRef.current?.view?.dispatch({
+        effects: setErrorRange.of(getErrorRange(draft.error)),
+      });
+    }
+  }, [draft.error, isReviewing]);
 
   const [customTooltip, portal] = useCustomTooltip({
     getPosition: getTooltipPosition,
@@ -211,6 +230,7 @@ export function FormulaDraftEditor({
       functionHover,
       inlineExtensions,
       ai.codeExtensions,
+      sqlConversion.reviewExtensions,
     ],
   });
 
@@ -221,7 +241,7 @@ export function FormulaDraftEditor({
       event.preventDefault();
       event.stopPropagation();
       // the prompt submits itself in Ask AI mode
-      if (!isAiMode) {
+      if (!isAiMode && !isReviewing) {
         draft.submit();
       }
       return;
@@ -231,6 +251,12 @@ export function FormulaDraftEditor({
       event.key === "Escape" &&
       !event.defaultPrevented &&
       !event.nativeEvent.isComposing;
+    if (isUnhandledEscape && isReviewing) {
+      event.preventDefault();
+      event.stopPropagation();
+      sqlConversion.reject();
+      return;
+    }
     if (isUnhandledEscape && onUnhandledEscape !== undefined) {
       event.preventDefault();
       event.stopPropagation();
@@ -259,6 +285,8 @@ export function FormulaDraftEditor({
     }
   };
   const errorMessage = isAiMode ? ai.error : draft.error?.message;
+  const sqlHint = sqlConversion.hint;
+  const hasErrorBar = isNotNull(errorMessage) && !isReviewing;
   const hasExpressionListButton = hasExpressionList && !isAiMode;
 
   return (
@@ -311,8 +339,10 @@ export function FormulaDraftEditor({
               className={S.editor}
               basicSetup={BASIC_SETUP}
               extensions={extensions}
-              value={draft.source}
-              onChange={ai.changeCode}
+              value={conversionReview?.proposed ?? draft.source}
+              onChange={
+                isReviewing ? sqlConversion.changeProposed : ai.changeCode
+              }
               indentWithTab={false}
               tabMovesFocus={variant === "popover"}
               autoCorrect="off"
@@ -341,7 +371,7 @@ export function FormulaDraftEditor({
           ) : (
             <DraftActionButton
               action={action}
-              isApplying={draft.isApplying}
+              isDisabled={draft.isApplying || isReviewing}
               onCancel={onCancel}
               onRun={handleRun}
               onDone={draft.apply}
@@ -349,7 +379,26 @@ export function FormulaDraftEditor({
           )}
         </Flex>
       </Flex>
-      {isNotNull(errorMessage) && <ErrorBar message={errorMessage} />}
+      {isReviewing && (
+        <DiffControls
+          portalTarget={sqlConversion.diffControls.portalTarget}
+          shortcuts={sqlConversion.diffControls.shortcuts}
+          onAcceptProposed={sqlConversion.accept}
+          onRejectProposed={sqlConversion.reject}
+        />
+      )}
+      {hasErrorBar && (
+        <ErrorBar>
+          {sqlHint !== null ? (
+            <SqlConversionHint
+              canConvert={sqlHint.canConvert}
+              onConvert={sqlConversion.convert}
+            />
+          ) : (
+            errorMessage
+          )}
+        </ErrorBar>
+      )}
       {!isAiMode && portal}
       {!isAiMode && functionHoverPortal}
       {expressionListContainer !== null &&

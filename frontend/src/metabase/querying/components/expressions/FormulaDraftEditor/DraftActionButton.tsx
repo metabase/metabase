@@ -8,7 +8,7 @@ const ACTION_MIN_WIDTH = 64;
 
 type DraftActionButtonProps = {
   action: FormulaDraftAction;
-  isApplying: boolean;
+  isDisabled: boolean;
   onCancel: () => void;
   onRun: () => void;
   onDone: () => void;
@@ -16,7 +16,7 @@ type DraftActionButtonProps = {
 
 export function DraftActionButton({
   action,
-  isApplying,
+  isDisabled,
   onCancel,
   onRun,
   onDone,
@@ -35,7 +35,7 @@ export function DraftActionButton({
       size="sm"
       variant="light"
       miw={ACTION_MIN_WIDTH}
-      disabled={isApplying}
+      disabled={isDisabled}
       onClick={isRun ? onRun : onDone}
     >
       {isRun ? t`Run` : t`Done`}
