@@ -362,13 +362,15 @@
    body :- ::NotificationApiUpdateInput]
   (let [actor    (models.notification/current-viewer)
         existing (get-notification id)]
-    ;; before the draft, whose other errors would tell a user who may not edit the notification what it holds
-    (api/check-403 (notification.write/actor-may-edit? actor existing))
     (first (notification.recipients/visible-notifications
             actor
-            [(-> (update-draft body existing actor)
-                 notification.write/seal!
-                 update-notification!)]))))
+            [(update-notification!
+              (try
+                (notification.write/seal! (update-draft body existing actor))
+                (catch clojure.lang.ExceptionInfo e
+                  ;; any other refusal would tell a user who may not edit the notification what it holds
+                  (api/check-403 (notification.write/actor-may-edit? actor existing))
+                  (throw e))))]))))
 
 (api.macros/defendpoint :post "/:id/send" :- ::SendNotificationResponse
   "Send a notification by id."

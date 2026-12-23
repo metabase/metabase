@@ -302,11 +302,13 @@
                      [:parameters    {:optional true} [:maybe [:sequential ::parameters.schema/parameter]]]]]
   (let [actor    (models.notification/current-viewer)
         existing (api/check-404 (models.pulse/retrieve-pulse id))]
-    ;; before the draft, whose other errors would tell a user who may not edit the subscription what it holds
-    (api/check-403 (pulse.write/current-user-may-edit? existing))
-    (->> (-> (update-draft existing pulse-updates actor)
-             pulse.write/seal!
-             update-pulse!)
+    (->> (update-pulse!
+          (try
+            (pulse.write/seal! (update-draft existing pulse-updates actor))
+            (catch clojure.lang.ExceptionInfo e
+              ;; any other refusal would tell a user who may not edit the subscription what it holds
+              (api/check-403 (pulse.write/current-user-may-edit? existing))
+              (throw e))))
          (models.pulse/maybe-filter-pulse-recipients actor))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
