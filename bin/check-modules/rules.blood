@@ -1643,3 +1643,168 @@ pub fn lint_files(root: str, files: [str]) -> Vec<str> needs { std.sys.Fs } fail
     }
     errs
 }
+
+// =============================================================================
+// JSON dump helpers for 1-to-1 differential oracle & fuzzing against Clojure
+// =============================================================================
+
+@derive(std.Json)
+pub struct DumpDep {
+    ns: str,
+    module: str,
+    dynamic: bool,
+}
+
+@derive(std.Json)
+pub struct DumpFile {
+    filename: str,
+    ns: Option<str>,
+    module: Option<str>,
+    deps: Vec<DumpDep>,
+    model_defs: Vec<str>,
+    model_refs: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct DumpRepo {
+    files: Vec<DumpFile>,
+    cycles: Vec<Vec<str>>,
+}
+
+@derive(std.Json)
+pub struct DumpRawFile {
+    filename: str,
+    ns: Option<str>,
+    static_requires: Vec<str>,
+    dynamic_requires: Vec<str>,
+    model_defs: Vec<str>,
+    model_refs: Vec<str>,
+}
+
+priv fn dedup_sorted(xs: [str]) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for x in xs {
+        if seen.insert(x.clone()) {
+            out.push(x.clone())
+        }
+    }
+    sort_strs(move out)
+}
+
+pub fn dump_repo_json(root: str) -> str needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, EdnError } {
+    let config_src = std.sys.Fs.read_text("$root/.clj-kondo/config/modules/config.edn")?
+    let cfg = parse_modules_config(config_src)?
+    let p2m = build_prefix_to_module(cfg.graph_modules)
+    let abs_files = discover_source_files(root)
+
+    let scanned: Vec<ScannedFile> = std.tasks.par_map(abs_files.view_of()) { path =>
+        let rel = strip_root_prefix(root, path)
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { .. } | std.Malformed { .. } => {
+                return ScannedFile {
+                    filename: rel,
+                    read_error: .Some("read error"),
+                    ns_name: .None,
+                    static_requires: [],
+                    dynamic_requires: [],
+                    model_defs: [],
+                    model_refs: [],
+                }
+            },
+        }
+        scan_clojure_source(move rel, move text)
+    }
+
+    let mod_uses: Map<str, Set<str>> = Map.new()
+    let dump_files: Vec<DumpFile> = []
+
+    for sf in scanned {
+        let cur_mod: Option<str> = match sf.ns_name {
+            .Some(n) => resolve_module(p2m, n),
+            .None => .None,
+        }
+        let static_set: Set<str> = Set.new()
+        let all_reqs_set: Set<str> = Set.new()
+        for r in sf.static_requires {
+            static_set.insert(r.clone())
+            all_reqs_set.insert(r.clone())
+        }
+        for r in sf.dynamic_requires {
+            all_reqs_set.insert(r.clone())
+        }
+        let sorted_reqs: Vec<str> = []
+        for r in all_reqs_set.items_view() { sorted_reqs.push(r.clone()) }
+        let reqs = sort_strs(move sorted_reqs)
+
+        let deps: Vec<DumpDep> = []
+        let ns_str = sf.ns_name ?? ""
+        for req_ns in reqs {
+            if is_ignored_dep(ns_str, req_ns) { continue }
+            let .Some(dep_mod) = resolve_module(p2m, req_ns) else { continue }
+            let is_dyn = !static_set.contains(req_ns)
+            deps.push(DumpDep { ns: req_ns.clone(), module: dep_mod.clone(), dynamic: is_dyn })
+            if cur_mod is .Some(cm) && cm != dep_mod {
+                let s = mod_uses.lookup(cm) ?? Set.new()
+                s.insert(dep_mod.clone())
+                mod_uses.insert(cm.clone(), move s)
+            }
+        }
+        if cur_mod is .Some(cm) && !mod_uses.contains(cm) {
+            mod_uses.insert(cm.clone(), Set.new())
+        }
+
+        dump_files.push(DumpFile {
+            filename: sf.filename.clone(),
+            ns: sf.ns_name.clone(),
+            module: cur_mod,
+            deps,
+            model_defs: dedup_sorted(sf.model_defs.view_of()),
+            model_refs: dedup_sorted(sf.model_refs.view_of()),
+        })
+    }
+
+    dump_files.sort_by { (a: DumpFile, b: DumpFile) -> Ordering => cmp_str(a.filename, b.filename) }
+
+    let graph: Map<str, Vec<str>> = Map.new()
+    for m in mod_uses.keys_view() {
+        if mod_uses.get_view(m) is .Some(uset) {
+            let v: Vec<str> = []
+            for u in uset.items_view() { v.push(u.clone()) }
+            graph.insert(m.clone(), move v)
+        }
+    }
+    let cyc = cyclic_components(graph)
+    std.json.encode(DumpRepo { files: dump_files, cycles: cyc })
+}
+
+pub fn scan_files_json(files: [str]) -> str needs { std.sys.Fs, std.tasks.Tasks } {
+    let scanned: Vec<ScannedFile> = std.tasks.par_map(files) { path =>
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { .. } | std.Malformed { .. } => {
+                return ScannedFile {
+                    filename: path.clone(),
+                    read_error: .Some("read error"),
+                    ns_name: .None,
+                    static_requires: [],
+                    dynamic_requires: [],
+                    model_defs: [],
+                    model_refs: [],
+                }
+            },
+        }
+        scan_clojure_source(path.clone(), move text)
+    }
+    let out: Vec<DumpRawFile> = []
+    for sf in scanned {
+        out.push(DumpRawFile {
+            filename: sf.filename.clone(),
+            ns: sf.ns_name.clone(),
+            static_requires: dedup_sorted(sf.static_requires.view_of()),
+            dynamic_requires: dedup_sorted(sf.dynamic_requires.view_of()),
+            model_defs: dedup_sorted(sf.model_defs.view_of()),
+            model_refs: dedup_sorted(sf.model_refs.view_of()),
+        })
+    }
+    std.json.encode(out)
+}

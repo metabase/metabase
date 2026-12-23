@@ -365,3 +365,148 @@ test "planted violations are caught across module, model, cycle, ratchet, and li
         assert lint_errs.len() == 2
     }
 }
+
+// =============================================================================
+// Regression tests for fuzzer-discovered edge cases
+// =============================================================================
+
+test "scanner handles :as-alias, #:model{...} namespaced maps, and ^:meta forms" {
+    let src = """
+    (ns metabase.edge.test
+      (:require
+       [metabase.alpha.core :as-alias alpha]
+       [metabase.beta.core :as beta]
+       [metabase.pfx [a :as-alias a] [b :as b]]))
+    (def m #:model{:Card 1 :nested #:model{:Dashboard 2 :_/Ignore 3 :other/Ignore 4 :lower 5}})
+    (def d (require ^:foo 'metabase.meta.ignored 'metabase.real.dyn))
+    (t2/defmethod ^:private t2/table-name :model/MetaDef [_] :x)
+    (methodical/defmethod t2/table-name :model/RealDef [_] :y)
+    """
+    let sf = scan_clojure_source("src/metabase/edge/test.clj", move src)
+    assert !vec_contains(sf.static_requires.view_of(), "metabase.alpha.core")
+    assert !vec_contains(sf.static_requires.view_of(), "metabase.pfx.a")
+    assert vec_contains(sf.static_requires.view_of(), "metabase.beta.core")
+    assert vec_contains(sf.static_requires.view_of(), "metabase.pfx.b")
+
+    assert !vec_contains(sf.dynamic_requires.view_of(), "metabase.meta.ignored")
+    assert vec_contains(sf.dynamic_requires.view_of(), "metabase.real.dyn")
+
+    assert sf.model_defs.len() == 1
+    assert sf.model_defs[0] == ":model/RealDef"
+
+    assert vec_contains(sf.model_refs.view_of(), ":model/Card")
+    assert vec_contains(sf.model_refs.view_of(), ":model/Dashboard")
+    assert !vec_contains(sf.model_refs.view_of(), ":model/Ignore")
+    assert !vec_contains(sf.model_refs.view_of(), ":model/lower")
+}
+
+// =============================================================================
+// Blood native property-based fuzz tests (std.Tape with automatic shrinking!)
+// =============================================================================
+
+priv fn build_token_soup(mut random: std.Tape) -> str fails { std.Malformed } {
+    let toks: Vec<str> = [
+        "(", ")", "[", "]", "{", "}", "#{", "#(", "#?(", "#?@(", "#_", "#:model{",
+        "\"", "\\\"", "\\(", "\\;", ";comment\n", "^:m ", "'", "`", "~@", " ", "\n", ",",
+        "ns", ":require", ":as-alias", ":clj", ":cljs", ":default", "comment",
+        "require", "requiring-resolve", "t2/table-name", "t2/defmethod",
+        ":model/Card", ":model/x", "metabase.a.b", "🚀",
+    ]
+    let count = random.pick(40)
+    let buf = std.bytes.Bytes.new()
+    for _ in 0..count {
+        let idx = random.pick(toks.len())
+        buf.push_str(toks[idx])
+    }
+    buf.to_str()?
+}
+
+test "fuzz: parse_edn_one never panics on arbitrary UTF-8 or delimiter soups" (_seed: u64, mut random: std.Tape) {
+    let raw = random.utf8(160)
+    let r1 = try parse_edn_one(raw)
+    let r2 = try parse_edn_one(raw)
+    assert r1.is_ok() == r2.is_ok()
+    let soup = build_token_soup(mut random)?
+    let s1 = try parse_edn_one(soup)
+    let s2 = try parse_edn_one(soup)
+    assert s1.is_ok() == s2.is_ok()
+}
+
+test "fuzz: scan_clojure_source never panics on arbitrary UTF-8 or Clojure token soups" (_seed: u64, mut random: std.Tape) {
+    let raw = random.utf8(200)
+    let sf1 = scan_clojure_source("fuzz.clj", raw.clone())
+    let sf2 = scan_clojure_source("fuzz.clj", move raw)
+    assert sf1.ns_name == sf2.ns_name
+    assert sf1.static_requires.len() == sf2.static_requires.len()
+    let soup = build_token_soup(mut random)?
+    let sf3 = scan_clojure_source("fuzz.cljc", soup.clone())
+    let sf4 = scan_clojure_source("fuzz.cljc", move soup)
+    assert sf3.ns_name == sf4.ns_name
+    assert sf3.model_refs.len() == sf4.model_refs.len()
+}
+
+priv fn can_reach(graph: Map<str, Vec<str>>, start: str, target: str) -> bool {
+    let seen: Set<str> = Set.new()
+    let stack: Vec<str> = []
+    stack.push(start.clone())
+    seen.insert(start.clone())
+    while !stack.is_empty() {
+        let cur = stack.pop() catch { NotFound { .. } => break }
+        if cur == target { return true }
+        if graph.get_view(cur) is .Some(succs) {
+            for nxt in succs.view_of() {
+                if seen.insert(nxt.clone()) {
+                    stack.push(nxt.clone())
+                }
+            }
+        }
+    }
+    false
+}
+
+test "fuzz: Tarjan cyclic_components satisfies strong connectivity and maximality on random graphs" (_seed: u64, mut random: std.Tape) {
+    let n = random.pick(8) + 2
+    let names: Vec<str> = []
+    for i in 0..n {
+        names.push("m$i")
+    }
+    let graph: Map<str, Vec<str>> = Map.new()
+    for i in 0..n {
+        let edges: Vec<str> = []
+        for j in 0..n {
+            if i != j && random.pick(3) == 0 {
+                edges.push(names[j].clone())
+            }
+        }
+        graph.insert(names[i].clone(), move edges)
+    }
+
+    let comps = cyclic_components(graph)
+
+    // Map each node to its cyclic component index (if any)
+    let node_comp: Map<str, u64> = Map.new()
+    for ci in 0..comps.len() {
+        assert comps[ci].len() > 1
+        for m in comps[ci] {
+            // Components must be disjoint
+            assert !node_comp.contains(m)
+            node_comp.insert(m.clone(), ci)
+        }
+    }
+
+    // For every pair (u, v) with u != v: mutually reachable iff in the same cyclic component!
+    for i in 0..n {
+        for j in 0..n {
+            if i == j { continue }
+            let mutual = can_reach(graph, names[i], names[j]) && can_reach(graph, names[j], names[i])
+            let same_comp = match node_comp.lookup(names[i]) {
+                .Some(cu) => match node_comp.lookup(names[j]) {
+                    .Some(cv) => cu == cv,
+                    .None => false,
+                },
+                .None => false,
+            }
+            assert mutual == same_comp
+        }
+    }
+}

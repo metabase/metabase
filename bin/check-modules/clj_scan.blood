@@ -14,6 +14,7 @@ priv struct CljScanner {
     src: str,
     pos: u64,
     len: u64,
+    depth: u64,
     ns_name: Option<str>,
     static_requires: Vec<str>,
     dynamic_requires: Vec<str>,
@@ -161,6 +162,9 @@ priv fn CljScanner.read_token(mut s: CljScanner) -> str {
 }
 
 priv fn CljScanner.skip_form(mut s: CljScanner) {
+    if s.depth > 512 { s.pos = s.len; return }
+    s.depth += 1
+    defer { s.depth -= 1 }
     s.skip_ws_comments_only()
     if s.pos >= s.len { return }
     let b = s.src.byte(s.pos)
@@ -295,14 +299,31 @@ priv fn CljScanner.parse_libspec(mut s: CljScanner, prefix: str) {
         }
         let nb = s.src.byte(s.pos)
         if nb == ':' {
-            s.record_static_req(full)
+            // Standard libspec [ns :as alias :refer [...]] — skip recording if `:as-alias` is present
+            // (matches clojure.tools.namespace.parse/deps-from-ns-decl).
+            let has_as_alias = false
             while s.pos < s.len {
                 s.skip_ws_and_discards()
                 if s.pos >= s.len || s.src.byte(s.pos) == close {
                     if s.pos < s.len { s.pos += 1 }
-                    return
+                    break
                 }
-                s.skip_form()
+                if s.src.byte(s.pos) == ':' {
+                    let (oa, ob) = s.read_token_span()
+                    if span_eq(s.src, oa, ob, ":as-alias") {
+                        has_as_alias = true
+                    }
+                    // skip option value
+                    s.skip_ws_and_discards()
+                    if s.pos < s.len && s.src.byte(s.pos) != close {
+                        s.skip_form()
+                    }
+                } else {
+                    s.skip_form()
+                }
+            }
+            if !has_as_alias {
+                s.record_static_req(full)
             }
             return
         }
@@ -472,6 +493,9 @@ priv enum ChildSpan {
 }
 
 priv fn CljScanner.scan_form(mut s: CljScanner, top_level: bool) -> ChildSpan {
+    if s.depth > 512 { s.pos = s.len; return .Other }
+    s.depth += 1
+    defer { s.depth -= 1 }
     s.skip_ws_and_discards()
     if s.pos >= s.len { return .Other }
     let b = s.src.byte(s.pos)
@@ -479,9 +503,12 @@ priv fn CljScanner.scan_form(mut s: CljScanner, top_level: bool) -> ChildSpan {
     if b == '"' { s.skip_string(); return .Other }
     if b == '\\' { s.skip_char_literal(); return .Other }
     if b == '^' {
+        // Matches rewrite-clj `:meta` wrapper: scan both meta and target for nested forms/models,
+        // but return `.Other` since the outer node tag is `:meta` rather than `:token`/`:quote`.
         s.pos += 1
         let _ = s.scan_form(false)
-        return s.scan_form(top_level)
+        let _ = s.scan_form(top_level)
+        return .Other
     }
     if b == '\'' {
         s.pos += 1
@@ -536,9 +563,16 @@ priv fn CljScanner.scan_form(mut s: CljScanner, top_level: bool) -> ChildSpan {
             return .Other
         }
         if next == ':' {
+            // Namespaced map #:ns{...} — if ns is `:model`, qualify bare :UpperCase keys!
             s.pos += 1
-            let _ = s.read_token_span()
-            let _ = s.scan_form(false)
+            let (qa, qb) = s.read_token_span()
+            let is_model_ns = span_eq(s.src, qa, qb, ":model")
+            s.skip_ws_and_discards()
+            if is_model_ns && s.pos < s.len && s.src.byte(s.pos) == '{' {
+                s.scan_model_ns_map()
+            } else {
+                let _ = s.scan_form(false)
+            }
             return .Other
         }
         if next == '!' {
@@ -569,6 +603,37 @@ priv fn CljScanner.scan_coll(mut s: CljScanner, close: u8) {
         if s.pos >= s.len { return }
         if s.src.byte(s.pos) == close { s.pos += 1; return }
         let _ = s.scan_form(false)
+    }
+}
+
+priv fn CljScanner.scan_model_ns_map(mut s: CljScanner) {
+    // positioned at '{' of #:model{...}
+    s.pos += 1
+    let is_key = true
+    while s.pos < s.len {
+        s.skip_ws_and_discards()
+        if s.pos >= s.len { return }
+        if s.src.byte(s.pos) == '}' { s.pos += 1; return }
+        let item = s.scan_form(false)
+        if is_key {
+            if item is ChildSpan.Token { start, end } {
+                // Unqualified keyword `:UpperCase...` (no `/` and not `::`) gets qualified as `:model/...`
+                if end - start >= 2
+                    && s.src.byte(start) == ':'
+                    && s.src.byte(start + 1) != ':'
+                    && is_ascii_upper(s.src.byte(start + 1))
+                {
+                    let has_slash = for i in (start + 1)..end {
+                        if s.src.byte(i) == '/' { break true }
+                    } else { false }
+                    if !has_slash {
+                        let tail = s.src[(start + 1)..end].clone()
+                        s.model_refs.push(":model/$tail")
+                    }
+                }
+            }
+        }
+        is_key = !is_key
     }
 }
 
@@ -659,6 +724,7 @@ pub fn scan_clojure_source(move filename: str, move src: str) -> ScannedFile {
         src,
         pos: 0,
         len: n,
+        depth: 0,
         ns_name: .None,
         static_requires: [],
         dynamic_requires: [],

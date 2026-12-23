@@ -27,6 +27,7 @@ priv struct EdnParser {
     src: str,
     pos: u64,
     len: u64,
+    depth: u64,
 }
 
 priv fn is_ws(b: u8) -> bool {
@@ -173,6 +174,11 @@ priv fn try_parse_int(tok: str) -> Option<i64> {
 }
 
 priv fn EdnParser.parse_val(mut p: EdnParser) -> EdnVal fails { EdnError } {
+    if p.depth > 256 {
+        fail EdnError { msg: "maximum EDN nesting depth exceeded", offset: p.pos }
+    }
+    p.depth += 1
+    defer { p.depth -= 1 }
     p.skip_ws_and_comments()?
     if p.pos >= p.len {
         fail EdnError { msg: "unexpected EOF", offset: p.pos }
@@ -319,7 +325,7 @@ priv fn EdnParser.parse_val(mut p: EdnParser) -> EdnVal fails { EdnError } {
 }
 
 pub fn parse_edn_one(src: str) -> EdnVal fails { EdnError } {
-    let p = EdnParser { src: src.clone(), pos: 0, len: src.len() }
+    let p = EdnParser { src: src.clone(), pos: 0, len: src.len(), depth: 0 }
     p.skip_ws_and_comments()?
     if p.pos >= p.len {
         fail EdnError { msg: "file is empty; expected one EDN form", offset: p.pos }

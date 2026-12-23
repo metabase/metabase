@@ -29,6 +29,12 @@ priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
         "  --quiet         Only print failures\n"
     )?
     std.sys.Stdio.write_out(
+        "  --dump-json     Dump per-file dependency graph and cycles as JSON\n"
+    )?
+    std.sys.Stdio.write_out(
+        "  --scan-files F  Scan arbitrary .clj/.cljc files and dump raw JSON\n"
+    )?
+    std.sys.Stdio.write_out(
         "  -h, --help      Show this help\n"
     )?
 }
@@ -39,12 +45,14 @@ priv fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.
     let timing = false
     let quiet = false
     let files_mode = false
+    let scan_files_mode = false
+    let dump_json = false
     let target_files: Vec<str> = []
 
     let i: u64 = 0
     while i < args.len() {
         let a = args[i].clone()
-        if files_mode {
+        if files_mode || scan_files_mode {
             target_files.push(move a)
             i += 1
             continue
@@ -65,6 +73,12 @@ priv fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.
         } else if a == "--quiet" {
             quiet = true
             i += 1
+        } else if a == "--dump-json" {
+            dump_json = true
+            i += 1
+        } else if a == "--scan-files" {
+            scan_files_mode = true
+            i += 1
         } else if a == "--files" {
             files_mode = true
             i += 1
@@ -72,6 +86,31 @@ priv fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.
             std.sys.Stdio.eprintln("error: unknown argument: $a")
             return 2
         }
+    }
+
+    if scan_files_mode {
+        let js = scan_files_json(target_files.view_of())
+        std.sys.Stdio.write_out("$js\n")?
+        return 0
+    }
+
+    if dump_json {
+        let js = dump_repo_json(root) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: I/O error reading repository under $root")
+                return 2
+            },
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("error: malformed UTF-8 in config file")
+                return 2
+            },
+            EdnError { msg, offset } => {
+                std.sys.Stdio.eprintln("error: EDN parse failed at $offset: $msg")
+                return 2
+            },
+        }
+        std.sys.Stdio.write_out("$js\n")?
+        return 0
     }
 
     if files_mode {
