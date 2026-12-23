@@ -458,6 +458,22 @@
   [topic event]
   (record-manual! topic event))
 
+;; OAuth client events
+
+(events/derive! ::oauth-client-revoked-event ::event)
+(events/derive! :event/oauth-client-revoked ::oauth-client-revoked-event)
+
+(methodical/defmethod events/publish-event! ::oauth-client-revoked-event
+  "Record one row for each OAuthClient that `:objects` holds with its `:details`, as [[record-each!]] does."
+  [topic {:keys [user-id objects]}]
+  (when (premium-features/log-enabled?)
+    (record-each! (fn [{:keys [id details]}]
+                    (audit-log/audit-row topic {:user-id  user-id
+                                                :model    :model/OAuthClient
+                                                :model-id id
+                                                :details  details}))
+                  objects)))
+
 (events/derive! ::session-revoked-event ::event)
 (events/derive! :event/session-revoked ::session-revoked-event)
 
