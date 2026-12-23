@@ -222,6 +222,44 @@ nav: false
     It returns the text of `src/metabase.actions.ts` as `text/plain`. It no longer takes `collection` or
     `defineAction` definitions, and no longer returns the actions' YAML files.
 
+- Alerts and dashboard subscriptions follow stricter rules, with no deprecation period. The rules cover
+  `POST /api/notification`, `PUT /api/notification/:id`, `POST /api/notification/send`, `POST /api/pulse`,
+  `PUT /api/pulse/:id`, and `POST /api/pulse/test`. An update of an alert is checked only on what it adds or changes.
+
+  These requests now return `403 Forbidden`:
+  - A person who can't see a user adds that user as a recipient. People with row and column security or connection
+    impersonation can add only themselves, and other people who aren't admins can add only users of their own tenant.
+    An id that belongs to no user gets the same answer; it was a `500` before.
+  - A person with row and column security or connection impersonation, or a tenant user, adds a Slack destination.
+  - A person who can't manage notification channels adds a webhook, or sends an unsaved alert that names or holds an
+    email template.
+  - A person who isn't an admin adds a permissions group as a recipient of an alert.
+
+  These requests now return `400 Bad Request`:
+  - An email or Slack destination has no recipient. A Slack channel counts as one.
+  - A Slack destination is added while Slack isn't connected.
+  - A destination names a channel of another type.
+  - An alert's schedule fires more than once a minute.
+  - An alert's typed-in recipient isn't an email address.
+  - A goal alert is on a question whose chart has no goal line.
+  - A saved alert's destination names a `template_id` that isn't its own. To reuse a template, send its content in
+    `template`.
+  - An alert sets `internal_id`, or a destination's `active` or `id` is `null`.
+  - A subscription has `parameters` without the `dashboard-subscription-filters` feature, or names a parameter that its
+    dashboard doesn't have.
+  - `PUT /api/pulse/:id` keeps a destination's `id` but changes its `channel_type` or `channel_id`. Leave out the old
+    destination, and add a new one without an `id`.
+  - An admin makes someone the creator of an alert, also through `POST /api/notification/admin/bulk`, who is
+    deactivated or can't view the alert's question.
+
+- For people who aren't admins, `GET /api/notification`, `GET /api/notification/:id`, `GET /api/alert`, and
+  `GET /api/alert/:id` leave out recipients whom the person can't see, and return a permissions group without its
+  members. `recipient_id` and `creator_or_recipient_id` on `GET /api/notification` no longer match such a recipient.
+
+- `POST /api/transform-job`, `PUT /api/transform-job/:id`, `POST /api/persist/set-refresh-schedule`, and
+  `PUT /api/cache` return `400 Bad Request` for a schedule that fires more than once a minute or that never fires.
+  Instead of `* * * * * ? *`, send `0 * * * * ? *` or a less frequent schedule.
+
 ## Metabase 0.66.4
 
 - `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/ee/<type>-test/:id/run`,
