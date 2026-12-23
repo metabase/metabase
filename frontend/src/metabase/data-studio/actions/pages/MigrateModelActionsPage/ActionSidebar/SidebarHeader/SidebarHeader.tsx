@@ -16,7 +16,10 @@ type SidebarHeaderProps = {
 };
 
 export function SidebarHeader({ action, card, onClose }: SidebarHeaderProps) {
-  const link = Urls.action({ id: card.id, name: card.name }, action.id);
+  const link = Urls.action(
+    { id: card.id, name: card.name },
+    { id: action.id, name: action.name },
+  );
 
   return (
     <Group gap="0.75rem" wrap="nowrap" align="start" justify="space-between">
