@@ -209,8 +209,10 @@ import {
   NewMetricDimensionsBelow,
   NewMetricHeaderActions,
   type NewMetricStep,
+  NewMetricSwitch,
   NewMetricTabs,
   isSteppedLayout,
+  isTitledLayout,
 } from "./NewMetricSteps";
 import { PanelResizingContext } from "./NotebookTablePicker";
 import { INLINE_SEGMENT_PREFIX, withoutDrafts } from "./inlineCreate";
@@ -989,10 +991,11 @@ export function FiltersInPillNewMetric({
   );
 }
 
-/** Given the header's buttons and, for a new metric, its name field. */
+/** Given the header's buttons and, for a new metric, its name field and tabs. */
 type RenderEditorHeader = (
   actions: ReactNode,
   nameInput?: ReactNode,
+  tabs?: ReactNode,
 ) => ReactNode;
 
 /** A little longer than the column's 200ms transition. */
@@ -1051,7 +1054,8 @@ function useDimensionMapping({
   const isMappingShown =
     isMappingStep ||
     dimensionsLayout === "below" ||
-    dimensionsLayout === "tabs";
+    dimensionsLayout === "tabs" ||
+    dimensionsLayout === "switch";
   const liveMapping =
     draft.formula.length > 0 && mapping?.terms.length ? mapping : undefined;
   const isFormulaSettled =
@@ -1077,8 +1081,13 @@ function useDimensionMapping({
     }
   });
 
-  /** For the chart's Break out; the dimensions of a metric made earlier aren't known. */
-  const chartMapping = dimensionsLayout ? liveMapping : savedMapping;
+  /**
+   * For the chart's Break out: V9's, or a saved metric's. V8 lists the viewer's
+   * own matches, and the dimensions of a metric made earlier aren't known.
+   */
+  const newMetricMapping =
+    dimensionsLayout === "switch" ? liveMapping : undefined;
+  const chartMapping = dimensionsLayout ? newMetricMapping : savedMapping;
   // A saved metric's mapping doesn't follow its formula: with another term in it,
   // the chart lists the dimensions it finds by itself.
   const isEveryTermMapped = runnable.formula.every(
@@ -1218,7 +1227,10 @@ function MetricEditorPage({
   );
   const [step, setStep] = useState<NewMetricStep>("Definition");
   const hasNextButton = isSteppedLayout(dimensionsLayout);
-  const hasSteps = hasNextButton || dimensionsLayout === "tabs";
+  const hasSteps =
+    hasNextButton ||
+    dimensionsLayout === "tabs" ||
+    dimensionsLayout === "switch";
   const isMappingStep = hasSteps && step === "Dimensions";
   const tab = fixedTab ?? selectedTab;
   const [matchState, setMatchState] = useSessionState(
@@ -1298,7 +1310,11 @@ function MetricEditorPage({
     onSave: handleSave,
   };
   const actions = hasNextButton ? (
-    <NewMetricHeaderActions {...stepActions} layout={dimensionsLayout} />
+    <NewMetricHeaderActions
+      {...stepActions}
+      layout={dimensionsLayout}
+      canOpenDimensions={problem == null}
+    />
   ) : (
     <PaneHeaderActions
       isDirty={isDirty}
@@ -1337,8 +1353,8 @@ function MetricEditorPage({
     ) : null;
 
   const heights = chartHeightsOf(isSections, isMappingBelow, isV9);
-  const stepSwitch = dimensionsLayout === "tabs" && (
-    <NewMetricTabs step={step} onChange={setStep} />
+  const stepSwitch = dimensionsLayout === "switch" && (
+    <NewMetricSwitch step={step} onChange={setStep} />
   );
   const explorer = (
     <OwnDimensionsContext.Provider value={ownDimensions}>
@@ -1364,7 +1380,13 @@ function MetricEditorPage({
       {...pagePropsOf(isNoSidebar)}
     >
       {renderHeader ? (
-        renderHeader(actions, isNew ? nameInput : undefined)
+        renderHeader(
+          actions,
+          isNew ? nameInput : undefined,
+          dimensionsLayout === "tabs" && (
+            <NewMetricTabs step={step} onChange={setStep} />
+          ),
+        )
       ) : (
         <PaneHeader
           icon="metric"
@@ -1442,7 +1464,7 @@ function MetricEditorPage({
       {isMappingStep && (
         <NewMetricDimensions
           header={stepSwitch}
-          isTitled={hasNextButton}
+          isTitled={isTitledLayout(dimensionsLayout)}
           columns={columnsState}
           mapping={liveMapping}
           onChange={setMapping}

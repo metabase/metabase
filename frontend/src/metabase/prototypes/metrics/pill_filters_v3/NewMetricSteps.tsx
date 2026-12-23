@@ -1,10 +1,14 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
+import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
 import {
   Box,
   Button,
+  Center,
+  Divider,
   Group,
   type GroupProps,
+  Icon,
   Paper,
   Repeat,
   SegmentedControl,
@@ -13,6 +17,7 @@ import {
   Text,
   Title,
   Tooltip,
+  UnstyledButton,
 } from "metabase/ui";
 
 import { V5SideBySide } from "../dimension_side_by_side/V5SideBySide";
@@ -21,19 +26,22 @@ import type { NewMetricMapping } from "../dimension_side_by_side/data";
 import S from "./NewMetricSteps.module.css";
 
 /**
- * Where a new metric's dimensions are mapped: in a second step with a title,
- * under the chart, or in a tab. `bottom-bar` is `titled-step` with the buttons
+ * Where a new metric's dimensions are mapped: in a second step, with a stepper
+ * or only a title to tell it apart, under the chart, in a tab, or behind a
+ * `switch` above the card (V9). `bottom-bar` is `titled-step` with the buttons
  * in a bar at the bottom, as in the embed wizard.
  */
-export type DimensionsLayout = SteppedLayout | "below" | "tabs";
+export type DimensionsLayout = SteppedLayout | "below" | "tabs" | "switch";
 
-/** The layouts where Map dimensions opens the mapping. */
-type SteppedLayout = "titled-step" | "bottom-bar";
+/** The layouts where Next opens the mapping. */
+type SteppedLayout = "step" | "titled-step" | "bottom-bar";
+
+export const isTitledLayout = (layout: DimensionsLayout | undefined) =>
+  layout === "titled-step" || layout === "bottom-bar";
 
 export const isSteppedLayout = (
   layout: DimensionsLayout | undefined,
-): layout is SteppedLayout =>
-  layout === "titled-step" || layout === "bottom-bar";
+): layout is SteppedLayout => layout === "step" || isTitledLayout(layout);
 
 /** The second step's title, and the button that opens it. */
 const MAP_DIMENSIONS = "Map dimensions";
@@ -42,8 +50,85 @@ export const NEW_METRIC_STEPS = ["Definition", "Dimensions"] as const;
 
 export type NewMetricStep = (typeof NEW_METRIC_STEPS)[number];
 
-/** The steps as a switch above the card, as wide as it, open in any order. */
+/** Where the author is in making a metric: its formula, then its dimensions. */
+function NewMetricStepper({
+  step,
+  canOpenDimensions,
+  onChange,
+}: {
+  step: NewMetricStep;
+  canOpenDimensions: boolean;
+  onChange: (step: NewMetricStep) => void;
+}) {
+  const activeIndex = NEW_METRIC_STEPS.indexOf(step);
+  return (
+    <Group gap="sm" wrap="nowrap">
+      {NEW_METRIC_STEPS.map((label, index) => {
+        const isActive = index === activeIndex;
+        const isDone = index < activeIndex;
+        const isReached = isActive || isDone;
+        const isDisabled = label === "Dimensions" && !canOpenDimensions;
+        return (
+          <Fragment key={label}>
+            {index > 0 && <Divider w="xl" />}
+            <UnstyledButton
+              aria-current={isActive ? "step" : undefined}
+              disabled={isDisabled}
+              style={{ cursor: isDisabled ? "default" : undefined }}
+              onClick={() => onChange(label)}
+            >
+              <Group gap="sm" wrap="nowrap">
+                <Center
+                  w="1.5rem"
+                  h="1.5rem"
+                  bdrs="xl"
+                  bg={isReached ? "core-brand" : "background_page-tertiary"}
+                  c={isReached ? "text-primary-inverse" : "text-secondary"}
+                >
+                  {isDone ? (
+                    <Icon name="check" size={12} />
+                  ) : (
+                    <Text size="sm" fw="bold" c="inherit">
+                      {index + 1}
+                    </Text>
+                  )}
+                </Center>
+                <Text
+                  fw={isActive ? "bold" : undefined}
+                  c={isActive ? "text-primary" : "text-secondary"}
+                >
+                  {label}
+                </Text>
+              </Group>
+            </UnstyledButton>
+          </Fragment>
+        );
+      })}
+    </Group>
+  );
+}
+
+/** The steps as tabs, open in any order. */
 export function NewMetricTabs({
+  step,
+  onChange,
+}: {
+  step: NewMetricStep;
+  onChange: (step: NewMetricStep) => void;
+}) {
+  return (
+    <PillTabNavigation
+      tabs={NEW_METRIC_STEPS.map((label) => ({
+        label,
+        isSelected: label === step,
+        onClick: () => onChange(label),
+      }))}
+    />
+  );
+}
+
+/** V9: the steps as a switch above the card, as wide as it, open in any order. */
+export function NewMetricSwitch({
   step,
   onChange,
 }: {
@@ -61,7 +146,7 @@ export function NewMetricTabs({
   );
 }
 
-/** The same on both steps, so the buttons stay put. */
+/** The same on both steps, so the stepper next to the buttons stays put. */
 const BUTTON_WIDTH = "4.5rem";
 
 type StepActionsProps = {
@@ -73,18 +158,22 @@ type StepActionsProps = {
   onSave: () => void;
 };
 
-/** Cancel and Map dimensions on the first step, Back and Save on the second. */
+/** Cancel and Next on the first step, Back and Save on the second. */
 function NewMetricActions({
   step,
+  isTitled,
   justify,
   problem,
   onCancel,
   onChangeStep,
   onSave,
 }: StepActionsProps & {
+  /** Next says what the second step is, in place of a stepper. */
+  isTitled: boolean;
   justify?: GroupProps["justify"];
 }) {
   const isDefinition = step === "Definition";
+  const nextLabel = isTitled ? MAP_DIMENSIONS : "Next";
   return (
     <Group wrap="nowrap" justify={justify}>
       <Button
@@ -100,7 +189,7 @@ function NewMetricActions({
           disabled={problem !== undefined}
           onClick={isDefinition ? () => onChangeStep("Dimensions") : onSave}
         >
-          {isDefinition ? MAP_DIMENSIONS : "Save"}
+          {isDefinition ? nextLabel : "Save"}
         </Button>
       </Tooltip>
     </Group>
@@ -110,21 +199,34 @@ function NewMetricActions({
 /** The step's buttons in the page's header, unless they're in the bottom bar. */
 export function NewMetricHeaderActions({
   layout,
+  canOpenDimensions,
   ...props
 }: StepActionsProps & {
   layout: SteppedLayout;
+  canOpenDimensions: boolean;
 }) {
   if (layout === "bottom-bar") {
     return null;
   }
-  return <NewMetricActions {...props} />;
+  return (
+    <Group gap="xxl" wrap="nowrap" flex="none">
+      {layout === "step" && (
+        <NewMetricStepper
+          step={props.step}
+          canOpenDimensions={canOpenDimensions}
+          onChange={props.onChangeStep}
+        />
+      )}
+      <NewMetricActions {...props} isTitled={isTitledLayout(layout)} />
+    </Group>
+  );
 }
 
 /** The step's buttons in a bar that stays at the bottom while the page scrolls. */
 export function NewMetricBottomBar(props: StepActionsProps) {
   return (
     <Box className={S.bottomBar}>
-      <NewMetricActions {...props} justify="space-between" />
+      <NewMetricActions {...props} isTitled justify="space-between" />
     </Box>
   );
 }

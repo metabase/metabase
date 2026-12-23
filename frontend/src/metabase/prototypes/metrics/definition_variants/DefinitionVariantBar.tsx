@@ -119,7 +119,7 @@ export function DefinitionVariantBar({
   );
   const selectedOther = otherOptions.find((option) => option.value === variant);
   const currentOption = allOptions.find((option) => option.value === "current");
-  // The New metric page has no Iteration 8 yet.
+  // The New metric page has no Iteration 7.
   const shownIterations = ITERATIONS.filter((value) =>
     allOptions.some((option) => option.iteration === value),
   );

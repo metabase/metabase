@@ -15,7 +15,7 @@ import {
   isV5OrLater,
   isV6OrLater,
   isV7OrLater,
-  isV8NewMetricVariant,
+  isV8OrLaterNewMetricVariant,
   measureCreateStyleOf,
   setDefinitionVariant,
   setNewMetricVariant,
@@ -39,16 +39,18 @@ const EXAMPLE_SCOPE = "new";
 /** The variants that map the dimensions while creating the metric. */
 const DIMENSIONS_LAYOUTS: Partial<Record<NewMetricVariant, DimensionsLayout>> =
   {
-    v7: "tabs",
+    v9: "switch",
+    v7: "step",
     "v7-one-page": "below",
+    "v7-tabs": "tabs",
     "v7-step-title": "titled-step",
     "v7-bottom-bar": "bottom-bar",
   };
 
 export function DataStudioNewMetricPage() {
   const variant = useNewMetricVariant();
-  const isV8 = isV8NewMetricVariant(variant);
-  const openedIn = isV8 ? "v9" : "v7";
+  const isV8OrLater = isV8OrLaterNewMetricVariant(variant);
+  const openedIn = isV8OrLater ? "v9" : "v7";
   const navigate = useNavigate();
   const { search } = useLocation();
   const collectionId = Urls.extractCollectionId(
@@ -83,9 +85,9 @@ export function DataStudioNewMetricPage() {
           <V6Context.Provider value={isV6OrLater(variant)}>
             <V7Context.Provider value={isV7OrLater(variant)}>
               <MeasureCreateStyleContext.Provider
-                value={isV8 ? "sidebar" : measureCreateStyleOf(variant)}
+                value={isV8OrLater ? "sidebar" : measureCreateStyleOf(variant)}
               >
-                <NotebookPickerContext.Provider value={isV8}>
+                <NotebookPickerContext.Provider value={isV8OrLater}>
                   <FiltersInPillNewMetric
                     key={`${variant}:${exampleId ?? ""}`}
                     exampleId={exampleId}
@@ -103,12 +105,13 @@ export function DataStudioNewMetricPage() {
                       setDefinitionVariant(openedIn);
                       navigate(dataStudioMetricUrls.query(cardId));
                     }}
-                    renderHeader={(actions, nameInput) => (
+                    renderHeader={(actions, nameInput, tabs) => (
                       <PaneHeader
                         showAppSwitcher
                         icon="metric"
                         title={nameInput}
                         breadcrumbs={breadcrumbs}
+                        tabs={tabs}
                         actions={actions}
                       />
                     )}

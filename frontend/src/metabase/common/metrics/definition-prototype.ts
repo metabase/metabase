@@ -59,6 +59,7 @@ const POPOVER_STYLES = {
   "v8-beside-chart": "sidebar",
   v9: "sidebar",
   "v7-one-page": "pill-expression",
+  "v7-tabs": "pill-expression",
   "v7-step-title": "pill-expression",
   "v7-bottom-bar": "pill-expression",
   "popover-c": "drill",
@@ -170,14 +171,16 @@ export function useDefinitionVariant(): DefinitionVariant {
 }
 
 /**
- * The New metric page's own choice. The `v7…` values are V8 now; `v7` has
- * Definition and Dimensions as tabs.
+ * The New metric page's own choice. The `v7…` values are V8 now; `v7` is
+ * the one with the stepper. V9 has Definition and Dimensions as a switch above the card.
  */
 export const NEW_METRIC_VARIANTS = [
+  { value: "v9", label: "V9", iteration: 9 },
   { value: "v7", label: "V8", iteration: 8 },
   { value: "v7-step-title", label: "V8 step title", iteration: 8 },
   { value: "v7-bottom-bar", label: "V8 bottom bar", iteration: 8 },
   { value: "v7-one-page", label: "V8 one page", iteration: 8 },
+  { value: "v7-tabs", label: "V8 tabs", iteration: 8 },
   { value: "v6", label: "V6", iteration: 6 },
   { value: "v5", label: "V5", iteration: 5 },
   { value: "filters-in-pill", label: "V4", iteration: 4 },
@@ -186,14 +189,15 @@ export const NEW_METRIC_VARIANTS = [
 
 export type NewMetricVariant = (typeof NEW_METRIC_VARIANTS)[number]["value"];
 
-/** New metric's V8: New measure / segment open in V8 notebook picker's side panel. */
-export const isV8NewMetricVariant = (variant: NewMetricVariant) =>
-  NEW_METRIC_VARIANTS.find(({ value }) => value === variant)?.iteration === 8;
+/** New metric's V8 and V9: New measure / segment open in V8 notebook picker's side panel. */
+export const isV8OrLaterNewMetricVariant = (variant: NewMetricVariant) =>
+  NEW_METRIC_VARIANTS.some(
+    ({ value, iteration }) => value === variant && iteration >= 8,
+  );
 
 // A new default gets a new key, so it also shows to whoever picked a variant before.
-const NEW_METRIC_STORAGE_KEY =
-  "metabase.prototypes.new-metric-variant-v8-stepper";
-const DEFAULT_NEW_METRIC_VARIANT: NewMetricVariant = "v7";
+const NEW_METRIC_STORAGE_KEY = "metabase.prototypes.new-metric-variant-v9";
+const DEFAULT_NEW_METRIC_VARIANT: NewMetricVariant = "v9";
 
 function readNewMetricVariant(): NewMetricVariant {
   const stored = window.localStorage.getItem(NEW_METRIC_STORAGE_KEY);
