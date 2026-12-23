@@ -11,11 +11,14 @@
    [metabase.metabot.settings :as metabot.settings]
    [metabase.permissions.core :as perms]
    [metabase.settings.core :as setting]
+   [metabase.settings.db :as settings.db]
    [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
-   [metabase.util.log.capture :as log.capture]))
+   [metabase.util.log.capture :as log.capture])
+  (:import
+   (java.util.concurrent.locks ReentrantLock)))
 
 (set! *warn-on-reflection* true)
 
@@ -1700,6 +1703,40 @@
                  (mt/user-http-request :crowberto :get 200 "llm/models"))))))))
 
 ;;; ------------------------------------- Reading another instance's changes ----------------------------------------
+
+(deftest provider-requests-fail-when-settings-cannot-be-checked-test
+  (mt/with-temporary-setting-values [llm-providers [(connection "busy-anthropic" "anthropic" {:api-key "sk-ant-old"})
+                                                    (connection "metabase" "metabase")]]
+    (mt/with-temporary-raw-setting-values [llm-metabot-provider "metabase/anthropic/claude-sonnet-4-6"
+                                           llm-mini-model "metabase/anthropic/claude-sonnet-4-6"]
+      (let [^ReentrantLock restore-lock (:restore-lock (setting.cache/current-state))
+            stored-settings #(mapv settings.db/setting-value ["llm-providers" "llm-metabot-provider" "llm-mini-model"])
+            before          (stored-settings)
+            calls           (atom [])
+            validate-config (mt/original-fn #'llm.provider/validate-config!)]
+        (mt/with-dynamic-fn-redefs [llm.provider/validate-config! (fn [& args]
+                                                                    (swap! calls conj :validate)
+                                                                    (apply validate-config args))
+                                    metabot.self/list-models (fn [& _]
+                                                               (swap! calls conj :list-models)
+                                                               {:models []})
+                                    llm.api.provider/cancel-managed-ai-subscription! (fn [] (swap! calls conj :cancel))]
+          (.lock restore-lock)
+          (try
+            (let [requests (future
+                             (mt/user-http-request :crowberto :get 503 "llm/providers")
+                             (mt/user-http-request :crowberto :get 503 "llm/models")
+                             (mt/user-http-request :crowberto :post 503 "llm/providers"
+                                                   {:type "openai" :config {:api-key "sk-new"}})
+                             (mt/user-http-request :crowberto :put 503 "llm/providers/busy-anthropic"
+                                                   {:config {:api-key "sk-ant-new"}})
+                             (mt/user-http-request :crowberto :delete 503 "llm/providers/metabase")
+                             :done)]
+              (is (= :done (deref requests 20000 ::timed-out))))
+            (finally
+              (.unlock restore-lock))))
+        (is (empty? @calls) "no credential checks, model listings, or subscription cancellations")
+        (is (= before (stored-settings)) "provider and model settings are unchanged in the database")))))
 
 (deftest list-providers-sees-another-instances-connection-test
   (testing "the list an admin is shown is not the one this instance happened to cache a minute ago"

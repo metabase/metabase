@@ -136,6 +136,7 @@
  [metabase.settings.models.setting.cache
   cache-update-check-interval-ms
   cached-marker
+  force-restore-cache!
   restore-cache!
   restore-cache-if-needed!]
  [metabase.settings.models.setting.multi-setting

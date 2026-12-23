@@ -11,6 +11,7 @@
    [ring.util.codec :as codec]
    [toucan2.core :as t2])
   (:import
+   (java.util.concurrent.locks ReentrantLock)
    (org.apache.http.client CookieStore)))
 
 (set! *warn-on-reflection* true)
@@ -44,10 +45,10 @@
   the request made."
   [handler request]
   (let [calls (atom 0)
-        check (mt/original-fn #'setting/restore-cache-if-needed!)]
-    (mt/with-dynamic-fn-redefs [setting/restore-cache-if-needed! (fn [& args]
-                                                                   (swap! calls inc)
-                                                                   (apply check args))]
+        check (mt/original-fn #'setting/force-restore-cache!)]
+    (mt/with-dynamic-fn-redefs [setting/force-restore-cache! (fn []
+                                                               (swap! calls inc)
+                                                               (check))]
       (let [response (promise)]
         (handler request response #(throw %))
         {:checks @calls, :response (deref response 10000 ::timed-out)}))))
@@ -79,6 +80,42 @@
              {:differing-cookie-checks (:checks differing)
               :returned-cookie-checks  (when returned
                                          (:checks (request returned)))})))))
+
+(deftest timed-out-check-leaves-the-request-cookie-in-place-test
+  (mt/discard-setting-changes [site-name]
+    (setting/set! :site-name "Old site name")
+    (let [^ReentrantLock restore-lock (:restore-lock (setting.cache/current-state))
+          old-marker (setting/cached-marker)
+          request    {:cookies {cookie-name {:value "2999-01-01 00:00:00"}}}
+          handler    (mw.settings-cache/wrap-settings-cache-check
+                      (fn [{:keys [request-method body]} respond _raise]
+                        (if (= :put request-method)
+                          (do
+                            (if (map? body)
+                              (setting/set-many! body)
+                              (setting/set! :site-name body))
+                            (respond {:status 204 :mb/cookies {:cookie/settings-cache-timestamp true}}))
+                          (respond {:status 200}))))]
+      (.lock restore-lock)
+      (try
+        (let [responses (future
+                          (mapv (fn [req]
+                                  (let [response (promise)]
+                                    (handler req response #(throw %))
+                                    (deref response 5000 ::timed-out)))
+                                [request
+                                 (assoc request :request-method :put :body {:site-name "Transactional write"})
+                                 (assoc request :request-method :put :body "New site name")]))
+              [read-response transaction-response write-response] (deref responses 20000 [])
+              new-marker (get-in write-response [:cookies cookie-name :value])]
+          (is (= {:status 200} read-response) "the handler runs without replacing or expiring the cookie")
+          (is (= 204 (:status transaction-response)))
+          (is (nil? (:cookies transaction-response)) "do not send a stale marker after a transaction commits")
+          (is (= 204 (:status write-response)))
+          (is (and (some? new-marker) (not= old-marker new-marker) (= (setting/cached-marker) new-marker))
+              "a successful settings write that updates the marker still sends it"))
+        (finally
+          (.unlock restore-lock))))))
 
 (deftest no-marker-expires-the-cookie-test
   (testing "with no marker stored, the response to a request with a cookie expires it"

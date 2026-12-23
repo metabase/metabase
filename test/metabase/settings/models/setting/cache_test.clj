@@ -14,7 +14,9 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent.locks ReentrantLock)))
 
 (set! *warn-on-reflection* true)
 
@@ -101,6 +103,69 @@
 (defn- force-check-and-read-test-setting-1! []
   (setting.cache/restore-cache-if-needed! :force-check? true)
   (setting-test/test-setting-1))
+
+(deftest forced-check-rechecks-after-waiting-test
+  (mt/discard-setting-changes [test-setting-1]
+    (setting-test/test-setting-1! "this instance")
+    (let [marker-read   (promise)
+          release-check (promise)
+          setting-value (mt/original-fn #'settings.db/setting-value)
+          ^ReentrantLock restore-lock (:restore-lock (setting.cache/current-state))
+          first-check   (future
+                          (mt/with-dynamic-fn-redefs [settings.db/setting-value
+                                                      (fn [k]
+                                                        (let [value (setting-value k)]
+                                                          (when (= k setting.cache/settings-last-updated-key)
+                                                            (deliver marker-read :read)
+                                                            (deref release-check 10000 ::timed-out))
+                                                          value))]
+                            (setting.cache/restore-cache-if-needed! :force-check? true)))]
+      (try
+        (when (is (= :read (deref marker-read 5000 ::timed-out)) "the first check has read the old marker")
+          (with-open [conn (open-another-instance-connection)]
+            (write-as-another-instance! conn {"test-setting-1" "another instance"} "2000-01-01 00:00:00"))
+          (let [read-setting (future (force-check-and-read-test-setting-1!))]
+            ;; Let the forced reader reach the held lock before releasing it.
+            (u/poll {:thunk       #(or (.hasQueuedThreads restore-lock) (realized? read-setting))
+                     :done?       true?
+                     :timeout-ms  5000
+                     :interval-ms 10})
+            (deliver release-check true)
+            (is (= "another instance" (deref read-setting 5000 ::timed-out)))))
+        (finally
+          (deliver release-check true)
+          (deref first-check 5000 ::timed-out))))))
+
+(deftest ordinary-read-does-not-wait-for-a-restore-test
+  (mt/discard-setting-changes [test-setting-1]
+    (setting-test/test-setting-1! "cached")
+    (let [^ReentrantLock restore-lock (:restore-lock (setting.cache/current-state))]
+      (.lock restore-lock)
+      (try
+        (reset-last-update-check!)
+        (let [read-setting (future (setting-test/test-setting-1))]
+          (is (= "cached"
+                 (u/poll {:thunk       #(cond
+                                          (.hasQueuedThreads restore-lock) ::waiting-for-lock
+                                          (realized? read-setting)         @read-setting)
+                          :done?       some?
+                          :timeout-ms  5000
+                          :interval-ms 10}))))
+        (finally
+          (.unlock restore-lock))))))
+
+(deftest forced-check-does-not-reenter-a-restore-test
+  (setting.cache/restore-cache!)
+  (let [setting-value (mt/original-fn #'settings.db/setting-value)
+        nested-result (atom ::not-run)]
+    (mt/with-dynamic-fn-redefs [settings.db/setting-value
+                                (fn [k]
+                                  (when (and (= k setting.cache/settings-last-updated-key)
+                                             (compare-and-set! nested-result ::not-run ::running))
+                                    (reset! nested-result (setting.cache/force-restore-cache!)))
+                                  (setting-value k))]
+      (is (= :unchanged (setting.cache/force-restore-cache!)))
+      (is (= :not-checked @nested-result)))))
 
 (deftest marker-that-sorts-lower-is-a-change-test
   (testing "another instance's write is seen even when its marker sorts below the one this cache holds"

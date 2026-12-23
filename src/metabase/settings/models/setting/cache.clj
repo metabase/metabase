@@ -11,8 +11,10 @@
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
    [toucan2.pipeline :as t2.pipeline])
   (:import
+   (java.util.concurrent TimeUnit)
    (java.util.concurrent.atomic AtomicLong)
    (java.util.concurrent.locks ReentrantLock)))
 
@@ -190,28 +192,41 @@
     (restore-cache! state)
     true))
 
+(mu/defn- check-and-release! :- [:maybe :boolean]
+  [{:keys [^AtomicLong last-update-check ^ReentrantLock restore-lock] :as state} :- :map]
+  (try
+    (.set last-update-check (System/nanoTime))
+    (if config/is-prod?
+      (restore-if-out-of-date! state)
+      (binding [t2.pipeline/*call-count-thunk* nil]
+        (restore-if-out-of-date! state)))
+    (finally
+      (.unlock restore-lock))))
+
+(mu/defn force-restore-cache! :- [:enum :reloaded :unchanged :not-checked]
+  "Check the DB marker regardless of the refresh interval. Return `:reloaded` if the cache was reloaded, `:unchanged`
+  if it was current, or `:not-checked` if the lock could not be acquired within one second or this thread already
+  holds it. Defaults to the state for the application DB this thread sees."
+  ([] (force-restore-cache! (current-state)))
+  ([{:keys [^ReentrantLock restore-lock] :as state} :- :map]
+   ;; Restoring the cache can run on-change handlers that read settings again.
+   (if (and (not (.isHeldByCurrentThread restore-lock))
+            (.tryLock restore-lock 1 TimeUnit/SECONDS))
+     (if (check-and-release! state) :reloaded :unchanged)
+     :not-checked)))
+
 (defn restore-cache-if-needed!
-  "Check whether the settings cache is out of date by reading the DB value of `settings-last-updated`, and reload the
-  cache if so. Called on every Setting read, so the check is throttled to run at most once per
-  `cache-update-check-interval-ms`; pass `:force-check? true` to skip that throttle and check now. Returns truthy when
-  a reload happened.
-  Pass `:state` to check a state the caller already holds, instead of the one for the application DB this thread sees.
+  "Check whether the settings cache is out of date and reload it if so. Return truthy only if a reload happened.
+  Ordinary checks are nonblocking and throttled by `cache-update-check-interval-ms`. Pass `:force-check? true` for
+  the bounded check in [[force-restore-cache!]], or `:state` to check a state the caller already holds.
   In dev and test its statements are left out of `t2/with-call-count`, so a hook that reads a Setting passes the hook
   statement guard of [[metabase.models.interface]]."
   [& {:keys [force-check? state]}]
-  (let [{:keys [^AtomicLong last-update-check ^ReentrantLock restore-lock] :as state} (or state (current-state))]
-    (when (or force-check? (time-for-another-update-check? last-update-check))
-      ;; There's a potential race condition here where two threads both call this at the exact same moment, and both
-      ;; get `true` from `cache-out-of-date?`, and then both simultaneously try to update the cache. Better to just add
-      ;; a quick lock here so only one of them does it, since waiting for the other thread to finish the task in
-      ;; progress is certainly quicker than starting the task ourselves from scratch.
-      (when-not (.isLocked restore-lock)
-        (when (.tryLock restore-lock)
-          (try
-            (.set last-update-check (System/nanoTime))
-            (if config/is-prod?
-              (restore-if-out-of-date! state)
-              (binding [t2.pipeline/*call-count-thunk* nil]
-                (restore-if-out-of-date! state)))
-            (finally
-              (.unlock restore-lock))))))))
+  (let [{:keys [last-update-check ^ReentrantLock restore-lock] :as state} (or state (current-state))]
+    (if force-check?
+      (when (= :reloaded (force-restore-cache! state))
+        true)
+      (when (and (time-for-another-update-check? last-update-check)
+                 (not (.isLocked restore-lock))
+                 (.tryLock restore-lock))
+        (check-and-release! state)))))
