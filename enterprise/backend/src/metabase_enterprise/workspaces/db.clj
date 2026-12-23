@@ -51,11 +51,6 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select-one :model/Database :id database-id))
 
-(mu/defn all-databases
-  "Every Database."
-  []
-  (t2/select :model/Database))
-
 (mu/defn database-engine
   "The `:engine` of the Database with `database-id`, or nil."
   [database-id :- ::lib.schema.id/database]
@@ -108,11 +103,6 @@
   "Whether a Workspace with `workspace-id` exists."
   [workspace-id :- ms/PositiveInt]
   (t2/exists? :model/Workspace :id workspace-id))
-
-(mu/defn any-workspace-exists? :- :boolean
-  "Whether any Workspace exists."
-  []
-  (t2/exists? :model/Workspace))
 
 (mu/defn workspace
   "The Workspace with `workspace-id`, or nil."

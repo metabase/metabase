@@ -378,7 +378,7 @@
              (is (= 0 @reads)))))))))
 
 (deftest ^:synchronized only-a-database-with-a-workspace-schema-is-exempt-test
-  (testing "on a workspace instance, an action test on a database without a workspace schema is refused like any other"
+  (testing "an action test on a database without a workspace schema is refused like any other"
     (do-with-action!
      (fn [_action-id body]
        (mt/with-premium-features (conj features :writable-connection)

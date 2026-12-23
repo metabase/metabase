@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "metabase/contracts/workspaces/config.schema.json",
   "title": "Workspace config.yml (parent -> sidecar)",
-  "description": "What GET /api/ee/workspace-manager/{id}/config returns, and what a sidecar loads at boot from MB_CONFIG_FILE_PATH. The terms (parent, sidecar, workspace user, output namespace) and x-status are those of parent.openapi.yaml. \"Decision NNNN\" names a record in the Workspaces decision log (https://linear.app/metabase/document/decision-log-6af7826ea1e4). Secrets: this file is the only artifact that carries the workspace user's password. It also carries parent secrets that pass through `details`: an enabled SSH tunnel's credential and `additional-options`. Treat it as a parent secret. Tunnel: the enabled tunnel's credential ships by design (decision 0005), because the sidecar opens the same tunnel. A scoped credential (an API key with the scope `workspace-manager`, or an OAuth token with `mb:workspace-manager`) gets 422 and no file for a workspace that has a database behind an SSH tunnel (#86791, decision 0024). An unscoped admin credential still gets the tunnel secrets. Template forms: the sidecar expands `{{env X}}` in the file at boot. The parent answers 422 instead of emitting a value that contains `{{` or `[[`, so the file it emits has none (#86787). A caller may use template forms in the sections it adds. Sections: the parent emits only the sections below. A caller may add other config.yml sections (settings, ...) before boot. Code: built by enterprise/backend/src/metabase_enterprise/workspaces/config.clj:387, loaded by enterprise/backend/src/metabase_enterprise/advanced_config/file/workspace.clj.",
+  "description": "What GET /api/ee/workspace-manager/{id}/config returns, and what a sidecar loads at boot from MB_CONFIG_FILE_PATH. The terms (parent, sidecar, workspace user, output namespace) and x-status are those of parent.openapi.yaml. \"Decision NNNN\" names a record in the Workspaces decision log (https://linear.app/metabase/document/decision-log-6af7826ea1e4). Secrets: this file is the only artifact that carries the workspace user's password. It also carries parent secrets that pass through `details`: an enabled SSH tunnel's credential and `additional-options`. Treat it as a parent secret. Tunnel: the enabled tunnel's credential ships by design (decision 0005), because the sidecar opens the same tunnel. A scoped credential (an API key with the scope `workspace-manager`, or an OAuth token with `mb:workspace-manager`) gets 422 and no file for a workspace that has a database behind an SSH tunnel (#86791, decision 0024). An unscoped admin credential still gets the tunnel secrets. Template forms: the sidecar expands `{{env X}}` in the file at boot. The parent answers 422 instead of emitting a value that contains `{{` or `[[`, so the file it emits has none (#86787). A caller may use template forms in the sections it adds. Sections: the parent emits only the sections below. A caller may add other config.yml sections (settings, ...) before boot. Code: built by enterprise/backend/src/metabase_enterprise/workspaces/config.clj, loaded by enterprise/backend/src/metabase_enterprise/advanced_config/file/databases.clj.",
   "x-status": "master",
   "type": "object",
   "required": ["version", "config"],
@@ -10,7 +10,7 @@
     "version": { "const": 1 },
     "config": {
       "type": "object",
-      "required": ["databases", "workspace"],
+      "required": ["databases"],
       "properties": {
         "databases": {
           "type": "array",
@@ -22,15 +22,6 @@
               { "$ref": "#/$defs/sampleDatabase" }
             ]
           }
-        },
-        "workspace": { "$ref": "#/$defs/workspaceSection" },
-        "settings": {
-          "type": "object",
-          "x-pr": 86735,
-          "description": "The settings form (#86735). `workspaces-enabled: true` here plus `settings.database-workspace-schema` on each workspace database does what the `workspace` section does. The parent still emits only the `workspace` section; switching it is a later PR, since MB Code checks for that section. No setting records which workspace of which parent the sidecar serves (decision 0034).",
-          "properties": {
-            "workspaces-enabled": { "type": "boolean" }
-          }
         }
       }
     }
@@ -41,16 +32,9 @@
       "required": ["name", "engine", "details"],
       "not": { "anyOf": [ { "required": ["is_stub"] }, { "required": ["is_sample"] } ] },
       "properties": {
-        "name": { "type": "string", "description": "The parent's database name. Key into workspace.databases." },
+        "name": { "type": "string", "description": "The parent's database name." },
         "engine": { "type": "string" },
-        "details": { "$ref": "#/$defs/workspaceDetails" },
-        "settings": {
-          "type": "object",
-          "x-pr": 86735,
-          "properties": {
-            "database-workspace-schema": { "type": "string", "minLength": 1, "description": "The schema this database's transforms write to. The sidecar refuses to boot when this value and the `workspace` section name different schemas for this database; see `workspaceSection`." }
-          }
-        }
+        "details": { "$ref": "#/$defs/workspaceDetails" }
       }
     },
     "workspaceDetails": {
@@ -123,36 +107,6 @@
         "engine": { "const": "h2" },
         "details": { "type": "object", "maxProperties": 0 },
         "is_sample": { "const": true }
-      }
-    },
-    "workspaceSection": {
-      "type": "object",
-      "required": ["name", "databases"],
-      "x-pr": 86735,
-      "description": "Translated at boot into workspaces-enabled plus each database's database-workspace-schema (output.schema); name and input_schemas are accepted and ignored (#86735). The section does not make POST or DELETE /api/ee/workspace-instance/current return 400. Its absence does not turn `workspaces-enabled` off: workspace mode stored by an earlier boot or by POST /current stays, with its remap rows. To stop using an app DB as a sidecar's, start a new Metabase on a new app DB: leaving workspace mode and entering it again is not supported (decision 0035). `MB_WORKSPACES_ENABLED=false` leaves the remap rows. The section carries no id or URL of the parent's workspace (decision 0034). When a database's `settings.database-workspace-schema` and this section's entry for the same database (output.schema) name different schemas, the sidecar refuses to boot and applies nothing from the file. The error is `Database \"<name>\" has two workspace schemas in config.yml: \"<schema>\" in its settings, \"<schema>\" in the workspace section.` The comparison ignores leading and trailing whitespace.",
-      "properties": {
-        "name": { "type": "string", "pattern": "\\S" },
-        "databases": {
-          "type": "object",
-          "minProperties": 1,
-          "description": "Keyed by database name (the sidecar resolves names to ids at boot). Parent database names are not unique: two workspace databases with one name collapse into one entry, and the sidecar updates one database with the other's details. GET /config answers 422 for a workspace with no databases (#87214, decision 0022).",
-          "x-pr": 87214,
-          "additionalProperties": {
-            "type": "object",
-            "required": ["input_schemas", "output"],
-            "properties": {
-              "input_schemas": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
-              "output": {
-                "type": "object",
-                "required": ["schema"],
-                "additionalProperties": false,
-                "properties": {
-                  "schema": { "type": "string" }
-                }
-              }
-            }
-          }
-        }
       }
     }
   }

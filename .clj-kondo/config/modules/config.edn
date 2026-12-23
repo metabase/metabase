@@ -145,8 +145,7 @@
            settings
            users.schema
            util
-           warehouses
-           workspaces}
+           warehouses}
    :model-exports #{:model/Action :model/ImplicitAction :model/QueryAction}
    :model-imports #{:model/Card
                     :model/Collection
@@ -1122,8 +1121,7 @@
            util.classloader
            util.config
            warehouses
-           warehouses.schema
-           workspaces}
+           warehouses.schema}
    :model-imports #{:model/Database :model/Field :model/Table}}
 
   dynamic-goals
@@ -1981,8 +1979,7 @@
            task.history
            tracing
            util
-           warehouses
-           workspaces}
+           warehouses}
    :model-exports #{:model/PersistedInfo}
    :model-imports #{:model/Card :model/Collection :model/Database}}
 
@@ -3557,8 +3554,7 @@
            sync
            util
            warehouses
-           warehouses.schema
-           workspaces}
+           warehouses.schema}
    :model-imports #{:model/Card
                     :model/Database
                     :model/Field
@@ -3726,7 +3722,6 @@
            dependencies
            driver
            events
-           lib
            lib.schema
            models
            permissions
@@ -3776,8 +3771,7 @@
            util
            warehouses
            warehouses.schema
-           warehouses.secrets
-           workspaces}
+           warehouses.secrets}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Database
@@ -3992,8 +3986,7 @@
            sync
            users
            util
-           warehouses
-           enterprise/workspaces}
+           warehouses}
    :model-imports #{:model/ApiKey
                     :model/Database
                     :model/QueryExecution
@@ -5289,7 +5282,6 @@
            cache
            database-routing
            driver
-           events
            lib.metadata
            lib.schema
            models
@@ -5300,11 +5292,9 @@
            sample-data
            settings
            sql-tools
-           transforms
            util
            warehouses
-           warehouses.secrets
-           workspaces}
+           warehouses.secrets}
    :model-exports #{:model/Workspace :model/WorkspaceDatabase}
    :model-imports #{:model/Database
                     :model/Table

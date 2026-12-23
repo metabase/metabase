@@ -1003,12 +1003,18 @@
   (t2/select-fn->fn :database_id :status :model/WorkspaceDatabase :workspace_id ws-id))
 
 (defn- downloaded-config
-  "The downloaded config of `ws-id`, as `{:connections {<db-name> <entry>}, :workspace {<db-name> <entry>}}`."
+  "The databases of the downloaded config of `ws-id`, as `{<db-name> <entry>}`."
   [ws-id]
-  (let [config (:config (yaml/parse-string
-                         (mt/user-http-request :crowberto :get 200 (str "ee/workspace-manager/" ws-id "/config"))))]
-    {:connections (into {} (map (juxt :name #(dissoc % :name))) (:databases config))
-     :workspace   (update-keys (get-in config [:workspace :databases]) name)}))
+  (->> (mt/user-http-request :crowberto :get 200 (str "ee/workspace-manager/" ws-id "/config"))
+       yaml/parse-string
+       :config
+       :databases
+       (into {} (map (juxt :name #(dissoc % :name))))))
+
+(defn- workspace-database-names
+  "The names of the databases of `config` that are not stubs."
+  [config]
+  (into #{} (keep (fn [[db-name entry]] (when-not (or (:is_stub entry) (:is_sample entry)) db-name))) config))
 
 (defn- database-name [db-id]
   (t2/select-one-fn :name :model/Database :id db-id))
@@ -1039,14 +1045,11 @@
                (is (= row1 (workspace-database-row ws-id db1-id))))
              (testing "the config lists both databases, and the first one's entries are unchanged"
                (let [config-after (downloaded-config ws-id)]
-                 (is (= #{db1-name db2-name} (set (keys (:workspace config-after)))))
-                 (is (= (get-in config [:workspace db1-name]) (get-in config-after [:workspace db1-name])))
-                 (is (= (get-in config [:connections db1-name]) (get-in config-after [:connections db1-name])))
-                 (is (=? {:is_stub true} (get-in config [:connections db2-name]))
+                 (is (= #{db1-name db2-name} (workspace-database-names config-after)))
+                 (is (= (get config db1-name) (get config-after db1-name)))
+                 (is (=? {:is_stub true} (get config db2-name))
                      "premise: before the add the second database was a stub")
-                 (is (=? {:details {:user #"user_wsd-\d+"}} (get-in config-after [:connections db2-name])))
-                 (is (not= (get-in config-after [:workspace db1-name :output])
-                           (get-in config-after [:workspace db2-name :output])))))
+                 (is (=? {:details {:user #"user_wsd-\d+"}} (get config-after db2-name)))))
              (testing "a repeated add answers the same workspace and provisions nothing"
                (is (= response (add-database! 200 ws-id db2-id)))
                (is (= [[:init db2-id]] @calls))))))))))
@@ -1182,7 +1185,7 @@
              (remove-database! 204 ws-id db2-id)
              (is (= [:destroy db2-id] (peek @calls)))
              (is (= {db1-id :provisioned} (database-statuses ws-id)))
-             (is (= #{(database-name db1-id)} (set (keys (:workspace (downloaded-config ws-id)))))))))))))
+             (is (= #{(database-name db1-id)} (workspace-database-names (downloaded-config ws-id)))))))))))
 
 (deftest remove-database-test
   (testing "DELETE /:id/database/:database-id tears down one database and leaves the workspace's other database alone"
@@ -1211,10 +1214,9 @@
              (is (= row1 (workspace-database-row ws-id db1-id))))
            (testing "the config no longer lists the removed database, and the other one's entries are unchanged"
              (let [config-after (downloaded-config ws-id)]
-               (is (= #{db1-name} (set (keys (:workspace config-after)))))
-               (is (= (get-in config [:workspace db1-name]) (get-in config-after [:workspace db1-name])))
-               (is (= (get-in config [:connections db1-name]) (get-in config-after [:connections db1-name])))
-               (is (=? {:is_stub true} (get-in config-after [:connections db2-name])))))
+               (is (= #{db1-name} (workspace-database-names config-after)))
+               (is (= (get config db1-name) (get config-after db1-name)))
+               (is (=? {:is_stub true} (get config-after db2-name)))))
            (testing "only the removed database's table remappings are deleted"
              (is (= [db1-id] (t2/select-fn-vec :database_id :model/TableRemapping
                                                :database_id [:in [db1-id db2-id]]))))
@@ -1575,9 +1577,9 @@
                 (mt/user-http-request-full-response
                  :crowberto :get 200 (str "ee/workspace-manager/" ws-id "/config")))))
       (testing "422, not a retryable 409, when an emitted value contains a template form"
-        (t2/update! :model/Workspace :id ws-id {:name "Cfg {{env HOME}}"})
+        (t2/update! :model/Database :id db-id {:details {:host "{{env HOME}}"}})
         (mt/user-http-request :crowberto :get 422 (str "ee/workspace-manager/" ws-id "/config"))
-        (t2/update! :model/Workspace :id ws-id {:name "Cfg WS"}))
+        (t2/update! :model/Database :id db-id {:details {}}))
       (testing "422, not a retryable 409, when only an admin can fix the database's connection settings"
         (t2/update! :model/Database :id db-id {:details {:additional-options "user=parent_admin"}})
         (mt/user-http-request :crowberto :get 422 (str "ee/workspace-manager/" ws-id "/config"))

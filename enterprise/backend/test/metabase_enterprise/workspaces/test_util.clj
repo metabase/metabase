@@ -2,7 +2,7 @@
   "Shared test helpers for the workspaces module."
   (:require
    [metabase-enterprise.workspaces.core :as ws]
-   [metabase-enterprise.workspaces.settings :as ws.settings]
+   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase.driver :as driver]
    [metabase.test :as mt]))
 
@@ -18,11 +18,9 @@
        (catch Throwable _ false)))
 
 (defn with-workspace-db!
-  "Make this instance a workspace in which the Database `db-id` writes to `schema`
-   (its `database-workspace-schema`), run `thunk`, then turn workspace mode off and
-   restore the database's settings. Teardown deletes every `TableRemapping` row."
+  "Run `thunk` with the transforms of the Database `db-id` writing to `schema`. Teardown deletes every
+   `TableRemapping` row."
   [db-id schema thunk]
-  (mt/with-temp-vals-in-db :model/Database db-id {:settings {:database-workspace-schema schema}}
-    (ws.settings/workspaces-enabled! true)
+  (mt/with-dynamic-fn-redefs [ws/db-workspace-namespace #(when (= db-id %) {:schema schema})]
     (try (thunk)
-         (finally (ws/clear-instance-workspace!)))))
+         (finally (table-remapping/delete-all-table-remappings!)))))

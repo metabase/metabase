@@ -14,13 +14,9 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.advanced-config.file.workspace :as advanced-config.file.workspace]
-   [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase-enterprise.workspaces.test-util :as workspaces.tu]
-   [metabase.sql-tools.core :as sql-tools]
-   [metabase.test :as mt]
-   [metabase.util.yaml :as yaml]))
+   [metabase.sql-tools.core :as sql-tools]))
 
 (set! *warn-on-reflection* true)
 
@@ -198,101 +194,50 @@
         (is (re-find #"bigquery-public-data" from-text)
             (str "expected the project as written in FROM; got: " from-text))))))
 
-;;; ----------------- Wire-format -> rewriter end-to-end -----------------
-;;;
-;;; This block closes the loop: it loads each per-driver fixture YAML through the real
-;;; loader (`apply-workspace-section!`), reads the workspace schema via the production
-;;; reader (`db-workspace-namespace`), assembles a remapping the way `add-transform-target-mapping!` would, and runs
-;;; the rewriter against canonical SQL. If any link in the chain breaks
-;;; (loader/atom/reader/spec drift), this test catches it.
-;;;
-;;; Each fixture-row pairs the per-driver YAML with: a representative
-;;; canonical SQL (Metabase-shaped emission for the input table), the
-;;; from-side `::table-spec` of the source, and per-driver assertions on the rewritten SQL.
-
-(defn- load-fixture-section [driver-kw]
-  (-> (str "metabase_enterprise/workspaces/resources/workspace_config_" (name driver-kw) ".yml")
-      io/resource slurp yaml/parse-string :config :workspace))
-
-(defn- fixture-wsd
-  "Pull the single workspace-database entry from a fixture: returns
-   `[<db-name-string>, <wsd-config-map>]` where wsd-config has `:input_schemas`
-   and `:output`."
-  [section]
-  (let [[db-name-kw wsd] (-> section :databases first)]
-    [(name db-name-kw) wsd]))
-
-(def ^:private fixture-rewriter-test-cases
-  "Per-driver chain test cases. The fixture YAML carries `:input_schemas` and
-   `:output`. Each test case adds the engine + details of the Database, whose
-   catalog `:catalog` is, plus the SQL the QP would emit for a representative
-   source table."
-  [{:fixture-driver :postgres
-    :driver         :postgres
-    :engine         :postgres
-    :details        {}
+(def ^:private rewriter-test-cases
+  "For each driver, SQL that reads the table `:source-table` of the schema `:input-schema`, as the query processor
+  writes it. `:catalog` is the catalog that the SQL names, if any."
+  [{:driver         :postgres
+    :input-schema   "public"
     :source-table   "orders"
     :canonical-sql  "SELECT \"public\".\"orders\".\"id\" FROM \"public\".\"orders\""}
-   {:fixture-driver :clickhouse
-    :driver         :clickhouse
-    :engine         :clickhouse
-    :details        {}
+   {:driver         :clickhouse
+    :input-schema   "prod_events"
     :source-table   "events"
     :canonical-sql  "SELECT `prod_events`.`events`.`tag` FROM `prod_events`.`events`"}
-   {:fixture-driver :sqlserver
-    :driver         :sqlserver
-    :engine         :sqlserver
-    :details        {:db "AnalyticsDB"}
+   {:driver         :sqlserver
+    :input-schema   "dbo"
     :catalog        "AnalyticsDB"
     :source-table   "orders"
     :canonical-sql  "SELECT [AnalyticsDB].[dbo].[orders].[id] FROM [AnalyticsDB].[dbo].[orders]"}
-   {:fixture-driver :bigquery
-    :driver         :bigquery-cloud-sdk
-    :engine         :bigquery-cloud-sdk
-    :details        {:project-id "metabase-prod"}
+   {:driver         :bigquery-cloud-sdk
+    :input-schema   "core"
     :catalog        "metabase-prod"
     :source-table   "orders"
     :canonical-sql  "SELECT `metabase-prod.core.orders`.`id` FROM `metabase-prod.core.orders`"}])
 
-(deftest per-driver-fixture-rewriter-chain-test
-  (testing "Each per-driver fixture YAML loads, sets up a TableRemapping, and the rewriter swaps slots correctly"
-    (doseq [{:keys [fixture-driver driver engine details catalog source-table canonical-sql]}
-            fixture-rewriter-test-cases
+(deftest rewriter-swaps-schema-and-table-per-driver-test
+  (testing "the rewriter replaces the schema of the source table with the workspace schema"
+    (doseq [{:keys [driver catalog input-schema source-table canonical-sql]} rewriter-test-cases
             :when (workspaces.tu/driver-loadable? driver)]
-      (testing (str fixture-driver " fixture -> rewriter chain")
-        (let [section          (load-fixture-section fixture-driver)
-              [db-name wsd]    (fixture-wsd section)
-              first-input      (first (:input_schemas wsd))
-              expected-schema  (:schema (:output wsd))
-              from-spec        {:schema first-input :table source-table}]
-          (mt/with-empty-h2-app-db!
-            (mt/with-temp [:model/Database {db-id :id} {:name db-name :engine engine :details details}]
-              (mt/with-premium-features #{:workspaces}
-                (try
-                  ;; 1. Load through the production loader. Sets the workspace settings.
-                  (advanced-config.file.workspace/apply-workspace-section! section)
-                  ;; 2. Read the schema via the production reader.
-                  (let [ws-schema  (:schema (ws/db-workspace-namespace db-id))
-                        to-spec    (assoc from-spec :schema ws-schema)
-                        {:keys [tables rewritten]} (rewrite-and-parse
-                                                    driver canonical-sql
-                                                    {(ws.table-remapping/prune-no-level from-spec)
-                                                     (ws.table-remapping/prune-no-level to-spec)})]
-                    (testing "db-workspace-namespace matches the fixture's :output"
-                      (is (= expected-schema ws-schema)))
-                    (testing "rewritten SQL parses to the workspace :schema slot"
-                      (is (contains? tables {:schema expected-schema :table source-table})
-                          (str "expected {:schema " expected-schema ", :table " source-table
-                               "} in parsed tables; got: " tables
-                               "\n  rewritten SQL: " rewritten)))
-                    (testing "rewritten SQL no longer references the canonical schema"
-                      (is (not-any? #(= (:schema %) first-input) tables)
-                          (str "expected canonical schema " (pr-str first-input)
-                               " gone from parsed refs; got: " tables)))
-                    (when catalog
-                      (let [from-text (str (re-find #"(?i)\bFROM\b.*$" rewritten))]
-                        (testing "rewritten FROM clause keeps the catalog"
-                          (is (re-find (re-pattern (java.util.regex.Pattern/quote catalog)) from-text)
-                              (str "expected " (pr-str catalog) " in FROM; got: " from-text))))))
-                  (finally
-                    (ws/clear-instance-workspace!)))))))))))
+      (testing driver
+        (let [from-spec {:schema input-schema :table source-table}
+              to-spec   {:schema "ws_alice" :table source-table}
+              {:keys [tables rewritten]} (rewrite-and-parse
+                                          driver canonical-sql
+                                          {(ws.table-remapping/prune-no-level from-spec)
+                                           (ws.table-remapping/prune-no-level to-spec)})]
+          (testing "rewritten SQL parses to the workspace :schema slot"
+            (is (contains? tables {:schema "ws_alice" :table source-table})
+                (str "expected {:schema ws_alice, :table " source-table
+                     "} in parsed tables; got: " tables
+                     "\n  rewritten SQL: " rewritten)))
+          (testing "rewritten SQL no longer references the canonical schema"
+            (is (not-any? #(= (:schema %) input-schema) tables)
+                (str "expected canonical schema " (pr-str input-schema)
+                     " gone from parsed refs; got: " tables)))
+          (when catalog
+            (let [from-text (str (re-find #"(?i)\bFROM\b.*$" rewritten))]
+              (testing "rewritten FROM clause keeps the catalog"
+                (is (re-find (re-pattern (java.util.regex.Pattern/quote catalog)) from-text)
+                    (str "expected " (pr-str catalog) " in FROM; got: " from-text))))))))))

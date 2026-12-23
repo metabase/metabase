@@ -6666,3 +6666,20 @@
             (liquibase/with-liquibase [liquibase conn]
               (rollback/rollback-to-deployment! conn liquibase boundary)))
           (is (= (if mysql? broken expected) (flags))))))))
+
+(deftest delete-table-remappings-test
+  (testing "w7k2dq delete the table remappings of instances that were a workspace as a whole"
+    (impl/test-migrations ["w7k2dq"] [migrate!]
+      (let [db-id (t2/insert-returning-pk! :metabase_database {:name       "Remapped DB"
+                                                               :engine     "postgres"
+                                                               :created_at [:now]
+                                                               :updated_at [:now]
+                                                               :details    "{}"})]
+        (t2/insert! :table_remapping {:database_id     db-id
+                                      :from_schema     "public"
+                                      :from_table_name "orders"
+                                      :to_schema       "ws"
+                                      :to_table_name   "public__orders"})
+        (migrate!)
+        (is (zero? (t2/count :table_remapping)))
+        (is (t2/exists? :metabase_database :id db-id))))))

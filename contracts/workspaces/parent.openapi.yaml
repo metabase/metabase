@@ -12,14 +12,14 @@ info:
     - Workspace database: one of the parent's Databases, attached to a workspace. For each one the parent creates
       one output namespace and one workspace user in the warehouse.
     - Output namespace: the schema that the workspace user writes to. It is
-      `output_namespace` in this API and `output` in `config.yml`.
+      `output_namespace` in this API.
     - Workspace user: the warehouse login that the parent creates for one workspace database. It reads the input
       schemas. Metabase grants it write privileges only on the output namespace; privileges the warehouse grants
       to PUBLIC still apply (see createWorkspace).
     - Admin login: the parent's warehouse login that runs the provisioning statements.
-    - Sidecar: a second Metabase that connects to the warehouse as the workspace user and runs in workspace mode
-      (see `sidecar.openapi.yaml`). A sidecar is one node on one build with its own app DB. It is started new, put
-      into workspace mode once, and replaced, not upgraded (decisions 0027, 0031, 0035).
+    - Sidecar: a second Metabase that connects to the warehouse as the workspace user
+      (see `sidecar.openapi.yaml`). A sidecar is one node on one build with its own app DB. It is started new and
+      replaced, not upgraded (decisions 0027, 0031).
 
     Decisions. "Decision NNNN" names a record in the Workspaces decision log, a Linear document
     (https://linear.app/metabase/document/decision-log-6af7826ea1e4). Reading it needs access to Metabase's Linear.

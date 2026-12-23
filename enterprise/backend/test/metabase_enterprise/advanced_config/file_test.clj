@@ -236,3 +236,15 @@
             (is (= [:settings
                     :users]
                    @initialized-sections))))))))
+
+(deftest non-settings-sections-require-premium-token-test
+  (testing "a section other than :settings needs the :config-text-file token"
+    (mt/with-empty-h2-app-db!
+      (mt/with-premium-features #{}
+        (is (thrown-with-msg?
+             clojure.lang.ExceptionInfo
+             #"Premium token with the :config-text-file feature"
+             (advanced-config.file/initialize!
+              {:version 1
+               :config  {:users [{:first_name "X" :last_name "Y"
+                                  :email "x@example.com" :password "pw"}]}})))))))
