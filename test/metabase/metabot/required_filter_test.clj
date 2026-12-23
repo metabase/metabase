@@ -258,15 +258,17 @@
    past-30-days
    (fn [segment-id]
      (testing "get_fields shows the rule"
-       (is (=? {:note            #(str/starts-with? % (str "Queries on this table must have a filter in the first "
-                                                           "stage. It can be on any column. The preferred column is "
+       (is (=? {:note            #(str/starts-with? % (str "Queries on this table must have a filter or segment in "
+                                                           "the first stage. A filter can be on any column. The "
+                                                           "preferred column is "
                                                            "\"Created At\" (id " (mt/id :orders :created_at) "). New "
                                                            "queries on this table start with the default filter "
                                                            "\"Created At is in the previous 30 days\": add it, and "
                                                            "leave it out only when the user asks for other rows. The "
-                                                           "query-building tools add it only when the first stage "
-                                                           "has no filter or segment, and the query of a saved "
-                                                           "question must contain a filter."))
+                                                           "query-building tools add it back when the first stage "
+                                                           "has no filter or segment, so a query for all rows needs "
+                                                           "another filter. The query of a saved question must "
+                                                           "contain a filter or segment."))
                 :required_filter {:field_id       (mt/id :orders :created_at)
                                   :field_name     "CREATED_AT"
                                   :default_filter "Created At is in the previous 30 days"}
@@ -289,9 +291,9 @@
   (do-with-orders-rule!
    nil
    (fn [_segment-id]
-     (testing "with no default value the note says that the tools add no filter"
+     (testing "with no default value the note says that the tools add no filter, and that the segment is enough"
        (is (str/includes? (:note (:new_query_rule (get-fields! (mt/id :orders))))
-                          "The query-building tools add no filter, so add one yourself."))))))
+                          "The query-building tools add no filter, so add the segment below or another filter."))))))
 
 (deftest ^:synchronized mcp-default-segment-id-test
   (do-with-orders-rule!

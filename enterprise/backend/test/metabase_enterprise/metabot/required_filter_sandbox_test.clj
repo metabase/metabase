@@ -61,11 +61,11 @@
                            :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
                            :default_segment_id       segment-id})
         (let [rule (fn [segment-ref]
-                     {:note            (str "Queries on this table must have a filter in the first stage. It can "
-                                            "be on any column. The query-building tools add no filter, so add one "
-                                            "yourself. New queries on this table start with the segment \"Big "
-                                            "orders\" (" segment-ref "): add it, and leave it out only when the user "
-                                            "asks for all rows.")
+                     {:note            (str "Queries on this table must have a filter or segment in the first stage. A "
+                                            "filter can be on any column. The query-building tools add no filter, so "
+                                            "add the segment below or another filter. New queries on this table start "
+                                            "with the segment \"Big orders\" (" segment-ref "): add it, and leave it "
+                                            "out only when the user asks for all rows.")
                       :default_segment {:id segment-id :name "Big orders"}})]
           (testing "Metabot Table details name no part of the required filter, and keep the segment"
             (is (= (rule (str "portable_entity_id " entity-id))
@@ -75,8 +75,8 @@
             (is (= (rule (str "id " segment-id)) (get-fields-rule)))))
         (set-orders-rule! {:default_segment_id nil})
         (testing "MCP get_fields tell of a required field that the sandbox hides on a Table with no default segment"
-          (is (= {:note (str "Queries on this table must have a filter in the first stage. It can be on any column. "
-                             "The query-building tools add no filter, so add one yourself.")}
+          (is (= {:note (str "Queries on this table must have a filter or segment in the first stage. A filter can be "
+                             "on any column. The query-building tools add no filter, so add one yourself.")}
                  (get-fields-rule))))
         (set-orders-rule! {:required_filter_field_id (mt/id :orders :total)
                            :required_filter_default  nil
