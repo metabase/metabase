@@ -20,6 +20,22 @@
   ;; parallel tests apart without shared state.
   {:app-db-id (- (inc (rand-int Integer/MAX_VALUE))), :engine "appdb"})
 
+(defn- result-or-error-type
+  "The result of `thunk`, or the `:type` of the exception it throws."
+  [thunk]
+  (try
+    (thunk)
+    (catch Exception e
+      (:type (ex-data e)))))
+
+(defn- capture-timers
+  "A replacement for `schedule!` that adds each callback to `callbacks`, for the test to call.
+  The first is the timeout."
+  [callbacks]
+  (fn [_ms f]
+    (swap! callbacks conj f)
+    nil))
+
 (deftest ^:parallel synchronous-run-and-disabled-deadline-test
   (mt/with-dynamic-fn-redefs [search.settings/search-reindex-timeout-minutes (constantly 0)]
     (let [options jdbc.options/*options*
@@ -41,7 +57,7 @@
 (deftest ^:parallel completion-cancels-late-interruption-test
   (let [callbacks (atom [])]
     (mt/with-dynamic-fn-redefs [search.settings/search-reindex-timeout-minutes (constantly 60)
-                                search.deadline/schedule! (fn [_ f] (swap! callbacks conj f) nil)]
+                                search.deadline/schedule! (capture-timers callbacks)]
       (is (= :finished (search.deadline/do-with-run (identity-key) (constantly :finished)))))
     (doseq [callback @callbacks] (callback))
     (is (false? (.isInterrupted (Thread/currentThread))))))
@@ -54,11 +70,8 @@
                                 search.deadline/report! (fn [& _])
                                 search.deadline/schedule! (fn [ms f] (schedule (if (= ms 3600000) 50 1000) f))]
       (is (= ::search.deadline/exceeded
-             (:type
-              (ex-data
-               (try
-                 (search.deadline/do-with-run identity #(.await (CountDownLatch. 1) 5 TimeUnit/SECONDS))
-                 (catch Exception e e))))))
+             (result-or-error-type
+              #(search.deadline/do-with-run identity (fn [] (.await (CountDownLatch. 1) 5 TimeUnit/SECONDS))))))
       (is (false? (.isInterrupted (Thread/currentThread))))
       (is (= :next (search.deadline/do-with-run identity (constantly :next)))))))
 
@@ -69,17 +82,14 @@
       (mt/with-dynamic-fn-redefs [search.settings/search-reindex-timeout-minutes (constantly 60)
                                   mdb/db-type        (constantly :h2)
                                   search.deadline/report!   (fn [_ event] (swap! events conj event))
-                                  search.deadline/schedule! (fn [_ f] (swap! callbacks conj f) nil)]
+                                  search.deadline/schedule! (capture-timers callbacks)]
         (is (= ::search.deadline/exceeded
-               (:type
-                (ex-data
-                 (try
-                   (search.deadline/do-with-run (identity-key)
-                                                (fn []
-                                                  ((first @callbacks))
-                                                  (is (false? (.isInterrupted (Thread/currentThread))))
-                                                  (search.deadline/check!)))
-                   (catch Exception e e))))))
+               (result-or-error-type
+                #(search.deadline/do-with-run (identity-key)
+                                              (fn []
+                                                ((first @callbacks))
+                                                (is (false? (.isInterrupted (Thread/currentThread))))
+                                                (search.deadline/check!))))))
         (is (= [:timeout] @events))))))
 
 (deftest ^:parallel deadline-check-error-is-not-wrapped-test
@@ -91,7 +101,7 @@
           (mt/with-dynamic-fn-redefs [search.settings/search-reindex-timeout-minutes (constantly 60)
                                       search.deadline/interrupt-worker? (constantly false)
                                       search.deadline/report! (fn [& _])
-                                      search.deadline/schedule! (fn [_ f] (swap! callbacks conj f) nil)]
+                                      search.deadline/schedule! (capture-timers callbacks)]
             (let [e (try
                       (search.deadline/do-with-run (identity-key) (fn [] ((first @callbacks)) (fail)))
                       (catch Exception e e))]
@@ -103,7 +113,7 @@
     (mt/with-dynamic-fn-redefs [search.settings/search-reindex-timeout-minutes (constantly 60)
                                 mdb/db-type (constantly :h2)
                                 search.deadline/report! (fn [& _])
-                                search.deadline/schedule! (fn [_ f] (swap! callbacks conj f) nil)]
+                                search.deadline/schedule! (capture-timers callbacks)]
       (try
         (search.deadline/do-with-run (identity-key) (fn []
                                                       ((first @callbacks))
@@ -131,7 +141,9 @@
         started  (promise)
         schedule (dynamic-redefs/original-fn #'search.deadline/schedule!)]
     (mt/with-dynamic-fn-redefs [search.settings/search-reindex-timeout-minutes (constantly 60)
-                                search.deadline/report! (fn [_ event] (when (= event :worker-stuck) (deliver stuck true)))
+                                search.deadline/report! (fn [_ event]
+                                                          (when (= event :worker-stuck)
+                                                            (deliver stuck true)))
                                 search.deadline/schedule! (fn [ms f] (schedule (if (= ms 3600000) 50 100) f))]
       (let [worker (future
                      (try
@@ -162,7 +174,7 @@
       (let [callbacks (atom [])
             events    (atom [])]
         (mt/with-dynamic-fn-redefs [search.settings/search-reindex-timeout-minutes (constantly 60)
-                                    search.deadline/schedule! (fn [_ f] (swap! callbacks conj f) nil)
+                                    search.deadline/schedule! (capture-timers callbacks)
                                     search.deadline/report!   (fn [_ event] (swap! events conj event))]
           (try
             (is (= :cleaned
