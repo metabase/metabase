@@ -267,6 +267,40 @@ describe("command palette", () => {
     });
   });
 
+  it("should link to the API documentation and to MCP settings instead of searching the docs", () => {
+    cy.visit("/");
+    H.openCommandPalette();
+
+    cy.log("there is no documentation search section");
+    H.commandPaletteInput().type("kittens");
+    H.commandPalette().findByText("No results for “kittens”").should("exist");
+    H.commandPalette().findByText("Metabase documentation").should("not.exist");
+
+    cy.log("'api' links to the instance's API documentation");
+    H.commandPaletteInput().clear().type("api");
+    H.commandPaletteAction("API documentation")
+      .findByRole("link")
+      .should("have.attr", "href", `${Cypress.config("baseUrl")}/api/docs/`)
+      .and("have.attr", "target", "_blank");
+
+    cy.log("'mcp' links to the MCP settings page");
+    H.commandPaletteInput().clear().type("mcp");
+    H.commandPaletteAction("AI - MCP").click();
+    cy.location("pathname").should("eq", "/admin/metabot/mcp");
+    cy.findByLabelText("MCP server").should("exist");
+
+    cy.log("non-admins get the API documentation but not the MCP settings");
+    cy.signInAsNormalUser();
+    cy.visit("/");
+    H.commandPaletteButton().should("be.visible");
+    H.openCommandPalette();
+    H.commandPaletteInput().type("api");
+    H.commandPaletteAction("API documentation").should("be.visible");
+    H.commandPaletteInput().clear().type("mcp");
+    H.commandPalette().findByText("No results for “mcp”").should("exist");
+    H.commandPaletteAction("AI - MCP").should("not.exist");
+  });
+
   it("should not be accessible when doing full app embedding", () => {
     H.visitFullAppEmbeddingUrl({
       url: "/",
