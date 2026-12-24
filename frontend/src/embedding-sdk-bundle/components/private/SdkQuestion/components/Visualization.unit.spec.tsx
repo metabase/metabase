@@ -1,6 +1,7 @@
 import { screen } from "__support__/ui";
 import type Question from "metabase-lib/v1/Question";
 import type { Dataset } from "metabase-types/api";
+import { createMockColumn, createMockDataset } from "metabase-types/api/mocks";
 
 import {
   LocaleReadyMarker,
@@ -50,6 +51,27 @@ describe("QuestionVisualization required filter handling", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/To run your code/)).not.toBeInTheDocument();
     expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+  });
+
+  it("hides stale results from a previous query when the current question violates a required filter", async () => {
+    const { violatedQuestion } = createRequiredFilterQuestions();
+    const staleResult = createMockDataset({
+      data: {
+        cols: [createMockColumn({ name: "STALE_COL", display_name: "Stale" })],
+        rows: [["stale-row-value"]],
+      },
+    });
+    setup({
+      question: violatedQuestion,
+      queryResults: [staleResult],
+    });
+
+    expect(
+      await screen.findByText(
+        "Add a filter on Created At to run this question",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("stale-row-value")).not.toBeInTheDocument();
   });
 
   it("skips the required-filter empty state for guest embeds", async () => {

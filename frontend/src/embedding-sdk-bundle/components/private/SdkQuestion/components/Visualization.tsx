@@ -69,7 +69,15 @@ export const QuestionVisualization = ({
     }
   }, [display, onVisualizationChange]);
 
-  const [result] = queryResults ?? [];
+  const requiredFilterViolation = useMemo(
+    () =>
+      !isGuestEmbed && question
+        ? getRequiredFilterState(question, originalQuestion).violation
+        : null,
+    [isGuestEmbed, question, originalQuestion],
+  );
+
+  const [result] = requiredFilterViolation ? [] : (queryResults ?? []);
   const card = question?.card();
 
   const untranslatedRawSeries = useMemo(
@@ -79,14 +87,6 @@ export const QuestionVisualization = ({
 
   const rawSeries = PLUGIN_CONTENT_TRANSLATION.useTranslateSeries(
     untranslatedRawSeries,
-  );
-
-  const requiredFilterViolation = useMemo(
-    () =>
-      !isGuestEmbed && question
-        ? getRequiredFilterState(question, originalQuestion).violation
-        : null,
-    [isGuestEmbed, question, originalQuestion],
   );
 
   // When visualizing a question for the first time, there is no query result yet.
@@ -128,10 +128,7 @@ export const QuestionVisualization = ({
         hasColumnReordering
         emptyStateMessage={
           requiredFilterViolation
-            ? // Keep SDK embeds plain text; some embeds hide query editing
-              // intentionally, so interactive SDK prompting needs a separate
-              // product decision.
-              c("{0} is a column name")
+            ? c("{0} is a column name")
                 .t`Add a filter on ${getRequiredColumnName(question.query(), requiredFilterViolation)} to run this question`
             : undefined
         }

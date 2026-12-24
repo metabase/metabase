@@ -130,6 +130,7 @@ export const SdkQuestionDefaultView = ({
       getRequiredFilterState(question, originalQuestion).violation != null,
     [isGuestEmbed, question, originalQuestion],
   );
+  const hasQueryResults = Boolean(queryResults) && !hasRequiredFilterViolation;
 
   // When visualizing a question for the first time, there is no query result yet.
   const isQueryResultLoading =
@@ -249,7 +250,7 @@ export const SdkQuestionDefaultView = ({
                 </PopoverBackButton>
               ) : (
                 <>
-                  {queryResults && withChartTypeSelector && (
+                  {hasQueryResults && withChartTypeSelector && (
                     <>
                       <Button.Group>
                         <ChartTypeDropdown />
@@ -279,7 +280,7 @@ export const SdkQuestionDefaultView = ({
               )}
             </RenderIfHasContent>
             <RenderIfHasContent component={Group} gap="sm" ml="auto">
-              {queryResults && !isEditorOpen && !isMobile && (
+              {hasQueryResults && !isEditorOpen && !isMobile && (
                 <>
                   <DownloadWidgetDropdown />
                   <QuestionAlertsButton />
