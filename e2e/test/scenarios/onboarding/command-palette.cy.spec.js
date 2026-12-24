@@ -269,6 +269,8 @@ describe("command palette", () => {
 
   it("should link to the API documentation and to MCP settings instead of searching the docs", () => {
     cy.visit("/");
+    // The keybinding does nothing until the shell that hosts the palette is up.
+    H.commandPaletteButton().should("be.visible");
     H.openCommandPalette();
 
     cy.log("there is no documentation search section");
