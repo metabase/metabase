@@ -41,6 +41,13 @@
       <AppenderRef ref="File"/>
     </Logger>
 
+    <!-- Selection decisions must be visible even when a shard succeeds and CI does not upload the test log. -->
+    <Logger name="metabase.test-runner" level="INFO">
+      <AppenderRef ref="ConsoleRaw">
+        <RegexFilter regex="Backend test selection (evidence|decision):.*" onMatch="ACCEPT" onMismatch="DENY"/>
+      </AppenderRef>
+    </Logger>
+
     <!-- The SQL parsing corpus tests log their counts rather than asserting on all of them, and run only from a
          private CI job, which reads them from the console. Named for test/metabase/sql_parsing/corpus_test.clj. -->
     <Logger name="metabase.sql-parsing.corpus-test" level="INFO" additivity="false">

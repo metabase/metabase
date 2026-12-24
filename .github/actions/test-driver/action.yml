@@ -70,6 +70,9 @@ outputs:
   test-outcome:
     description: "The outcome of the test run (success, failure, cancelled, skipped)"
     value: ${{ steps.run-test.outcome }}
+  incomplete:
+    description: "Whether the test run exited before writing all expected Hawk summaries"
+    value: ${{ steps.run-test.outputs.incomplete }}
 
 runs:
   using: "composite"

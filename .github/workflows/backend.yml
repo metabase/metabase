@@ -8,6 +8,21 @@ on:
         required: false
         type: string
         default: ""
+      backend-selection-base:
+        type: string
+        default: ""
+      backend-selection-id:
+        type: string
+        default: ""
+      backend-selection-digest:
+        type: string
+        default: ""
+      backend-shadow-base:
+        type: string
+        default: ""
+      backend-shadow-capture:
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-backend
@@ -272,6 +287,10 @@ jobs:
       __ADDITIONAL_EXCLUDED_TAG__: ':mb/old-migrations-test'
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Record shadow job start time
+        if: ${{ !cancelled() && inputs.backend-shadow-capture && github.run_attempt == '1' && !github.event.inputs.tests }}
+        continue-on-error: true
+        run: echo "BACKEND_SHADOW_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
         with:
@@ -317,6 +336,24 @@ jobs:
           pattern: failed-tests-be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}-attempt-${{ env.RERUN_PREV_ATTEMPT }}
           path: target
 
+      - name: Prepare backend selection download
+        id: prepare-selection
+        if: ${{ github.run_attempt == '1' && needs.gate.outputs.verdict == 'defer' && !github.event.inputs.tests && inputs.backend-selection-base != '' }}
+        continue-on-error: true
+        run: bash .github/scripts/backend-test-selection.sh prepare
+        env:
+          BACKEND_SELECTION_ID: ${{ inputs.backend-selection-id }}
+          BACKEND_SELECTION_DIGEST: ${{ inputs.backend-selection-digest }}
+      - name: Download backend selection
+        id: download-selection
+        if: ${{ steps.prepare-selection.outcome == 'success' && steps.prepare-selection.outputs.directory != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ inputs.backend-selection-id }}
+          path: ${{ steps.prepare-selection.outputs.directory }}
+
       - name: "Test Java ${{ matrix.java-version }} ${{ matrix.job.name }}"
         id: run-java-tests
         # The stored failures already reflect this job's tags and partition.
@@ -343,6 +380,8 @@ jobs:
             failed_tests=$(cat target/failed-tests)
             echo "Granular rerun of previously-failed tests: $failed_tests"
             test_args=(:only "$failed_tests")
+          elif [ "${{ github.run_attempt }}" = "1" ] && [ "$SELECTION_DOWNLOADED" = "true" ]; then
+            test_args+=(:backend-test-selection true)
           fi
           clojure "-X:$aliases" "${test_args[@]}" || rc=$?
           if [ "$rc" -ne 0 ] && [ ! -f target/junit/mb_hawk_summary.json ]; then
@@ -360,8 +399,19 @@ jobs:
           # nothing.
           PROFILE_TESTS: ${{ github.event_name == 'workflow_dispatch' }}
           ONLY_TESTS: ${{ github.event.inputs.tests }}
+          SELECTION_DOWNLOADED: ${{ steps.download-selection.outcome == 'success' }}
+          BACKEND_SELECTION_DIR: ${{ steps.prepare-selection.outputs.directory }}
+          BACKEND_SELECTION_BASE: ${{ inputs.backend-selection-base }}
+          BACKEND_SELECTION_DIGEST: ${{ inputs.backend-selection-digest }}
+          BACKEND_SHADOW_DISCOVERY_OUT: ${{ inputs.backend-shadow-capture && github.run_attempt == '1' && !github.event.inputs.tests && format('{0}/backend-shadow/discovered.txt', runner.temp) || '' }}
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true
+
+      - name: Verify backend selection completion
+        if: ${{ steps.download-selection.outcome == 'success' && steps.run-java-tests.outcome == 'success' }}
+        run: bash .github/scripts/backend-test-selection.sh check
+        env:
+          BACKEND_SELECTION_DIR: ${{ steps.prepare-selection.outputs.directory }}
 
       - name: Collect profile
         if: ${{ !cancelled() }}
@@ -405,6 +455,8 @@ jobs:
         continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' && steps.run-java-tests.outputs.incomplete != 'true' }}
         timeout-minutes: 3
         uses: ./.github/actions/quarantine-gate
+        env:
+          CI_CONDUCTOR_QUARANTINE_REPORT_PATH: ${{ inputs.backend-shadow-capture && github.run_attempt == '1' && !github.event.inputs.tests && format('{0}/backend-shadow/quarantine.json', runner.temp) || '' }}
         with:
           adapter: backend
           test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
@@ -429,6 +481,24 @@ jobs:
           name: test-logs-${{ matrix.java-version }}-${{ matrix.job.edition }}-${{ github.job }}-${{ matrix.job.test-group-name }}
           path: logs/test-log.json
           retention-days: 1
+
+      - name: Collect and upload shadow shard evidence
+        if: ${{ !cancelled() && inputs.backend-shadow-capture && github.run_attempt == '1' && !github.event.inputs.tests }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/collect-backend-shadow
+        with:
+          shadow-base: ${{ inputs.backend-shadow-base }}
+          suite: backend
+          version: java-${{ matrix.java-version }}
+          shard: ${{ matrix.job.test-group-name }}
+          job-name: Java ${{ matrix.java-version }} ${{ matrix.job.name }}
+          test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
+          test-outcome: ${{ steps.run-java-tests.outcome }}
+          incomplete: ${{ steps.run-java-tests.outputs.incomplete }}
+          enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
+          job-timeout-minutes: "40"
+          artifact-shard-key: ${{ matrix.job.test-group-name }}
 
   # checks that all the namespaces we actually ship can be compiled, without any dependencies that we don't ship (such
   # as `:dev` dependencies). See #27009 for more context.
