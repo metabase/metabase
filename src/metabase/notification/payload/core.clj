@@ -202,4 +202,5 @@
   {:empty         (deferred-tru "No results")
    :archived      (deferred-tru "Archived")
    :goal-not-met  (deferred-tru "Goal not met")
+   :no-access     (deferred-tru "The creator cannot read the dashboard")
    :no-recipients (deferred-tru "No recipients")})

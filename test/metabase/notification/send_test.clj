@@ -20,6 +20,7 @@
    [metabase.notification.settings :as notification.settings]
    [metabase.notification.task.send :as notification.task.send]
    [metabase.notification.test-util :as notification.tu]
+   [metabase.permissions.core :as perms]
    [metabase.task-history.core :as task-history]
    [metabase.task-history.models.task-run :as task-run]
    [metabase.test :as mt]
@@ -1401,6 +1402,23 @@
                     (is (=? {:status :success} (latest-task-history-entry "notification-send" (:id n))))
                     (is (prometheus-test/approx= (inc (or ok-before 0))
                                                  (mt/metric-value system :metabase-notification/send-ok metric-label)))))))))))))
+
+;; A dashboard's name, description and text go into the email as they are; only its cards run as the creator.
+(deftest send-dashboard-notification-the-creator-cannot-read-is-skipped-test
+  (testing "a subscription whose creator lost access to the dashboard's collection sends nothing, until access returns"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (notification.tu/with-notification-testing-setup!
+        (mt/with-temp [:model/Collection {collection-id :id} {}]
+          (notification.tu/with-dashboard-notification
+            [n {:dashboard    {:collection_id collection-id}
+                :card         {:collection_id collection-id}
+                :notification {:creator_id (mt/user->id :rasta)}
+                :handlers     [(email-handler [(mt/user->id :rasta)])]}]
+            (let [send! #(select-keys (send-stored-counting-executions! (:id n)) [:result :messages])]
+              (is (=? {:result {:status :skipped :skip_reason "The creator cannot read the dashboard"} :messages empty?}
+                      (send!)))
+              (perms/grant-collection-read-permissions! (perms/all-users-group) collection-id)
+              (is (= #{"rasta@metabase.com"} (sent-email-recipients (:messages (send!))))))))))))
 
 (deftest send-notification-with-a-deliverable-recipient-sends-test
   (testing "a notification with a deactivated user and a valid address still runs and sends to the address"
