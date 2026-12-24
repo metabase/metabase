@@ -18,6 +18,7 @@ import {
 import {
   createProductsQuery,
   getEditorValue,
+  getEditorView,
   pressKey,
 } from "metabase/querying/components/expressions/ExpressionWidget/tests/setup";
 import { defer } from "metabase/utils/promise";
@@ -275,7 +276,7 @@ describe("Notebook > custom column editor > unsent Ask AI prompt", () => {
     return screen.getByRole("textbox", { name: "Prompt for AI" });
   }
 
-  it("asks before the open pill or Escape drops an unsent prompt, and keeps it on Keep editing", async () => {
+  it("asks before the open pill or Escape drops an unsent prompt, and keeps it with the focus on Keep editing", async () => {
     const { updateQuestion } = await setup({
       query: createProductsQueryWithDiscount(),
       isNewColumn: false,
@@ -288,6 +289,7 @@ describe("Notebook > custom column editor > unsent Ask AI prompt", () => {
       await screen.findByRole("button", { name: "Keep editing" }),
     );
     expect(getPromptInput()).toHaveValue("round it");
+    await waitFor(() => expect(getPromptInput()).toHaveFocus());
 
     await userEvent.click(
       screen.getByRole("radio", { name: "Write an expression" }),
@@ -332,6 +334,22 @@ describe("Notebook > custom column editor > unsent Ask AI prompt", () => {
     );
     expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
     expect(updateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("gives the focus to the formula on Keep editing when an answer replaces the focused control while the dialog is open", async () => {
+    const { answer } = await setup({
+      query: createProductsQueryWithDiscount(),
+      isNewColumn: false,
+    });
+    await openDiscountedPrice();
+    await sendPrompt("keep the discount");
+
+    await userEvent.click(getPill());
+    await screen.findByRole("button", { name: "Keep editing" });
+    await answer({ status: "generated", expression: "[Price] * 0.9" });
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+
+    await waitFor(() => expect(getEditorView().contentDOM).toHaveFocus());
   });
 
   it("closes on Escape without asking when only an answered prompt is left, and keeps Run available", async () => {

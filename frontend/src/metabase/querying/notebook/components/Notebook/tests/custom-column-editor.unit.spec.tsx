@@ -435,7 +435,7 @@ describe("Notebook > custom column editor", () => {
     ).toBeInTheDocument();
   });
 
-  it("should ask before discarding a changed draft on Escape", async () => {
+  it("should ask before discarding a changed draft on Escape, and give the focus back to the formula when the user keeps editing", async () => {
     setup();
 
     const input = await openNewColumn();
@@ -449,8 +449,16 @@ describe("Notebook > custom column editor", () => {
       within(modal).getByRole("button", { name: "Keep editing" }),
     );
     expect(input).toHaveValue("[Subtotal] + 1");
+    await waitFor(() => expect(input).toHaveFocus());
 
-    await userEvent.click(input);
+    await userEvent.keyboard("{Escape}");
+    await screen.findByRole("dialog", { name: CLOSE_MODAL_TITLE });
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument(),
+    );
+    await waitFor(() => expect(input).toHaveFocus());
+
     await userEvent.keyboard("{Escape}");
     await userEvent.click(
       await screen.findByRole("button", { name: "Discard changes" }),

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type FocusEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import {
@@ -7,6 +14,7 @@ import {
   type FormulaDraftQuery,
   useFormulaDraft,
 } from "metabase/querying/components/expressions/FormulaDraftEditor";
+import { Box } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
 import type { NotebookStepDraftPreview } from "../../types";
@@ -15,6 +23,8 @@ import { useNotebookEditor } from "../NotebookEditorProvider";
 import { useAiFormulaGeneration } from "./use-ai-formula-generation";
 
 type FormulaDraftOptions = Parameters<typeof useFormulaDraft>[0];
+
+const EDITOR_INPUT_SELECTOR = "textarea, [contenteditable='true']";
 
 export type InlineExpressionEditorProps = {
   query: Lib.Query;
@@ -53,8 +63,14 @@ export function InlineExpressionEditor({
   updateQuery,
   onDraftNameChange,
 }: InlineExpressionEditorProps) {
-  const { closeEditor, runAfterDiscard, setIsDirty, sidePanelContainer } =
-    useNotebookEditor();
+  const {
+    activeEditor,
+    focusRequest,
+    closeEditor,
+    runAfterDiscard,
+    setIsDirty,
+    sidePanelContainer,
+  } = useNotebookEditor();
   const databaseId = Lib.databaseID(query);
   const { data: database } = useGetDatabaseQuery(
     databaseId != null ? { id: databaseId } : skipToken,
@@ -110,25 +126,47 @@ export function InlineExpressionEditor({
     return () => onDraftNameChange?.(undefined);
   }, [draft.draftName, onDraftNameChange]);
 
+  const containerRef = useRef<HTMLDivElement>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
+  const handleFocus = (event: FocusEvent<HTMLElement>) => {
+    lastFocusedRef.current = event.target;
+  };
+  const session = activeEditor?.session;
+  useEffect(() => {
+    if (focusRequest === null || focusRequest.session !== session) {
+      return;
+    }
+    const lastFocused = lastFocusedRef.current;
+    lastFocused?.focus();
+    // an AI answer can unmount the prompt or Stop button while a dialog is open
+    if (lastFocused === null || document.activeElement !== lastFocused) {
+      containerRef.current
+        ?.querySelector<HTMLElement>(EDITOR_INPUT_SELECTOR)
+        ?.focus();
+    }
+  }, [focusRequest, session]);
+
   return (
-    <FormulaDraftEditor
-      draft={draft}
-      query={query}
-      stageIndex={stageIndex}
-      expressionMode={expressionMode}
-      availableColumns={availableColumns}
-      availableMetrics={availableMetrics}
-      database={database}
-      reportTimezone={reportTimezone}
-      initialExpressionClause={initialExpressionClause}
-      askAi={{
-        generation: aiGeneration,
-        isNewClause: clause === undefined && !isClauseRemoved,
-      }}
-      expressionListContainer={sidePanelContainer}
-      onCancel={closeEditor}
-      onUnhandledEscape={() => runAfterDiscard(closeEditor)}
-      setHasPendingPrompt={setHasPendingPrompt}
-    />
+    <Box ref={containerRef} display="contents" onFocus={handleFocus}>
+      <FormulaDraftEditor
+        draft={draft}
+        query={query}
+        stageIndex={stageIndex}
+        expressionMode={expressionMode}
+        availableColumns={availableColumns}
+        availableMetrics={availableMetrics}
+        database={database}
+        reportTimezone={reportTimezone}
+        initialExpressionClause={initialExpressionClause}
+        askAi={{
+          generation: aiGeneration,
+          isNewClause: clause === undefined && !isClauseRemoved,
+        }}
+        expressionListContainer={sidePanelContainer}
+        onCancel={closeEditor}
+        onUnhandledEscape={() => runAfterDiscard(closeEditor)}
+        setHasPendingPrompt={setHasPendingPrompt}
+      />
+    </Box>
   );
 }
