@@ -173,6 +173,24 @@ export function useFormulaDraft({
     ],
   );
 
+  /** The formula as Run shows it, or null when it doesn't compile in this step. */
+  const formatIfValid = useCallback(
+    async (source: string) => {
+      const result = compile(source);
+      if (result.error !== null) {
+        return null;
+      }
+      const [display] = await formatClause(
+        result.expressionClause,
+        query,
+        stageIndex,
+        source,
+      );
+      return display;
+    },
+    [compile, query, stageIndex],
+  );
+
   const handleSourceChange = useCallback((source: string) => {
     submissionRef.current += 1;
     setSource(source);
@@ -407,6 +425,8 @@ export function useFormulaDraft({
     shortcutAction,
     draftName: lastRun?.name,
     onSourceChange: handleSourceChange,
+    compile,
+    formatIfValid,
     run: () => run(source),
     runGenerated,
     clear,
