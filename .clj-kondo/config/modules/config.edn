@@ -2580,6 +2580,7 @@
            settings
            sync.analyze
            system
+           table-remapping
            tracing
            users
            util
@@ -3223,6 +3224,11 @@
    :api  #{metabase.system.core
            metabase.system.init}
    :uses #{appearance premium-features settings util}}
+
+  table-remapping
+  {:team "Verification"
+   :api  #{metabase.table-remapping.core}
+   :uses #{premium-features}}
 
   task
   {:team "UX West"
@@ -5155,10 +5161,11 @@
    :uses #{app-db
            driver
            lib.schema
+           premium-features
            query-processor
            sql-tools
            util}
-   :model-imports #{:model/Table}}
+   :model-imports #{:model/Database :model/Table}}
 
   enterprise/tenants
   {:team "Embedding"

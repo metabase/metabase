@@ -75,7 +75,9 @@
     :model/TaskHistory
     :model/TaskRun
     ;; It records the search indexes of each worktree, whose tables hold that worktree's content.
-    :model/SearchIndexMetadata})
+    :model/SearchIndexMetadata
+    ;; It records the copies of tables that each worktree's transforms wrote.
+    :model/TableRemapping})
 
 (def ^:private unscoped-tables
   "The models of other tables, without `worktree_id` or the hook; leave instance-wide data unscoped."

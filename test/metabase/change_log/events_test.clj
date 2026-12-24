@@ -476,6 +476,7 @@
     :model/SourceSegmentCompositeDaily
     :model/SourceSegmentDaily
     :model/SqlParsingShadowDifference
+    :model/TableRemapping
     :model/SsoRelayState
     :model/StoredResult
     :model/StoredResultUse
