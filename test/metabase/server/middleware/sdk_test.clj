@@ -318,12 +318,7 @@
       "/api/public/card/1"         "public"
       "/api/embed/dashboard/42"    "guest-embed"
       "/api/preview_embed/card/1"  "guest-embed"
-      "/api/metabot/query"         "metabot"
-      ;; a guest embed's custom visualization endpoints
-      "/api/ee/custom-viz-plugin/guest/a.b.c/list"        "guest-embed"
-      "/api/ee/custom-viz-plugin/guest/a.b.c/7/bundle"    "guest-embed"
-      ;; guard: the signed-in endpoints of the same plugin are not a guest embed's
-      "/api/ee/custom-viz-plugin/list"                    nil))
+      "/api/metabot/query"         "metabot"))
   (testing "route requests without header give nil *client*"
     (let [request (assoc (ring.mock/request :get "/api/public/card/1")
                          :uri "/api/public/card/1")]

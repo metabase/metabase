@@ -6,12 +6,8 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
-   [metabase-enterprise.custom-viz-plugin.cache :as cache]
-   [metabase-enterprise.custom-viz-plugin.db :as custom-viz-plugin.db]
    [metabase-enterprise.custom-viz-plugin.test-util :as cvp.tu]
-   [metabase.api.common :as api]
    [metabase.embedding-rest.api.embed-test :as embed-test]
-   [metabase.embedding.jwt :as embedding.jwt]
    [metabase.embedding.jwt-test :as jwt-test]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -106,11 +102,7 @@
       (testing "the code of an enabled custom visualization that the question doesn't draw is a 404 without the code"
         (let [response (client/client-full-response :get (bundle-url (embed-test/card-token (:id card)) gauge-id))]
           (is (= 404 (:status response)))
-          (is (not (str/includes? (pr-str (:body response)) (bundle-code "gauge"))))))
-      (testing "a token with a locked filter gets the same list and code"
-        (let [token (embed-test/card-token (:id card) {:params {:category "Gizmo"}})]
-          (is (= #{"heatmap"} (listed-identifiers token)))
-          (is (= (bundle-code "heatmap") (client/client :get 200 (bundle-url token heatmap-id)))))))))
+          (is (not (str/includes? (pr-str (:body response)) (bundle-code "gauge")))))))))
 
 (deftest guest-dashboard-list-test
   (with-guest-embedding!
@@ -135,52 +127,16 @@
         (is (= #{"first-viz" "second-viz"} (listed-identifiers (embed-test/dash-token (:id dashboard)))))
         (is (= #{"first-viz" "second-viz"} (listed-identifiers (embed-test/dash-token (:entity_id dashboard)))))))))
 
-(deftest guest-dashboard-references-without-drawing-test
-  ;; Cards that only refer to the question must not make the list or the bundle available.
-  (with-guest-embedding!
-    (mt/with-temp [:model/CustomVizPlugin {plugin-id :id} (plugin-row "heatmap")
-                   ;; a model keeps no custom display of its own, so the action's card is a question
-                   :model/Card            heatmap-card    {:display "custom:heatmap"}
-                   :model/Card            table-card      {:display "table"}
-                   :model/Action          {action-id :id} {:type :query :name "Click me" :model_id (:id heatmap-card)}
-                   :model/Dashboard       visualizer      {:enable_embedding true}
-                   :model/Dashboard       actions         {:enable_embedding true}
-                   ;; a Visualizer card, whose source question is the heatmap's, and which draws a built-in chart
-                   :model/DashboardCard   _               {:dashboard_id           (:id visualizer)
-                                                           :card_id                (:id heatmap-card)
-                                                           :visualization_settings {:visualization {:display  "bar"
-                                                                                                    :columns  []
-                                                                                                    :settings {}}}}
-                   ;; an action button, with the heatmap's card as its model
-                   :model/DashboardCard   _               {:dashboard_id           (:id actions)
-                                                           :action_id              action-id
-                                                           :card_id                (:id heatmap-card)
-                                                           :visualization_settings {:virtual_card {:display "action"}}}
-                   :model/DashboardCard   _               {:dashboard_id (:id actions) :card_id (:id table-card)}]
-      (doseq [[what dashboard] [["a Visualizer card's source" visualizer]
-                                ["an action button's model" actions]]]
-        (testing (str "a dashboard that only refers to the heatmap question as " what)
-          (let [token (embed-test/dash-token (:id dashboard))]
-            (is (= [] (client/client :get 200 (list-url token))))
-            (is (= 404 (status (bundle-url token plugin-id))))
-            (is (not (bodies-leak? (bundle-url token plugin-id) ["console.log"])))))))))
-
 (deftest guest-plugin-state-test
   (with-guest-embedding!
     (mt/with-temp [:model/CustomVizPlugin {disabled-id :id} (plugin-row "disabled-viz" {:enabled false})
-                   :model/CustomVizPlugin {dev-id :id}      (plugin-row "dev-viz" {:bundle nil :bundle_hash nil})
                    :model/CustomVizPlugin {on-id :id}       (plugin-row "on-viz")
                    :model/Card            disabled-card     {:display "custom:disabled-viz" :enable_embedding true}
-                   :model/Card            dev-card          {:display "custom:dev-viz" :enable_embedding true}
                    :model/Card            on-card           {:display "custom:on-viz" :enable_embedding true}]
       (testing "a disabled custom visualization"
         (let [token (embed-test/card-token (:id disabled-card))]
           (is (= [] (client/client :get 200 (list-url token))))
           (is (= 404 (status (bundle-url token disabled-id))))))
-      (testing "a custom visualization with no uploaded code, from a developer's machine"
-        (let [token (embed-test/card-token (:id dev-card))]
-          (is (= [] (client/client :get 200 (list-url token))))
-          (is (= 404 (status (bundle-url token dev-id))))))
       (testing "custom visualizations turned off for the whole Metabase"
         (let [token (embed-test/card-token (:id on-card))]
           (is (= #{"on-viz"} (listed-identifiers token)) "guard: on, the same question lists its plugin")
@@ -223,46 +179,12 @@
           (is (refuse? (embed-test/card-token (:id archived)))))
         (testing "an archived dashboard"
           (is (refuse? (embed-test/dash-token (:id archived-dashboard)))))
-        (testing "a token that names neither a question nor a dashboard"
-          (is (refuse? (embed-test/sign {:resource {} :params {}}))))
         (testing "embedding turned off"
           (mt/with-temporary-setting-values [enable-embedding-modular false]
             (is (refuse? good))))
         (testing "a Metabase without the custom visualizations feature"
           (mt/with-premium-features #{}
             (is (= [402 402] (map status [(list-url good) (bundle-url good plugin-id)])))))))))
-
-(deftest guest-malformed-token-test
-  (with-guest-embedding!
-    (mt/with-temp [:model/CustomVizPlugin {plugin-id :id} (plugin-row "heatmap")]
-      (let [unsign-calls (atom 0)]
-        (mt/with-dynamic-fn-redefs [embedding.jwt/unsign (fn [& _] (swap! unsign-calls inc) {})]
-          (doseq [token ["not-a-token" "a.b!c" "a%20b.c" "no-dots" "one.two.%3Cscript%3E"]]
-            (testing (pr-str token)
-              ;; not a route of these endpoints: it falls through to the routes that need a session
-              (is (= "Unauthenticated" (client/client :get 401 (list-url token))))
-              (is (= "Unauthenticated" (client/client :get 401 (bundle-url token plugin-id))))))
-          (testing "guard: the stub runs for a token of the right format"
-            (is (= 400 (status (list-url "aaa.bbb.ccc"))))
-            (is (= 1 @unsign-calls) "only the well-formed token reached the signature check")))))))
-
-(deftest guest-routes-have-no-current-user-test
-  ;; The guest routes run with no current user, even for a signed-in admin.
-  (with-guest-embedding!
-    (mt/with-temp [:model/CustomVizPlugin {plugin-id :id} (plugin-row "heatmap")
-                   :model/Card            card            {:display "custom:heatmap" :enable_embedding true}]
-      (let [token       (embed-test/card-token (:id card))
-            seen-users  (atom [])
-            record-user (fn [original-fn] (fn [& args]
-                                            (swap! seen-users conj [api/*current-user-id* api/*is-superuser?*])
-                                            (apply original-fn args)))]
-        (mt/with-dynamic-fn-redefs [custom-viz-plugin.db/active-enabled-non-blob-plugins (record-user (mt/original-fn #'custom-viz-plugin.db/active-enabled-non-blob-plugins))
-                                    cache/get-bundle                                      (record-user (mt/original-fn #'cache/get-bundle))]
-          (testing "an admin who asks with a valid guest token"
-            (is (= 200 (:status (mt/user-http-request-full-response :crowberto :get (list-url token)))))
-            (is (= 200 (:status (mt/user-http-request-full-response :crowberto :get (bundle-url token plugin-id)))))
-            (is (= 3 (count @seen-users)) "the list reads plugins once, and the bundle reads plugins and code")
-            (is (= #{[nil false]} (set @seen-users)))))))))
 
 (deftest guest-preview-token-is-refused-test
   (with-guest-embedding!

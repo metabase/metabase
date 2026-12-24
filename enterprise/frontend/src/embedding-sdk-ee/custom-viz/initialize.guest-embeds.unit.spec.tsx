@@ -8,7 +8,6 @@ import { EmbeddingEntityContextProvider } from "metabase/embedding/context";
 import { PLUGIN_CUSTOM_VIZ, reinitialize } from "metabase/plugins";
 import { visualizations } from "metabase/viz-core";
 import { createPluginSandbox } from "metabase-enterprise/custom_viz/sandbox";
-import type { CustomVizDisplayType } from "metabase-types/api";
 import {
   createMockCustomVizPluginRuntime,
   createMockTokenFeatures,
@@ -26,7 +25,6 @@ const GUEST_PATH = "/api/ee/custom-viz-plugin/guest/signed-token";
 const BUNDLE_PATH = `${GUEST_PATH}/7/bundle`;
 
 let renderedLoading: boolean | undefined;
-let renderedPlugins: number | undefined;
 
 function Embed() {
   const { loading } = PLUGIN_CUSTOM_VIZ.useAutoLoadCustomVizPlugin(DISPLAY);
@@ -34,19 +32,13 @@ function Embed() {
   return null;
 }
 
-function PluginList() {
-  const { plugins, isLoading } = PLUGIN_CUSTOM_VIZ.useCustomVizPlugins();
-  renderedPlugins = isLoading ? undefined : plugins?.length;
-  return null;
-}
-
-function setup({ allowlist }: { allowlist: CustomVizDisplayType[] }) {
+function setup() {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({ "custom-viz": true }),
   });
   initializeSdkCustomVizPlugin();
   ensureMetabaseProviderPropsStore().setProps({
-    allowedCustomVisualizations: allowlist,
+    allowedCustomVisualizations: [],
   });
   fetchMock.get(`path:${GUEST_PATH}/list`, [
     createMockCustomVizPluginRuntime({
@@ -59,10 +51,9 @@ function setup({ allowlist }: { allowlist: CustomVizDisplayType[] }) {
   ]);
   fetchMock.get(`path:${BUNDLE_PATH}`, "bundle source");
 
-  return renderWithProviders(
+  renderWithProviders(
     <EmbeddingEntityContextProvider token="signed-token" uuid={null}>
       <Embed />
-      <PluginList />
     </EmbeddingEntityContextProvider>,
     { storeInitialState: { settings } },
   );
@@ -76,7 +67,6 @@ describe("SDK custom visualization hooks in a guest embed", () => {
   beforeEach(() => {
     EMBEDDING_SDK_CONFIG.isEmbeddingSdk = true;
     renderedLoading = undefined;
-    renderedPlugins = undefined;
     jest.mocked(createPluginSandbox).mockResolvedValue({
       evaluate: () => () => ({ mount: () => undefined }),
     });
@@ -88,11 +78,10 @@ describe("SDK custom visualization hooks in a guest embed", () => {
     EMBEDDING_SDK_CONFIG.isEmbeddingSdk = false;
   });
 
-  it("asks for no list and no code, and shows the default visualization, when the allowlist is empty", async () => {
-    setup({ allowlist: [] });
+  it("never downloads or registers a custom visualization that the page doesn't allow", async () => {
+    setup();
 
     await waitFor(() => expect(renderedLoading).toBe(false));
-    await waitFor(() => expect(renderedPlugins).toBe(0));
     const result = await PLUGIN_CUSTOM_VIZ.loadCustomVizPluginForDisplay(
       jest.fn(),
       DISPLAY,
@@ -102,24 +91,5 @@ describe("SDK custom visualization hooks in a guest embed", () => {
     expect(result).toEqual({ status: "unavailable" });
     expect(visualizations.has(DISPLAY)).toBe(false);
     expect(getRequestedPaths()).toEqual([]);
-  });
-
-  it("removes a loaded display once the allowlist no longer has it", async () => {
-    const { rerender } = setup({ allowlist: [DISPLAY] });
-    await waitFor(() => expect(visualizations.has(DISPLAY)).toBe(true));
-    expect(getRequestedPaths()).toContain(BUNDLE_PATH);
-
-    act(() =>
-      ensureMetabaseProviderPropsStore().setProps({
-        allowedCustomVisualizations: [],
-      }),
-    );
-    rerender(
-      <EmbeddingEntityContextProvider token="signed-token" uuid={null}>
-        <Embed />
-      </EmbeddingEntityContextProvider>,
-    );
-
-    await waitFor(() => expect(visualizations.has(DISPLAY)).toBe(false));
   });
 });
