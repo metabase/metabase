@@ -45,7 +45,7 @@ const ACTIONS_DATABASE = createMockDatabase({
 const setup = (props: CommonSetupProps = {}) =>
   commonSetup({ ...props, isEE: false });
 
-// The search section always ends in one of these rows once the request is done.
+// The search section always shows one of these once the request is done.
 const waitForSearchToSettle = () =>
   screen.findByText(/View and filter|No results for|Could not load/);
 
@@ -487,10 +487,14 @@ describe("PaletteResults", () => {
   });
 
   it("should not allow you to select or click disabled items", async () => {
-    setup({ query: "modelsssss" });
+    setup({ query: "new question" });
     expect(await screen.findByLabelText(/No results/)).toHaveAttribute(
       "aria-disabled",
       "true",
+    );
+    expect(await screen.findByLabelText("New question")).toHaveAttribute(
+      "aria-disabled",
+      "false",
     );
   });
 });
