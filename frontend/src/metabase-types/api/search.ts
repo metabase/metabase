@@ -24,6 +24,7 @@ const ENABLED_SEARCH_MODELS = [
   "card",
   "dataset",
   "metric",
+  "product-analysis",
   "measure",
   "database",
   "table",

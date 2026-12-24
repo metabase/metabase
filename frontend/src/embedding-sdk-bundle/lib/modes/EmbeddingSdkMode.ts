@@ -138,12 +138,9 @@ type CreateEmbeddingSdkModeOptions = {
   pushNavigation?: (target: ClickBehaviorTarget) => void;
 };
 
-export const createEmbeddingSdkMode = (
-  options: CreateEmbeddingSdkModeOptions = {},
-): QueryClickActionsMode => {
-  const { pushNavigation } = options;
-
-  const SDKDashboardClickAction: LegacyDrill = ({ question, clicked = {} }) => {
+const createSdkDashboardClickAction =
+  ({ pushNavigation }: CreateEmbeddingSdkModeOptions): LegacyDrill =>
+  ({ question, clicked = {} }) => {
     const target = getClickBehaviorTarget(clicked, question);
 
     if (target && pushNavigation) {
@@ -162,6 +159,9 @@ export const createEmbeddingSdkMode = (
     return DashboardClickAction({ question, clicked });
   };
 
+export const createEmbeddingSdkMode = (
+  options: CreateEmbeddingSdkModeOptions = {},
+): QueryClickActionsMode => {
   return {
     name: "embedding-sdk",
     hasDrills: true,
@@ -184,13 +184,23 @@ export const createEmbeddingSdkMode = (
     ],
     clickActions: [
       HideColumnAction,
-      SDKDashboardClickAction,
+      createSdkDashboardClickAction(options),
       ExtractColumnAction,
       CombineColumnsAction,
     ],
     fallback: NativeQueryClickFallback,
   };
 };
+
+// Analyses get their own drills in UXW2-119. Until then, only dashboard click
+// behavior runs.
+export const createEmbeddingSdkProductAnalysisMode = (
+  options: CreateEmbeddingSdkModeOptions = {},
+): QueryClickActionsMode => ({
+  name: "embedding-sdk-product-analysis",
+  hasDrills: false,
+  clickActions: [createSdkDashboardClickAction(options)],
+});
 
 // Keep backwards compat export (without navigation)
 export const EmbeddingSdkMode = createEmbeddingSdkMode();

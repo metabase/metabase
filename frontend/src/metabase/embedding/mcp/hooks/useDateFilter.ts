@@ -1,12 +1,12 @@
 import { t } from "ttag";
 
-import type { DatePickerValue } from "metabase/querying/common/types";
-import { getDateFilterDisplayName } from "metabase/querying/common/utils/dates";
 import {
+  type DatePickerValue,
   getDateFilterClause,
+  getDateFilterDisplayName,
   getDatePickerUnits,
   getDatePickerValue,
-} from "metabase/querying/filters/utils/dates";
+} from "metabase/date-filters";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 

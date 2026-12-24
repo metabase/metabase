@@ -62,6 +62,7 @@ describe("CollectionTypeFilter", () => {
       "Model",
       "Question",
       "Metric",
+      "Product analysis",
       "Document",
       "Research",
       "Table",
@@ -76,6 +77,7 @@ describe("CollectionTypeFilter", () => {
     for (const label of ["Collection", "Dashboard", "Metric", "Research"]) {
       expect(screen.getByLabelText(label)).toBeEnabled();
     }
+    expect(screen.getByLabelText("Product analysis")).toBeDisabled();
     expect(screen.getByLabelText("Document")).toBeDisabled();
     expect(screen.getByLabelText("Table")).toBeDisabled();
   });

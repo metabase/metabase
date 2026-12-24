@@ -15,6 +15,7 @@ const CARD_MODELS = {
   question: "card",
   model: "dataset",
   metric: "metric",
+  "product-analysis": "product-analysis",
 } satisfies Record<CardType, IconModel>;
 
 type DiagnosticsEntityIconProps = Omit<

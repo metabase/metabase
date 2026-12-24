@@ -2,11 +2,11 @@ import _userEvent from "@testing-library/user-event";
 
 import { createMockSettingsState } from "__support__/state";
 import { act, renderWithProviders, screen } from "__support__/ui";
-import { DATE_PICKER_UNITS } from "metabase/querying/common/constants";
-import type {
-  DatePickerUnit,
-  RelativeDatePickerValue,
-} from "metabase/querying/common/types";
+import {
+  DATE_PICKER_UNITS,
+  type DatePickerUnit,
+  type RelativeDatePickerValue,
+} from "metabase/date-filters";
 import type { DayOfWeekId } from "metabase-types/api";
 
 import { CurrentDatePicker } from "./CurrentDatePicker";

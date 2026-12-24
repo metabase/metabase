@@ -1,6 +1,6 @@
 import { isMatching } from "ts-pattern";
 
-import type { RelativeDatePickerValue } from "metabase/querying/common/types";
+import type { RelativeDatePickerValue } from "metabase/date-filters";
 import { Button, Divider, SimpleGrid, Stack, Title } from "metabase/ui";
 
 import type { Shortcut } from "./types";

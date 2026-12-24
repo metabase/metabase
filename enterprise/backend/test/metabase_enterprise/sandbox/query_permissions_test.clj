@@ -81,6 +81,23 @@
                 (is (= [[true true true] [true true true]]
                        (answers)))))))))))
 
+(deftest query-run-answers-sandboxed-user-join-on-card-needs-join-perms-test
+  (met/with-gtaps! {:gtaps {:venues {}}}
+    (let [mp        (lib-be/application-database-metadata-provider (mt/id))
+          venues    (lib.metadata/table mp (mt/id :venues))
+          orders    (lib.metadata/table mp (mt/id :orders))]
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (lib/query mp venues)}]
+        (let [bare      (lib/query mp (lib.metadata/card mp card-id))
+              with-join (lib/join bare (lib/join-clause orders [(lib/= 1 1)]))]
+          (testing "a bare Card reference needs only the Card's Collection read permission"
+            (is (= {:source-card-ids #{card-id}}
+                   (query-perms/required-perms-for-query bare)))
+            (is (= [true] (query-perms/query-run-answers [bare]))))
+          (testing "a Card with join on top needs :query-builder on the joined table"
+            (is (=? {:perms/create-queries {(mt/id :orders) :query-builder}}
+                    (query-perms/required-perms-for-query with-join)))
+            (is (= [false] (query-perms/query-run-answers [with-join])))))))))
+
 (deftest check-run-permissions-for-queries-sandboxed-user-statement-count-test
   (testing "for a sandboxed user, only preprocessing grows the run permissions of native queries with their Databases"
     (met/with-gtaps! {:gtaps {:venues {}}}

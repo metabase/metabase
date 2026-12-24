@@ -1,0 +1,33 @@
+.root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 0;
+}
+
+.handle {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  width: 8px;
+  height: 100%;
+  touch-action: none;
+}
+
+.root[data-resize-edge="right"] .handle {
+  right: -4px;
+}
+
+.root[data-resize-edge="left"] .handle {
+  left: -4px;
+}
+
+/* Grabbing the edge darkens it. */
+.root[data-resize-edge="right"]:has(.handle:is(:hover, :active)) {
+  border-right-color: var(--mb-color-border-neutral-strong);
+}
+
+.root[data-resize-edge="left"]:has(.handle:is(:hover, :active)) {
+  border-left-color: var(--mb-color-border-neutral-strong);
+}

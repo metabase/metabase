@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 
-import type { DatePickerValue } from "metabase/querying/common/types";
 import {
+  type DatePickerValue,
   getDateFilterClause,
   getDatePickerUnits,
   getDatePickerValue,
-} from "metabase/querying/filters/utils/dates";
+} from "metabase/date-filters";
 import type * as Lib from "metabase-lib";
 
 interface UseDateFilterProps {

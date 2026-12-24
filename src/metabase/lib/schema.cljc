@@ -6,8 +6,9 @@
   Some primitives below are duplicated from [[metabase.util.malli.schema]] since that's not `.cljc`. Other stuff is
   copied from [[metabase.legacy-mbql.schema]] so this can exist completely independently; hopefully at some point in the
   future we can deprecate that namespace and eventually do away with it entirely."
-  (:refer-clojure :exclude [ref every? some select-keys empty? get-in])
+  (:refer-clojure :exclude [ref every? some select-keys empty? get-in run!])
   (:require
+   [clojure.set :as set]
    [medley.core :as m]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema.actions :as actions]
@@ -37,7 +38,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [every? select-keys some empty? get-in]]))
+   [metabase.util.performance :refer [every? select-keys some empty? get-in run!]]))
 
 (comment metabase.lib.schema.expression.arithmetic/keep-me
          metabase.lib.schema.expression.conditional/keep-me
@@ -350,6 +351,13 @@
                           ((every-pred :page :limit) stage) (dissoc :limit)))}
    (complement (every-pred :page :limit))])
 
+(mr/def ::source-sequence
+  "A stage source of one integer column, `:column-name` or `n`, with the rows 0, 1, ..., `:count` - 1, in no
+  particular order. Only databases with the `:row-generators` feature can run it."
+  [:map {:closed true, :decode/normalize common/normalize-map}
+   [:count       pos-int?]
+   [:column-name {:optional true} [:ref ::common/non-blank-string]]])
+
 (mr/def ::stage.mbql
   [:and
    [:merge
@@ -367,12 +375,11 @@
      [:order-by           {:optional true} [:ref ::order-by/order-bys]]
      [:source-table       {:optional true} [:ref ::id/table]]
      [:source-card        {:optional true} [:ref ::id/card]]
+     [:source-cte         {:optional true} [:ref ::common/uuid]]
+     [:source-sequence    {:optional true} [:ref ::source-sequence]]
      [:page               {:optional true} [:ref ::page]]
      [:limit              {:optional true} nat-int?]
      [:pivot              {:optional true} [:ref ::pivot]]]]
-   [:fn
-    {:error/message "A query must have exactly one of :source-table or :source-card"}
-    (complement (comp #(= (count %) 1) #{:source-table :source-card}))]
    [:ref ::stage.valid-refs]
    [:ref ::stage.page-and-limit-are-mutually-exclusive]
    (common/disallowed-keys
@@ -401,7 +408,7 @@
         ((some-fn :lib/type #(get % "lib/type")) stage)
         stage
 
-        ((some-fn :source-table :source-card) stage)
+        ((some-fn :source-table :source-card :source-cte :source-sequence) stage)
         (assoc stage :lib/type :mbql.stage/mbql)
 
         (:native stage)
@@ -440,8 +447,11 @@
            :json-schema   {}}
    [:mbql.stage/native [:fn {:error/message "Initial native stage"} map?]]
    [:mbql.stage/mbql   [:fn
-                        {:error/message "Initial MBQL stage must have either :source-table or :source-card (but not both)"}
-                        (some-fn :source-table :source-card)]]])
+                        {:error/message (str "Initial MBQL stage must have exactly one of :source-table, :source-card,"
+                                             " :source-cte, or :source-sequence")}
+                        (fn [stage]
+                          (= 1 (count (filter #(contains? stage %)
+                                              [:source-table :source-card :source-cte :source-sequence]))))]]])
 
 (mr/def ::stage.additional
   [:multi {:dispatch      lib-type
@@ -449,8 +459,9 @@
            :json-schema   {}}
    [:mbql.stage/native (mu/never {:error/message "Native stages are only allowed as the first stage of a query or join."})]
    [:mbql.stage/mbql   [:fn
-                        {:error/message "Only the initial stage of a query can have a :source-table or :source-card"}
-                        (complement (some-fn :source-table :source-card))]]])
+                        {:error/message (str "Only the initial stage of a query can have a :source-table, :source-card,"
+                                             " :source-cte, or :source-sequence")}
+                        (complement (some-fn :source-table :source-card :source-cte :source-sequence))]]])
 
 (defn- visible-join-alias?-fn
   "Apparently you're allowed to use a join alias for a join that appeared in any previous stage or the current stage, or
@@ -528,6 +539,40 @@
     [:* [:schema [:ref ::stage.additional]]]]
    [:ref ::stages.valid-refs]])
 
+(defn- normalize-cte-definition
+  "`cte`, a CTE definition, with keyword keys and a `:lib/uuid`, a new one when it has none."
+  [cte]
+  (when-let [cte (common/normalize-map cte)]
+    (cond-> cte
+      (not (:lib/uuid cte)) (assoc :lib/uuid (str (random-uuid))))))
+
+(mr/def ::cte-definition
+  "One named common table expression. The alias the compiler emits for this CTE is based on its
+  `:cte-name`."
+  [:map
+   {:closed           true
+    :decode/normalize #'normalize-cte-definition}
+   [:lib/type [:= {:decode/normalize common/normalize-keyword} :mbql/cte]]
+   [:lib/uuid [:ref ::common/uuid]]
+   [:cte-name [:ref ::common/non-blank-string]]
+   [:query    [:ref ::query.map]]])
+
+(mr/def ::ctes
+  "CTEs that can have the same `:cte-name`: a stage refers to one by its `:lib/uuid`."
+  [:sequential [:ref ::cte-definition]])
+
+(mr/def ::set-operation.op
+  "SQL set operation."
+  ;; :intersect, :except can be added later
+  [:enum {:decode/normalize common/normalize-keyword} :union-all :union])
+
+(mr/def ::set-operation
+  "A composite of branch queries combined with a \"set\" operation."
+  [:map
+   {:decode/normalize common/normalize-map :closed true}
+   [:op       [:ref ::set-operation.op]]
+   [:branches [:sequential {:min 1} [:ref ::set-operation.branch]]]])
+
 (defn- normalize-query [query]
   (when-let [query (common/normalize-map query)]
     (reduce-kv (fn [query k v]
@@ -536,6 +581,7 @@
                                    (nil? v) (dissoc k))
                    (:constraints
                     :create-row
+                    :ctes
                     :info
                     :middleware
                     :parameters
@@ -561,11 +607,13 @@
 
 (defn- encode-query-for-hashing [query]
   (let [keys-for-hashing #{:constraints
+                           :ctes
                            :database
                            :destination-database/id
                            :impersonation/role
                            :lib/type
                            :parameters
+                           :set-operation
                            :stages}]
     (reduce-kv (fn [m k v]
                  (cond-> m
@@ -698,7 +746,9 @@
    [:database {:optional true} [:multi {:dispatch (partial = id/saved-questions-virtual-database-id)}
                                 [true  ::id/saved-questions-virtual-database]
                                 [false ::id/database]]]
-   [:stages   [:ref ::stages]]
+   [:ctes {:optional true} [:ref ::ctes]]
+   [:stages        {:optional true} [:ref ::stages]]
+   [:set-operation {:optional true} [:ref ::set-operation]]
    [:parameters {:optional true} [:ref ::lib.schema.parameter/parameters]]
    ;;
    ;; OPTIONS
@@ -710,6 +760,11 @@
    [:middleware  {:optional true} [:ref ::lib.schema.middleware-options/middleware-options]]
    [:async?      {:optional true} :boolean]
    [:cache-strategy {:optional true} [:maybe [:ref ::cache-strategy]]]
+   [:product-analysis
+    {:optional true
+     :description
+     "The kind of (non-drill) product analysis, like `:cohorts`, whose result this query computes."}
+    [:ref ::common/keyword]]
    [:was-pivot
     {:optional true
      :description
@@ -770,15 +825,43 @@
    [:create-row {:optional true} [:ref ::actions/row]]
    [:update-row {:optional true} [:ref ::actions/row]]])
 
+(defn- unresolvable-source-ctes
+  "The `:source-cte`s in `query` that point at none of the CTEs declared in it, at any depth. A CTE declared in a
+  set-operation branch counts only for that branch."
+  [query]
+  (let [declared   (volatile! (transient #{}))
+        referenced (volatile! (transient #{}))
+        walk       (fn walk [q]
+                     (when (map? q)
+                       (doseq [cte (:ctes q)]
+                         (vswap! declared conj! (:lib/uuid cte))
+                         (walk (:query cte)))
+                       (doseq [stage (:stages q)]
+                         (when-some [cte-uuid (:source-cte stage)]
+                           (vswap! referenced conj! cte-uuid))
+                         (run! walk (:joins stage)))
+                       (doseq [branch (-> q :set-operation :branches)]
+                         (vswap! referenced #(reduce conj! % (unresolvable-source-ctes branch))))))]
+    (walk query)
+    (set/difference (persistent! @referenced) (persistent! @declared))))
+
+(mr/def ::source-ctes-resolvable
+  [:fn
+   {:error/message "every :source-cte must point at a CTE of the query"
+    :error/fn      (fn [{:keys [value]} _]
+                     (str "Unresolvable :source-cte " (pr-str (unresolvable-source-ctes value))))}
+   (fn [query]
+     (empty? (unresolvable-source-ctes query)))])
+
 (mr/def ::query.map
   query-map)
 
-(mr/def ::query
-  [:and
-   query-map
-   ;;
-   ;; CONSTRAINTS
-   [:ref ::lib.schema.util/unique-uuids]
+(def ^:private query-constraints
+  "What has to be true of a [[::query]] and of a [[::set-operation.branch]]. The body of a CTE is a [[::query.map]], which
+  doesn't check these."
+  [[:fn
+    {:error/message "A query must have exactly one of :stages or :set-operation"}
+    (fn [q] (= 1 (count (filter #(contains? q %) [:stages :set-operation]))))]
    [:ref ::pivot-only-on-last-stage]
    (common/disallowed-keys
     {:expressions  ":expressions is not allowed in the top level of a query, only in MBQL stages"
@@ -791,6 +874,19 @@
      :source-query ":source-query is not allowed in MBQL 5, and it's not allowed in the top-level of a stage in any MBQL version"
      :source-table ":source-table is not allowed in the top level of a query, only in MBQL stages"
      :type         ":type is not allowed in MBQL 5, use :lib/type instead."})])
+
+;; This leaves out two checks that [[::query]] makes for the whole query: a branch can't tell which `:source-cte`s are
+;; resolvable without the CTEs of the query that holds it, and checking its `:lib/uuid`s again would be redundant.
+(mr/def ::set-operation.branch
+  "A query that is a branch of a set-operation. It can read the CTEs of the query that holds it."
+  (into [:and query-map] query-constraints))
+
+(mr/def ::query
+  (into [:and
+         query-map
+         [:ref ::lib.schema.util/unique-uuids]
+         [:ref ::source-ctes-resolvable]]
+        query-constraints))
 
 (def external-registry
   "[[id/external-registry]], plus the clauses that change shape when their ids do, for a local registry that describes a

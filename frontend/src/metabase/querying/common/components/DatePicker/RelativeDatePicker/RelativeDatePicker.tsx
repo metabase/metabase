@@ -4,7 +4,7 @@ import type {
   DatePickerUnit,
   RelativeDatePickerValue,
   RelativeIntervalDirection,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 import { Box, Divider, Flex, PopoverBackButton, Tabs } from "metabase/ui";
 
 import type { DatePickerSubmitButtonProps } from "../types";

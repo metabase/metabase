@@ -54,15 +54,18 @@
 ;; Is calculating permissions for queries complicated? Some would say so. Refer to this handy flow chart to see how
 ;; things get calculated.
 ;;
-;;                                               perms-set
+;;                                              perms-set
 ;;                                                  |
 ;;                                 (converted to MBQL 5 if needed)
 ;;                                                  |
 ;;                                         mbql-required-perms
 ;;                                                  |
-;;                         no source card  <--------+------> has source card
-;;                                 ↓                            ↓
-;;           {:perms/view-data {table-id :unrestricted}}  source-card-read-perms
+;;                          bare Card run  <--------+-------->  anything else
+;;                                 ↓                                  ↓
+;;                     source-card-read-perms              resolved-source-ids->required-perms
+;;                                                         (collection read on each reached Card,
+;;                                                          view-data on every Table reached,
+;;                                                          create-queries on ad-hoc Tables only)
 ;;
 
 (mr/def ::query
@@ -102,6 +105,8 @@
     :else (throw (ex-info "Don't know how to merge values!"
                           {:val1 val1 :val2 val2}))))
 
+(declare query-like-source-ids)
+
 (defn- stages-source-ids
   "Recursive walk backing [[query->source-ids]], over the `stages` of an MBQL 5 query or join, last stage first. The
   stages before a stage, and the stages of its joins, feed into it, so they are read with its
@@ -131,7 +136,18 @@
                  (and ad-hoc? (not sandboxed-table-id)) (assoc :table-query-ids #{source-table-id})))
              (stages-source-ids (butlast stages) upstream-source-card-id upstream-in-sandbox?)
              (for [join (:joins stage)]
-               (stages-source-ids (:stages join) upstream-source-card-id upstream-in-sandbox?))))))
+               (query-like-source-ids join upstream-source-card-id upstream-in-sandbox?))))))
+
+(defn- query-like-source-ids
+  "Recurse into a query-like, collecting all reachable source IDs."
+  [query-like parent-source-card-id in-sandbox?]
+  (apply merge-with merge-source-ids
+         (stages-source-ids (:stages query-like) parent-source-card-id in-sandbox?)
+         (concat
+          (for [cte (:ctes query-like)]
+            (query-like-source-ids (:query cte) parent-source-card-id in-sandbox?))
+          (for [branch (-> query-like :set-operation :branches)]
+            (query-like-source-ids branch parent-source-card-id in-sandbox?)))))
 
 (mu/defn query->source-ids :- [:maybe
                                [:map
@@ -139,39 +155,19 @@
                                 [:table-query-ids {:optional true} [:set ::lib.schema.id/table]]
                                 [:card-ids  {:optional true} [:set ::lib.schema.id/card]]
                                 [:native?   {:optional true} :boolean]]]
-  "Returns a map containing sources necessary for permissions checks. The map will have the full set of resources
-  necessary for ad hoc query execution.
+  "Resources `query` references anywhere inside — every query-like it reaches (joins, CTE bodies, set-operation
+  branches). The returned map has the keys a permission check needs:
 
-  * table-ids - tables that a user will need view-data permissions to access
-  * card-ids - cards that user will need collection-access permissions to use
-  * table-query-ids - tables that a user will create-queries permissions to run an ad hoc query
-  * native? - a flag that will be set if the query requires native permissions.
-
-  The process for assembling this resources matches each stage of the query, converted to MBQL 5 if needed, and of its
-  joins. The stages before a stage, and the stages of its joins, get its parent-source-card-id and sandbox:
-
-  1. Does the stage have a :qp/stage-is-from-source-card key?
-
-     If there's no parent-source-card-id, add the source-card id to the card-ids set and
-     continue the match setting parent-source-card-id.
-
-  2. Does the stage have a :query-permissions/sandboxed-table key?
-
-     This means the stage came from a Sandbox query, so we add the table to the table-ids set.
-     If there's no parent-source-card-id, also add it to the table-query-ids set.
-     The stage itself does not need native permissions.
-
-  3. Is it a native stage?
-
-     If there's no parent-source-card-id, or it is the only stage of the query, set the native flag.
-
-  4. Does the stage have a :source-table?
-
-     Add the table to the table-ids set. If there's no parent-source-card-id, also add it
-     to the table-query-ids set."
+  * `:table-ids` — tables the user needs view-data permissions on.
+  * `:card-ids` — cards the user needs collection-read on.
+  * `:table-query-ids` — tables the user needs create-queries on (ad-hoc-queried tables outside any source-card's
+     footprint).
+  * `:native?` — true when the query is a single native stage, or when any native stage reached by the walk is not
+     under a source Card and not a sandbox stage. Native stages under a source Card or inside a sandbox never set it
+     via the walk — only the top-level single-native-stage check does."
   [query :- ::query]
   (let [query (->mbql5 query)]
-    (cond-> (stages-source-ids (:stages query) nil false)
+    (cond-> (not-empty (query-like-source-ids query nil false))
       (lib/native-only-query? query) (assoc :native? true))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
@@ -317,16 +313,20 @@
       :source-card-ids card-ids})))
 
 (defn- resolved-source-ids->required-perms
+  "The permissions a query that reads what `resolved-source-ids` name needs. A query that reads no Table, Card or
+  native query, like one of only a `:source-sequence`, needs query permissions on the whole Database."
   [{:keys [table-ids table-query-ids card-ids native? referenced-card-ids]}]
-  (merge
-   (when-let [card-ids (not-empty (into (set card-ids) referenced-card-ids))]
-     {:card-ids card-ids})
-   (when (seq table-ids)
-     {:perms/view-data (zipmap table-ids (repeat :unrestricted))})
-   (when (seq table-query-ids)
-     {:perms/create-queries (zipmap table-query-ids (repeat :query-builder))})
-   (when native?
-     (native-perms referenced-card-ids))))
+  (or (not-empty
+       (merge
+        (when-let [card-ids (not-empty (into (set card-ids) referenced-card-ids))]
+          {:card-ids card-ids})
+        (when (seq table-ids)
+          {:perms/view-data (zipmap table-ids (repeat :unrestricted))})
+        (when (seq table-query-ids)
+          {:perms/create-queries (zipmap table-query-ids (repeat :query-builder))})
+        (when native?
+          (native-perms referenced-card-ids))))
+      {:perms/create-queries :query-builder}))
 
 (defn- fallback-required-perms
   "The permissions to require of `query` when the ones it needs could not be calculated. A query with a native stage,
@@ -337,18 +337,31 @@
     (native-perms nil)
     {:perms/create-queries {0 :query-builder}}))
 
+(defn- bare-card-run?
+  "True when `query` is just asking to run a Card as published: it has one stage whose only operational key is
+  `:source-card`, no `:ctes`."
+  [{:keys [stages ctes]}]
+  (let [stage (first stages)]
+    (and (= (count stages) 1)
+         (empty? ctes)
+         (:source-card stage)
+         (empty? (filter #(and (simple-keyword? %) (not= % :source-card)) (keys stage))))))
+
 (defn- mbql-required-perms
   [query {:keys [throw-exceptions? already-preprocessed? resolved-source-ids id->card]}]
   (let [query (->mbql5 query)]
     (try
-      ;; if we are using a Card as our source, our perms are that Card's (i.e. that Card's Collection's) read perms
-      (if-let [source-card-id (lib/primary-source-card-id query)]
+      ;; Shortcut only when the query is a bare Card run: a single stage reading the Card and nothing else.
+      ;; Any other query on a Card falls through to the full resolver, which needs collection read on the
+      ;; Card and unrestricted view-data on every Table the Card and the added steps read (create-queries
+      ;; only on Tables the added steps read).
+      (if-let [source-card-id (and (bare-card-run? query) (lib/primary-source-card-id query))]
         (do
           (if id->card
             (found-card id->card source-card-id)
             (card-instance source-card-id))
           {:source-card-ids #{source-card-id}})
-        ;; otherwise if there's no source card then calculate perms based on the Tables referenced in the query
+        ;; otherwise calculate perms based on the Tables and Cards referenced anywhere in the query
         (resolved-source-ids->required-perms
          (or resolved-source-ids
              (preprocessed->resolved-source-ids (cond-> query
@@ -770,12 +783,21 @@
                                   (map #(select-keys % [:query :required-perms])))
                             checks)))
 
-(defn- primary-source-card-id
-  "The id of the source Card of `query`, or nil when it has none or reading it throws."
+(defn- as-mbql5
+  "`query` as an MBQL 5 map, or nil when it cannot be converted to one."
   [query]
   (when (map? query)
     (try
-      (lib/primary-source-card-id (->mbql5 query))
+      (->mbql5 query)
+      (catch Throwable _
+        nil))))
+
+(defn- primary-source-card-id
+  "The id of the source Card of `query`, or nil when it has none or reading it throws."
+  [query]
+  (when query
+    (try
+      (lib/primary-source-card-id query)
       (catch Throwable _
         nil))))
 
@@ -803,12 +825,17 @@
   [queries perms-opts]
   (let [queries     (vec queries)
         perms-opts  (vec (take (count queries) perms-opts))
-        card-ids    (mapv primary-source-card-id queries)
+        mbql5s      (mapv as-mbql5 queries)
+        card-ids    (mapv primary-source-card-id mbql5s)
         preprocess  (into []
                           (keep-indexed (fn [i query]
-                                          (let [opts (nth perms-opts i)]
+                                          (let [opts      (nth perms-opts i)
+                                                mbql5     (nth mbql5s i)
+                                                shortcut? (and mbql5
+                                                               (nth card-ids i)
+                                                               (bare-card-run? mbql5))]
                                             (when (and (seq query)
-                                                       (nil? (nth card-ids i))
+                                                       (not shortcut?)
                                                        (not (:resolved-source-ids opts))
                                                        (not (:already-preprocessed? opts)))
                                               i))))

@@ -30,6 +30,12 @@
      :moderated_status       (:moderated-status card)
      :parent_collection      (recent-views.render/parent-collection card)}))
 
+(defn render-product-analysis
+  "The recent view item of the loaded product analysis, or nil when it must not be shown."
+  [card opts]
+  (some-> (render-card card opts)
+          (assoc :model :product-analysis)))
+
 (defn render-model
   "The recent view item of the loaded Model `dataset`, or nil when it must not be shown."
   [dataset {:keys [model_id timestamp]}]

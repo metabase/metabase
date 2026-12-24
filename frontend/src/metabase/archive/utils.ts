@@ -12,6 +12,7 @@ export const TRASHABLE_MODELS_ARRAY = [
   "card",
   "dataset",
   "metric",
+  "product-analysis",
   "dashboard",
   "collection",
   "document",
@@ -35,7 +36,7 @@ export function HACK_getParentCollectionFromEntityUpdateAction(
 }
 
 function isDashboardQuestion(entity: unknown): entity is {
-  type: "question";
+  type: "question" | "product-analysis";
   dashboard_id: number | string;
 } {
   if (typeof entity !== "object" || entity === null) {
@@ -47,7 +48,7 @@ function isDashboardQuestion(entity: unknown): entity is {
     dashboard_id?: unknown;
   };
   return (
-    type === "question" &&
+    (type === "question" || type === "product-analysis") &&
     (typeof dashboard_id === "number" || typeof dashboard_id === "string")
   );
 }

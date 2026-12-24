@@ -93,6 +93,18 @@ function getLabels(card: Card) {
     };
   }
 
+  if (type === "product-analysis") {
+    const message =
+      card.dashboard_id != null
+        ? t`This analysis will be removed from its dashboard and any alerts using it.`
+        : t`This analysis will be removed from any dashboards or alerts using it.`;
+
+    return {
+      title: t`Move this analysis to trash?`,
+      message,
+    };
+  }
+
   throw new Error(`Unknown question.type(): ${type}`);
 }
 

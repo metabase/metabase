@@ -12,11 +12,13 @@ import {
   createMockTemplateTag,
 } from "metabase-types/api/mocks";
 import {
+  ORDERS_ID,
   SAMPLE_DB_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
 import {
+  getCompiledNativeQuery,
   getTemplateTagCardIds,
   getVariableTemplateTags,
   hasSnippetTemplateTags,
@@ -64,6 +66,56 @@ function getTag(query: Lib.Query, name: string) {
 }
 
 describe("querying/native utils", () => {
+  describe("getCompiledNativeQuery", () => {
+    const getTableQuery = (databaseId: number, tableId: number) => {
+      const metadataProvider = createMetadataProvider({
+        databaseId,
+        metadata: METADATA,
+      });
+      return {
+        metadataProvider,
+        query: Lib.createTestQuery(metadataProvider, {
+          stages: [{ source: { type: "table", id: tableId } }],
+        }),
+      };
+    };
+
+    it("should run the compiled SQL on the query's database", () => {
+      const { query, metadataProvider } = getTableQuery(
+        SAMPLE_DB_ID,
+        ORDERS_ID,
+      );
+
+      const nativeQuery = checkNotNull(
+        getCompiledNativeQuery(
+          query,
+          { query: "SELECT 1", params: null },
+          metadataProvider,
+        ),
+      );
+
+      expect(Lib.databaseID(nativeQuery)).toBe(SAMPLE_DB_ID);
+      expect(Lib.rawNativeQuery(nativeQuery)).toBe("SELECT 1");
+      expect(Lib.nativeExtras(nativeQuery)?.collection).toBeUndefined();
+    });
+
+    it("should keep the collection the compiled query names", () => {
+      const { query, metadataProvider } = getTableQuery(MONGO_DB_ID, 100);
+      const compiled = '[{"$project":{"_id":"$_id"}}]';
+
+      const nativeQuery = checkNotNull(
+        getCompiledNativeQuery(
+          query,
+          { query: compiled, collection: "orders", params: null },
+          metadataProvider,
+        ),
+      );
+
+      expect(Lib.rawNativeQuery(nativeQuery)).toBe(compiled);
+      expect(Lib.nativeExtras(nativeQuery)).toEqual({ collection: "orders" });
+    });
+  });
+
   describe("getVariableTemplateTags", () => {
     it("should return no tags for query without variables", () => {
       expect(getVariableTemplateTags(createQuery("SELECT 1"))).toEqual([]);

@@ -19,6 +19,7 @@
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.expression.conditional :as lib.schema.expression.conditional]
    [metabase.lib.schema.expression.temporal :as lib.schema.expression.temporal]
+   [metabase.lib.schema.expression.window :as lib.schema.expression.window]
    [metabase.lib.schema.literal :as lib.schema.literal]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
@@ -85,6 +86,30 @@
                         :query           query
                         :stage-number    stage-number})))))
 
+(def ^:private value-preserved-column-keys
+  "Column metadata keys that still hold on the result of a value-sourced clause. `:base-type` and `:effective-type`
+  also flow for the same tags via `type-of-method` in [[metabase.lib.schema.expression.window]]."
+  #{:base-type
+    :effective-type
+    :fingerprint
+    :semantic-type
+    :has-field-values
+    :database-type})
+
+(defn- value-source
+  "Returns the expression `expr` draws its values from, descending through `:window` wrappers and nested value-sourced
+  clauses. Returns nil when `expr` produces new values (arithmetic, `:sum`, `:count`, etc.)."
+  [expr]
+  (when (vector? expr)
+    (let [tag (first expr)]
+      (cond
+        (= :window tag)
+        (value-source (nth expr 2 nil))
+
+        (lib.hierarchy/isa? tag ::lib.schema.expression.window/value-sourced-from-argument)
+        (let [inner (nth expr 2 nil)]
+          (or (value-source inner) inner))))))
+
 (defmethod lib.metadata.calculation/type-of-method :expression
   [query stage-number [_expression _opts expression-name, :as _expression-ref]]
   (let [expression (resolve-expression query stage-number expression-name)]
@@ -95,13 +120,16 @@
   (lib.computed/with-cache-ephemeral* query [:expression-metadata/by-ref stage-number expression-ref-clause
                                              (lib.metadata.calculation/cacheable-options {})]
     (fn []
-      (let [base-type (lib.metadata.calculation/type-of query stage-number expression-ref-clause)]
+      (let [base-type (lib.metadata.calculation/type-of query stage-number expression-ref-clause)
+            resolved  (resolve-expression query stage-number expression-name)]
         ;; special case for when the expression is just a plain field -- pull in the Field ID and Table ID so we can
         ;; resolve Field ID refs in later stages (fix for a very specific bug, #70233)
-        (merge (let [resolved (resolve-expression query stage-number expression-name)]
-                 (when (lib.util/clause-of-type? resolved :field)
-                   (select-keys (lib.metadata.calculation/metadata query stage-number resolved)
-                                [:id :table-id])))
+        (merge (when (lib.util/clause-of-type? resolved :field)
+                 (select-keys (lib.metadata.calculation/metadata query stage-number resolved)
+                              [:id :table-id]))
+               (when-let [source (value-source resolved)]
+                 (select-keys (lib.metadata.calculation/metadata query stage-number source)
+                              value-preserved-column-keys))
                {:lib/type                :metadata/column
                 ;; TODO (Cam 8/7/25) -- is the source UUID of an expression ref supposed to be the ID of the ref, or
                 ;; the ID of the expression definition??
@@ -233,29 +261,54 @@
       (lib.util/format "plus_%s_%s"  amount                    unit-str)
       (lib.util/format "minus_%d_%s" (clojure.core/abs amount) unit-str))))
 
+(defn- shift-display-name
+  "The part of the display name of a `:datetime-add` or `:datetime-subtract` clause, `op`, that describes the shift by
+  `amount` `unit`s, e.g. \"- 2 days\" or \"+ Quantity days\"."
+  [query stage-number op amount unit]
+  (if (int? amount)
+    (interval-display-name (if (= op :datetime-subtract) (clojure.core/- amount) amount)
+                           unit)
+    (wrap-str-in-parens-if-nested
+     (lib.util/format "%s %s %s"
+                      (if (= op :datetime-subtract) "-" "+")
+                      (binding [*nested* true]
+                        (lib.metadata.calculation/display-name query stage-number amount))
+                      (interval-unit-str 2 unit)))))
+
+(defn- shift-column-name
+  "Like [[shift-display-name]], but for the column name, e.g. `minus_2_days` or `plus_QUANTITY_days`."
+  [query stage-number op amount unit]
+  (if (int? amount)
+    (interval-column-name (if (= op :datetime-subtract) (clojure.core/- amount) amount)
+                          unit)
+    (lib.util/format "%s_%s_%s"
+                     (if (= op :datetime-subtract) "minus" "plus")
+                     (lib.metadata.calculation/column-name query stage-number amount)
+                     (interval-unit-str 2 unit))))
+
 (defmethod lib.metadata.calculation/display-name-method :datetime-add
-  [query stage-number [_datetime-add _opts x amount unit] style]
+  [query stage-number [op _opts x amount unit] style]
   (str (lib.metadata.calculation/display-name query stage-number x style)
        \space
-       (interval-display-name amount unit)))
+       (shift-display-name query stage-number op amount unit)))
 
 (defmethod lib.metadata.calculation/column-name-method :datetime-add
-  [query stage-number [_datetime-add _opts x amount unit]]
+  [query stage-number [op _opts x amount unit]]
   (str (lib.metadata.calculation/column-name query stage-number x)
        \_
-       (interval-column-name amount unit)))
+       (shift-column-name query stage-number op amount unit)))
 
 (defmethod lib.metadata.calculation/display-name-method :datetime-subtract
-  [query stage-number [_datetime-subtract _opts x amount unit] style]
+  [query stage-number [op _opts x amount unit] style]
   (str (lib.metadata.calculation/display-name query stage-number x style)
        \space
-       (interval-display-name (clojure.core/- amount) unit)))
+       (shift-display-name query stage-number op amount unit)))
 
 (defmethod lib.metadata.calculation/column-name-method :datetime-subtract
-  [query stage-number [_datetime-subtract _opts x amount unit]]
+  [query stage-number [op _opts x amount unit]]
   (str (lib.metadata.calculation/column-name query stage-number x)
        \_
-       (interval-column-name (clojure.core/- amount) unit)))
+       (shift-column-name query stage-number op amount unit)))
 
 ;;; for now we'll just pretend `:coalesce` isn't a present and just use the display name for the expr it wraps.
 (defmethod lib.metadata.calculation/display-name-method :coalesce
@@ -416,6 +469,27 @@
 (lib.common/defop integer [x])
 (lib.common/defop float [x])
 
+;;; window-only call constructors
+(lib.common/defop row-number [])
+(lib.common/defop rank [])
+(lib.common/defop dense-rank [])
+(lib.common/defop percent-rank [])
+(lib.common/defop cume-dist [])
+(lib.common/defop ntile [n])
+(lib.common/defop lag [x] [x n] [x n default])
+(lib.common/defop lead [x] [x n] [x n default])
+(lib.common/defop first-value [x])
+(lib.common/defop last-value [x])
+(lib.common/defop nth-value [x n])
+
+(mu/defn window :- :mbql.clause/window
+  "Wrap `inner-call` in a window expression described by `window-spec`. The inner call is either an
+   aggregate ([[sum]], [[count]], etc.) or a window-only call ([[row-number]], [[lag]], …). The spec may
+   carry `:partition-by`, `:order-by`, `:frame`, and `:exclude`."
+  [inner-call :- :metabase.lib.schema.expression.window/window-inner-call
+   window-spec :- :metabase.lib.schema.expression.window/window-spec]
+  [:window {:lib/uuid (str (random-uuid))} inner-call window-spec])
+
 (mu/defn datetime :- :mbql.clause/datetime
   "Create a standalone clause of type `datetime`."
   ([value :- ::lib.common/op-arg]
@@ -467,7 +541,10 @@
   [query                 :- ::lib.schema/query
    stage-number          :- :int
    expression-definition :- ::lib.schema.expression/expression]
-  (let [expression-name (lib.util/expression-name expression-definition)]
+  (let [expression-name (lib.util/expression-name expression-definition)
+        value-preserved (when-let [source (value-source expression-definition)]
+                          (select-keys (lib.metadata.calculation/metadata query stage-number source)
+                                       value-preserved-column-keys))]
     (-> (lib.metadata.calculation/metadata query stage-number expression-definition)
         ;; We strip any properties a general expression cannot have, e.g. `:id` and
         ;; `:join-alias`. Keeping all properties a field can have would make it difficult
@@ -476,6 +553,7 @@
         ;; not the properties of the expression.
         (select-keys [:base-type :effective-type :lib/desired-column-alias
                       :lib/source-column-alias :lib/source-uuid :lib/type])
+        (merge value-preserved)
         (assoc :lib/source          :source/expressions
                :lib/source-uuid     (lib.options/uuid expression-definition)
                :lib/expression-name expression-name

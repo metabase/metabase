@@ -158,6 +158,33 @@
              (query-perms/required-perms-for-query
               (query-with-source-card card)))))))
 
+(deftest ^:parallel card-plus-extension-requires-view-data-test
+  (testing "required-perms for a Card-sourced query extended with joins / CTEs / set-ops needs view-data for the extension's tables"
+    (mt/with-temp [:model/Card {card-id :id}
+                   {:dataset_query (lib/query (mt/metadata-provider)
+                                              (lib.metadata/table (mt/metadata-provider) (mt/id :checkins)))}]
+      (let [mp       (lib-be/application-database-metadata-provider (mt/id))
+            card-q   (lib/query mp (lib.metadata/card mp card-id))
+            venues-q (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+        (testing "join to another table"
+          (let [q (lib/join card-q (lib/join-clause venues-q [(lib/= 1 1)]))]
+            (is (=? {:perms/view-data {(mt/id :venues) :unrestricted}}
+                    (query-perms/required-perms-for-query q)))))
+        (testing "root CTE"
+          (let [q (lib/join card-q (lib/join-clause (lib/wrap-as-cte venues-q "v") [(lib/= 1 1)]))]
+            (is (=? {:perms/view-data {(mt/id :venues) :unrestricted}}
+                    (query-perms/required-perms-for-query q)))))
+        (testing "set-operation"
+          (let [q (lib/wrap-as-cte (lib/union-all [venues-q venues-q]) "u")]
+            (is (=? {:perms/view-data {(mt/id :venues) :unrestricted}}
+                    (query-perms/required-perms-for-query q)))))
+        (testing "join introduced in a stage after the Card reference"
+          (let [q (-> card-q
+                      lib/append-stage
+                      (lib/join (lib/join-clause venues-q [(lib/= 1 1)])))]
+            (is (=? {:perms/view-data {(mt/id :venues) :unrestricted}}
+                    (query-perms/required-perms-for-query q)))))))))
+
 (deftest ^:parallel nested-native-query-test
   (testing (str "doesn't matter if it's a NATIVE query as the source; you should still just need read perms for the "
                 "Card's collection")
@@ -318,6 +345,73 @@
                         :database-id   (meta/id)
                         :dataset-query (lib/query meta/metadata-provider (meta/table-metadata :orders))}]})]
       (is (nil? (query-perms/query->source-ids (lib/query mp (lib.metadata/card mp 1))))))))
+
+(deftest ^:parallel query->source-ids-cte-and-set-operation-test
+  (testing "query->source-ids descends into CTE bodies and set-operation branches"
+    (let [just-id (fn [table]
+                    (let [q (lib/query meta/metadata-provider (meta/table-metadata table))]
+                      (lib/with-fields q [(lib/ref (meta/field-metadata table :id))])))]
+      (testing "a CTE body's :source-table is required for permissions, even if the outer only reads via :source-cte"
+        (let [query (lib/wrap-as-cte (just-id :orders) "orders_cte")]
+          (is (= {:table-ids       #{(meta/id :orders)}
+                  :table-query-ids #{(meta/id :orders)}}
+                 (query-perms/query->source-ids query)))))
+      (testing "every branch of a set-operation contributes its tables"
+        (let [query (lib/union-all [(just-id :orders) (just-id :products)])]
+          (is (= {:table-ids       #{(meta/id :orders) (meta/id :products)}
+                  :table-query-ids #{(meta/id :orders) (meta/id :products)}}
+                 (query-perms/query->source-ids query)))))
+      (testing "a CTE body whose stages are themselves a set-operation contributes every branch's tables"
+        (let [query (lib/wrap-as-cte (lib/union-all [(just-id :orders) (just-id :products)]) "events")]
+          (is (= {:table-ids       #{(meta/id :orders) (meta/id :products)}
+                  :table-query-ids #{(meta/id :orders) (meta/id :products)}}
+                 (query-perms/query->source-ids query))))))))
+
+(deftest ^:parallel source-sequence-perms-test
+  (let [orders-id    (lib/ref (meta/field-metadata :orders :id))
+        seq-query    (lib/sequence-query meta/metadata-provider 10)
+        [n]          (lib/returned-columns seq-query)]
+    (testing "a query that reads only a sequence needs query permissions on the whole Database"
+      (is (nil? (query-perms/query->source-ids seq-query)))
+      (is (= {:perms/create-queries :query-builder}
+             (query-perms/required-perms-for-query seq-query :already-preprocessed? true))))
+    (testing "a sequence adds nothing to the permissions of the Tables it is joined with"
+      (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                      (lib/join (lib/join-clause seq-query [(lib/= orders-id (lib/with-join-alias n "s"))])))]
+        (is (= {:perms/view-data      {(meta/id :orders) :unrestricted}
+                :perms/create-queries {(meta/id :orders) :query-builder}}
+               (query-perms/required-perms-for-query query :already-preprocessed? true)))))))
+
+(deftest ^:parallel bare-card-run?-top-level-ctes-test
+  (testing "a stage with only :source-card is a bare Card run"
+    (is (true? (#'query-perms.impl/bare-card-run?
+                {:stages [{:lib/type :mbql.stage/mbql, :source-card 1}]}))))
+  (testing "top-level :ctes mean this is not a bare Card run"
+    (is (false? (#'query-perms.impl/bare-card-run?
+                 {:stages [{:lib/type :mbql.stage/mbql, :source-card 1}]
+                  :ctes   [{:lib/type :mbql/cte, :cte-name "x"
+                            :query    (lib.tu/venues-query)}]})))))
+
+(deftest ^:parallel query->source-ids-native-in-cte-and-set-operation-test
+  (testing "a native stage inside a CTE body needs native permissions"
+    (is (= {:native? true}
+           (query-perms/query->source-ids
+            (lib/wrap-as-cte (native-orders-query) "orders_cte")))))
+  (testing "a native branch of a set-operation needs native permissions, with any sibling branch's tables kept"
+    (let [native  (-> (lib/native-query meta/metadata-provider "SELECT id FROM orders")
+                      (assoc-in [:stages 0 :lib/stage-metadata]
+                                {:lib/type :metadata/results
+                                 :columns  [{:lib/type       :metadata/column
+                                             :name           "id"
+                                             :display-name   "ID"
+                                             :base-type      :type/BigInteger
+                                             :effective-type :type/BigInteger}]}))
+          just-id (-> (lib/query meta/metadata-provider (meta/table-metadata :products))
+                      (lib/with-fields [(lib/ref (meta/field-metadata :products :id))]))]
+      (is (= {:native?         true
+              :table-ids       #{(meta/id :products)}
+              :table-query-ids #{(meta/id :products)}}
+             (query-perms/query->source-ids (lib/union-all [native just-id])))))))
 
 (deftest ^:parallel query->source-ids-card-test
   (testing "a stage of a Card is read with the permissions of the Card"

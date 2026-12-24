@@ -3,9 +3,9 @@ import { useMemo } from "react";
 import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
+import type { DatePickerValue } from "metabase/date-filters";
 import { DatePicker } from "metabase/querying/common/components/DatePicker";
 import { SimpleDatePicker } from "metabase/querying/common/components/DatePicker/SimpleDatePicker";
-import type { DatePickerValue } from "metabase/querying/common/types";
 import { PopoverBackButton } from "metabase/ui";
 import * as Lib from "metabase-lib";
 

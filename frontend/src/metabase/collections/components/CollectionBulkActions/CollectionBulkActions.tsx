@@ -7,7 +7,10 @@ import {
   type Destination,
   QuestionMoveConfirmModal,
 } from "metabase/common/collections/components/QuestionMoveConfirmModal";
-import { isTrashedCollection } from "metabase/common/collections/utils";
+import {
+  canSaveToDashboard,
+  isTrashedCollection,
+} from "metabase/common/collections/utils";
 import { BulkActionBar } from "metabase/common/components/BulkActionBar";
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import type { OmniPickerItem } from "metabase/common/components/Pickers";
@@ -166,8 +169,8 @@ export const CollectionBulkActions = memo(
 
         // otherwise, destination is a dashboard
         else if (destination.model === "dashboard") {
-          // ensure that all selected items are cards. This should be enforced by the picker
-          if (!selectedItems.every((item) => item.model === "card")) {
+          // ensure that all selected items can go in a dashboard. This should be enforced by the picker
+          if (!selectedItems.every((item) => canSaveToDashboard(item.model))) {
             throw new Error("can't move non-cards into dashboards");
           }
           //determine if we need to display a confirmation modal

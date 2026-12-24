@@ -32,6 +32,7 @@ const elements = [
   // lib
   createElement({ type: "lib", name: "analytics", enforcePublicApi: true }),
   createElement({ type: "lib", name: "css" }),
+  createElement({ type: "lib", name: "date-filters", enforcePublicApi: true }),
   createElement({ type: "lib", name: "dayjs", enforcePublicApi: true }),
   createElement({
     type: "lib",
@@ -276,6 +277,11 @@ const elements = [
     enforcePublicApi: true,
   }),
   createElement({ type: "shared", name: "metadata" }),
+  createElement({
+    type: "shared",
+    name: "product-analytics-core",
+    enforcePublicApi: true,
+  }),
   createElement({ type: "feature", name: "models" }),
   createElement({ type: "feature", name: "monitor" }),
   createElement({ type: "shared", name: "nav" }),
@@ -408,6 +414,11 @@ const elements = [
   createElement({ type: "feature", name: "explorations" }),
   createElement({ type: "feature", name: "metrics" }),
   createElement({ type: "feature", name: "metrics-viewer" }),
+  createElement({
+    type: "feature",
+    name: "product-analytics",
+    enforcePublicApi: true,
+  }),
   createElement({ type: "feature", name: "public" }),
   createElement({
     type: "feature",

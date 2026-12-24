@@ -207,6 +207,7 @@
         (is (= [#{["action" [:= id :this.model_id]]
                   ["card" [:= id :this.id]]
                   ["dataset" [:= id :this.id]]
+                  ["product-analysis" [:= id :this.id]]
                   ["indexed-entity" [:= id :model_index.model_id]]
                   ["metric" [:= id :this.id]]}]
                (capture-enqueues! #(delete-cards-by-hand! [id]))))))))
@@ -221,7 +222,7 @@
                                                             :status              "verified"
                                                             :most_recent         true}]
         (let [where [:and [:= "card" "card"] [:= card-id :this.id] [:= true true]]]
-          (is (= [#{["card" where] ["dataset" where] ["metric" where]}]
+          (is (= [#{["card" where] ["dataset" where] ["metric" where] ["product-analysis" where]}]
                  (capture-enqueues! #(delete-reviews-by-hand! [mr-id])))))))))
 
 ;; Updates share the boolean fold with deletes. Without it, a superseded review's selector names its card beside a
@@ -242,7 +243,7 @@
                                                             :most_recent         true}]
         (is (= [] (capture-enqueues! #(update-by-hand! :model/ModerationReview :event/moderation-review-update old-id {:status nil}))))
         (let [where [:and [:= "card" "card"] [:= card-id :this.id] [:= true true]]]
-          (is (= [#{["card" where] ["dataset" where] ["metric" where]}]
+          (is (= [#{["card" where] ["dataset" where] ["metric" where] ["product-analysis" where]}]
                  (capture-enqueues! #(update-by-hand! :model/ModerationReview :event/moderation-review-update new-id {:status nil})))))))))
 
 (deftest update-of-unindexed-column-reindexes-test
@@ -333,7 +334,7 @@
                                                       :schedule   "0 0 0 * * ? *"
                                                       :state      "indexed"
                                                       :creator_id (mt/user->id :rasta)}]
-        (is (= #{"card" "dataset" "metric"}
+        (is (= #{"card" "dataset" "metric" "product-analysis"}
                (enqueued-search-models
                 (capture-enqueues! #(revision/publish-created! [{:model    "Card"
                                                                  :model_id card-id
@@ -341,7 +342,7 @@
 
 (deftest revision-readers-test
   (testing "the search models that read a Revision are the ones whose spec joins it"
-    (is (= {"Card"      #{"card" "dataset" "metric"}
+    (is (= {"Card"      #{"card" "dataset" "metric" "product-analysis"}
             "Dashboard" #{"dashboard"}}
            (#'search.events/revision-readers)))))
 

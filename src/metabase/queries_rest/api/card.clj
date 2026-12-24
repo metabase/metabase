@@ -11,7 +11,9 @@
    [metabase.eid-translation.core :as eid-translation]
    [metabase.events.core :as events]
    [metabase.funnysql.util :as funnysql.util]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib-be.schema :as lib-be.schema]
+   [metabase.lib.analysis :as lib.analysis]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -38,6 +40,7 @@
    [metabase.query-processor.streaming :as qp.streaming]
    [metabase.request.core :as request]
    [metabase.revisions.core :as revisions]
+   [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru trs tru]]
@@ -207,6 +210,12 @@
          ;; can_manage_db determines whether we should enable model persistence settings
          (queries/model? card) (t2/hydrate :persisted :can_manage_db)))))
 
+(defn- snake-case-analysis
+  "Gives the analysis of `card` the snake_case keys of the API. The last step before a response: after it the Card no
+  longer matches `::queries.schema/card`."
+  [card]
+  (u/update-some card :product_analysis u/snake-keys))
+
 (defn- get-card
   "Get `Card` with ID."
   [id]
@@ -229,7 +238,7 @@
   {:scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
-  (get-card (eid-translation/->id-or-404 :model/Card id)))
+  (snake-case-analysis (get-card (eid-translation/->id-or-404 :model/Card id))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -466,7 +475,7 @@
   [:map {:closed true}
    [:name                   ::queries.schema/card.name]
    [:type                   {:optional true} [:maybe ::queries.schema/card.type]]
-   [:dataset_query          CardDatasetQuery]
+   [:dataset_query          {:optional true} CardDatasetQuery]
    ;; TODO: Make entity_id a NanoID regex schema?
    [:entity_id              {:optional true} [:maybe ms/NonBlankString]]
    [:parameters             {:optional true} [:maybe ::parameters.schema/parameters]]
@@ -483,6 +492,8 @@
    [:size                   {:optional true} [:maybe [:map {:closed true}
                                                       [:size_x ms/PositiveInt]
                                                       [:size_y ms/PositiveInt]]]]
+   [:product_analysis       {:optional true} [:maybe {:decode/api #(some-> % u/kebab-keys)}
+                                              ::lib.analysis/analysis]]
    [:source_card_id         {:optional true} [:maybe ms/PositiveInt]]])
 
 (defn- check-parameter-permissions
@@ -505,17 +516,37 @@
       (queries.card/place-new-dashboard-questions! [created] [card])
       created)))
 
+(defn- maybe-update-analysis-query [{analysis :product_analysis :as card-update} old-card]
+  (if (and analysis (= :product-analysis (or (:type card-update) (:type old-card))))
+    (let [analysis (-> analysis
+                       (dissoc :drill) ; should never be saved
+                       (update :base-query #(lib/query (lib-be/application-database-metadata-provider (:database %)) %))
+                       lib.analysis/validate!)]
+      (assoc card-update :dataset_query (lib.analysis/->mbql analysis)))
+    card-update))
+
+(defn- card-to-run
+  "The Card with `card-id`, to run, when the current user can read it. A product analysis gets its query from its
+  analysis again, whose errors say what's wrong with it, so they only reach someone who can read it."
+  [card-id]
+  (-> (queries-rest.db/card card-id)
+      api/read-check
+      (maybe-update-analysis-query nil)))
+
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/"
-  "Create a new `Card`. Card `type` can be `question`, `metric`, or `model`. `source_card_id`, if given, must be a
-  Card the current user can read; the new Card is then treated as a copy of it for timeline-permission purposes."
+  "Create a new `Card`.
+  Card `type` can be `question`, `metric`, `product-analysis`, or `model`.
+  `source_card_id`, if given, must be a Card the current user can read;
+  the new Card is then treated as a copy of it for timeline-permission purposes."
   [_route-params
    _query-params
    {card-type :type, collection-id :collection_id, source-card-id :source_card_id, :as card} :- CardCreateSchema]
   (let [source-card (some->> source-card-id (api/read-check :model/Card))
+        card        (maybe-update-analysis-query card nil)
         card        (cond-> (dissoc card :source_card_id)
                       (some? collection-id)
                       (update :collection_id #(eid-translation/->id-or-404 :model/Collection %)))
@@ -536,7 +567,8 @@
                                 :user-id api/*current-user-id*}))
       (-> created-card
           hydrate-card-details
-          (assoc :last-edit-info (revisions/edit-information-for-user @api/*current-user*))))))
+          (assoc :last-edit-info (revisions/edit-information-for-user @api/*current-user*))
+          snake-case-analysis))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -556,7 +588,8 @@
     (queries/check-new-dashboard-questions-goal-permissions [new-card])
     (-> (create-card! new-card)
         hydrate-card-details
-        (assoc :last-edit-info (revisions/edit-information-for-user @api/*current-user*)))))
+        (assoc :last-edit-info (revisions/edit-information-for-user @api/*current-user*))
+        snake-case-analysis)))
 
 ;;; ------------------------------------------------- Updating Cards -------------------------------------------------
 
@@ -580,7 +613,9 @@
    [:result_metadata        {:optional true} [:maybe [:ref ::lib.schema.metadata/card.result-metadata]]]
    [:cache_ttl              {:optional true} [:maybe ms/PositiveInt]]
    [:dashboard_id           {:optional true} [:maybe ms/PositiveInt]]
-   [:dashboard_tab_id {:optional true} [:maybe ms/PositiveInt]]])
+   [:dashboard_tab_id {:optional true} [:maybe ms/PositiveInt]]
+   [:product_analysis {:optional true} [:maybe {:decode/api #(some-> % u/kebab-keys)}
+                                        ::lib.analysis/analysis]]])
 
 (defn- populate-collection-id
   "`card-updates` with the `collection-id` that [[queries/actual-collection-id]] gives them when they change the
@@ -606,12 +641,13 @@
   [id :- ::lib.schema.id/card
    {metadata :result_metadata, card-type :type, :as card-updates} :- CardUpdateSchema
    delete-old-dashcards? :- :boolean]
-  (let [query (:dataset_query card-updates)]
+  (let [card-before-update (api/write-check :model/Card id)
+        card-updates (maybe-update-analysis-query card-updates card-before-update)
+        query (:dataset_query card-updates)]
     (queries/check-card-can-be-saved! query card-type)
     (check-parameter-permissions (:parameters card-updates)
                                  (or query (queries-rest.db/card-query id)))
-    (let [card-before-update (api/write-check :model/Card id)
-          card-updates       (maybe-populate-collection-id
+    (let [card-updates       (maybe-populate-collection-id
                               card-before-update
                               (api/updates-without-collection-when-archiving card-before-update card-updates))]
       (queries/check-allowed-to-update-card! card-before-update card-updates)
@@ -645,7 +681,7 @@
           ;; For now, we hard-code all the possible search-model types, and queue them all as this has no extra overhead.
           ;; Ideally this would be DRY with the actual specification some way, but since this is a stop-gap solution, we
           ;; decided not to complicate the solution further to accomplish this.
-          (search/bulk-ingest! (for [search-model ["card" "dataset" "metric"]]
+          (search/bulk-ingest! (for [search-model search.config/card-models]
                                  [search-model [:= :this.id id]])))
         card))))
 
@@ -711,7 +747,8 @@
    {delete-old-dashcards? :delete_old_dashcards} :- [:map {:closed true}
                                                      [:delete_old_dashcards {:optional true} [:maybe :boolean]]]
    body :- CardUpdateSchema]
-  (update-card! (eid-translation/->id-or-404 :model/Card id) body (boolean delete-old-dashcards?)))
+  (snake-case-analysis
+   (update-card! (eid-translation/->id-or-404 :model/Card id) body (boolean delete-old-dashcards?))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
@@ -842,11 +879,9 @@
    request]
   (let [resolved-card-id (eid-translation/->id-or-404 :model/Card card-id)
         _                (some-> (data-apps/request-data-app request) (data-apps/check-card resolved-card-id))
-        card             (api/check-404 (queries-rest.db/card resolved-card-id))]
+        card             (card-to-run resolved-card-id)]
     (if stored_result_id
-      (do
-        (api/read-check card)
-        (serve-cached-stored-result resolved-card-id stored_result_id sort))
+      (serve-cached-stored-result resolved-card-id stored_result_id sort)
       (do
         (when dashboard_id
           (api/read-check :model/Dashboard dashboard_id))
@@ -885,18 +920,19 @@
        [:csv_include_bom {:default false} ms/BooleanValue]]
    request]
   (some-> (data-apps/request-data-app request) (data-apps/check-card card-id))
-  (qp.card/process-query-for-card
-   (api/check-404 (queries-rest.db/card card-id)) export-format
-   :parameters  parameters
-   :constraints nil
-   :context     (api.dataset/export-format->context export-format)
-   :middleware  {:process-viz-settings?  true
-                 :skip-results-metadata? true
-                 :ignore-cached-results? true
-                 :format-rows?           format-rows?
-                 :pivot?                 pivot-results?
-                 :csv-include-bom?        (if (some? csv-include-bom?) csv-include-bom? false)
-                 :js-int-to-string?      false}))
+  (let [card (card-to-run card-id)]
+    (qp.card/process-query-for-card
+     card export-format
+     :parameters  parameters
+     :constraints nil
+     :context     (api.dataset/export-format->context export-format)
+     :middleware  {:process-viz-settings?  true
+                   :skip-results-metadata? true
+                   :ignore-cached-results? true
+                   :format-rows?           format-rows?
+                   :pivot?                 pivot-results?
+                   :csv-include-bom?        (if (some? csv-include-bom?) csv-include-bom? false)
+                   :js-int-to-string?      false})))
 
 ;;; ----------------------------------------------- Sharing is Caring ------------------------------------------------
 

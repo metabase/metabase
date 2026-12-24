@@ -6,9 +6,11 @@ import {
   getCommonTemporalUnits,
   isDatePickerUnit,
 } from "metabase/common/metrics/utils/dates";
+import {
+  type DatePickerValue,
+  getDateFilterDisplayName,
+} from "metabase/date-filters";
 import { SimpleDatePicker } from "metabase/querying/common/components/DatePicker/SimpleDatePicker";
-import type { DatePickerValue } from "metabase/querying/common/types";
-import { getDateFilterDisplayName } from "metabase/querying/filters/utils/dates";
 import { Button } from "metabase/ui";
 
 type TemporalFilterPickerProps = {

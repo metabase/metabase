@@ -30,6 +30,7 @@
  [metabase.lib-be.models.transforms
   normalize-query
   query-first-stage
+  query-primary-source-stage
   transform-query
   transform-visualization-settings]
  [metabase.lib-be.settings

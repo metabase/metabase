@@ -1,5 +1,5 @@
+import type { MonthYearPickerValue } from "metabase/date-filters";
 import { dayjs } from "metabase/dayjs";
-import type { MonthYearPickerValue } from "metabase/querying/common/types";
 import { Box, type DateValue, MonthPicker } from "metabase/ui";
 
 type MonthYearPickerProps = {

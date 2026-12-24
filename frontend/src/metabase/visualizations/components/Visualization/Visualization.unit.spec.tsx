@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 
 import { mockSettings } from "__support__/settings";
@@ -8,6 +9,7 @@ import { color } from "metabase/ui/colors";
 import VisualizationComponent from "metabase/visualizations/components/Visualization";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type {
+  ClickActionsMode,
   Visualization,
   VisualizationProps,
 } from "metabase/visualizations/types";
@@ -118,6 +120,7 @@ describe("Visualization", () => {
     fillColor: string,
   ): NodeListOf<SVGPathElement> => {
     const container = screen.getByTestId("chart-container");
+    // eslint-disable-next-line testing-library/no-node-access -- chart paths have no accessible role or text to query by
     return container.querySelectorAll<SVGPathElement>(
       `path[fill="${fillColor}"]`,
     );
@@ -259,6 +262,45 @@ describe("Visualization", () => {
       ]);
 
       expect(screen.getByTestId("scalar-value")).toHaveTextContent("1");
+    });
+  });
+
+  describe("click actions", () => {
+    const series: RawSeries = [
+      {
+        card: createMockCard({ display: "scalar" }),
+        data: createMockDatasetData({
+          cols: [createMockNumericColumn({ name: "Count" })],
+          rows: [[1]],
+        }),
+      },
+    ];
+    const mode: ClickActionsMode = {
+      actionsForClick: () => [
+        {
+          name: "custom",
+          title: "Custom action",
+          section: "custom",
+          buttonType: "horizontal",
+          type: "custom",
+        },
+      ],
+    };
+
+    it("should show click actions with showClickActionsPopover and no onChangeCardAndRun", async () => {
+      await renderViz(series, { mode, showClickActionsPopover: true });
+      await userEvent.click(screen.getByTestId("scalar-value"));
+
+      expect(await screen.findByText("Custom action")).toBeInTheDocument();
+    });
+
+    it("should not show click actions without onChangeCardAndRun or showClickActionsPopover", async () => {
+      await renderViz(series, { mode });
+      await userEvent.click(screen.getByTestId("scalar-value"));
+      // Visualization opens the popover after a 100ms delay.
+      await delay(150);
+
+      expect(screen.queryByText("Custom action")).not.toBeInTheDocument();
     });
   });
 

@@ -5,13 +5,11 @@ import {
   DATE_PICKER_DIRECTIONS,
   DATE_PICKER_OPERATORS,
   DATE_PICKER_SHORTCUTS,
-} from "metabase/querying/common/constants";
-import type {
-  DateFilterValue,
-  DatePickerOperator,
-  DatePickerShortcut,
-  RelativeIntervalDirection,
-} from "metabase/querying/common/types";
+  type DateFilterValue,
+  type DatePickerOperator,
+  type DatePickerShortcut,
+  type RelativeIntervalDirection,
+} from "metabase/date-filters";
 
 import { DateShortcutPicker } from "./DateShortcutPicker";
 

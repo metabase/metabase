@@ -762,6 +762,7 @@ const configs = [
             {
               group: [
                 "metabase/*",
+                "!metabase/date-filters",
                 "!metabase/dayjs",
                 "!metabase/env",
                 "!metabase/utils",

@@ -15,7 +15,8 @@
       (is (nil? (mr/explain recent-views.spec/ModelSpec (recent-views.spec/spec model)))))))
 
 (deftest names-of-recent-views-test
-  (is (= #{"card" "dataset" "metric" "dashboard" "table" "collection" "document"}
+  (is (= #{"card" "dataset" "metric" "dashboard" "table" "collection"
+           "product-analysis" "document"}
          (set (keys (models.resolution/spec-entries-by-name recent-views.spec/spec)))))
   (is (= (set (map name recent-views/rv-models))
          (set (keys (models.resolution/spec-entries-by-name recent-views.spec/spec))))))

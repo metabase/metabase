@@ -16,13 +16,14 @@ export type BulkTrashResult = {
   failedFindings: ContentDiagnosticsBaseFinding[];
 };
 
-// Cards (question/model/metric), dashboards, documents and collections archive
-// under a model that matches their entity type. Transforms have no archived
-// state, so they are hard-deleted instead.
+// Cards, dashboards, documents and collections archive under a model that
+// matches their entity type. Transforms have no archived state, so they are
+// hard-deleted instead.
 type DiagnosticsArchiveModel =
   | "card"
   | "dataset"
   | "metric"
+  | "product-analysis"
   | "dashboard"
   | "collection"
   | "document";
@@ -38,6 +39,7 @@ function getArchivableModel(
       .returnType<DiagnosticsArchiveModel>()
       .with("model", () => "dataset")
       .with("metric", () => "metric")
+      .with("product-analysis", () => "product-analysis")
       .otherwise(() => "card");
   }
   return finding.entity_type;

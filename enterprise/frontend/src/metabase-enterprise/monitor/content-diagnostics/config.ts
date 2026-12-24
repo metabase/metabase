@@ -366,6 +366,7 @@ const EMPTY_ENTITY_TYPES: ContentDiagnosticsFilterType[] = [
   "question",
   "model",
   "metric",
+  "product-analysis",
   "dashboard",
   "document",
   "collection",

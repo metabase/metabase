@@ -156,7 +156,7 @@
   (testing "PUT /api/segment/:id"
     (testing "an updated definition must still be a valid MBQL query with a source table (enforced by the schema)"
       (mt/with-temp [:model/Segment {:keys [id]} {}]
-        (is (=? {:errors {:definition {:stages string?}}}
+        (is (=? {:errors {:definition string?}}
                 (mt/user-http-request :crowberto :put 400 (str "segment/" id)
                                       {:revision_message "no more source table"
                                        :definition       {}})))))

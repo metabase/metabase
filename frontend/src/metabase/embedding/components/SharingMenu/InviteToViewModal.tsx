@@ -24,11 +24,18 @@ import { Button, Center, Icon, Loader, Modal, Stack, Text } from "metabase/ui";
 import { generatePassword } from "metabase/utils/password";
 import type { InviteTarget, User } from "metabase-types/api";
 
+type InviteTargetAccessCopy = {
+  sectionLabel: string;
+  warningMessage: string;
+};
+
 interface InviteToViewModalProps {
   title: string;
   shareUrl: string;
   triggeredFrom: "dashboard" | "question";
   inviteTarget?: InviteTarget;
+  /** Replaces the wording of `inviteTarget.type`, for a card that isn't a question. */
+  inviteTargetAccessCopy?: InviteTargetAccessCopy;
   onClose: () => void;
 }
 
@@ -37,6 +44,7 @@ export const InviteToViewModal = ({
   shareUrl,
   triggeredFrom,
   inviteTarget,
+  inviteTargetAccessCopy,
   onClose,
 }: InviteToViewModalProps) => {
   const [createUser] = useCreateUserMutation();
@@ -161,10 +169,7 @@ export const InviteToViewModal = ({
       </Stack>
     );
   } else {
-    const accessCopy: Record<
-      InviteTarget["type"],
-      { sectionLabel: string; warningMessage: string }
-    > = {
+    const accessCopy: Record<InviteTarget["type"], InviteTargetAccessCopy> = {
       dashboard: {
         sectionLabel: t`Can view this dashboard`,
         warningMessage: t`None of the selected groups can view this dashboard, so this person won't be able to see it.`,
@@ -182,7 +187,7 @@ export const InviteToViewModal = ({
           inviteTarget &&
           accessGroupIds && {
             groupIds: accessGroupIds,
-            ...accessCopy[inviteTarget.type],
+            ...(inviteTargetAccessCopy ?? accessCopy[inviteTarget.type]),
           }
         }
         submitText={t`Send invitation`}

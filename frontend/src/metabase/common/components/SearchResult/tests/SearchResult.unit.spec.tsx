@@ -42,6 +42,12 @@ const TEST_RESULT_COLLECTION = createWrappedSearchResult({
   collection: TEST_REGULAR_COLLECTION,
 });
 
+const TEST_RESULT_ANALYSIS = createWrappedSearchResult({
+  id: 7,
+  name: "Weekly habit",
+  model: "product-analysis",
+});
+
 const TEST_RESULT_INDEXED_ENTITY = createWrappedSearchResult({
   model: "indexed-entity",
   model_index_id: 1,
@@ -99,6 +105,15 @@ describe("SearchResult", () => {
     const expectedPath = modelToUrl(TEST_RESULT_QUESTION);
 
     expect(router?.location.pathname).toEqual(expectedPath);
+  });
+
+  it("opens a product analysis on its page", async () => {
+    const { router } = setup({ result: TEST_RESULT_ANALYSIS });
+
+    expect(getIcon("funnel")).toBeInTheDocument();
+    await userEvent.click(screen.getByText(TEST_RESULT_ANALYSIS.name));
+
+    expect(router?.location.pathname).toEqual("/product-analysis/7");
   });
 
   it("renders the result as a link and lets the browser open a modified click in a new tab", () => {

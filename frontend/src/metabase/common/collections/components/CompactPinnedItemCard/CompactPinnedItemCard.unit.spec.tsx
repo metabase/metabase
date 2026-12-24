@@ -131,6 +131,7 @@ describe("CompactPinnedItemCard", () => {
   it.each<[CollectionItemModel, string]>([
     ["card", "A question"],
     ["metric", "A metric"],
+    ["product-analysis", "A product analysis"],
     ["dashboard", "A dashboard"],
     ["dataset", "A model"],
     ["document", "A document"],

@@ -447,6 +447,20 @@ describe("ImbalancedContentPage", () => {
     );
   });
 
+  it("offers product analyses as an entity type of empty content", async () => {
+    setup({ mode: "empty", findings: FINDINGS });
+    await waitForListToLoad();
+
+    await userEvent.click(
+      screen.getByTestId("content-diagnostics-filter-button"),
+    );
+    const popover = await screen.findByRole("dialog");
+
+    expect(
+      within(popover).getByRole("checkbox", { name: "Product analyses" }),
+    ).toBeInTheDocument();
+  });
+
   it("offers collections as an entity type and sends the selection to the server", async () => {
     const { router } = setup({
       findings: FINDINGS,

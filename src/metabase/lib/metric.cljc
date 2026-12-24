@@ -123,16 +123,22 @@
                                          aggregation-pos (assoc :aggregation-position aggregation-pos))))]
      (when first-stage?
        (let [source-table (lib.util/source-table-id query)
+             source-card  (lib.util/source-card-id query)
              metrics (if source-table
                        (lib.metadata/metadatas-for-table query :metadata/metric source-table)
-                       (lib.metadata/metadatas-for-card query :metadata/metric (lib.util/source-card-id query)))]
+                       (lib.metadata/metadatas-for-card query :metadata/metric source-card))]
          (when (seq metrics)
            ;; "pre-warm" the metadata provider
            (lib.metadata/bulk-metadata query :metadata/card (into #{} (map :id) metrics)))
          (not-empty
           (into []
                 (comp (filter (fn [metric-card]
-                                (= 1 (lib.query/stage-count (lib.query/query query (:dataset-query metric-card))))))
+                                (let [metric-query (lib.query/query query (:dataset-query metric-card))]
+                                  ;; Expanding a metric merges it into the query's first stage, so the metric must be
+                                  ;; one stage that reads what that stage reads, not, say, a CTE over it.
+                                  (and (= 1 (lib.query/stage-count metric-query))
+                                       (= source-table (lib.util/source-table-id metric-query))
+                                       (= source-card (lib.util/source-card-id metric-query))))))
                       (map maybe-add-aggregation-pos))
                 (sort-by (some-fn :display-name :name) metrics))))))))
 

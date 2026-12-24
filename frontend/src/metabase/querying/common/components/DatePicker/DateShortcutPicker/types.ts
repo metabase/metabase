@@ -1,7 +1,7 @@
 import type {
   DatePickerOperator,
   DatePickerValueType,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 
 export interface TypeOption {
   label: string;

@@ -30,6 +30,16 @@ describe("urls > modelToUrl", () => {
     ).toBe("/model/101-my-cool-dataset");
   });
 
+  it("should return an analysis URL for a product analysis", () => {
+    expect(
+      modelToUrl({
+        model: "product-analysis",
+        name: "Weekly habit",
+        id: 101,
+      }),
+    ).toBe("/product-analysis/101");
+  });
+
   it("should return a dashboard URL for a dashboard", () => {
     expect(
       modelToUrl({

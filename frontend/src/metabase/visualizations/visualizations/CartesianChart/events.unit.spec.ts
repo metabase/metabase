@@ -468,6 +468,22 @@ describe("canBrush", () => {
     ).toBe(true);
   });
 
+  it.each([
+    { name: "a saved product analysis", id: 1 },
+    { name: "an unsaved product analysis", id: undefined },
+  ])("returns false for $name", ({ id }) => {
+    const series = [
+      createMockSingleSeries(
+        { id, type: "product-analysis" },
+        { data: { cols: [productIdColumn, sumSubtotalColumn] } },
+      ),
+    ];
+
+    expect(
+      canBrush(series, baseSettings, productIdColumn, onChangeCardAndRun),
+    ).toBe(false);
+  });
+
   // External `onBrush` consumers (e.g. MetricsViewer) handle the range
   // themselves and never produce an aggregation-on-aggregation filter, so brush
   // should remain enabled even when the x-axis dimension is an aggregation.

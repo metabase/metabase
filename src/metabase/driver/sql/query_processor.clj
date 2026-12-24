@@ -18,6 +18,8 @@
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.util :as lib.util]
+   [metabase.lib.util.unique-name-generator :as lib.util.unique-name-generator]
+   [metabase.lib.walk :as lib.walk]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.query-processor.util.add-alias-info :as add]
    [metabase.query-processor.util.persisted-cache :as qp.persisted]
@@ -499,7 +501,9 @@
 
     (add-interval-honeysql-form :my-driver hsql-form 1 :day) -> [:date_add hsql-form 1 (h2x/literal 'day')]
 
-  `amount` is usually an integer, but can be floating-point for units like seconds.
+  `amount` is usually an integer, but can be floating-point for units like seconds. For drivers that support
+  `:date-arithmetics/expression-amount`, it can also be a HoneySQL form that returns an integer or null. The result is
+  null if the amount is.
 
   This multimethod can be extended by drivers in their respective namespaces."
   {:added "0.34.2" :arglists '([driver hsql-form amount unit])}
@@ -1277,6 +1281,110 @@
      (-> [f expr-hsql [:inline n]]
          (h2x/with-database-type-info (h2x/database-type expr-hsql))))))
 
+(defmulti window-frame-interval-honeysql
+  "Return a HoneySQL form for an interval literal used as a `:range` window-frame offset, e.g. the
+   interval in `RANGE BETWEEN INTERVAL '7' day PRECEDING AND CURRENT ROW`. Default emits the
+   SQL-standard `INTERVAL '<n>' <unit>` form."
+  {:added "0.66.0", :arglists '([driver amount unit])}
+  driver/dispatch-on-initialized-driver
+  :hierarchy #'driver/hierarchy)
+
+(defmethod window-frame-interval-honeysql :sql
+  [_driver amount unit]
+  (check-interval-unit unit)
+  (when-not (number? amount)
+    (throw (ex-info (tru "Interval amount must be a number, got: {0}" (pr-str amount))
+                    {:type driver-api/qp.error-type.invalid-query
+                     :amount amount})))
+  [:raw (format "INTERVAL '%s' %s" amount (name unit))])
+
+(defn- frame-boundary->honeysql
+  "MBQL `[:preceding n]` -> HoneySQL `[<offset> :preceding]`. Numeric offsets are inlined; `:interval`
+   clauses (for `:range` frames over temporal order keys) emit an engine-specific interval literal."
+  [driver boundary]
+  (if (vector? boundary)
+    (let [[dir offset] boundary
+          offset-hsql  (cond
+                         (number? offset)
+                         [:inline offset]
+
+                         (driver-api/is-clause? :interval offset)
+                         (let [[_tag _opts n unit] offset]
+                           (window-frame-interval-honeysql driver n unit)))]
+      [offset-hsql dir])
+    boundary))
+
+(def ^:private exclude->honeysql
+  {:no-others   :exclude-no-others
+   :current-row :exclude-current-row
+   :group       :exclude-group
+   :ties        :exclude-ties})
+
+(defn- frame->honeysql
+  [driver {frame-type :type :keys [start end exclude]}]
+  (cond-> [frame-type :between
+           (frame-boundary->honeysql driver start)
+           (frame-boundary->honeysql driver end)]
+    exclude (conj (exclude->honeysql exclude))))
+
+(def ^:private window-only-honeysql-fn
+  "HoneySQL function keyword for each window-only MBQL tag."
+  {:row-number   :row_number
+   :rank         :rank
+   :dense-rank   :dense_rank
+   :percent-rank :percent_rank
+   :cume-dist    :cume_dist
+   :ntile        :ntile
+   :lag          :lag
+   :lead         :lead
+   :first-value  :first_value
+   :last-value   :last_value
+   :nth-value    :nth_value})
+
+(defn- compile-window-only-call [driver [tag _opts & args]]
+  (let [hsql-fn (window-only-honeysql-fn tag)]
+    (case tag
+      (:row-number :rank :dense-rank :percent-rank :cume-dist)
+      [hsql-fn]
+
+      :ntile
+      [hsql-fn [:inline (first args)]]
+
+      (:lag :lead)
+      (let [[expr n default] args]
+        (cond-> [hsql-fn (->honeysql driver expr)]
+          n       (conj [:inline n])
+          default (conj (->honeysql driver default))))
+
+      (:first-value :last-value)
+      [hsql-fn (->honeysql driver (first args))]
+
+      :nth-value
+      [hsql-fn (->honeysql driver (first args)) [:inline (second args)]])))
+
+(defn- window-only-call? [[tag]]
+  (contains? #{:row-number :rank :dense-rank :percent-rank :cume-dist
+               :ntile :lag :lead :first-value :last-value :nth-value}
+             tag))
+
+(defn- compile-window-inner [driver inner]
+  (if (window-only-call? inner)
+    (compile-window-only-call driver inner)
+    (->honeysql driver inner)))
+
+(defn- window-spec->honeysql [driver {:keys [partition-by order-by frame]}]
+  (cond-> {}
+    (seq partition-by) (assoc :partition-by (mapv (fn [expr] [(->honeysql driver expr)]) partition-by))
+    (seq order-by)     (assoc :order-by (mapv (fn [[expr dir]] [(->honeysql driver expr) dir]) order-by))
+    frame              (assoc :frame (frame->honeysql driver frame))))
+
+(defmethod ->honeysql [:sql :window]
+  [driver [_window _opts inner spec]]
+  (let [inner-hsql (compile-window-inner driver inner)
+        over-map   (window-spec->honeysql driver spec)]
+    (-> [:over [inner-hsql over-map]]
+        (h2x/with-database-type-info (h2x/database-type inner-hsql)))))
+
 (defn- interval? [expr]
   (driver-api/is-clause? :interval expr))
 
@@ -1501,11 +1609,17 @@
 
 (defmethod ->honeysql [:sql :datetime-add]
   [driver [_ _opts arg amount unit]]
-  (add-interval-honeysql-form driver (->honeysql driver arg) amount (check-interval-unit unit)))
+  (let [amount (if (number? amount)
+                 amount
+                 (->honeysql driver amount))]
+    (add-interval-honeysql-form driver (->honeysql driver arg) amount (check-interval-unit unit))))
 
 (defmethod ->honeysql [:sql :datetime-subtract]
   [driver [_ _opts arg amount unit]]
-  (add-interval-honeysql-form driver (->honeysql driver arg) (- amount) (check-interval-unit unit)))
+  (let [amount (if (number? amount)
+                 (- amount)
+                 [:- (->honeysql driver amount)])]
+    (add-interval-honeysql-form driver (->honeysql driver arg) amount (check-interval-unit unit))))
 
 (defn datetime-diff-check-args
   "This util function is used by SQL implementations of ->honeysql for the `:datetime-diff` clause.
@@ -2080,6 +2194,47 @@
         expr  (->honeysql driver table)]
     (sql.helpers/from honeysql-form [expr])))
 
+;;; --------------------------------------------------- source-cte ---------------------------------------------------
+
+(defn- cte-aliases
+  "UUID -> SQL alias map for user CTEs in the current top-level query compile, cached on the QP store's metadata
+  provider for the duration of the query."
+  []
+  (lib.metadata.protocols/cached-value (driver-api/metadata-provider) ::cte-aliases {}))
+
+(defn- set-cte-aliases!
+  "Store the UUID -> SQL alias map for the current compile on the QP store's metadata provider."
+  [aliases]
+  (lib.metadata.protocols/cache-value! (driver-api/metadata-provider) ::cte-aliases aliases))
+
+(defmethod apply-top-level-clause [:sql :source-cte]
+  [driver _top-level-clause honeysql-form {source-cte-uuid :source-cte}]
+  (let [aliases (cte-aliases)]
+    (if-let [cte-alias (get aliases source-cte-uuid)]
+      ;; A CTE alias is NOT a physical table — emit it as a `:table-alias` identifier so drivers that auto-qualify
+      ;; `:table` identifiers (e.g. BigQuery prepending a dataset) don't mangle it.
+      (let [cte-identifier (->honeysql driver (h2x/identifier :table-alias cte-alias))
+            source-alias   (->honeysql driver (h2x/identifier :table-alias source-query-alias))]
+        (update honeysql-form :from (fnil conj []) [cte-identifier [source-alias]]))
+      (throw (ex-info (tru "No CTE registered for UUID {0}" source-cte-uuid)
+                      {:uuid source-cte-uuid, :known (set (keys aliases))})))))
+
+;;; ------------------------------------------------- source-sequence ------------------------------------------------
+
+(defmulti sequence->honeysql
+  "HoneySQL for a relation of one integer column named `column-name`, with the rows 0, 1, ..., `row-count` - 1 in any
+  order: the source of a stage with a `:source-sequence`. Useful for drivers that support
+  `:row-generators`. There is no default implementation."
+  {:added "0.67.0", :arglists '([driver row-count column-name])}
+  driver/dispatch-on-initialized-driver
+  :hierarchy #'driver/hierarchy)
+
+(defmethod apply-top-level-clause [:sql :source-sequence]
+  [driver _top-level-clause honeysql-form {source-sequence :source-sequence}]
+  (let [relation     (sequence->honeysql driver (:count source-sequence) (lib/sequence-column-name source-sequence))
+        source-alias (->honeysql driver (h2x/identifier :table-alias source-query-alias))]
+    (update honeysql-form :from (fnil conj []) [relation [source-alias]])))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                           Building the HoneySQL Form                                           |
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -2095,7 +2250,8 @@
             #(vector %2 %1)
             ;; `:pivot` runs AFTER `:order-by` so it can prepend its `GROUPING(...) ASC` primary sort to the existing
             ;; ORDER BY entries.
-            [:source-table :breakout :aggregation :fields :filter :filters :joins :order-by :pivot :page :limit])))
+            [:source-table :source-cte :source-sequence :breakout :aggregation :fields :filter :filters :joins :order-by
+             :pivot :page :limit])))
 
 (defn- query->keys-in-application-order
   "Return the keys present in an MBQL `inner-query` in the order they should be processed."
@@ -2243,7 +2399,8 @@
   to use this function in your own implementations of [[driver/mbql->native]], if you want to apply changes to the
   same version of the query that we will ultimately be compiling.
 
-  Wants a `:lib/query` MBQL 5 query as input. Returns an MBQL 4 **inner query**, for historical reasons, or MBQL 5 **stages**."
+  Wants a `:lib/query` MBQL 5 query as input. Returns a `:lib/query` MBQL 5 query with any preprocessing
+  transforms applied."
   {:changelog-test/ignore true, :arglists '([driver mbql5-query]), :added "0.42.0"}
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
@@ -2252,7 +2409,7 @@
 
 (defn- nest-single-row-aggregation?
   [driver query]
-  (and (use-stage-ctes? driver (:stages query) query)
+  (and (use-stage-ctes? driver query)
        (driver/database-supports? driver
                                   :stage-ctes/nest-single-row-aggregation
                                   (driver-api/database (driver-api/metadata-provider)))))
@@ -2269,8 +2426,7 @@
       driver-api/nest-expressions
       ;; Put a single-row aggregation in its own stage CTE, see [[driver-api/nest-single-row-aggregation]].
       (cond-> (nest-single-row-aggregation? driver mbql5-query) driver-api/nest-single-row-aggregation)
-      driver-api/add-alias-info
-      :stages))
+      driver-api/add-alias-info))
 
 (defn- desired-col-alias-ident [col]
   (h2x/identifier :field (:lib/desired-column-alias col)))
@@ -2365,9 +2521,14 @@
   (stages->honeysql* driver stages))
 
 (defn- all-stages
-  "Gets all the stages of a query including the join stages."
-  [stages]
-  (mapcat #(cons % (mapcat (comp all-stages :stages) (:joins %))) stages))
+  "Every stage reachable from `query`: top-level stages, join-body stages, CTE-body stages, and set-operation
+  branch stages, in `lib.walk`'s traversal order."
+  [query]
+  (lib.walk/reduce-walk
+   (fn [acc _q path-type _path node]
+     (if (= path-type :lib.walk/stage) (conj acc node) acc))
+   []
+   query))
 
 (defn- hoist-ctes
   "Moves the `WITH` clauses of nested queries, e.g. multi-stage join sources, to one `WITH` clause at the top."
@@ -2379,10 +2540,16 @@
     (cond-> hsql
       (and (map? hsql) (seq @ctes)) (assoc :with @ctes))))
 
+(defn- hoisted-user-ctes
+  "The `WITH` tuples of `user-tuples`, each after the CTEs its body declares."
+  [user-tuples]
+  (into [] (mapcat #(:with (hoist-ctes {:with [%]}))) user-tuples))
+
 (defn- assign-cte-names
-  "Gives each stage that compiles to a CTE a unique `::cte-name`. These are the stages of a query or join from the one
-  that [[first-compiled-stage-index]] returns, except the last one."
-  [stages]
+  "Gives each stage that compiles to a CTE a unique `::cte-name`. Walks every `:stages` vector in the query —
+  top-level, inside joins, inside CTE bodies, and inside set-operation branches — and tags the compiled-stage range
+  returned by [[first-compiled-stage-index]] (all stages except the last of each pipeline)."
+  [query]
   (let [n (volatile! 0)]
     (letfn [(name-stage [stage]
               (let [cte-name (str stage-cte-prefix @n)]
@@ -2394,41 +2561,181 @@
                 (-> (subvec stages 0 first-idx)
                     (into (map name-stage) (subvec stages first-idx last-idx))
                     (into (subvec stages last-idx)))))]
-      (:stages (perf/postwalk (fn [form]
-                                (cond-> form
-                                  (and (map? form) (vector? (:stages form))) (update :stages name-stages)))
-                              {:stages stages})))))
+      (perf/postwalk (fn [form]
+                       (cond-> form
+                         (and (map? form) (vector? (:stages form))) (update :stages name-stages)))
+                     query))))
+
+(defn- raw-sql-matches?
+  "Whether `stage` is compiled to raw SQL, and that SQL has a match for the regular expression `re`."
+  [re stage]
+  (let [sql (or (:persisted-info/native stage)
+                (when (lib/native-stage? stage) (:native stage)))]
+    (boolean (and (string? sql) (re-find re sql)))))
 
 (defn- native-stage-has-cte?
   "Whether the raw SQL of `stage` contains `WITH`. A false positive only makes the query use subselects."
   [stage]
-  (let [sql (or (:persisted-info/native stage)
-                (when (lib/native-stage? stage) (:native stage)))]
-    (boolean (and (string? sql) (re-find #"(?i)\bwith\b" sql)))))
+  (raw-sql-matches? #"(?i)\bwith\b" stage))
 
 (defn- use-stage-ctes?
-  [driver stages query]
+  [driver query]
   (when-let [db (and (driver-api/initialized?) (driver-api/database (driver-api/metadata-provider)))]
     (and (driver/database-supports? driver :stage-ctes db)
          ;; A card reference like {{#123}} is compiled into a subquery of the native query, and a native stage with a
          ;; CTE would be in the body of a stage CTE. Use subselects for both, so we never put a `WITH` inside a query.
          (not (get-in query [:middleware :card-reference?]))
-         (not-any? native-stage-has-cte? (all-stages stages)))))
+         (not-any? native-stage-has-cte? (all-stages query)))))
 
-(defn- stages->honeysql
-  [driver stages query]
-  (if (use-stage-ctes? driver stages query)
-    (hoist-ctes (stages->honeysql* driver (assign-cte-names stages)))
-    (stages->honeysql* driver stages)))
+(defn- all-user-ctes
+  "Every user CTE reachable from `query`, deduplicated by `:lib/uuid`, topologically sorted so a CTE's
+  `:source-cte` dependencies always precede it in the emitted `WITH` clause."
+  [query]
+  (let [collected (->> (lib.walk/reduce-walk-query-likes (fn [acc query-like _path]
+                                                           (into acc (:ctes query-like)))
+                                                         [] query)
+                       (m/distinct-by :lib/uuid))]
+    (vals (u/topological-sort (comp lib/source-cte-uuids :query)
+                              (into {} (map (juxt :lib/uuid identity)) collected)))))
+
+(def ^:private user-cte-prefix
+  "Starts the SQL alias of every user CTE. In SQL a CTE hides the tables with its name, so the alias can't be just the
+  `:cte-name`, which may well be the name of a table."
+  "__mb_cte_")
+
+(defn- build-cte-aliases
+  "UUID -> SQL alias map for `all-ctes`. An alias is the `:cte-name` with [[user-cte-prefix]], and with a suffix if
+  another CTE has the same name."
+  [all-ctes]
+  (let [gen (lib.util.unique-name-generator/unique-name-generator)]
+    (into {} (map (fn [{cte-uuid :lib/uuid, cte-name :cte-name}]
+                    [cte-uuid (gen cte-uuid (str user-cte-prefix cte-name))]))
+          all-ctes)))
+
+;; HoneySQL ships `:union` and `:union-all`. `:union-distinct` reuses the same formatter — the keyword's name
+;; feeds the emitted SQL op — so we just register it.
+(sql/register-clause! :union-distinct (get @@#'sql/clause-format :union) :union-all)
+
+(defmulti set-operation-honeysql-op
+  "The HoneySQL clause keyword to emit for an MBQL `:set-operation` `:op` on this driver. Defaults to the op
+  keyword itself (HoneySQL's `:union`, `:union-all`)."
+  {:added    "0.66.0"
+   :arglists '([driver op])}
+  (fn [driver _op] (driver/dispatch-on-initialized-driver driver))
+  :hierarchy #'driver/hierarchy)
+
+(defmethod set-operation-honeysql-op :default
+  [_driver op]
+  op)
+
+(def ^:private op->feature
+  {:union-all :set-operations/union-all
+   :union     :set-operations/union})
+
+(defn- assert-set-operation-supported [driver op]
+  (let [feature (op->feature op)
+        db      (when (driver-api/initialized?)
+                  (driver-api/database (driver-api/metadata-provider)))]
+    (when-not (driver/database-supports? driver feature db)
+      (throw (ex-info (tru "Database {0} does not support set operation {1}" (or (:name db) driver) op)
+                      {:db-id (:id db), :driver driver, :op op
+                       :type  driver-api/qp.error-type.driver})))))
+
+(defn- only-branch
+  "The query that `query-like` compiles as: the only branch, at any depth, of a set-operation with one branch, or else
+  `query-like` itself."
+  [query-like]
+  (let [[branch & more] (get-in query-like [:set-operation :branches])]
+    (if (and branch (empty? more))
+      (recur branch)
+      query-like)))
+
+(def ^:private raw-sql-needs-subselect-re
+  "Matches raw SQL that may mean something else, or be invalid, as a branch of a set-operation: SQL with a set
+  operation, a `WITH`, or a clause that databases apply to the result of the whole set operation. A false positive only
+  matters if the columns of the SQL have duplicate names, or none."
+  #"(?i)\b(?:union|intersect|except|minus|with|order|sort|cluster|distribute|window|limit|offset|fetch)\b")
+
+(defn- branch-needs-subselect?
+  "Whether `branch` of a set-operation with `op` has to be a subselect, because its SQL, even with no `ORDER BY` of
+  ours, may mean something else or be invalid when it is joined to that of the other branches as is."
+  [op branch]
+  (let [{:keys [set-operation stages]} (only-branch branch)
+        last-stage                     (last stages)]
+    (boolean
+     (if set-operation
+       ;; `a UNION ALL b UNION c` removes the duplicates of `a` too.
+       (not= op (:op set-operation))
+       (or (:limit last-stage)
+           (:page last-stage)
+           ;; Not all raw SQL, because its columns can have duplicate names, or none, which many databases reject in a
+           ;; subselect.
+           (raw-sql-matches? raw-sql-needs-subselect-re last-stage))))))
+
+(defn- set-operation-branch
+  "The HoneySQL for `branch-hsql`, compiled from `branch`, as one of several branches of a set-operation with `op`."
+  [driver op branch branch-hsql]
+  (if (branch-needs-subselect? op branch)
+    ;; Parentheses would do too, but not every database allows them here.
+    (merge {:select [:*]} (stage-source-form driver branch-hsql nil))
+    ;; With no limit the order means nothing, and an `ORDER BY` is invalid before the next branch.
+    (dissoc branch-hsql :order-by)))
+
+(defn- compile-query-like
+  "Compile a `::lib.util/query-like` (a query, a CTE body, or a set-operation branch) to HoneySQL, without top-level
+  stage-CTE `:with` assembly. (For that see [[compile-top-level]].)"
+  [driver query-like]
+  (if-let [{:keys [op branches]} (:set-operation query-like)]
+    (let [branch-hsqls (mapv #(compile-query-like driver %) branches)]
+      (if (= 1 (count branch-hsqls))
+        (first branch-hsqls)
+        (do (assert-set-operation-supported driver op)
+            {(set-operation-honeysql-op driver op)
+             (mapv #(set-operation-branch driver op %1 %2) branches branch-hsqls)})))
+    (stages->honeysql* driver (:stages query-like))))
+
+(defn- compile-user-ctes
+  "Compile each user CTE body once, returning HoneySQL `:with` tuples `[alias body-hsql]`."
+  [driver all-ctes]
+  (let [aliases (cte-aliases)]
+    (mapv (fn [{cte-uuid :lib/uuid, body-query :query}]
+            [(get aliases cte-uuid)
+             (compile-query-like driver body-query)])
+          all-ctes)))
+
+(defn- compile-top-level
+  "Compile a top-level MBQL query to HoneySQL: compile the body via [[compile-query-like]], splice any user-CTE
+  `:with` tuples, and handle stage-CTE naming/aliasing for pipeline queries."
+  [driver query]
+  (let [all-ctes   (all-user-ctes query)
+        user-ctes? (seq all-ctes)
+        can-cte?   (use-stage-ctes? driver query)]
+    (cond
+      can-cte?
+      (let [query' (assign-cte-names query)]
+        (set-cte-aliases! (build-cte-aliases all-ctes))
+        ;; Every CTE has to come after the CTEs it reads. A user CTE reads only other user CTEs, which
+        ;; [[all-user-ctes]] sorts, and what its own body declares. A stage CTE, including one hoisted out of a
+        ;; multi-stage join, can read any user CTE, so the user CTEs all come first.
+        (let [main-hsql (hoist-ctes (compile-query-like driver query'))]
+          (cond-> main-hsql
+            user-ctes? (update :with #(into (hoisted-user-ctes (compile-user-ctes driver all-ctes)) %)))))
+
+      user-ctes?
+      (throw (ex-info (tru "Driver {0} does not support :ctes" driver)
+                      {:driver driver, :type driver-api/qp.error-type.driver}))
+
+      :else
+      (compile-query-like driver query))))
 
 (mu/defn mbql->honeysql :- [:or :map [:tuple [:= :inline] :map]]
   "Build the HoneySQL form we will compile to SQL and execute."
   [driver :- :keyword
    query  :- ::lib.schema/query]
   (binding [driver/*driver* driver]
-    (let [stages (preprocess driver query)]
-      (log/trace "Compiling MBQL query")
-      (u/prog1 (stages->honeysql driver stages query)
+    (log/trace "Compiling MBQL query")
+    (let [preprocessed (preprocess driver query)]
+      (u/prog1 (compile-top-level driver preprocessed)
         (log/debug "Compiled HoneySQL form")
         (driver-api/debug> (list '🍯 <>))))))
 

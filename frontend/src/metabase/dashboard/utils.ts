@@ -45,6 +45,7 @@ import type {
   VirtualCard,
   VirtualDashboardCard,
 } from "metabase-types/api";
+import { isProductAnalysisCard } from "metabase-types/guards";
 import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
 export function syncParametersAndEmbeddingParams(before: any, after: any) {
@@ -125,10 +126,21 @@ export function isIFrameDashCard(
   return getVirtualCardType(dashcard) === "iframe";
 }
 
+export function isProductAnalysisDashCard(
+  dashcard: BaseDashboardCard,
+): dashcard is QuestionDashboardCard & {
+  card: Card & { type: "product-analysis" };
+} {
+  return isQuestionDashCard(dashcard) && isProductAnalysisCard(dashcard.card);
+}
+
 export function supportsInlineParameters(
   dashcard: BaseDashboardCard,
 ): dashcard is QuestionDashboardCard | VirtualDashboardCard {
-  return isQuestionDashCard(dashcard) || isHeadingDashCard(dashcard);
+  return (
+    (isQuestionDashCard(dashcard) && !isProductAnalysisDashCard(dashcard)) ||
+    isHeadingDashCard(dashcard)
+  );
 }
 
 type DashboardCardWithInlineFilters = (
@@ -573,7 +585,10 @@ function isEmptyDatasetQuery(
 }
 
 export function hasActionsMenu(dashcard: DashboardCard) {
-  if (isEmptyDatasetQuery(dashcard.card.dataset_query)) {
+  if (
+    isEmptyDatasetQuery(dashcard.card.dataset_query) ||
+    isProductAnalysisDashCard(dashcard)
+  ) {
     return false;
   }
 

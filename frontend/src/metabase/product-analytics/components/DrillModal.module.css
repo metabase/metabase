@@ -1,0 +1,4 @@
+/* With a prompt on the left, the row count moves right, beside the button. */
+.footer:has(.prompt) .rowCount {
+  margin-left: auto;
+}

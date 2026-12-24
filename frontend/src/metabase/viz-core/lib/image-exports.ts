@@ -85,6 +85,36 @@ export const restoreNestedSvgOverflow = (root: HTMLElement) => {
   });
 };
 
+const STYLESHEET_LOAD_TIMEOUT_MS = 5000;
+
+// html2canvas measures the cloned node as soon as the clone's document is
+// ready, which doesn't wait for its <link> stylesheets. An unstyled clone gets
+// the wrong size, and the image is cut off.
+export const waitForStylesheets = async (doc: Document) => {
+  const pendingLinks = Array.from(
+    doc.querySelectorAll<HTMLLinkElement>("link[rel~='stylesheet']"),
+  ).filter((link) => link.sheet === null);
+  if (pendingLinks.length === 0) {
+    return;
+  }
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timeoutId = setTimeout(resolve, STYLESHEET_LOAD_TIMEOUT_MS);
+  });
+  const loaded = Promise.all(
+    pendingLinks.map(
+      (link) =>
+        new Promise<void>((resolve) => {
+          link.addEventListener("load", () => resolve(), { once: true });
+          link.addEventListener("error", () => resolve(), { once: true });
+        }),
+    ),
+  );
+  await Promise.race([loaded, timeout]);
+  clearTimeout(timeoutId);
+};
+
 export const getDomToCanvas = async (
   element: HTMLElement,
   options: {

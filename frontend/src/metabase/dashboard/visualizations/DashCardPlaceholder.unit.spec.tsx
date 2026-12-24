@@ -40,7 +40,7 @@ import {
   typeSearchText,
 } from "metabase/common/components/Pickers/tests/search";
 import { createMockVisualizationProps } from "metabase/visualizations/types/mocks";
-import type { Collection, User } from "metabase-types/api";
+import type { Collection, RecentItem, User } from "metabase-types/api";
 import {
   createMockCard,
   createMockCardQueryMetadata,
@@ -48,6 +48,7 @@ import {
   createMockDashboard,
   createMockDataset,
   createMockPlaceholderDashboardCard,
+  createMockRecentCollectionItem,
 } from "metabase-types/api/mocks";
 
 import { DashCardPlaceholder } from "./DashCardPlaceholder";
@@ -83,12 +84,14 @@ type SetupOpts = {
   currentUser?: User;
   cards?: CardFixture[];
   collections?: Collection[];
+  recents?: RecentItem[];
 };
 
 const setup = async ({
   currentUser = NORMAL_USER,
   cards = CARDS,
   collections = [ROOT, FIRST_COLLECTION, NORMAL_PERSONAL_COLLECTION],
+  recents = [],
 }: SetupOpts = {}) => {
   mockGetBoundingClientRect();
   process.env.OVERSCAN = "20";
@@ -100,7 +103,7 @@ const setup = async ({
   });
 
   setupDatabasesEndpoints([]);
-  setupRecentViewsAndSelectionsEndpoints([], ["selections", "views"]);
+  setupRecentViewsAndSelectionsEndpoints(recents, ["selections", "views"]);
   setupCollectionByIdEndpoint({ collections });
   setupCollectionsEndpoints({ collections, rootCollection: ROOT });
   collections.forEach((collection) =>
@@ -205,6 +208,60 @@ describe("DashCardPlaceholder question picker", () => {
     },
   );
 
+  it("should replace the placeholder with a product analysis picked from recent items", async () => {
+    const analysis: CardFixture = {
+      id: 2001,
+      name: "Root analysis",
+      model: "product-analysis",
+      collection: ROOT,
+    };
+    await setup({
+      cards: [...CARDS, analysis],
+      recents: [
+        createMockRecentCollectionItem({
+          id: analysis.id,
+          name: analysis.name,
+          model: "product-analysis",
+        }),
+      ],
+    });
+
+    await userEvent.click(await screen.findByText(/Recent items/));
+    await userEvent.click(await screen.findByText(analysis.name));
+
+    await expectPickedCard(analysis.id);
+  });
+
+  it("should replace the placeholder with a product analysis picked from Our analytics", async () => {
+    const analysis: CardFixture = {
+      id: 2001,
+      name: "Root analysis",
+      model: "product-analysis",
+      collection: ROOT,
+    };
+    await setup({ cards: [...CARDS, analysis] });
+
+    await userEvent.click(await screen.findByText("Our analytics"));
+    await userEvent.click(await screen.findByText(analysis.name));
+
+    await expectPickedCard(analysis.id);
+  });
+
+  it("should replace the placeholder with a product analysis picked from search", async () => {
+    const analysis: CardFixture = {
+      id: 2001,
+      name: "Root analysis",
+      model: "product-analysis",
+      collection: ROOT,
+    };
+    await setup({ cards: [...CARDS, analysis] });
+
+    await typeSearchText("Root analysis");
+    await userEvent.click(await findSearchResult(analysis.name));
+
+    await expectPickedCard(analysis.id);
+  });
+
   it("should search the current collection for a normal user", async () => {
     await setup();
 
@@ -215,6 +272,7 @@ describe("DashCardPlaceholder question picker", () => {
       "card",
       "dataset",
       "metric",
+      "product-analysis",
       "dashboard",
     ]);
     await expectSearchResults([

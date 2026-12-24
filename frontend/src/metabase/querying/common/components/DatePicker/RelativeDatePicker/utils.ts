@@ -1,12 +1,12 @@
+import {
+  DATE_PICKER_TRUNCATION_UNITS,
+  type DatePickerTruncationUnit,
+  type DatePickerUnit,
+  type DatePickerValue,
+  type RelativeDatePickerValue,
+  type RelativeIntervalDirection,
+} from "metabase/date-filters";
 import { type Dayjs, dayjs } from "metabase/dayjs";
-import { DATE_PICKER_TRUNCATION_UNITS } from "metabase/querying/common/constants";
-import type {
-  DatePickerTruncationUnit,
-  DatePickerUnit,
-  DatePickerValue,
-  RelativeDatePickerValue,
-  RelativeIntervalDirection,
-} from "metabase/querying/common/types";
 import * as Lib from "metabase-lib";
 import type { DayOfWeekId } from "metabase-types/api";
 

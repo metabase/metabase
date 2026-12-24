@@ -60,6 +60,7 @@ const CARD_TYPE_TO_MODEL = {
   question: "card",
   model: "dataset",
   metric: "metric",
+  "product-analysis": "product-analysis",
 } as const satisfies Record<CardType, CollectionItemModel>;
 const ROOT = createMockCollection(ROOT_COLLECTION);
 

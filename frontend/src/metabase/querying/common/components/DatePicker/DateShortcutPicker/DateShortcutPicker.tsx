@@ -6,7 +6,7 @@ import type {
   DatePickerValueType,
   RelativeDatePickerValue,
   RelativeIntervalDirection,
-} from "metabase/querying/common/types";
+} from "metabase/date-filters";
 import { Box, Divider } from "metabase/ui";
 
 import { DatePickerMenuItem } from "../DatePickerMenuItem";

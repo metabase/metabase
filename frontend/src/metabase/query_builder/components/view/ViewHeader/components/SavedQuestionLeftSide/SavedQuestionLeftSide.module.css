@@ -1,9 +1,3 @@
-.badge {
-  background: var(--mb-color-background_page-tertiary);
-  border-radius: 0.25rem;
-  user-select: none;
-}
-
 .StyledLastEditInfoLabel {
   color: var(--mb-color-text-secondary);
 

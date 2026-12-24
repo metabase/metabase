@@ -44,6 +44,7 @@ function MoveCardToast({ card, destination }: MoveCardToastProps) {
         .with("question", () => jt`Question moved to ${link}`)
         .with("model", () => jt`Model moved to ${link}`)
         .with("metric", () => jt`Metric moved to ${link}`)
+        .with("product-analysis", () => jt`Analysis moved to ${link}`)
         .exhaustive()}
     </Flex>
   );

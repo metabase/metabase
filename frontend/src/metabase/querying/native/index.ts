@@ -1,4 +1,5 @@
 export {
+  getCompiledNativeQuery,
   getTemplateTagCardIds,
   getVariableTemplateTags,
   hasSnippetTemplateTags,

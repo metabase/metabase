@@ -59,6 +59,7 @@ export type MovableItem =
   | Movable<"card", Card>
   | Movable<"dataset", Card>
   | Movable<"metric", Card>
+  | Movable<"product-analysis", Card>
   | Movable<"dashboard", Dashboard>
   | Movable<"collection", Collection>
   | Movable<"snippet-collection", Collection>
@@ -72,7 +73,7 @@ export type MovableItem =
 export type MovableModel = MovableItem["model"];
 
 type MovedEntity<T extends MovableItem> = T extends {
-  model: "card" | "dataset" | "metric";
+  model: "card" | "dataset" | "metric" | "product-analysis";
 }
   ? Card
   : T extends { model: "dashboard" }
@@ -91,25 +92,34 @@ type MovedEntity<T extends MovableItem> = T extends {
                 ? Table
                 : Timeline;
 
-const MOVABLE_MODELS = new Set<MovableModel>([
-  "card",
-  "dataset",
-  "metric",
-  "dashboard",
-  "collection",
-  "snippet-collection",
-  "snippet",
-  "action",
-  "document",
-  "exploration",
-  "timeline",
-]);
+// A Record, so adding a movable item fails type-check until it says whether
+// collection item menus can move it
+const IS_MOVABLE_MODEL: Record<MovableModel, boolean> = {
+  card: true,
+  dataset: true,
+  metric: true,
+  "product-analysis": true,
+  dashboard: true,
+  collection: true,
+  "snippet-collection": true,
+  snippet: true,
+  action: true,
+  document: true,
+  exploration: true,
+  timeline: true,
+  table: false,
+};
+
+const MOVABLE_MODELS: ReadonlySet<string> = new Set(
+  Object.entries(IS_MOVABLE_MODEL)
+    .filter(([, isMovable]) => isMovable)
+    .map(([model]) => model),
+);
 
 export function isMovable<T extends { model: string }>(
   item: T,
 ): item is T & { model: MovableModel } {
-  // Unjustified type cast. FIXME
-  return MOVABLE_MODELS.has(item.model as MovableModel);
+  return MOVABLE_MODELS.has(item.model);
 }
 
 export type SetCollectionDestination =
@@ -121,6 +131,7 @@ const LABELS = {
   card: () => t`question`,
   dataset: () => t`model`,
   metric: () => t`metric`,
+  "product-analysis": () => t`product analysis`,
   dashboard: () => t`dashboard`,
   collection: () => t`collection`,
   "snippet-collection": () => t`folder`,
@@ -170,6 +181,7 @@ export function useSetCollection() {
           { model: "card" },
           { model: "dataset" },
           { model: "metric" },
+          { model: "product-analysis" },
           ({ id }) => {
             const update = isCollectionDestination(destination)
               ? {
@@ -301,6 +313,7 @@ export function useSetCollection() {
           { model: "card" },
           { model: "dataset" },
           { model: "metric" },
+          { model: "product-analysis" },
           async ({ id }) => {
             const card = await dispatch(
               cardApi.endpoints.getCard.initiate({ id }),

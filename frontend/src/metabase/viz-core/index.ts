@@ -291,6 +291,7 @@ export {
   restoreNestedSvgOverflow,
   SAVING_DOM_IMAGE_DISPLAY_NONE_CLASS,
   SAVING_DOM_IMAGE_OVERFLOW_VISIBLE_CLASS,
+  waitForStylesheets,
 } from "./lib/image-exports";
 export { computeMinimalBoundsCoordinates } from "./lib/mapping";
 export { computeChange, computeNumericDataInterval } from "./lib/numeric";
@@ -320,6 +321,18 @@ export {
   isRemappedToString,
   isTimeseries,
 } from "./lib/renderer_utils";
+export {
+  MAX_SMALL_MULTIPLES,
+  getSharedLegendItems,
+  getSmallMultiples,
+  getSmallMultiplesNote,
+  isSmallMultiplesCard,
+} from "./lib/small-multiples";
+export {
+  SMALL_MULTIPLES_SETTINGS,
+  isProductAnalysisSeries,
+} from "./lib/settings/small-multiples";
+export type { SmallMultiple, SmallMultiples } from "./lib/small-multiples";
 export {
   getSensibleDisplays,
   getSensibleVisualizations,
@@ -489,6 +502,7 @@ export type { ComputedVisualizationSettings } from "./types/computed-settings";
 export type {
   ColumnSettingDefinition,
   FormattableColumn,
+  SeriesSettingDefinition,
   SettingsExtra,
   VisualizationDefinition,
   VisualizationGridSize,

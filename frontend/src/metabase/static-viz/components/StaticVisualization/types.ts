@@ -16,4 +16,5 @@ export interface StaticChartProps {
   // When true, width/height are the exact output box: charts fit their legend inside it
   fitWithinBounds?: boolean;
   gridSize?: VisualizationGridSize;
+  hideLegend?: boolean;
 }

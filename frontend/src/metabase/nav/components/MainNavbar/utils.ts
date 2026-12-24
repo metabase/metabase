@@ -5,6 +5,7 @@ import {
   isDashboardPath,
   isMetricPath,
   isModelPath,
+  isProductAnalysisPath,
   isQuestionPath,
 } from "metabase/nav/utils";
 import { PLUGIN_LIBRARY } from "metabase/plugins";
@@ -33,8 +34,15 @@ type GetSelectedItemsOpts = {
 
 function isCardPath(pathname: string): boolean {
   return (
-    isQuestionPath(pathname) || isModelPath(pathname) || isMetricPath(pathname)
+    isQuestionPath(pathname) ||
+    isModelPath(pathname) ||
+    isMetricPath(pathname) ||
+    isProductAnalysisPath(pathname)
   );
+}
+
+function usesCardIdParam(pathname: string): boolean {
+  return isMetricPath(pathname) || isProductAnalysisPath(pathname);
 }
 
 export function getSelectedEntityIds(
@@ -43,7 +51,7 @@ export function getSelectedEntityIds(
 ): SelectedEntityIds {
   return {
     cardId: isCardPath(pathname)
-      ? Urls.extractEntityId(isMetricPath(pathname) ? cardId : slug)
+      ? Urls.extractEntityId(usesCardIdParam(pathname) ? cardId : slug)
       : undefined,
     collectionId: isCollectionPath(pathname)
       ? Urls.extractEntityId(slug)

@@ -102,6 +102,7 @@ export const TAG_TYPE_MAPPING = {
   action: "action",
   segment: "segment",
   metric: "card",
+  "product-analysis": "card",
   snippet: "snippet",
   pulse: "subscription",
   transform: "transform",

@@ -1,6 +1,9 @@
 import { P, match } from "ts-pattern";
 
-import { getDateFilterClause } from "metabase/querying/filters/utils/dates";
+import {
+  deserializeDateParameterValue,
+  getDateFilterClause,
+} from "metabase/date-filters";
 import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
@@ -19,7 +22,6 @@ import {
 
 import {
   deserializeBooleanParameterValue,
-  deserializeDateParameterValue,
   deserializeNumberParameterValue,
   deserializeStringParameterValue,
 } from "./parsing";

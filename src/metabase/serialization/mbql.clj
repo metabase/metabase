@@ -4,8 +4,9 @@
   On export, Database, Table, Field and content ids become references; on import, the references become this
   instance's ids. [[walk-export-refs]] and [[walk-import-refs]] only swap references; [[walk-export]] and
   [[walk-import]] add what serialization needs around that: queries prepared for serialization with only the
-  `:lib/uuid`s that `:aggregation` refs point at kept, and imported forms normalized, validated, and converted from
-  legacy MBQL. Card template tags embed card ids in their names, so both directions rename them too."
+  `:lib/uuid`s that `:aggregation` refs and `:source-cte`s point at kept, and imported forms normalized, validated,
+  and converted from legacy MBQL. Card template tags embed card ids in their names, so both directions rename them
+  too."
   (:require
    [clojure.string :as str]
    ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.legacy-mbql.schema :as mbql.s]
@@ -224,11 +225,14 @@
   (and (map? x) (= :mbql/query (:lib/type x))))
 
 (mu/defn- required-lib-uuids :- [:set ::lib.schema.common/uuid]
-  "The `:lib/uuid`s that the `:aggregation` refs of `x` point at."
+  "The `:lib/uuid`s that the `:aggregation` refs and the `:source-cte`s of the MBQL stages in `x` point at."
   [x :- [:ref ::mbql-node]]
   (set
-   (match/match-many x
+   (match/match-all x
      [:aggregation #'map? (uuid :guard string?)]
+     uuid
+
+     {:lib/type :mbql.stage/mbql, :source-cte (uuid :guard string?)}
      uuid)))
 
 (defn- strip-lib-uuids
@@ -319,7 +323,8 @@
 
 (defn walk-export
   "`x`, any form that may hold MBQL, with each query in it prepared for serialization, its ids replaced by what
-  `visit` returns for their references, and only the `:lib/uuid`s that `:aggregation` refs point at kept."
+  `visit` returns for their references, and only the `:lib/uuid`s that `:aggregation` refs and `:source-cte`s point
+  at kept."
   [visit x]
   (let [x (update-queries #(-> %
                                (rename-card-template-tags (partial card-template-tag-export-rename

@@ -7,6 +7,7 @@ import {
   isInCollectionTree,
 } from "metabase/common/components/Pickers";
 import { replaceCard } from "metabase/dashboard/actions";
+import { DASHBOARD_CARD_MODELS } from "metabase/dashboard/constants";
 import { useDispatch } from "metabase/redux";
 import { Button, Flex } from "metabase/ui";
 import type { VisualizationProps } from "metabase/visualizations/types";
@@ -101,7 +102,7 @@ function DashCardPlaceholderInner({
             options={{ hasConfirmButtons: false }}
             // TODO: account for restrictions on adding personal
             // questions to public dashboards
-            models={["card", "dataset", "metric", "dashboard"]}
+            models={[...DASHBOARD_CARD_MODELS, "dashboard"]}
             onChange={handleSelectQuestion}
             onClose={() => setQuestionPickerOpen(false)}
             isDisabledItem={shouldDisableItem}

@@ -7,12 +7,10 @@ import { renderWithProviders, screen } from "__support__/ui";
 import {
   DATE_PICKER_EXTRACTION_UNITS,
   DATE_PICKER_OPERATORS,
-} from "metabase/querying/common/constants";
-import type {
-  DatePickerExtractionUnit,
-  DatePickerOperator,
-  ExcludeDatePickerValue,
-} from "metabase/querying/common/types";
+  type DatePickerExtractionUnit,
+  type DatePickerOperator,
+  type ExcludeDatePickerValue,
+} from "metabase/date-filters";
 
 import type { DatePickerSubmitButtonProps } from "../types";
 

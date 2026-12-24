@@ -53,6 +53,7 @@ export type InteractiveQuestionBaseProps = Omit<
   | "navigateToNewCard"
   | "backToDashboard"
   | "navigatedEntity"
+  | "canShowProductAnalysis"
 >;
 
 /**

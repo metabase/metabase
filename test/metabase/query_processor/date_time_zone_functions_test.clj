@@ -13,6 +13,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.result-metadata :as lib.metadata.result-metadata]
    [metabase.lib.options :as lib.options]
+   [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.middleware.annotate :as annotate]
    [metabase.query-processor.preprocess :as qp.preprocess]
@@ -526,6 +527,51 @@
                       (mt/formatted-rows
                        [normalize-timestamp-str normalize-timestamp-str])
                       first))))))))
+
+(defn- shifted-query
+  "A query for the ID and the datetime of each row in the `times` table, and for that datetime after `f`, a function
+  like [[lib/datetime-add]], shifts it by `(amount-fn id-column)` `unit`s."
+  [f amount-fn unit]
+  (let [mp    (mt/metadata-provider)
+        id    (lib.metadata/field mp (mt/id :times :id))
+        dt    (lib.metadata/field mp (mt/id :times :dt))
+        query (-> (lib/query mp (lib.metadata/table mp (mt/id :times)))
+                  (lib/expression "shifted" (f dt (amount-fn id) unit)))]
+    (-> query
+        (lib/with-fields [id dt (lib/expression-ref query "shifted")])
+        (lib/order-by id))))
+
+(deftest datetime-arithmetic-expression-amount-test
+  (mt/with-temporary-setting-values [report-timezone "UTC"]
+    (mt/test-drivers (mt/normal-drivers-with-feature :date-arithmetics/expression-amount)
+      (mt/dataset times-mixed
+        (doseq [[op f sign]              [[:datetime-add lib/datetime-add 1]
+                                          [:datetime-subtract lib/datetime-subtract -1]]
+                [amount-type amount-fn
+                 expected-amount]        [["a column" identity identity]
+                                          ["negative and zero" #(lib/- % 3) #(- % 3)]
+                                          ["null for some rows" #(lib/case [[(lib/> % 1) %]]) #(when (> % 1) %)]]
+                unit                     lib.schema.temporal-bucketing/datetime-interval-units]
+          (testing (format "%s with an amount that is %s, in %ss" op amount-type (name unit))
+            (let [parse #(some-> % normalize-timestamp-str (str/replace " " "T") t/local-date-time)
+                  rows  (mt/formatted-rows
+                         [int parse parse]
+                         (qp/process-query (shifted-query f amount-fn unit)))]
+              (is (seq rows))
+              (doseq [[id dt shifted] rows]
+                (is (= (when-let [amount (expected-amount id)]
+                         (u.date/add dt unit (* sign amount)))
+                       shifted))))))))))
+
+(deftest datetime-arithmetic-expression-amount-unsupported-test
+  (testing "a driver without :date-arithmetics/expression-amount refuses the query before running anything"
+    (mt/test-drivers (mt/normal-driver-select {:+features [:date-arithmetics]
+                                               :-features [:date-arithmetics/expression-amount]})
+      (mt/dataset times-mixed
+        (is (thrown-with-msg?
+             clojure.lang.ExceptionInfo
+             #"expression-amount is not supported"
+             (qp/process-query (shifted-query lib/datetime-add identity :day))))))))
 
 (defn- close? [t1 t2 period]
   (and (t/before? (t/instant t1) (t/plus (t/instant t2) period))

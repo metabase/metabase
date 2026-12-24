@@ -15,6 +15,8 @@ const getQuestionPickerValueModel = (
       return "dataset";
     case "metric":
       return "metric";
+    case "product-analysis":
+      return "product-analysis";
   }
 };
 

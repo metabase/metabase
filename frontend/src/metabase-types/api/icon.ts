@@ -217,6 +217,7 @@ export type IconName =
   | "settings"
   | "smile"
   | "split"
+  | "split_branch"
   | "sql"
   | "subscription"
   | "straight"

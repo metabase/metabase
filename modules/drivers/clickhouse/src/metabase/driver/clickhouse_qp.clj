@@ -41,6 +41,14 @@
 
 (defmethod sql.qp/quote-style :clickhouse [_] ::clickhouse)
 
+;; ClickHouse rejects plain `UNION` without a `union_default_mode` setting — it requires `UNION ALL` or
+;; `UNION DISTINCT`.
+(defmethod sql.qp/set-operation-honeysql-op :clickhouse
+  [_driver op]
+  (case op
+    :union :union-distinct
+    op))
+
 ;; without try, there might be test failures when QP is not yet initialized
 ;; e.g., when a test is preparing the dataset
 (defn- get-report-timezone-id-safely
@@ -561,12 +569,29 @@
 (def ^:private clickhouse-interval-units
   #{:millisecond :second :minute :hour :day :week :month :quarter :year})
 
+(defn- interval-honeysql-form
+  "The interval of `amount` `unit`s. `amount` is a number or a HoneySQL form that returns an integer."
+  [amount unit]
+  (if (number? amount)
+    [:raw (format "INTERVAL %d %s" (int amount) (name unit))]
+    [(case unit
+       :millisecond :'toIntervalMillisecond
+       :second      :'toIntervalSecond
+       :minute      :'toIntervalMinute
+       :hour        :'toIntervalHour
+       :day         :'toIntervalDay
+       :week        :'toIntervalWeek
+       :month       :'toIntervalMonth
+       :quarter     :'toIntervalQuarter
+       :year        :'toIntervalYear)
+     amount]))
+
 (defmethod sql.qp/add-interval-honeysql-form :clickhouse
   [_ dt amount unit]
   (when-not (contains? clickhouse-interval-units unit)
     (throw (ex-info (str "Invalid temporal unit: " (pr-str unit)) {:unit unit})))
   (let [type-info (h2x/type-info dt)]
-    (cond-> (h2x/+ dt [:raw (format "INTERVAL %d %s" (int amount) (name unit))])
+    (cond-> (h2x/+ dt (interval-honeysql-form amount unit))
       type-info (h2x/with-type-info type-info))))
 
 (defn- clickhouse-string-fn
@@ -805,3 +830,9 @@
 (defmethod sql.params.substitution/->replacement-snippet-info [:clickhouse UUID]
   [_driver this]
   {:replacement-snippet (format "CAST('%s' AS UUID)" (str this))})
+
+(defmethod sql.qp/sequence->honeysql :clickhouse
+  [driver row-count column-name]
+  ;; `number` is unsigned, and subtracting from it would wrap around instead of going negative.
+  {:select [[[:'toInt64 :number] [(sql.qp/->honeysql driver (h2x/identifier :field-alias column-name))]]]
+   :from   [[[:'numbers [:inline row-count]]]]})

@@ -1,7 +1,11 @@
 import _ from "underscore";
 
 import { PLUGIN_LIBRARY } from "metabase/plugins";
-import type { CollectionId, CollectionItemModel } from "metabase-types/api";
+import {
+  COLLECTION_ITEM_MODELS,
+  type CollectionId,
+  type CollectionItemModel,
+} from "metabase-types/api";
 
 import type { OmniPickerCollectionItem, OmniPickerItem } from "./EntityPicker";
 
@@ -27,19 +31,28 @@ export function isItemInCollectionOrItsDescendants(
   );
 }
 
-export const validCollectionModels = new Set<CollectionItemModel>([
-  "collection",
-  "dashboard",
-  "document",
-  "card",
-  "dataset",
-  "metric",
-  "table",
-  "snippet",
-  "transform",
-  "measure",
-  "action",
-]);
+// A Record, so a new collection item model fails type-check until it says
+// whether pickers can list it
+const IS_PICKER_COLLECTION_MODEL: Record<CollectionItemModel, boolean> = {
+  collection: true,
+  dashboard: true,
+  document: true,
+  card: true,
+  dataset: true,
+  metric: true,
+  "product-analysis": true,
+  table: true,
+  snippet: true,
+  transform: true,
+  measure: true,
+  action: true,
+  "indexed-entity": false,
+  exploration: false,
+};
+
+export const validCollectionModels = new Set<CollectionItemModel>(
+  COLLECTION_ITEM_MODELS.filter((model) => IS_PICKER_COLLECTION_MODEL[model]),
+);
 
 export const allCollectionModels = Array.from(validCollectionModels);
 

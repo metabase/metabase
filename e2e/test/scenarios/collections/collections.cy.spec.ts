@@ -548,8 +548,11 @@ describe("scenarios > collection items listing", () => {
     const LONG_EMAIL = "averyverylongemail@veryverylongdomain.com";
 
     cy.intercept(
-      "GET",
-      "/api/collection/root/items?models=dashboard**",
+      {
+        method: "GET",
+        pathname: "/api/collection/root/items",
+        query: { "sort-column": "name" },
+      },
       (req) => {
         req.on("response", (res) => {
           const data = [...res.body.data];

@@ -21,6 +21,13 @@
                        :feature feature
                        :driver  driver/*driver*})))))
 
+(defn- date-arithmetic-with-expression-amount?
+  "Does `clause` shift a temporal value by an amount that isn't a literal?"
+  [clause]
+  (and (lib/clause-of-type? clause #{:datetime-add :datetime-subtract})
+       (let [[_tag _opts _temporal amount _unit] clause]
+         (not (int? amount)))))
+
 ;; TODO - definitely a little incomplete. It would be cool if we cool look at the metadata in the schema namespace and
 ;; auto-generate this logic
 (mu/defn- query->required-features
@@ -29,14 +36,19 @@
     (lib.walk/walk-clauses
      query
      (fn [_query _path-type _stage-or-join-path clause]
+       (when (date-arithmetic-with-expression-amount? clause)
+         (vswap! required-features conj! :date-arithmetics/expression-amount))
        (when (lib/clause-of-type? clause :stddev)
          (vswap! required-features conj! :standard-deviation-aggregations))
        nil))
     (lib.walk/walk
      query
-     (fn [_query path-type _path join]
-       (when (= path-type :lib.walk/join)
-         (vswap! required-features conj! (:strategy join)))
+     (fn [_query path-type _path node]
+       (case path-type
+         :lib.walk/join  (vswap! required-features conj! (:strategy node))
+         :lib.walk/stage (when (:source-sequence node)
+                           (vswap! required-features conj! :row-generators))
+         nil)
        nil))
     (persistent! @required-features)))
 

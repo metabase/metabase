@@ -116,6 +116,10 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
             model: "metric" as const,
             id: question.id(),
           }))
+          .with("product-analysis", () => ({
+            model: "product-analysis" as const,
+            id: question.id(),
+          }))
           .exhaustive();
         const destination: SetCollectionDestination =
           newCollection.model === "dashboard"

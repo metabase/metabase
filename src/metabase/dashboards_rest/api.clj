@@ -202,7 +202,7 @@
   (when query
     (try
       [(qp.util/query-hash query)
-       (qp.util/query-hash (assoc query :constraints (qp.constraints/default-query-constraints)))]
+       (qp.util/query-hash (assoc query :constraints (qp.constraints/default-query-constraints query)))]
       (catch Throwable e
         (log/errorf "Error hashing query: %s" (ex-message e))
         nil))))

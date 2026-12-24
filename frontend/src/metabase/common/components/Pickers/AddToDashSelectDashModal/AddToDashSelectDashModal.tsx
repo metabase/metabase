@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from "react";
+import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { useGetMostRecentlyViewedDashboardQuery } from "metabase/api";
@@ -15,21 +16,13 @@ import { getCollectionType } from "../EntityPicker/utils";
 
 import { isInPersonalCollection } from "./utils";
 
-const getTitle = ({ type }: Card) => {
-  if (type === "model") {
-    return t`Add this model to a dashboard`;
-  }
-
-  if (type === "metric") {
-    return t`Add this metric to a dashboard`;
-  }
-
-  if (type === "question") {
-    return t`Add this question to a dashboard`;
-  }
-
-  throw new Error(`Unknown card.type: ${type}`);
-};
+const getTitle = ({ type }: Card) =>
+  match(type)
+    .with("model", () => t`Add this model to a dashboard`)
+    .with("metric", () => t`Add this metric to a dashboard`)
+    .with("question", () => t`Add this question to a dashboard`)
+    .with("product-analysis", () => t`Add this analysis to a dashboard`)
+    .exhaustive();
 
 interface AddToDashSelectDashModalProps {
   card: Card;

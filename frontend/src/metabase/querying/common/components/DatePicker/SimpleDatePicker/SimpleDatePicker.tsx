@@ -2,12 +2,12 @@ import type { FormEvent } from "react";
 import { useState } from "react";
 import { t } from "ttag";
 
-import { DATE_PICKER_OPERATORS } from "metabase/querying/common/constants";
-import type {
-  DatePickerOperator,
-  DatePickerUnit,
-  DatePickerValue,
-} from "metabase/querying/common/types";
+import {
+  DATE_PICKER_OPERATORS,
+  type DatePickerOperator,
+  type DatePickerUnit,
+  type DatePickerValue,
+} from "metabase/date-filters";
 import { Button, Stack } from "metabase/ui";
 
 import { DateOperatorPicker } from "../DateOperatorPicker";
