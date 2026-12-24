@@ -19,11 +19,43 @@
   [_database-id]
   false)
 
+(defenterprise can-run-transforms?
+  "Whether transforms can run in the current worktree: the main app, or a worktree with an isolation schema to write to."
+  metabase-enterprise.table-remapping.core
+  []
+  true)
+
+(defenterprise check-can-have-copies
+  "Throws a 400 unless the current worktree can have copies of the tables of `_schema` in `_database`."
+  metabase-enterprise.table-remapping.core
+  [_database _schema]
+  nil)
+
+(defenterprise copy-of-table
+  "The `:schema` and `:name` of the copy of `_table`, a Table, in the current worktree, those it is to have when it has
+  none, and whether SQL reads it already as `:recorded?`."
+  metabase-enterprise.table-remapping.core
+  [_table]
+  nil)
+
+(defenterprise record-copy!
+  "Make SQL that runs in the current worktree read `_copy`, a result of [[copy-of-table]] that exists by now, instead of
+  the Table with `_table-id`. Does nothing for a copy that SQL reads already."
+  metabase-enterprise.table-remapping.core
+  [_table-id _copy]
+  nil)
+
 (defenterprise remapped-table-ids
   "The ids of the Tables of the Database with `database-id` that have a copy in any worktree. Sync keeps their
   names and Fields, as the warehouse may have only the copy."
   metabase-enterprise.table-remapping.core
   [_database-id]
+  #{})
+
+(defenterprise copy-only-table-ids
+  "The ids of the Tables that the worktree with `_worktree-id` has a copy of and that are inactive in the main app."
+  metabase-enterprise.table-remapping.core
+  [_worktree-id]
   #{})
 
 (defenterprise cache-key

@@ -1,25 +1,33 @@
 (ns metabase.transforms.execute
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.indexes.models.table-index :as table-index]
+   [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.schema :as transforms-base.schema]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.interface :as transforms.i]
    [metabase.transforms.schema :as transforms.schema]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
 
 (mu/defn- resolve-target :- ::transforms-base.schema/transform
-  "`transform` with its declared indexes and their request ids on its target, so the base reads them off
-  `(:indexes target)` and `(:index-request-ids target)` at every table-creation seam, and with
-  `:full-incremental-run?`, so that (DB-backed) decision is made once and stays stable for the whole run."
+  "`transform` with its target redirected to a copy in a remote sync worktree, with its declared indexes and their
+  request ids on its target, so the base reads them off `(:indexes target)` and `(:index-request-ids target)` at every
+  table-creation seam, and with `:full-incremental-run?`, so that (DB-backed) decision is made once and stays stable
+  for the whole run."
   [transform :- ::transforms.schema/transform]
-  (let [requests (table-index/select-applicable-for-transform (:id transform))]
-    (-> transform
-        (assoc-in [:target :indexes] (mapv :structured requests))
-        (assoc-in [:target :index-request-ids] (into [] (keep :id) requests))
-        (assoc :full-incremental-run? (transforms-base.u/full-incremental-run? transform)))))
+  (when (and (transforms-base.u/python-transform? transform) (mdb/non-default-worktree?))
+    (throw (ex-info (tru "Python transforms can only run in the default worktree.") {:status-code 400})))
+  (let [requests  (table-index/select-applicable-for-transform (:id transform))
+        target    (-> (transforms-base.u/redirect-target (transforms-base.i/target-db-id transform) (:target transform))
+                      (assoc :indexes           (mapv :structured requests)
+                             :index-request-ids (into [] (keep :id) requests)))
+        transform (assoc transform :target target)]
+    ;; whether the run is full depends on the redirected target
+    (assoc transform :full-incremental-run? (transforms-base.u/full-incremental-run? transform))))
 
 (mu/defn execute! :- :nil
   "Run `transform` and sync its target table.

@@ -3,15 +3,20 @@
   (:require
    [clojure.string :as str]
    [metabase-enterprise.table-remapping.db :as table-remapping.db]
+   [metabase-enterprise.table-remapping.models.table-remapping :as table-remapping]
    [metabase-enterprise.table-remapping.schema :as table-remapping.schema]
    [metabase-enterprise.table-remapping.sql :as table-remapping.sql]
    [metabase.app-db.core :as app-db]
+   [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.error-type :as qp.error-type]
+   [metabase.remote-sync.core :as remote-sync]
+   [metabase.search.core :as search]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -52,12 +57,75 @@
   (and (app-db/non-default-worktree?)
        (boolean (seq (table-remapping.db/copies database-id)))))
 
+(defn- current-worktree []
+  (remote-sync/worktree (app-db/worktree-id)))
+
+(defn- worktree-with-isolation-schema?
+  "Whether the current worktree was created with an isolation schema, which its transforms write to."
+  []
+  (boolean (:use_isolation_schema (current-worktree))))
+
+(defenterprise worktree-isolation-schema
+  "The isolation schema of the current worktree, which its transforms write to, or nil when it has none, as in the main
+  app."
+  :feature :none
+  []
+  (when (app-db/non-default-worktree?)
+    (:isolation_schema (current-worktree))))
+
+(defenterprise can-run-transforms?
+  "Whether transforms can run in the current worktree: the main app, or a worktree created with an isolation schema."
+  :feature :none
+  []
+  (or (not (app-db/non-default-worktree?))
+      (worktree-with-isolation-schema?)))
+
+(defenterprise check-can-have-copies
+  "Throws a 400 unless the current worktree can have copies of the tables of `schema` in `database`."
+  :feature :none
+  [{driver :engine :as database} schema]
+  (when-not (worktree-with-isolation-schema?)
+    (throw (ex-info (tru "Transforms can''t run in this worktree. Create a worktree that allows transform runs.")
+                    {:status-code 400})))
+  (when-not (and schema
+                 (isa? driver/hierarchy driver :sql)
+                 (driver.u/supports? driver :schemas database))
+    (throw (ex-info (tru "Transforms that write to this database can''t run in a worktree.")
+                    {:status-code 400}))))
+
+(defenterprise copy-of-table
+  "The `:schema` and `:name` of the copy of `table`, a Table, in the current worktree, new ones when it has none, and
+  whether SQL reads it already as `:recorded?`."
+  :feature :none
+  [{table-id :id}]
+  (if-let [{:keys [to_schema to_table]} (table-remapping.db/remapping table-id)]
+    {:schema to_schema, :name to_table, :recorded? true}
+    {:schema    (:isolation_schema (current-worktree))
+     :name      (str/replace (str (random-uuid)) "-" "")
+     :recorded? false}))
+
+(defenterprise record-copy!
+  "Make SQL that runs in the current worktree read `copy` instead of the Table with `table-id`, which search in the
+  worktree finds from now on."
+  :feature :none
+  [table-id {:keys [schema recorded?] table-name :name}]
+  (when-not recorded?
+    (table-remapping/create-table-remapping! {:table_id table-id, :to_schema schema, :to_table table-name})
+    (search/bulk-update! [(t2/instance :model/Table {:id table-id})])))
+
 (defenterprise remapped-table-ids
   "The ids of the Tables of the Database with `database-id` that have a copy in any worktree."
   :feature :none
   [database-id]
   (app-db/with-all-worktrees-scope
     (into #{} (map :table_id) (table-remapping.db/copies database-id))))
+
+(defenterprise copy-only-table-ids
+  "The ids of the Tables that the worktree with `worktree-id` has a copy of and that are inactive in the main app."
+  :feature :none
+  [worktree-id]
+  (app-db/with-all-worktrees-scope
+    (table-remapping.db/copy-only-table-ids worktree-id)))
 
 (defenterprise cache-key
   "The current worktree and the copies it has in the Database with `database-id`, or nil in the main app."

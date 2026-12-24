@@ -11,3 +11,10 @@
    [:from_table  :string]
    [:to_schema   :string]
    [:to_table    :string]])
+
+(mr/def ::table-remapping.create
+  "What creating a TableRemapping takes."
+  [:map {:closed true}
+   [:table_id  ::lib.schema.id/table]
+   [:to_schema :string]
+   [:to_table  :string]])

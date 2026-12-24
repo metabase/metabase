@@ -9,6 +9,10 @@
    [metabase.query-processor.middleware.cache :as cache]
    [metabase.query-processor.test :as qp]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.search.appdb.index :as search.index]
+   [metabase.search.core :as search]
+   [metabase.search.engine :as search.engine]
+   [metabase.search.test-util :as search.tu]
    [metabase.table-remapping.core :as table-remapping]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -93,3 +97,26 @@
             (testing "but not in the main app"
               (mdb/with-default-worktree-scope
                 (is (false? (active?)))))))))))
+
+(deftest ^:synchronized search-finds-table-with-copy-in-worktree-test
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (search.index/ensure-ready!)
+    (let [;; committed, as the metadata of the worktree's index is written on a connection of its own
+          worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch (str (random-uuid))})]
+      (try
+        (search.tu/with-sync-search-indexing
+          (mt/with-premium-features #{:remote-sync}
+            (mt/with-temp [:model/Table {inactive-id :id} {:db_id (mt/id) :active false}
+                           :model/Table {active-id :id}   {:db_id (mt/id) :active true}]
+              (mdb/with-worktree-scope worktree-id
+                (search/build-worktree-index!)
+                (doseq [[table-id copy] {inactive-id "copy_1", active-id "copy_2"}]
+                  (table-remapping/record-copy! table-id {:schema "mb__isolation__1", :name copy, :recorded? false}))
+                (testing "the worktree's index has the Table that is active only there"
+                  (is (= #{(str inactive-id)}
+                         (t2/select-fn-set :model_id (search.index/active-table)
+                                           :model "table"
+                                           :model_id [:in [(str inactive-id) (str active-id)]]))))))))
+        (finally
+          (t2/delete! :model/RemoteSyncWorktree :id worktree-id)
+          (search.index/delete-obsolete-tables!))))))

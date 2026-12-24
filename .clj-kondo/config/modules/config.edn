@@ -2795,6 +2795,7 @@
            revisions
            settings
            startup
+           table-remapping
            task
            tracing
            transforms.feature-gating
@@ -3399,6 +3400,7 @@
            serialization
            settings
            staleness
+           table-remapping
            task
            task.history
            tracing
@@ -3448,6 +3450,7 @@
            premium-features
            query-processor
            sync
+           table-remapping
            transforms.indexes
            util
            warehouses
@@ -5164,6 +5167,8 @@
            lib.schema
            premium-features
            query-processor
+           remote-sync
+           search
            sql-tools
            util}
    :model-imports #{:model/Database :model/Table}}

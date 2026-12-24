@@ -7,6 +7,7 @@
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase.app-db.cluster-lock :as cluster-lock]
+   [metabase.app-db.core :as mdb]
    [metabase.database-routing.core :as database-routing]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
@@ -30,6 +31,7 @@
    [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.sync.core :as sync]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.transforms-base.db :as transforms-base.db]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.schema :as transforms-base.schema]
@@ -156,12 +158,17 @@
 
   The pending-changes check reads the app DB, so execution computes this once
   (see [[metabase.transforms.execute]]) and stashes it as `:full-incremental-run?` on the transform; when that
-  key is present it is returned as-is, keeping the answer stable for the whole run."
+  key is present it is returned as-is, keeping the answer stable for the whole run.
+
+  A copy of the target in a remote sync worktree is also recreated until queries know it, and always by a merge, whose
+  columns come from the synced Table that a copy does not have."
   [{:keys [id] :as transform} :- ::transforms-base.schema/transform]
   (if (contains? transform :full-incremental-run?)
     (:full-incremental-run? transform)
     (and (incremental-target? transform)
          (or (nil? (:last_checkpoint_value transform))
+             (when-let [copy-of (get-in transform [:target :copy-of])]
+               (or (not (:recorded? copy-of)) (merge-target? transform)))
              (table-index/pending-changes-for-transform? id)))))
 
 (mu/defn full-create-run? :- :boolean
@@ -634,6 +641,60 @@
       (table/update-tables! [{:id (:id table) :active true}]))
     table))
 
+(mu/defn- ensure-target-table! :- :metabase.warehouse-schema.schema/table
+  "The Table that `target` names in `database`, created when there is none, inactive as the warehouse has no such table
+  that sync has found."
+  [database :- ::lib.schema.metadata/database
+   target   :- ::transforms-base.schema/transform-target]
+  (mdb/with-default-worktree-scope
+    (or (target-table (:id database) target)
+        (sync/create-table! database (assoc (select-keys target [:schema :name])
+                                            :active         false
+                                            :data_authority :computed
+                                            :data_source    :metabase-transform
+                                            :is_writable    false)))))
+
+(mu/defn redirect-target :- ::transforms-base.schema/transform-target
+  "`target`, the target of a transform that writes to the Database with `database-id`, or in a remote sync worktree the
+  copy of it in the worktree's isolation schema. The copy stands for a Table of the main app, under `:copy-of`, which is
+  created when there is none. Throws when the worktree or the Database can't have copies."
+  [database-id :- ::lib.schema.id/database
+   target      :- ::transforms-base.schema/transform-target]
+  (if-not (mdb/non-default-worktree?)
+    target
+    (let [database (driver.u/lib-database database-id)
+          target   (update target :schema #(or (not-empty %) (:default-schema database)))
+          _        (table-remapping/check-can-have-copies database (:schema target))
+          table    (ensure-target-table! database target)
+          copy     (table-remapping/copy-of-table table)]
+      (assoc target
+             :schema  (:schema copy)
+             :name    (:name copy)
+             :copy-of {:table-id  (:id table)
+                       :schema    (:schema target)
+                       :name      (:name target)
+                       :recorded? (:recorded? copy)}))))
+
+(mu/defn record-copy! :- :nil
+  "Make SQL in the current worktree read `target`, a result of [[redirect-target]] that a run has written, instead of the
+  table it is a copy of. Does nothing for a target that is no copy."
+  [{:keys [copy-of] :as target} :- ::transforms-base.schema/transform-target]
+  (when copy-of
+    (table-remapping/record-copy! (:table-id copy-of) (assoc (select-keys target [:schema :name])
+                                                             :recorded? (:recorded? copy-of))))
+  nil)
+
+(mu/defn- sync-target-copy! :- :metabase.warehouse-schema.schema/table
+  "The Table that `target`, a copy in a remote sync worktree, stands for, with the Fields of the copy when the warehouse
+  has no other table for it. A Table with a table of its own keeps the Fields the main app reads."
+  [{driver :engine :as database} :- ::lib.schema.metadata/database
+   {:keys [copy-of] :as target}  :- ::transforms-base.schema/transform-target]
+  (let [main-table (select-keys copy-of [:schema :name])
+        table      (ensure-target-table! database (merge target main-table))]
+    (when-not (driver/table-exists? driver database main-table)
+      (sync/sync-fields-from-copy! table (select-keys target [:schema :name])))
+    table))
+
 (mu/defn sync-target!
   "Sync target of a transform"
   [target   :- ::transforms-base.schema/transform-target
@@ -826,7 +887,7 @@
    Performs:
    - Sync target table to AppDB
    - Set `target_table_id` on the transform
-   - Publish Metabase events (unless `:publish-events?` is false)
+   - Publish Metabase events (unless `:publish-events?` is false or the target is a copy in a remote sync worktree)
 
    This is called after the core execution completes. Callers that use
    `run-cancelable-transform!` should call this AFTER `succeed-started-run!`
@@ -839,7 +900,10 @@
          :or   {publish-events? true}} opts
         db-id (transforms-base.i/target-db-id transform)
         database (driver.u/lib-database db-id)
-        table (sync-target! target database)]
+        copy? (some? (:copy-of target))
+        table (if copy?
+                (sync-target-copy! database target)
+                (sync-target! target database))]
     ;; Sync target table and set target_table_id on transform
     (when table
       (update-transform! (:id transform) {:target_table_id (:id table)}))
@@ -851,7 +915,7 @@
       (catch Throwable t
         (log/warnf "refresh-table-stats! failed for %s.%s: %s" (:schema target) (:name target) (ex-message t))))
     ;; Publish event after sync so the table exists in AppDB.
-    (when publish-events?
+    (when (and publish-events? (not copy?))
       (events/publish-event! :event/transform-run-complete
                              {:object {:db-id          db-id
                                        :table-id       (:id table)

@@ -40,7 +40,7 @@
            {run-id :id} (transforms.u/try-start-unless-already-running id run-method run-user-id
                                                                        :parent-run parent-run)]
        (when on-start (on-start run-id))
-       (driver.conn/with-write-connection
+       (driver.conn/with-isolated-write-connection (:schema target)
          (log/info "Executing transform" id "with target" (pr-str target)
                    "using" (driver.conn/connection-telemetry-info))
          (let [target-type (keyword (:type target))]
@@ -69,6 +69,8 @@
                           ;; Bridge result-map to exception-based flow for run-cancelable-transform!
                           (when-not (= :succeeded (:status result))
                             (throw (or (:error result) (ex-info "Transform failed" {:status (:status result)}))))
+                          ;; before the checkpoint is saved, so a run whose copy no query knows is never appended to
+                          (transforms-base.u/record-copy! target)
                           result))))]
                ;; Post-processing: sync, transform_id, events
                (transforms-base.u/complete-execution! transform {})))))

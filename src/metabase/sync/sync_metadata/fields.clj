@@ -287,6 +287,16 @@
                      (sync-util/sync-schemas database))
           (sync! (fetch-metadata/fields-metadata database)))))))
 
+(mu/defn sync-fields-from-copy!
+  "Sync the Fields of `table`, which the warehouse has only a copy of, from the warehouse table that `copy` names."
+  [table :- ::warehouse-schema.schema/table
+   copy  :- [:map {:closed true} [:schema :string] [:name :string]]]
+  (sync-util/with-error-handling (format "Error syncing Fields for Table ''%s''" (sync-util/name-for-logging table))
+    (let [database   (driver.u/lib-database (:db_id table))
+          copy-table (merge table copy)]
+      (sync-and-update! database table (-> (fetch-metadata/table-fields-metadata database copy-table)
+                                           (fetch-metadata/include-nested-fields-for-table database copy-table))))))
+
 (mu/defn sync-fields-for-table!
   "Sync the Fields of `table` into the application database. A Table that the warehouse has no columns of, but a remote
   sync worktree has a copy of, keeps the Fields it has."

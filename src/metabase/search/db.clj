@@ -20,6 +20,7 @@
    [metabase.search.ingestion.query :as ingestion.query]
    [metabase.search.schema :as search.schema]
    [metabase.search.spec :as search.spec]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -671,10 +672,10 @@
 
 (mu/defn own-table-ids :- [:set pos-int?]
   "The ids of the Tables with a TableUserSettings row in the default worktree or the one with `worktree-id`,
-  whose search documents can differ between the two."
+  whose search documents can differ between the two, and of those active only in the one with `worktree-id`."
   [worktree-id :- pos-int?]
   (mdb/with-all-worktrees-scope
-    (into #{}
+    (into (set (table-remapping/copy-only-table-ids worktree-id))
           (map :table_id)
           (t2/query {:select-distinct [:table_id]
                      :from            [(t2/table-name :model/TableUserSettings)]
