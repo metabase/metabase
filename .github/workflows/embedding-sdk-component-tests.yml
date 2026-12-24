@@ -223,33 +223,11 @@ jobs:
 
              await core.summary.addRaw(summary).write();
 
-  decide-target-ref:
-    if: ${{ inputs.run-backward-compatibility }}
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
-    timeout-minutes: 5
-    outputs:
-      target-ref: ${{ steps.get-target-ref.outputs.value }}
-    steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          fetch-depth: 2
-
-      - name: Decide ref to checkout
-        id: get-target-ref
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "value=${{ github.base_ref }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "value=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
-          fi
-
-  # This job ensures that the Embedding SDK package from the current commit (N) works with the
-  # Embedding SDK Bundle (Metabase JAR) from the previous commit (N-1).
-  # N - 1 is a target of a pull request, or a literal previous commit when this job is run on push in a branch.
+  # Test commit N's SDK against an older Metabase JAR and its matching specs.
   sdk-component-tests-backward-compatibility:
     name: "SDK component tests (Backward compatibility)"
     if: ${{ inputs.run-backward-compatibility }}
-    needs: [decide-target-ref, runners]
+    needs: runners
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests-backward-compatibility'] }}
     timeout-minutes: 45
     env:
@@ -267,58 +245,32 @@ jobs:
       CYPRESS_MB_PRO_SELF_HOSTED_TOKEN: ${{ secrets.STAGING_MB_PRO_SELF_HOSTED_TOKEN }}
 
     steps:
-      - name: Check out the code from the previous commit
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
-          ref: ${{ needs.decide-target-ref.outputs.target-ref }}
-          fetch-depth: 10
+          ref: ${{ github.base_ref || github.sha }}
+          fetch-depth: 11
 
-      # When the tip of the target branch has no uberjar artifact (for example because master
-      # throttling skipped it), fall back to the newest recent ancestor that has one rather than
-      # rebuilding the entire uberjar from source.
-      - name: Resolve newest base commit with an EE uberjar artifact
-        id: resolve-base-commit
-        uses: actions/github-script@v9
-        with:
-          script: | # js
-            const { execFileSync } = require('child_process');
-            const commits = execFileSync('git', ['rev-list', '--first-parent', '-n', '10', 'HEAD'], { encoding: 'utf8' })
-              .trim()
-              .split('\n')
-              .filter(Boolean);
-
-            for (const sha of commits) {
-              const name = `metabase-ee-${sha}-uberjar`;
-              try {
-                const { data } = await github.rest.actions.listArtifactsForRepo({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  name,
-                  per_page: 1,
-                });
-                const artifact = data.artifacts?.[0];
-                if (artifact && !artifact.expired) {
-                  core.info(`Using EE uberjar artifact from ${sha} (${sha === commits[0] ? 'HEAD' : 'ancestor fallback'})`);
-                  core.setOutput('sha', sha);
-                  core.setOutput('is-ancestor', sha !== commits[0] ? 'true' : 'false');
-                  core.setOutput('artifact-found', 'true');
-                  return;
-                }
-              } catch (err) {
-                core.warning(`Failed checking artifact ${name}: ${err.message}`);
-              }
-            }
-
-            core.info(`No unexpired EE uberjar found in last ${commits.length} commits, falling back to building ${commits[0]}`);
-            core.setOutput('sha', commits[0]);
-            core.setOutput('is-ancestor', 'false');
-            core.setOutput('artifact-found', 'false');
-
-      - name: Check out matched ancestor commit
-        if: steps.resolve-base-commit.outputs.is-ancestor == 'true'
+      - name: Select base commit for backward compatibility
+        id: base
+        shell: bash
         env:
-          BASE_SHA: ${{ steps.resolve-base-commit.outputs.sha }}
-        run: git checkout --detach "$BASE_SHA"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # On push, also build from the first parent if the artifact search misses.
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            git checkout --detach HEAD^1
+          fi
+
+          commits=$(git rev-list --first-parent -n 10 HEAD)
+          while read -r sha; do
+            artifact_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=metabase-ee-$sha-uberjar&per_page=1" \
+              --jq '.artifacts[0] | select(.expired == false) | .id') || continue
+            if [[ -n "$artifact_id" ]]; then
+              git checkout --detach "$sha"
+              echo "sha=$sha" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done <<< "$commits"
 
       - name: Prepare Docker containers
         uses: ./.github/actions/e2e-prepare-containers
@@ -352,21 +304,19 @@ jobs:
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
 
-      - name: Attempt to retrieve the ee uberjar artifact from the previous commit
+      - name: Attempt to retrieve the ee uberjar artifact from the selected base
         id: download-uberjar
-        if: steps.resolve-base-commit.outputs.artifact-found == 'true'
+        if: steps.base.outputs.sha != ''
         uses: ./.github/actions/fetch-artifact
         with:
-          commit: ${{ steps.resolve-base-commit.outputs.sha }}
+          commit: ${{ steps.base.outputs.sha }}
           edition: ee
           extract-path: "target/uberjar"
           output-name: "metabase.jar"
         continue-on-error: true # do not break the whole job if this step doesn't succeed
 
-      # Build the uberjar from the previous commit only if we couldn't fetch it.
-      # `step.foo.OUTCOME` is important because it looks at the step status *before* continue-on-error is applied.
-      # Do not confuse it with the `step.foo.conclusion`.
-      - name: Build MB uberjar from the commit N-1
+      # Use outcome so a failed download still triggers the build despite continue-on-error.
+      - name: Build MB uberjar from the checked-out base
         if: steps.download-uberjar.outcome != 'success'
         run: ./bin/build.sh
 

@@ -335,13 +335,6 @@ embedding_sdk_ci: &embedding_sdk_ci
   - ".github/actions/prepare-cypress/**"
   - ".github/workflows/embedding-sdk*.yml"
 
-embedding_sdk_components: &embedding_sdk_components
-  - *default
-  - *embedding_sdk_ci
-  - *sources
-  - *shared_e2e
-  - "e2e/test-component/**/*.cy.*.{js,jsx,ts,tsx}"
-
 # Backward compatibility checks commit N's built SDK package against commit N-1's JAR and specs,
 # so pure backend-only PRs cannot change the SDK package artifact under test.
 embedding_sdk_backward_compatibility: &embedding_sdk_backward_compatibility
@@ -350,6 +343,10 @@ embedding_sdk_backward_compatibility: &embedding_sdk_backward_compatibility
   - *frontend_sources
   - *shared_e2e
   - "e2e/test-component/**/*.cy.*.{js,jsx,ts,tsx}"
+
+embedding_sdk_components: &embedding_sdk_components
+  - *embedding_sdk_backward_compatibility
+  - *backend_sources
 
 embedding_sdk_host_sample_apps: &embedding_sdk_host_sample_apps
   - *default
