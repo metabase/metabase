@@ -11,10 +11,6 @@ Manage collections.
 
 Every command on this page takes the [profile](start.md#profile-flags) and [connection](start.md#connection-flags) flags.
 
-Agent skills:
-
-- `mb skills get core`: collection ref forms and the transforms namespace
-
 `mb collection list` includes the virtual root collection, **Our analytics**, whose id is the string `"root"`, beside the numeric ids of the others.
 
 Setting or clearing `authority_level` (`"official"`) needs an admin and the Official Collections feature; without the feature, the server answers 402. Sending the value the collection already has changes nothing, and works on any instance.
@@ -75,6 +71,8 @@ mb collection get voo1If9y8Sld0lXej6xl0 --json
 ## mb collection items
 
 List items inside a collection.
+
+Reads pages from the server only until the output cap or `--limit` is full.
 
 The items under `root` carry `collection_id: null`.
 

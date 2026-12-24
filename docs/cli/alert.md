@@ -14,7 +14,8 @@ Every command on this page takes the [output](start.md#output-flags), [profile](
 Agent skills:
 
 - `mb skills get notification`: send conditions, cron schedules, handlers and recipients, testing a send
-- `mb skills get core`: the card an alert watches and how to find its id
+
+An alert watches one card and fires when its send condition holds. To deliver a dashboard on a schedule, use `mb subscription`. The two have different schedules, channels and recipients, so never reuse one\'s body for the other.
 
 Metabase keeps its internal system-event notifications in the same API as question alerts, with ids alongside theirs. Sending one would fire an internal Metabase email, which is why the commands that take an alert id accept a card alert\'s only.
 
@@ -72,7 +73,7 @@ mb alert get 9 --full --json
 
 Create a question alert from JSON.
 
-The JSON body needs `payload`, `subscriptions`, and `handlers`. `payload` is `{card_id, send_condition, send_once}` — `send_condition` is has_result (the card returns any row), goal_above, or goal_below (both need a goal set on the card\'s visualization). `subscriptions` is a list of `{cron_schedule}` in Quartz 7-field form (`0 0 8 * * ? *` = daily at 08:00 in the instance\'s report timezone). `handlers` is a list of `{channel_type: channel/email|channel/slack|channel/http, recipients}`; each recipient is `{type: "notification-recipient/user", user_id}` or `{type: "notification-recipient/raw-value", details: {value: "a@b.com"}}`.
+The JSON body needs `payload`, `subscriptions`, and `handlers`. `payload` is `{card_id, send_condition, send_once}` — `send_condition` is has_result (the card returns any row), goal_above, or goal_below (both need a goal set on the card\'s visualization). `subscriptions` is a list of `{cron_schedule}` in Quartz 7-field form (`0 0 8 * * ? *` = daily at 08:00 in the instance\'s report timezone). `handlers` is a list of `{channel_type: channel/email|channel/slack|channel/http, recipients}`; each recipient is `{type: "notification-recipient/user", user_id}` or `{type: "notification-recipient/raw-value", details: {value: "a@b.com"}}`. Without a configured channel, the server accepts the body and never delivers anything. Check first: `mb setting get 'email-configured?'` for email, `mb setting get 'slack-token-valid?'` for Slack. Quote the key, since `?` is a shell glob. Reading these takes an admin: if the server refuses, ask the user whether the channel is set up.
 
 ```sh
 mb alert create [flags]
