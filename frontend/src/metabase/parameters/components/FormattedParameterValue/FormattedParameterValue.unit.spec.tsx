@@ -1,3 +1,5 @@
+import fetchMock from "fetch-mock";
+
 import { createMockSettingsState, createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
 import type { State } from "metabase/redux/store";
@@ -41,7 +43,12 @@ describe("FormattedParameterValue", () => {
     });
   });
 
-  it("renders the raw value for a list source without connected fields (remapping is delegated to the field widget)", () => {
+  it("renders the label of a list source value without connected fields, card or dashboard (metabase#90918)", async () => {
+    fetchMock.post("path:/api/dataset/parameter/remapping", [
+      "A",
+      "Custom Label",
+    ]);
+
     setup({
       value: "A",
       parameter: createMockParameter({
@@ -52,10 +59,12 @@ describe("FormattedParameterValue", () => {
       }),
     });
 
-    // Without connected fields the raw value is shown; the [value, label] pair
-    // is resolved by ParameterFieldWidgetValue through the remapping endpoint.
-    expect(screen.getByText("A")).toBeInTheDocument();
-    expect(screen.queryByText("Custom Label")).not.toBeInTheDocument();
+    expect(await screen.findByText("Custom Label")).toBeInTheDocument();
+    expect(
+      await fetchMock.callHistory
+        .lastCall("path:/api/dataset/parameter/remapping")
+        ?.request?.json(),
+    ).toMatchObject({ field_ids: [], value: "A" });
   });
 
   it("should render the placeholder with truncation when there is no value", () => {
