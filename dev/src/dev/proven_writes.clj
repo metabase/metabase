@@ -1,6 +1,7 @@
 (ns dev.proven-writes
   "The build's half of the guard in [[metabase.util.recognitum.toucan]]: [[problems]] finds the code that can insert
-  into or update a proven model without passing through a `u.rec/with-proven-write` that opens the model."
+  into or update a proven model without passing through a `u.rec/with-proven-write` that opens the model, or a
+  `u.rec/with-unproven-write`, the named exception. The linter `:metabase/unproven-write` limits where that may stand."
   (:require
    [clj-kondo.core :as kondo]
    [clojure.edn :as edn]
@@ -137,7 +138,7 @@
   #"metabase\.app-db\.custom-migrations(\..*)?")
 
 (defn- opened-models
-  "The models that the `with-proven-write` of `usage` opens."
+  "The models that the `with-proven-write` or `with-unproven-write` of `usage` opens."
   [code {:keys [from] :as usage}]
   (into #{}
         (mapcat #(cond (keyword? %) [%]
@@ -180,13 +181,14 @@
 
 (defn problems
   "A message for each function in the Clojure code under `paths` that reaches an insert or update of a proven model with
-  no `u.rec/with-proven-write` of that model around the write, or around a call on the way to it. Of a chain of such
-  functions, only the highest: one that nothing calls, or that only functions in a cycle with it call."
+  no `u.rec/with-proven-write` or `u.rec/with-unproven-write` of that model around the write, or around a call on the
+  way to it. Of a chain of such functions, only the highest: one that nothing calls, or that only functions in a cycle
+  with it call."
   [paths]
   (let [{:keys [definitions by-function] :as code} (analyze paths)
         writes   (concat (write-calls code) (table-writes code))
         openings (group-by :function (map #(assoc % :models (opened-models code %))
-                                          (calls code #"metabase\.util\.recognitum/with-proven-write")))
+                                          (calls code #"metabase\.util\.recognitum/with-(un)?proven-write")))
         found    (group-by (comp first :path) (mapcat #(model-problems code writes openings %) (proven-models code)))
         place    (fn [{:keys [filename row]}] (str filename ":" row))]
     (for [[f [{:keys [path write]} :as problems]] (sort-by key found)

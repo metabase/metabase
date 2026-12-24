@@ -53,6 +53,8 @@
     (defn insert-tree! [note] (db/insert-note! note) (insert-children! note))
     (defn create-tree! [note]
       (u.rec/with-proven-write models Note [note] (insert-tree! note)))
+    (defn create-excepted-note! [row]
+      (u.rec/with-unproven-write [:model/Note] \"a named exception\" (db/insert-note! row)))
     (defn create-memo! [memo] (t2/insert! :model/Memo memo) (t2/select :model/Note))"
 
    "sample.caller"
@@ -94,7 +96,7 @@
   (mapv #(str/replace (re-find #"^\S+" %) #":\d+$" "") (problems namespace->code)))
 
 (deftest unproven-writes-test
-  (testing "each unproven write is reported at its highest caller, and none of the proven ones"
+  (testing "each unproven write is reported at its highest caller, and none of the proven or excepted ones"
     (is (= ["sample.caller/defendpoint"
             "sample.caller/defmethod"
             "sample.caller/unproven-call-of-helper!"
