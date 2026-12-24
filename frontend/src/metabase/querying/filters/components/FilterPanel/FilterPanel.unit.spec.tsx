@@ -84,4 +84,21 @@ describe("FilterPanel", () => {
 
     expect(await screen.findByPlaceholderText("Find...")).toBeInTheDocument();
   });
+
+  it("renders a required filter placeholder pill when the query has a violation and adds the filter on apply", async () => {
+    const { onChange } = setup({
+      ordersOpts: { required_filter_default: null, default_segment_id: null },
+    });
+
+    const pill = screen.getByTestId("required-filter-pill");
+    expect(pill).toHaveTextContent("Created At (required)");
+
+    await userEvent.click(pill);
+    expect(
+      await screen.findByTestId("filter-picker-dropdown"),
+    ).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Today" }));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
 });

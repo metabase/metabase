@@ -41,14 +41,21 @@ describe("QueryBuilder > required filter", () => {
       initialRoute: `/question#?db=${SAMPLE_DB_ID}&table=${ORDERS_ID}`,
     });
 
+    expect(screen.getByTestId("required-filter-pill")).toHaveTextContent(
+      "Total (required)",
+    );
     const trigger = await screen.findByRole("button", { name: "Total" });
     expect(screen.getByText(/to run this question/)).toHaveTextContent(
-      "Add a filter on Total to run this question",
+      "Pick a value for Total above to run this question",
     );
     expect(screen.queryByText(/To run your code/)).not.toBeInTheDocument();
     expect(getDatasetCalls()).toHaveLength(0);
 
     await userEvent.click(trigger);
+    expect(
+      await screen.findByTestId("filter-picker-dropdown"),
+    ).toBeInTheDocument();
+    expect(getDatasetCalls()).toHaveLength(0);
     const minInput = await screen.findByPlaceholderText("Min");
     await waitFor(() => expect(minInput).toHaveFocus());
     await userEvent.type(minInput, "10");
@@ -67,6 +74,9 @@ describe("QueryBuilder > required filter", () => {
         100,
       ],
     ]);
+    expect(
+      screen.queryByTestId("required-filter-pill"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Total" }),
     ).not.toBeInTheDocument();

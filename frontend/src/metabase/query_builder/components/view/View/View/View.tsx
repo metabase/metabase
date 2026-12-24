@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call -- FIXME: any-typed values */
 import { useElementSize } from "@mantine/hooks";
 import cx from "classnames";
-import { type ComponentProps, forwardRef } from "react";
+import { type ComponentProps, forwardRef, useState } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 import _ from "underscore";
@@ -177,6 +177,8 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
       isShowingDataReference,
       isShowingSnippetSidebar,
     } = props;
+    const [isRequiredFilterPickerOpen, setIsRequiredFilterPickerOpen] =
+      useState(false);
     const requiredFilter = useSelector(getRequiredFilterState);
     const editedQuestionId = useSelector(getPreExistingQuestionId);
 
@@ -284,7 +286,13 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
           className={cx(QueryBuilderS.QueryBuilder, S.QueryBuilderViewRoot)}
           data-testid="query-builder-root"
         >
-          {isHeaderVisible && <ViewHeaderContainer {...props} />}
+          {isHeaderVisible && (
+            <ViewHeaderContainer
+              {...props}
+              isRequiredFilterPickerOpen={isRequiredFilterPickerOpen}
+              onRequiredFilterPickerOpenChange={setIsRequiredFilterPickerOpen}
+            />
+          )}
 
           <Flex ref={contentRef} className={S.QueryBuilderContentContainer}>
             {!isNative && (
@@ -314,6 +322,11 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
               {...props}
               showLeftSidebar={showLeftSidebar}
               showRightSidebar={showRightSidebar}
+              onOpenRequiredFilterPicker={
+                isHeaderVisible
+                  ? () => setIsRequiredFilterPickerOpen(true)
+                  : undefined
+              }
             />
             {isShowingStructuredSummarySidebar ? (
               <ResizableSummaryPanel
