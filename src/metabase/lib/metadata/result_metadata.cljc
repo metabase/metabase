@@ -546,6 +546,18 @@
         (add-extra-metadata query)
         cols->legacy-metadata)))
 
+#?(:clj
+   (mu/defn- repair-stored-legacy-column :- :map
+     "`col`, a legacy `:result_metadata` column that an earlier release stored, with its `:lib/*` keys kebab-cased and
+     without `:was_binned` and `:lib/hack-original-name`, which no column schema has."
+     [col :- :map]
+     (-> col
+         ;; earlier releases stored some `:lib/*` keys snake_cased, e.g. `:lib/source_column_alias`
+         (update-keys (fn [k]
+                        (cond-> k
+                          (and (qualified-keyword? k) (= (namespace k) "lib")) lib.schema.common/memoized-kebab-key)))
+         (dissoc :was_binned :lib/hack-original-name))))
+
 (defn normalize-result-metadata-column
   "Normalizes either a modern MBQL 5 `::lib.schema.metadata/column` or legacy `:result_metadata` column as it comes
   out of AppDB. This is called by [[metabase.models.interface/result-metadata-out]]."
@@ -555,6 +567,7 @@
              ;; legacy usages -- do not use these going forward
              #_{:clj-kondo/ignore [:deprecated-var]}
              (->> col
+                  repair-stored-legacy-column
                   (lib.normalize/normalize :metabase.query-processor.schema/result-metadata.column)))
      :cljs (lib.normalize/normalize ::lib.schema.metadata/column col)))
 
