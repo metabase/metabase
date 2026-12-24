@@ -38,11 +38,12 @@ export function mountGuestEmbedQuestion(
 
 export function mountGuestEmbedDashboard(
   extraProps: Partial<ComponentProps<typeof StaticDashboard>> = {},
+  sdkProviderProps: DeepPartial<MetabaseProviderProps> = {},
 ) {
   cy.intercept("GET", "/api/embed/dashboard/*").as("getDashboard");
 
   mountSdkContent(<StaticDashboard {...extraProps} />, {
-    sdkProviderProps: { authConfig: { isGuest: true } },
+    sdkProviderProps: { authConfig: { isGuest: true }, ...sdkProviderProps },
   });
 
   cy.wait("@getDashboard").then(({ response }) => {

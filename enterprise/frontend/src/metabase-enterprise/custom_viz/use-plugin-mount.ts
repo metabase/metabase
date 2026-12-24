@@ -9,12 +9,18 @@ import { getCustomVizPluginWarningMessage } from "./components/warning-messages"
 
 type PerformMount<P> = (container: Element, props: P) => WidgetMountHandle<P>;
 
+/**
+ * Mounts a plugin inside the element that gets the returned ref. The plugin
+ * gets a child element of its own: React keeps properties on the elements it
+ * renders that lead to the host's whole tree, guest token included.
+ */
 export function usePluginMount<P>(
   performMount: PerformMount<P>,
   props: P,
   plugin: CustomVizPluginRuntime,
 ) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const pluginElementRef = useRef<HTMLDivElement | null>(null);
   const widgetMountRef = useRef<WidgetMountHandle<P> | null>(null);
 
   useEffect(() => {
@@ -23,7 +29,11 @@ export function usePluginMount<P>(
     }
     try {
       if (!widgetMountRef.current) {
-        widgetMountRef.current = performMount(containerRef.current, props);
+        pluginElementRef.current ??= appendPluginElement(
+          containerRef.current,
+          plugin,
+        );
+        widgetMountRef.current = performMount(pluginElementRef.current, props);
       } else {
         widgetMountRef.current.update(props);
       }
@@ -45,7 +55,21 @@ export function usePluginMount<P>(
   useUnmount(() => {
     widgetMountRef.current?.unmount();
     widgetMountRef.current = null;
+    pluginElementRef.current?.remove();
+    pluginElementRef.current = null;
   });
 
   return containerRef;
+}
+
+function appendPluginElement(
+  container: HTMLDivElement,
+  plugin: CustomVizPluginRuntime,
+) {
+  const element = document.createElement("div");
+  element.setAttribute("data-plugin-sandbox", String(plugin.id));
+  element.style.width = "100%";
+  element.style.height = "100%";
+  container.append(element);
+  return element;
 }

@@ -34,7 +34,7 @@ import { useParamRerenderKey } from "../hooks/use-param-rerender-key";
 import { useSdkIframeEmbedEventBus } from "../hooks/use-sdk-iframe-embed-event-bus";
 import type { SdkIframeEmbedSettings } from "../types/embed";
 import { stripInternalIframeQueryParameters } from "../utils/strip-internal-iframe-query-parameters";
-import { resolveAllowedCustomVisualizations } from "../utils/validate-allowed-custom-visualizations";
+import { validateAllowedCustomVisualizations } from "../utils/validate-allowed-custom-visualizations";
 
 import { DashboardParametersBridge } from "./DashboardParametersBridge";
 import { MetabaseBrowser } from "./MetabaseBrowser";
@@ -74,7 +74,9 @@ const onSettingsChanged = (settings: SdkIframeEmbedSettings) => {
 
   // Custom viz allowlist, read by the plugin loaders via the props store.
   ensureMetabaseProviderPropsStore().setProps({
-    allowedCustomVisualizations: resolveAllowedCustomVisualizations(settings),
+    allowedCustomVisualizations: validateAllowedCustomVisualizations(
+      settings?.allowedCustomVisualizations,
+    ),
   });
 };
 

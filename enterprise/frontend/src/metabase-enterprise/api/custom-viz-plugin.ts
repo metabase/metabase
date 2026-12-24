@@ -1,3 +1,4 @@
+import { GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATH } from "metabase/embedding/lib/override-requests-for-embeds";
 import type {
   CreateCustomVizPluginRequest,
   CreateDevCustomVizPluginRequest,
@@ -7,16 +8,26 @@ import type {
   ReplaceCustomVizPluginBundleRequest,
   UpdateCustomVizPluginRequest,
 } from "metabase-types/api";
+import type { EntityToken } from "metabase-types/api/entity";
 
 import { EnterpriseApi } from "./api";
 import { idTag, invalidateTags, listTag } from "./tags";
 
 export const customVizPluginApi = EnterpriseApi.injectEndpoints({
   endpoints: (builder) => ({
-    listCustomVizPlugins: builder.query<CustomVizPluginRuntime[], void>({
-      query: () => ({
+    /**
+     * The plugins the current user can render or, with the token of a guest
+     * embed, only the ones that draw the question or dashboard signed in it.
+     */
+    listCustomVizPlugins: builder.query<
+      CustomVizPluginRuntime[],
+      EntityToken | void
+    >({
+      query: (guestToken) => ({
         method: "GET",
-        url: "/api/ee/custom-viz-plugin/list",
+        url: guestToken
+          ? `${GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATH}/${guestToken}/list`
+          : "/api/ee/custom-viz-plugin/list",
       }),
       providesTags: (plugins = []) => [
         listTag("custom-viz-plugin"),

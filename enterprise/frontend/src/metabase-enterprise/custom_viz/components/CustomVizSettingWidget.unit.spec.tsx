@@ -3,6 +3,7 @@ import type { WidgetMount } from "custom-viz";
 import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 
+import { checkNotNull } from "metabase/utils/types";
 import type { CustomVizSettingWidgetProps } from "metabase/viz-core";
 import { createMockCustomVizPluginRuntime } from "metabase-types/api/mocks";
 
@@ -141,5 +142,21 @@ describe("CustomVizSettingWidget", () => {
     await waitFor(() => {
       expect(getWidgetContainer()).toHaveAttribute("data-plugin-sandbox", "11");
     });
+  });
+
+  it("gives the plugin an element that does not lead to the host's React tree, which can hold a guest token", () => {
+    const { getWidgetContainer } = setup({ pluginId: 11 });
+
+    /* eslint-disable testing-library/no-node-access -- the element tree is what a plugin can walk */
+    const container = checkNotNull(getWidgetContainer());
+    const hostElement = checkNotNull(container.parentElement);
+    const getFiberKeys = (element: Element) =>
+      Object.keys(element).filter((key) => key.startsWith("__reactFiber$"));
+    expect(getFiberKeys(container)).toEqual([]);
+    // the host's own element has one, so the sandbox must not treat it as the
+    // plugin's
+    expect(getFiberKeys(hostElement)).toHaveLength(1);
+    expect(hostElement.closest("[data-plugin-sandbox]")).toBeNull();
+    /* eslint-enable testing-library/no-node-access */
   });
 });
