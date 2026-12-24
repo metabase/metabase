@@ -26,7 +26,8 @@ Space gets tighter as elements get more related. Use the same key for the same r
 | A page title and its description | `sm` | `SettingsPageWrapper` |
 | Fields in a compact card or a short form | `lg` | `SETTINGS_CARD_STACK_PROPS` |
 | The search input, Filter button and primary action in a list toolbar | `lg` | `NotificationsAdminPage`, `TransformListPage` |
-| Sections in a drawer | `xl` | `NotificationDetailSidebar` |
+| A docked drawer's header and its body | `xl` | `NotificationDetailSidebar` |
+| Sections in a drawer's body | `xxl` | `SidebarBody` in `NotificationDetailSidebar/` |
 | Settings in a card, fields in a modal form | `xl` | `SettingsSection`, `Modal density="relaxed"` |
 | Cards or sections on a page | `xl` | `SettingsPageWrapper` |
 | The page header and the content, in Data Studio | `xxl` | `PageContainer` |
@@ -86,7 +87,14 @@ Metabase screens are medium density: more compact than a marketing page, roomier
 - **Left-align** titles, text and forms. Center only empty states, error pages and the content of a `layout="centered"` modal.
 - **Forms and settings are narrow.** The Admin settings and Embedding Hub shells cap the column for you. Elsewhere, cap a form yourself with `maw` rather than letting inputs span the page.
 - **Lists and tables take the full content width.**
-- **A list's actions go in its toolbar row**, right of the search input. A settings page's actions go top right, in the page header. Either way the primary button is last.
+- **A list's actions go in its toolbar row**, right of the search input, with the primary button last.
+- **A settings page's actions** go in one of three places:
+
+  | The action | Where |
+  | --- | --- |
+  | Creates an item for the page's list, like a new API key | Top right, beside the page title |
+  | Acts on one section, like `Run now` or `Send a test` | An action row in that section's card: a label and description on the left, the button on the right |
+  | Saves the form | Bottom right, under the last card |
 - **Align to a few vertical edges.** A page header, the cards under it and the table in a card should share a left edge.
 
 ## Borders, radius and elevation
@@ -100,4 +108,5 @@ Metabase screens are medium density: more compact than a marketing page, roomier
 
 - Use `Icon` with an existing name. Don't add an icon for decoration.
 - Leave the size at its default inside buttons, menus and inputs. A page-title icon is larger (`BrowseModels` uses `size={24}`).
-- An icon-only control is an `ActionIcon` with an `aria-label`, and usually a `Tooltip` with the same text.
+- An icon-only control is an `ActionIcon` with an `aria-label`. Whether it also gets a `Tooltip` is in "Tooltip and hover card" in [overlays.md](./overlays.md).
+
