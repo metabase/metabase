@@ -53,6 +53,18 @@ describe("preview requests", () => {
     uninstall();
   });
 
+  it("keeps the person's answers out of the browser's cache, which the admin's page shares", async () => {
+    const { uninstall } = setup();
+    fetchMock.get("path:/api/user/current", {});
+
+    await window.fetch("/api/user/current");
+
+    expect(
+      fetchMock.callHistory.lastCall("path:/api/user/current")?.options.cache,
+    ).toBe("no-store");
+    uninstall();
+  });
+
   it.each([
     ["/api/card/9", "question/9"],
     ["/api/collection/9/items", "collection/9"],
