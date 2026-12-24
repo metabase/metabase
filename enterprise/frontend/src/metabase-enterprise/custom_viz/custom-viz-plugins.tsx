@@ -377,13 +377,7 @@ export async function loadCustomVizPlugin(
     promise,
   });
   try {
-    const display = await promise;
-    // Only the newest requested bundle is registered, so an embed that asked for
-    // an older one is ready only once the newest has loaded.
-    const latest = inFlightPluginLoads.get(plugin.id);
-    return latest && latest.promise !== promise
-      ? await latest.promise
-      : display;
+    return await promise;
   } finally {
     if (inFlightPluginLoads.get(plugin.id)?.promise === promise) {
       inFlightPluginLoads.delete(plugin.id);
