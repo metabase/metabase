@@ -18,6 +18,7 @@
    [metabase.sync.sync-metadata.metabase-metadata :as metabase-metadata]
    [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
+   [metabase.table-remapping.core :as table-remapping]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -392,16 +393,18 @@
   archive-tables-threshold [-14 :day])
 
 (mu/defn- archive-tables! :- :int
-  "Archive the Tables deactivated for longer than the configured threshold, suffixing their names and skipping
-  provisional transform targets, with one update call, or one Table at a time when it fails so that a name clash fails
-  only its own Table, and return the number archived."
+  "Archive the Tables deactivated for longer than the configured threshold, suffixing their names, with one update call,
+  or one Table at a time when it fails so that a name clash fails only its own Table, and return the number archived.
+  Skips provisional transform targets and the Tables that a remote sync worktree has a copy of, which are active there."
   [database :- ::lib.schema.metadata/database]
   (let [;; we use UTC offset time for suffix, may not match db time but
         ;; it doesn't matter much, the source of time truth is `archived_at`,
         ;; we're just using this as a cheap namespace
         suffix (str "__mbarchiv__" (.toEpochSecond (t/offset-date-time)))
         [amount unit] archive-tables-threshold
-        tables-to-archive (sync.db/tables-to-archive (u/the-id database) amount unit)
+        remapped-ids      (table-remapping/remapped-table-ids (u/the-id database))
+        tables-to-archive (remove (comp remapped-ids :id)
+                                  (sync.db/tables-to-archive (u/the-id database) amount unit))
         archive-row       (fn [table] {:id (:id table) :archived_at (t/offset-date-time) :name (str (:name table) suffix)})
         rows              (into []
                                 (keep (fn [table]

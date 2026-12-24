@@ -3192,6 +3192,7 @@
            query-processor
            settings
            sync.analyze
+           table-remapping
            task
            task.history
            tracing

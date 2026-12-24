@@ -579,7 +579,10 @@
   changed.
 
   Note that if the full FieldValues are create / updated / deleted, it'll delete all the
-  Advanced FieldValues of the same `field`."
+  Advanced FieldValues of the same `field`.
+
+  Reads the values in the default remote sync worktree: every worktree shares them, so they are never those of a copy
+  that a worktree has of the Table."
   [field & {:keys [field-values]}]
   (if (field-should-have-field-values? field)
     (let [existing-fv (or field-values (get-latest-full-field-values (u/the-id field)))
@@ -587,7 +590,8 @@
       ;; `distinct-values` returns nil when the warehouse scan failed, which is not the same as a
       ;; field that genuinely has no values: persisting it would read as "empty" and delete the
       ;; values we already have. Leave whatever is cached in place instead.
-      (if-let [{rows :values} (database-routing/with-anonymous-router-access (distinct-values field))]
+      (if-let [{rows :values} (mdb/with-default-worktree-scope
+                                (database-routing/with-anonymous-router-access (distinct-values field)))]
         ;; rows are 1-tuples — unwrap for storage.
         (u/prog1 (persist-field-values! field existing-fv (seq (map first rows)))
           (record-scans! [(u/the-id field)] scanned-at))

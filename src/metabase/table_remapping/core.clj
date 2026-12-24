@@ -19,6 +19,13 @@
   [_database-id]
   false)
 
+(defenterprise remapped-table-ids
+  "The ids of the Tables of the Database with `database-id` that have a copy in any worktree. Sync keeps their
+  names and Fields, as the warehouse may have only the copy."
+  metabase-enterprise.table-remapping.core
+  [_database-id]
+  #{})
+
 (defenterprise cache-key
   "What tells the results of a query on the Database with `database-id` in the current worktree apart from its results
   elsewhere, or nil in the main app."
