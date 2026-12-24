@@ -1,9 +1,9 @@
 import { useEffect } from "react";
 import { t } from "ttag";
 
+import { useDefaultUpsellFlow } from "metabase/common/components/upsells";
 import type { UpsellAction } from "metabase/common/components/upsells/components/UpsellCta";
 import { useStoreUrl, useToast } from "metabase/common/hooks";
-import { useDefaultUpsellFlow } from "metabase/common/hooks/use-upgrade-url/use-upgrade-url";
 import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 import {
