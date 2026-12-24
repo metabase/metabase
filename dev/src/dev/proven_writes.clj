@@ -7,7 +7,7 @@
    [clojure.string :as str]
    [metabase.util :as u])
   (:import
-   (java.io PushbackReader StringReader)))
+   (java.io PushbackReader StringReader Writer)))
 
 (set! *warn-on-reflection* true)
 
@@ -47,11 +47,13 @@
   "The Clojure code under `paths`: its `:tokens`, the `:definitions` of its vars, and indexes of the tokens."
   [paths]
   (let [{:keys [var-usages var-definitions keywords]}
-        (:analysis (kondo/run! {:lint   paths
-                                ;; a cache would let an earlier run, of other code, change the answer
-                                :cache  false
-                                :config {:skip-comments true
-                                         :analysis      {:keywords true}}}))
+        ;; clj-kondo warns at each `methodical/defmethod` when the hooks of the libraries are not copied, as in CI
+        (binding [*err* (Writer/nullWriter)]
+          (:analysis (kondo/run! {:lint   paths
+                                  ;; a cache would let an earlier run, of other code, change the answer
+                                  :cache  false
+                                  :config {:skip-comments true
+                                           :analysis      {:keywords true}}})))
         tokens (->> (concat var-usages keywords)
                     ;; the calls that `some->` expands to have no position
                     (filter #(and (:row %) (not= :cljs (:lang %))))

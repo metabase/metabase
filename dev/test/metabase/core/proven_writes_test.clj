@@ -10,7 +10,10 @@
 (set! *warn-on-reflection* true)
 
 (deftest every-write-is-proven-test
-  (is (= [] (proven-writes/problems ["src" "enterprise/backend/src"]))))
+  (let [problems (proven-writes/problems ["src" "enterprise/backend/src"])]
+    ;; compared by count, so that a failure prints the messages once, readably
+    (is (= 0 (count problems))
+        (str/join "\n\n" problems))))
 
 (def ^:private requires
   "(:require [honey.sql.helpers :as sql.helpers]
