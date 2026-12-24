@@ -19,6 +19,9 @@ env:
   TERM: xterm
   TZ: US/Pacific # to make Node match the instance tz
   MB_EDITION: "ee"
+  # Keep H2 in memory for SDK component tests only so snapshot restores avoid disk fsyncs
+  # without changing other E2E shards.
+  MB_DB_IN_MEMORY: "true"
   CI_CONDUCTOR_BASE_URL: ${{ vars.CI_CONDUCTOR_BASE_URL }}
   CI_CONDUCTOR_WEBHOOK_SECRET: ${{ secrets.CI_CONDUCTOR_WEBHOOK_SECRET }}
   REPO_ID: ${{ github.event.repository.id }}
@@ -83,6 +86,9 @@ jobs:
           extract-path: "target/uberjar"
           output-name: "metabase.jar"
 
+      - name: Prepare front-end environment
+        uses: ./.github/actions/prepare-frontend
+
       # Running the uberjar only needs a JDK. SDK component specs no longer import CLJS.
       - name: Prepare JDK
         uses: actions/setup-java@v5.2.0
@@ -105,16 +111,13 @@ jobs:
           mysql: false
           mongo: false
 
-      # Boot Metabase in the background while frontend deps, the SDK artifact, and Cypress set up.
+      # Boot Metabase in the background while the SDK artifact and Cypress finish setting up.
       - name: Start Metabase
         run: |
           mkdir -p target
           rm -f target/metabase-start.exit
           nohup bash -c 'node e2e/runner/run_cypress_ci.js start; echo $? > target/metabase-start.exit' \
             > target/metabase-start.log 2>&1 < /dev/null &
-
-      - name: Prepare front-end environment
-        uses: ./.github/actions/prepare-frontend
 
       - name: Retrieve Embedding SDK dist artifact
         uses: actions/download-artifact@v8

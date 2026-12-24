@@ -1,7 +1,8 @@
+const { FAILURE_EXIT_CODE } = require("./constants/exit-code");
+const runCypress = require("./cypress-node-js-runner");
 const CypressBackend = require("./cypress-runner-backend");
 const { parseArguments, printBold } = require("./cypress-runner-utils");
-
-const FAILURE_EXIT_CODE = 1;
+const { resolveSdkE2EConfig } = require("./resolve-sdk-e2e-config");
 
 const command = process.argv?.[2]?.trim();
 const cliArguments = process.argv.slice(3);
@@ -36,7 +37,6 @@ const startServer = async () => {
 };
 
 const runTests = async (config, cliArguments = []) => {
-  const runCypress = require("./cypress-node-js-runner");
   const userOverrides = await parseArguments(cliArguments);
   await runCypress({ ...config, ...userOverrides });
 };
@@ -70,7 +70,6 @@ if (command === "e2e") {
 
 // Custom SDK Host/Sample App e2e tests
 if (availableSDKTestSuites.includes(command)) {
-  const { resolveSdkE2EConfig } = require("./resolve-sdk-e2e-config");
   const config = resolveSdkE2EConfig(command);
   runTests(config);
 }
