@@ -93,7 +93,7 @@
   sign-in. The redacted line no longer tells which embed or public link it was."
   [#"/api/(?:preview_embed|embed)/(?:pivot/|tiles/)?(?:card|dashboard)/([^/\s?#\"']+)"
    #"/api/ee/content-translation/dictionary/([^/\s?#\"']+)"
-   #"/api/ee/custom-viz-plugin/guest/([^/\s?#\"']+)"
+   #"/api/(?:ee/custom-viz-plugin/guest|preview_embed/custom-viz-plugin)/([^/\s?#\"']+)"
    #"/api/public/(?:pivot/|tiles/)?(?:card|dashboard|document|action)/([^/\s?#\"']+)"])
 
 (defn- value-forms

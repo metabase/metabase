@@ -131,9 +131,14 @@ export const SdkIframeEmbedSetupProvider = ({
     const allowedCustomVisualizations =
       getResourceCustomVisualizations(resource);
 
-    return allowedCustomVisualizations.length > 0
-      ? { ...settings, allowedCustomVisualizations }
-      : settings;
+    return {
+      ...settings,
+      // `settings` can still hold the allowlist of the previous item
+      allowedCustomVisualizations:
+        allowedCustomVisualizations.length > 0
+          ? allowedCustomVisualizations
+          : undefined,
+    };
   }, [resource, settings]);
 
   const { availableParameters, initialAvailableParameters } =
