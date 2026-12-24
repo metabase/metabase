@@ -92,3 +92,11 @@ If you want a more expressive filter widget, like a dynamic date picker, you sho
 ## Making a variable optional
 
 See [optional variables](./optional-variables.md).
+
+## Further reading
+
+- [SQL parameters](./sql-parameters.md)
+- [Field filters](./field-filters.md)
+- [Optional variables](./optional-variables.md)
+- [Filter widgets for SQL questions](./filter-widgets.md)
+- [Troubleshooting SQL questions](../../troubleshooting-guide/sql.md)

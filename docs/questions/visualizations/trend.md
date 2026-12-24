@@ -35,3 +35,11 @@ To add a comparison, click on the **gear** icon in the lower left (next to Visua
 - **Value from another column**. Metabase will only show this option if your results contain multiple columns with aggregate values (e.g., if you have two Summarize columns).
 
 You can add up to three comparisons.
+
+## Further reading
+
+- [Number charts](./numbers.md)
+- [Gauge charts](./gauge.md)
+- [Progress bars](./progress-bar.md)
+- [Line, bar, area, and row charts](./line-bar-and-area-charts.md)
+- [Offset](../query-builder/expressions/offset.md)

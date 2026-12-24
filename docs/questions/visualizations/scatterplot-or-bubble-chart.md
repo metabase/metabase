@@ -133,3 +133,11 @@ In chart settings, click the **Axes** tab to label the axes, set the y-axis rang
 - If you only have one numeric value to plot, or if you want to show how a value changes over time, consider a [bar chart, histogram, or line chart](./line-bar-and-area-charts.md) instead.
 - Scatterplots can become hard to read with very large datasets because of overlapping dots. For large datasets, consider aggregating your data, or using a [heat map](./pivot-table.md#using-pivot-tables-as-heatmaps) or [box plot](./box-plot.md) instead.
 - You can't set [alerts](../alerts.md) on goal lines in scatterplots or bubble charts.
+
+## Further reading
+
+- [Box plots](./box-plot.md)
+- [Line, bar, area, and row charts](./line-bar-and-area-charts.md)
+- [Trend lines](./visualization-settings/trend-lines.md)
+- [Chart axes](./visualization-settings/axes.md)
+- [Tooltips](./visualization-settings/tooltips.md)

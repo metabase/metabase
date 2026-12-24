@@ -130,8 +130,10 @@ Visualizations created with SQL have limited [drill-through][drill-through] capa
 
 See [Caching question policies](../../configuring-metabase/caching.md#question-caching-policy).
 
-## Learn more
+## Further reading
 
+- [SQL parameters](./sql-parameters.md)
+- [Snippets](./snippets.md)
 - [Best practices for writing SQL queries](https://www.metabase.com/learn/sql/working-with-sql/sql-best-practices)
 - [SQL troubleshooting guide][troubleshooting-sql].
 

@@ -263,3 +263,9 @@ Use these ISO 3166-1 alpha-2 country codes and country names when working with g
 | ZA           | South Africa                         |
 | ZM           | Zambia                               |
 | ZW           | Zimbabwe                             |
+
+## Further reading
+
+- [Maps](./map.md)
+- [Custom maps](../../configuring-metabase/custom-maps.md)
+- [Data types and semantic types](../../data-modeling/metadata/semantic-types.md)

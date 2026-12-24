@@ -12,3 +12,10 @@ The **Detail** visualization shows a single result record (row) in an easy-to-re
 ![Detail of a record in the account table](../images/detail.png)
 
 You can cycle through records using the arrow buttons.
+
+## Further reading
+
+- [Tables](./table.md)
+- [Drill-through](./drill-through.md)
+- [Visualization overview](./visualizing-results.md)
+- [Basic exploration](../../exploration-and-organization/exploration.md)

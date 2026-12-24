@@ -94,3 +94,10 @@ In chart settings, click the **Display** tab to show or hide labels and values. 
 - When a query returns more than two dimensions, the treemap uses the dimensions in the **Grouping** and **Sub-grouping** slots and combines any unused dimensions into each leaf. A treemap doesn't nest beyond two levels.
 - When one leaf is far larger than the other leaves, the small leaves can become too small to see or select.
 - Treemaps favor part-to-whole comparison. To compare category values against each other, use a [bar chart](./line-bar-and-area-charts.md), or use a [pie chart](./pie-or-donut-chart.md) for a small number of categories.
+
+## Further reading
+
+- [Pie and sunburst charts](./pie-or-donut-chart.md)
+- [Sankey charts](./sankey.md)
+- [Line, bar, area, and row charts](./line-bar-and-area-charts.md)
+- [Summarizing and grouping](../query-builder/summarizing-and-grouping.md)
