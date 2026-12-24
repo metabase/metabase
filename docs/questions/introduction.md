@@ -107,9 +107,9 @@ If your results are a time series, you can [display events along the x-axis](../
 
 {% include plans-blockquote.html feature="Serialization" %}
 
-When you export a question with [serialization](../installation-and-operation/serialization.md) or [Git integration](../data-modeling/semantic-layer/git-integration.md), Metabase writes the question as a YAML file. You can review changes to the file in a pull request, or have an [AI agent](../ai/agent-driven-development.md) edit it.
+When you export a question with [serialization](../installation-and-operation/serialization.md) or [Git integration](../data-modeling/semantic-layer/git-integration.md), Metabase writes the question as a YAML file, called a [representation](../installation-and-operation/representations.md). You can review changes to the file in a pull request, or have an [AI agent](../ai/agent-driven-development.md) edit it.
 
-These examples use the Sample Database, and leave out optional keys that are empty. For every key you can use, see the [Metabase Representation Format](https://github.com/metabase/representations).
+These examples use the Sample Database, and leave out optional keys that are empty. For every key you can use, see the [full specification](../installation-and-operation/representations.md#full-specification).
 
 ### Query builder question
 
@@ -154,7 +154,7 @@ serdes/meta:
 - **`dataset_query`**: The query. `source-table` is the data, `aggregation` is the summary, and `breakout` is the grouping. Tables are listed as database, schema, and table, and fields add the field name. The schema is `null` here because the Sample Database doesn't have schemas.
 - **`visualization_settings`**: The chart's settings. Here, they set the columns for the x-axis and y-axis.
 
-To put the question in a collection, add a `collection_id` key with the collection's entity ID. Without a `collection_id`, the question goes in the top-level collection, **Our analytics**.
+To put the question in a collection, [add a `collection_id`](../installation-and-operation/representations.md#how-representation-files-are-organized).
 
 ### SQL question
 

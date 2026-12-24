@@ -382,7 +382,7 @@ See [content verification](../exploration-and-organization/content-verification.
 
 {% include plans-blockquote.html feature="Serialization" %}
 
-When you export a dashboard with [serialization](../installation-and-operation/serialization.md) or [Git integration](../data-modeling/semantic-layer/git-integration.md), Metabase writes the dashboard as a YAML file. You can review changes to the file in a pull request, or have an [AI agent](../ai/agent-driven-development.md) edit it.
+When you export a dashboard with [serialization](../installation-and-operation/serialization.md) or [Git integration](../data-modeling/semantic-layer/git-integration.md), Metabase writes the dashboard as a YAML file, called a [representation](../installation-and-operation/representations.md). You can review changes to the file in a pull request, or have an [AI agent](../ai/agent-driven-development.md) edit it.
 
 This dashboard has a [metric](../data-modeling/semantic-layer/metrics.md#metric-representation), a [question](../questions/introduction.md#question-representation), and a date filter that's connected to the question. The example leaves out optional keys that are empty:
 
@@ -431,7 +431,7 @@ serdes/meta:
 - **`row`, `col`, `size_x`, and `size_y`**: The card's position and size on the dashboard's grid, which is 24 columns wide. Rows and columns count from 0.
 - **`parameter_mappings`**: Connects a filter to a card. `parameter_id` matches the `id` of the filter, and `target` is the field to filter.
 
-For every key you can use, including tabs, text cards, and click behavior, see the [Metabase Representation Format](https://github.com/metabase/representations).
+For every key you can use, including tabs, text cards, and click behavior, see the [full specification](../installation-and-operation/representations.md#full-specification).
 
 ## Deleting a dashboard
 

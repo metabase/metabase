@@ -31,7 +31,7 @@ To develop your Metabase content with an agent, we've put together a set of tool
 
 - A Metabase instance to use for development.
 - [**Metabase CLI**](../installation-and-operation/metabase-cli.md): a command-line client (`mb`) your agent uses to create content directly in your Metabase. Use the CLI with the [`/metabase-cli` skill](https://github.com/metabase/agent-skills/tree/main/skills/metabase-cli).
-- [**Metabase Representation Format**](https://github.com/metabase/representations): the YAML schema and spec for every Metabase entity (questions, dashboards, collections, transforms, and so on). This is the format your content takes once you version it as files.
+- [**Metabase representations**](../installation-and-operation/representations.md): the YAML files that describe your questions, dashboards, collections, transforms, and other content. This is the format your content takes once you version it as files.
 - [**Git integration**](../data-modeling/semantic-layer/git-integration.md): push content from a development Metabase into a git repo, and pull it into a production Metabase that publishes from Git.
 - [**Tests**](../data-modeling/tools/tests.md): checks that your agent writes to make sure that your metrics, segments, measures, data actions, and transforms return what you expect.
 
@@ -168,6 +168,6 @@ Since the agent uses the CLI to create content directly in Metabase, to undo cha
 - [Metabase CLI](../installation-and-operation/metabase-cli.md)
 - [Tests](../data-modeling/tools/tests.md)
 - [Data apps](../data-apps/start.md): custom apps that your agent builds on your semantic layer, and ships with Git integration.
-- [Metabase Representation Format](https://github.com/metabase/representations)
+- [Metabase representations](../installation-and-operation/representations.md)
 - [Agent skills](https://github.com/metabase/agent-skills)
 - [MCP server](./mcp.md): for agents that need live metadata lookups outside the agent-driven workflow.

@@ -371,6 +371,7 @@ Metabase's reference documentation.
   - [Backing up Metabase](./installation-and-operation/backing-up-metabase-application-data.md)
   - [Development instances](./installation-and-operation/development-instance.md)
   - [Serialization](./installation-and-operation/serialization.md)
+  - [Metabase representations](./installation-and-operation/representations.md)
   - [Commands](./installation-and-operation/commands.md)
 - [Monitoring and auditing](./monitor/start.md)
   - [Overview](./monitor/start.md)

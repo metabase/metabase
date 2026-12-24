@@ -662,6 +662,8 @@ categories:
             url: "installation-and-operation/development-instance"
           - name: "Serialization"
             url: "installation-and-operation/serialization"
+          - name: "Metabase representations"
+            url: "installation-and-operation/representations"
           - name: "Commands"
             url: "installation-and-operation/commands"
       - name: "Monitoring and auditing"

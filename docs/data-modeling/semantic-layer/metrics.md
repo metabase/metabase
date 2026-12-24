@@ -198,7 +198,7 @@ See [Query caching](../../configuring-metabase/caching.md).
 
 {% include plans-blockquote.html feature="Serialization" %}
 
-When you export a metric with [serialization](../../installation-and-operation/serialization.md) or [Git integration](./git-integration.md), Metabase writes the metric as a YAML file. You can review changes to the file in a pull request, or have an [AI agent](../../ai/agent-driven-development.md) edit it.
+When you export a metric with [serialization](../../installation-and-operation/serialization.md) or [Git integration](./git-integration.md), Metabase writes the metric as a YAML file, called a [representation](../../installation-and-operation/representations.md). You can review changes to the file in a pull request, or have an [AI agent](../../ai/agent-driven-development.md) edit it.
 
 This metric adds up the **Total** column in the Sample Database's **Orders** table. The example leaves out optional keys that are empty:
 
@@ -243,7 +243,7 @@ aggregation:
     - Bz4rY7pGc2JhUo9sDf1Ei
 ```
 
-For every key you can use, see the [Metabase Representation Format](https://github.com/metabase/representations).
+For every key you can use, see the [full specification](../../installation-and-operation/representations.md#full-specification).
 
 ## Limitations
 
