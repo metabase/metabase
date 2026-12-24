@@ -253,7 +253,7 @@
   admin, is deactivated (a stand-in user is inactive and exempt), or has a tenant that can't sign in; when the admin's
   Session is no longer live; or when the admin is no longer an admin. The person's fields are the ones a Session's
   lookup returns, `:previewing-admin-id` is the admin, and `:expires-at` is when the preview ends. An expired preview
-  is still returned: the caller compares `:expires-at` with its own clock, not the database's."
+  is still returned: the caller must compare `:expires-at` with Metabase's clock, not the database's."
   [token-hash :- :string
    liveness   :- ::session.schema/liveness-params]
   ;; The admin's Session as an ordinary request looks it up, with the preview and the person it runs as joined on: the
