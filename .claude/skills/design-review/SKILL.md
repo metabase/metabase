@@ -146,7 +146,8 @@ the user can do unblocks it, there is no button. There is also no button when th
 and the user has no action to take here, as with a list of apps connected to their account.
 
 - **From the diff:** List each condition that makes the create action unavailable and check that the empty state
-  has a branch for it.
+  has a branch for it. An empty state that says nothing exists ("No actions yet") to a user who lacks permission to
+  see what exists is a finding.
 - **Rendered:** Open the empty list as an admin, as a non-admin, and with the prerequisite turned off.
 
 #### Loading is a skeleton, not a spinner
@@ -254,6 +255,8 @@ table's panel), each one leads on to the later steps.
 - **From the diff:** For each task that runs in the background, find what renders when it completes while its modal
   or panel is still open. For each entry point to a flow, check that the flow's later steps are reachable from it.
 - **Exception:** A task the user is expected to repeat may return to its start.
+- **Not a finding:** A task that cannot be started again while its results wait for review. "Review suggestions"
+  replaces "Generate field metadata" until the user applies or discards the pending suggestions.
 
 #### No modal opens unless the user did something to open it
 
@@ -280,7 +283,8 @@ it.
 Confirmation that an action worked is a toast, not a banner in the page or modal.
 
 A failure or a form error is generally not a toast. Its message is specific and sits next to the thing that failed,
-so that the user can see where the problem is and what to fix. Several failures are listed one by one.
+so that the user can see where the problem is and what to fix. Several failures are listed one by one. A section
+that failed to load looks like a failure, not like a normal card of content.
 
 - **From the diff:** A success message rendered in the page or modal with a dismiss button. An error toast for a
   failure that belongs to a field, a row or a section on screen, or one with a generic message.
@@ -290,6 +294,9 @@ so that the user can see where the problem is and what to fix. Several failures 
   the user can do nothing about from this screen. A failure that can be expected of the action and that the user can
   act on (a revoke to retry, a value to correct, a test that does not go through) is not one: it is shown on the
   item the user acted on.
+- **Exception:** An error toast for a button that stands alone, outside any form, row or card, so that no place
+  beside it can hold the message: "Recompute" in a section header. A modal is acceptable when the failure is
+  critical.
 - **Not a finding:** The error toast on a setting that saves as soon as the user picks a value. The pick was valid,
   so the failure is the server's and the user can correct nothing. Where the server rejects a pick the screen
   offered (an archived segment), the finding is the offered choice, under
@@ -302,9 +309,16 @@ When an action takes time to complete, its button stays where it is and shows th
 
 A button that has a pending state also has a failed state: the failure is described beside, above or below it.
 
+An item that is being acted on says so in words. A card that only fades while its database is deleted does not;
+it needs a label such as "Deleting…".
+
+An action that cannot run says so. It does not do nothing when clicked, and its button does not disappear without
+a reason given.
+
 - **From the diff:** A button that is removed, or only disabled, while its request is pending. A button with a
-  pending state whose failure is reported somewhere else. A `loading` button that hides its label in place of
-  changing it is a nit.
+  pending state whose failure is reported somewhere else. A confirmation dialog that closes as soon as its button is
+  clicked, before the request returns. A handler with a branch that returns without telling the user. A `loading`
+  button that hides its label in place of changing it is a nit.
 
 ### Forms and settings
 
@@ -320,7 +334,8 @@ A button that has a pending state also has a failed state: the failure is descri
 - **Fields:** A field has a label above it, a description only where the label is not enough, and a placeholder that
   shows an example value.
 - **Dependent fields:** A field that depends on another choice appears only when that choice makes it relevant.
-- **Switches:** A switch has a label naming the setting, and nothing else beside it.
+- **Switches:** A switch has a label that names the setting or says what turning it on does ("Let people chat with
+  Metabot"), and nothing else beside it.
 - **One-off actions:** An action such as "Pull changes now" or "Turn off git integration" is not a form field. It
   is a row: title, description, button on the right. These rows sit below the settings, the destructive one last.
 - **Advanced:** A collapsed "Advanced" section for rarely changed settings is allowed, not required.
@@ -341,8 +356,10 @@ Saving follows one of two patterns:
 A hover state, a pointer cursor or row styling promises an action.
 
 - **From the diff:** Static content rendered through an interactive component (a row, a button, a link) with no
-  handler.
+  handler. A pointer cursor on an element that only shows a tooltip or a hover card.
 - **Rendered:** Hover and click every element that reacts to the pointer.
+- **Not a finding:** Items that can be clicked and items that cannot look alike at rest, when only the clickable
+  ones react to hover.
 
 #### The control fits the kind of choice
 
@@ -451,6 +468,7 @@ like a title.
 
 - **From the diff:** A card title set to the body text size, such as `Title` with `fz="md"`.
 - **Rendered:** Glance at the card. The first thing read is its title.
+- **Not a finding:** A title one size above the lines under it (14px over 12px) that is also heavier and darker.
 
 #### A card uses at most three text styles
 
@@ -503,6 +521,8 @@ The user can read what it means without opening a tooltip.
   sharing one slot across sibling rows.
 - **Not a finding:** Secondary text behind a tooltip where space is tight and the user can decide without it, such
   as a column of explanations in a modal. On a full page, report it as a question.
+- **Not a finding:** A reference value the user rarely needs, such as a token, shown in a hover card on an info
+  icon.
 
 #### A number is shown only where the amount matters
 
@@ -547,7 +567,8 @@ noun: "6 passed", "1 failed" under "Tests summary", not "6 tests passed".
   Linter tests" on the Tests tab of Project Linter), the heading restates its context and should say what the
   content is. Helper text that restates its field's label ("How
   sensitive this data is" under "Data sensitivity") is a nit, even when a sibling field does the same. So is the
-  empty option of a select that repeats the field's label ("No required field" under "Required field").
+  empty option of a select that repeats the field's label ("No required field" under "Required field"). A tooltip
+  that repeats text the same item already shows, or shows when expanded, is a finding.
 
 #### A label does not say what the control's form already shows
 
@@ -569,11 +590,14 @@ the suggestions", "Apply 2 suggestions" and "2 values written" for one action is
 finding.
 
 - **From the diff:** Collect every string the change shows for each status value, every string it shows where a
-  value is missing, and every verb it uses for each action.
+  value is missing, and every verb it uses for each action. Compare each nav item with the title of the page it
+  opens, in every state of that page: "Usage stats" opening a page titled "Usage metrics" is a finding.
 - **Nit:** Near-synonyms spread across separate screens, which the user would not take for different acts: "sign
   in", "connect" and "approve" for linking an app.
 - **Not a finding:** One name for end users and another for admins: "apps" in account settings, "clients" in the
   admin log.
+- **Not a finding:** The short form of a name after its full form has been given. A page titled "Data actions" may
+  say "actions" in the rest of its text.
 
 #### A button says what it acts on, unless that is unmistakable
 
