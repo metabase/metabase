@@ -378,6 +378,21 @@ See [History](../exploration-and-organization/history.md).
 
 See [content verification](../exploration-and-organization/content-verification.md).
 
+## Deleting a dashboard
+
+See [deleting and restoring](../exploration-and-organization/delete-and-restore.md).
+
+## Tips on creating helpful dashboards
+
+To make a great dashboard, you first need to decide what you want the dashboard to tell about your data. What questions will give you insight into what you want to know? It helps to think of a topic or theme for your dashboard — something like “customer satisfaction,” or “second quarter sales goals.”
+
+Some tips:
+
+- **Emphasize the most important questions**. To draw people’s attention to what matters most, place the most important saved question cards near the top of the dashboard, and/or make them bigger than the other cards.
+- **Keep dashboards focused**. If you have more than 10 cards on a dashboard, think about breaking the dashboard into two separate ones. You don't want to overwhelm people with too much information, and each dashboard should revolve around one theme or topic. Remember — you can make as many dashboards as you want, so you don’t have to cram everything into just one.
+- **Add filters to your dashboard**. [Adding filters](./filters.md) to dashboards makes them more useful. For example, instead of your dashboard being full of questions that are restricted to a specific time span, you can make more general questions and use dashboard filters to change the time span you're looking at.
+- **Make your dashboards interactive.** [Customize what happens when users click on a chart or table in your dashboard](./interactive.md).
+
 ## Dashboard representation
 
 {% include plans-blockquote.html feature="Serialization" %}
@@ -432,21 +447,6 @@ serdes/meta:
 - **`parameter_mappings`**: Connects a filter to a card. `parameter_id` matches the `id` of the filter, and `target` is the field to filter.
 
 For every key you can use, including tabs, text cards, and click behavior, see the [full specification](../installation-and-operation/representations.md#full-specification).
-
-## Deleting a dashboard
-
-See [deleting and restoring](../exploration-and-organization/delete-and-restore.md).
-
-## Tips on creating helpful dashboards
-
-To make a great dashboard, you first need to decide what you want the dashboard to tell about your data. What questions will give you insight into what you want to know? It helps to think of a topic or theme for your dashboard — something like “customer satisfaction,” or “second quarter sales goals.”
-
-Some tips:
-
-- **Emphasize the most important questions**. To draw people’s attention to what matters most, place the most important saved question cards near the top of the dashboard, and/or make them bigger than the other cards.
-- **Keep dashboards focused**. If you have more than 10 cards on a dashboard, think about breaking the dashboard into two separate ones. You don't want to overwhelm people with too much information, and each dashboard should revolve around one theme or topic. Remember — you can make as many dashboards as you want, so you don’t have to cram everything into just one.
-- **Add filters to your dashboard**. [Adding filters](./filters.md) to dashboards makes them more useful. For example, instead of your dashboard being full of questions that are restricted to a specific time span, you can make more general questions and use dashboard filters to change the time span you're looking at.
-- **Make your dashboards interactive.** [Customize what happens when users click on a chart or table in your dashboard](./interactive.md).
 
 ## Further reading
 

@@ -194,6 +194,12 @@ You can cache results of a metric to improve performance:
 
 See [Query caching](../../configuring-metabase/caching.md).
 
+## Limitations
+
+- For now, metrics are associated with a specific data source, and can't be used on any other data source, including on data sources derived from metric's original data source.
+- Metrics are only available to the query builder. For defining reusable bits of SQL, check out [Snippets](../../questions/native-editor/snippets.md).
+- You can't limit people from creating metrics on data sources they otherwise have permissions to query.
+
 ## Metric representation
 
 {% include plans-blockquote.html feature="Serialization" %}
@@ -244,12 +250,6 @@ aggregation:
 ```
 
 For every key you can use, see the [full specification](../../installation-and-operation/representations.md#full-specification).
-
-## Limitations
-
-- For now, metrics are associated with a specific data source, and can't be used on any other data source, including on data sources derived from metric's original data source.
-- Metrics are only available to the query builder. For defining reusable bits of SQL, check out [Snippets](../../questions/native-editor/snippets.md).
-- You can't limit people from creating metrics on data sources they otherwise have permissions to query.
 
 ## Further reading
 

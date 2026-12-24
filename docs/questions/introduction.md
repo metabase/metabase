@@ -103,6 +103,10 @@ You can set up questions to run periodically and notify you if the results are i
 
 If your results are a time series, you can [display events along the x-axis](../exploration-and-organization/events-and-timelines.md).
 
+## Deleting a question
+
+See [delete and restore](../exploration-and-organization/delete-and-restore.md).
+
 ## Question representation
 
 {% include plans-blockquote.html feature="Serialization" %}
@@ -188,7 +192,3 @@ serdes/meta:
 - model: Card
 {% endraw %}
 ```
-
-## Deleting a question
-
-See [delete and restore](../exploration-and-organization/delete-and-restore.md).
