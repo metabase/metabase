@@ -424,3 +424,22 @@
     (mt/with-temp-env-var-value! [mb-llm-allowed-networks "allow-private"]
       (is (= :allow-private
              (startup/def-startup-validation! :metabase.llm.provider.settings/llm-allowed-networks))))))
+
+(deftest premium-token-urls-cannot-be-set-through-the-api-test
+  (testing "the URLs that receive the premium token are set by the deployment, never through the settings API"
+    (mt/with-premium-features #{:metabase-ai-managed}
+      (doseq [setting-key [:ai-service-base-url :llm-proxy-base-url]]
+        (testing setting-key
+          (mt/with-temporary-setting-values [ai-service-base-url "https://ai.metabase.example"
+                                             llm-proxy-base-url  "https://proxy.metabase.example"]
+            (let [before (setting/get setting-key)]
+              (testing "PUT /api/setting/:key, as a superuser"
+                (is (re-find #"set by the deployment"
+                             (str (mt/user-http-request :crowberto :put 400 (str "setting/" (name setting-key))
+                                                        {:value "https://attacker.example"})))))
+              (testing "PUT /api/setting"
+                (mt/user-http-request :crowberto :put 400 "setting" {setting-key "https://attacker.example"}))
+              (is (= before (setting/get setting-key))))
+            (testing "outside a request (the config file, backend code) it can still be set"
+              (setting/set! setting-key "https://other.metabase.example")
+              (is (= "https://other.metabase.example" (setting/get setting-key))))))))))

@@ -264,6 +264,17 @@ Configuring a provider through the single-provider variables (`MB_LLM_ANTHROPIC_
 
 ;;; --------------------------------------------------- Proxy ---------------------------------------------------
 
+(defn refuse-api-write!
+  "Throw a 400 when `setting-name` is being written during an API request. For a URL that Metabase sends the premium
+  token to: the deployment configures it (an environment variable, the config file), and an admin who could set it
+  through the settings API could send the token to a server of their own."
+  [setting-name]
+  (when (request.current/current-request)
+    (throw (ex-info (tru "{0} is set by the deployment, not through the API." (name setting-name))
+                    {:status-code 400
+                     :api-error   true
+                     :error-code  :deployment-setting-api-write-forbidden}))))
+
 (defsetting llm-proxy-base-url
   "Base URL for the LLM proxy. When set, requests to the managed Metabase AI service are routed through this proxy and authenticated with the instance token instead of a provider API key. Harbormaster adds /llm component into the url."
   ;; For details on llm component see the https://github.com/metabase/metabase/pull/74526#discussion_r3282553435.
@@ -274,4 +285,8 @@ Configuring a provider through the single-provider variables (`MB_LLM_ANTHROPIC_
   :visibility       :internal
   :default          nil
   :export?          false
+  ;; requests through the proxy carry the premium token as `x-metabase-instance-token`
+  :setter           (fn [new-value]
+                      (refuse-api-write! :llm-proxy-base-url)
+                      (setting/set-value-of-type! :string :llm-proxy-base-url new-value))
   :doc              false)
