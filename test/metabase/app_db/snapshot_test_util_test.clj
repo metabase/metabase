@@ -1,13 +1,17 @@
 (ns metabase.app-db.snapshot-test-util-test
   (:require
+   [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.app-db.schema-migrations-test.impl :as impl]
    [metabase.app-db.snapshot-test-util :as snapshot]
    [metabase.app-db.snapshot-test-util.generate :as generate]
    [metabase.app-db.snapshot-test-util.server :as server]
    [metabase.test :as mt]
-   [metabase.util.encryption-test :as encryption-test]))
+   [metabase.util.encryption-test :as encryption-test])
+  (:import
+   (java.sql Connection Statement)))
 
 (set! *warn-on-reflection* true)
 
@@ -42,6 +46,61 @@
     (testing "other flavors run everything in order under the guards"
       (is (= [stmts []]
              (#'snapshot/load-order :postgres stmts))))))
+
+(defn- executed-snapshot-sql! [db-type flavor stmts]
+  (mt/with-temp-file [path]
+    (spit path (#'generate/file-content snapshot/snapshot-version flavor stmts))
+    (let [executed (atom [])
+          stmt     (proxy [Statement] []
+                     (execute [sql] (swap! executed conj sql) false)
+                     (close []))
+          conn     (proxy [Connection] []
+                     (createStatement [] stmt)
+                     (getAutoCommit [] false)
+                     (commit []))]
+      (mt/with-dynamic-fn-redefs [snapshot/flavor          (constantly flavor)
+                                  snapshot/snapshot-file   (constantly (io/file path))
+                                  snapshot/session-guards (constantly [[] []])]
+        (snapshot/load-snapshot! conn db-type))
+      @executed)))
+
+(deftest mysql-changelog-batch-size-test
+  (let [prefix "INSERT INTO `DATABASECHANGELOG` (`ID`, `AUTHOR`) VALUES "
+        rows   (mapv #(format "('%d','tern')" %) (range 101))]
+    (is (= [(str prefix (str/join "," (pop rows)) ";")
+            (str prefix (peek rows) ";")]
+           (executed-snapshot-sql! :mysql :mysql (mapv #(str prefix %) rows))))))
+
+(deftest mysql-changelog-batch-boundaries-test
+  (let [prefix    "INSERT INTO `DATABASECHANGELOG` (`ID`, `AUTHOR`) VALUES "
+        row       "('a,; VALUES (\\'tern\\')','it''s a \"bird\"')"
+        other-row "('b',NULL)"
+        stmts     [(str prefix row) (str prefix other-row)]
+        batch     (str prefix row "," other-row ";")
+        view      "CREATE OR REPLACE SQL SECURITY INVOKER VIEW `v` AS SELECT 1"]
+    (is (= [batch batch (str view ";")]
+           (executed-snapshot-sql! :mysql :mysql (into (conj stmts view) stmts))))
+    (doseq [separators [["INSERT INTO `DATABASECHANGELOG` (`AUTHOR`, `ID`) VALUES ('tern','c')"]
+                        ["INSERT INTO `other_table` (`ID`, `AUTHOR`) VALUES ('c','tern')"
+                         "INSERT INTO `other_table` (`ID`, `AUTHOR`) VALUES ('d','owl')"]
+                        ["INSERT INTO `DATABASECHANGELOG` VALUES ('c','tern')"
+                         "INSERT INTO `DATABASECHANGELOG` VALUES ('d','owl')"]
+                        [(str prefix "('c','tern'),('d','owl')")
+                         (str prefix "('e','tern'),('f','owl')")]]]
+      (is (= (concat [batch] (map #(str % ";") separators) [batch])
+             (executed-snapshot-sql! :mysql :mysql (into stmts (concat separators stmts))))
+          (pr-str separators)))))
+
+(deftest non-mysql-changelog-inserts-stay-separate-test
+  (let [stmts ["INSERT INTO `DATABASECHANGELOG` (`ID`) VALUES ('a')"
+               "INSERT INTO `DATABASECHANGELOG` (`ID`) VALUES ('b')"]]
+    (doseq [[db-type flavor] [[:h2 :h2]
+                              [:postgres :postgres]
+                              [:mysql :mariadb]
+                              [:mysql :mariadb-legacy-timestamp]]]
+      (is (= (mapv #(str % ";") stmts)
+             (executed-snapshot-sql! db-type flavor stmts))
+          (name flavor)))))
 
 (defn- one-statement-file []
   (doto (java.io.File/createTempFile "snapshot" ".sql")
