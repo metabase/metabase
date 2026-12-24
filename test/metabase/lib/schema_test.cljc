@@ -480,7 +480,14 @@
         (is (not (valid? (assoc-in joined [:stages 0 :joins 0 :stages 0 :source-cte] bogus)))))
       (testing "in a set-operation branch"
         (is (not (valid? (assoc-in union [:set-operation :branches 0 :stages 0 :source-cte] bogus))))))
-    (testing "a set-operation branch can't read a CTE of the query that holds it"
-      (is (not (valid? (-> union
-                           (assoc :ctes (:ctes wrapped))
-                           (update-in [:set-operation :branches 0] dissoc :ctes))))))))
+    (testing "a set-operation branch can read"
+      (let [branch (dissoc wrapped :database :lib/metadata)
+            nested #(assoc-in union [:set-operation :branches 0] %)]
+        (testing "a CTE of the query that holds it"
+          (is (valid? (assoc (nested (dissoc branch :ctes)) :ctes (:ctes wrapped)))))
+        (testing "a CTE that it declares itself"
+          (is (valid? (dissoc (nested branch) :ctes))))
+        (testing "but not a CTE that another branch declares"
+          (is (not (valid? (-> (nested (dissoc branch :ctes))
+                               (dissoc :ctes)
+                               (update-in [:set-operation :branches 1] assoc :ctes (:ctes wrapped)))))))))))

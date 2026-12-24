@@ -487,9 +487,8 @@
 
 (defmethod join-clause-method :mbql/cte
   [cte]
-  (-> (join-clause-method {:lib/type   :mbql.stage/mbql
-                           :source-cte (:lib/uuid cte)})
-      (with-join-alias (:cte-name cte))))
+  (join-clause-method {:lib/type   :mbql.stage/mbql
+                       :source-cte (:lib/uuid cte)}))
 
 (defn- with-join-conditions-add-alias-to-rhses
   "Add `join-alias` to the RHS of all [[standard-join-condition?]] `conditions` that don't already have a `:join-alias`.

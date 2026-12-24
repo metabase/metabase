@@ -1,9 +1,13 @@
 (ns metabase.lib.set-operation
   "\"Set\" operations (`UNION`, `UNION ALL`) as composite MBQL 5 queries."
   (:require
+   [medley.core :as m]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.util :as lib.schema.util]
    [metabase.lib.set-operation.view :as lib.set-operation.view]
+   [metabase.lib.util :as lib.util]
+   [metabase.lib.walk :as lib.walk]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.performance :as perf]))
@@ -69,12 +73,69 @@
         (throw (ex-info (i18n/tru "Set-operation branches must share the same :effective-type at each column position.")
                         {:position position, :effective-types effective-types}))))))
 
+(defn- same-query?
+  "Whether CTE bodies `x` and `y` differ at most in the `:lib/uuid`s of their clauses."
+  [x y]
+  (letfn [(comparable [body]
+            (-> body
+                (lib.walk/walk (fn [_query path-type _path node]
+                                 (when (= path-type :lib.walk/stage)
+                                   (lib.schema.util/indexed-aggregation-refs-for-stage node))))
+                lib.schema.util/remove-lib-uuids))]
+    (or (= x y)
+        (= (comparable x) (comparable y)))))
+
+(defn- distinct-ctes
+  "`ctes` without repetitions. CTEs with the same `:lib/uuid` must have the same body. The first of them is kept, with
+  its `:cte-name`."
+  [ctes]
+  (let [firsts    (into [] (m/distinct-by :lib/uuid) ctes)
+        uuid->cte (m/index-by :lib/uuid firsts)]
+    (doseq [cte  ctes
+            :let [known (uuid->cte (:lib/uuid cte))]]
+      (when-not (same-query? (:query known) (:query cte))
+        (throw (ex-info (i18n/tru "Set-operation branches declare different CTEs with the same :lib/uuid.")
+                        {:ctes [known cte]}))))
+    firsts))
+
+(defn- with-distinct-uuids
+  "`query-likes`, with fresh `:lib/uuid`s for each one that repeats a `:lib/uuid` of an earlier one."
+  [query-likes]
+  (second (reduce (fn [[taken acc] query-like]
+                    (let [uuids (lib.schema.util/collect-uuids query-like)]
+                      [(into taken uuids)
+                       (conj acc (cond-> query-like
+                                   (perf/some taken uuids) lib.util/fresh-uuids-preserving-aggregation-refs))]))
+                  [#{} []]
+                  query-likes)))
+
+(defn- lift-ctes
+  "Move every CTE declared in a branch of the set-operation `query`, at any depth, to `query` itself, each once. The CTEs
+  keep their `:lib/uuid`s, by which stages refer to them. A CTE body or a branch that repeats a clause of an earlier one
+  gets fresh `:lib/uuid`s for its clauses."
+  [query]
+  (let [declared (volatile! [])
+        query    (lib.walk/walk-query-likes query
+                                            (fn [{:keys [ctes], :as query-like} _path]
+                                              (when (seq ctes)
+                                                (vswap! declared into ctes)
+                                                (dissoc query-like :ctes))))
+        ctes     (distinct-ctes @declared)
+        ;; A CTE or a branch can repeat the clauses of another one, for example of the query it was made from.
+        [bodies branches] (split-at (count ctes)
+                                    (with-distinct-uuids (concat (map :query ctes)
+                                                                 (-> query :set-operation :branches))))]
+    (cond-> (assoc-in query [:set-operation :branches] (vec branches))
+      (seq ctes) (assoc :ctes (perf/mapv #(assoc %1 :query %2) ctes bodies)))))
+
 (mu/defn set-operation :- ::lib.schema/query
   "Build a set-operation query combining `branches` with `op` (`:union-all` or `:union`). Branches must share the
-  same `:database`, return the same number of columns, and agree on each column's `:effective-type`.
+  same `:database`, return the same number of columns, and agree on each column's `:effective-type`. If they declare
+  CTEs with the same `:lib/uuid`, those must have the same body.
 
   `:database` and `:lib/metadata` are stripped from each branch — the outer query owns them, like `wrap-as-cte` does
-  with CTE bodies."
+  with CTE bodies. The result also declares all the CTEs of the branches, each once. A branch or CTE body that repeats a
+  `:lib/uuid` of an earlier one, like a query used as a branch twice, gets fresh ones."
   [op       :- [:ref :metabase.lib.schema/set-operation.op]
    branches :- [:sequential {:min 1} [:ref ::lib.schema/query]]]
   (when (perf/empty? branches)
@@ -87,7 +148,8 @@
     (-> {:lib/type      :mbql/query
          :database      (:database head)
          :set-operation {:op op, :branches (perf/mapv #(dissoc % :database :lib/metadata) branches)}}
-        (cond-> (:lib/metadata head) (assoc :lib/metadata (:lib/metadata head))))))
+        (cond-> (:lib/metadata head) (assoc :lib/metadata (:lib/metadata head)))
+        lift-ctes)))
 
 (defn union-all
   "Sugar: `UNION ALL` of `branches`."

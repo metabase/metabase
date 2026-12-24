@@ -67,10 +67,9 @@
     (let [venues     (lib.tu/venues-query)
           categories (lib/query meta/metadata-provider
                                 (lib.metadata/table meta/metadata-provider (meta/id :categories)))
-          ;; building a set operation query with CTEs is not currently supported by the lib
-          query      (-> (lib/wrap-as-cte categories "cats")
-                         (dissoc :stages)
-                         (assoc :set-operation (:set-operation (lib/union-all [venues venues]))))
+          ;; no branch reads the CTE
+          query      (-> (lib/union-all [venues venues])
+                         (assoc :ctes (:ctes (lib/wrap-as-cte categories "cats"))))
           ;; make the `categories` query non-editable by removing its table from the metadata provider
           restricted (meta/updated-metadata-provider
                       update :tables #(into [] (remove (comp #{"CATEGORIES"} :name)) %))]

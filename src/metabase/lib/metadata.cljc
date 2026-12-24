@@ -1,7 +1,8 @@
 (ns metabase.lib.metadata
-  (:refer-clojure :exclude [empty? not-empty some #?(:clj doseq) get-in])
+  (:refer-clojure :exclude [empty? not-empty #?(:clj doseq) get-in])
   (:require
    [medley.core :as m]
+   [metabase.lib.cte.view :as lib.cte.view]
    [metabase.lib.metadata.cache :as lib.metadata.cache]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.metadata.transforming-provider :as lib.metadata.transforming-provider]
@@ -16,7 +17,7 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.namespaces :as shared.ns]
-   [metabase.util.performance :refer [empty? not-empty some #?(:clj doseq) get-in]]))
+   [metabase.util.performance :refer [empty? not-empty #?(:clj doseq) get-in]]))
 
 ;;; TODO -- deprecate all the schemas below, and just use the versions in [[lib.schema.metadata]] instead.
 
@@ -211,14 +212,14 @@
 
 (defn- pipeline-stage-0-reachable?
   "A pipeline query-like (has `:stages`) is editable iff stage 0's source is reachable in `query`'s metadata — a
-  `:source-table`, a `:source-card`, a `:source-cte` declared on this query-like, a `:source-sequence`, or a native
-  stage on a database with write permissions."
+  `:source-table`, a `:source-card`, a `:source-cte` declared in `query`, a `:source-sequence`, or a native stage on a
+  database with write permissions."
   [query query-like]
   (let [{:keys [source-table source-card source-cte source-sequence] :as stage0} (first (:stages query-like))]
     (or (some? source-sequence)
         (and source-table (table query source-table))
         (and source-card  (card  query source-card))
-        (and source-cte   (some #(= (:lib/uuid %) source-cte) (:ctes query-like)))
+        (and source-cte   (lib.cte.view/find-cte-in-tree query source-cte))
         (and
          (= (:lib/type stage0) :mbql.stage/native)
          ;; Couldn't import and use `lib.native/has-write-permissions` here due to a circular dependency

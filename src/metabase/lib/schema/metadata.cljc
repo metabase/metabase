@@ -58,7 +58,7 @@
    ;; these are for things from some sort of source other than the current stage;
    ;; they must be referenced with string names rather than Field IDs
    :source/card
-   ;; A column fetched via `(lib/returned-columns query cte-metadata)` — attached to the CTE named in `:lib/cte-name`
+   ;; A column fetched via `(lib/returned-columns query cte)` — attached to the CTE with the uuid in `:lib/cte-uuid`
    ;; and not yet pulled into the current stage.
    :source/cte
    :source/native
@@ -500,9 +500,11 @@
    ;; ID of the Card this came from, if this column originally came from a Card (Saved Question or Model). Mostly
    ;; used for creating column groups. AFAIK this should get propagated indefinitely -- Cam
    [:lib/card-id {:optional true} [:maybe ::lib.schema.id/card]]
-   ;; Name of the CTE this column came from, when it was fetched via `(lib/returned-columns query cte-metadata)`
-   ;; before the CTE was joined. Drives column grouping (`:group-type/cte`) in the picker.
+   ;; Name of the CTE this column came from, when it was fetched via `(lib/returned-columns query cte)`
+   ;; before the CTE was joined. It is the display name of the column's group (`:group-type/cte`) in the picker.
    [:lib/cte-name {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
+   ;; `:lib/uuid` of that CTE. Drives column grouping, since CTEs can have the same name.
+   [:lib/cte-uuid {:optional true} [:maybe [:ref ::lib.schema.common/uuid]]]
    ;;
    ;; Whether this column originally was introduced by a Model. Model metadata has special rules, for example because
    ;; `:display-name` can be user-edited we should be careful not to recalculate it unnecessarily. See for

@@ -4,8 +4,10 @@
    [medley.core :as m]
    [metabase.lib.core :as lib]
    [metabase.lib.cte :as lib.cte]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.lib.walk :as lib.walk]
    [metabase.util.malli.registry :as mr]))
 
 (defn- venues [] (lib.tu/venues-query))
@@ -153,28 +155,128 @@
     (let [set-operation-query (lib/union-all [(venues) (venues)])
           wrapped  (lib/wrap-as-cte set-operation-query "events")]
       (is (mr/validate :metabase.lib.schema/query wrapped))
-      (is (= "events" (:cte-name (lib/cte-by-name wrapped "events"))))
-      (is (= (:lib/uuid (lib/cte-by-name wrapped "events"))
+      (is (= "events" (:cte-name (lib.tu/cte-by-name wrapped "events"))))
+      (is (= (:lib/uuid (lib.tu/cte-by-name wrapped "events"))
              (-> wrapped :stages first :source-cte)))
       (testing "the CTE body is the set-operation query"
         (is (= :union-all
-               (-> (lib/cte-by-name wrapped "events") :query :set-operation :op)))))))
+               (-> (lib.tu/cte-by-name wrapped "events") :query :set-operation :op)))))))
 
 (deftest ^:parallel transitive-cte-deps-descends-into-branches-test
   (testing "transitive-cte-deps descends into set-operation branches to find :source-cte refs"
-    ;; Build a lib-valid shape where each branch reads from a CTE named "a" declared on the branch itself.
-    ;; (lib/wrap-as-cte declares + reads atomically, so the "a" CTE ends up per-branch rather than at
-    ;; the outer level — but the invariant under test is still exercised: without branch descent,
-    ;; source-cte-uuids would miss the :source-cte refs that live inside the branches' stages.)
     (let [categories-q (lib/query meta/metadata-provider (meta/table-metadata :categories))
           branch-1     (lib/wrap-as-cte categories-q "a")
           branch-2     (lib/wrap-as-cte categories-q "a")
           outer        (-> (lib/union-all [branch-1 branch-2])
                            (lib/wrap-as-cte "both"))
-          both-cte     (lib/cte-by-name outer "both")
-          branch-a-uuids (set (for [b (-> both-cte :query :set-operation :branches)
-                                    cte (:ctes b)]
-                                (:lib/uuid cte)))
-          deps          (lib.cte/transitive-cte-deps outer both-cte)]
+          both-cte     (lib.tu/cte-by-name outer "both")
+          deps         (lib.cte/transitive-cte-deps outer both-cte)]
       (is (mr/validate :metabase.lib.schema/query outer))
-      (is (= branch-a-uuids deps)))))
+      (is (= #{(-> branch-1 :ctes first :lib/uuid) (-> branch-2 :ctes first :lib/uuid)}
+             deps)))))
+
+(defn- cheap-venues
+  "A query with a clause, so that a repeated part of it repeats a `:lib/uuid`."
+  []
+  (lib/filter (venues) (lib/< (meta/field-metadata :venues :price) 3)))
+
+(defn- join-venues [query]
+  (lib/join (venues) (lib/join-clause query [(lib/= (meta/field-metadata :venues :id)
+                                                    (meta/field-metadata :venues :id))])))
+
+(defn- nested-ctes
+  "The CTEs declared anywhere in `query` but on `query` itself."
+  [query]
+  (lib.walk/reduce-walk-query-likes (fn [acc query-like path]
+                                      (cond-> acc
+                                        (seq path) (into (:ctes query-like))))
+                                    []
+                                    query))
+
+(deftest ^:parallel set-operation-lifts-ctes-test
+  (let [q       (cheap-venues)
+        a       (lib/wrap-as-cte q "a")
+        other-a (lib/wrap-as-cte (venues) "a")
+        b       (lib/wrap-as-cte a "b")
+        join-a  (join-venues a)
+        join-b  (join-venues b)]
+    (doseq [[label branches expected-names]
+            [["no CTEs, the same query twice"            [q q]                                       nil]
+             ["a shared CTE"                             [a a]                                       ["a"]]
+             ["a CTE in one branch"                      [q a]                                       ["a"]]
+             ["a CTE and the query it was made of"       [a q a]                                     ["a"]]
+             ["different CTEs with one name"             [a other-a]                                 ["a" "a"]]
+             ["different CTEs with one name, repeated"   [a a other-a other-a]                       ["a" "a"]]
+             ["different CTEs with the same body"        [a (lib/wrap-as-cte q "c")]                 ["a" "c"]]
+             ["a CTE that reads another"                 [b b]                                       ["a" "b"]]
+             ["a CTE and one that reads it"              [b a]                                       ["a" "b"]]
+             ["a CTE in a join"                          [join-a join-a]                             ["a"]]
+             ["a CTE that reads another, in a join"      [join-b join-a]                             ["a" "b"]]
+             ["a CTE in a nested set-operation"          [(lib/union [a a]) a other-a]               ["a" "a"]]
+             ["a CTE made of a set-operation"            [(lib/wrap-as-cte (lib/union [a q]) "w") a] ["a" "w"]]]]
+      (testing label
+        (let [union (lib/union-all branches)]
+          (is (mr/validate :metabase.lib.schema/query union))
+          (is (= expected-names (some->> (lib/ctes union) (mapv :cte-name))))
+          (is (empty? (nested-ctes union)))
+          (is (= (map :name (lib/returned-columns (first branches)))
+                 (map :name (lib/returned-columns union))))
+          (is (lib.metadata/editable? union))
+          (testing "every stage can be resolved on its own"
+            (lib.walk/walk-stages union
+                                  (fn [_query path _stage]
+                                    (is (seq (lib.walk/apply-f-for-stage-at-path lib/returned-columns union path)))
+                                    nil))))))))
+
+(deftest ^:parallel set-operation-keeps-ids-and-refs-test
+  (let [q (-> (venues)
+              (lib/aggregate (lib/count))
+              (as-> $q (lib/order-by $q (first (lib/orderable-columns $q)))))
+        a (lib/wrap-as-cte q "a")]
+    (testing "a query that repeats no :lib/uuid is a branch as it is"
+      (is (= (dissoc q :database :lib/metadata)
+             (-> (lib/union-all [q (lib/aggregate (venues) (lib/count))]) :set-operation :branches first)
+             (-> (lib/union-all [q q]) :set-operation :branches first))))
+    (testing "a CTE keeps its :lib/uuid"
+      (is (= (map :lib/uuid (lib/ctes a))
+             (map :lib/uuid (lib/ctes (lib/union-all [a a]))))))
+    (testing "an aggregation ref in a repeated branch points at the branch's own aggregation"
+      (let [stage (-> (lib/union-all [q q]) :set-operation :branches second :stages first)]
+        (is (= (-> stage :aggregation first second :lib/uuid)
+               (-> stage :order-by first (nth 2) (nth 2))))))))
+
+(deftest ^:parallel set-operation-conflicting-ctes-test
+  (testing "one :lib/uuid can't stand for two different CTEs"
+    (let [a         (lib/wrap-as-cte (venues) "a")
+          changed-a (assoc-in a [:ctes 0 :query :stages 0 :limit] 3)]
+      (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"(?i)same :lib/uuid"
+                            (lib/union-all [a changed-a])))))
+  (testing "a CTE that has another name in a later branch keeps its first name"
+    ;; Not a supported use case: nothing in Lib renames a CTE. This only pins that the name can't cause a conflict.
+    (let [a       (lib/wrap-as-cte (venues) "a")
+          renamed (assoc-in a [:ctes 0 :cte-name] "b")]
+      (is (= ["a"]
+             (map :cte-name (lib/ctes (lib/union-all [a renamed]))))))))
+
+(deftest ^:parallel set-operation-refreshed-cte-test
+  (testing "a CTE is still the same one after a set-operation gave its body fresh uuids"
+    (let [q         (-> (venues)
+                        (lib/aggregate (lib/count))
+                        (as-> $q (lib/order-by $q (first (lib/orderable-columns $q)))))
+          a         (lib/wrap-as-cte q "a")
+          b         (lib/wrap-as-cte q "b")
+          union     (lib/union-all [a b])
+          refreshed (last (lib/ctes union))]
+      (is (= (:lib/uuid (first (lib/ctes b))) (:lib/uuid refreshed)))
+      (is (not= (first (lib/ctes b)) refreshed))
+      (is (= ["a" "b"]
+             (map :cte-name (lib/ctes (lib/union-all [union b]))))))))
+
+(deftest ^:parallel wrap-as-cte-lifted-name-test
+  (testing "wrap-as-cte can use a name that a CTE lifted out of a branch has"
+    (let [a       (lib/wrap-as-cte (venues) "a")
+          wrapped (lib/wrap-as-cte (lib/union-all [a (venues)]) "a")]
+      (is (mr/validate :metabase.lib.schema/query wrapped))
+      (is (= (:lib/uuid (last (lib/ctes wrapped)))
+             (-> wrapped :stages first :source-cte)))
+      (is (= ["a" "a"] (map :cte-name (lib/ctes wrapped)))))))
