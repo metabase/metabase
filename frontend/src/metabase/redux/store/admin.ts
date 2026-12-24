@@ -10,6 +10,7 @@ export type AdminPathKey =
   | "data-model"
   | "settings"
   | "metabot"
+  | "metabot-mcp"
   | "people"
   | "databases"
   | "permissions"

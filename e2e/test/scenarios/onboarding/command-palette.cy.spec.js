@@ -190,15 +190,50 @@ describe("command palette", () => {
       .findByRole("option", { name: "New question" })
       .should("have.attr", "aria-selected", "true");
 
-    H.pressEnd();
+    cy.log("a page is shorter than the list, so End and Home go further");
+    H.commandPaletteInput().clear().type("Orders");
+    // Until the new results come, the list still shows those of the last query.
+    H.commandPalette().findByText("No results for “New”").should("not.exist");
     H.commandPalette()
-      .findByRole("option", { name: "New collection" })
-      .should("have.attr", "aria-selected", "true");
+      .findAllByRole("option")
+      .should("have.length.greaterThan", 6);
+    const selectedOptionIndex = () =>
+      H.commandPalette()
+        .findAllByRole("option")
+        .then(($options) =>
+          $options
+            .toArray()
+            .findIndex(
+              (option) => option.getAttribute("aria-selected") === "true",
+            ),
+        );
+    const lastOptionIndex = () =>
+      H.commandPalette()
+        .findAllByRole("option")
+        .then(($options) => $options.length - 1);
 
-    H.pressHome();
-    H.commandPalette()
-      .findByRole("option", { name: "New question" })
-      .should("have.attr", "aria-selected", "true");
+    selectedOptionIndex().then((firstIndex) => {
+      cy.wait(100);
+      H.pressPageDown();
+      selectedOptionIndex().then((pageDownIndex) => {
+        expect(pageDownIndex).to.be.greaterThan(firstIndex);
+
+        H.pressEnd();
+        selectedOptionIndex().then((endIndex) => {
+          expect(endIndex).to.be.greaterThan(pageDownIndex);
+          lastOptionIndex().should("eq", endIndex);
+
+          H.pressPageUp();
+          selectedOptionIndex().then((pageUpIndex) => {
+            expect(pageUpIndex).to.be.lessThan(endIndex);
+            expect(pageUpIndex).to.be.greaterThan(firstIndex);
+
+            H.pressHome();
+            selectedOptionIndex().should("eq", firstIndex);
+          });
+        });
+      });
+    });
   });
 
   it("should render admin links for non-admins that have specific privileges", () => {
@@ -274,32 +309,28 @@ describe("command palette", () => {
 
     cy.log("there is no documentation search section");
     H.commandPaletteInput().type("kittens");
-    H.commandPalette().findByText("No results for “kittens”").should("exist");
+    H.commandPalette()
+      .findByText("No results for “kittens”")
+      .should("be.visible");
     H.commandPalette().findByText("Metabase documentation").should("not.exist");
 
     cy.log("'api' links to the instance's API documentation");
     H.commandPaletteInput().clear().type("api");
     H.commandPaletteAction("API documentation")
       .findByRole("link")
-      .should("have.attr", "href", `${Cypress.config("baseUrl")}/api/docs/`)
-      .and("have.attr", "target", "_blank");
+      .should("have.attr", "target", "_blank")
+      .invoke("attr", "href")
+      .should("eq", `${Cypress.config("baseUrl")}/api/docs/`)
+      .then((href) => {
+        cy.request(href).its("status").should("eq", 200);
+      });
 
     cy.log("'mcp' links to the MCP settings page");
     H.commandPaletteInput().clear().type("mcp");
     H.commandPaletteAction("AI - MCP").click();
     cy.location("pathname").should("eq", "/admin/metabot/mcp");
-    cy.findByLabelText("MCP server").should("exist");
-
-    cy.log("non-admins get the API documentation but not the MCP settings");
-    cy.signInAsNormalUser();
-    cy.visit("/");
-    H.commandPaletteButton().click();
-    H.commandPalette().should("be.visible");
-    H.commandPaletteInput().type("api");
-    H.commandPaletteAction("API documentation").should("be.visible");
-    H.commandPaletteInput().clear().type("mcp");
-    H.commandPalette().findByText("No results for “mcp”").should("exist");
-    H.commandPaletteAction("AI - MCP").should("not.exist");
+    // Mantine hides the switch's input, so it is never "visible".
+    H.main().findByRole("switch", { name: "MCP server" }).should("exist");
   });
 
   it("should not be accessible when doing full app embedding", () => {

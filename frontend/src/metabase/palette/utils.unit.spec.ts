@@ -1,7 +1,9 @@
 import type { To } from "metabase/router";
+import { setBasename } from "metabase/utils/basename";
 
 import type { PaletteActionImpl } from "./types";
 import {
+  getApiDocsUrl,
   navigateActionIndex,
   navigationTargetToURL,
   processResults,
@@ -283,5 +285,20 @@ describe("command palette utils", () => {
       };
       expect(navigationTargetToURL(target)).toBe(`/a/b/c`);
     });
+  });
+});
+
+describe("getApiDocsUrl", () => {
+  afterEach(() => {
+    setBasename("");
+  });
+
+  it("should point to the instance's API documentation", () => {
+    expect(getApiDocsUrl()).toBe("http://localhost/api/docs/");
+  });
+
+  it("should keep the subpath Metabase is served at", () => {
+    setBasename("/metabase");
+    expect(getApiDocsUrl()).toBe("http://localhost/metabase/api/docs/");
   });
 });

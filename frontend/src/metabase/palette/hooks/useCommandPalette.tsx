@@ -18,11 +18,11 @@ import {
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { useSelector } from "metabase/redux";
 import { queryToSearch } from "metabase/router";
+import { getShowMetabaseLinks } from "metabase/selectors/whitelabel";
 import { getSettings, useSetting } from "metabase/settings";
 import { Icon, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { modelToUrl } from "metabase/urls";
-import { getBasename } from "metabase/utils/basename";
 import type { SearchQuery } from "metabase/utils/browser";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import { getName } from "metabase/utils/name";
@@ -34,7 +34,7 @@ import {
 
 import { getAdminSettingsSections } from "../constants";
 import type { PaletteAction } from "../types";
-import { filterRecentItems } from "../utils";
+import { filterRecentItems, getApiDocsUrl } from "../utils";
 
 export const useCommandPalette = ({
   disabled = false,
@@ -50,6 +50,7 @@ export const useCommandPalette = ({
 
   const isAdmin = useSelector(getUserIsAdmin);
   const canUserAccessSettings = useSelector(canAccessSettings);
+  const showMetabaseLinks = useSelector(getShowMetabaseLinks);
 
   const isSearchTypeaheadEnabled = useSetting("search-typeahead-enabled");
 
@@ -279,7 +280,8 @@ export const useCommandPalette = ({
   ]);
 
   const apiDocsActions = useMemo<PaletteAction[]>(() => {
-    if (disabled) {
+    // The page it opens has Metabase branding.
+    if (disabled || !showMetabaseLinks) {
       return [];
     }
 
@@ -292,12 +294,11 @@ export const useCommandPalette = ({
         perform: () => {},
         section: "basic",
         extra: {
-          // An absolute URL, because the backend serves this page, not the app's router.
-          href: new URL(`${getBasename()}/api/docs/`, location.origin).href,
+          href: getApiDocsUrl(),
         },
       },
     ];
-  }, [disabled]);
+  }, [disabled, showMetabaseLinks]);
 
   useRegisterActions(hasQuery ? apiDocsActions : [], [
     apiDocsActions,

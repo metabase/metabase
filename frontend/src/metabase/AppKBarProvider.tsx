@@ -8,8 +8,10 @@ import { PaletteShortcutProvider } from "metabase/palette/components/PaletteShor
 import type { PaletteAction } from "metabase/palette/types";
 import { PLUGIN_CACHING } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
-import { getAdminPaths } from "metabase/selectors/admin";
+import type { AdminPath } from "metabase/redux/store";
+import { getAdminPaths, getHasAdminPath } from "metabase/selectors/admin";
 import { useSetting } from "metabase/settings";
+import * as Urls from "metabase/urls";
 
 export const AppKBarProvider = ({ children }: PropsWithChildren) => (
   <KBarProvider>
@@ -23,6 +25,9 @@ export const AppKBarProvider = ({ children }: PropsWithChildren) => (
 const AppPaletteActions = () => {
   const isAdmin = useSelector(getUserIsAdmin);
   const adminPaths = useSelector(getAdminPaths);
+  const hasAiAdminPath = useSelector((state) =>
+    getHasAdminPath(state, "metabot"),
+  );
   const areAiFeaturesEnabled = useSetting("ai-features-enabled?") !== false;
   const { searchQuery } = useKBar((state) => ({
     searchQuery: state.searchQuery,
@@ -34,25 +39,19 @@ const AppPaletteActions = () => {
       ? getPerformanceAdminPaths(PLUGIN_CACHING.getTabMetadata())
       : [];
 
-    const canAccessMcpSettings =
-      areAiFeaturesEnabled && adminPaths.some((path) => path.key === "metabot");
-    const mcpActions: PaletteAction[] = canAccessMcpSettings
-      ? [
-          {
-            id: "admin-page-metabot-mcp",
-            name: `${t`AI`} - ${t`MCP`}`,
-            icon: "gear",
-            perform: () => {},
-            section: "admin",
-            extra: {
-              href: "/admin/metabot/mcp",
+    const mcpSubpaths: AdminPath[] =
+      hasAiAdminPath && areAiFeaturesEnabled
+        ? [
+            {
+              key: "metabot-mcp",
+              getName: () => `${t`AI`} - ${t`MCP`}`,
+              path: Urls.adminMcpSettings(),
             },
-          },
-        ]
-      : [];
+          ]
+        : [];
 
-    const adminPageActions = [...adminPaths, ...adminSubpaths].map(
-      (adminPath): PaletteAction => ({
+    return [...adminPaths, ...adminSubpaths, ...mcpSubpaths].map(
+      (adminPath) => ({
         id: `admin-page-${adminPath.key}`,
         name: adminPath.getName(),
         icon: "gear",
@@ -63,9 +62,7 @@ const AppPaletteActions = () => {
         },
       }),
     );
-
-    return [...adminPageActions, ...mcpActions];
-  }, [isAdmin, adminPaths, areAiFeaturesEnabled]);
+  }, [isAdmin, adminPaths, hasAiAdminPath, areAiFeaturesEnabled]);
 
   useRegisterActions(hasQuery ? adminActions : [], [adminActions, hasQuery]);
 

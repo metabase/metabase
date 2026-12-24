@@ -3,6 +3,7 @@ import _ from "underscore";
 
 import type { To } from "metabase/router";
 import type { ColorName } from "metabase/ui/colors/types";
+import { getBasename } from "metabase/utils/basename";
 import type { IconName, RecentItem } from "metabase-types/api";
 
 import type { PaletteActionImpl } from "./types";
@@ -97,6 +98,10 @@ export const getCommandPaletteIcon = (
 
   return icon;
 };
+
+/** An absolute URL, because the backend serves this page, not the app's router. */
+export const getApiDocsUrl = () =>
+  new URL(`${getBasename()}/api/docs/`, location.origin).href;
 
 export const isAbsoluteURL = (url: string) =>
   url.startsWith("http://") || url.startsWith("https://");
