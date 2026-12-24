@@ -23,6 +23,11 @@
 
 (defonce ^:private raw-yaml-cache (ConcurrentHashMap.))
 
+(defn bypass-cache?
+  "When true, delegate directly to Liquibase's stock YamlChangeLogParser so tests can cover the unmodified parse path."
+  []
+  false)
+
 (defonce ^:private custom-safe-constructor-ctor
   (delay
     (let [cls  (Class/forName "liquibase.parser.core.yaml.YamlChangeLogParser$CustomSafeConstructor")
@@ -78,7 +83,8 @@
        (getPriority []
          (+ 10 (proxy-super getPriority)))
        (parse [^String physical-location ^ChangeLogParameters params ^ResourceAccessor resource-accessor]
-         (if-not (instance? ClassLoaderResourceAccessor resource-accessor)
+         (if (or (bypass-cache?)
+                 (not (instance? ClassLoaderResourceAccessor resource-accessor)))
            (proxy-super parse physical-location params resource-accessor)
            (let [normalized (DatabaseChangeLog/normalizePath physical-location)
                  raw        (cached-raw-yaml-map physical-location normalized resource-accessor)]

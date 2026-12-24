@@ -9,7 +9,7 @@
    (liquibase.change ColumnConfig)
    (liquibase.change.core CreateTableChange)
    (liquibase.changelog ChangeLogParameters ChangeSet DatabaseChangeLog)
-   (liquibase.database.core MySQLDatabase PostgresDatabase)
+   (liquibase.database.core H2Database MySQLDatabase PostgresDatabase)
    (liquibase.parser ChangeLogParserFactory)
    (liquibase.parser.core.yaml YamlChangeLogParser)
    (liquibase.resource ClassLoaderResourceAccessor)))
@@ -68,3 +68,21 @@
                  (action-created-at-type stock-cl)
                  (action-created-at-type cached-cl-1)
                  (action-created-at-type cached-cl-2))))))))
+
+(deftest caching-parser-matches-stock-root-changelog-test
+  (liquibase-yaml-cache/install!)
+  (let [path     "liquibase.yaml"
+        accessor (ClassLoaderResourceAccessor.)
+        parser   (.getParser (ChangeLogParserFactory/getInstance) path accessor)]
+    (testing "cached parser matches stock parser across root liquibase.yaml properties and includeAll migrations"
+      (doseq [[db expected-timestamp] [[(H2Database.) "timestamp with time zone"]
+                                       [(MySQLDatabase.) "timestamp(6)"]
+                                       [(PostgresDatabase.) "timestamp with time zone"]]]
+        (let [stock-cl  (mt/with-dynamic-fn-redefs [liquibase-yaml-cache/bypass-cache? (constantly true)]
+                          (.parse parser path (ChangeLogParameters. db) accessor))
+              cached-cl (.parse parser path (ChangeLogParameters. db) accessor)]
+          (is (pos? (count (.getChangeSets stock-cl))))
+          (is (= (changeset-summary stock-cl) (changeset-summary cached-cl)))
+          (is (= expected-timestamp
+                 (action-created-at-type stock-cl)
+                 (action-created-at-type cached-cl))))))))

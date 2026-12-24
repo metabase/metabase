@@ -10,7 +10,9 @@
    [metabase.app-db.db :as mdb.db]
    [metabase.app-db.encryption :as mdb.encryption]
    [metabase.app-db.liquibase :as liquibase]
+   [metabase.app-db.liquibase-yaml-cache :as liquibase-yaml-cache]
    [metabase.app-db.liquibase.versions :as versions]
+   [metabase.app-db.schema-migrations-test.impl :as impl]
    [metabase.app-db.setting :as mdb.setting]
    [metabase.app-db.setup :as mdb.setup]
    [metabase.app-db.test-util :as mdb.test-util]
@@ -108,16 +110,18 @@
                                                                         :order-by [[:name :asc]]}))))))))))))
 
 (deftest setup-fresh-db-test
-  (mt/test-drivers #{:h2 :mysql :postgres}
-    (testing "can setup a fresh db"
-      (mt/with-temp-empty-app-db [conn driver/*driver*]
-        (is (= :done
-               (mdb.setup/setup-db! driver/*driver* (mdb.connection/data-source) {:create-sample-content? true})))
-        (testing "migrations are executed in the order they are defined"
-          ;; the vNN.legacy-version-tracking marker is bookkeeping written by the migration run, not a changeset
-          (is (= (mdb.test-util/all-liquibase-ids false driver/*driver* conn)
-                 (remove #(re-find #"legacy-version-tracking$" %)
-                         (t2/select-pks-vec (liquibase/changelog-table-name conn) {:order-by [[:orderexecuted :asc]]})))))))))
+  ;; Exercise the stock Liquibase YAML parser end to end on every app DB engine.
+  (mt/with-dynamic-fn-redefs [liquibase-yaml-cache/bypass-cache? (constantly true)]
+    (mt/test-drivers #{:h2 :mysql :postgres}
+      (testing "can setup a fresh db"
+        (mt/with-temp-empty-app-db [conn driver/*driver*]
+          (is (= :done
+                 (mdb.setup/setup-db! driver/*driver* (mdb.connection/data-source) {:create-sample-content? true})))
+          (testing "migrations are executed in the order they are defined"
+            ;; the vNN.legacy-version-tracking marker is bookkeeping written by the migration run, not a changeset
+            (is (= (mdb.test-util/all-liquibase-ids false driver/*driver* conn)
+                   (remove #(re-find #"legacy-version-tracking$" %)
+                           (t2/select-pks-vec (liquibase/changelog-table-name conn) {:order-by [[:orderexecuted :asc]]}))))))))))
 
 (deftest setup-db-no-auto-migrate-test
   (mt/test-drivers #{:h2 :mysql :postgres}
@@ -250,15 +254,17 @@
     ;; CREATE ran on a pooled, autocommit-off connection and were rolled back on close, a later connection that trusts
     ;; the in-memory flag would skip creation and then fail. Most relevant on Postgres (transactional DDL).
     (mt/test-drivers #{:h2 :mysql :postgres}
-      (mt/with-temp-empty-app-db [conn driver/*driver*]
-        ;; simulate an existing instance (has changesets, no version table yet)
-        (update-to-changelog-id "v45.00-001" conn)
-        ;; latest-available >> 45, so this does NOT throw; it lazily creates + backfills the version table
-        (#'mdb.setup/error-if-downgrade-required! (mdb.connection/data-source))
-        (testing "version table exists and is populated when read from a separate connection"
-          (is (seq (jdbc/query {:datasource (mdb.connection/data-source)}
-                               (mdb.test-util/format-sql {:select [:deployment_id :metabase_version]
-                                                          :from   [(keyword (versions/versions-table-name))]})))))))))
+      ;; Disable temp-DB pooling so the verification query runs on a fresh physical connection after close.
+      (mt/with-dynamic-fn-redefs [impl/pool-temp-app-db? (constantly false)]
+        (mt/with-temp-empty-app-db [conn driver/*driver*]
+          ;; simulate an existing instance (has changesets, no version table yet)
+          (update-to-changelog-id "v45.00-001" conn)
+          ;; latest-available >> 45, so this does NOT throw; it lazily creates + backfills the version table
+          (#'mdb.setup/error-if-downgrade-required! (mdb.connection/data-source))
+          (testing "version table exists and is populated when read from a separate connection"
+            (is (seq (jdbc/query {:datasource (mdb.connection/data-source)}
+                                 (mdb.test-util/format-sql {:select [:deployment_id :metabase_version]
+                                                            :from   [(keyword (versions/versions-table-name))]}))))))))))
 
 (deftest migrations-sql-includes-version-tracking-test
   (testing "the manual-upgrade SQL (`migrate print`) records the version bookkeeping"

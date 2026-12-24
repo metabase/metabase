@@ -43,6 +43,12 @@
 
 (set! *warn-on-reflection* true)
 
+(defn pool-temp-app-db?
+  "When true, pool physical connections for temporary app DBs. Override via `mt/with-dynamic-fn-redefs` in tests that
+  verify physical connection close or cross-session persistence."
+  []
+  true)
+
 (defn- reset-physical-connection!
   "Reset session state on a pooled physical connection before reuse. Returns true when reusable."
   [driver ^Connection phys]
@@ -170,8 +176,10 @@
       (let [connection-details (tx/dbdef->connection-details driver :db dbdef)
             jdbc-spec          (cond-> (sql-jdbc.conn/connection-details->spec driver connection-details)
                                  (= driver :mysql) (assoc :useCompression false))]
-        (with-open [ds (temp-db-pooled-data-source! driver jdbc-spec)]
-          (f ds)))
+        (if (pool-temp-app-db?)
+          (with-open [ds (temp-db-pooled-data-source! driver jdbc-spec)]
+            (f ds))
+          (f (mdb.test-util/->ClojureJDBCSpecDataSource jdbc-spec))))
       (finally
         (log/debugf "Destroying empty %s app db..." driver)
         (tx/destroy-db! driver dbdef)))))
