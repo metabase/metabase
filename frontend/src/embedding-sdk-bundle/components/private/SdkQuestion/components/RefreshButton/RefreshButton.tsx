@@ -1,10 +1,11 @@
-import type { MouseEvent, MouseEventHandler } from "react";
+import { type MouseEvent, type MouseEventHandler, useMemo } from "react";
 import { t } from "ttag";
 
 import { useSdkSelector } from "embedding-sdk-bundle/store";
 import { getIsGuestEmbed } from "embedding-sdk-bundle/store/selectors";
 import type { CommonStylingProps } from "embedding-sdk-bundle/types/props";
 import { transformSdkQuestion } from "metabase/embedding-sdk/lib/transform-question";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
 import { Button, Icon, Tooltip } from "metabase/ui";
 
 import { useSdkQuestionContext } from "../../context";
@@ -33,9 +34,16 @@ export const RefreshButton = ({
   className,
   style,
 }: RefreshButtonProps = {}) => {
-  const { question, queryQuestion, isQueryRunning, onRun } =
+  const { question, originalQuestion, queryQuestion, isQueryRunning, onRun } =
     useSdkQuestionContext();
   const isGuestEmbed = useSdkSelector(getIsGuestEmbed);
+
+  const hasRequiredFilterViolation = useMemo(
+    () =>
+      question !== undefined &&
+      getRequiredFilterState(question, originalQuestion).violation != null,
+    [question, originalQuestion],
+  );
 
   if (!question || isGuestEmbed || question.canAutoRun()) {
     return null;
@@ -55,7 +63,7 @@ export const RefreshButton = ({
         leftSection={<Icon name="refresh" />}
         aria-label={t`Refresh`}
         data-testid="refresh-button"
-        disabled={isQueryRunning}
+        disabled={isQueryRunning || hasRequiredFilterViolation}
         onClick={handleClick}
       />
     </Tooltip>

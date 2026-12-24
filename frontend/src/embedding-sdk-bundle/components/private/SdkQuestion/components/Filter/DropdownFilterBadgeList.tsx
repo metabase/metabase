@@ -26,7 +26,9 @@ const DropdownFilterBadgeListContent = ({
       <Popover.Target>
         <BadgeListItem
           onClick={open}
-          onRemoveItem={() => item.onRemoveFilter()}
+          onRemoveItem={
+            item.isRemovable ? () => item.onRemoveFilter() : undefined
+          }
           name={PLUGIN_CONTENT_TRANSLATION.translateColumnDisplayName({
             displayName: item.displayName,
             tc,

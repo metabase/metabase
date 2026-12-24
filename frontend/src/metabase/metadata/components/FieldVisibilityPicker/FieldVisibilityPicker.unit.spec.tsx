@@ -7,12 +7,21 @@ import { FieldVisibilityPicker } from "./FieldVisibilityPicker";
 
 interface SetupOpts {
   value?: FieldVisibilityType;
+  isRequiredFilterField?: boolean;
   onChange?: (value: FieldVisibilityType) => void;
 }
 
-const setup = ({ value = "normal", onChange = jest.fn() }: SetupOpts = {}) => {
+const setup = ({
+  value = "normal",
+  isRequiredFilterField = false,
+  onChange = jest.fn<void, [FieldVisibilityType]>(),
+}: SetupOpts = {}) => {
   renderWithProviders(
-    <FieldVisibilityPicker value={value} onChange={onChange} />,
+    <FieldVisibilityPicker
+      value={value}
+      isRequiredFilterField={isRequiredFilterField}
+      onChange={onChange}
+    />,
   );
 
   return { onChange };
@@ -73,5 +82,32 @@ describe("FieldVisibilityPicker", () => {
         "This field won't be visible or selectable in questions created with the GUI interfaces. It will still be accessible in SQL/native queries.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("disables 'Do not include' with an explanation when the field is the table's required filter", async () => {
+    const { onChange } = setup({ isRequiredFilterField: true });
+
+    await userEvent.click(
+      screen.getByPlaceholderText("Select a field visibility"),
+    );
+
+    const dropdown = within(screen.getByRole("listbox"));
+    const sensitiveOption = dropdown.getByRole("option", {
+      name: /Do not include/,
+    });
+    expect(sensitiveOption).toHaveAttribute("aria-disabled", "true");
+    expect(
+      dropdown.getByText(
+        "This field is the table's required filter. Remove it as the required filter before hiding it.",
+      ),
+    ).toBeInTheDocument();
+
+    await userEvent.click(sensitiveOption);
+    expect(onChange).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      dropdown.getByRole("option", { name: /Only in detail views/ }),
+    );
+    expect(onChange).toHaveBeenCalledWith("details-only");
   });
 });

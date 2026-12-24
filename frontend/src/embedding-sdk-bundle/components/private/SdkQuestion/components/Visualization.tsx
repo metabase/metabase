@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import cx from "classnames";
 import { useEffect, useMemo } from "react";
-import { t } from "ttag";
+import { c, t } from "ttag";
 
 import type { FlexibleSizeProps } from "embedding-sdk-bundle/components/private/FlexibleSizeComponent";
 import { FlexibleSizeComponent } from "embedding-sdk-bundle/components/private/FlexibleSizeComponent";
@@ -17,6 +17,10 @@ import { useLocale } from "metabase/common/hooks/use-locale";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
 import CS from "metabase/css/core/index.css";
 import { QueryVisualization } from "metabase/querying/components/QueryVisualization";
+import {
+  getRequiredColumnName,
+  getRequiredFilterState,
+} from "metabase/querying/required-filter";
 import type Question from "metabase-lib/v1/Question";
 
 import { useSdkQuestionContext } from "../context";
@@ -44,6 +48,7 @@ export const QuestionVisualization = ({
   const { isLocaleLoading } = useLocale();
   const {
     question,
+    originalQuestion,
     queryResults,
     mode,
     isQuestionLoading,
@@ -64,7 +69,15 @@ export const QuestionVisualization = ({
     }
   }, [display, onVisualizationChange]);
 
-  const [result] = queryResults ?? [];
+  const requiredFilterViolation = useMemo(
+    () =>
+      !isGuestEmbed && question
+        ? getRequiredFilterState(question, originalQuestion).violation
+        : null,
+    [isGuestEmbed, question, originalQuestion],
+  );
+
+  const [result] = requiredFilterViolation ? [] : (queryResults ?? []);
   const card = question?.card();
 
   const untranslatedRawSeries = useMemo(
@@ -78,7 +91,9 @@ export const QuestionVisualization = ({
 
   // When visualizing a question for the first time, there is no query result yet.
   const isQueryResultLoading =
-    question && shouldRunCardQuery({ question, isGuestEmbed }) && !queryResults;
+    question &&
+    shouldRunCardQuery({ question, originalQuestion, isGuestEmbed }) &&
+    !queryResults;
 
   if (isLocaleLoading || isQuestionLoading || isQueryResultLoading) {
     return <SdkLoader />;
@@ -111,6 +126,12 @@ export const QuestionVisualization = ({
         noHeader
         mode={mode}
         hasColumnReordering
+        emptyStateMessage={
+          requiredFilterViolation
+            ? c("{0} is a column name")
+                .t`Add a filter on ${getRequiredColumnName(question.query(), requiredFilterViolation)} to run this question`
+            : undefined
+        }
         navigateToNewCardInsideQB={navigateToNewCard ?? undefined}
         onNavigateBack={onNavigateBack}
         onUpdateQuestion={(question: Question) =>

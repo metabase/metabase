@@ -749,7 +749,9 @@ describe("DataModelV1", () => {
           currentUser: createMockUser({ is_superuser: true }),
         });
 
-        await userEvent.click(within(dialog).getByLabelText("Required field"));
+        await userEvent.click(
+          within(dialog).getByLabelText("Field that must be filtered on"),
+        );
         await userEvent.click(
           await within(await findShownListbox()).findByRole("option", {
             name: ORDERS_DISCOUNT_FIELD.display_name,
@@ -816,7 +818,9 @@ describe("DataModelV1", () => {
         ],
       });
 
-      expect(within(dialog).getByLabelText("Required field")).toBeDisabled();
+      expect(
+        within(dialog).getByLabelText("Field that must be filtered on"),
+      ).toBeDisabled();
     });
 
     it("should allow to rescan field values", async () => {

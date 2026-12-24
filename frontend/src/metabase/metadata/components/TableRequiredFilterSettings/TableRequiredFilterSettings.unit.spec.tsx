@@ -155,11 +155,15 @@ function setup({
 }
 
 function getFieldSelect() {
-  return screen.getByRole("combobox", { name: "Required field" });
+  return screen.getByRole("combobox", {
+    name: "Field that must be filtered on",
+  });
 }
 
 function getDefaultValueButton() {
-  return screen.getByRole("button", { name: /^Default value \(optional\)/ });
+  return screen.getByRole("button", {
+    name: /^Default filter \(Recommended\)/,
+  });
 }
 
 function getSegmentSelect() {
@@ -466,7 +470,7 @@ describe("TableRequiredFilterSettings", () => {
         table: { required_filter_field_id: NAME.id },
       });
 
-      expect(getDefaultValueButton()).toHaveTextContent("No default value");
+      expect(getDefaultValueButton()).toHaveTextContent("No default filter");
 
       await userEvent.click(getDefaultValueButton());
       await userEvent.click(
@@ -562,7 +566,7 @@ describe("TableRequiredFilterSettings", () => {
       });
     });
 
-    it("selects a date field without auto-opening the picker, then applies the pre-filled default", async () => {
+    it("auto-opens the default filter picker when selecting a required field and applies the pre-filled default", async () => {
       const { table, rerenderTable } = setup({
         table: { required_filter_field_id: null },
       });
@@ -577,16 +581,8 @@ describe("TableRequiredFilterSettings", () => {
         required_filter_default: null,
       });
       expect(fetchMock.callHistory.calls(PUT_ROUTE)).toHaveLength(1);
-      expect(
-        screen.queryByRole("button", { name: "Apply" }),
-      ).not.toBeInTheDocument();
 
       rerenderTable({ ...table, required_filter_field_id: CREATED_AT.id });
-      expect(
-        screen.queryByRole("button", { name: "Apply" }),
-      ).not.toBeInTheDocument();
-
-      await userEvent.click(getDefaultValueButton());
       expect(await screen.findByDisplayValue("30")).toBeInTheDocument();
       expect(screen.getByDisplayValue("days")).toBeInTheDocument();
 
@@ -607,7 +603,7 @@ describe("TableRequiredFilterSettings", () => {
       });
 
       await userEvent.click(
-        screen.getByRole("button", { name: "Clear default value" }),
+        screen.getByRole("button", { name: "Clear default filter" }),
       );
 
       await expectPutBody({ required_filter_default: null });
@@ -616,7 +612,7 @@ describe("TableRequiredFilterSettings", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("displays a stored default with an unsupported unit instead of 'No default value' and allows replacing", async () => {
+    it("displays a stored default with an unsupported unit instead of 'No default filter' and allows replacing", async () => {
       setup({
         table: {
           required_filter_field_id: CREATED_AT.id,
@@ -632,7 +628,7 @@ describe("TableRequiredFilterSettings", () => {
       expect(button).toHaveTextContent(
         "Created At is in the previous 30 seconds",
       );
-      expect(button).not.toHaveTextContent("No default value");
+      expect(button).not.toHaveTextContent("No default filter");
 
       await userEvent.click(button);
       expect(
@@ -651,7 +647,7 @@ describe("TableRequiredFilterSettings", () => {
       });
 
       expect(getDefaultValueButton()).toHaveAccessibleName(
-        "Default value (optional) No default value",
+        "Default filter (Recommended) No default filter",
       );
       expect(getDefaultValueButton()).not.toHaveAttribute("aria-disabled");
 
@@ -661,7 +657,7 @@ describe("TableRequiredFilterSettings", () => {
       });
 
       expect(getDefaultValueButton()).toHaveAccessibleName(
-        "Default value (optional) Created At is in the previous 30 days",
+        "Default filter (Recommended) Created At is in the previous 30 days",
       );
     });
 
@@ -762,7 +758,7 @@ describe("TableRequiredFilterSettings", () => {
       });
 
       expect(getDefaultValueButton()).toHaveAccessibleName(
-        "Default value (optional) Unavailable default",
+        "Default filter (Recommended) Unavailable default",
       );
 
       await userEvent.click(getDefaultValueButton());
@@ -966,7 +962,7 @@ describe("TableRequiredFilterSettings", () => {
       expect(getDefaultValueButton()).toHaveAttribute("aria-disabled", "true");
       expect(getDefaultValueButton()).toHaveAttribute("aria-busy", "true");
       expect(
-        screen.queryByRole("button", { name: "Clear default value" }),
+        screen.queryByRole("button", { name: "Clear default filter" }),
       ).not.toBeInTheDocument();
 
       getSegmentSelect().focus();
@@ -1100,7 +1096,7 @@ describe("TableRequiredFilterSettings", () => {
       expect(getDefaultValueButton()).toBeDisabled();
       expect(getSegmentSelect()).toBeDisabled();
       expect(
-        screen.queryByRole("button", { name: "Clear default value" }),
+        screen.queryByRole("button", { name: "Clear default filter" }),
       ).not.toBeInTheDocument();
     });
 

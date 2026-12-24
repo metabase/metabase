@@ -2,6 +2,7 @@ import { memo } from "react";
 import { t } from "ttag";
 
 import { useGetDatabaseQuery, useUpdateFieldMutation } from "metabase/api";
+import { getErrorMessage } from "metabase/api/utils";
 import { useMetadataToasts } from "metabase/common/hooks";
 import type { MetadataEditEventDetail } from "metabase/metadata/pages/shared/analytics";
 import {
@@ -27,6 +28,7 @@ type BehaviorSectionBaseProps = {
   field: Field;
   databaseId: DatabaseId;
   disabled?: boolean;
+  isRequiredFilterField?: boolean;
   onTrackMetadataChange: (detail: MetadataEditEventDetail) => void;
 };
 
@@ -34,6 +36,7 @@ const BehaviorSectionBase = ({
   field,
   databaseId,
   disabled,
+  isRequiredFilterField = false,
   onTrackMetadataChange,
 }: BehaviorSectionBaseProps) => {
   const id = field.id;
@@ -56,7 +59,12 @@ const BehaviorSectionBase = ({
     onTrackMetadataChange("visibility_change");
 
     if (error) {
-      sendErrorToast(t`Failed to update visibility of ${field.display_name}`);
+      sendErrorToast(
+        getErrorMessage(
+          error,
+          t`Failed to update visibility of ${field.display_name}`,
+        ),
+      );
     } else {
       sendSuccessToast(
         t`Visibility of ${field.display_name} updated`,
@@ -132,6 +140,7 @@ const BehaviorSectionBase = ({
       <FieldVisibilityPicker
         description={t`Where this field should be displayed`}
         disabled={disabled}
+        isRequiredFilterField={isRequiredFilterField}
         label={t`Visibility`}
         value={field.visibility_type}
         onChange={handleVisibilityChange}

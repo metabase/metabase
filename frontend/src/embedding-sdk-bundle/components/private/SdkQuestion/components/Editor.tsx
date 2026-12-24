@@ -111,7 +111,7 @@ export const Editor = ({
         setQueryBuilderMode={() => {}}
         hasVisualizeButton={hasVisualizeButton}
         requiredFilter={requiredFilter}
-        editedQuestionId={getPreExistingQuestionId(originalQuestion)}
+        editedQuestionId={getPreExistingQuestionId(originalQuestion, question)}
       />
     </ScrollArea>
   );

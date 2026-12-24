@@ -2,7 +2,10 @@ import { getGuestEmbedFilteredParameters } from "embedding-sdk-bundle/lib/get-gu
 import type { SdkQuestionState } from "embedding-sdk-bundle/types/question";
 import { isAbortError } from "metabase/api/client";
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
-import { getPreExistingQuestionId } from "metabase/querying/required-filter";
+import {
+  getPreExistingQuestionId,
+  getRequiredFilterState,
+} from "metabase/querying/required-filter";
 import { runQuestionQuery } from "metabase/querying/run-query";
 import type { Dispatch } from "metabase/redux/store";
 import { getSensibleDisplays, visualizations } from "metabase/viz-core";
@@ -62,7 +65,7 @@ export async function runQuestionQuerySdk(
 
   let queryResults;
 
-  if (shouldRunCardQuery({ question, isGuestEmbed })) {
+  if (shouldRunCardQuery({ question, originalQuestion, isGuestEmbed })) {
     onQueryStart?.();
 
     const filteredParameters = getGuestEmbedFilteredParameters(
@@ -108,7 +111,7 @@ export async function runQuestionQuerySdk(
         ignoreCache,
         isDirty: isQueryDirty,
         token,
-        editedQuestionId: getPreExistingQuestionId(originalQuestion),
+        editedQuestionId: getPreExistingQuestionId(originalQuestion, question),
         ...(isGuestEmbed && {
           queryParamsOverride: {
             parameters: JSON.stringify(filteredParameters),
@@ -181,18 +184,25 @@ export async function runQuestionQueryForComponent(
   }
 }
 
+type ShouldRunCardQueryOpts = {
+  question: Question;
+  originalQuestion?: Question;
+  isGuestEmbed: boolean | null;
+};
+
 export function shouldRunCardQuery({
   question,
+  originalQuestion,
   isGuestEmbed,
-}: {
-  question: Question;
-  isGuestEmbed: boolean | null;
-}): boolean {
+}: ShouldRunCardQueryOpts): boolean {
   // Questions fetched from `/api/embed/*` endpoints have some fields missing, and it forces question.canRun() to return `false`
   // To avoid it we just force-return true
   if (isGuestEmbed) {
     return true;
   }
 
-  return question.canRun();
+  return (
+    question.canRun() &&
+    getRequiredFilterState(question, originalQuestion).violation == null
+  );
 }

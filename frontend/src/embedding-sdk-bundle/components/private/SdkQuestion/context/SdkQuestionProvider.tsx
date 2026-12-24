@@ -46,6 +46,7 @@ import {
 } from "metabase/query_builder";
 import { getQuestionGoalSourcesScope } from "metabase/querying/goal-source-results";
 import { EmbeddingDataPickerContextProvider } from "metabase/querying/notebook/components/NotebookDataPicker/EmbeddingDataPicker/context";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
 import { GoalSourcesScopeProvider } from "metabase/visualizations/components/GoalSourcesScope";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
@@ -329,6 +330,17 @@ export const SdkQuestionProvider = ({
       .with(undefined, () => navigateToNewCardWithSdkInternalNavigation)
       .otherwise(() => navigateToNewCardWithDrillThrough);
 
+  const hasRequiredFilterViolation = useMemo(
+    () =>
+      !isGuestEmbed &&
+      question !== undefined &&
+      getRequiredFilterState(question, originalQuestion).violation !== null,
+    [isGuestEmbed, question, originalQuestion],
+  );
+  const effectiveQueryResults = hasRequiredFilterViolation
+    ? undefined
+    : queryResults;
+
   const questionContext: SdkQuestionContextType = {
     originalId: questionId,
     lastVisibleStageIndex,
@@ -348,7 +360,7 @@ export const SdkQuestionProvider = ({
     question,
     originalQuestion,
     parameterValues,
-    queryResults,
+    queryResults: effectiveQueryResults,
     mode,
     onSave: handleSave,
     onCreate: handleCreate,
