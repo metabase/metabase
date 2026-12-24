@@ -27,8 +27,11 @@
 
   Prefer passing the data structure directly, or use `:date_style`."
   {"M/D/YYYY"           [:month-d "/" :day-of-month-d "/" :year]
+   "MM/DD/YYYY"         [:month-dd "/" :day-of-month-dd "/" :year]
    "D/M/YYYY"           [:day-of-month-d "/" :month-d "/" :year]
+   "DD/MM/YYYY"         [:day-of-month-dd "/" :month-dd "/" :year]
    "YYYY/M/D"           [:year "/" :month-d "/" :day-of-month-d]
+   "YYYY/MM/DD"         [:year "/" :month-dd "/" :day-of-month-dd]
    "MMMM D, YYYY"       [:month-full " " :day-of-month-d ", " :year]
    "D MMMM, YYYY"       [:day-of-month-d " " :month-full ", " :year]
    "dddd, MMMM D, YYYY" [:day-of-week-full ", " :month-full " " :day-of-month-d ", " :year]})

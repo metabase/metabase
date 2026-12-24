@@ -226,7 +226,10 @@
   [date-format]
   (case date-format
     "m/d/yyyy" "m/yyyy"
+    "mm/dd/yyyy" "mm/yyyy"
+    "dd/mm/yyyy" "mm/yyyy"
     "yyyy/m/d" "yyyy/m"
+    "yyyy/mm/dd" "yyyy/mm"
     ;; Default for all other styles
     "mmmm, yyyy"))
 

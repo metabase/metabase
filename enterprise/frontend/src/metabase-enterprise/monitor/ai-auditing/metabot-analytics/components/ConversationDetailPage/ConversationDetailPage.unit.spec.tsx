@@ -1478,3 +1478,15 @@ describe("ConversationDetailPage", () => {
     });
   });
 });
+
+describe("formatTimelineDateTime", () => {
+  it("should apply the date separator to the date style", () => {
+    expect(
+      formatTimelineDateTime("2024-03-05T14:07:09", {
+        date_style: "YYYY/MM/DD",
+        date_separator: "-",
+        time_style: "HH:mm",
+      }),
+    ).toBe("2024-03-05, 14:07:09");
+  });
+});

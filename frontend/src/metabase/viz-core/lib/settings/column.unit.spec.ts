@@ -16,6 +16,7 @@ import { getComputedSettings } from "../settings";
 import { getSettingsWidgets } from "../widgets";
 
 import {
+  DATE_COLUMN_SETTINGS,
   NUMBER_COLUMN_SETTINGS,
   columnSettings,
   tableColumnSettings,
@@ -338,6 +339,61 @@ describe("column settings", () => {
         expect(hiddenById.currency).toBe(true);
         expect(hiddenById.currency_style).toBe(true);
       });
+    });
+  });
+
+  describe("DATE_COLUMN_SETTINGS date separator visibility", () => {
+    beforeAll(() => {
+      registerSettingWidgets({
+        select: () => null,
+        radio: () => null,
+        toggle: () => null,
+      });
+    });
+
+    function isDateSeparatorHidden(
+      unit: DatasetColumn["unit"],
+      storedSettings: VisualizationSettings,
+    ) {
+      const series = seriesWithColumn({
+        unit,
+        base_type: "type/DateTime",
+        semantic_type: undefined,
+      });
+      const column = series[0].data.cols[0];
+      const computedSettings = getComputedSettings(
+        DATE_COLUMN_SETTINGS,
+        column,
+        storedSettings,
+        { series },
+      );
+      const widgets = getSettingsWidgets(
+        DATE_COLUMN_SETTINGS,
+        storedSettings,
+        computedSettings,
+        column,
+        jest.fn(),
+        { series },
+      );
+      return widgets.find((widget) => widget.id === "date_separator")?.hidden;
+    }
+
+    it("should show the date separator when the format for the unit has separators", () => {
+      expect(isDateSeparatorHidden("day", { date_style: "M/D/YYYY" })).toBe(
+        false,
+      );
+      expect(isDateSeparatorHidden("month", { date_style: "M/D/YYYY" })).toBe(
+        false,
+      );
+    });
+
+    it("should hide the date separator when the format for the unit has no separators", () => {
+      expect(isDateSeparatorHidden("year", { date_style: "M/D/YYYY" })).toBe(
+        true,
+      );
+      expect(
+        isDateSeparatorHidden("quarter", { date_style: "YYYY/MM/DD" }),
+      ).toBe(true);
     });
   });
 
