@@ -143,6 +143,9 @@ jobs:
     - name: Test Athena driver
       id: test-driver
       uses: ./.github/actions/test-driver
+      env:
+        # Healthy partitions finish well before the first sample.
+        ATHENA_THREAD_SAMPLE_DELAYS_MS: '900000,300000'
       with:
         junit-name: 'be-tests-athena-ee'
         test-args: >-

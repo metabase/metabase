@@ -23,6 +23,7 @@
 #   TEST_RUNNER_COUNT      how many runners share the suite
 #   TEST_JVMS_PER_RUNNER   concurrent JVMs per runner (default 1)
 #   TEST_HEAP_PER_JVM      -Xmx per JVM, applied only when running more than one
+#   ATHENA_THREAD_SAMPLE_DELAYS_MS  opt in to two samples (initial delay, then interval)
 #
 # Exits nonzero if any JVM fails or never reports its exit status.
 
@@ -137,7 +138,11 @@ run_partition() {
     # `-J` options land after the aliases' `:jvm-opts`, overriding the `:ci` alias's
     # `-Xms12g -Xmx12g`. Xms stays small so JVMs sharing a runner grow into memory on
     # demand rather than each committing its ceiling up front.
-    exec clojure -J-Xms512m -J-Xmx"$TEST_HEAP_PER_JVM" -X:"$CLOJURE_ALIASES" \
+    set -- -J-Xms512m -J-Xmx"$TEST_HEAP_PER_JVM"
+    if [ -n "$sampler_jar" ]; then
+      set -- "$@" "-J-javaagent:$sampler_jar=$ATHENA_THREAD_SAMPLE_DELAYS_MS"
+    fi
+    exec clojure "$@" -X:"$CLOJURE_ALIASES" \
       "${TEST_ARGS[@]}" \
       :partition/total "$PARTITION_TOTAL" \
       :partition/index "$idx"
@@ -158,6 +163,23 @@ done
 # Prepare dependencies before concurrent JVMs can race to clone or check out the same Git library.
 # This also initializes the Clojure launcher before the partitions start.
 clojure -P -X:"$CLOJURE_ALIASES" >/dev/null || die "preparing Clojure dependencies failed"
+
+sampler_jar=""
+if [ -n "${ATHENA_THREAD_SAMPLE_DELAYS_MS:-}" ]; then
+  sampler_dir="$STATUS_DIR/thread-sampler"
+  # Verify the agent loads before adding it to the test command.
+  if (
+    cd "$STATUS_DIR" && mkdir thread-sampler && cd thread-sampler &&
+      javac --release 17 "$WORKSPACE/.github/scripts/AthenaThreadSampler.java" -d . &&
+      printf 'Premain-Class: AthenaThreadSampler\n' > manifest &&
+      jar cfm sampler.jar manifest AthenaThreadSampler.class &&
+      java -javaagent:sampler.jar=0,0 -version
+  ) >/dev/null 2>&1; then
+    sampler_jar="$sampler_dir/sampler.jar"
+  else
+    echo "Athena thread sampling unavailable"
+  fi
+fi
 
 for idx in "${INDEXES[@]}"; do
   run_partition "$idx" "$JVM_DIRS_ROOT/partition-$idx" &
