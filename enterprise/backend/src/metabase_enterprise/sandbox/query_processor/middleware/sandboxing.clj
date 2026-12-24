@@ -22,6 +22,7 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.lib.schema.util :as lib.schema.util]
+   [metabase.lib.util :as lib.util]
    [metabase.lib.walk :as lib.walk]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.queries.models.card :as queries.card]
@@ -385,21 +386,40 @@
                                         (contains? sandbox-field-ids id-or-name))))
                                 fields))))
 
+(defn- mark-sandboxed-stages
+  "Mark the stages of `sandbox-query`, the query of a Sandbox on the Table with `table-id`, as such. Adds `::sandbox?`
+  to the ones that a second pass, after adding JOINs, must not process again.
+
+  Joins are not marked: they stay in a stage that is, and the Tables they read can have Sandboxes of their own. So can
+  the other Tables that a CTE reads."
+  [sandbox-query table-id]
+  (lib.walk/walk sandbox-query
+                 (fn [_query path-type path stage]
+                   (when (and (= path-type :lib.walk/stage)
+                              (not-any? #{:joins} path))
+                     (cond-> (assoc stage :query-permissions/sandboxed-table table-id)
+                       ;; TODO (QUE-1524): only `table-id` should count outside of CTEs too. Until then, the Sandbox
+                       ;; of another Table is not applied when `sandbox-query` starts from that Table.
+                       (if (= (first path) :ctes)
+                         (= (:source-table stage) table-id)
+                         (:source-table stage))
+                       (assoc ::sandbox? true))))))
+
 (mu/defn- apply-sandbox-to-stage :- [:and
-                                     [:sequential {:min 1} ::lib.schema/stage]
+                                     ::lib.walk/spliced-query
                                      ::lib.schema.util/unique-uuids]
-  "Apply a Sandbox to a `stage`, returning a vector of replacement stages."
+  "Apply a Sandbox to a `stage`, returning a query with the replacement stages and the CTEs they read."
   [query                            :- ::lib.schema/query
    path                             :- ::lib.walk/path
    {:keys [source-table] :as stage} :- ::lib.schema/stage
    sandbox                          :- ::sandbox]
   (let [sandbox-query      (sandbox->query query sandbox)
         sandbox-query      (project-only-columns-from-original-table query sandbox-query sandbox)
-        new-source-stages  (mapv (fn [stage]
-                                   (-> stage
-                                       (assoc :query-permissions/sandboxed-table source-table)
-                                       lib/fresh-uuids))
-                                 (:stages sandbox-query))
+        ;; The new `:lib/uuid`s also make sure that `query` can't have a CTE that is taken for one of the Sandbox.
+        {new-source-stages :stages
+         ctes              :ctes} (-> (select-keys sandbox-query [:stages :ctes])
+                                      (mark-sandboxed-stages source-table)
+                                      lib.util/fresh-uuids-preserving-refs)
         ;; merge stage metadata in the last source stage if needed
         new-source-stages  (m/update-existing-in new-source-stages
                                                  [(dec (count new-source-stages)) :lib/stage-metadata :columns]
@@ -432,7 +452,8 @@
         replacement-stages (cond-> new-source-stages
                              wrapper-stage (conj wrapper-stage))]
     (log/trace "Applied Sandbox: replaced stage with sandboxed stages")
-    replacement-stages))
+    {:stages replacement-stages
+     :ctes   ctes}))
 
 (mr/def ::query-with-details
   "A query that has been through [[apply-sandboxing]]. Carries [[metabase.lib.schema/sandboxing.details]] under the
@@ -494,19 +515,14 @@
    table-id->sandbox :- [:map-of ::lib.schema.id/table ::sandbox]]
   ;; replace stages that have `:source-table` key and a matching entry in `table-id->sandbox`, but do not have
   ;; `::sandbox?` key
-  (-> (lib.walk/walk-stages
+  (-> (lib.walk/splice-queries
        query
        (fn [query path stage]
          (when (and (= (:lib/type stage) :mbql.stage/mbql)
                     (:source-table stage)
                     (not (::sandbox? stage)))
            (when-let [sandbox (get table-id->sandbox (:source-table stage))]
-             ;; add a `::sandbox?` key to each replacement stage that has `:source-table?` so when we do a second pass after
-             ;; adding JOINs they don't get processed again
-             (mapv (fn [stage]
-                     (cond-> stage
-                       (:source-table stage) (assoc ::sandbox? true)))
-                   (apply-sandbox-to-stage query path stage sandbox))))))
+             (apply-sandbox-to-stage query path stage sandbox)))))
       (attach-sandbox-details table-id->sandbox)))
 
 (mu/defn- expected-cols :- [:sequential ::mbql.s/legacy-column-metadata]

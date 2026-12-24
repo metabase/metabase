@@ -6,6 +6,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.test-metadata :as meta]
@@ -17,7 +18,8 @@
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.test-util :as qp.test-util]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.util.malli.registry :as mr]))
 
 (defn- resolve-source-cards* [query]
   ;; Old tests pass legacy queries; `lib/query` upgrades those to MBQL 5.
@@ -450,3 +452,44 @@
     (let [query (lib/query meta/metadata-provider (meta/table-metadata :venues))]
       (is (= query
              (resolve-source-cards (assoc query :qp/source-card-id 1)))))))
+
+(defn- cards-with-ctes
+  "A metadata provider with Card 1, which reads a chain of CTEs, and Card 2, which reads Card 1 in a CTE."
+  []
+  (let [with-cards #(lib.tu/metadata-provider-with-cards-for-queries meta/metadata-provider %)
+        card-1     (reduce lib/wrap-as-cte (lib.tu/venues-query) ["a" "b"])
+        mp         (with-cards [card-1])]
+    (with-cards [card-1 (lib/wrap-as-cte (lib/query mp (lib.metadata/card mp 1)) "c")])))
+
+(deftest ^:parallel card-with-ctes-test
+  (testing "The CTEs of a source Card move to the query, with the Card's stages (QUE-1512)"
+    (let [mp       (cards-with-ctes)
+          card     #(lib/query mp (lib.metadata/card mp %))
+          id       (comp first lib/returned-columns)
+          join-on  (fn [query joined]
+                     (lib/join query (lib/join-clause joined [(lib/= (id query) (id joined))])))
+          venues   (lib/query mp (meta/table-metadata :venues))]
+      (doseq [[label query cte-names]
+              [["a Card"                           (card 1)                       ["a" "b"]]
+               ["a Card that reads a Card"         (card 2)                       ["c" "a" "b"]]
+               ["a joined Card"                    (join-on venues (card 1))      ["a" "b"]]
+               ["a Card joined to itself"          (join-on (card 1) (card 1))    ["a" "b" "a" "b"]]
+               ["a Card in a CTE named as its CTE" (lib/wrap-as-cte (card 1) "a") ["a" "a" "b"]]]]
+        (testing (str "when the query reads " label)
+          (let [resolved (fetch-source-query/resolve-source-cards query)]
+            (is (mr/validate ::lib.schema/query resolved))
+            (is (= cte-names (map :cte-name (lib/ctes resolved))))
+            (testing "each CTE has its own uuid"
+              (is (apply distinct? (map :lib/uuid (lib/ctes resolved)))))
+            (is (= (map :name (lib/returned-columns query))
+                   (map :name (lib/returned-columns resolved))))))))))
+
+(deftest ^:parallel circular-dependency-in-cte-test
+  (testing "A Card that reads itself in the body of a CTE is a circular dependency"
+    (let [with-cards #(lib.tu/metadata-provider-with-cards-for-queries meta/metadata-provider %)
+          mp         (with-cards [(lib.tu/venues-query)])
+          mp         (with-cards [(lib/wrap-as-cte (lib/query mp (lib.metadata/card mp 1)) "a")])]
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo
+           #"Circular dependency between \"Card 1\" and \"Card 1\""
+           (fetch-source-query/resolve-source-cards (lib/query mp (lib.metadata/card mp 1))))))))

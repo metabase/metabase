@@ -105,7 +105,7 @@
                     (let [uuids (lib.schema.util/collect-uuids query-like)]
                       [(into taken uuids)
                        (conj acc (cond-> query-like
-                                   (perf/some taken uuids) lib.util/fresh-uuids-preserving-aggregation-refs))]))
+                                   (perf/some taken uuids) lib.util/fresh-uuids-preserving-refs))]))
                   [#{} []]
                   query-likes)))
 
