@@ -39,7 +39,7 @@ jobs:
     name: "SDK component tests (React ${{ matrix.react-version }})"
     needs: runners
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests'] }}
-    timeout-minutes: 45
+    timeout-minutes: 35
     strategy:
       matrix:
         react-version: [19]
@@ -83,9 +83,6 @@ jobs:
           extract-path: "target/uberjar"
           output-name: "metabase.jar"
 
-      - name: Prepare front-end environment
-        uses: ./.github/actions/prepare-frontend
-
       # Running the uberjar only needs a JDK. SDK component specs no longer import CLJS.
       - name: Prepare JDK
         uses: actions/setup-java@v5.2.0
@@ -108,13 +105,16 @@ jobs:
           mysql: false
           mongo: false
 
-      # Boot Metabase in the background while the SDK artifact and Cypress finish setting up.
+      # Boot Metabase in the background while frontend deps, the SDK artifact, and Cypress set up.
       - name: Start Metabase
         run: |
           mkdir -p target
           rm -f target/metabase-start.exit
           nohup bash -c 'node e2e/runner/run_cypress_ci.js start; echo $? > target/metabase-start.exit' \
             > target/metabase-start.log 2>&1 < /dev/null &
+
+      - name: Prepare front-end environment
+        uses: ./.github/actions/prepare-frontend
 
       - name: Retrieve Embedding SDK dist artifact
         uses: actions/download-artifact@v8
@@ -173,6 +173,7 @@ jobs:
 
       - name: Run component tests for Embedding SDK
         id: run-tests
+        timeout-minutes: 20
         shell: bash
         env:
           CYPRESS_BROWSER: ${{ steps.cypress-prep.outputs.chrome-path }}
@@ -184,7 +185,10 @@ jobs:
           if [ -n "$SPECS" ]; then
             SPEC_ARGS=(--spec "$SPECS")
           fi
-          node e2e/runner/run_cypress_ci.js component "${SPEC_ARGS[@]}"
+          rc=0
+          node e2e/runner/run_cypress_ci.js component "${SPEC_ARGS[@]}" || rc=$?
+          echo "completed=true" >> "$GITHUB_OUTPUT"
+          exit "$rc"
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true
 
@@ -203,13 +207,14 @@ jobs:
 
       - name: Quarantine gate
         if: ${{ !cancelled() && steps.run-tests.outcome == 'failure' }}
-        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' }}
+        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' && steps.run-tests.outputs.completed == 'true' }}
         timeout-minutes: 3
         uses: ./.github/actions/quarantine-gate
         with:
           adapter: e2e
           test-suite: ${{ env.CI_CONDUCTOR_TEST_SUITE }}
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
+          incomplete-run: ${{ steps.run-tests.outputs.completed != 'true' }}
 
       - name: "SDK component tests > Upload Cypress Artifacts upon failure"
         uses: actions/upload-artifact@v7
@@ -484,6 +489,7 @@ jobs:
 
       - name: Run component tests for Embedding SDK
         id: run-tests
+        timeout-minutes: 25
         shell: bash
         env:
           CYPRESS_BROWSER: ${{ steps.cypress-prep.outputs.chrome-path }}
@@ -495,9 +501,12 @@ jobs:
           if [ -n "$SPECS" ]; then
             SPEC_ARGS=(--spec "$SPECS")
           fi
+          rc=0
           node e2e/runner/run_cypress_ci.js component \
             --expose grepTags="-@skip-backward-compatibility" \
-            "${SPEC_ARGS[@]}"
+            "${SPEC_ARGS[@]}" || rc=$?
+          echo "completed=true" >> "$GITHUB_OUTPUT"
+          exit "$rc"
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true
 
@@ -516,13 +525,14 @@ jobs:
 
       - name: Quarantine gate
         if: ${{ !cancelled() && steps.run-tests.outcome == 'failure' }}
-        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' }}
+        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' && steps.run-tests.outputs.completed == 'true' }}
         timeout-minutes: 3
         uses: ./.github/actions/quarantine-gate
         with:
           adapter: e2e
           test-suite: ${{ env.CI_CONDUCTOR_TEST_SUITE }}
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
+          incomplete-run: ${{ steps.run-tests.outputs.completed != 'true' }}
 
       - name: Upload Cypress Artifacts upon failure
         uses: actions/upload-artifact@v7

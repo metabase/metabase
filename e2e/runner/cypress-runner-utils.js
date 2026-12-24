@@ -1,13 +1,17 @@
 const { execSync, spawn } = require("child_process");
 
-const chalk = require("chalk");
-const cypress = require("cypress");
-
 function printBold(message) {
-  console.log(`\n${chalk.bold(chalk.magenta(message.trim()))}\n`);
+  const trimmed = message.trim();
+  try {
+    const chalk = require("chalk");
+    console.log(`\n${chalk.bold(chalk.magenta(trimmed))}\n`);
+  } catch {
+    console.log(`\n${trimmed}\n`);
+  }
 }
 
 async function parseArguments(cliArgs) {
+  const cypress = require("cypress");
   // cypress.cli.parseArguments requires `cypress run` as the first two arguments
   if (cliArgs[0] !== "cypress") {
     cliArgs.unshift("cypress");

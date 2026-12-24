@@ -24,7 +24,11 @@
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.queue :as queue]
-   [metabase.util.throttle :as u.throttle]))
+   [metabase.util.throttle :as u.throttle])
+  (:import
+   (com.mchange.v2.c3p0 DataSources)
+   (javax.sql DataSource)
+   (org.h2.jdbcx JdbcDataSource)))
 
 (set! *warn-on-reflection* true)
 
@@ -327,6 +331,33 @@
           (is (not (contains? plain :debug)))
           (is (=? {:candidates 2, :close_candidates 1, :page_candidates 1, :visible 0, :beyond_page 1}
                   (:debug debug))))))))
+
+(deftest reset-app-db-connection-pool-resets-quartz-pool-test
+  (testing "resetting pools during snapshot restore closes open Quartz connections holding H2 locks"
+    (let [raw-ds (doto (JdbcDataSource.)
+                   (.setURL (format "jdbc:h2:mem:%s;DB_CLOSE_DELAY=-1" (mt/random-name))))
+          app-db (mdb/application-db :h2 raw-ds :create-pool? true)]
+      (try
+        (mdb/with-application-db app-db
+          (jdbc/execute! {:datasource app-db} ["CREATE TABLE qrtz_lock_probe (id INT PRIMARY KEY)"])
+          (jdbc/execute! {:datasource app-db} ["INSERT INTO qrtz_lock_probe (id) VALUES (1)"])
+          ;; Hold an uncommitted H2 row lock via the dedicated Quartz pool.
+          (let [qconn (.getConnection (mdb/quartz-data-source))]
+            (try
+              (.setAutoCommit qconn false)
+              (jdbc/query {:connection qconn} ["SELECT * FROM qrtz_lock_probe FOR UPDATE"])
+              (#'testing/reset-app-db-connection-pool!)
+              ;; Resetting the Quartz pool destroys the underlying H2 connection and releases its lock.
+              (with-open [conn (.getConnection ^DataSource app-db)]
+                (jdbc/execute! {:connection conn} ["SET LOCK_TIMEOUT 1000"])
+                (is (= [1] (jdbc/execute! {:connection conn} ["UPDATE qrtz_lock_probe SET id = 2 WHERE id = 1"]))))
+              (is (thrown-with-msg? java.sql.SQLException #"closed"
+                                    (jdbc/query {:connection qconn} ["SELECT 1"])))
+              (finally
+                (try (.close qconn) (catch Throwable _))))))
+        (finally
+          (DataSources/destroy ^DataSource (:data-source app-db))
+          (DataSources/destroy ^DataSource (:quartz-data-source app-db)))))))
 
 (deftest metabot-search-config-test
   (testing "Only an admin can inspect the effective search configuration"
