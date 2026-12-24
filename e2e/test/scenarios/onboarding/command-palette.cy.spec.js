@@ -269,9 +269,8 @@ describe("command palette", () => {
 
   it("should link to the API documentation and to MCP settings instead of searching the docs", () => {
     cy.visit("/");
-    // The keybinding does nothing until the shell that hosts the palette is up.
-    H.commandPaletteButton().should("be.visible");
-    H.openCommandPalette();
+    H.commandPaletteButton().click();
+    H.commandPalette().should("be.visible");
 
     cy.log("there is no documentation search section");
     H.commandPaletteInput().type("kittens");
@@ -294,8 +293,8 @@ describe("command palette", () => {
     cy.log("non-admins get the API documentation but not the MCP settings");
     cy.signInAsNormalUser();
     cy.visit("/");
-    H.commandPaletteButton().should("be.visible");
-    H.openCommandPalette();
+    H.commandPaletteButton().click();
+    H.commandPalette().should("be.visible");
     H.commandPaletteInput().type("api");
     H.commandPaletteAction("API documentation").should("be.visible");
     H.commandPaletteInput().clear().type("mcp");
