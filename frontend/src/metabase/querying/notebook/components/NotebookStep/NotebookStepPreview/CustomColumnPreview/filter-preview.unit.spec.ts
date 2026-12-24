@@ -28,29 +28,16 @@ import {
 import { isObject } from "metabase-types/guards";
 
 import {
+  DISCOUNT_IS_POSITIVE,
+  TOTAL_ABOVE_100,
+} from "../../../Notebook/tests/orders-fixtures";
+
+import {
   FILTER_PREVIEW_CANDIDATE_ROW_LIMIT,
   getFilterPreview,
 } from "./filter-preview";
 import { getFilterPreviewData } from "./filter-preview-data";
 import type { FilterPreviewSpec } from "./types";
-
-const DISCOUNT_IS_POSITIVE: TestFilterSpec = {
-  type: "operator",
-  operator: ">",
-  args: [
-    { type: "column", name: "DISCOUNT" },
-    { type: "literal", value: 0 },
-  ],
-};
-
-const TOTAL_ABOVE_100: TestFilterSpec = {
-  type: "operator",
-  operator: ">",
-  args: [
-    { type: "column", name: "TOTAL" },
-    { type: "literal", value: 100 },
-  ],
-};
 
 const NET: TestNamedExpressionSpec = {
   name: "Net",

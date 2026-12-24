@@ -87,6 +87,7 @@ export function CustomAggregationEditor({
       expressionMode="aggregation"
       expressionIndex={expressionIndex}
       clause={editedAggregation}
+      customName={draftName}
       initialExpressionClause={initialExpressionClause}
       isClauseRemoved={isClauseRemoved}
       availableColumns={availableColumns}
@@ -94,7 +95,6 @@ export function CustomAggregationEditor({
       reportTimezone={reportTimezone}
       draftPreview={draftPreview}
       previewClauseType="aggregation"
-      hasUnappliedName={draftName !== undefined}
       getDraftQuery={getDraftQuery}
       updateQuery={updateQuery}
     />

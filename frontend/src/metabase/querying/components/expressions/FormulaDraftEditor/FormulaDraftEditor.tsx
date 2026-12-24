@@ -280,12 +280,19 @@ export function FormulaDraftEditor({
       draft.run();
     }
   };
+  const handleDone = async () => {
+    const error = await draft.apply();
+    // a formula error shows only with the code
+    if (error !== null && isAiMode) {
+      ai.enterCode();
+    }
+  };
   const handleSubmitShortcut = () => {
     const shortcutAction = isPromptToRun ? "run" : draft.shortcutAction;
     if (shortcutAction === "run") {
       handleRun();
     } else if (shortcutAction === "done") {
-      draft.apply();
+      handleDone();
     }
   };
   const errorMessage = isAiMode ? ai.error : draft.error?.message;
@@ -388,7 +395,7 @@ export function FormulaDraftEditor({
               isDisabled={draft.isApplying || isReviewing}
               onCancel={onCancel}
               onRun={handleRun}
-              onDone={draft.apply}
+              onDone={handleDone}
             />
           )}
         </Flex>
