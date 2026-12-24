@@ -6,7 +6,8 @@
    [metabase-enterprise.harbormaster.client :as hm.client]
    [metabase.premium-features.token-check :as token-check]
    [metabase.test :as mt]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -198,3 +199,109 @@
                     {:errors {:no-tables true, :no-quota false, :invalid-schema-filters-pattern false}
                      :can-set-replication false})
              (api/preview-replication quotas []))))))
+
+(deftest stub-database-with-replication-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :postgres, :details {:host "db.example.com", :dbname "birds"}}]
+    (testing "a database with replication cannot be turned into a stub, whatever the token says now"
+      (mt/with-premium-features #{}
+        (mt/with-temporary-setting-values [database-replication-connections {db-id {:connection-id "conn-1"}}]
+          (is (= "A database with replication cannot be turned into a stub."
+                 (mt/user-http-request :crowberto :post 400 (format "database/%d/stub" db-id))))
+          (is (=? {:is_stub false, :details {:host "db.example.com"}}
+                  (t2/select-one :model/Database :id db-id))))))
+    (testing "without replication it can"
+      (is (=? {:is_stub true}
+              (mt/user-http-request :crowberto :post 200 (format "database/%d/stub" db-id)))))))
+
+(defn- do-with-fake-harbormaster!
+  "Run `(f hm-state)` with replication enabled and Harbormaster replaced by an in-memory stand-in whose connections are
+  in the atom `hm-state`. `on-create` runs inside the create call, before it answers."
+  [on-create f]
+  (let [hm-state (atom [])]
+    (with-redefs [token-check/quotas (constantly [{:usage 0, :locked false, :updated-at "2025-08-05T08:48:11Z"
+                                                   :quota-type "rows", :hosting-feature "clickhouse-dwh"
+                                                   :soft-limit 500000}])
+                  api/hm-preview-memo #'api/hm-preview
+                  hm.client/call (fn [op-id & {:as m}]
+                                   (case op-id
+                                     :list-connections   @hm-state
+                                     :preview-connection {:tables [{:table-schema "public", :table-name "birds"
+                                                                    :estimated-row-count 9, :has-pkey true
+                                                                    :has-ownership true}]}
+                                     :create-connection  (do (on-create)
+                                                             (u/prog1 {:id (str (random-uuid)), :type "pg_replication"}
+                                                               (swap! hm-state conj <>)))
+                                     :delete-connection  (swap! hm-state (fn [state]
+                                                                           (vec (remove #(= (:id %) (:connection-id m))
+                                                                                        state))))))]
+      (mt/with-premium-features #{:attached-dwh :etl-connections :etl-connections-pg :hosting}
+        (mt/with-temporary-setting-values [is-hosted? true, store-api-url "foo", api-key "foo"
+                                           database-replication-connections {}]
+          (f hm-state))))))
+
+(def ^:private replica-details {:dbname "birds", :host "db.example.com", :user "robin", :password "wren"})
+
+(defn- stub! [status db-id]
+  (mt/user-http-request :crowberto :post status (format "database/%d/stub" db-id)))
+
+(deftest stub-refused-while-replication-connection-exists-test
+  (testing "a database whose replication was made through the create endpoint cannot be turned into a stub"
+    (mt/with-temp [:model/Database {db-id :id} {:engine :postgres, :details replica-details}]
+      (do-with-fake-harbormaster!
+       (constantly nil)
+       (fn [_hm-state]
+         (mt/user-http-request :crowberto :post 200 (str "ee/database-replication/connection/" db-id) {})
+         (is (= "A database with replication cannot be turned into a stub." (stub! 400 db-id))))))))
+
+(deftest replication-create-refused-for-stub-test
+  (testing "a stub database cannot be replicated"
+    (mt/with-temp [:model/Database {db-id :id} {:engine :postgres, :details {}, :is_stub true}]
+      (let [creates (atom 0)]
+        (do-with-fake-harbormaster!
+         #(swap! creates inc)
+         (fn [hm-state]
+           (is (= "A stub database cannot be replicated."
+                  (mt/user-http-request :crowberto :post 400 (str "ee/database-replication/connection/" db-id) {})))
+           (testing "Harbormaster is not asked to make a connection"
+             (is (zero? @creates)))
+           (is (= [] @hm-state))
+           (is (= {} (database-replication.settings/database-replication-connections)))))))))
+
+(deftest replication-create-refused-when-database-becomes-a-stub-meanwhile-test
+  (testing "a database that becomes a stub while its replication is being made gets no replication"
+    (mt/with-temp [:model/Database {db-id :id} {:engine :postgres, :details replica-details}]
+      (do-with-fake-harbormaster!
+       #(t2/update! :model/Database :id db-id {:is_stub true, :details {}})
+       (fn [hm-state]
+         (is (= "A stub database cannot be replicated."
+                (mt/user-http-request :crowberto :post 400 (str "ee/database-replication/connection/" db-id) {})))
+         (testing "the connection made meanwhile is deleted"
+           (is (= [] @hm-state)))
+         (is (= {} (database-replication.settings/database-replication-connections))))))))
+
+(deftest stub-refused-only-for-database-with-replication-entry-test
+  (testing "another database's replication does not keep a database from becoming a stub"
+    (mt/with-temp [:model/Database {replicated-id :id} {:engine :postgres, :details replica-details}
+                   :model/Database {other-id :id}      {:engine :postgres, :details replica-details}]
+      (mt/with-temporary-setting-values [database-replication-connections {replicated-id {:connection-id "conn-1"}}]
+        (is (=? {:is_stub true} (stub! 200 other-id)))))))
+
+(deftest stub-ignores-entry-without-connection-id-test
+  (testing "an entry without a connection id is no replication"
+    (doseq [entry [{:connection-id nil} {}]]
+      (mt/with-temp [:model/Database {db-id :id} {:engine :postgres, :details replica-details}]
+        (mt/with-temporary-setting-values [database-replication-connections {db-id entry}]
+          (is (=? {:is_stub true} (stub! 200 db-id))))))))
+
+(deftest stub-request-for-stub-with-replication-entry-test
+  (testing "a database that is already a stub stays one, whatever its replication entry"
+    (mt/with-temp [:model/Database {db-id :id} {:engine :postgres, :details {}, :is_stub true}]
+      (mt/with-temporary-setting-values [database-replication-connections {db-id {:connection-id "conn-1"}}]
+        (is (=? {:is_stub true} (stub! 200 db-id)))))))
+
+(deftest sample-database-stub-refusal-with-unreadable-replication-setting-test
+  (testing "the other refusals do not depend on reading the replication setting"
+    (mt/with-temp [:model/Database {db-id :id} {:engine :h2, :details {:db "mem:birds"}, :is_sample true}]
+      (mt/with-temporary-raw-setting-values [database-replication-connections "{not json"]
+        (is (thrown? Exception (database-replication.settings/database-replication-connections)))
+        (is (= "The sample database cannot be turned into a stub." (stub! 400 db-id)))))))
