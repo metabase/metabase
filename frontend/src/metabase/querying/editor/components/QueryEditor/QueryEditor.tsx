@@ -112,6 +112,23 @@ export function QueryEditor({
     );
   }
 
+  const handleAddRequiredFilter = uiOptions?.readOnly
+    ? undefined
+    : (filter: Lib.Filterable) =>
+        setQuestion(question.setQuery(Lib.filter(question.query(), 0, filter)));
+
+  const emptyStateMessage = requiredFilter?.violation ? (
+    <RequiredFilterPrompt
+      query={question.query()}
+      violation={requiredFilter.violation}
+      onAddFilter={handleAddRequiredFilter}
+      message={(trigger) =>
+        c("{0} is a column name")
+          .jt`Add a filter on ${trigger} to run this query`
+      }
+    />
+  ) : undefined;
+
   return (
     <>
       <Flex flex={1} h={height} mih={0} ref={ref}>
@@ -167,28 +184,7 @@ export function QueryEditor({
               isRunnable={isRunnable}
               isRunning={isRunning}
               isResultDirty={isResultDirty}
-              emptyStateMessage={
-                requiredFilter?.violation ? (
-                  <RequiredFilterPrompt
-                    query={question.query()}
-                    violation={requiredFilter.violation}
-                    onAddFilter={
-                      uiOptions?.readOnly
-                        ? undefined
-                        : (filter) =>
-                            setQuestion(
-                              question.setQuery(
-                                Lib.filter(question.query(), 0, filter),
-                              ),
-                            )
-                    }
-                    message={(trigger) =>
-                      c("{0} is a column name")
-                        .jt`Add a filter on ${trigger} to run this query`
-                    }
-                  />
-                ) : undefined
-              }
+              emptyStateMessage={emptyStateMessage}
               onRunQuery={runQuery}
               onCancelQuery={cancelQuery}
             />
