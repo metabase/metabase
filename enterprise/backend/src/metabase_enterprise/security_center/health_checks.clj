@@ -9,11 +9,9 @@
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
-   [metabase-enterprise.security-center.db :as security-center.db]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.config.core :as config]
-   [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.security-center.schema :as security-center.schema]
    [metabase.session.core :as session]
@@ -234,37 +232,6 @@
                                        (tru "2FA is required")
                                        (tru "2FA is not required"))])})
 
-(def ^:private all-users-permissions
-  {:id                :all-users-permissions
-   :severity          :medium
-   :title             (deferred-tru "All Users should have limited permissions")
-   :description       (deferred-tru "Everyone who signs in gets the permissions of All Users.")
-   :remediation       (deferred-tru "Remove Curate on Our analytics and query access to every database from All Users.")
-   :docs-page         "permissions/introduction"
-   :docs-anchor       "key-points-regarding-permissions"
-   :requires-restart? false
-   :applicable?       (constantly true)
-   :run               (fn []
-                        (let [{group-id :id, group-name :name} (perms/all-users-group)
-                              root-permission (get-in (perms/graph nil #{:root} #{group-id}) [:groups group-id :root])
-                              databases       (security-center.db/group-queryable-databases group-id)]
-                          (into [(assoc (pass-or-fail (not= :write root-permission)
-                                                      (tru "All Users can''t curate Our analytics")
-                                                      (tru "All Users can curate Our analytics"))
-                                        :entity_type :collection
-                                        :entity_id   "root"
-                                        :entity_name (tru "Our analytics"))]
-                                (if (empty? databases)
-                                  [(assoc (item :pass (tru "All Users can''t query any database"))
-                                          :entity_type :group
-                                          :entity_id   group-id
-                                          :entity_name group-name)]
-                                  (for [{db-id :id, db-name :name} databases]
-                                    (assoc (item :fail (tru "All Users can query {0}" db-name))
-                                           :entity_type :database
-                                           :entity_id   db-id
-                                           :entity_name db-name))))))})
-
 (mr/def ::major-version-support
   "One entry of the version feed's `major_version_support`, as far as the supported-version check reads it. Open, so a
   new feed key does not break the check."
@@ -339,7 +306,6 @@
     :sso-login                 sso-login
     :scim-provisioning         scim-provisioning
     :mfa-required              mfa-required
-    :all-users-permissions     all-users-permissions
     :supported-version         supported-version}))
 
 (defn all-checks
