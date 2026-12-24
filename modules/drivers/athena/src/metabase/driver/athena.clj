@@ -128,7 +128,7 @@
        (dissoc details
                ;; Remove 2.x jdbc driver version options from details.
                ;; They are mapped to appropriate 3.x keys on preceding lines
-               :db :dbname :catalog :region :access_key :secret_key :s3_staging_dir :workgroup :hostname))
+               :db :dbname :sync_database :catalog :region :access_key :secret_key :s3_staging_dir :workgroup :hostname))
       (sql-jdbc.common/handle-additional-options details, :seperator-style :semicolon)))
 
 (defmethod sql-jdbc.conn/data-source-name :athena
@@ -764,28 +764,38 @@
     (set (cond->> (jdbc/metadata-result rs)
            catalog (filter #(= (:table_catalog %) catalog))))))
 
+(defn- tables-for-configured-schema
+  "Tables in one Glue database. Throws if that database has no tables and schema listing fails."
+  [metadata schema catalog dbname]
+  (let [tables (tables-in-schema metadata schema catalog dbname)]
+    ;; For some metastore failures, `.getTables` returns no rows but `.getSchemas` throws. Without the exception,
+    ;; sync would deactivate every table.
+    (when (empty? tables)
+      (list-schemas metadata catalog))
+    tables))
+
 (defn- fast-active-tables
   "Required because we're calling our own custom private get-tables method to support Athena."
-  [driver ^DatabaseMetaData metadata {:keys [catalog dbname]}]
+  [driver ^DatabaseMetaData metadata {:keys [catalog dbname sync_database]}]
   ;; TODO: Catch errors here so a single exception doesn't fail the entire schema
   ;; Also we're creating a set here, so even if we set "ProxyAPI", we'll miss dupe database names
   (cond
-    (empty? dbname)
+    ;; Specific database wins: it scopes the connection and stores tables with no schema.
+    (seq dbname)
+    (if (contains? (sql-jdbc.sync/excluded-schemas driver) dbname)
+      #{}
+      (tables-for-configured-schema metadata dbname catalog dbname))
+
+    ;; Sync only this database: skip catalog listing, and keep schema names so saved questions keep working.
+    (seq sync_database)
+    (if (contains? (sql-jdbc.sync/excluded-schemas driver) sync_database)
+      #{}
+      (tables-for-configured-schema metadata sync_database catalog nil))
+
+    :else
     (into #{}
           (mapcat #(tables-in-schema metadata (:table_schem %) (:table_catalog %) dbname))
-          (set/difference (list-schemas metadata catalog) (sql-jdbc.sync/excluded-schemas driver)))
-
-    (contains? (sql-jdbc.sync/excluded-schemas driver) dbname)
-    #{}
-
-    ;; The connection already names the Glue database. Listing schemas would scan the whole catalog.
-    :else
-    (let [tables (tables-in-schema metadata dbname catalog dbname)]
-      ;; For some metastore failures, `.getTables` returns no rows but `.getSchemas` throws. Without the exception,
-      ;; sync would deactivate every table.
-      (when (empty? tables)
-        (list-schemas metadata catalog))
-      tables)))
+          (set/difference (list-schemas metadata catalog) (sql-jdbc.sync/excluded-schemas driver)))))
 
 (defmethod driver/describe-database* :athena
   [driver database]
@@ -797,7 +807,8 @@
      (let [metadata (.getMetaData conn)
            details  (driver.conn/effective-details database)
            details  (cond-> details
-                      (and (not (str/blank? (:dbname details)))
+                      (and (or (seq (:dbname details))
+                               (seq (:sync_database details)))
                            (str/blank? (:catalog details)))
                       (assoc :catalog (.getCatalog conn)))]
        {:tables (fast-active-tables driver metadata details)}))))
