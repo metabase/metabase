@@ -22,6 +22,7 @@ import { getSettings, useSetting } from "metabase/settings";
 import { Icon, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { modelToUrl } from "metabase/urls";
+import { getBasename } from "metabase/utils/basename";
 import type { SearchQuery } from "metabase/utils/browser";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import { getName } from "metabase/utils/name";
@@ -274,6 +275,32 @@ export const useCommandPalette = ({
 
   useRegisterActions(hasQuery ? settingsActions : [], [
     settingsActions,
+    hasQuery,
+  ]);
+
+  const apiDocsActions = useMemo<PaletteAction[]>(() => {
+    if (disabled) {
+      return [];
+    }
+
+    return [
+      {
+        id: "navigate-api-docs",
+        name: t`API documentation`,
+        keywords: "api, openapi, rest, endpoint",
+        icon: "reference",
+        perform: () => {},
+        section: "basic",
+        extra: {
+          // An absolute URL, because the backend serves this page, not the app's router.
+          href: new URL(`${getBasename()}/api/docs/`, location.origin).href,
+        },
+      },
+    ];
+  }, [disabled]);
+
+  useRegisterActions(hasQuery ? apiDocsActions : [], [
+    apiDocsActions,
     hasQuery,
   ]);
 

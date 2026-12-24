@@ -327,6 +327,30 @@ describe("PaletteResults", () => {
     expect(screen.queryByText("Settings - Setup")).not.toBeInTheDocument();
   });
 
+  it("should not show a documentation search section", async () => {
+    setup({ query: "kittens" });
+    await waitForSearchToSettle();
+    expect(
+      screen.queryByText("Metabase documentation"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Search Metabase's docs/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should provide a link to the instance's API documentation", async () => {
+    setup({ query: "api" });
+    const link = await screen.findByRole("link", { name: "API documentation" });
+    expect(link).toHaveAttribute("href", "http://localhost/api/docs/");
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
+  it("should not show the API documentation link when there is no search query", async () => {
+    setup();
+    expect(await screen.findByText("Recents")).toBeInTheDocument();
+    expect(screen.queryByText("API documentation")).not.toBeInTheDocument();
+  });
+
   it("should provide a link to MCP settings for admins", async () => {
     setup({ query: "mcp", isAdmin: true });
     expect(
