@@ -35,6 +35,26 @@ export function getRequiredFilterViolation(
 }
 
 /**
+ * Whether `filter` is the sole filter satisfying `definition`'s required
+ * filter rule, so removing it would violate the rule.
+ */
+export function isLockedRequiredFilter(
+  definition: MetricDefinition,
+  filter: LibMetric.FilterClause,
+): boolean {
+  if (
+    !LibMetric.sourceMeasureHasRequiredFilter(definition) ||
+    getRequiredFilterViolation(definition) !== null
+  ) {
+    return false;
+  }
+  return (
+    getRequiredFilterViolation(LibMetric.removeClause(definition, filter)) !==
+    null
+  );
+}
+
+/**
  * Adds `filter`, a filter of `query` on `column`, to `definition`. Null when the
  * viewer cannot express it.
  */
