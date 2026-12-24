@@ -1,10 +1,12 @@
 import type { CallLog } from "fetch-mock";
 
+import { getFirstStageFilters } from "__support__/server-mocks";
 import { Nav } from "metabase/detail-view/components";
 import { useSelector } from "metabase/redux";
 import { getDetailViewState } from "metabase/selectors/app";
 import { Box } from "metabase/ui";
 import type { FieldId } from "metabase-types/api";
+import { isUnknownArray } from "metabase-types/guards";
 
 /** Renders the detail view breadcrumbs that the app bar shows for the current page. */
 export const DetailViewNav = () => {
@@ -35,34 +37,6 @@ export function getPkFilterValue(call: CallLog, pkFieldId: FieldId): unknown {
   return pkFilter?.[3];
 }
 
-/** The first-stage filters of an ad-hoc query request body. */
-export function getFirstStageFilters(query: unknown): unknown[] {
-  if (
-    typeof query !== "object" ||
-    query === null ||
-    !("stages" in query) ||
-    !isUnknownArray(query.stages)
-  ) {
-    return [];
-  }
-
-  const [stage] = query.stages;
-  if (
-    typeof stage !== "object" ||
-    stage === null ||
-    !("filters" in stage) ||
-    !isUnknownArray(stage.filters)
-  ) {
-    return [];
-  }
-
-  return stage.filters;
-}
-
 function isFieldRef(ref: unknown, fieldId: FieldId): boolean {
   return isUnknownArray(ref) && ref[0] === "field" && ref[2] === fieldId;
-}
-
-function isUnknownArray(value: unknown): value is unknown[] {
-  return Array.isArray(value);
 }
