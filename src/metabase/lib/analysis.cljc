@@ -288,8 +288,11 @@
   (let [raw (-> breakout (lib/with-temporal-bucket nil) (lib/with-binning nil))
         window (lib/window (lib/first-value raw)
                            {:partition-by [(lib/ref person-column)]
-                            :order-by [[(lib/is-null (lib/fresh-uuids raw)) :asc]
-                                       [(lib/ref timestamp-column) :asc]]})]
+                            ;; Not a bare `is-null`: SQL Server and Oracle can't sort by a condition.
+                            :order-by [[(lib/case [[(lib/is-null (lib/fresh-uuids raw)) 1]] 0) :asc]
+                                       [(lib/ref timestamp-column) :asc]]
+                            ;; Redshift has no default frame for an ordered window.
+                            :frame {:type :rows, :start :unbounded-preceding, :end :current-row}})]
     (-> query
         (lib/expression "breakout" window)
         (lib/append-stage))))
