@@ -184,7 +184,7 @@ describe("HealthChecksPage", () => {
       screen.queryByText("All health checks pass"),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Refresh/ }),
+      screen.queryByRole("button", { name: "sync icon Refresh" }),
     ).not.toBeInTheDocument();
   });
 
@@ -531,7 +531,9 @@ describe("HealthChecksPage", () => {
     ]);
     await setup({ checks: [FAILING_CHECK, PASSING_CHECK] });
 
-    await userEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    );
 
     expect(
       await screen.findByText("All health checks pass"),
@@ -548,10 +550,14 @@ describe("HealthChecksPage", () => {
     setupRecheckHealthChecksEndpoint([FAILING_CHECK], { refreshing: true });
     await setup({ checks: [FAILING_CHECK] });
 
-    await userEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    );
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Refresh/ })).toBeDisabled(),
+      expect(
+        screen.getByRole("button", { name: "sync icon Refresh" }),
+      ).toBeDisabled(),
     );
     expect(screen.getByText("0 of 1 health checks pass")).toBeInTheDocument();
 
@@ -561,13 +567,17 @@ describe("HealthChecksPage", () => {
     expect(
       await screen.findByText("All health checks pass"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Refresh/ })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    ).toBeEnabled();
   });
 
   it("shows a refresh that is already running when the page opens", async () => {
     await setup({ checks: [FAILING_CHECK], refreshing: true });
 
-    expect(screen.getByRole("button", { name: /Refresh/ })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    ).toBeDisabled();
   });
 
   it("tracks the refresh click", async () => {
@@ -575,11 +585,15 @@ describe("HealthChecksPage", () => {
     setupRecheckHealthChecksEndpoint([FAILING_CHECK]);
     await setup({ checks: [FAILING_CHECK] });
 
-    await userEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    );
 
     expect(track).toHaveBeenCalledTimes(1);
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Refresh/ })).toBeEnabled(),
+      expect(
+        screen.getByRole("button", { name: "sync icon Refresh" }),
+      ).toBeEnabled(),
     );
   });
 
@@ -587,7 +601,9 @@ describe("HealthChecksPage", () => {
     setupRecheckHealthChecksErrorEndpoint();
     await setup({ checks: [FAILING_CHECK] });
 
-    await userEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "sync icon Refresh" }),
+    );
 
     expect(
       await screen.findByText(
@@ -613,7 +629,7 @@ describe("HealthChecksPage", () => {
 
     expect(screen.getByText("An error occurred")).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Refresh/ }),
+      screen.queryByRole("button", { name: "sync icon Refresh" }),
     ).not.toBeInTheDocument();
   });
 
@@ -647,7 +663,7 @@ describe("HealthChecksPage", () => {
       });
 
       expect(
-        screen.queryByRole("button", { name: /Refresh/ }),
+        screen.queryByRole("button", { name: "sync icon Refresh" }),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByRole("link", { name: "Open settings" }),

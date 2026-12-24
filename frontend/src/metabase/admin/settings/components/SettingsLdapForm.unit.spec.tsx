@@ -259,7 +259,7 @@ describe("SettingsLdapForm", () => {
   });
 
   it("can remove a nullable field", async () => {
-    await setupConfigured({ settingValues: ATTRS });
+    await setup({ settingValues: ATTRS });
 
     await userEvent.clear(
       await screen.findByLabelText(/First name attribute key/),
