@@ -20,7 +20,7 @@ interface MetricsFilterPillPopoverProps {
   metricName?: string;
   metricCount?: number;
   onUpdate: (newFilter: LibMetric.FilterClause) => void;
-  onRemove: () => void;
+  onRemove?: () => void;
 }
 
 export function MetricsFilterPillPopover({
@@ -47,6 +47,9 @@ export function MetricsFilterPillPopover({
   };
 
   const handleRemove = () => {
+    if (!onRemove) {
+      return;
+    }
     onRemove();
     trackMetricsViewerFilterRemoved("metric_filter");
     setIsOpened(false);
@@ -64,7 +67,7 @@ export function MetricsFilterPillPopover({
           colors={colors}
           fallbackIcon={icon}
           onClick={() => setIsOpened((prev) => !prev)}
-          onRemoveClick={handleRemove}
+          onRemoveClick={onRemove ? handleRemove : undefined}
         >
           <Flex align="center" gap="xxs">
             {metricName && (

@@ -9,6 +9,9 @@ import {
   getDimensionBreakoutLabel,
   getProjectionInfo,
 } from "metabase/metrics-viewer/utils";
+import { getDefinitionSources } from "metabase/metrics-viewer/utils/definition-sources";
+import { findSourceSlot } from "metabase/metrics-viewer/utils/metric-slots";
+import { getRequiredFilterViolation } from "metabase/metrics-viewer/utils/required-filter";
 import { Box, Button, Flex, Icon } from "metabase/ui";
 import type { DimensionMetadata, MetricDefinition } from "metabase-lib/metric";
 import type { TemporalUnit } from "metabase-types/api";
@@ -46,7 +49,9 @@ export function ControlsContent(props: ControlsContentProps) {
     activeDimensionBreakout: dimensionBreakout,
     availableDimensions,
     definitions,
+    formulaEntities,
     metricSlots,
+    modifiedDefinitionsBySlotIndex,
     sourceOrder,
     openSidebar,
     updateActiveDimensionBreakout,
@@ -109,6 +114,29 @@ export function ControlsContent(props: ControlsContentProps) {
       ? getDimensionBreakoutLabel(dimensionBreakout, definitions, metricSlots)
       : null) ?? t`Select column`;
   const dimensionFilter = dimensionBreakout?.projectionConfig.dimensionFilter;
+  const canClearDimensionFilter = useMemo(() => {
+    if (!dimensionFilter) {
+      return true;
+    }
+    return !getDefinitionSources(formulaEntities, definitions).some(
+      (source) => {
+        const slot = findSourceSlot(metricSlots, source);
+        const modifiedDefinition =
+          slot && modifiedDefinitionsBySlotIndex.get(slot.slotIndex);
+        return (
+          modifiedDefinition !== undefined &&
+          getRequiredFilterViolation(modifiedDefinition) === null &&
+          getRequiredFilterViolation(source.definition) !== null
+        );
+      },
+    );
+  }, [
+    dimensionFilter,
+    formulaEntities,
+    definitions,
+    metricSlots,
+    modifiedDefinitionsBySlotIndex,
+  ]);
 
   return (
     <Box className={S.centerControlsContent}>
@@ -146,6 +174,7 @@ export function ControlsContent(props: ControlsContentProps) {
                     filterDimension={projectionInfo.filterDimension}
                     dimensionFilter={dimensionFilter}
                     allFilterDimensions={allFilterDimensions}
+                    allowClear={canClearDimensionFilter}
                     onChange={handleDimensionFilterChange}
                   />
                 </Box>
