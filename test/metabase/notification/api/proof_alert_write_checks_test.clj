@@ -1,6 +1,8 @@
 (ns metabase.notification.api.proof-alert-write-checks-test
-  "Checks that every alert write path should make, and that some paths skip today. Each test asserts the
-  check, so it fails until the path makes it."
+  "Checks that every write path of an alert should make: `POST /api/notification`, `PUT /api/notification/:id`,
+  `POST /api/notification/send`, `POST /api/notification/admin/bulk`, and Metabot `create_alert`. Each test asserts the
+  check, so it fails on a path that does not make it. The last two tests do the same for the new creator of a dashboard
+  subscription."
   (:require
    [clojure.test :refer :all]
    [metabase.api-scope.core :as api-scope]
@@ -51,7 +53,7 @@
   [card-id]
   (t2/count :model/NotificationCard :card_id card-id))
 
-(defmacro ^:private with-no-delivery
+(defmacro ^{:private true :clj-kondo/lint-as 'clojure.core/fn} with-no-delivery
   "Run `body` with sending replaced by a stub that counts calls into the atom bound to `sends`."
   [[sends] & body]
   `(let [~sends (atom 0)]
@@ -77,7 +79,7 @@
 ;;; ------------------------------------------- template write on /send -------------------------------------------
 
 (deftest send-unsaved-requires-template-write-permission-test
-  (testing "POST /api/notification/send needs ChannelTemplate write for a template, as create and update do (SEC-1243 finding 20)"
+  (testing "POST /api/notification/send needs ChannelTemplate write for a template, as create and update do"
     (mt/with-premium-features #{}
       (mt/with-temp [:model/Card            {card-id :id}  {:collection_id (personal-collection-id :rasta)}
                      :model/ChannelTemplate {tmpl-id :id}  notification.tu/channel-template-email-with-handlebars-body]
@@ -217,7 +219,7 @@
 ;;; --------------------------------------------------- recipients -------------------------------------------------
 
 (deftest raw-email-recipient-must-be-an-email-address-test
-  (testing "An email handler's raw-value recipient must be an email address, as MCP and the pulse API require"
+  (testing "An email handler's raw-value recipient must be an email address"
     (mt/with-model-cleanup [:model/Notification]
       (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id :rasta)}]
         (testing "POST /api/notification"
@@ -316,7 +318,7 @@
             (change! 200 admin-id)
             (is (= admin-id (creator)))))))))
 
-;;; ----------------------------------- proof on master: tests added after the early commits -----------------------------------
+;;; ------------------------------------- the same checks on the other paths ---------------------------------------
 
 (deftest send-unsaved-channel-type-must-match-channel-test
   (testing "POST /api/notification/send refuses a handler whose channel_type does not match the type of the channel its

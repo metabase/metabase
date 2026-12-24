@@ -75,7 +75,7 @@
 (defn- channel-types [id]
   (t2/select-fn-set :channel_type :model/NotificationHandler :notification_id id))
 
-(defn- do-with-dashboard
+(defn- do-with-dashboard!
   "Call `f` with `:dash-id`, `:card-id` and `:dashcard-id` of a dashboard in the root collection that holds one card (a
   count of venues), and `:id`, an email subscription to it that Rasta created with herself as the only recipient."
   [f]
@@ -99,7 +99,7 @@
 
 (deftest non-admin-cannot-attach-webhook-test
   (testing "A non-admin cannot add an admin-configured webhook to a dashboard subscription"
-    (do-with-dashboard
+    (do-with-dashboard!
      (fn [{:keys [dash-id id] :as ids}]
        (mt/with-temp [:model/Channel {webhook-id :id} {:type    :channel/http
                                                        :details {:url "https://example.com/hook" :auth-method :none}}]
@@ -126,7 +126,7 @@
 
 (deftest invalid-schedule-is-a-400-test
   (testing "A schedule that is missing a part, or is missing altogether, is a 400 and not a 500"
-    (do-with-dashboard
+    (do-with-dashboard!
      (fn [{:keys [dash-id id] :as ids}]
        (let [body   (subscription-body ids [(email-handler (user-recipient :rasta))])
              before (subscription-count dash-id)]
@@ -152,7 +152,7 @@
   (testing "Without `dashboard-subscription-filters`, the send path ignores a subscription's `parameters`, so a write
             that sets them is refused with a 400, as MCP `subscription_write` refuses it"
     (mt/with-premium-features #{}
-      (do-with-dashboard
+      (do-with-dashboard!
        (fn [{:keys [dash-id id] :as ids}]
          (let [body   (assoc-in (subscription-body ids [(email-handler (user-recipient :rasta))])
                                 [:payload :parameters] [known-parameter])
@@ -171,7 +171,7 @@
 (deftest empty-recipient-list-is-refused-test
   (testing "An email handler with no recipients delivers to nobody; it is refused with a 400, as MCP
             `subscription_write` refuses an empty recipient list"
-    (do-with-dashboard
+    (do-with-dashboard!
      (fn [{:keys [dash-id id] :as ids}]
        (let [body   (subscription-body ids [(email-handler)])
              before (subscription-count dash-id)]
@@ -188,7 +188,7 @@
 (deftest channel-must-be-of-its-channel-type-test
   (testing "A handler of a subscription names a channel of its own type, on create, update and the test send. An admin
             makes the requests, so the right to write channels is not the cause."
-    (do-with-dashboard
+    (do-with-dashboard!
      (fn [{:keys [dash-id id] :as ids}]
        (mt/with-temp [:model/Channel {slack-id :id}   {:type :channel/slack :details {:url "https://example.com"}}
                       :model/Channel {webhook-id :id} {:type    :channel/http
@@ -221,11 +221,11 @@
                 :channel/slack (and (= :notification-recipient/raw-value type) (not (u/email? (:value details))))))
             (t2/select :model/NotificationRecipient :notification_handler_id handler-id))))
 
-(defn- do-with-slack-subscription
-  "Call `f` with the ids of [[do-with-dashboard]], where `:id` is a subscription of Rasta's that posts to #general, and
+(defn- do-with-slack-subscription!
+  "Call `f` with the ids of [[do-with-dashboard!]], where `:id` is a subscription of Rasta's that posts to #general, and
   `:handler`, its handler as Rasta reads it."
   [f]
-  (do-with-dashboard
+  (do-with-dashboard!
    (fn [ids]
      (let [{:keys [status body]} (create! :rasta (subscription-body ids [{:channel_type "channel/slack"
                                                                           :recipients   [(raw-recipient "#general")]}]))
@@ -239,7 +239,7 @@
 (deftest update-leaves-no-handler-whose-type-disagrees-with-its-recipients-test
   (testing "PUT /api/notification/:id that names a Slack handler's id with `channel_type \"channel/email\"` and email
             recipients either is refused or leaves an email handler; it stores no email addresses on a Slack handler"
-    (do-with-slack-subscription
+    (do-with-slack-subscription!
      (fn [{:keys [id handler]}]
        (testing "control: an update of the Slack handler as a Slack handler is accepted"
          (is (= 200 (:status (update! :rasta id #(assoc-in % [:subscriptions 0 :cron_schedule] "0 0 10 * * ? *"))))))
@@ -257,7 +257,7 @@
                             "the recipients are left out"                 #(-> % (dissoc :recipients)
                                                                                (assoc :channel_type "channel/email"))}]
       (testing label
-        (do-with-slack-subscription
+        (do-with-slack-subscription!
          (fn [{:keys [id handler]}]
            (let [{:keys [status]} (update! :rasta id #(assoc % :handlers [(change handler)]))]
              (testing (str "the request answered " status "; the handlers' types and recipients agree")

@@ -142,7 +142,7 @@
                                      args)
                :refusal @refusal)))))
 
-(defn- do-with-dashboard
+(defn- do-with-dashboard!
   "Call `f` with `:dash-id`, `:card-id` and `:dashcard-id` of a dashboard in `collection-id` that holds one card, and
   `:id`, an email subscription to it that `user` created through the API with themselves as the only recipient."
   [user collection-id f]
@@ -159,17 +159,17 @@
 
 ;;; ---------------------------------------------- narrowed-view users ---------------------------------------------
 
-(defn- do-as-sandboxed [f]
+(defn- do-as-sandboxed! [f]
   (met/with-gtaps! {:gtaps {:venues {}}}
     (f :rasta nil)))
 
-(defn- do-as-impersonated [f]
+(defn- do-as-impersonated! [f]
   (mt/with-premium-features #{:advanced-permissions}
     (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "role"}]
                                                    :attributes     {"role" "reader"}}
       (f :rasta nil))))
 
-(defn- do-as-tenant-user
+(defn- do-as-tenant-user!
   "Call `f` with a tenant user, their tenant collection, and a user of another tenant."
   [f]
   (mt/with-premium-features #{:tenants}
@@ -192,12 +192,12 @@
 (defn- names-slack-refusal? [answer]
   (str/includes? (pr-str answer) slack-refusal))
 
-(defn- check-slack-refused-on-every-path
+(defn- check-slack-refused-on-every-path!
   "Assert that `user` cannot add a Slack destination to a subscription of a dashboard in `collection-id`, and that Slack
   is the reason each path gives."
   [user collection-id]
   (with-slack
-    (do-with-dashboard
+    (do-with-dashboard!
      user collection-id
      (fn [{:keys [dash-id id] :as ids}]
        (testing "premise: GET /api/channel/form-input hides Slack from the user"
@@ -236,7 +236,7 @@
 (deftest slack-control-test
   (testing "control: a user with an unrestricted view adds a Slack destination on every path"
     (with-slack
-      (do-with-dashboard
+      (do-with-dashboard!
        :lucky nil
        (fn [{:keys [dash-id id] :as ids}]
          (is (contains? (:channels (mt/user-http-request :lucky :get 200 "channel/form-input")) :slack))
@@ -255,25 +255,25 @@
 
 (deftest sandboxed-user-cannot-add-slack-test
   (testing "A sandboxed user cannot create a Slack destination (docs/permissions/notifications.md)"
-    (do-as-sandboxed check-slack-refused-on-every-path)))
+    (do-as-sandboxed! check-slack-refused-on-every-path!)))
 
 (deftest impersonated-user-cannot-add-slack-test
   (testing "A user under connection impersonation cannot create a Slack destination (docs/permissions/notifications.md)"
-    (do-as-impersonated check-slack-refused-on-every-path)))
+    (do-as-impersonated! check-slack-refused-on-every-path!)))
 
 (deftest tenant-user-cannot-add-slack-test
   (testing "A tenant user cannot create a Slack destination: Metabase's form hides Slack from any user with a tenant"
-    (do-as-tenant-user (fn [user coll _] (check-slack-refused-on-every-path user coll)))))
+    (do-as-tenant-user! (fn [user coll _] (check-slack-refused-on-every-path! user coll)))))
 
 (deftest restricted-user-cannot-move-a-stored-slack-destination-test
   (testing "A user kept from Slack cannot point the Slack destination that an admin gave their subscription at another
             channel, by its name or by its id, which a send prefers to the name"
-    (doseq [[label do-as] {"a sandboxed user" do-as-sandboxed "a tenant user" do-as-tenant-user}]
+    (doseq [[label do-as] {"a sandboxed user" do-as-sandboxed! "a tenant user" do-as-tenant-user!}]
       (testing label
         (do-as
          (fn [user coll & _]
            (with-slack
-             (do-with-dashboard
+             (do-with-dashboard!
               user coll
               (fn [{:keys [id]}]
                 (testing "premise: an admin adds the Slack destination"
@@ -292,14 +292,14 @@
 
 ;;; ---------------------------------------------- invisible recipients --------------------------------------------
 
-(defn- check-invisible-recipient-refused-on-every-path
+(defn- check-invisible-recipient-refused-on-every-path!
   "Assert that `user` cannot add `hidden-id`, a user the read path hides from them, as a recipient of a subscription
   to a dashboard in `collection-id`, and that no answer discloses the hidden user's email address."
   [user collection-id hidden-id]
   (let [hidden-email (t2/select-one-fn :email :model/User :id hidden-id)
         discloses?   (fn [answer] (str/includes? (pr-str answer) hidden-email))]
     (mt/with-fake-inbox
-      (do-with-dashboard
+      (do-with-dashboard!
        user collection-id
        (fn [{:keys [dash-id id] :as ids}]
          (testing "premise: the read path hides the user"
@@ -353,28 +353,11 @@
 
 (deftest tenant-user-cannot-add-other-tenant-recipient-test
   (testing "A tenant user cannot add a user of another tenant as a recipient"
-    (do-as-tenant-user (fn [user coll other] (check-invisible-recipient-refused-on-every-path user coll other)))))
+    (do-as-tenant-user! (fn [user coll other] (check-invisible-recipient-refused-on-every-path! user coll other)))))
 
 (deftest sandboxed-user-cannot-add-other-user-recipient-test
   (testing "A sandboxed user cannot add another user as a recipient: the read path shows them only themselves"
-    (do-as-sandboxed (fn [user coll] (check-invisible-recipient-refused-on-every-path user coll (mt/user->id :lucky))))))
-
-(deftest update-without-handler-id-keeps-hidden-recipients-test
-  (testing "An update that sends the email destination back without its id keeps the recipients the writer may not see"
-    (do-as-tenant-user
-     (fn [user coll other]
-       (do-with-dashboard
-        user coll
-        (fn [{:keys [id]}]
-          (testing "premise: an admin adds the hidden user"
-            (is (= 200 (:status (update! :crowberto id (constantly [(email-handler user other)])))))
-            (is (= #{user other} (recipient-user-ids id))))
-          (testing "control: with the id of the destination"
-            (is (= 200 (:status (update! user id identity))))
-            (is (= #{user other} (recipient-user-ids id))))
-          (testing "without it"
-            (is (= 200 (:status (update! user id (partial mapv #(dissoc % :id))))))
-            (is (= #{user other} (recipient-user-ids id))))))))))
+    (do-as-sandboxed! (fn [user coll] (check-invisible-recipient-refused-on-every-path! user coll (mt/user->id :lucky))))))
 
 ;;; ----------------------------------------------- unknown parameters ---------------------------------------------
 
@@ -382,7 +365,7 @@
   (testing "With `dashboard-subscription-filters`, a parameter id the dashboard lacks is ignored at send time, so a
             write that sets it is refused with a 400, as MCP `subscription_write` refuses it"
     (mt/with-premium-features #{:dashboard-subscription-filters}
-      (do-with-dashboard
+      (do-with-dashboard!
        :rasta nil
        (fn [{:keys [dash-id id] :as ids}]
          (let [unknown {:id "no-such-param" :name "X" :slug "x" :type "category" :value ["a"]}

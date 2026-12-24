@@ -1,8 +1,11 @@
 (ns metabase.notification.api.proof-group-recipient-test
-  "Only an admin may name a permissions group as a recipient of an alert, and a reader who is not an admin sees a group
-  recipient without its members."
+  "Only an admin may name a permissions group as a recipient of an alert, and a reader who is not an admin
+  sees a group recipient without its members."
   (:require
    [clojure.test :refer :all]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -65,6 +68,46 @@
               (is (not (contains? (member-emails answer) "crowberto@metabase.com"))))
             (testing "no alert is written"
               (is (= before (alert-count card-id))))))))))
+
+(defn- venues-count-query []
+  (let [mp (mt/metadata-provider)]
+    (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))))
+
+(deftest non-admin-cannot-add-a-group-recipient-by-update-or-send-test
+  (testing "A user who is not an admin is refused a permissions group as a recipient of an alert on update, and on the send
+            of an unsaved alert"
+    (mt/with-premium-features #{}
+      (mt/with-model-cleanup [:model/Notification]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-count-query)}]
+          (let [body       (alert-body card-id [(user-recipient :rasta)])
+                with-group (alert-body card-id [(user-recipient :rasta) (admin-group-recipient)])
+                create!    #(:id (mt/user-http-request % :post 200 "notification" body))
+                group-ids  (fn [id]
+                             (t2/select-fn-set :permissions_group_id :model/NotificationRecipient
+                                               :type :notification-recipient/group
+                                               :notification_handler_id [:in (t2/select-pks-set :model/NotificationHandler
+                                                                                                :notification_id id)]))
+                status     (fn [user method url body]
+                             (let [code (atom nil)]
+                               (notification.tu/with-captured-channel-send!
+                                 (reset! code (:status (mt/user-http-request-full-response user method url body))))
+                               @code))]
+            (testing "PUT /api/notification/:id"
+              (testing "control: an admin may add the group"
+                (let [id (create! :crowberto)]
+                  (is (= 200 (status :crowberto :put (str "notification/" id) with-group)))
+                  (is (= #{(:id (perms/admin-group))} (group-ids id)))))
+              (let [id (create! :rasta)]
+                (testing "control: the creator may write the alert"
+                  (is (= 200 (status :rasta :put (str "notification/" id) body))))
+                (is (= 403 (status :rasta :put (str "notification/" id) with-group)))
+                (testing "and no group is stored"
+                  (is (empty? (group-ids id))))))
+            (testing "POST /api/notification/send"
+              (testing "control: an admin may name the group, and the creator may send without it"
+                (is (= 200 (status :crowberto :post "notification/send" with-group)))
+                (is (= 200 (status :rasta :post "notification/send" body))))
+              (is (= 403 (status :rasta :post "notification/send" with-group))))))))))
 
 (deftest non-admin-reads-a-group-recipient-without-members-test
   (testing "GET /api/notification/:id and GET /api/notification: a reader who is not an admin sees the group, not its members"

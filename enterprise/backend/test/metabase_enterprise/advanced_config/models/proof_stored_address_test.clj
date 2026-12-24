@@ -21,7 +21,7 @@
   [value]
   {:type "notification-recipient/raw-value" :details {:value value}})
 
-(defmacro ^:private with-alert-to-an-address-the-list-later-excludes
+(defmacro ^{:private true :clj-kondo/lint-as 'clojure.core/fn} with-alert-to-an-address-the-list-later-excludes
   "Bind `id` to an alert that emails old@disallowed-domain.com, stored before the allow-list was narrowed to
   metabase.com, and run `body` with the narrowed list."
   [[id] & body]
@@ -72,7 +72,7 @@
   [id]
   (update (as-read id) :payload dissoc :id :dashboard))
 
-(defmacro ^:private with-subscription-to-an-address-the-list-later-excludes
+(defmacro ^{:private true :clj-kondo/lint-as 'clojure.core/fn} with-subscription-to-an-address-the-list-later-excludes
   "[[with-alert-to-an-address-the-list-later-excludes]] for a dashboard subscription with a daily schedule."
   [[id] & body]
   `(notification.tu/with-dashboard-notification

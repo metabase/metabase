@@ -71,7 +71,7 @@
                                channel.settings/slack-cached-channels-and-usernames (constantly fake-slack-channels)]
      ~@body))
 
-(defmacro ^:private with-no-delivery
+(defmacro ^{:private true :clj-kondo/lint-as 'clojure.core/fn} with-no-delivery
   [[sends] & body]
   `(let [~sends (atom 0)]
      (mt/with-dynamic-fn-redefs [notification/send-notification! (fn [& _#] (swap! ~sends inc) {:status :sent})]
@@ -164,7 +164,7 @@
               (is (true? (perms/sandboxed-or-impersonated-user?))))
             (check-every-path-refuses-slack! (mt/user->id :rasta) card-id)))))))
 
-(defmacro ^:private with-two-tenants
+(defmacro ^{:private true :clj-kondo/lint-as 'clojure.core/fn} with-two-tenants
   "Two tenants, a user in each, and a card in tenant A's collection. Binds `ids` to
   `{:alice-id .. :bob-id .. :card-id ..}`; Alice is in tenant A, Bob in tenant B."
   [[ids] & body]
@@ -274,15 +274,15 @@
                                                            {:id other-id :email "other@internal.example"}
                                                            card-id)))))))
 
-;;; ----------------------------------- proof on master: tests added after the early commits -----------------------------------
+;;; -------------------------------------------------- alert reads -------------------------------------------------
 
 (defn- recipient-user-ids
   [notification]
   (set (keep :user_id (mapcat :recipients (:handlers notification)))))
 
 (deftest alert-reads-hide-recipients-the-reader-may-not-see-test
-  (testing "Alert reads show a non-admin only the user recipients the subscription rule lets them see: a user with no
-            tenant sees no tenant user"
+  (testing "Alert reads show a non-admin only the user recipients whom they may see: a user with no tenant sees no
+            tenant user"
     (mt/with-model-cleanup [:model/Notification]
       (with-two-tenants [{:keys [bob-id]}]
         (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id (mt/user->id :rasta))}]
@@ -323,8 +323,8 @@
      :text   (or (some-> error :message str) (-> result :content first :text))}))
 
 (deftest mcp-alert-read-hides-recipients-the-reader-may-not-see-test
-  (testing "MCP get_content shows a non-admin with no tenant only the alert recipients the subscription rule lets them
-            see, as GET /api/notification/:id does"
+  (testing "MCP get_content shows a non-admin with no tenant only the alert recipients whom they may see, as
+            GET /api/notification/:id does"
     (mt/with-model-cleanup [:model/Notification]
       (with-two-tenants [{:keys [bob-id]}]
         (mt/with-temp [:model/Card {card-id :id} {:collection_id (personal-collection-id (mt/user->id :rasta))}]
@@ -360,7 +360,8 @@
           (is (= before (slack-handler-count card-id))))))))
 
 (deftest restricted-users-cannot-move-an-alert-to-slack-through-mcp-test
-  (testing "MCP alert_write update refuses Slack to users the documentation and form_input keep from Slack"
+  (testing "MCP alert_write update refuses Slack to the users whom docs/permissions/notifications.md and
+            GET /api/channel/form-input keep from Slack"
     (mt/with-model-cleanup [:model/Notification]
       (testing "a user with row and column security"
         (met/with-gtaps! {:gtaps {:venues {}}}

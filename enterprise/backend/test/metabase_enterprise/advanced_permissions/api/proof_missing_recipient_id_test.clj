@@ -58,7 +58,7 @@
   [result _id]
   (select-keys result [:error?]))
 
-(defmacro ^:private with-tenant-user
+(defmacro ^{:private true :clj-kondo/lint-as 'clojure.core/fn} with-tenant-user
   "Bind `bob-id` to a user of a tenant, with the tenants feature on."
   [[bob-id] & body]
   `(mt/with-premium-features #{:tenants}

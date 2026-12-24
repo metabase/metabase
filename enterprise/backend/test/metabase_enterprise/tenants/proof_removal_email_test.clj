@@ -1,4 +1,4 @@
-(ns metabase-enterprise.notification.proof-removal-email-test
+(ns metabase-enterprise.tenants.proof-removal-email-test
   "The email \"Subscription to … removed\" does not name a recipient to a creator who may not see that recipient."
   (:require
    [clojure.string :as str]

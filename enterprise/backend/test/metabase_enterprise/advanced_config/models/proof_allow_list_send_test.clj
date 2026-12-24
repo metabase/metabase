@@ -21,7 +21,7 @@
   [captured]
   (->> captured :channel/email (mapcat :recipients) set))
 
-(defmacro ^:private with-alert-stored-before-the-list-narrowed
+(defmacro ^{:private true :clj-kondo/lint-as 'clojure.core/fn} with-alert-stored-before-the-list-narrowed
   "Bind `notification` to an alert with two email destinations: Rasta, ok@metabase.com and no@disallowed.com; and
   Crowberto. Bind `send-unnarrowed` to a function that runs a thunk with no allow-list. Run `body` with the
   allow-list narrowed to metabase.com after the rows were stored."
