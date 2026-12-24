@@ -648,7 +648,6 @@ function createCustomVizWrapper(
     return (
       <div
         ref={containerRef}
-        data-plugin-sandbox={plugin.id}
         style={{
           ...style,
           width: style?.width ?? "100%",

@@ -3,6 +3,7 @@ import type { WidgetMount } from "custom-viz";
 import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 
+import { checkNotNull } from "metabase/utils/types";
 import type { CustomVizSettingWidgetProps } from "metabase/viz-core";
 import { createMockCustomVizPluginRuntime } from "metabase-types/api/mocks";
 
@@ -96,7 +97,7 @@ function setup({
 }
 
 describe("CustomVizSettingWidget", () => {
-  it("calls mount once with the container element and initial props", () => {
+  it("calls mount once with the initial props", () => {
     const { getMountCalls } = setup({});
 
     expect(getMountCalls()).toBe(1);
@@ -141,5 +142,19 @@ describe("CustomVizSettingWidget", () => {
     await waitFor(() => {
       expect(getWidgetContainer()).toHaveAttribute("data-plugin-sandbox", "11");
     });
+  });
+
+  it("gives the plugin an element of its own, inside an element that is outside the sandbox", () => {
+    const { getWidgetContainer } = setup({ pluginId: 11 });
+
+    /* eslint-disable testing-library/no-node-access -- the element tree is what a plugin can walk */
+    const container = checkNotNull(getWidgetContainer());
+    const reactElement = checkNotNull(container.parentElement);
+    const getFiberKeys = (element: Element) =>
+      Object.keys(element).filter((key) => key.startsWith("__reactFiber$"));
+    expect(getFiberKeys(container)).toEqual([]);
+    expect(getFiberKeys(reactElement)).toHaveLength(1);
+    expect(reactElement.closest("[data-plugin-sandbox]")).toBeNull();
+    /* eslint-enable testing-library/no-node-access */
   });
 });
