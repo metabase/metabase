@@ -5,7 +5,8 @@
   and `:yaml`, `:resources` and `:entity`, the content of those files and the entity, which a document of a tree read
   from its files has and [[load-documents]] gives the others. A document of the app DB also has the `:row` `[model pk]`
   it is exported from, and a document of a tree, or one of the app DB after [[assoc-paths]], the `:path` of its YAML
-  file."
+  file. A document of a tree whose entity gets values from being in the repository has the `:blob-id` and `:yaml` of the
+  file that says so, so that it equals the document of the row loaded from it."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
@@ -148,6 +149,16 @@
                         (map (fn [[k doc] path] [k (assoc doc :path path)]) model-docs paths))))
             (remote-sync/exported-models)))))
 
+(defn- with-repository-entity
+  "`doc`, a loaded document of a tree with the key `[model ref]`, with the values that its entity gets from being in the
+  repository, and the `:blob-id` and `:yaml` of the file that has them."
+  [[model _ref] {:keys [entity] :as doc}]
+  (let [completed (remote-sync/repository-entity model entity)]
+    (if (= entity completed)
+      doc
+      (let [yaml (serialization/entity-yaml completed)]
+        (assoc doc :entity completed, :yaml yaml, :blob-id (serialization/blob-id yaml))))))
+
 (defn- read-documents
   "The loaded `[key document]` of each of the entity YAML files at `paths` of the tree whose file ids are `ids`, read
   from `repo`."
@@ -161,14 +172,14 @@
                        paths)
         contents (protocol/read-blobs repo (into [] (comp (mapcat (comp vals #(nth % 2))) (remove nil?)) parsed))]
     (mapv (fn [[path entity resource-blob-ids]]
-            (let [entity (serialization/read-resources entity #(some->> (get resource-blob-ids %) (get contents)))]
-              [(serialization/key-of entity)
-               {:path              path
-                :blob-id           (get ids path)
-                :resource-blob-ids resource-blob-ids
-                :yaml              (get yamls (get ids path))
-                :resources         (or (:serdes/resources entity) {})
-                :entity            entity}]))
+            (let [entity (serialization/read-resources entity #(some->> (get resource-blob-ids %) (get contents)))
+                  k      (serialization/key-of entity)]
+              [k (with-repository-entity k {:path              path
+                                            :blob-id           (get ids path)
+                                            :resource-blob-ids resource-blob-ids
+                                            :yaml              (get yamls (get ids path))
+                                            :resources         (or (:serdes/resources entity) {})
+                                            :entity            entity})]))
           parsed)))
 
 (defn- reused-document
