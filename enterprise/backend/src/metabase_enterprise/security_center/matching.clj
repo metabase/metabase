@@ -2,53 +2,21 @@
   "Advisory matching engine. Evaluates HoneySQL queries against the appdb
    and combines with version checks to determine match status."
   (:require
-   [clojure.string :as str]
    [metabase-enterprise.security-center.schema :as schema]
+   [metabase-enterprise.security-center.version :as version]
    [metabase.app-db.core :as mdb]
-   [metabase.config.core :as config]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.models.interface :as mi]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [next.jdbc.result-set :as rs]
-   [toucan2.core :as t2])
-  (:import
-   (org.semver4j Semver)))
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
-
-;;; ------------------------------------------------ Version Parsing ------------------------------------------------
 
 (def ^:private QueryResult
   "Result of executing a matching query: true (matched), false (no match), or :error."
   [:or :boolean [:= :error]])
-
-(mu/defn parse-version :- [:maybe [:fn #(instance? Semver %)]]
-  "Parse a version string like \"v1.55.3\" or \"1.63.21.1\" into a Semver instance.
-   Drops the leading 0/1 edition, and pads a missing patch segment.
-   Returns nil on failure."
-  [version-string :- [:maybe :string]]
-  (when-let [[_ version] (some->> version-string (re-matches #"^v?[01]\.(.*)$"))]
-    (try
-      (Semver/coerce (str/replace version #"^(\d+\.\d+)([^.]*)$" "$1.0$2"))
-      (catch Exception _
-        nil))))
-
-(defn- version-in-range?
-  "True if `version` is >= min and < fixed. A nil `version` (e.g. vLOCAL_DEV or
-   vUNKNOWN, which don't parse) is treated as not in any range."
-  [version {:keys [min fixed]}]
-  (when version
-    (let [^Semver min-v   (parse-version min)
-          ^Semver fixed-v (parse-version fixed)]
-      (and min-v fixed-v
-           (.isGreaterThanOrEqualTo ^Semver version min-v)
-           (.isLowerThan ^Semver version fixed-v)))))
-
-(defn- affected-by-version?
-  "True if `version` falls in any of the affected version ranges."
-  [version ranges]
-  (boolean (some #(version-in-range? version %) ranges)))
 
 ;;; ---------------------------------------------- Query Execution ------------------------------------------------
 
@@ -140,13 +108,13 @@
    appdb evidence now contradicts the prior ack — the acknowledgement is
    cleared so the next repeat-notification cycle picks it up."
   ([advisory]
-   (evaluate-advisory! advisory (parse-version (:tag config/mb-version-info))))
+   (evaluate-advisory! advisory (version/instance-version)))
   ([advisory instance-version]
-   (let [in-range? (affected-by-version? instance-version (:affected_versions advisory))
+   (let [in-range? (version/affected-by-version? instance-version (:affected_versions advisory))
          currently-unaffected (#{:resolved :not_affected} (:match_status advisory))]
      (when (or in-range? (not currently-unaffected))
        (let [match-status (evaluate-advisory in-range? (execute-matching-query! (:matching_query advisory)))
-             reactivated? (and (#{:active :error} match-status)
+             reactivated? (and (version/impacting-statuses match-status)
                                currently-unaffected
                                (some? (:acknowledged_at advisory)))]
          (t2/update! :model/SecurityAdvisory :id (:id advisory)
@@ -159,7 +127,7 @@
   "Re-evaluate every advisory, including acknowledged ones — an acked
    advisory may apply again if appdb state changes."
   []
-  (let [instance-version (parse-version (:tag config/mb-version-info))]
+  (let [instance-version (version/instance-version)]
     (->>
      (t2/reducible-select :model/SecurityAdvisory)
      (run! (fn [advisory]
@@ -168,5 +136,7 @@
                (catch Exception e
                  (log/warnf e "Error evaluating advisory %s" (:advisory_id advisory))
                  (t2/update! :model/SecurityAdvisory :id (:id advisory)
-                             {:match_status      :error
+                             {:match_status      (version/effective-match-status-or-stored
+                                                  (assoc advisory :match_status :error)
+                                                  instance-version)
                               :last_evaluated_at (mi/now)}))))))))
