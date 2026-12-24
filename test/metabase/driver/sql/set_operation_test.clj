@@ -232,6 +232,16 @@
 (defn- count-matches [re s]
   (count (re-seq re s)))
 
+(defn- join-on-ids
+  "`query` inner-joined with `joined` on the first column of each. Returns only the columns of `query`."
+  [query joined]
+  (lib/join query (-> (lib/join-clause joined
+                                       [(lib/= (first (lib/returned-columns query))
+                                               (first (lib/returned-columns joined)))]
+                                       :inner-join)
+                      (lib/with-join-alias "j")
+                      (lib/with-join-fields :none))))
+
 (deftest ^:parallel branches-read-ctes-run-test
   (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :set-operations/union-all :set-operations/union
                                                          :left-join]
@@ -242,15 +252,7 @@
           upper-a  (lib/wrap-as-cte (venue-ids-query mp 3) "A")
           b        (lib/wrap-as-cte a "b")
           c        (lib/wrap-as-cte b "c")
-          ids-with (fn [joined]
-                     ;; the first IDs that are in `joined` too
-                     (let [ids (venue-ids-query mp 6)]
-                       (lib/join ids (-> (lib/join-clause joined
-                                                          [(lib/= (first (lib/returned-columns ids))
-                                                                  (first (lib/returned-columns joined)))]
-                                                          :inner-join)
-                                         (lib/with-join-alias "j")
-                                         (lib/with-join-fields :none)))))]
+          ids-with #(join-on-ids (venue-ids-query mp 6) %)]
       (doseq [[label union expected-ids cte-count]
               [["a shared CTE"                  (lib/union-all [a a])                       [1 1 2 2 3 3] 2]
                ["different CTEs with one name"  (lib/union-all [a other-a])                 [1 1 2 2 3]   3]
@@ -273,16 +275,20 @@
   (testing "a join can read a chain of CTEs that it declares"
     (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :left-join], :+parent :sql})
       (let [mp     (mt/metadata-provider)
-            ids    (venue-ids-query mp 6)
             chain  (reduce lib/wrap-as-cte (venue-ids-query mp 4) ["a" "b" "c"])
-            joined (lib/join ids (-> (lib/join-clause chain
-                                                      [(lib/= (first (lib/returned-columns ids))
-                                                              (first (lib/returned-columns chain)))]
-                                                      :inner-join)
-                                     (lib/with-join-alias "j")
-                                     (lib/with-join-fields :none)))]
+            joined (join-on-ids (venue-ids-query mp 6) chain)]
         (is (= [1 2 3]
                (sort (map first (mt/formatted-rows [int] (qp/process-query joined))))))))))
+
+(deftest ^:parallel join-declares-cte-with-outer-name-run-test
+  (testing "a join can declare a CTE with the name of an outer CTE that another outer CTE reads"
+    (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes :left-join], :+parent :sql})
+      (let [mp     (mt/metadata-provider)
+            chain  (reduce lib/wrap-as-cte (venue-ids-query mp 5) ["a" "b"])
+            other  (lib/wrap-as-cte (venue-ids-query mp 3) "a")]
+        (doseq [[outer joined] [[chain other] [other chain]]]
+          (is (= [1 2]
+                 (sort (map first (mt/formatted-rows [int] (qp/process-query (join-on-ids outer joined))))))))))))
 
 (deftest ^:parallel compile-set-operation-cte-body-test
   (testing "a CTE whose body is a set-operation compiles — outer pipeline reads the CTE"

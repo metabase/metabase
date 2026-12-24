@@ -86,7 +86,8 @@
         (= (comparable x) (comparable y)))))
 
 (defn- distinct-ctes
-  "`ctes` without repetitions. A `:lib/uuid` identifies a CTE, so two with the same one have to be the same CTE."
+  "`ctes` without repetitions. CTEs with the same `:lib/uuid` must have the same body. The first of them is kept, with
+  its `:cte-name`."
   [ctes]
   (let [firsts    (into [] (m/distinct-by :lib/uuid) ctes)
         uuid->cte (m/index-by :lib/uuid firsts)]
@@ -101,11 +102,10 @@
   "`query-likes`, with fresh `:lib/uuid`s for each one that repeats a `:lib/uuid` of an earlier one."
   [query-likes]
   (second (reduce (fn [[taken acc] query-like]
-                    (let [query-like (cond-> query-like
-                                       (perf/some taken (lib.schema.util/collect-uuids query-like))
-                                       lib.util/fresh-uuids-preserving-aggregation-refs)]
-                      [(into taken (lib.schema.util/collect-uuids query-like))
-                       (conj acc query-like)]))
+                    (let [uuids (lib.schema.util/collect-uuids query-like)]
+                      [(into taken uuids)
+                       (conj acc (cond-> query-like
+                                   (perf/some taken uuids) lib.util/fresh-uuids-preserving-aggregation-refs))]))
                   [#{} []]
                   query-likes)))
 
@@ -130,10 +130,11 @@
 
 (mu/defn set-operation :- ::lib.schema/query
   "Build a set-operation query combining `branches` with `op` (`:union-all` or `:union`). Branches must share the
-  same `:database`, return the same number of columns, and agree on each column's `:effective-type`.
+  same `:database`, return the same number of columns, and agree on each column's `:effective-type`. If they declare
+  CTEs with the same `:lib/uuid`, those must have the same body.
 
   `:database` and `:lib/metadata` are stripped from each branch — the outer query owns them, like `wrap-as-cte` does
-  with CTE bodies. It also declares all the CTEs of the branches, each once. A branch or CTE body that repeats a
+  with CTE bodies. The result also declares all the CTEs of the branches, each once. A branch or CTE body that repeats a
   `:lib/uuid` of an earlier one, like a query used as a branch twice, gets fresh ones."
   [op       :- [:ref :metabase.lib.schema/set-operation.op]
    branches :- [:sequential {:min 1} [:ref ::lib.schema/query]]]

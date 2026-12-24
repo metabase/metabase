@@ -63,7 +63,7 @@
 
 (deftest ^:parallel with-source-cte-test
   (let [query   (reduce lib/wrap-as-cte (lib.tu/venues-query) ["a" "a" "b"])
-        [a]     (lib/ctes query)
+        [_ a]   (lib/ctes query)
         reads-a (assoc query :stages [{:lib/type :mbql.stage/mbql, :source-cte (:lib/uuid a)}])]
     (testing "reads from the given CTE and drops the later stages"
       (is (= reads-a

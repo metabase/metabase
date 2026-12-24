@@ -250,7 +250,13 @@
     (let [a         (lib/wrap-as-cte (venues) "a")
           changed-a (assoc-in a [:ctes 0 :query :stages 0 :limit] 3)]
       (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"(?i)same :lib/uuid"
-                            (lib/union-all [a changed-a]))))))
+                            (lib/union-all [a changed-a])))))
+  (testing "a CTE that has another name in a later branch keeps its first name"
+    ;; Not a supported use case: nothing in Lib renames a CTE. This only pins that the name can't cause a conflict.
+    (let [a       (lib/wrap-as-cte (venues) "a")
+          renamed (assoc-in a [:ctes 0 :cte-name] "b")]
+      (is (= ["a"]
+             (map :cte-name (lib/ctes (lib/union-all [a renamed]))))))))
 
 (deftest ^:parallel set-operation-refreshed-cte-test
   (testing "a CTE is still the same one after a set-operation gave its body fresh uuids"

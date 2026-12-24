@@ -419,7 +419,7 @@
                    [:ref ::lib.schema.join/join]
                    [:map [:alias {:optional true} [:ref ::lib.schema.join/alias]]]]]
   (let [all-ctes (into []
-                       ;; `join` may not be part of `outer-query`, and then both can have the same CTE.
+                       ;; Both can declare the same CTE while `join` is being built, before it is part of `outer-query`.
                        (m/distinct-by :lib/uuid)
                        (concat (:ctes outer-query) (:ctes join)))]
     (-> outer-query

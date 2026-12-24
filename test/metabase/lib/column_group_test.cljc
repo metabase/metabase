@@ -530,12 +530,13 @@
              (set (map #(:display-name (lib/display-info query %)) groups)))))))
 
 (deftest ^:parallel ctes-with-one-name-test
-  (testing "CTEs with the same name have separate groups"
-    (let [query  (reduce lib/wrap-as-cte (lib.tu/venues-query) ["a" "a"])
+  (testing "CTEs with the same name have separate groups, in the order of the columns"
+    ;; more than 8 groups, since smaller maps keep their order anyway
+    (let [query  (reduce lib/wrap-as-cte (lib.tu/venues-query) (repeat 10 "a"))
           cols   (map #(lib/returned-columns query %) (lib/ctes query))
           groups (lib/group-columns (apply concat cols))]
       (is (not (mr/explain [:sequential ::lib.column-group/column-group] groups)))
-      (is (= ["a" "a"]
+      (is (= (repeat 10 "a")
              (map #(:display-name (lib/display-info query %)) groups)))
-      (is (= (set cols)
-             (set (map lib/columns-group-columns groups)))))))
+      (is (= cols
+             (map lib/columns-group-columns groups))))))

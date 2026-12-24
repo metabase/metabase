@@ -54,7 +54,7 @@
 (mu/defn wrap-as-cte :- ::lib.schema/query
   "Return a new query whose stage 0 reads from `query` registered as a CTE named `cte-name`.
 
-  Pre-existing CTEs on `query` are carried forward on the result. The new CTE is the last of its [[ctes]]."
+  Pre-existing CTEs on `query` are carried forward on the result. The new CTE is the last of the result's [[ctes]]."
   [query    :- ::lib.schema/query
    cte-name :- :string]
   (let [cte-uuid (str (random-uuid))

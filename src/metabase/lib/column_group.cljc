@@ -24,7 +24,8 @@
    ;; the `:group-type/main` group includes all the columns from the source Table/Card/previous stage as well as ones
    ;; added in this stage.
    :group-type/main
-   ;; CTE columns a caller fetched via `(lib/returned-columns query cte)` grouped by CTE name.
+   ;; CTE columns a caller fetched via `(lib/returned-columns query cte)`, grouped by CTE. Several groups can have the
+   ;; same `:cte-name`.
    :group-type/cte
    ;; the other two group types are for various types of joins.
    :group-type/join.explicit
@@ -250,17 +251,23 @@
 
   Ordered to put own columns first, then explicit joins alphabetically by join alias, then implicit joins alphabetically
   by FK join alias + FK field name (which is used as the table name). So if the same FK is available multiple times,
-  they are ordered: own first, then alphabetically by the join alias for that FK."
+  they are ordered: own first, then alphabetically by the join alias for that FK.
+
+  Groups that these rules don't order, like ones for CTEs with the same name, are in the order of their first columns."
   [column-metadatas :- [:sequential ::lib.schema.metadata/column]]
   (let [fk-field-names (into {} (comp (filter :id)
                                       (map (juxt :id :name)))
-                             column-metadatas)]
-    (->> (group-by column-group-info column-metadatas)
-         (map (fn [[group-info columns]]
-                (assoc group-info
-                       :lib/type :metadata/column-group
-                       ::columns columns)))
-         (sort-by (partial column-group-ordering fk-field-names))
+                             column-metadatas)
+        info->columns  (group-by column-group-info column-metadatas)]
+    ;; `info->columns` itself is in no particular order.
+    (->> column-metadatas
+         (into [] (comp (map column-group-info)
+                        (distinct)
+                        (map (fn [group-info]
+                               (assoc group-info
+                                      :lib/type :metadata/column-group
+                                      ::columns (info->columns group-info))))))
+         (sort-by #(column-group-ordering fk-field-names %))
          vec)))
 
 (mu/defn columns-group-columns :- [:sequential ::lib.schema.metadata/column]
