@@ -1048,6 +1048,28 @@
       (testing "and the no-results placeholder was not used"
         (is (false? @no-results-called))))))
 
+(deftest ^:parallel cohort-table-fills-its-cell-test
+  (testing "a cohort table is told its cell's box, so it draws the cohorts and periods that fit"
+    (let [part       {:card     {:id 1 :display "cohort" :name "Retention"}
+                      :dashcard nil
+                      :result   {:data {:cols [{:name "cohort"} {:name "offset"} {:name "cohort_size"}
+                                               {:name "retained"}]
+                                        :rows [["2026-01-04T00:00:00Z" 0 400 400]
+                                               ["2026-01-04T00:00:00Z" 1 400 250]]}}}
+          chart-size (atom nil)]
+      (binding [js.svg/*javascript-visualization* (fn [_cards-with-data _viz]
+                                                    (reset! chart-size js.svg/*chart-size*)
+                                                    {:type    :svg
+                                                     :content "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"></svg>"})]
+        (with-open [doc (PDDocument.)]
+          (binding [font/*fonts* (#'font/load-fonts! doc)]
+            (let [page (PDPage. PDRectangle/A4)]
+              (.addPage doc page)
+              (with-open [cs (PDPageContentStream. doc page)]
+                (#'pdf/render-card-cell! doc cs nil part 36.0 760.0 480.0 360.0))))))
+      (is (=? {:width pos? :height pos? :fit-within? true}
+              @chart-size)))))
+
 (deftest ^:parallel sized-chart-unresolved-goal-warning-test
   (let [card     {:id                     1
                   :display                :line

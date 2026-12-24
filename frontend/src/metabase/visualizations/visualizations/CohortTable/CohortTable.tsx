@@ -7,17 +7,12 @@ import { assignLazily } from "metabase/utils/merge-lazily";
 import NoResultsView from "metabase/visualizations/components/Visualization/NoResultsView";
 import { SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE } from "metabase/visualizations/lib/save-chart-image";
 import type { VisualizationProps } from "metabase/visualizations/types";
-import type { ColumnSettings, DatasetColumn } from "metabase-types/api";
 
 import S from "./CohortTable.module.css";
 import { COHORT_TABLE_DEFINITION } from "./definition";
-import type {
-  CohortCellColors,
-  CohortColumns,
-  CohortGrid,
-  CohortTableSettings,
-} from "./types";
+import type { CohortCellColors, CohortColumns, CohortGrid } from "./types";
 import {
+  createColumnSettingsGetter,
   formatCellValue,
   formatCohortLabel,
   formatInitialCount,
@@ -27,6 +22,7 @@ import {
   getCellTooltipData,
   getCellValue,
   getCohortColumns,
+  getCohortSettings,
   getScaleMaxes,
   pivotCohorts,
 } from "./utils";
@@ -64,11 +60,6 @@ const CohortTableComponent = ({
     />
   );
 };
-
-const getCohortSettings = (settings: VisualizationProps["settings"]) =>
-  // The computed settings are typed loosely, but the definition's type requires
-  // a default and a check of the stored value for every one of these.
-  settings as CohortTableSettings;
 
 type CohortGridViewProps = Pick<
   VisualizationProps,
@@ -115,8 +106,7 @@ const CohortGridView = memo(function CohortGridView({
     [grid, columns, periodUnit],
   );
 
-  const getColumnSettings = (column: DatasetColumn): ColumnSettings =>
-    settings.column?.(column) ?? { column };
+  const getColumnSettings = createColumnSettingsGetter(settings);
   const leadColumns = showInitialCount ? "auto auto" : "auto";
 
   return (

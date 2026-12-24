@@ -27,6 +27,7 @@
    :action      {:min {:width 1 :height 1} :default {:width 4 :height 1}}
    :area        {:min {:width 4 :height 3} :default {:width 12 :height 6}}
    :pivot       {:min {:width 4 :height 3} :default {:width 12 :height 9}}
+   :cohort      {:min {:width 4 :height 3} :default {:width 12 :height 9}}
    :funnel      {:min {:width 4 :height 3} :default {:width 12 :height 6}}
    :progress    {:min {:width 4 :height 3} :default {:width 12 :height 6}}
    :smartscalar {:min {:width 2 :height 2} :default {:width 6 :height 3}}
