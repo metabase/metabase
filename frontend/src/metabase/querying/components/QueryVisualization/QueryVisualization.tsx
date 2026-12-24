@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import cx from "classnames";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { c, t } from "ttag";
 
 import EmptyCodeResult from "assets/img/empty-states/code.svg";
@@ -121,7 +121,7 @@ export function QueryVisualization(props: QueryVisualizationProps) {
   );
 }
 
-const VisualizationEmptyState = ({ message }: { message?: string }) => {
+const VisualizationEmptyState = ({ message }: { message?: ReactNode }) => {
   const keyboardShortcut = getRunQueryShortcut();
 
   return (
@@ -130,7 +130,7 @@ const VisualizationEmptyState = ({ message }: { message?: string }) => {
         <Box maw="3rem" mb="0.75rem">
           <img src={EmptyCodeResult} alt="Code prompt icon" />
         </Box>
-        {message == null && (
+        {message === undefined && (
           <Text c="text-secondary">
             {c("{0} refers to the keyboard shortcut")
               .jt`To run your code, click on the Run button or type ${(

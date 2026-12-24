@@ -1,8 +1,8 @@
 import { useElementSize } from "@mantine/hooks";
 import cx from "classnames";
-import { useCallback, useMemo } from "react";
+import { type ReactNode, useCallback, useMemo } from "react";
 import { useLatest } from "react-use";
-import { t } from "ttag";
+import { c } from "ttag";
 
 import { DebouncedFrame } from "metabase/common/components/DebouncedFrame";
 import CS from "metabase/css/core/index.css";
@@ -14,7 +14,7 @@ import { getQueryMode } from "metabase/querying/click-actions/lib/modes";
 import { QueryVisualization } from "metabase/querying/components/QueryVisualization";
 import type { SelectionRange } from "metabase/querying/editor/types";
 import { TimeseriesChrome } from "metabase/querying/filters/components/TimeseriesChrome";
-import { getRequiredColumnName } from "metabase/querying/required-filter";
+import { RequiredFilterPrompt } from "metabase/querying/required-filter";
 import { useDispatch, useSelector } from "metabase/redux";
 import { editSummary, setUIControls } from "metabase/redux/query-builder";
 import type { QueryBuilderMode, QueryModalType } from "metabase/redux/store";
@@ -98,6 +98,7 @@ interface ViewMainContainerProps {
   isLiveResizable: boolean;
   parameters: UiParameter[];
 
+  onOpenRequiredFilterPicker?: () => void;
   updateQuestion: (question: Question, opts?: UpdateQuestionOpts) => void;
 }
 
@@ -119,9 +120,6 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
   const visualizationResultProps = useVisualizationResultQBProps();
   const requiredFilter = useSelector(getRequiredFilterState);
   const requiredFilterViolation = requiredFilter?.violation;
-  const requiredColumnName =
-    requiredFilterViolation &&
-    getRequiredColumnName(question.query(), requiredFilterViolation);
 
   const { ref: mainRef, height: mainHeight } = useElementSize();
   const { ref: footerRef, height: footerHeight } = useElementSize();
@@ -163,7 +161,9 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
     },
     onEditSummaryFormula: handleEditSummaryFormula,
   });
-  const { isNative } = Lib.queryDisplayInfo(question.query());
+  const { isNative, isEditable } = Lib.queryDisplayInfo(question.query());
+  const canAddRequiredFilter =
+    !props.readOnly && isEditable && !question.isArchived();
   const { open: onAddColumn, mapClickActions } = columnFormula;
   const clickActionMode = useMemo(
     () =>
@@ -187,6 +187,37 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
   const isSidebarOpen = showLeftSidebar || showRightSidebar;
 
   const availableHeight = mainHeight ? mainHeight - footerHeight : undefined;
+
+  const handleAddRequiredFilter = canAddRequiredFilter
+    ? (filter: Lib.Filterable) =>
+        updateQuestion(
+          question.setQuery(Lib.filter(question.query(), 0, filter)),
+          { run: true },
+        )
+    : undefined;
+
+  const onRequiredFilterTriggerClick = canAddRequiredFilter
+    ? props.onOpenRequiredFilterPicker
+    : undefined;
+
+  const renderRequiredFilterMessage = (trigger: ReactNode) => {
+    if (onRequiredFilterTriggerClick) {
+      return c("{0} is a column name")
+        .jt`Pick a value for ${trigger} above to run this question`;
+    }
+    return c("{0} is a column name")
+      .jt`Add a filter on ${trigger} to run this question`;
+  };
+
+  const emptyStateMessage = requiredFilterViolation ? (
+    <RequiredFilterPrompt
+      query={question.query()}
+      violation={requiredFilterViolation}
+      onTriggerClick={onRequiredFilterTriggerClick}
+      onAddFilter={handleAddRequiredFilter}
+      message={renderRequiredFilterMessage}
+    />
+  ) : undefined;
 
   return (
     <Box
@@ -230,11 +261,7 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
             !isDirty && <HasResultsAlertPrompt question={question} />
           }
           errorAction={<FixSqlQueryButton />}
-          emptyStateMessage={
-            requiredColumnName
-              ? t`Add a filter on ${requiredColumnName} to run this question`
-              : undefined
-          }
+          emptyStateMessage={emptyStateMessage}
           editSummary={handleEditSummary}
           onUpdateQuestion={updateQuestion}
         />

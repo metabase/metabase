@@ -15,6 +15,7 @@ import type {
 } from "metabase/common/metrics/types";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import { getInitialUiState } from "metabase/querying/editor/components/QueryEditor";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
 import { useParams } from "metabase/router";
 import { Card } from "metabase/ui";
 import * as Lib from "metabase-lib";
@@ -81,8 +82,12 @@ function MetricQueryPageBody({
   }, [datasetQuery, uiState.lastRunResult, uiState.lastRunQuery]);
 
   const validationResult = useMemo(
-    () => getValidationResult(question.query()),
-    [question],
+    () =>
+      getValidationResult(
+        question.query(),
+        getRequiredFilterState(question, cardQuestion).violation,
+      ),
+    [question, cardQuestion],
   );
 
   const isDirty = useMemo(() => {

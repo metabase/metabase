@@ -15,7 +15,10 @@ import {
   isQuestionDirty,
   isQuestionRunnable,
 } from "metabase/querying/common/utils/question";
-import { getRequiredFilterState as getRequiredFilterStateForQuestion } from "metabase/querying/required-filter";
+import {
+  getPreExistingQuestionId as getPreExistingQuestionIdForQuestion,
+  getRequiredFilterState as getRequiredFilterStateForQuestion,
+} from "metabase/querying/required-filter";
 import type { MetabotCardBaseline } from "metabase/redux/store";
 import { getSetting } from "metabase/settings";
 import { getTransformedTimelines } from "metabase/timelines/panel/selectors";
@@ -640,6 +643,12 @@ export const getRequiredFilterState = createSelector(
     question
       ? getRequiredFilterStateForQuestion(question, originalQuestion)
       : undefined,
+);
+
+export const getPreExistingQuestionId = createSelector(
+  [getOriginalQuestion, getQuestion],
+  (originalQuestion, question) =>
+    getPreExistingQuestionIdForQuestion(originalQuestion, question),
 );
 
 export const getIsRunnable = createSelector(

@@ -49,7 +49,7 @@ interface EditedQuestionArg {
 }
 
 const getEditedQuestionParams = (questionId: CardId | undefined) =>
-  questionId != null ? { "question-id": questionId } : undefined;
+  questionId !== undefined ? { "question-id": questionId } : undefined;
 
 /* eslint-disable metabase/no-literal-metabase-strings -- request header names */
 const METABOT_CONVERSATION_ID_HEADER = "X-Metabase-Metabot-Conversation-Id";

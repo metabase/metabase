@@ -1,4 +1,4 @@
-import { t } from "ttag";
+import { c } from "ttag";
 
 import { Text } from "metabase/ui";
 
@@ -11,7 +11,9 @@ type DefaultFilterNoteProps = {
 export function DefaultFilterNote({ filterName }: DefaultFilterNoteProps) {
   return (
     <Text size="sm" c="text-secondary">
-      {t`Showing rows where ${filterName}, the default filter for this table.`}
+      {c(
+        "{0} is a filter description like 'Created At is in the previous 30 days'",
+      ).t`Showing rows where ${filterName}, the default filter for this table.`}
     </Text>
   );
 }

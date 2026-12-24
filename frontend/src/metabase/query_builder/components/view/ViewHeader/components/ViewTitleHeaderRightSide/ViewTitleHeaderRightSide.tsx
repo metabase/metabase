@@ -1,12 +1,17 @@
 import cx from "classnames";
 import type React from "react";
-import { useCallback } from "react";
-import { t } from "ttag";
+import { useCallback, useMemo } from "react";
+import { c, t } from "ttag";
 
+import { getSaveAsNewRequiredFilterMessage } from "metabase/common/components/SaveQuestionForm/util";
 import { getUserCanWriteToCollections } from "metabase/current-user";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { RunButtonWithTooltip } from "metabase/querying/components/QueryVisualization/RunButtonWithTooltip";
 import { MODAL_TYPES } from "metabase/querying/constants";
+import {
+  getRequiredColumnName,
+  getSaveRequiredFilterViolation,
+} from "metabase/querying/required-filter";
 import { useSelector } from "metabase/redux";
 import type {
   DatasetEditorTab,
@@ -20,6 +25,7 @@ import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type { Dataset } from "metabase-types/api";
 
+import { getOriginalQuestion } from "../../../../../store/selectors";
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
 import { canExploreResults } from "../../utils";
 import { ExploreResultsLink } from "../ExploreResultsLink";
@@ -141,10 +147,21 @@ export function ViewTitleHeaderRightSide({
     return t`Clear cache and refresh`;
   }, [isRunning, cacheStrategyType]);
 
-  const canSave = Lib.canSave(question.query(), question.type());
+  const originalQuestion = useSelector(getOriginalQuestion);
+  const saveRequiredFilterViolation = useMemo(
+    () => getSaveRequiredFilterViolation({ question, originalQuestion }),
+    [question, originalQuestion],
+  );
+  const canSave =
+    Lib.canSave(question.query(), question.type()) &&
+    saveRequiredFilterViolation == null;
   const isSaveDisabled = !canSave;
   const isBrandNew = !isSaved && !result && queryBuilderMode === "notebook";
-  const saveTooltip = getSaveTooltip(question);
+  const saveTooltip = getSaveTooltip(
+    question,
+    originalQuestion,
+    saveRequiredFilterViolation,
+  );
 
   useRegisterShortcut(
     hasRunButton && !isShowingNotebook
@@ -263,11 +280,30 @@ export function ViewTitleHeaderRightSide({
   );
 }
 
-function getSaveTooltip(question: Question) {
+function getSaveTooltip(
+  question: Question,
+  originalQuestion: Question | undefined,
+  saveRequiredFilterViolation: Lib.RequiredFilterViolation | null,
+) {
   const query = question.query();
   const { isEditable } = Lib.queryDisplayInfo(query);
   if (!isEditable) {
     return t`You don't have permission to save this question.`;
+  }
+
+  if (saveRequiredFilterViolation != null) {
+    if (originalQuestion !== undefined && !originalQuestion.canWrite()) {
+      return getSaveAsNewRequiredFilterMessage(
+        query,
+        saveRequiredFilterViolation,
+      );
+    }
+    const columnName = getRequiredColumnName(
+      query,
+      saveRequiredFilterViolation,
+    );
+    return c("{0} is a column name")
+      .t`Add a filter on ${columnName} to save this question`;
   }
 
   const errors = Lib.validateTemplateTags(query);

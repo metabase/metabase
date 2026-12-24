@@ -2,3 +2,22 @@
   border-bottom: 1px solid var(--mb-color-border-neutral);
   padding-inline: var(--mantine-spacing-xxl);
 }
+
+.MissingRequiredFilterPill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding: 0 var(--mantine-spacing-sm);
+  line-height: 1.5rem;
+  font-weight: bold;
+  cursor: pointer;
+  color: var(--mb-color-core-filter);
+  background-color: var(--mb-color-button-light-filter-default);
+  border: 1px dashed var(--mb-color-core-filter);
+  border-radius: 0.75rem;
+  overflow-wrap: anywhere;
+
+  &:hover {
+    background-color: var(--mb-color-button-light-filter-hover);
+  }
+}

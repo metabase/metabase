@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call -- FIXME: any-typed values */
 import { useElementSize } from "@mantine/hooks";
 import cx from "classnames";
-import { type ComponentProps, forwardRef } from "react";
+import { type ComponentProps, forwardRef, useState } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 import _ from "underscore";
@@ -22,7 +22,6 @@ import QueryBuilderS from "metabase/css/query_builder.module.css";
 import { HasResultsAlertPrompt } from "metabase/notifications/HasResultsAlertPrompt";
 import { hasPrimarySource } from "metabase/querying/common/utils";
 import { MetricEditor } from "metabase/querying/metrics/components/MetricEditor";
-import { getPreExistingQuestionId } from "metabase/querying/required-filter";
 import { connect, useDispatch, useSelector } from "metabase/redux";
 import { updateQuestionCard } from "metabase/redux/cards";
 import { questionUpdated } from "metabase/redux/query-builder";
@@ -38,7 +37,10 @@ import {
   setArchivedQuestion,
 } from "../../../../actions";
 import { SIDEBAR_SIZES } from "../../../../constants";
-import { getRequiredFilterState } from "../../../../store/selectors";
+import {
+  getPreExistingQuestionId,
+  getRequiredFilterState,
+} from "../../../../store/selectors";
 import { DatasetEditor } from "../../../DatasetEditor";
 import { QueryModals } from "../../../QueryModals";
 import { SavedQuestionIntroModal } from "../../../SavedQuestionIntroModal";
@@ -175,7 +177,10 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
       isShowingDataReference,
       isShowingSnippetSidebar,
     } = props;
+    const [isRequiredFilterPickerOpen, setIsRequiredFilterPickerOpen] =
+      useState(false);
     const requiredFilter = useSelector(getRequiredFilterState);
+    const editedQuestionId = useSelector(getPreExistingQuestionId);
 
     // no question yet means we are still initializing, so keep it simple
     if (!question) {
@@ -209,7 +214,7 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
                 !isDirty && <HasResultsAlertPrompt question={question} />
               }
               requiredFilter={requiredFilter}
-              editedQuestionId={getPreExistingQuestionId(originalQuestion)}
+              editedQuestionId={editedQuestionId}
               onChange={updateQuestion}
               onCreate={async (question) => {
                 const result = await onCreate(question);
@@ -281,7 +286,13 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
           className={cx(QueryBuilderS.QueryBuilder, S.QueryBuilderViewRoot)}
           data-testid="query-builder-root"
         >
-          {isHeaderVisible && <ViewHeaderContainer {...props} />}
+          {isHeaderVisible && (
+            <ViewHeaderContainer
+              {...props}
+              isRequiredFilterPickerOpen={isRequiredFilterPickerOpen}
+              onRequiredFilterPickerOpenChange={setIsRequiredFilterPickerOpen}
+            />
+          )}
 
           <Flex ref={contentRef} className={S.QueryBuilderContentContainer}>
             {!isNative && (
@@ -311,6 +322,11 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
               {...props}
               showLeftSidebar={showLeftSidebar}
               showRightSidebar={showRightSidebar}
+              onOpenRequiredFilterPicker={
+                isHeaderVisible
+                  ? () => setIsRequiredFilterPickerOpen(true)
+                  : undefined
+              }
             />
             {isShowingStructuredSummarySidebar ? (
               <ResizableSummaryPanel

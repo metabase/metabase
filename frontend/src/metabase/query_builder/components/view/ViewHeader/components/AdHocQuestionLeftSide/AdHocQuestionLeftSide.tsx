@@ -1,7 +1,9 @@
 import type React from "react";
+import { useMemo } from "react";
 import { t } from "ttag";
 
 import { MODAL_TYPES } from "metabase/querying/constants";
+import { getSaveRequiredFilterViolation } from "metabase/querying/required-filter";
 import type { QueryModalType } from "metabase/redux/store";
 import { Box, Flex } from "metabase/ui";
 import * as Lib from "metabase-lib";
@@ -35,13 +37,16 @@ export function AdHocQuestionLeftSide(
     onOpenModal,
   } = props;
 
-  const handleTitleClick = () => {
-    const { isEditable } = Lib.queryDisplayInfo(question.query());
-
-    if (isEditable) {
-      onOpenModal(MODAL_TYPES.SAVE);
-    }
-  };
+  const query = question.query();
+  const { isEditable } = Lib.queryDisplayInfo(query);
+  const saveRequiredFilterViolation = useMemo(
+    () => getSaveRequiredFilterViolation({ question, originalQuestion }),
+    [question, originalQuestion],
+  );
+  const canSave =
+    isEditable &&
+    Lib.canSave(query, question.type()) &&
+    saveRequiredFilterViolation == null;
 
   return (
     <Box className={AdHocQuestionLeftSideS.AdHocLeftSideRoot}>
@@ -58,7 +63,9 @@ export function AdHocQuestionLeftSide(
               isNative={isNative}
               originalQuestion={originalQuestion}
               isObjectDetail={isObjectDetail}
-              onClick={handleTitleClick}
+              onClick={
+                canSave ? () => onOpenModal(MODAL_TYPES.SAVE) : undefined
+              }
             />
           )}
         </ViewHeading>

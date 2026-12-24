@@ -21,6 +21,7 @@ interface SimpleDatePickerProps {
   value?: DatePickerValue;
   availableOperators?: DatePickerOperator[];
   availableUnits: DatePickerUnit[];
+  allowClear?: boolean;
   onChange: (value: DatePickerValue | undefined) => void;
 }
 
@@ -28,6 +29,7 @@ export function SimpleDatePicker({
   value: initialValue,
   availableUnits,
   availableOperators = DATE_PICKER_OPERATORS,
+  allowClear = true,
   onChange,
 }: SimpleDatePickerProps) {
   const [value, setValue] = useState(initialValue);
@@ -43,6 +45,7 @@ export function SimpleDatePicker({
         <DateOperatorPicker
           value={value}
           availableOperators={availableOperators}
+          allowClear={allowClear}
           onChange={setValue}
         />
         {isRelativeValue(value) && isIntervalValue(value) && (

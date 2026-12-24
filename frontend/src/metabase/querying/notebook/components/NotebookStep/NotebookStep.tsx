@@ -1,11 +1,11 @@
 import cx from "classnames";
 import { useCallback, useMemo } from "react";
-import { t } from "ttag";
+import { c, t } from "ttag";
 
 import { ExpandingContent } from "metabase/common/components/ExpandingContent";
 import { useToggle } from "metabase/common/hooks/use-toggle";
 import CS from "metabase/css/core/index.css";
-import { isLockedRequiredFilter } from "metabase/querying/required-filter";
+import { getRequiredColumnName } from "metabase/querying/required-filter";
 import { Box, Flex } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
@@ -23,6 +23,22 @@ import { getStepConfig } from "./utils";
 
 function hasLargeButton(action: NotebookStepAction) {
   return !getStepConfig(action.type).compact;
+}
+
+function getPreviewDisabledTooltip(
+  query: Lib.Query,
+  violation: Lib.RequiredFilterViolation,
+  hasQuestionViolation: boolean,
+): string {
+  const columnName = getRequiredColumnName(query, violation);
+
+  if (hasQuestionViolation) {
+    return c("{0} is a column name")
+      .t`Add a filter on ${columnName} to preview`;
+  }
+
+  return c("{0} is a column name")
+    .t`Requires a filter on ${columnName}. Preview from the Filter step instead.`;
 }
 
 interface NotebookStepProps {
@@ -97,19 +113,42 @@ export function NotebookStep({
 
   const { title, color, Step, StepHeader } = getStepConfig(step.type);
 
+  const previewViolation = useMemo(
+    () =>
+      requiredFilter?.isEnforced && step.previewQuery != null
+        ? Lib.requiredFilterViolation(step.previewQuery)
+        : null,
+    [requiredFilter?.isEnforced, step.previewQuery],
+  );
+  const isPreviewBlocked = previewViolation != null;
   const canPreview = step.previewQuery != null && !readOnly;
-  const hasPreviewButton = !isPreviewOpen && canPreview;
-  const holdsRequiredFilter =
-    step.type === "filter" &&
-    Lib.filters(step.query, step.stageIndex).some((filter) =>
-      isLockedRequiredFilter(
-        requiredFilter,
-        step.query,
-        step.stageIndex,
-        filter,
-      ),
+  const hasPreviewButton = canPreview && (!isPreviewOpen || isPreviewBlocked);
+  const previewTooltip =
+    previewViolation != null && step.previewQuery != null
+      ? getPreviewDisabledTooltip(
+          step.previewQuery,
+          previewViolation,
+          requiredFilter?.violation != null,
+        )
+      : t`Preview`;
+  const revertViolatesRequiredFilter = useMemo(() => {
+    if (
+      step.type !== "filter" ||
+      step.revert == null ||
+      !requiredFilter?.isEnforced ||
+      Lib.requiredFilterViolation(step.query) != null
+    ) {
+      return false;
+    }
+    const reverted = step.revert(
+      step.query,
+      step.stageIndex,
+      step.itemIndex ?? undefined,
     );
-  const canRevert = step.revert != null && !readOnly && !holdsRequiredFilter;
+    return Lib.requiredFilterViolation(reverted) != null;
+  }, [step, requiredFilter?.isEnforced]);
+  const canRevert =
+    step.revert != null && !readOnly && !revertViolatesRequiredFilter;
 
   return (
     <ExpandingContent isInitiallyOpen={!isLastOpened} isOpen>
@@ -145,8 +184,10 @@ export function NotebookStep({
                 })}
                 component={NotebookActionButton}
                 icon="play"
-                title={t`Preview`}
+                title={previewTooltip}
+                aria-label={t`Preview`}
                 color={"text-disabled"}
+                disabled={isPreviewBlocked}
                 onClick={openPreview}
                 data-testid="step-preview-button"
               />
@@ -154,7 +195,7 @@ export function NotebookStep({
           )}
         </Flex>
 
-        {canPreview && isPreviewOpen && (
+        {canPreview && !isPreviewBlocked && isPreviewOpen && (
           <NotebookStepPreview step={step} onClose={closePreview} />
         )}
 

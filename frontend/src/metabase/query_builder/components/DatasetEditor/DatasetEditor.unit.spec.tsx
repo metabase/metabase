@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import type { ComponentProps } from "react";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
@@ -14,13 +15,22 @@ import {
   createMockQueryBuilderState,
   createMockQueryBuilderUIControlsState,
 } from "__support__/state/qb";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { createMockEntitiesState } from "__support__/store";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { createRequiredFilterFixture } from "metabase/querying/required-filter/test-utils";
 import type { DatasetEditorTab } from "metabase/redux/store";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
-import type { Card, Dataset, RawSeries, UnsavedCard } from "metabase-types/api";
+import type {
+  Card,
+  Database,
+  Dataset,
+  RawSeries,
+  Table,
+  UnsavedCard,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockCardQueryMetadata,
@@ -86,21 +96,37 @@ const defaultDatasetEditorProps = {
 
 type SetupOpts = {
   card: Card | UnsavedCard;
+  database?: Database;
   datasetEditorTab?: DatasetEditorTab;
+  isDirty?: boolean;
+  isRunning?: boolean;
+  storeCard?: Card;
   result?: Dataset;
+  updateQuestion?: ComponentProps<typeof DatasetEditor>["updateQuestion"];
 };
 
 const renderDatasetEditor = async ({
   card,
+  database,
   datasetEditorTab = "query",
+  isDirty = false,
+  isRunning = true,
+  storeCard,
   result,
+  updateQuestion = noop,
 }: SetupOpts) => {
-  setupDatabasesEndpoints([TEST_DB]);
+  const effectiveDatabase = database ?? TEST_DB;
+  setupDatabasesEndpoints([effectiveDatabase]);
   setupCollectionsEndpoints({ collections: [ROOT_COLLECTION] });
   setupNativeQuerySnippetEndpoints();
   setupRecentViewsAndSelectionsEndpoints([], ["selections"]);
   setupUserMetabotPermissionsEndpoint();
-  const question = new Question(card, createMockMetadata());
+  const question = new Question(
+    card,
+    database
+      ? createMockMetadata({ databases: [database] })
+      : createMockMetadata(),
+  );
 
   fetchMock.get("path:/api/search", { body: { data: [] } });
   fetchMock.get("path:/api/model-index", { body: [] });
@@ -110,13 +136,24 @@ const renderDatasetEditor = async ({
   const { store } = renderWithProviders(
     <DatasetEditor
       {...defaultDatasetEditorProps}
+      isDirty={isDirty}
+      isRunning={isRunning}
+      updateQuestion={updateQuestion}
       question={question}
       result={result}
       rawSeries={rawSeries}
     />,
     {
       storeInitialState: {
+        ...(storeCard
+          ? {
+              entities: createMockEntitiesState({
+                databases: [effectiveDatabase],
+              }),
+            }
+          : {}),
         qb: createMockQueryBuilderState({
+          ...(storeCard ? { card: storeCard } : {}),
           uiControls: createMockQueryBuilderUIControlsState({
             datasetEditorTab,
           }),
@@ -217,5 +254,131 @@ describe("DatasetEditor", () => {
     expect(
       screen.getByText("column orders.note does not exist"),
     ).toBeInTheDocument();
+  });
+
+  describe("required filter", () => {
+    function createOrdersModelFixture({
+      ordersOpts,
+      applyDefaults,
+    }: {
+      ordersOpts?: Partial<Table>;
+      applyDefaults: boolean;
+    }) {
+      const { database, tableQuery, defaultedQuery } =
+        createRequiredFilterFixture(ordersOpts);
+      const card = createMockCard({
+        id: undefined,
+        type: "model",
+        dataset_query: Lib.toJsQuery(
+          applyDefaults ? defaultedQuery : tableQuery,
+        ),
+      });
+      return { database, card };
+    }
+
+    it("disables Save and explains why in a tooltip when a required filter is missing", async () => {
+      const { database, card } = createOrdersModelFixture({
+        ordersOpts: {
+          required_filter_default: null,
+          default_segment_id: null,
+        },
+        applyDefaults: false,
+      });
+      await renderDatasetEditor({
+        card,
+        storeCard: card,
+        database,
+        isDirty: true,
+      });
+
+      const saveButton = within(
+        screen.getByTestId("dataset-edit-bar"),
+      ).getByRole("button", { name: "Save" });
+      expect(saveButton).toBeDisabled();
+
+      await userEvent.hover(saveButton);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Add a filter on Created At to save this model",
+      );
+    });
+
+    it("enables Save with no required-filter tooltip once the required filter is satisfied", async () => {
+      const { database, card } = createOrdersModelFixture({
+        applyDefaults: true,
+      });
+      await renderDatasetEditor({
+        card,
+        storeCard: card,
+        database,
+        isDirty: true,
+      });
+
+      const saveButton = within(
+        screen.getByTestId("dataset-edit-bar"),
+      ).getByRole("button", { name: "Save" });
+      expect(saveButton).toBeEnabled();
+
+      await userEvent.hover(saveButton);
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    });
+
+    it("adds the required filter from the empty state column trigger", async () => {
+      const { database, card } = createOrdersModelFixture({
+        ordersOpts: {
+          required_filter_default: null,
+          default_segment_id: null,
+        },
+        applyDefaults: false,
+      });
+      const updateQuestion = jest.fn<void, [Question]>();
+      await renderDatasetEditor({
+        card,
+        storeCard: card,
+        database,
+        isDirty: true,
+        isRunning: false,
+        updateQuestion,
+      });
+
+      const trigger = screen.getByRole("button", { name: "Created At" });
+      expect(screen.getByText(/to run this model/)).toHaveTextContent(
+        "Add a filter on Created At to run this model",
+      );
+      await userEvent.click(trigger);
+      await userEvent.click(await screen.findByText("Today"));
+
+      expect(updateQuestion).toHaveBeenCalledTimes(1);
+      const [updatedQuestion] = updateQuestion.mock.calls[0];
+      expect(Lib.requiredFilterViolation(updatedQuestion.query())).toBeNull();
+      const [stageFilter] = Lib.filters(updatedQuestion.query(), 0);
+      expect(
+        Lib.displayInfo(updatedQuestion.query(), 0, stageFilter).displayName,
+      ).toBe("Created At is today");
+    });
+
+    it("renders plain text with no trigger when the model cannot be edited", async () => {
+      const { database, card: baseCard } = createOrdersModelFixture({
+        ordersOpts: {
+          required_filter_default: null,
+          default_segment_id: null,
+        },
+        applyDefaults: false,
+      });
+      const card = { ...baseCard, archived: true };
+      await renderDatasetEditor({
+        card,
+        storeCard: card,
+        database,
+        isDirty: true,
+        isRunning: false,
+      });
+
+      expect(
+        screen.getByText("Add a filter on Created At to run this model"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Created At" }),
+      ).not.toBeInTheDocument();
+    });
   });
 });

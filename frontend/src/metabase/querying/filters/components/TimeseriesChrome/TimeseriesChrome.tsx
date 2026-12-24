@@ -92,6 +92,10 @@ function TimeseriesControls({
     [query, stageIndex, filterColumn],
   );
 
+  const isFilterLocked =
+    filter !== undefined &&
+    isLockedRequiredFilter(requiredFilter, query, stageIndex, filter);
+
   const handleBreakoutChange = (newBreakout: Lib.ColumnMetadata) => {
     if (breakout) {
       onChange(Lib.replaceClause(query, stageIndex, breakout, newBreakout));
@@ -103,10 +107,7 @@ function TimeseriesControls({
       onChange(Lib.replaceClause(query, stageIndex, filter, newFilter));
     } else if (newFilter) {
       onChange(Lib.filter(query, stageIndex, newFilter));
-    } else if (
-      filter &&
-      !isLockedRequiredFilter(requiredFilter, query, stageIndex, filter)
-    ) {
+    } else if (filter && !isFilterLocked) {
       onChange(Lib.removeClause(query, stageIndex, filter));
     }
   };
@@ -123,6 +124,7 @@ function TimeseriesControls({
         stageIndex={stageIndex}
         column={filterColumn}
         filter={filter}
+        allowClear={!isFilterLocked}
         onChange={handleFilterChange}
       />
       {isTemporalBucketable && (

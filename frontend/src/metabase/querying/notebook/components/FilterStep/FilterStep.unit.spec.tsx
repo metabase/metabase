@@ -180,6 +180,10 @@ function setupRequiredFilter({
   const question = defaultedQuestion.setQuery(query);
   const step = createMockNotebookStep({ type: "filter", query });
 
+  const updateQuery = jest
+    .fn<Promise<void>, [Lib.Query]>()
+    .mockResolvedValue(undefined);
+
   renderWithProviders(
     <NotebookProvider requiredFilter={getRequiredFilterState(question, null)}>
       <FilterStep
@@ -189,10 +193,12 @@ function setupRequiredFilter({
         color="core-filter"
         isLastOpened={false}
         reportTimezone="UTC"
-        updateQuery={jest.fn()}
+        updateQuery={updateQuery}
       />
     </NotebookProvider>,
   );
+
+  return { updateQuery };
 }
 
 function getFilterPill(name: string) {
@@ -215,17 +221,29 @@ describe("FilterStep", () => {
       ).toBeInTheDocument();
     });
 
-    it("asks for a value in place of the add filters text when the rule has no default value", async () => {
-      setupRequiredFilter({
+    it("opens the value editor for the required column directly when the rule has no default value", async () => {
+      const { updateQuery } = setupRequiredFilter({
         ordersOpts: { required_filter_default: null, default_segment_id: null },
       });
       expect(
         screen.queryByText("Add filters to narrow your answer"),
       ).not.toBeInTheDocument();
+
       await userEvent.click(
         screen.getByText("Add a filter on Created At (required)"),
       );
-      expect(await screen.findByText("Created At")).toBeInTheDocument();
+
+      expect(
+        await screen.findByText("Relative date range…"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Subtotal")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByText("Relative date range…"));
+      await userEvent.click(screen.getByRole("button", { name: "Add filter" }));
+
+      expect(updateQuery).toHaveBeenCalledTimes(1);
+      const nextQuery = updateQuery.mock.calls[0][0];
+      expect(Lib.requiredFilterViolation(nextQuery)).toBeNull();
     });
 
     it("lets a filter on the field be removed on a Table with no rule", () => {
@@ -242,6 +260,20 @@ describe("FilterStep", () => {
           getFilterPill("Created At is in the previous 30 days"),
         ).getByLabelText("close icon"),
       ).toBeInTheDocument();
+    });
+
+    it("does not let a locked required filter reach column search", async () => {
+      setupRequiredFilter();
+      await userEvent.click(
+        screen.getByText("Created At is in the previous 30 days"),
+      );
+
+      await userEvent.click(await screen.findByLabelText("Back"));
+
+      await waitFor(() =>
+        expect(screen.queryByLabelText("Back")).not.toBeInTheDocument(),
+      );
+      expect(screen.queryByPlaceholderText("Find...")).not.toBeInTheDocument();
     });
   });
 

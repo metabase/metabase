@@ -1,21 +1,22 @@
-import { createMockMetadata } from "__support__/metadata";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import Question from "metabase-lib/v1/Question";
 import type { Card, Table } from "metabase-types/api";
 import { createMockCard } from "metabase-types/api/mocks";
-import { ORDERS_ID } from "metabase-types/api/mocks/presets";
+import { PEOPLE_ID } from "metabase-types/api/mocks/presets";
 
 import {
   AFTER_RULE,
   BEFORE_RULE,
-  createRequiredFilterDatabase,
+  createPreExistingRequiredFilterQuestion,
+  createRequiredFilterFixture,
 } from "./test-utils";
 
 import {
   getPreExistingQuestionId,
   getRequiredColumnName,
   getRequiredFilterState,
+  getSaveRequiredFilterViolation,
   isLockedRequiredFilter,
   withRequiredFilterDefault,
 } from ".";
@@ -26,11 +27,8 @@ type SetupOpts = {
 };
 
 function setup({ ordersOpts, savedCard }: SetupOpts = {}) {
-  const database = createRequiredFilterDatabase(ordersOpts);
-  const metadata = createMockMetadata({ databases: [database] });
-  const provider = Lib.metadataProvider(database.id, metadata);
-  const table = checkNotNull(Lib.tableOrCardMetadata(provider, ORDERS_ID));
-  const query = Lib.queryFromTableOrCardMetadata(provider, table);
+  const { metadata, tableQuery: query } =
+    createRequiredFilterFixture(ordersOpts);
   const card = createMockCard({
     dataset_query: Lib.toJsQuery(query),
     ...savedCard,
@@ -103,12 +101,16 @@ describe("getRequiredFilterState", () => {
 });
 
 describe("withRequiredFilterDefault", () => {
-  it("names the default filter it adds", () => {
+  it("names the default filter it adds and does not add the default segment", () => {
     const { query } = setup();
-    expect(withRequiredFilterDefault(query)).toMatchObject({
+    const result = withRequiredFilterDefault(query);
+    expect(result).toMatchObject({
       type: "query",
       defaultFilterName: "Created At is in the previous 30 days",
     });
+    expect(
+      result.type === "query" && Lib.filters(result.query, 0),
+    ).toHaveLength(1);
   });
 
   it("needs a value when the rule has no default value", () => {
@@ -150,5 +152,69 @@ describe("getPreExistingQuestionId", () => {
       savedCard: { id: 1, created_at: AFTER_RULE },
     });
     expect(getPreExistingQuestionId(originalQuestion)).toBeUndefined();
+  });
+
+  it("is undefined when an edited pre-existing question changes its source table", () => {
+    const { provider, originalQuestion } =
+      createPreExistingRequiredFilterQuestion({ card: { id: 1 } });
+    const peopleQuery = Lib.queryFromTableOrCardMetadata(
+      provider,
+      checkNotNull(Lib.tableOrCardMetadata(provider, PEOPLE_ID)),
+    );
+    const editedOnOtherTable = originalQuestion.setQuery(peopleQuery);
+
+    expect(
+      getPreExistingQuestionId(originalQuestion, editedOnOtherTable),
+    ).toBeUndefined();
+  });
+});
+
+describe("getSaveRequiredFilterViolation", () => {
+  it("returns null when editing a writable pre-existing unfiltered question", () => {
+    const { query, originalQuestion } = setup({
+      savedCard: { id: 1, created_at: BEFORE_RULE, can_write: true },
+    });
+    const edit = originalQuestion.setQuery(Lib.limit(query, 0, 10));
+    expect(
+      getSaveRequiredFilterViolation({ question: edit, originalQuestion }),
+    ).toBeNull();
+  });
+
+  it("returns a violation when editing the query of a read-only pre-existing unfiltered question", () => {
+    const { query, originalQuestion } = setup({
+      savedCard: { id: 1, created_at: BEFORE_RULE, can_write: false },
+    });
+    const edit = originalQuestion.setQuery(Lib.limit(query, 0, 10));
+    const violation = getSaveRequiredFilterViolation({
+      question: edit,
+      originalQuestion,
+    });
+    expect(violation && getRequiredColumnName(query, violation)).toBe(
+      "Created At",
+    );
+  });
+
+  it("returns null for a display-only edit of a read-only pre-existing unfiltered question", () => {
+    const { originalQuestion } = setup({
+      savedCard: { id: 1, created_at: BEFORE_RULE, can_write: false },
+    });
+    const displayEdit = originalQuestion.setDisplay("bar");
+    expect(
+      getSaveRequiredFilterViolation({
+        question: displayEdit,
+        originalQuestion,
+      }),
+    ).toBeNull();
+  });
+
+  it("returns a violation for a new unfiltered question", () => {
+    const { query, newQuestion } = setup();
+    const violation = getSaveRequiredFilterViolation({
+      question: newQuestion,
+      originalQuestion: null,
+    });
+    expect(violation && getRequiredColumnName(query, violation)).toBe(
+      "Created At",
+    );
   });
 });

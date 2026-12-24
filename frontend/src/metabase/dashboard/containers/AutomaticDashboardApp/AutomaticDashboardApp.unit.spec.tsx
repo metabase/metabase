@@ -27,9 +27,11 @@ const TEST_DATABASE_WITH_ACTIONS = createMockDatabase({
   settings: { "database-enable-actions": true },
 });
 
-const setup = async ({
-  isDashboardLoaded = true,
-}: { isDashboardLoaded?: boolean } = {}) => {
+type SetupOpts = {
+  isDashboardLoaded?: boolean;
+};
+
+const setup = async ({ isDashboardLoaded = true }: SetupOpts = {}) => {
   const mockDashboard = createMockDashboard();
   const dashboardId = mockDashboard.id;
 
