@@ -203,6 +203,7 @@
                ["an expired exp"         "invalid_grant"   {:assertion (assertion {:email email
                                                                                    :exp   (- (buddy-util/now) 60)})}]
                ["no email claim"         "invalid_grant"   {:assertion (assertion {:first_name "Jay"})}]
+               ["a worktree"             "invalid_grant"   {:assertion (assertion {:email email, "@worktree" 1})}]
                ["mb:full"                "invalid_scope"   {:assertion signed, :scope "mb:full"}]
                ["an unknown scope"       "invalid_scope"   {:assertion signed, :scope "agent:query:run agent:all"}]
                ["an empty scope"         "invalid_scope"   {:assertion signed, :scope ""}]

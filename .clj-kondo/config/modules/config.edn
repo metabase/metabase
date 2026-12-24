@@ -5098,6 +5098,7 @@
            appearance
            embedding
            premium-features
+           remote-sync
            request
            server
            session

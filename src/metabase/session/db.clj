@@ -15,7 +15,7 @@
 
 (mu/defn insert-session! :- ::session.schema/session
   "Insert the Session `row` and return the inserted instance."
-  [{:keys [id user_id auth_identity_id session_key expires_at mfa_auth_identity_id
+  [{:keys [id user_id auth_identity_id session_key expires_at mfa_auth_identity_id worktree_id
            saml_session_index saml_name_id saml_name_id_format]} :- ::session.schema/session.create]
   (when-not (string? id)
     (throw (ex-info "id must be a string" {:id id})))
@@ -37,6 +37,7 @@
                                  :session_key session_key
                                  :expires_at expires_at
                                  :mfa_auth_identity_id (some-> mfa_auth_identity_id long)
+                                 :worktree_id (some-> worktree_id long)
                                  :saml_session_index saml_session_index
                                  :saml_name_id saml_name_id
                                  :saml_name_id_format saml_name_id_format))

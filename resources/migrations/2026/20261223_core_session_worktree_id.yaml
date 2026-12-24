@@ -1,0 +1,50 @@
+## A sign-in can name the remote sync worktree that its session works in, for a user who can't choose one per request.
+## Deleting the worktree deletes its sessions, so that none goes on in the main app.
+
+databaseChangeLog:
+  - changeSet:
+      id: q7hw3c
+      author: nvoxland
+      comment: Record the remote sync worktree that a session works in
+      changes:
+        - addColumn:
+            tableName: core_session
+            columns:
+              - column:
+                  name: worktree_id
+                  type: int
+                  remarks: The remote sync worktree that every request of the session works in, null when its sign-in named none
+                  constraints:
+                    nullable: true
+
+  - changeSet:
+      id: m2kx9d
+      author: nvoxland
+      comment: Index the sessions of a worktree, which deleting the worktree deletes
+      changes:
+        - createIndex:
+            tableName: core_session
+            indexName: idx_core_session_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: b5vt8n
+      author: nvoxland
+      comment: Delete the sessions of a deleted worktree
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: core_session
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_core_session_worktree_id
+            onDelete: CASCADE
+      rollback:
+        # An older release reads no worktree, so it would run these sessions in the main app.
+        - sql:
+            sql: DELETE FROM core_session WHERE worktree_id IS NOT NULL
+        - dropForeignKeyConstraint:
+            baseTableName: core_session
+            constraintName: fk_core_session_worktree_id

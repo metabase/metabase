@@ -19,6 +19,8 @@
    [:authenticated-via-oauth? {:optional true} :boolean]
    [:embedding/auth-method {:optional true} :string]
    [:previewing-admin-id {:optional true} [:maybe pos-int?]]
+   ;; the remote sync worktree that every request of this session works in, nil for a session of no worktree
+   [:session-worktree-id {:optional true} [:maybe pos-int?]]
    ;; only API-key auth resolves these two: `:api-key-id` identifies the key itself (for per-key usage analytics),
    ;; and `:api-key-creator-id` is the real human who created the key (distinct from `:metabase-user-id`, the key's
    ;; own synthetic service-account user) — both read off the same auth query rather than looked up again later.
@@ -98,6 +100,7 @@
    ;; see `::current-user-info`; `:preview-token-refused?` means no active preview session was found for the token
    [:previewing-admin-id     {:optional true} [:maybe pos-int?]]
    [:preview-token-refused?  {:optional true} :boolean]
+   [:session-worktree-id     {:optional true} [:maybe pos-int?]]
    [:user-locale             {:optional true} [:maybe :string]]
    [:embedding/auth-method   {:optional true} [:maybe :string]]
    [:metabase/authed-session-key-hash {:optional true} [:maybe :string]]
