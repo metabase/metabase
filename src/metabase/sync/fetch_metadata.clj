@@ -6,7 +6,6 @@
    [clojure.set :as set]
    [metabase.analytics-interface.core :as analytics]
    [metabase.driver :as driver]
-   [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -31,31 +30,11 @@
       (fn [_from-spec]
         (throw e)))))
 
-(defn- effective-table-spec
-  "The `{:db :schema :name}` that `remap-table` gives for `schema` and `table-name`, or the canonical coordinates with
-  a nil `:db` when there is no remap."
-  [remap-table schema table-name]
-  (let [from-spec {:schema schema :name table-name}]
-    (or (remap-table from-spec)
-        {:db nil :schema schema :name table-name})))
-
-(defn- do-with-effective-table
-  "Resolve the workspace remap for `table` on `database` with `remap-table`, then call `f` with an
-  `{:db :schema :name}` map of effective coordinates.
-
-  When the resolved `:db` differs from the canonical bound DB (true for engines like
-  MySQL whose iso namespace is a *different* database, not just a different schema),
-  installs a `:db` swap via [[driver.conn/with-swapped-connection-details]] so the
-  driver-side `describe-fields`/`describe-table`/`describe-indexes` SQL filters and
-  connects to the iso DB. Schema-having drivers (Postgres etc.) keep `:db` at the
-  canonical value and skip the swap."
-  [database remap-table table f]
-  (let [{effective-db :db :as spec} (effective-table-spec remap-table (:schema table) (:name table))
-        canonical-db (-> database :details :db)]
-    (if (and effective-db (not= effective-db canonical-db))
-      (driver.conn/with-swapped-connection-details (:id database) {:db effective-db}
-        (f spec))
-      (f spec))))
+(defn- effective-table
+  "`table` with the schema and name of the warehouse table that `remap-table` gives for it, or `table` when there is no
+  remap."
+  [remap-table table]
+  (merge table (select-keys (remap-table (select-keys table [:schema :name])) [:schema :name])))
 
 (defmacro log-if-error
   "Logs an error message if an exception is thrown while executing the body. The sync step that catches the exception
@@ -110,12 +89,10 @@
   (let [driver (driver.u/database->driver database)]
     (if-not (searches-nested-fields? database fields)
       fields
-      (do-with-effective-table
-       database remap-table table
-       (fn [{effective-schema :schema effective-name :name}]
-         (let [effective-table (assoc table :schema effective-schema :name effective-name)]
-           (set/union fields (do-catalog-read driver "nested-field-columns" {:sync/table (:name table)}
-                                              #(sql-jdbc.sync/describe-nested-field-columns driver database effective-table)))))))))
+      (let [effective-table (effective-table remap-table table)]
+        (set/union fields (do-catalog-read driver "nested-field-columns" {:sync/table (:name table)}
+                                           #(sql-jdbc.sync/describe-nested-field-columns
+                                             driver database effective-table)))))))
 
 (mu/defn table-fields-metadata :- [:set ::sync.schema/table-metadata-field]
   "The Fields of `table`, read from the warehouse with [[driver/describe-fields]] or [[driver/describe-table]] at the
@@ -124,18 +101,15 @@
    table       :- ::warehouse-schema.schema/table
    remap-table :- ifn?]
   (log-if-error "table-fields-metadata"
-    (let [driver (driver.u/database->driver database)]
-      (do-with-effective-table
-       database remap-table table
-       (fn [{effective-schema :schema effective-name :name}]
-         (let [effective-table (assoc table :schema effective-schema :name effective-name)]
-           (do-catalog-read driver "describe-table-fields" {:sync/table effective-name}
-                            #(if (driver.u/supports? driver :describe-fields database)
-                               (set (driver/describe-fields driver
-                                                            database
-                                                            :table-names [effective-name]
-                                                            :schema-names [effective-schema]))
-                               (:fields (driver/describe-table driver database effective-table))))))))))
+    (let [driver          (driver.u/database->driver database)
+          effective-table (effective-table remap-table table)]
+      (do-catalog-read driver "describe-table-fields" {:sync/table (:name effective-table)}
+                       #(if (driver.u/supports? driver :describe-fields database)
+                          (set (driver/describe-fields driver
+                                                       database
+                                                       :table-names [(:name effective-table)]
+                                                       :schema-names [(:schema effective-table)]))
+                          (:fields (driver/describe-table driver database effective-table)))))))
 
 (def ^:private describe-table-batch-size
   "How many Tables [[describe-fields-using-describe-table]] reads from the app DB at a time."
@@ -191,22 +165,13 @@
   workspace-isolation schemas so the driver finds FKs on the physical tables that back canonical Tables, then
   back-translates workspace-side identifiers in the result so the rows match canonical Table rows in app-db."
   [driver database args]
-  (let [db-id          (:id database)
-        expanded-args  (cond-> args
-                         (:schema-names args)
-                         (update :schema-names ws.table-remapping/expand-schema-names-with-workspace db-id))
-        ;; Workspace cross-DB swaps (today: MySQL whose iso table lives in a
-        ;; *different* bound database than the canonical) need describe-fks to
-        ;; run with the JDBC connection pointed at the iso DB. Loop per iso-DB
-        ;; via the workspace hook and concatenate row results.
-        row-batches    (ws.table-remapping/call-with-fk-probe-iso-dbs
-                        db-id
-                        (fn []
-                          (into [] (driver/describe-fks driver
-                                                        database
-                                                        expanded-args))))
-        raw-rows       (vec (mapcat identity row-batches))]
-    (ws.table-remapping/rewrite-fk-result-canonical raw-rows db-id)))
+  (let [db-id         (:id database)
+        expanded-args (cond-> args
+                        (:schema-names args)
+                        (update :schema-names ws.table-remapping/expand-schema-names-with-workspace db-id))]
+    (ws.table-remapping/rewrite-fk-result-canonical
+     (into [] (driver/describe-fks driver database expanded-args))
+     db-id)))
 
 (mu/defn fk-metadata
   "Effectively a wrapper for [[metabase.driver/describe-fks]] that also validates the output against the schema.
@@ -232,10 +197,7 @@
    table       :- ::warehouse-schema.schema/table
    remap-table :- ifn?]
   (log-if-error "index-metadata"
-    (do-with-effective-table
-     database remap-table table
-     (fn [{effective-schema :schema effective-name :name}]
-       (let [effective-table (assoc table :schema effective-schema :name effective-name)
-             driver          (driver.u/database->driver database)]
-         (do-catalog-read driver "describe-table-indexes" {:sync/table effective-name}
-                          #(driver/describe-table-indexes driver database effective-table)))))))
+    (let [driver          (driver.u/database->driver database)
+          effective-table (effective-table remap-table table)]
+      (do-catalog-read driver "describe-table-indexes" {:sync/table (:name effective-table)}
+                       #(driver/describe-table-indexes driver database effective-table)))))

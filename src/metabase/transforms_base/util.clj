@@ -244,13 +244,7 @@
   "Return the transform target as a `:schema/name` (or bare `:name`) HoneySQL
    identifier. Consumers downstream rely on `name`/`namespace` to extract the
    parts (e.g. `metabase.driver.sql/run-transform! [:sql :table]`), so this stays
-   2-segment.
-
-   The `:db` slot — populated for engines whose `qualified-name-components`
-   includes `:db` (Snowflake / SQL Server / BigQuery / MySQL) — is **not** encoded
-   here. It travels separately on `transform-details` as `:output-db` and is
-   prepended at the SQL emission site. See
-   [[metabase.driver.sql.query-processor/compile-transform :sql]]."
+   2-segment."
   [_driver                :- :keyword
    {:keys [schema name]} :- ::transforms-base.schema/transform-target]
   (if (str/blank? schema)
@@ -650,15 +644,11 @@
    land in isolation; `:model/Table` rows must stay at the canonical schema,
    so we invert here.
 
-   `canonical-schema+name` returns a `{:db :schema :name}` map with slot
-   values already normalized to `:model/Table` row vocabulary (nil for
-   engines that don't emit a slot, string otherwise) — directly usable as a
+   `canonical-schema+name` returns a `{:schema :name}` map in `:model/Table` row
+   vocabulary (a nil schema for a table without one) — directly usable as a
    Table-row predicate without further translation."
   [db-id target]
-  (let [lookup-spec {:db (:db target) :schema (:schema target) :name (:name target)}]
-    (if-let [{:keys [db schema name]} (ws.table-remapping/canonical-schema+name db-id lookup-spec)]
-      (assoc target :db db :schema schema :name name)
-      target)))
+  (merge target (ws.table-remapping/canonical-schema+name db-id (select-keys target [:schema :name]))))
 
 (mu/defn- sync-table!
   ([database :- ::lib.schema.metadata/database
@@ -726,17 +716,11 @@
   another target's row already holds that copy name, and nothing is dropped. For a database with
   no workspace schema (outside workspace mode, or not in the workspace config) it returns `target`
   unchanged when workspace mode is off, and the drop names the canonical table. When workspace mode
-  is on, it throws a 400 and nothing is dropped.
-
-  The workspace schema is in `:schema` for schema-based drivers and in `:db` for MySQL; collapse
-  to the single `:schema` slot the driver drop path qualifies on."
+  is on, it throws a 400 and nothing is dropped."
   [db-id target]
-  (let [lookup-spec {:db (:db target) :schema (:schema target) :name (:name target)}
-        copy        (or (ws.table-remapping/workspace-remap-schema+name db-id lookup-spec)
-                        (transforms-base.workspace-hooks/workspace-transform-target db-id target))]
-    (if (= copy target)
-      target
-      (assoc target :schema (or (:schema copy) (:db copy)) :name (:name copy)))))
+  (if-let [copy (ws.table-remapping/workspace-remap-schema+name db-id (select-keys target [:schema :name]))]
+    (merge target copy)
+    (transforms-base.workspace-hooks/workspace-transform-target db-id target)))
 
 (mu/defn delete-target-table! :- :nil
   "Drop a transform's output table on the write connection, which only the default remote sync worktree has, and
@@ -767,7 +751,7 @@
               (driver/drop-transform-target! driver database drop-target))
             (if (or (= drop-target target)
                     (ws.table-remapping/workspace-remap-schema+name
-                     database-id {:db (:db target) :schema (:schema target) :name (:name target)}))
+                     database-id (select-keys target [:schema :name])))
               (do (log/info "Deactivating  target " (pr-str target) "for transform" id)
                   (deactivate-table! database target))
               (log/infof "Not deactivating target %s for transform %d: no remapping records a workspace copy behind it"
@@ -931,14 +915,14 @@
 (defn- canonical-sync-target
   "The target [[complete-execution!]] syncs. For a workspace-rewritten transform that is the canonical target the run
    recorded at its start. The remap row maps the written copy back to the canonical table in `:model/Table` row
-   vocabulary (nil `:db` and `:schema` on MySQL, whose Table rows carry neither). When the row is gone, the recorded
-   canonical target is used as it is, and the written copy is never synced."
+   vocabulary. When the row is gone, the recorded canonical target is used as it is, and the written copy is never
+   synced."
   [db-id {:keys [target] canonical :workspace-canonical-target}]
   (if canonical
     (let [row-target (canonicalize-target db-id target)]
       (if (= row-target target)
         canonical
-        (merge canonical (select-keys row-target [:db :schema :name]))))
+        (merge canonical (select-keys row-target [:schema :name]))))
     target))
 
 (mu/defn complete-execution! :- :nil

@@ -53,13 +53,13 @@
 (deftest turning-workspaces-enabled-off-deletes-remappings-test
   (testing "turning workspaces-enabled off through the setting, not only DELETE /current, deletes every remap row"
     (ws.settings/workspaces-enabled! true)
-    (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_db "" :from_schema "PUBLIC" :from_table_name "VENUES"
-                                       :to_db "" :to_schema "ws" :to_table_name "PUBLIC__VENUES"})
+    (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_schema "PUBLIC" :from_table_name "VENUES"
+                                       :to_schema "ws" :to_table_name "PUBLIC__VENUES"})
     (ws.settings/workspaces-enabled! false)
     (is (zero? (t2/count :model/TableRemapping)))))
 
 (deftest db-workspace-namespace-reads-database-local-setting-test
-  (testing "db-workspace-namespace expands the database's database-workspace-schema, only while workspaces-enabled is on"
+  (testing "db-workspace-namespace is the database's database-workspace-schema, only while workspaces-enabled is on"
     (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :settings {:database-workspace-schema "ws_scratch"}}
                    :model/Database {other-id :id} {:engine :postgres}]
       (is (nil? (ws/db-workspace-namespace db-id)))
@@ -115,8 +115,8 @@
                    :model/Database {db-b :id} {:engine :postgres}]
       (ws/set-instance-workspace! {db-a "ws_a" db-b "ws_b"})
       (doseq [db-id [db-a db-b]]
-        (t2/insert! :model/TableRemapping {:database_id db-id :from_db "" :from_schema "public" :from_table_name "t"
-                                           :to_db "" :to_schema "ws" :to_table_name "public__t"}))
+        (t2/insert! :model/TableRemapping {:database_id db-id :from_schema "public" :from_table_name "t"
+                                           :to_schema "ws" :to_table_name "public__t"}))
       (ws/set-instance-workspace! {db-b "ws_b"})
       (is (= [db-b] (t2/select-fn-vec :database_id :model/TableRemapping :database_id [:in [db-a db-b]]))))))
 
@@ -126,8 +126,8 @@
       (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details (:details (mt/db))}]
         (workspaces.tu/with-workspace-db! db-id "ws_old"
           (fn []
-            (t2/insert! :model/TableRemapping {:database_id db-id :from_db "" :from_schema "PUBLIC" :from_table_name "VENUES"
-                                               :to_db "" :to_schema "ws_old" :to_table_name "PUBLIC__VENUES"})
+            (t2/insert! :model/TableRemapping {:database_id db-id :from_schema "PUBLIC" :from_table_name "VENUES"
+                                               :to_schema "ws_old" :to_table_name "PUBLIC__VENUES"})
             (testing "unchanged schema, after trimming, keeps the rows"
               (mt/user-http-request :crowberto :put 200 (str "database/" db-id)
                                     {:settings {:database-workspace-schema " ws_old "}})
@@ -219,8 +219,8 @@
   (testing "with MB_WORKSPACES_ENABLED set, PUT /api/setting/workspaces-enabled refuses a different value, like
             /current"
     (ws.settings/workspaces-enabled! true)
-    (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_db "" :from_schema "PUBLIC" :from_table_name "VENUES"
-                                       :to_db "" :to_schema "ws" :to_table_name "PUBLIC__VENUES"})
+    (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_schema "PUBLIC" :from_table_name "VENUES"
+                                       :to_schema "ws" :to_table_name "PUBLIC__VENUES"})
     (mt/with-temp-env-var-value! [mb-workspaces-enabled "true"]
       (doseq [value [false "FALSE"]]
         (testing (pr-str value)
@@ -300,8 +300,8 @@
                                                   :details  (:details (mt/db))
                                                   :settings {:database-workspace-schema "ws"}}]
         (mt/with-model-cleanup [:model/TableRemapping]
-          (t2/insert! :model/TableRemapping {:database_id db-id :from_db "" :from_schema "PUBLIC" :from_table_name "VENUES"
-                                             :to_db "" :to_schema "ws" :to_table_name "PUBLIC__VENUES"})
+          (t2/insert! :model/TableRemapping {:database_id db-id :from_schema "PUBLIC" :from_table_name "VENUES"
+                                             :to_schema "ws" :to_table_name "PUBLIC__VENUES"})
           (let [put!   (fn [status body] (mt/user-http-request :crowberto :put status (str "database/" db-id) body))
                 stored #(t2/select-one-fn :settings :model/Database :id db-id)
                 rows   #(t2/count :model/TableRemapping :database_id db-id)]
@@ -351,9 +351,9 @@
           :refused)))))
 
 (defn- insert-mode-exit-remap-row! [schema]
-  (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_db "" :from_schema "PUBLIC"
+  (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_schema "PUBLIC"
                                      :from_table_name "MODE_EXIT_T"
-                                     :to_db "" :to_schema schema :to_table_name "PUBLIC__MODE_EXIT_T"}))
+                                     :to_schema schema :to_table_name "PUBLIC__MODE_EXIT_T"}))
 
 (defn- pre-settings-instance-workspace-json
   "The `instance-workspace` JSON that `POST /api/ee/workspace-instance/current` stored before workspace mode became

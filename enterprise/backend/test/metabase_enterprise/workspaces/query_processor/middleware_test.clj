@@ -25,18 +25,17 @@
 (use-fixtures :once (fixtures/initialize :db))
 
 (defn- ->spec
-  "Project a `[schema table]` 2-tuple, `[db schema table]` 3-tuple, or `::table-spec`
-   map into the canonical `::table-spec` shape. Test convenience: callers pass the
-   shape that's most readable for their case."
+  "Project a `[schema table]` 2-tuple or `::table-spec` map into the canonical
+   `::table-spec` shape. Test convenience: callers pass the shape that's most readable
+   for their case."
   [x]
-  (cond
-    (map? x)         x
-    (= 2 (count x)) {:db "" :schema (first x) :table (second x)}
-    :else            {:db (nth x 0) :schema (nth x 1) :table (nth x 2)}))
+  (if (map? x)
+    x
+    {:schema (first x) :table (second x)}))
 
 (defn- widen-2-tuples
-  "Project a map of `{from-key to-key}` (where keys may be 2-tuples, 3-tuples, or
-   spec maps) to the canonical `{::table-spec ::table-spec}` shape the store
+  "Project a map of `{from-key to-key}` (where keys may be 2-tuples or spec
+   maps) to the canonical `{::table-spec ::table-spec}` shape the store
    requires."
   [m]
   (into {} (map (fn [[k v]] [(->spec k) (->spec v)])) m))
@@ -299,8 +298,8 @@
 
 (deftest build-table-replacements-test
   (testing "builds replacement map with raw identifiers (SQLGlot handles quoting per dialect)"
-    (let [remappings {{:db "" :schema "public" :table "orders"} {:db "" :schema "mb_iso" :table "orders"}
-                      {:db "" :schema "public" :table "users"}  {:db "" :schema "mb_iso" :table "users"}}
+    (let [remappings {{:schema "public" :table "orders"} {:schema "mb_iso" :table "orders"}
+                      {:schema "public" :table "users"}  {:schema "mb_iso" :table "users"}}
           result (#'ws.table-remapping/build-table-replacements remappings)]
       (is (= 2 (count result)))
       ;; Empty-string sentinels are pruned before being handed to SQLGlot.
@@ -308,15 +307,8 @@
              (get result {:schema "public" :table "orders"})))
       (is (= {:schema "mb_iso" :table "users"}
              (get result {:schema "public" :table "users"})))))
-  (testing "3-level remappings (BigQuery-style) leave the catalog out of the key"
-    ;; 3-slot specs translate to SQLGlot's `:schema`+`:table` shape: the key matches the
-    ;; reference in any catalog, and the replacement leaves the catalog as written.
-    (let [remappings {{:db "proj" :schema "ds" :table "orders"} {:db "proj" :schema "ws_ds" :table "orders"}}
-          result (#'ws.table-remapping/build-table-replacements remappings)]
-      (is (= {:schema "ws_ds" :table "orders"}
-             (get result {:schema "ds" :table "orders"})))))
-  (testing "schema-less drivers (MySQL-style) prune both :db and :schema"
-    (let [remappings {{:db "" :schema "" :table "orders"} {:db "" :schema "ws_db" :table "orders"}}
+  (testing "a table without a schema has no :schema in its key"
+    (let [remappings {{:schema "" :table "orders"} {:schema "ws_db" :table "orders"}}
           result (#'ws.table-remapping/build-table-replacements remappings)]
       (is (= {:schema "ws_db" :table "orders"}
              (get result {:table "orders"}))))))
@@ -540,7 +532,6 @@
 ;;; ====================================== Cross-cardinality SQL rewrites =========================================
 ;;;
 ;;; Drivers vary in how many identifier levels they emit in compiled SQL:
-;;;   - cardinality 1 (MySQL-style):    `SELECT * FROM orders`
 ;;;   - cardinality 2 (Postgres-style): `SELECT * FROM public.orders`
 ;;;   - cardinality 3 (BigQuery-style): `SELECT * FROM proj.ds.orders`
 ;;; Phase 2 has to handle each shape. These tests exercise the rewriter directly, sidestepping
@@ -549,8 +540,8 @@
 
 ;;; These tests use a synthetic db-id and bind `*driver*` directly so we exercise the
 ;;; rewriter against arbitrary dialects without triggering test-data fixtures for
-;;; warehouses we don't intend to provision (e.g. binding `*driver* :mysql` while using
-;;; `(mt/id)` would coerce mt to spin up a MySQL container).
+;;; warehouses we don't intend to provision (e.g. binding `*driver* :sqlserver` while using
+;;; `(mt/id)` would coerce mt to spin up a SQL Server container).
 (def ^:private synthetic-db-id 99999)
 
 (defn- rewrite-via-phase-2-with-driver
@@ -567,21 +558,11 @@
         (wrapped {:database synthetic-db-id :qp/compiled {:query sql}} identity)
         (get-in @called-with [:qp/compiled :query])))))
 
-(deftest phase-2-cardinality-1-mysql-bare-table-test
-  (testing "MySQL-style: bare-table SQL with empty-string sentinels in the remapping rewrites correctly"
-    (let [rewritten (rewrite-via-phase-2-with-driver
-                     :mysql
-                     {{:db "" :schema "" :table "orders"} {:db "" :schema "ws_db" :table "orders"}}
-                     "SELECT * FROM orders")]
-      (is (re-find #"(?i)ws_db" rewritten)
-          "the to-side schema (db-as-namespace) appears in the rewritten SQL")
-      (is (re-find #"(?i)orders" rewritten)))))
-
 (deftest phase-2-cardinality-2-postgres-schema-table-test
-  (testing "Postgres-style: schema.table SQL with the from_db sentinel pruned"
+  (testing "Postgres-style: schema.table SQL is rewritten"
     (let [rewritten (rewrite-via-phase-2-with-driver
                      :postgres
-                     {{:db "" :schema "public" :table "orders"} {:db "" :schema "ws_alice" :table "orders"}}
+                     {{:schema "public" :table "orders"} {:schema "ws_alice" :table "orders"}}
                      "SELECT * FROM public.orders")]
       (is (re-find #"(?i)ws_alice" rewritten))
       (is (not (re-find #"(?i)public\.orders" rewritten))
@@ -592,7 +573,7 @@
     (testing "BigQuery-style: project.dataset.table SQL preserves the project, swaps the dataset"
       (let [rewritten (rewrite-via-phase-2-with-driver
                        :bigquery-cloud-sdk
-                       {{:db "proj" :schema "ds" :table "orders"} {:db "proj" :schema "ws_ds" :table "orders"}}
+                       {{:schema "ds" :table "orders"} {:schema "ws_ds" :table "orders"}}
                        "SELECT * FROM `proj`.`ds`.`orders`")]
         (is (re-find #"(?i)ws_ds" rewritten)
             "the workspace dataset appears in the rewritten SQL")
@@ -603,10 +584,10 @@
 
 (deftest phase-2-sqlserver-two-part-reference-test
   (when (workspaces.tu/driver-loadable? :sqlserver)
-    (testing "SQL Server: a two-part `dbo.orders` reference is rewritten when the remapping carries the catalog"
+    (testing "SQL Server: a two-part `dbo.orders` reference is rewritten"
       (let [rewritten (rewrite-via-phase-2-with-driver
                        :sqlserver
-                       {{:db "mydb" :schema "dbo" :table "orders"} {:db "mydb" :schema "ws_dbo" :table "orders"}}
+                       {{:schema "dbo" :table "orders"} {:schema "ws_dbo" :table "orders"}}
                        "SELECT * FROM dbo.orders")]
         (is (re-find #"(?i)ws_dbo" rewritten)
             "the workspace schema appears in the rewritten SQL")
@@ -618,7 +599,7 @@
     (testing "BigQuery: a dataset-qualified reference without the project is rewritten"
       (let [rewritten (rewrite-via-phase-2-with-driver
                        :bigquery-cloud-sdk
-                       {{:db "proj" :schema "ds" :table "orders"} {:db "proj" :schema "ws_ds" :table "orders"}}
+                       {{:schema "ds" :table "orders"} {:schema "ws_ds" :table "orders"}}
                        "SELECT * FROM `ds`.`orders`")]
         (is (re-find #"(?i)ws_ds" rewritten))
         (is (not (re-find #"`ds`\.`orders`" rewritten))
@@ -637,7 +618,8 @@
     (mt/with-premium-features #{:workspaces}
       (binding [ws.remapping/*remapping-store* (ws.remapping/map-store
                                                 {synthetic-db-id
-                                                 {{:db "" :schema "PUBLIC" :table "VENUES"} {:db "" :schema "ws_alice" :table "venues"}}})
+                                                 {{:schema "PUBLIC" :table "VENUES"}
+                                                  {:schema "ws_alice" :table "venues"}}})
                 driver/*driver*                :h2]
         (let [called-with (atom nil)
               mock-qp    (fn [query _rff] (reset! called-with query) :ok)
@@ -660,7 +642,8 @@
     (mt/with-premium-features #{:workspaces}
       (binding [ws.remapping/*remapping-store* (ws.remapping/map-store
                                                 {synthetic-db-id
-                                                 {{:db "" :schema "PUBLIC" :table "VENUES"} {:db "" :schema "ws_alice" :table "venues"}}})
+                                                 {{:schema "PUBLIC" :table "VENUES"}
+                                                  {:schema "ws_alice" :table "venues"}}})
                 driver/*driver*                :h2]
         (let [called-with (atom nil)
               mock-qp    (fn [query _rff] (reset! called-with query) :ok)
@@ -680,7 +663,8 @@
     (mt/with-premium-features #{:workspaces}
       (binding [ws.remapping/*remapping-store* (ws.remapping/map-store
                                                 {synthetic-db-id
-                                                 {{:db "" :schema "PUBLIC" :table "VENUES"} {:db "" :schema "ws_alice" :table "venues"}}})
+                                                 {{:schema "PUBLIC" :table "VENUES"}
+                                                  {:schema "ws_alice" :table "venues"}}})
                 driver/*driver*                :h2]
         (let [called-with (atom nil)
               mock-qp    (fn [query _rff] (reset! called-with query) :ok)
@@ -700,7 +684,8 @@
     (mt/with-premium-features #{:workspaces}
       (binding [ws.remapping/*remapping-store* (ws.remapping/map-store
                                                 {synthetic-db-id
-                                                 {{:db "" :schema "PUBLIC" :table "VENUES"} {:db "" :schema "ws_alice" :table "venues"}}})
+                                                 {{:schema "PUBLIC" :table "VENUES"}
+                                                  {:schema "ws_alice" :table "venues"}}})
                 driver/*driver*                :h2]
         (let [run-once    (fn [query]
                             (let [captured (atom nil)
@@ -750,7 +735,8 @@
     (mt/with-premium-features #{}
       (binding [ws.remapping/*remapping-store* (ws.remapping/map-store
                                                 {synthetic-db-id
-                                                 {{:db "" :schema "PUBLIC" :table "VENUES"} {:db "" :schema "ws_alice" :table "venues"}}})
+                                                 {{:schema "PUBLIC" :table "VENUES"}
+                                                  {:schema "ws_alice" :table "venues"}}})
                 driver/*driver*                :h2]
         (let [called-with (atom nil)
               mock-qp    (fn [query _rff] (reset! called-with query) :ok)
@@ -813,15 +799,6 @@
                 :tables   [(make-table 1 "VENUES")]})
           rmp (remap-provider mp [["" "VENUES"] ["workspace_schema" "workspace_venues"]])]
       (is (=? {:schema "workspace_schema" :name "workspace_venues"}
-              (lib.metadata/table rmp 1))))))
-
-(deftest ^:parallel remapping-provider-db-override-test
-  (testing "3-tuple to-spec writes :db onto the remapped table (cross-DB workspaces)"
-    (let [mp  (mock/mock-metadata-provider
-               {:database test-db
-                :tables   [(make-table 1 "VENUES" "PUBLIC")]})
-          rmp (remap-provider mp [["PUBLIC" "VENUES"] ["other_database" "workspace_schema" "workspace_venues"]])]
-      (is (=? {:db "other_database" :schema "workspace_schema" :name "workspace_venues"}
               (lib.metadata/table rmp 1))))))
 
 (deftest ^:parallel remapping-provider-non-table-metadata-test

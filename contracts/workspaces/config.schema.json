@@ -48,7 +48,7 @@
           "type": "object",
           "x-pr": 86735,
           "properties": {
-            "database-workspace-schema": { "type": "string", "minLength": 1, "description": "The schema this database's transforms write to (MySQL: a database name). The sidecar refuses to boot when this value and the `workspace` section name different schemas for this database; see `workspaceSection`." }
+            "database-workspace-schema": { "type": "string", "minLength": 1, "description": "The schema this database's transforms write to. The sidecar refuses to boot when this value and the `workspace` section name different schemas for this database; see `workspaceSection`." }
           }
         }
       }
@@ -129,7 +129,7 @@
       "type": "object",
       "required": ["name", "databases"],
       "x-pr": 86735,
-      "description": "Translated at boot into workspaces-enabled plus each database's database-workspace-schema (output.schema, or output.db when output.schema is not set); name and input_schemas are accepted and ignored (#86735). The section does not make POST or DELETE /api/ee/workspace-instance/current return 400. Its absence does not turn `workspaces-enabled` off: workspace mode stored by an earlier boot or by POST /current stays, with its remap rows. To stop using an app DB as a sidecar's, start a new Metabase on a new app DB: leaving workspace mode and entering it again is not supported (decision 0035). `MB_WORKSPACES_ENABLED=false` leaves the remap rows. The section carries no id or URL of the parent's workspace (decision 0034). When a database's `settings.database-workspace-schema` and this section's entry for the same database (output.schema, or output.db when output.schema is not set) name different schemas, the sidecar refuses to boot and applies nothing from the file. The error is `Database \"<name>\" has two workspace schemas in config.yml: \"<schema>\" in its settings, \"<schema>\" in the workspace section.` The comparison ignores leading and trailing whitespace.",
+      "description": "Translated at boot into workspaces-enabled plus each database's database-workspace-schema (output.schema); name and input_schemas are accepted and ignored (#86735). The section does not make POST or DELETE /api/ee/workspace-instance/current return 400. Its absence does not turn `workspaces-enabled` off: workspace mode stored by an earlier boot or by POST /current stays, with its remap rows. To stop using an app DB as a sidecar's, start a new Metabase on a new app DB: leaving workspace mode and entering it again is not supported (decision 0035). `MB_WORKSPACES_ENABLED=false` leaves the remap rows. The section carries no id or URL of the parent's workspace (decision 0034). When a database's `settings.database-workspace-schema` and this section's entry for the same database (output.schema) name different schemas, the sidecar refuses to boot and applies nothing from the file. The error is `Database \"<name>\" has two workspace schemas in config.yml: \"<schema>\" in its settings, \"<schema>\" in the workspace section.` The comparison ignores leading and trailing whitespace.",
       "properties": {
         "name": { "type": "string", "pattern": "\\S" },
         "databases": {
@@ -144,16 +144,11 @@
               "input_schemas": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
               "output": {
                 "type": "object",
-                "description": "At least one of db and schema is a non-null string.",
+                "required": ["schema"],
                 "additionalProperties": false,
                 "properties": {
-                  "db": { "type": ["string", "null"] },
-                  "schema": { "type": ["string", "null"] }
-                },
-                "anyOf": [
-                  { "required": ["db"], "properties": { "db": { "type": "string" } } },
-                  { "required": ["schema"], "properties": { "schema": { "type": "string" } } }
-                ]
+                  "schema": { "type": "string" }
+                }
               }
             }
           }

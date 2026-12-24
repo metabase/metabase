@@ -1,8 +1,8 @@
 (ns metabase-enterprise.workspaces.provisioning
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
+   [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
-   [metabase-enterprise.workspaces.remapping-cleanup :as ws.remapping-cleanup]
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
@@ -26,8 +26,8 @@
      and `:database_details` from [[details]].")
   (grant!   [this driver database workspace schemas]
     "Grant read access on `schemas` to the workspace user/role. `schemas` is a
-     vector of driver-opaque schema-name strings. 3-slot drivers (SQL Server,
-     BigQuery) derive the catalog from `database.details`.")
+     vector of schema-name strings. A driver whose SQL names a catalog in front
+     of the schema, such as SQL Server, takes the catalog from `database`.")
   (revoke!  [this driver database workspace schemas]
     "Revoke the read access [[grant!]] gave on `schemas`. Idempotent.")
   (destroy! [this driver database workspace]
@@ -240,9 +240,7 @@
               ;; tx. Otherwise, when `destroy!` throws, the surrounding tx rolls
               ;; back and undoes the DELETE.
               (binding [t2.connection/*current-connectable* nil]
-                (ws.remapping-cleanup/clear-mappings-for-iso! db
-                                                              (:database_id wsd)
-                                                              (:output_namespace wsd)))))
+                (table-remapping/delete-table-remappings-into! (:database_id wsd) (or (:output_namespace wsd) "")))))
           (workspace-database/update-workspace-database! workspace-database-id
                                                          {:output_namespace ""
                                                           :database_details {}
@@ -379,7 +377,7 @@
               ;; QP. Fresh autocommit connection to survive any surrounding tx rollback
               ;; (mirrors `deprovision-workspace-database!`).
               (binding [t2.connection/*current-connectable* nil]
-                (ws.remapping-cleanup/clear-mappings-for-iso! db (:database_id wsd) schema))))
+                (table-remapping/delete-table-remappings-into! (:database_id wsd) (or schema "")))))
           (workspace-database/delete-workspace-database! (:id wsd))
           nil)))))
 

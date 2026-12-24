@@ -32,7 +32,6 @@
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (com.google.common.cache Cache)
    (com.mchange.v2.c3p0 C3P0ProxyConnection ComboPooledDataSource)
    (java.sql DriverManager)
    (org.apache.sshd.client SshClient)
@@ -489,7 +488,7 @@
           destroyed   (atom [])]
       (mt/with-dynamic-fn-redefs [sql-jdbc.conn/destroy-pool! (fn [_id spec] (swap! destroyed conj spec))]
         (try
-          (#'sql-jdbc.conn/set-canonical-pool! cache-key 42 pool-spec {:id Integer/MAX_VALUE, :engine :h2})
+          (#'sql-jdbc.conn/set-cached-pool! cache-key 42 pool-spec {:id Integer/MAX_VALUE, :engine :h2})
           ;; both calls read the open pools before either removes the pool
           (let [snapshot (#'sql-jdbc.conn/pool-cache-key->connection-pool)]
             (mt/with-dynamic-fn-redefs [sql-jdbc.conn/pool-cache-key->connection-pool (constantly snapshot)]
@@ -539,15 +538,6 @@
               :error       (ex-message (sql-jdbc.conn/take-checkout-error!))
               :pools-state @pools})))))
 
-(deftest ^:synchronized restarted-pools-get-a-fresh-swapped-cache-test
-  (testing "the start after a stop makes a new, empty swapped-pool cache"
-    (let [old-cache (#'sql-jdbc.conn/swapped-connection-pools)]
-      (system/stop! @#'sql-jdbc.conn/pools-component)
-      (let [new-cache ^Cache (#'sql-jdbc.conn/swapped-connection-pools)]
-        (is (= {:same-cache? false, :size 0}
-               {:same-cache? (identical? old-cache new-cache)
-                :size        (.size new-cache)}))))))
-
 (deftest halting-closes-pools-test
   (testing "the stop the pools component registers for a halt destroys every open pool"
     (#'sql-jdbc.conn/pools-state)
@@ -566,8 +556,8 @@
         (is (= {:error     "Component is stopping"
                 :destroyed [[Integer/MAX_VALUE ::new-pool]]}
                {:error     (try
-                             (#'sql-jdbc.conn/set-canonical-pool! [Integer/MAX_VALUE :default] 42 ::new-pool
-                                                                  {:id Integer/MAX_VALUE, :engine :h2})
+                             (#'sql-jdbc.conn/set-cached-pool! [Integer/MAX_VALUE :default] 42 ::new-pool
+                                                               {:id Integer/MAX_VALUE, :engine :h2})
                              nil
                              (catch clojure.lang.ExceptionInfo e
                                (ex-message e)))
@@ -583,10 +573,10 @@
                                                                   (throw (ex-info "close failed" {})))
                                                                 (swap! destroyed conj spec))]
         (try
-          (#'sql-jdbc.conn/set-canonical-pool! cache-key 1 ::old-pool database)
+          (#'sql-jdbc.conn/set-cached-pool! cache-key 1 ::old-pool database)
           (is (= {:error "close failed", :cached ::new-pool, :destroyed []}
                  {:error     (try
-                               (#'sql-jdbc.conn/set-canonical-pool! cache-key 2 ::new-pool database)
+                               (#'sql-jdbc.conn/set-cached-pool! cache-key 2 ::new-pool database)
                                nil
                                (catch clojure.lang.ExceptionInfo e
                                  (ex-message e)))
@@ -633,7 +623,7 @@
           database    {:id Integer/MAX_VALUE, :engine :h2}]
       (mt/with-dynamic-fn-redefs [sql-jdbc.conn/destroy-pool! (fn [_id _spec] nil)]
         (try
-          (#'sql-jdbc.conn/set-canonical-pool! cache-key 42 pool-spec database)
+          (#'sql-jdbc.conn/set-cached-pool! cache-key 42 pool-spec database)
           (is (=? {:pools     {cache-key pool-spec}
                    :hashes    {cache-key 42}
                    :databases {"cached-pool-token" [:h2 database]}}

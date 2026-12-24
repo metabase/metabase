@@ -139,28 +139,6 @@
                (is (=? {:status 404} (deref change 30000 :timeout)))
                (is (= [[:destroy]] @calls))))))))))
 
-(deftest driver-without-schemas-keeps-empty-list-test
-  (testing "on a driver without schemas (MySQL), a request that leaves input_schemas empty is not refused"
-    (mt/with-premium-features #{:workspaces}
-      (do-with-provisioned-row
-       :mysql [] []
-       (fn [{:keys [db-id wsd-id url]}]
-         (with-redefs [provisioning/dispatching-provisioner (recording-provisioner (atom []) {})]
-           (is (=? {:databases [{:input_schemas []}]}
-                   (mt/user-http-request :crowberto :post 200 url {:database_id db-id})))
-           (is (= [] (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :id wsd-id)))))))))
-
-(deftest mysql-remove-is-a-client-error-test
-  (testing "on MySQL a remove naming any schema is a 400 that reaches no driver method, which MySQL lacks"
-    (mt/with-premium-features #{:workspaces}
-      (do-with-provisioned-row
-       :mysql [] []
-       (fn [{:keys [db-id url]}]
-         (let [calls (atom [])]
-           (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls {})]
-             (mt/user-http-request :crowberto :post 400 url {:database_id db-id :remove ["anything"]})
-             (is (= [] @calls)))))))))
-
 (deftest stale-provisioning-row-is-not-busy-test
   (mt/with-premium-features #{:workspaces}
     (do-with-provisioned-row
