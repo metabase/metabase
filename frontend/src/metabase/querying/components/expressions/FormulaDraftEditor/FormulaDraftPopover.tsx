@@ -69,7 +69,9 @@ export function FormulaDraftPopover({
     expressionMode,
     availableColumns,
   });
-  const hasUnappliedText = draft.isDirty && draft.source.trim() !== "";
+  const [hasPendingPrompt, setHasPendingPrompt] = useState(false);
+  const hasUnappliedText =
+    (draft.isDirty && draft.source.trim() !== "") || hasPendingPrompt;
   const { showModal, openModal, closeModal } = useCloseModal({
     allowPopoverExit: !hasUnappliedText,
   });
@@ -116,6 +118,7 @@ export function FormulaDraftPopover({
             askAi={{ generation: aiGeneration, isNewClause: false }}
             variant="popover"
             onCancel={onCancel}
+            setHasPendingPrompt={setHasPendingPrompt}
           />
         </FormulaPopoverLayout>
       </Box>

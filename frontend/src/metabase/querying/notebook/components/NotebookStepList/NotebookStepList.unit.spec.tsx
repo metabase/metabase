@@ -54,7 +54,7 @@ function setup(
         <NotebookStepList
           question={question}
           reportTimezone={reportTimezone}
-          updateQuestion={jest.fn()}
+          updateQuestion={jest.fn<Promise<void>, [Question]>()}
           {...opts}
         />
       </NotebookEditorProvider>

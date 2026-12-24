@@ -240,6 +240,64 @@ describe("getCustomColumnPreview with saved question joins", () => {
       "none",
     ]);
   });
+
+  it("should keep the same column of two joins as two inputs, and a repeated column as one", () => {
+    const joinOn = (alias: string) => ({
+      source: { type: "card" as const, id: COUNT_BY_CATEGORY.id },
+      strategy: "left-join" as const,
+      alias,
+      conditions: [
+        {
+          operator: "=" as const,
+          left: { type: "column" as const, name: "CATEGORY" },
+          right: { type: "column" as const, name: "CATEGORY" },
+        },
+      ],
+    });
+    const count = (joinAlias: string) => ({
+      type: "column" as const,
+      name: "count",
+      joinAlias,
+    });
+    const query = Lib.createTestQuery(provider, {
+      stages: [
+        {
+          source: { type: "table", id: PRODUCTS_ID },
+          joins: [joinOn("First"), joinOn("Second")],
+          expressions: [
+            {
+              name: "Share",
+              value: {
+                type: "operator",
+                operator: "/",
+                args: [count("First"), count("Second")],
+              },
+            },
+            {
+              name: "Double first count",
+              value: {
+                type: "operator",
+                operator: "+",
+                args: [count("First"), count("First")],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const preview = getPreview(query, 0);
+
+    expect(getNames(query, 0, preview.inputColumns)).toEqual([
+      "ID",
+      "First → Count",
+      "Second → Count",
+    ]);
+    expect(Lib.joins(preview.query, 0).map(Lib.joinFields)).toEqual([
+      [expect.anything()],
+      [expect.anything()],
+    ]);
+  });
 });
 
 describe("getColumnPreviewData", () => {

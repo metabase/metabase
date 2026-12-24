@@ -1,7 +1,6 @@
 import { t } from "ttag";
 
-import { Box, Icon, UnstyledButton } from "metabase/ui";
-import type { ColorName } from "metabase/ui/colors/types";
+import { Box, type ColorName, Icon, UnstyledButton } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 
 import { NotebookCellItem } from "../NotebookCell";

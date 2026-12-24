@@ -12,6 +12,7 @@ import type {
   NotebookStepAction,
   NotebookStepType,
 } from "../../types";
+import { hasEditableClause } from "../ExpressionStep/removed-dependents";
 import { useNotebookContext } from "../Notebook/context";
 import { useNotebookEditor } from "../NotebookEditorProvider";
 
@@ -99,11 +100,16 @@ export function NotebookStep({
     if (revert == null) {
       return;
     }
-    const removeStep = () =>
-      updateQuery(
-        revert(step.query, step.stageIndex, step.itemIndex ?? undefined),
-      );
-    if (hasActiveEditor) {
+    const nextQuery = revert(
+      step.query,
+      step.stageIndex,
+      step.itemIndex ?? undefined,
+    );
+    const removeStep = () => updateQuery(nextQuery);
+    const removesActiveEditTarget =
+      activeEditor?.target.type === "edit" &&
+      !hasEditableClause(nextQuery, activeEditor.target.clause);
+    if (hasActiveEditor || removesActiveEditTarget) {
       runAfterDiscard(() => {
         closeEditor();
         removeStep();
@@ -111,7 +117,14 @@ export function NotebookStep({
     } else {
       removeStep();
     }
-  }, [step, hasActiveEditor, updateQuery, runAfterDiscard, closeEditor]);
+  }, [
+    step,
+    activeEditor,
+    hasActiveEditor,
+    updateQuery,
+    runAfterDiscard,
+    closeEditor,
+  ]);
 
   const { FilterBarStep } = useNotebookContext();
   const {

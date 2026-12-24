@@ -280,6 +280,7 @@ const AGGREGATION = defineClauses(
         {
           name: t`percentile-value`,
           type: "number",
+          literal: true,
           description: t`The percentile to return, as a decimal between \`0\` and \`1\`. For example, \`0.9\` returns the 90th percentile. At \`0.5\`, the percentile is the median.`,
           example: 0.9,
         },
@@ -969,7 +970,7 @@ const DATE = defineClauses(
       args: () => [
         {
           name: t`column`,
-          type: "expression",
+          type: "datetime",
           description: t`The date column to return interval of.`,
           example: dimension(t`Created At`),
         },
@@ -997,7 +998,7 @@ const DATE = defineClauses(
       args: () => [
         {
           name: t`column`,
-          type: "expression",
+          type: "datetime",
           description: t`The date column to check.`,
           example: dimension(t`Created At`),
         },

@@ -14,7 +14,7 @@ export function PreviewHeaderCell({
 }: PreviewHeaderCellProps) {
   return (
     <HeaderCellWrapper className={className} align={align}>
-      <Text c="core-brand" fz="inherit" fw="inherit" lh="inherit" truncate>
+      <Text c="inherit" fz="inherit" fw="inherit" lh="inherit" truncate>
         {name}
       </Text>
     </HeaderCellWrapper>

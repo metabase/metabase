@@ -516,7 +516,7 @@ describe("Notebook > custom column editor", () => {
   });
 
   it("should wait for discard confirmation before visualizing with a changed draft", async () => {
-    const onVisualize = jest.fn();
+    const onVisualize = jest.fn<void, [string]>();
     setup({ onVisualize });
     const input = await openNewColumn();
     await typeFormula(input, "[Tax] + 1");
@@ -533,7 +533,7 @@ describe("Notebook > custom column editor", () => {
   });
 
   it("should ask before removing the step of a changed draft, and remove it once after Discard", async () => {
-    const onVisualize = jest.fn();
+    const onVisualize = jest.fn<void, [string]>();
     const { onUpdateQuestion, getExpressionNames } = setup({
       query: createOrdersQueryWithExpressions(),
       onVisualize,
@@ -797,6 +797,78 @@ describe("Notebook > custom column editor > removal across stages", () => {
     expect(queryEditor()).not.toBeInTheDocument();
     expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
   });
+
+  it("should ask before removing a step that removes the changed column of a later stage, and remove it once after Discard", async () => {
+    const { onUpdateQuestion } = setupTwoStages();
+
+    const laterStep = screen.getByTestId("step-expression-1-0");
+    await userEvent.click(within(laterStep).getByText("Bar"));
+    const input = await getInput();
+    await typeFormula(input, "[Foo] * 3");
+    const removeStep = within(getExpressionStep()).getByRole("img", {
+      name: "Remove step",
+    });
+    await userEvent.click(removeStep);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+
+    expect(input).toHaveValue("[Foo] * 3");
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+
+    await userEvent.click(removeStep);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() => expect(onUpdateQuestion).toHaveBeenCalledTimes(1));
+    const [question] = checkNotNull(onUpdateQuestion.mock.lastCall);
+    const query = question.query();
+    expect(
+      Lib.stageIndexes(query).flatMap((stageIndex) =>
+        Lib.expressions(query, stageIndex),
+      ),
+    ).toEqual([]);
+    expect(queryEditor()).not.toBeInTheDocument();
+  });
+
+  it("should remove a step that keeps the changed column at once, and keep its draft", async () => {
+    const { onUpdateQuestion, getExpressionNames } = setup({
+      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            expressions: [{ name: "Doubled", value: doubled("SUBTOTAL") }],
+            filters: [
+              {
+                type: "operator",
+                operator: ">",
+                args: [
+                  { type: "column", name: "TAX" },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const input = await openColumn("Doubled");
+    await typeFormula(input, "[Subtotal] * 3");
+    await userEvent.click(
+      within(screen.getByTestId("step-filter-0-0")).getByRole("img", {
+        name: "Remove step",
+      }),
+    );
+
+    await waitFor(() => expect(onUpdateQuestion).toHaveBeenCalledTimes(1));
+    const [question] = checkNotNull(onUpdateQuestion.mock.lastCall);
+    expect(Lib.filters(question.query(), 0)).toEqual([]);
+    expect(getExpressionNames()).toEqual(["Doubled"]);
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(input).toHaveValue("[Subtotal] * 3");
+  });
 });
 
 describe("Notebook > custom column editor > preview", () => {
@@ -896,7 +968,7 @@ describe("Notebook > custom column editor > preview", () => {
 
 describe("Notebook > custom column editor > in a modal", () => {
   function setupInModal() {
-    const onClose = jest.fn();
+    const onClose = jest.fn<void, []>();
     const result = setup({
       renderHost: (notebook) => (
         <Modal.Root opened onClose={onClose}>

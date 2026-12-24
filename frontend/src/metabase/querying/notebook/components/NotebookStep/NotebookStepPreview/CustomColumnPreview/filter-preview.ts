@@ -1,6 +1,10 @@
 import * as Lib from "metabase-lib";
 
-import { getPrimaryKeyColumns, withInputFields } from "./custom-column-preview";
+import {
+  hasSameInput,
+  withInputFields,
+  withPrimaryKeyColumns,
+} from "./custom-column-preview";
 import { getUniqueTitles } from "./summary-preview";
 import type { FilterPreviewSpec } from "./types";
 
@@ -78,15 +82,11 @@ export function getFilterPreview(
     );
   }, unfilteredQuery);
 
-  const primaryKeyColumns = getPrimaryKeyColumns(query, stageIndex);
-  const inputColumns = [
-    ...primaryKeyColumns,
-    ...getColumnsRead(query, stageIndex, filters).filter(
-      (column) =>
-        Lib.findMatchingColumn(query, stageIndex, column, primaryKeyColumns) ===
-        null,
-    ),
-  ];
+  const inputColumns = withPrimaryKeyColumns(
+    query,
+    stageIndex,
+    getColumnsRead(query, stageIndex, filters),
+  );
   // the projection adds every custom column of the stage on its own
   const projectedQuery = withInputFields(
     queryWithOutcomes,
@@ -175,7 +175,7 @@ function getOutcomeTitles(
 ) {
   const titles = getUniqueTitles(
     filters.map(
-      (filter) => Lib.displayInfo(query, stageIndex, filter).displayName,
+      (filter) => Lib.displayInfo(query, stageIndex, filter).longDisplayName,
     ),
   );
   return new Map(
@@ -262,9 +262,7 @@ function getColumnsRead(
         visit(Lib.expressionParts(query, stageIndex, expression));
         columns.push(part);
       }
-    } else if (
-      Lib.findMatchingColumn(query, stageIndex, part, columns) === null
-    ) {
+    } else if (!hasSameInput(query, stageIndex, part, columns)) {
       columns.push(part);
     }
   };

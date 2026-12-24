@@ -68,13 +68,16 @@ const errorRangeField = /* #__PURE__ */ StateField.define<DecorationSet>({
 });
 
 export function useInlineEditorExtensions({
+  accessibleName,
   placeholderText,
 }: {
+  accessibleName: string;
   placeholderText: string;
 }): Extension[] {
   return useMemo(
     () => [
       equalsSign,
+      EditorView.contentAttributes.of({ "aria-label": accessibleName }),
       placeholder(placeholderText),
       errorRangeField,
       Prec.highest(
@@ -87,6 +90,6 @@ export function useInlineEditorExtensions({
         ]),
       ),
     ],
-    [placeholderText],
+    [accessibleName, placeholderText],
   );
 }
