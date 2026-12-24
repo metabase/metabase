@@ -45,7 +45,7 @@ jobs:
       - name: Build fixed version, translations, and CLJS once
         run: |
           set -euo pipefail
-          clojure -X:build:build/build-cli :edition :ee :steps '[:version :translations]'
+          ./bin/build.sh '{:edition :ee :steps [:version :translations]}'
           bun run build-release:cljs
           test -f resources/version.properties
           test -f resources/frontend_client/app/locales/fr.json
