@@ -49,6 +49,8 @@
                         {:type :notification-recipient/group :permissions_group_id group-id}
                         {:type :notification-recipient/raw-value :details {:value "outside@example.com"}}]
             handlers   [{:channel_type :channel/email :recipients recipients}]
+            ;; a subscription has no group recipient
+            no-group   (update-in handlers [0 :recipients] (partial filterv #(not (:permissions_group_id %))))
             everyone   {:users  #{(mt/user->id :rasta) (mt/user->id :lucky)}
                         :groups #{group-id}
                         :emails #{"outside@example.com"}}
@@ -56,8 +58,9 @@
         (notification.tu/with-card-notification
           [alert {:notification {:creator_id (mt/user->id :rasta)} :handlers handlers}]
           (notification.tu/with-dashboard-notification
-            [subscription {:notification {:creator_id (mt/user->id :rasta)} :handlers handlers}]
-            (doseq [[type id] [["alert" (:id alert)] ["subscription" (:id subscription)]]]
+            [subscription {:notification {:creator_id (mt/user->id :rasta)} :handlers no-group}]
+            (doseq [[type id everyone] [["alert" (:id alert) everyone]
+                                        ["subscription" (:id subscription) (assoc everyone :groups #{})]]]
               (testing type
                 (testing "an unsandboxed caller sees every recipient"
                   (mt/with-test-user :rasta

@@ -4,7 +4,8 @@
    logic is right."
   (:require
    [clojure.test :refer :all]
-   [metabase.util.cron :as u.cron]))
+   [metabase.util.cron :as u.cron]
+   [recognitum.core :as rek]))
 
 (deftest ^:parallel schedule-map->cron-string-test
   (testing "basic schedule"
@@ -143,3 +144,31 @@
     (doseq [s ["0 0 8,9 * * ?" "0 */5 * * * ?" "0 0 8 ? * 2-6" "5 0 8 * * ?" "0 15 * * * ?" "not a cron" "" nil]]
       (testing (pr-str s)
         (is (false? (u.cron/representable-schedule? s)))))))
+
+(rek/defproven Scheduled [crons]
+  u.cron/schedule
+  (crons [] crons))
+
+(defn- failed-checks
+  [& crons]
+  (let [result (rek/check (assoc (rek/draft Scheduled) ::crons (vec crons)) rek/every)]
+    (if (true? result) #{} (set (keys (:failed result))))))
+
+(deftest schedule-checks-test
+  (testing "control: crons that fire once a day, once an hour and once a minute pass"
+    (is (= #{} (failed-checks "0 0 9 * * ? *")))
+    (is (= #{} (failed-checks "0 0 * * * ? *")))
+    (is (= #{} (failed-checks "30 * * * * ?"))))
+  (testing "a string that is not a cron fails to parse, and blocks the other checks"
+    (is (= #{::u.cron/cron-parses} (failed-checks "not a cron")))
+    (is (= #{::u.cron/cron-parses} (failed-checks nil))))
+  (testing "a cron whose only fire time is in the past never fires"
+    (is (= #{::u.cron/cron-fires} (failed-checks "0 0 0 1 1 ? 2001"))))
+  (testing "a cron that fires on more than one second of a minute fires more than once a minute"
+    (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "* * * * * ? *")))
+    (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "0,30 * * * * ?")))
+    (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "0/10 0 9 * * ?"))))
+  (testing "a list of schedules fails when any one of them fails, and an empty list passes"
+    (is (= #{} (failed-checks)))
+    (is (= #{} (failed-checks "0 0 9 * * ? *" "0 0 * * * ? *")))
+    (is (= #{::u.cron/cron-at-most-once-a-minute} (failed-checks "0 0 9 * * ? *" "* * * * * ? *")))))

@@ -11,7 +11,6 @@
    [metabase.channel.urls :as urls]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.notification.models :as models.notification]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
    [metabase.task-history.core :as task-history]
@@ -380,7 +379,7 @@
         ;; handlers as a stored NotificationHandler hydrates, not hand-built maps
         handler-of   (fn [details]
                        (mt/with-model-cleanup [:model/Notification]
-                         (let [[noti] (models.notification/create-notifications!
+                         (let [[noti] (notification.tu/create-notifications!
                                        [{:payload_type :notification/testing
                                          :active       true
                                          :subscriptions []

@@ -31,7 +31,7 @@
    [metabase.metabot.scope :as metabot.scope]
    [metabase.models.interface :as mi]
    [metabase.notification.api :as notification.api]
-   [metabase.premium-features.core :as premium-features]
+   [metabase.notification.write :as notification.write]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
    [toucan2.core :as t2]))
@@ -114,16 +114,6 @@
 
 ;;; ------------------------------------------------- Handlers -----------------------------------------------------
 
-(defn- email-recipients
-  "The email-handler recipients of the tool's flat recipient list: an integer is a Metabase user,
-   a string is a bare email address."
-  [recipients]
-  (mapv (fn [[kind value]]
-          (case kind
-            :user  {:type :notification-recipient/user :user_id value}
-            :email {:type :notification-recipient/raw-value :details {:value value}}))
-        (mcp.recipients/classify-all recipients)))
-
 (defn- slack-recipient
   "The single raw-value recipient a Slack handler carries: the cached channel's display name plus
    its `channel_id`, which the sender prefers so that delivery survives a channel rename. An
@@ -157,7 +147,8 @@
    this type, or nil when there isn't one yet). Only the arguments actually present change, so a
    caller who sends just a Slack channel keeps the handler's `details` (subject, attach PDF,
    attachment-only) that the app sets, and its row, since the preserved `:id` makes the update
-   patch rather than recreate it."
+   patch rather than recreate it. A handler that keeps its stored recipients comes without
+   `:recipients`, which an update reads as no change to them."
   [existing channel-type {:keys [recipients slack_channel] :as args}]
   (when (and (= "slack" channel-type) (contains? args :recipients))
     (common/throw-teaching-error
@@ -172,18 +163,20 @@
      (message/msg [(str "\"slack_channel\" only applies to a Slack subscription — pass channel "
                         "\"slack\" to post there, or drop slack_channel to keep delivering by email.")])))
   (case channel-type
-    "email" (assoc existing
-                   :channel_type :channel/email
-                   :recipients   (cond
-                                   (contains? args :recipients) (email-recipients recipients)
-                                   (seq (:recipients existing)) (:recipients existing)
-                                   :else [{:type    :notification-recipient/user
-                                           :user_id api/*current-user-id*}]))
-    "slack" (assoc existing
-                   :channel_type :channel/slack
-                   :recipients   (if (or slack_channel (empty? (:recipients existing)))
-                                   [(slack-recipient slack_channel)]
-                                   (:recipients existing)))
+    "email" (cond
+              (contains? args :recipients) (assoc existing
+                                                  :channel_type :channel/email
+                                                  :recipients   (mcp.recipients/email-recipients recipients))
+              (seq (:recipients existing)) (dissoc existing :recipients)
+              :else                        (assoc existing
+                                                  :channel_type :channel/email
+                                                  :recipients   [{:type    :notification-recipient/user
+                                                                  :user_id api/*current-user-id*}]))
+    "slack" (if (or slack_channel (empty? (:recipients existing)))
+              (assoc existing
+                     :channel_type :channel/slack
+                     :recipients   [(slack-recipient slack_channel)])
+              (dissoc existing :recipients))
     ;; A handler of another type (an http webhook, say) is one `target-channel-type` reaches by
     ;; reading an existing subscription's only handler. Without this the `case` throws an
     ;; IllegalArgumentException that surfaces as a bare "Internal error".
@@ -239,34 +232,31 @@
                     (:id target) channel-type channel channel)))
     (let [patched (build-handler (when (:id target) target) channel-type args)]
       (if (:id target)
-        (mapv #(if (= (:id target) (:id %)) patched %) existing-handlers)
-        (conj (vec existing-handlers) patched)))))
+        (mapv #(if (= (:id target) (:id %)) patched (dissoc % :recipients)) existing-handlers)
+        (conj (mapv #(dissoc % :recipients) existing-handlers) patched)))))
 
 ;;; ------------------------------------------------ Parameters ----------------------------------------------------
 
-(defn- resolve-parameters
-  "Validate that every `{id, value}` names a parameter the dashboard actually has. A subscription
-   stores only the id and value; the dashboard's own definition of the parameter is merged in at
-   send time, so an id that matches nothing is stored and then silently ignored.
+(defn- parameter-values
+  "The `{id, value}` pairs of `parameters` that a subscription stores. The dashboard's own definition of each parameter
+   is merged in at send time."
+  [parameters]
+  (mapv #(select-keys % [:id :value]) parameters))
 
-   Refused outright without the `dashboard-subscription-filters` feature: the send-time merge is the
-   EE half of `notification.payload.impl.dashboard/the-parameters`, and the OSS one returns the
-   dashboard's own parameters untouched. Storing the pairs there would report a filtered subscription
-   that delivers unfiltered."
-  [parameters dashboard-parameters]
-  (when (and (seq parameters) (not (premium-features/enable-dashboard-subscription-filters?)))
-    (common/throw-teaching-error
-     (message/msg [(str "Filtered subscriptions need the dashboard-subscription-filters feature, which this "
-                        "instance doesn't have — the filter values would be stored and then ignored at send "
-                        "time. Omit \"parameters\" to subscribe to the dashboard's own default filter values.")])))
-  (let [known (into #{} (map (comp u/qualified-name :id)) dashboard-parameters)]
-    (doseq [{param-id :id} parameters]
-      (when-not (contains? known param-id)
-        (common/throw-teaching-error
-         (message/msg ["The dashboard has no parameter %s. Its parameter ids are: %s."]
-                      param-id
-                      (if (seq known) (common/list-message (sort known)) (message/raw "(none)"))))))
-    (mapv #(select-keys % [:id :value]) parameters)))
+(def ^:private write-error
+  "The teaching error for the failure report of a subscription write, or nil."
+  (partial mcp.recipients/write-error
+           {::notification.write/parameters-available
+            (constantly
+             (message/msg [(str "Filtered subscriptions need the dashboard-subscription-filters feature, which this "
+                                "instance doesn't have — the filter values would be stored and then ignored at send "
+                                "time. Omit \"parameters\" to subscribe to the dashboard's own default filter values.")]))
+
+            ::notification.write/parameters-known
+            (fn [{[unknown] :unknown, :keys [known]}]
+              (message/msg ["The dashboard has no parameter %s. Its parameter ids are: %s."]
+                           unknown
+                           (if (seq known) (common/list-message known) (message/raw "(none)"))))}))
 
 ;;; -------------------------------------------------- Create ------------------------------------------------------
 
@@ -306,10 +296,11 @@
        :creator_id    api/*current-user-id*
        :payload       {:dashboard_id                     (:id dashboard)
                        :skip_if_empty                    (boolean skip_if_empty)
-                       :parameters                       (resolve-parameters parameters (:parameters dashboard))
+                       :parameters                       (parameter-values parameters)
                        :dashboard_subscription_dashcards (notification.api/dashboard-subscription-dashcards dashcards)}
        :subscriptions (cron-subscriptions schedule)
-       :handlers      [(build-handler nil (or channel "email") args)]}))))
+       :handlers      [(build-handler nil (or channel "email") args)]}
+      write-error))))
 
 ;;; -------------------------------------------------- Update ------------------------------------------------------
 
@@ -355,14 +346,15 @@
       (cond-> {:payload_type  :notification/dashboard
                :payload       {:dashboard_id dashboard-id}
                :subscriptions (:subscriptions existing)
-               :handlers      (:handlers existing)}
+               ;; without their recipients, which the update then keeps as they are when it runs
+               :handlers      (mapv #(dissoc % :recipients) (:handlers existing))}
         (contains? args :archived)      (assoc :active (not archived))
         (contains? args :skip_if_empty) (assoc-in [:payload :skip_if_empty] (boolean skip_if_empty))
         (contains? args :parameters)    (assoc-in [:payload :parameters]
-                                                  (resolve-parameters parameters
-                                                                      (mcp.db/dashboard-parameters dashboard-id)))
+                                                  (parameter-values parameters))
         schedule                        (assoc :subscriptions (cron-subscriptions schedule))
-        (channel-affecting? args)       (assoc :handlers (patched-handlers (:handlers existing) channel handler_id args)))))))
+        (channel-affecting? args)       (assoc :handlers (patched-handlers (:handlers existing) channel handler_id args)))
+      write-error))))
 
 ;;; -------------------------------------------------- Schema ------------------------------------------------------
 

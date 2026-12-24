@@ -7,7 +7,6 @@
    [metabase.events.test-util :as events.tu]
    [metabase.notification.core :as notification]
    [metabase.notification.events.notification :as events.notification]
-   [metabase.notification.models :as models.notification]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
@@ -18,18 +17,18 @@
     (notification.tu/with-send-notification-sync
       (notification.tu/with-temporary-event-topics! #{:event/test-notification}
         (let [topic      :event/test-notification
-              [n-1]        (models.notification/create-notifications! [{:payload_type :notification/system-event
-                                                                        :active       true
-                                                                        :subscriptions [{:type       :notification-subscription/system-event
-                                                                                         :event_name topic}]}])
-              n-2         (first (models.notification/create-notifications! [{:payload_type :notification/system-event
-                                                                              :active       true
-                                                                              :subscriptions [{:type       :notification-subscription/system-event
-                                                                                               :event_name topic}]}]))
-              _inactive  (first (models.notification/create-notifications! [{:payload_type :notification/system-event
-                                                                             :active       false
-                                                                             :subscriptions [{:type       :notification-subscription/system-event
-                                                                                              :event_name topic}]}]))
+              [n-1]        (notification.tu/create-notifications! [{:payload_type :notification/system-event
+                                                                    :active       true
+                                                                    :subscriptions [{:type       :notification-subscription/system-event
+                                                                                     :event_name topic}]}])
+              n-2         (first (notification.tu/create-notifications! [{:payload_type :notification/system-event
+                                                                          :active       true
+                                                                          :subscriptions [{:type       :notification-subscription/system-event
+                                                                                           :event_name topic}]}]))
+              _inactive  (first (notification.tu/create-notifications! [{:payload_type :notification/system-event
+                                                                         :active       false
+                                                                         :subscriptions [{:type       :notification-subscription/system-event
+                                                                                          :event_name topic}]}]))
               sent-notis (atom [])]
           (testing "publishing event will send all the actively subscribed notifciations"
             (with-redefs [notification.send/send-notification! (fn [notification] (swap! sent-notis conj notification))
@@ -46,10 +45,10 @@
     (notification.tu/with-temporary-event-topics! #{:event/unsupported-topic}
       (let [topic      :event/unsupported-topic
             sent-notis (atom #{})]
-        (models.notification/create-notifications! [{:payload_type :notification/system-event
-                                                     :active       true
-                                                     :subscriptions [{:type       :notification-subscription/system-event
-                                                                      :event_name topic}]}])
+        (notification.tu/create-notifications! [{:payload_type :notification/system-event
+                                                 :active       true
+                                                 :subscriptions [{:type       :notification-subscription/system-event
+                                                                  :event_name topic}]}])
         (testing "publish an event that is not supported for notifications will not send any notifications"
           (with-redefs
            [notification/send-notification!      (fn [notification] (swap! sent-notis conj notification))
@@ -109,19 +108,19 @@
     (mt/with-temp [:model/Channel chn-1 (assoc notification.tu/default-can-connect-channel :name (mt/random-name))
                    :model/Channel chn-2 (assoc notification.tu/default-can-connect-channel :name (mt/random-name))]
       (notification.tu/with-temporary-event-topics! #{:event/testing}
-        (let [notification-ids (into #{} (mapcat (fn [_] (map :id (models.notification/create-notifications! [{:payload_type :notification/testing
-                                                                                                               :subscriptions [{:type :notification-subscription/system-event
-                                                                                                                                :event_name :event/testing}]
-                                                                                                               :handlers [{:channel_type notification.tu/test-channel-type
-                                                                                                                           :channel_id   (:id chn-1)
-                                                                                                                           :template_id  nil
-                                                                                                                           :recipients   [{:type :notification-recipient/user
-                                                                                                                                           :user_id (mt/user->id :crowberto)}]}
-                                                                                                                          {:channel_type notification.tu/test-channel-type
-                                                                                                                           :channel_id   (:id chn-2)
-                                                                                                                           :template_id  nil
-                                                                                                                           :recipients   [{:type :notification-recipient/user
-                                                                                                                                           :user_id (mt/user->id :rasta)}]}]}]))))
+        (let [notification-ids (into #{} (mapcat (fn [_] (map :id (notification.tu/create-notifications! [{:payload_type :notification/testing
+                                                                                                           :subscriptions [{:type :notification-subscription/system-event
+                                                                                                                            :event_name :event/testing}]
+                                                                                                           :handlers [{:channel_type notification.tu/test-channel-type
+                                                                                                                       :channel_id   (:id chn-1)
+                                                                                                                       :template_id  nil
+                                                                                                                       :recipients   [{:type :notification-recipient/user
+                                                                                                                                       :user_id (mt/user->id :crowberto)}]}
+                                                                                                                      {:channel_type notification.tu/test-channel-type
+                                                                                                                       :channel_id   (:id chn-2)
+                                                                                                                       :template_id  nil
+                                                                                                                       :recipients   [{:type :notification-recipient/user
+                                                                                                                                       :user_id (mt/user->id :rasta)}]}]}]))))
                                      (range 2))
               channel-ids      #{(:id chn-1) (:id chn-2)}
               own?             (fn [{:keys [task task_details]}]
@@ -163,7 +162,7 @@
                                                                                 :user_id (mt/user->id :rasta)}]}]}))
                                   result (atom nil)
                                   stmts  (events.tu/real-statement-count!
-                                          #(reset! result (models.notification/create-notifications! rows)))]
+                                          #(reset! result (notification.tu/create-notifications! rows)))]
                               {:count  stmts
                                :audits (t2/count :model/AuditLog :topic "notification-create" :model "Notification"
                                                  :model_id [:in (map :id @result)])}))]
@@ -195,7 +194,7 @@
                                                                                          (= 2 (swap! built inc)))
                                                                                 (throw (ex-info "cannot build row" {})))
                                                                               (audit-row topic params))]
-                              (models.notification/create-notifications! rows))]
+                              (notification.tu/create-notifications! rows))]
               (is (= 3 (count created)))
               (is (= 2 (t2/count :model/AuditLog :topic "notification-create" :model "Notification"
                                  :model_id [:in (map :id created)]))))))))))

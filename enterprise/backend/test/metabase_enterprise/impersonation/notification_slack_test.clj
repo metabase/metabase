@@ -21,4 +21,5 @@
               (is (= "You cannot send to Slack."
                      (mt/user-http-request :rasta :post 403 "notification" body))))
             (testing "control: a user without an impersonation policy creates it"
-              (mt/user-http-request :rasta :post 200 "notification" body))))))))
+              (notification.tu/with-channel-fixtures [:channel/slack]
+                (mt/user-http-request :rasta :post 200 "notification" body)))))))))

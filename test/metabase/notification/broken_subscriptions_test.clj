@@ -28,14 +28,14 @@
 (defn- create-notifications!
   "Create `n` dashboard notifications on `dashboard-id`, each with `parameters`, as `props` says, and return them."
   [n dashboard-id parameters props]
-  (models.notification/create-notifications!
+  (notification.tu/create-notifications!
    (for [_ (range n)]
      (merge {:payload_type  :notification/dashboard
              :creator_id    (mt/user->id :rasta)
              :payload       {:dashboard_id                     dashboard-id
                              :parameters                       parameters
                              :dashboard_subscription_dashcards []}
-             :subscriptions []
+             :subscriptions [notification.tu/default-cron-subscription]
              :handlers      []}
             props))))
 
@@ -164,8 +164,8 @@
   (mt/with-fake-inbox
     (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
       (with-notifications [[notification] (create-notifications! 1 dashboard-id [gone] {})]
-        (t2/update! :model/NotificationDashboard :dashboard_id dashboard-id
-                    {:parameters [{:name "No id" :slug "x" :type :string/= :value ["x"]}]})
+        (notification.tu/without-proof (t2/update! :model/NotificationDashboard :dashboard_id dashboard-id
+                                                   {:parameters [{:name "No id" :slug "x" :type :string/= :value ["x"]}]}))
         (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! (fn [_])]
           (is (=? [{:id (:id notification) :already-broken? true :readable? true}]
                   (handle! :crowberto dashboard-id)))
@@ -183,13 +183,20 @@
       (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
         (let [group (t2/select-one :model/PermissionsGroup :id 1)
               sent  (atom [])]
-          (with-notifications [[_] (create-notifications!
-                                    1 dashboard-id [gone]
-                                    {:handlers [(email-handler {:type                 :notification-recipient/group
-                                                                :permissions_group_id (:id group)})
-                                                {:channel_type :channel/slack
-                                                 :recipients   [{:type    :notification-recipient/raw-value
-                                                                 :details {:value "#sales"}}]}]})]
+          (with-notifications [[notification] (create-notifications!
+                                               1 dashboard-id [gone]
+                                               {:handlers [(email-handler)
+                                                           {:channel_type :channel/slack
+                                                            :recipients   [{:type    :notification-recipient/raw-value
+                                                                            :details {:value "#sales"}}]}]})]
+            ;; no write stores a group recipient on a dashboard notification
+            (notification.tu/without-proof
+             (t2/insert! :model/NotificationRecipient
+                         {:type                    :notification-recipient/group
+                          :permissions_group_id    (:id group)
+                          :notification_handler_id (t2/select-one-pk :model/NotificationHandler
+                                                                     :notification_id (:id notification)
+                                                                     :channel_type :channel/email)}))
             (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! #(swap! sent conj %)]
               (is (=? [{:channels [:email :slack] :recipient-count 2}]
                       (handle! :crowberto dashboard-id)))
@@ -273,7 +280,7 @@
       (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
         (let [sent (atom [])]
           (with-notifications [[_] (create-notifications! 1 dashboard-id [gone] {})]
-            (t2/update! :model/NotificationDashboard :dashboard_id dashboard-id {:disable_links true})
+            (notification.tu/without-proof (t2/update! :model/NotificationDashboard :dashboard_id dashboard-id {:disable_links true}))
             (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! #(swap! sent conj %)]
               (handle! :crowberto dashboard-id)
               (is (=? [{:disable_links true}] @sent)))))))))

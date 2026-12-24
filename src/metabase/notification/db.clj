@@ -972,6 +972,11 @@
   [card-ids :- [:set {:min 1} ::lib.schema.id/card]]
   (mdb/select-batched #(t2/select :model/Card :id [:in %]) card-ids))
 
+(mu/defn cards-by-id
+  "A map of ID to Card for `card-ids`."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched-map #(t2/select-fn->fn :id identity :model/Card :id [:in %]) card-ids))
+
 (mu/defn unarchived-card
   "The Card with `card-id` if it is not archived, or nil."
   [card-id :- ::lib.schema.id/card]
@@ -996,6 +1001,12 @@
   "The Dashboards with `dashboard-ids`, a non-empty collection."
   [dashboard-ids :- [:set {:min 1} ::lib.schema.id/dashboard]]
   (mdb/select-batched #(t2/select :model/Dashboard :id [:in %]) dashboard-ids))
+
+(mu/defn dashboard-parameters-by-id
+  "A map of ID to the parameters of the Dashboard, a vector that can be empty, for `dashboard-ids`."
+  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
+  (mdb/select-batched-map #(t2/select-fn->fn :id (comp vec :parameters) [:model/Dashboard :id :parameters] :id [:in %])
+                          dashboard-ids))
 
 (mu/defn dashboard-name
   "The name of the Dashboard with `dashboard-id`."
@@ -1032,6 +1043,11 @@
   a system-created notification without a creator)."
   [user-id :- [:maybe ::lib.schema.id/user]]
   (t2/select-one [:model/User :id :first_name :last_name :email] :id user-id))
+
+(mu/defn users-by-id
+  "A map of ID to User (`:id`, `:is_active`, `:is_superuser`) for `user-ids`."
+  [user-ids :- [:sequential ::lib.schema.id/user]]
+  (mdb/select-batched-map #(t2/select-fn->fn :id identity [:model/User :id :is_active :is_superuser] :id [:in %]) user-ids))
 
 (mu/defn active-users-by-id
   "A map of ID to active User for `user-ids`."

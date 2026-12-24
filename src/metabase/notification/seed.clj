@@ -6,6 +6,7 @@
    [metabase.channel.models.channel :as models.channel]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.write :as notification.write]
    [metabase.permissions.core :as perms]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -198,13 +199,7 @@
 
 (defn- create-notification!
   [notification]
-  (let [handlers (for [handler (:handlers notification)]
-                   (if-let [template (:template handler)]
-                     (-> handler
-                         (dissoc :template)
-                         (assoc :template_id (:id (first (models.channel/create-channel-templates! [template])))))
-                     handler))]
-    (first (models.notification/create-notifications! [(assoc notification :handlers handlers)]))))
+  (first (models.notification/create-notifications! [(notification.write/system-notification notification)])))
 
 (defn- replace-notification!
   "Replace an existing notification with a new one"

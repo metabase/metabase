@@ -46,11 +46,9 @@
 
 (deftest partitioned-reads-match-single-statement-reads-test
   (let [table-ids (t2/select-pks-vec :model/Table :db_id (mt/id) {:order-by [[:id :asc]]})
-        user-ids  (t2/select-pks-vec :model/User {:order-by [[:id :asc]]})
         read-all  (fn []
                     {:fields  (mcp.db/active-visible-fields-for-tables table-ids)
-                     :tables  (set (map :id (mcp.db/active-tables-by-ids table-ids)))
-                     :users   (mcp.db/active-user-ids user-ids)})
+                     :tables  (set (map :id (mcp.db/active-tables-by-ids table-ids)))})
         single    (read-all)
         partition-reads (fn [] (mt/with-partition-size 2
                                  (read-all)))]

@@ -1,8 +1,13 @@
 (ns metabase.notification.schema
   "Malli schemas for the notification module."
   (:require
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.parameters.schema :as parameters.schema]
+   [metabase.permissions.schema :as permissions.schema]
+   [metabase.queries.schema :as queries.schema]
+   [metabase.users.schema :as users.schema]
+   [metabase.util.cron :as u.cron]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
@@ -225,3 +230,208 @@
    notification-handler-properties
    {:required [:channel_type]
     :optional [:notification_id :channel_id :template_id :active :details :template :recipients]}))
+
+;;; ---------------------------------------------- Rows ----------------------------------------------
+
+(def ^:private RowTimestamp
+  "A `created_at`/`updated_at` column: a `java.time` value on the way out, and -- because clients echo the
+  notification they were handed back at us on update -- the ISO string it was encoded as on the way back in."
+  [:maybe [:or ms/TemporalInstant ms/TemporalString]])
+
+(mr/def ::EchoedUser
+  "A hydrated User as a client hands it back on update: a `::users.schema/user` whose timestamps may be the ISO strings
+  they were encoded as on the way out."
+  [:merge
+   ::users.schema/user
+   [:map {:closed true}
+    [:date_joined {:optional true} RowTimestamp]
+    [:last_login  {:optional true} RowTimestamp]]])
+
+(def notification-types
+  "Set of valid notification types."
+  #{:notification/system-event
+    :notification/dashboard
+    :notification/card
+    ;; for testing only
+    :notification/testing})
+
+(defn notification-entries
+  "Entries every notification map has, whatever its `:payload_type`."
+  [{:keys [with-id?]}]
+  (cond->> [[:payload_type                  (ms/enum-decode-keyword notification-types)]
+            [:active       {:optional true} [:maybe :boolean]]
+            [:internal_id  {:optional true} [:maybe :string]]
+            [:creator_id   {:optional true} [:maybe ms/PositiveInt]]
+            [:created_at   {:optional true} RowTimestamp]
+            [:updated_at   {:optional true} RowTimestamp]]
+    with-id? (into [[:id {:optional true} ms/PositiveInt]])))
+
+(def notification-by-payload-type
+  "The columns of a notification that depend on its `:payload_type`."
+  [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
+           :dispatch         (comp keyword :payload_type)}
+   [:notification/system-event
+    [:map [:payload_id {:optional true} nil?]]]
+   [:notification/card
+    ;; both optional during creation
+    [:map
+     [:payload_id {:optional true} int?]
+     [:creator_id {:optional true} int?]]]
+   [:notification/dashboard
+    ;; both optional during creation
+    [:map
+     [:payload_id {:optional true} int?]
+     [:creator_id {:optional true} int?]]]
+   [:notification/testing :any]])
+
+(def subscription-types
+  "The valid types of a NotificationSubscription."
+  #{:notification-subscription/system-event
+    :notification-subscription/cron})
+
+(def subscription-ui-display-types
+  "The valid `:ui_display_type`s of a NotificationSubscription."
+  #{:cron/raw
+    :cron/builder
+    nil})
+
+(def subscription-by-type
+  "The columns of a subscription that depend on its `:type`."
+  [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
+           :dispatch         (comp keyword :type)}
+   [:notification-subscription/system-event
+    [:map
+     [:event_name                     [:or :keyword :string]]
+     [:cron_schedule {:optional true} nil?]]]
+   [:notification-subscription/cron
+    [:map
+     [:cron_schedule                    ::u.cron/CronScheduleString]
+     [:event_name      {:optional true} nil?]
+     ;; enum values can change depending on UI
+     [:ui_display_type {:optional true} [:maybe (into [:enum] subscription-ui-display-types)]]]]])
+
+(defn notification-subscription-schema
+  "The schema of a NotificationSubscription row, with an optional `:id` when `with-id?`."
+  [{:keys [with-id?]}]
+  [:merge
+   (into [:map {:closed true}]
+         (cond->> [[:type                             (ms/enum-decode-keyword subscription-types)]
+                   [:notification_id {:optional true} ms/PositiveInt]
+                   [:ui_display_type {:optional true} [:maybe [:or :keyword :string]]]
+                   [:created_at      {:optional true} RowTimestamp]]
+           with-id? (into [[:id {:optional true} :int]])))
+   subscription-by-type])
+
+(def notification-recipient-types
+  "The valid types of a NotificationRecipient."
+  #{:notification-recipient/user
+    :notification-recipient/group
+    :notification-recipient/raw-value
+    :notification-recipient/template})
+
+(def recipient-by-type
+  "The columns of a recipient that depend on its `:type`."
+  [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
+           :dispatch         (comp keyword :type)}
+   [:notification-recipient/user
+    [:map
+     [:user_id                               ms/PositiveInt]
+     [:permissions_group_id {:optional true} :nil]
+     [:details              {:optional true} [:fn {:json-schema {:anyOf [{:type "null"} {:type "object" :maxProperties 0}]}} empty?]]
+     [:user                 {:optional true} [:maybe ::EchoedUser]]]]
+   [:notification-recipient/group
+    [:map
+     [:permissions_group_id                  ms/PositiveInt]
+     [:user_id              {:optional true} :nil]
+     [:details              {:optional true} [:fn {:json-schema {:anyOf [{:type "null"} {:type "object" :maxProperties 0}]}} empty?]]
+     [:permissions_group    {:optional true} [:maybe [:merge
+                                                      ::permissions.schema/permissions-group
+                                                      [:map {:closed true}
+                                                       [:members {:optional true} [:sequential ::permissions.schema/permissions-group.member]]]]]]]]
+   [:notification-recipient/raw-value
+    [:map
+     [:details                               [:map {:closed true}
+                                              [:value :string]
+                                              [:channel_id {:optional true} [:maybe :string]]]]
+     [:user_id              {:optional true} :nil]
+     [:permissions_group_id {:optional true} :nil]]]
+   [:notification-recipient/template
+    [:map
+     [:details                               [:map {:closed true}
+                                              [:pattern                      :string]
+                                              [:is_optional {:optional true} :boolean]]]
+     [:user_id              {:optional true} :nil]
+     [:permissions_group_id {:optional true} :nil]]]])
+
+(defn notification-recipient-schema
+  "The schema of a NotificationRecipient row, with an optional `:id` when `with-id?`."
+  [{:keys [with-id?]}]
+  [:merge
+   (into [:map {:closed true}]
+         (cond->> [[:type                                    (ms/enum-decode-keyword notification-recipient-types)]
+                   [:notification_handler_id {:optional true} ms/PositiveInt]
+                   [:created_at              {:optional true} RowTimestamp]
+                   [:updated_at              {:optional true} RowTimestamp]]
+           with-id? (into [[:id {:optional true} ms/PositiveInt]])))
+   recipient-by-type])
+
+(def card-subscription-send-conditions
+  "Set of valid send conditions for NotificationCard."
+  #{:has_result
+    :goal_above
+    :goal_below})
+
+(def notification-card-entries
+  "The entries of a NotificationCard row, without its `:id`."
+  [[:card_id                          ms/PositiveInt]
+   [:notification_id {:optional true} [:maybe ms/PositiveInt]]
+   ;; the hydrated Card, echoed back by clients on update; nothing here reads it
+   [:card            {:optional true} [:maybe [:merge
+                                               ::queries.schema/card
+                                               [:map {:closed true}
+                                                [:id                     ms/PositiveInt]
+                                                ;; a metric's Card row describes its query on the way out of the database
+                                                [:query_description      {:optional true} [:maybe :string]]
+                                                [:created_at             {:optional true} RowTimestamp]
+                                                [:updated_at             {:optional true} RowTimestamp]
+                                                [:last_used_at           {:optional true} RowTimestamp]
+                                                [:cache_invalidated_at   {:optional true} RowTimestamp]
+                                                [:initially_published_at {:optional true} RowTimestamp]]]]]
+   [:send_condition  {:optional true} (ms/enum-decode-keyword card-subscription-send-conditions)]
+   [:send_once       {:optional true} :boolean]
+   [:disable_links   {:optional true} [:maybe :boolean]]
+   [:created_at      {:optional true} RowTimestamp]
+   [:updated_at      {:optional true} RowTimestamp]])
+
+(defn notification-card-schema
+  "The schema of a NotificationCard row, with an optional `:id` when `with-id?`."
+  [{:keys [with-id?]}]
+  (into [:map {:closed true}]
+        (cond->> notification-card-entries
+          ;; nil on an unsaved notification, e.g. one sent by POST /api/notification/send
+          with-id? (into [[:id {:optional true} [:maybe ms/PositiveInt]]]))))
+
+(def ^:private notification-dashboard-card-entries
+  [[:card_id           ms/PositiveInt]
+   [:dashboard_card_id {:optional true} [:maybe ms/PositiveInt]]
+   [:include_csv       {:optional true} [:maybe ms/BooleanValue]]
+   [:include_xls       {:optional true} [:maybe ms/BooleanValue]]
+   [:format_rows       {:optional true} [:maybe ms/BooleanValue]]
+   [:pivot_results     {:optional true} [:maybe ms/BooleanValue]]])
+
+(def ^:private notification-dashboard-entries
+  [[:dashboard_id                     ms/PositiveInt]
+   [:parameters                       {:optional true} [:maybe [:sequential ::parameters.schema/parameter-with-optional-type]]]
+   [:skip_if_empty                    {:optional true} [:maybe :boolean]]
+   [:disable_links                    {:optional true} [:maybe :boolean]]
+   [:dashboard_subscription_dashcards {:optional true} [:sequential (into [:map {:closed true}]
+                                                                          notification-dashboard-card-entries)]]])
+
+(defn notification-dashboard-schema
+  "The schema of the payload of a dashboard notification, a NotificationDashboard with its ordered cards, with an
+  optional `:id` when `with-id?`."
+  [{:keys [with-id?]}]
+  (into [:map {:closed true}]
+        (cond->> notification-dashboard-entries
+          ;; nil on an unsaved notification, as for a NotificationCard
+          with-id? (into [[:id {:optional true} [:maybe ms/PositiveInt]]]))))

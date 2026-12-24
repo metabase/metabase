@@ -28,6 +28,7 @@
    [metabase.metabot.scope :as metabot.scope]
    [metabase.models.interface :as mi]
    [metabase.notification.api :as notification.api]
+   [metabase.notification.write :as notification.write]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
    [toucan2.core :as t2]))
@@ -125,61 +126,40 @@
 
 ;;; -------------------------------------------------- condition ---------------------------------------------------
 
-(def ^:private goal-conditions #{"goal_above" "goal_below"})
+(defn- goal-line-message
+  "The teaching message for the failed goal-line check of the write, from its failure data. The FE alert modal gates on
+   `graph.show_goal`, and toggling the goal line on persists no `graph.goal_value` (the rendered 0 is a render-time
+   default), so a chart can draw a goal line that the send path can't read: that case names the missing number."
+  [{:keys [problem card-id display]}]
+  (case problem
+    :goal-without-value
+    (message/msg [(str "Question %d shows a goal line but has no goal value saved, so alerts "
+                       "can't compare against it — edit the chart's goal line settings and "
+                       "enter a goal number, or use the \"has_result\" condition.")]
+                 card-id)
 
-(defn- check-goal-line!
-  "A goal condition compares results to the question's goal line; without one the notification
-   backend can only fail at send time, silently. Reject it here instead, mirroring
-   [[metabase.visualization-settings.ui-logic/find-goal-value]]'s reading of where a goal lives per display.
+    :no-goal-line
+    (message/msg [(str "Question %d has no goal line, so a \"goal_above\"/\"goal_below\" alert can "
+                       "never fire — set a goal on the chart, or use the \"has_result\" condition.")]
+                 card-id)
 
-   The FE alert modal gates on `graph.show_goal` instead, and toggling the goal line on persists
-   no `graph.goal_value` (the rendered 0 is a render-time default) — so a chart can draw a goal
-   line the send path can't read, and `goal-met?` throws on the nil. Until FE and BE agree, this
-   check follows the send path (goal_value) and words the show_goal-without-value case as the
-   missing number it is. It also refuses multi-series charts, which the modal doesn't offer:
-   `graph-column-index` compares against whichever series is listed first."
-  [card]
-  (let [viz (:visualization_settings card)]
-    (case (keyword (:display card))
-      (:area :bar :line)
-      (cond
-        (nil? (:graph.goal_value viz))
-        (common/throw-teaching-error
-         (if (:graph.show_goal viz)
-           (message/msg [(str "Question %d shows a goal line but has no goal value saved, so alerts "
-                              "can't compare against it — edit the chart's goal line settings and "
-                              "enter a goal number, or use the \"has_result\" condition.")]
-                        (:id card))
-           (message/msg [(str "Question %d has no goal line, so a \"goal_above\"/\"goal_below\" alert can "
-                              "never fire — set a goal on the chart, or use the \"has_result\" condition.")]
-                        (:id card))))
+    :multi-series
+    (message/msg [(str "Question %d plots more than one series, so a goal alert has no "
+                       "single value to compare against the goal — use the "
+                       "\"has_result\" condition, or edit the chart down to one series.")]
+                 card-id)
 
-        (< 1 (count (:graph.metrics viz)))
-        (common/throw-teaching-error
-         (message/msg [(str "Question %d plots more than one series, so a goal alert has no "
-                            "single value to compare against the goal — use the "
-                            "\"has_result\" condition, or edit the chart down to one series.")]
-                      (:id card))))
+    :no-goal-display
+    (message/msg [(str "Question %d is displayed as a %s, which has no goal line — "
+                       "\"goal_above\"/\"goal_below\" alerts need a line, area, bar, "
+                       "or progress chart. Use the \"has_result\" condition instead.")]
+                 card-id (u/qualified-name display))))
 
-      :progress
-      nil
-
-      (common/throw-teaching-error
-       (message/msg [(str "Question %d is displayed as a %s, which has no goal line — "
-                          "\"goal_above\"/\"goal_below\" alerts need a line, area, bar, "
-                          "or progress chart. Use the \"has_result\" condition instead.")]
-                    (:id card) (u/qualified-name (:display card)))))))
+(def ^:private write-error
+  "The teaching error for the failure report of an alert write, or nil."
+  (partial mcp.recipients/write-error {::notification.write/goal-line goal-line-message}))
 
 ;;; --------------------------------------------------- handlers ---------------------------------------------------
-
-(defn- email-recipients
-  "The email-handler recipients of `recipients`: an integer is a Metabase user, a string is a bare email address."
-  [recipients]
-  (mapv (fn [[kind value]]
-          (case kind
-            :user  {:type :notification-recipient/user :user_id value}
-            :email {:type :notification-recipient/raw-value :details {:value value}}))
-        (mcp.recipients/classify-all recipients)))
 
 (defn- slack-recipient
   "The single raw-value recipient a slack handler carries: the channel's display name plus its
@@ -200,7 +180,8 @@
   "The one handler an alert delivers through. `existing` is the alert's stored handler (nil at
    create). When the channel type is unchanged the new handler is built *onto* the stored row, so
    editing recipients patches that handler rather than deleting and recreating it; switching
-   channels drops the old row instead."
+   channels drops the old row instead. A handler that keeps its stored recipients comes without
+   `:recipients`, which an update reads as no change to them."
   [{:keys [channel slack_channel recipients]} existing]
   (let [existing-type (some-> (:channel_type existing) u/qualified-name)
         channel-type  (or channel
@@ -228,13 +209,13 @@
         (when (seq recipients)
           (common/throw-teaching-error
            (message/msg ["A Slack alert posts to a channel, so it takes slack_channel rather than recipients."])))
-        (assoc base
-               :channel_type :channel/slack
-               :recipients   (cond
-                               slack_channel            [(slack-recipient slack_channel)]
-                               (seq (:recipients base)) (:recipients base)
-                               :else (common/throw-teaching-error
-                                      (message/msg ["\"slack_channel\" is required when channel is \"slack\"."])))))
+        (cond
+          slack_channel            (assoc base
+                                          :channel_type :channel/slack
+                                          :recipients   [(slack-recipient slack_channel)])
+          (seq (:recipients base)) (dissoc base :recipients)
+          :else                    (common/throw-teaching-error
+                                    (message/msg ["\"slack_channel\" is required when channel is \"slack\"."]))))
 
       "email"
       (do
@@ -242,20 +223,21 @@
           (common/throw-teaching-error
            (message/msg [(str "\"slack_channel\" only applies to a Slack alert — pass channel \"slack\" "
                               "to post there, or drop slack_channel to keep delivering by email.")])))
-        (assoc base
-               :channel_type :channel/email
-               :recipients   (cond
-                               (seq recipients)         (email-recipients recipients)
-                               (seq (:recipients base)) (:recipients base)
-                               :else [{:type    :notification-recipient/user
-                                       :user_id api/*current-user-id*}]))))))
+        (cond
+          (seq recipients)         (assoc base
+                                          :channel_type :channel/email
+                                          :recipients   (mcp.recipients/email-recipients recipients))
+          (seq (:recipients base)) (dissoc base :recipients)
+          :else                    (assoc base
+                                          :channel_type :channel/email
+                                          :recipients   [{:type    :notification-recipient/user
+                                                          :user_id api/*current-user-id*}]))))))
 
 ;;; ---------------------------------------------------- create ----------------------------------------------------
 
 (defn- resolve-card
-  "Resolve `card_id` behind the card's read check. The notification model gates creation on the
-   same read, but resolving here lets the goal-line check see the card and collapses a missing
-   card into the shared not-found error."
+  "Resolve `card_id` behind the card's read check. The write asks the same read, but resolving here
+   collapses a missing or unreadable card into the shared not-found error."
   [card-id]
   (v2.resolve/resolve-and-read :model/Card card-id))
 
@@ -293,20 +275,19 @@
   [{:keys [card_id condition schedule active] :as args}]
   (let [condition      (m/remove-vals nil? condition)
         card           (resolve-card card_id)
-        send-condition (or (:type condition) "has_result")]
-    (when (goal-conditions send-condition)
-      (check-goal-line! card))
-    (let [created (notification.api/create-notification!
-                   {:payload_type  :notification/card
-                    :active        (if (some? active) (boolean active) true)
-                    :creator_id    api/*current-user-id*
-                    :payload       {:card_id        (:id card)
-                                    :send_condition (keyword send-condition)
-                                    :send_once      (boolean (:send_once condition))}
-                    :subscriptions (cron-subscription schedule)
-                    :handlers      [(build-handler args nil)]})]
-      (notify-caller-of-delivery! created)
-      (alert-response created))))
+        send-condition (or (:type condition) "has_result")
+        created        (notification.api/create-notification!
+                        {:payload_type  :notification/card
+                         :active        (if (some? active) (boolean active) true)
+                         :creator_id    api/*current-user-id*
+                         :payload       {:card_id        (:id card)
+                                         :send_condition (keyword send-condition)
+                                         :send_once      (boolean (:send_once condition))}
+                         :subscriptions (cron-subscription schedule)
+                         :handlers      [(build-handler args nil)]}
+                        write-error)]
+    (notify-caller-of-delivery! created)
+    (alert-response created)))
 
 ;;; ---------------------------------------------------- update ----------------------------------------------------
 
@@ -341,10 +322,6 @@
         payload     (cond-> (:payload existing)
                       (:type condition)              (assoc :send_condition (keyword (:type condition)))
                       (some? (:send_once condition)) (assoc :send_once (boolean (:send_once condition))))]
-    ;; Only re-check the goal line when the caller is setting the condition: an alert whose chart
-    ;; lost its goal since it was created must still be pausable.
-    (when (goal-conditions (:type condition))
-      (check-goal-line! (resolve-card (:card_id payload))))
     (when (and delivery? (< 1 (count (:handlers existing))))
       (common/throw-teaching-error
        (message/msg [(str "This alert delivers over more than one channel, and alert_write writes a single one — "
@@ -360,16 +337,18 @@
     ;; `existing` and `payload` are hydrated for reads (ids, timestamps, the nested Card and User) —
     ;; the update schema is closed over a narrower write shape, so only that shape is sent back.
     ;; `:subscriptions`/`:handlers` still carry their full existing rows when untouched, since the
-    ;; update spec deletes whatever a body omits.
+    ;; update spec deletes whatever a body omits. The handlers come without their recipients, which the
+    ;; update then keeps as they are when it runs.
     (let [updated (notification.api/update-notification!
                    id
                    (cond-> {:payload_type  :notification/card
                             :payload       (select-keys payload [:card_id :send_condition :send_once])
                             :subscriptions (:subscriptions existing)
-                            :handlers      (:handlers existing)}
+                            :handlers      (mapv #(dissoc % :recipients) (:handlers existing))}
                      (some? active) (assoc :active (boolean active))
                      schedule       (assoc :subscriptions (cron-subscription schedule))
-                     delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))])))]
+                     delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))]))
+                   write-error)]
       (when delivery?
         (notify-caller-of-delivery! updated))
       (alert-response updated))))

@@ -9,6 +9,7 @@
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.notification.api :as notification.api]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]))
 
 (def ^:private fake-channels
@@ -38,7 +39,7 @@
 
 (deftest creates-an-alert-test
   (mt/with-model-cleanup [:model/Notification]
-    (mt/with-temp [:model/Card {card-id :id} {:name "Revenue"}]
+    (mt/with-temp [:model/Card {card-id :id} (assoc notification.tu/goal-card :name "Revenue")]
       (with-slack-channels
         (mt/with-current-user (mt/user->id :rasta)
           (let [{:keys [output error]} (create-alert (assoc (daily-alert card-id)

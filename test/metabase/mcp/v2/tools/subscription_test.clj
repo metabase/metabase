@@ -695,10 +695,14 @@
 (deftest group-recipients-are-rejected-test
   (testing "a stored group recipient fails /api/notification's check when the tool writes the handler back"
     (do-with-subscription
-     {:handlers [{:channel_type :channel/email
-                  :recipients   [{:type                 :notification-recipient/group
-                                  :permissions_group_id (u/the-id (perms/all-users-group))}]}]}
-     (fn [{:keys [id]}]
+     {:handlers [{:channel_type :channel/email :recipients []}]}
+     (fn [{:keys [id handlers]}]
+       ;; no write stores a group recipient on a dashboard notification
+       (notification.tu/without-proof
+        (t2/insert! :model/NotificationRecipient
+                    {:type                    :notification-recipient/group
+                     :permissions_group_id    (u/the-id (perms/all-users-group))
+                     :notification_handler_id (:id (first handlers))}))
        (is (re-find #"cannot have group recipients"
                     (tool-error (call-tool! :crowberto v2.tu/all-scopes
                                             (wire {:method "update" :id id :skip_if_empty true})))))
@@ -712,8 +716,11 @@
 (deftest schedule-kind-is-checked-test
   (testing "a stored cron outside the four schedule kinds fails /api/notification's check on write-back"
     (do-with-subscription
-     {:subscriptions [{:type :notification-subscription/cron :cron_schedule "0 30 15 * * ? *"}]}
+     nil
      (fn [{:keys [id]}]
+       ;; no write stores this schedule on a dashboard notification
+       (notification.tu/without-proof
+        (t2/update! :model/NotificationSubscription :notification_id id {:cron_schedule "0 30 15 * * ? *"}))
        (is (re-find #"exactly one hourly, daily, weekly or monthly schedule"
                     (tool-error (call-tool! :crowberto v2.tu/all-scopes
                                             (wire {:method "update" :id id :skip_if_empty true})))))

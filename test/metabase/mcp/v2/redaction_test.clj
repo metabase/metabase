@@ -8,7 +8,7 @@
    [metabase.mcp.v2.projections :as projections]
    [metabase.mcp.v2.redaction :as redaction]
    [metabase.models.interface :as mi]
-   [metabase.notification.models :as models.notification]
+   [metabase.notification.permissions :as notification.permissions]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.util :as perms-util]
    [metabase.test :as mt]
@@ -48,7 +48,7 @@
                                                             [internal-id same-id other-id])}]}]
              (let [id (:id notification)]
                ;; every caller reads the payload, so only the recipient rules are under test
-               (mt/with-dynamic-fn-redefs [models.notification/payload-readable-fn (constantly (constantly true))]
+               (mt/with-dynamic-fn-redefs [notification.permissions/payload-readable-fn (constantly (constantly true))]
                  (testing "a tenant caller"
                    (mt/with-current-user caller-id
                      (is (= #{same-id} (visible-user-ids id)))))
@@ -147,7 +147,7 @@
               (is (= [] (:recipients (handler))))))
           (testing "stripped, the handler projects without the key"
             (mt/with-dynamic-fn-redefs [perms-util/sandboxed-or-impersonated-user? (constantly false)]
-              (mt/with-dynamic-fn-redefs [models.notification/payload-readable-fn (constantly (constantly false))]
+              (mt/with-dynamic-fn-redefs [notification.permissions/payload-readable-fn (constantly (constantly false))]
                 (is (not (contains? (handler) :recipients)))))))))))
 
 (defn- redact-dashcard!

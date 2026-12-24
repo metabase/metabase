@@ -30,6 +30,7 @@
    [metabase.notification.broken-subscriptions :as notification.broken-subscriptions]
    [metabase.notification.dashboard-test-util :as dashboard.tu]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.parameters.chain-filter-test :as chain-filter-test]
    [metabase.parameters.dashboard :as parameters.dashboard]
@@ -4604,6 +4605,7 @@
                                        :parameters                       parameters
                                        :disable_links                    disable-links?
                                        :dashboard_subscription_dashcards []}
+                        :subscriptions [notification.tu/default-cron-subscription]
                         :handlers     [handler]})]
     (mt/dataset test-data
       (mt/with-temp
@@ -4631,7 +4633,7 @@
                                                                       [:field (mt/id :people :source)
                                                                        {:base-type :type/Text}]]}]}]
         (let [[{bad-id :id} {bad-slack-id :id} {good-id :id}]
-              (models.notification/create-notifications!
+              (notification.tu/create-notifications!
                [(notification dash-id [(assoc param :value ["Twitter", "Facebook"])] email-users)
                 ;; Broken slack notification
                 (notification dash-id [(assoc param :value ["LinkedIn"])]
@@ -4712,12 +4714,13 @@
                                                                    :name "Gone"
                                                                    :slug "gone"
                                                                    :type "category"}]}]
-        (let [[{notification-id :id}] (models.notification/create-notifications!
+        (let [[{notification-id :id}] (notification.tu/create-notifications!
                                        [{:payload_type :notification/dashboard
                                          :creator_id   (mt/user->id :rasta)
                                          :payload      {:dashboard_id                     dash-id
                                                         :parameters                       [{:id "gone", :name "Gone", :value ["a"]}]
-                                                        :dashboard_subscription_dashcards []}}])]
+                                                        :dashboard_subscription_dashcards []}
+                                         :subscriptions [notification.tu/default-cron-subscription]}])]
           (try
             (let [response (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id) {:parameters []})]
               (is (false? (t2/select-one-fn :active :model/Notification :id notification-id)))
