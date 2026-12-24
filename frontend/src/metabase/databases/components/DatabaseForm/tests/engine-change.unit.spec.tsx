@@ -8,8 +8,9 @@ import type { DatabaseData, Engine } from "metabase-types/api";
 
 import { DatabaseForm } from "../DatabaseForm";
 
+import { TEST_ENGINES } from "./engines.mock";
 import { mysqlFormConfig } from "./mysql-form-config.mock";
-import { TEST_ENGINES, setup } from "./setup";
+import { setup } from "./setup";
 
 const ENGINES: Record<string, Engine> = {
   ...TEST_ENGINES,
