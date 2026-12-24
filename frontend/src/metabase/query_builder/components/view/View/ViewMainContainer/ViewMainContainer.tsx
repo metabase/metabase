@@ -98,6 +98,7 @@ interface ViewMainContainerProps {
   isLiveResizable: boolean;
   parameters: UiParameter[];
 
+  onOpenRequiredFilterPicker?: () => void;
   updateQuestion: (question: Question, opts?: UpdateQuestionOpts) => void;
 }
 
@@ -234,6 +235,11 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
               <RequiredFilterPrompt
                 query={question.query()}
                 violation={requiredFilterViolation}
+                onTriggerClick={
+                  canAddRequiredFilter
+                    ? props.onOpenRequiredFilterPicker
+                    : undefined
+                }
                 onAddFilter={
                   canAddRequiredFilter
                     ? (filter) =>
@@ -246,8 +252,11 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
                     : undefined
                 }
                 message={(trigger) =>
-                  c("{0} is a column name")
-                    .jt`Add a filter on ${trigger} to run this question`
+                  canAddRequiredFilter && props.onOpenRequiredFilterPicker
+                    ? c("{0} is a column name")
+                        .jt`Pick a value for ${trigger} above to run this question`
+                    : c("{0} is a column name")
+                        .jt`Add a filter on ${trigger} to run this question`
                 }
               />
             ) : undefined

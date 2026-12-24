@@ -13,7 +13,6 @@ import {
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import Question from "metabase-lib/v1/Question";
-import type { Table } from "metabase-types/api";
 import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
 
 import { NotebookProvider } from "../../Notebook/context";
@@ -80,98 +79,37 @@ describe("VisualizationPreview", () => {
   });
 });
 
-type SetupOpts = {
-  stepType: "data" | "filter";
-  ordersOpts?: Partial<Table>;
-  preExistingCardId?: number;
-};
-
-function setupRequiredFilterPreview({
-  stepType,
-  ordersOpts,
-  preExistingCardId,
-}: SetupOpts) {
-  const { database, metadata, tableQuery, defaultedQuery } =
-    createRequiredFilterFixture(ordersOpts);
-  let question: Question;
-  let originalQuestion: Question | null = null;
-
-  if (preExistingCardId !== undefined) {
-    originalQuestion = new Question(
+describe("NotebookStepPreview required filters", () => {
+  it("preserves exemptions for pre-existing saved questions when previewing the Data step", async () => {
+    const { database, metadata, tableQuery } = createRequiredFilterFixture();
+    const savedQuestion = new Question(
       createMockCard({
-        id: preExistingCardId,
+        id: 42,
         created_at: BEFORE_RULE,
         dataset_query: Lib.toJsQuery(tableQuery),
       }),
       metadata,
     );
-    question = originalQuestion;
-  } else {
-    question = new Question(
-      createMockCard({ id: undefined }),
-      metadata,
-    ).setQuery(defaultedQuery);
-  }
+    const dataStep = checkNotNull(
+      getQuestionSteps(savedQuestion, undefined, {}).find(
+        (step) => step.type === "data",
+      ),
+    );
+    setupAdhocQueryEndpoint(createMockDataset());
 
-  const steps = getQuestionSteps(question, undefined, {});
-  const step = checkNotNull(steps.find((s) => s.type === stepType));
-  setupAdhocQueryEndpoint(createMockDataset());
-
-  renderWithProviders(
-    <NotebookProvider
-      requiredFilter={getRequiredFilterState(question, originalQuestion)}
-      editedQuestionId={preExistingCardId}
-    >
-      <NotebookStepPreview step={step} onClose={jest.fn<void, []>()} />
-    </NotebookProvider>,
-    {
-      storeInitialState: {
-        entities: createMockEntitiesState({ databases: [database] }),
+    renderWithProviders(
+      <NotebookProvider
+        requiredFilter={getRequiredFilterState(savedQuestion, savedQuestion)}
+        editedQuestionId={42}
+      >
+        <NotebookStepPreview step={dataStep} onClose={jest.fn<void, []>()} />
+      </NotebookProvider>,
+      {
+        storeInitialState: {
+          entities: createMockEntitiesState({ databases: [database] }),
+        },
       },
-    },
-  );
-}
-
-describe("NotebookStepPreview required filters", () => {
-  it("blocks previewing the Data step when the table has a required filter default, without calling /api/dataset", () => {
-    setupRequiredFilterPreview({ stepType: "data" });
-
-    expect(screen.getByText("This table needs a filter")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Queries on Orders need a filter on Created At. Preview the Filter step or a later step instead.",
-      ),
-    ).toBeInTheDocument();
-    expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(0);
-  });
-
-  it("allows previewing the Filter step when the required filter is satisfied", async () => {
-    setupRequiredFilterPreview({ stepType: "filter" });
-
-    await waitFor(() => {
-      expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(1);
-    });
-    expect(
-      screen.queryByText("This table needs a filter"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("blocks previewing a step when the required filter has no default value", () => {
-    setupRequiredFilterPreview({
-      stepType: "data",
-      ordersOpts: { required_filter_default: null },
-    });
-
-    expect(
-      screen.getByText(
-        "Queries on Orders need a filter on Created At. Add a filter on Created At to preview this step.",
-      ),
-    ).toBeInTheDocument();
-    expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(0);
-  });
-
-  it("preserves exemptions for pre-existing saved questions when previewing the Data step", async () => {
-    setupRequiredFilterPreview({ stepType: "data", preExistingCardId: 42 });
+    );
 
     await waitFor(() => {
       expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(1);

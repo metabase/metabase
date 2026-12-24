@@ -370,6 +370,72 @@ describe("Notebook", () => {
       const step = screen.getByTestId("step-filter-0-0");
       expect(within(step).getByLabelText("Remove step")).toBeInTheDocument();
     });
+
+    it("disables preview on the Data step with a tooltip and keeps the Filter step preview enabled", async () => {
+      const { question } = createRequiredFilterQuestion();
+      setup({
+        question,
+        requiredFilter: getRequiredFilterState(question, null),
+      });
+
+      const dataPreview = within(
+        screen.getByTestId("step-data-0-0"),
+      ).getByTestId("step-preview-button");
+      expect(dataPreview).toHaveAttribute("aria-disabled", "true");
+
+      await userEvent.hover(dataPreview);
+      expect(
+        await screen.findByText(
+          "Requires a filter on Created At. Preview from the Filter step instead.",
+        ),
+      ).toBeInTheDocument();
+
+      await userEvent.click(dataPreview);
+      expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
+
+      const filterPreview = within(
+        screen.getByTestId("step-filter-0-0"),
+      ).getByTestId("step-preview-button");
+      expect(filterPreview).not.toHaveAttribute("aria-disabled");
+    });
+
+    it("explains to add the required filter in the preview tooltip when no filter is set", async () => {
+      const { question } = createRequiredFilterQuestion({
+        required_filter_default: null,
+      });
+      setup({
+        question,
+        requiredFilter: getRequiredFilterState(question, null),
+      });
+
+      const dataPreview = within(
+        screen.getByTestId("step-data-0-0"),
+      ).getByTestId("step-preview-button");
+      expect(dataPreview).toHaveAttribute("aria-disabled", "true");
+
+      await userEvent.hover(dataPreview);
+      expect(
+        await screen.findByText("Add a filter on Created At to preview"),
+      ).toBeInTheDocument();
+    });
+
+    it("keeps Data step preview enabled when the rule is not enforced", async () => {
+      const { question } = createRequiredFilterQuestion({
+        required_filter_default: null,
+      });
+      setup({
+        question,
+        requiredFilter: { isEnforced: false, violation: null },
+      });
+
+      const dataPreview = within(
+        screen.getByTestId("step-data-0-0"),
+      ).getByTestId("step-preview-button");
+      expect(dataPreview).not.toHaveAttribute("aria-disabled");
+
+      await userEvent.hover(dataPreview);
+      expect(await screen.findByText("Preview")).toBeInTheDocument();
+    });
   });
 
   it.each<CardType>(["question", "model"])(

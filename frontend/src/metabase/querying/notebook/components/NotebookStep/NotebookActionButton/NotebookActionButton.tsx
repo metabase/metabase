@@ -13,6 +13,7 @@ interface NotebookActionButtonProps {
   color: ColorName;
   secondary?: boolean;
   large?: boolean;
+  disabled?: boolean;
   onClick: () => void;
 }
 
@@ -23,6 +24,7 @@ export function NotebookActionButton({
   color,
   secondary,
   large,
+  disabled,
   onClick,
   ...props
 }: NotebookActionButtonProps) {
@@ -40,7 +42,9 @@ export function NotebookActionButton({
         className,
       )}
       aria-label={label}
-      onClick={onClick}
+      aria-disabled={disabled || undefined}
+      data-disabled={disabled || undefined}
+      onClick={disabled ? undefined : onClick}
       style={{
         "--notebook-action-button-color": `var(--mb-color-${color})`,
       }}

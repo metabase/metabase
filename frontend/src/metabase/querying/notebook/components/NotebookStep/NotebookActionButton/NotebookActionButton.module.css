@@ -29,12 +29,17 @@
     color: var(--mb-color-text-secondary);
     background-color: var(--mb-color-notebook-step-bg);
 
-    &:hover {
+    &:not([data-disabled]):hover {
       background-color: var(--mb-color-notebook-step-bg-hover);
     }
   }
 
-  &:hover {
+  &[data-disabled] {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  &:not([data-disabled]):hover {
     background-color: color-mix(
       in srgb,
       var(--notebook-action-button-color),

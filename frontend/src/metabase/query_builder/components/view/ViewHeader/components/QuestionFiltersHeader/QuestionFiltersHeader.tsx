@@ -11,6 +11,8 @@ interface FilterHeaderProps {
   expanded: boolean;
   updateQuestion: (question: Question, opts?: { run?: boolean }) => void;
   requiredFilter?: RequiredFilterState;
+  isRequiredFilterPickerOpen?: boolean;
+  onRequiredFilterPickerOpenChange?: (opened: boolean) => void;
 }
 
 export function QuestionFiltersHeader({
@@ -18,6 +20,8 @@ export function QuestionFiltersHeader({
   expanded,
   updateQuestion,
   requiredFilter,
+  isRequiredFilterPickerOpen,
+  onRequiredFilterPickerOpenChange,
 }: FilterHeaderProps) {
   const query = question.query();
 
@@ -33,6 +37,8 @@ export function QuestionFiltersHeader({
     <FilterPanel
       query={query}
       requiredFilter={requiredFilter}
+      isRequiredFilterPickerOpen={isRequiredFilterPickerOpen}
+      onRequiredFilterPickerOpenChange={onRequiredFilterPickerOpenChange}
       onChange={handleChange}
       className={ViewTitleHeaderS.FilterPanel}
     />
